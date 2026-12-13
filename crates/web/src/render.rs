@@ -5995,7 +5995,7 @@ fn render_button(
     // keeps pointer-events enabled so the button blocks controls beneath it.
     button.set_disabled(b.disabled);
 
-    let retained = crate::live_update::record_native_leaf(owner, tree, node);
+    let retained = crate::live_update::record_button(owner, tree, node);
     // An owned Button can be enabled later, so install its listener once.
     // Ordinary rendering continues to skip listeners on disabled Buttons.
     if retained || !b.disabled {
@@ -6219,27 +6219,45 @@ fn update_text_field(owner: &Rc<RefCell<AppTree>>, id: NodeId, change: TextField
 /// these functions at render time and use the event's current target as the
 /// receiver, so they neither retain a DOM node nor resolve descriptors per event.
 pub(crate) struct NativeTextField {
+    input_type: js_sys::Function,
+    get_attribute: js_sys::Function,
+    set_attribute: js_sys::Function,
+    remove_attribute: js_sys::Function,
+    set_attribute_ns: js_sys::Function,
+    remove_attribute_ns: js_sys::Function,
+    focus: js_sys::Function,
+    blur: js_sys::Function,
     value_getter: js_sys::Function,
     value_setter: js_sys::Function,
     selection_start: js_sys::Function,
     selection_end: js_sys::Function,
     selection_direction: js_sys::Function,
+    set_selection_start: js_sys::Function,
+    set_selection_end: js_sys::Function,
+    set_selection_direction: js_sys::Function,
     set_selection_range: js_sys::Function,
     set_range_text: js_sys::Function,
 }
 
 impl NativeTextField {
-    pub(crate) fn new(document: &Document) -> Result<Self, JsValue> {
-        let missing = || JsValue::from_str("Native HTMLInputElement operations unavailable");
+    fn new(document: &Document) -> Result<Self, JsValue> {
+        let missing = || JsValue::from_str("Native TextField operations unavailable");
         // Documents without a browsing context can use the current window's
         // prototype. Web IDL receiver checks accept inputs across realms.
         let window = document
             .default_view()
             .or_else(web_sys::window)
             .ok_or_else(missing)?;
-        let constructor = js_sys::Reflect::get(&window, &"HTMLInputElement".into())?;
-        let prototype = js_sys::Reflect::get(&constructor, &"prototype".into())?;
-        let prototype = js_sys::Object::try_from(&prototype).ok_or_else(missing)?;
+        let prototype = |name: &str| {
+            let constructor = js_sys::Reflect::get(&window, &name.into())?;
+            let prototype = js_sys::Reflect::get(&constructor, &"prototype".into())?;
+            js_sys::Object::try_from(&prototype)
+                .cloned()
+                .ok_or_else(missing)
+        };
+        let input = prototype("HTMLInputElement")?;
+        let element = prototype("Element")?;
+        let html_element = prototype("HTMLElement")?;
         let function = |object: &JsValue, name: &str| {
             js_sys::Reflect::get(object, &name.into())?
                 .dyn_into::<js_sys::Function>()
@@ -6247,18 +6265,100 @@ impl NativeTextField {
         };
         let accessor = |property: &str, name: &str| {
             let descriptor =
-                js_sys::Reflect::get_own_property_descriptor(prototype, &property.into())?;
+                js_sys::Reflect::get_own_property_descriptor(&input, &property.into())?;
             function(&descriptor, name)
         };
         Ok(Self {
+            input_type: accessor("type", "get")?,
+            get_attribute: function(&element, "getAttribute")?,
+            set_attribute: function(&element, "setAttribute")?,
+            remove_attribute: function(&element, "removeAttribute")?,
+            set_attribute_ns: function(&element, "setAttributeNS")?,
+            remove_attribute_ns: function(&element, "removeAttributeNS")?,
+            focus: function(&html_element, "focus")?,
+            blur: function(&html_element, "blur")?,
             value_getter: accessor("value", "get")?,
             value_setter: accessor("value", "set")?,
             selection_start: accessor("selectionStart", "get")?,
             selection_end: accessor("selectionEnd", "get")?,
             selection_direction: accessor("selectionDirection", "get")?,
-            set_selection_range: function(prototype, "setSelectionRange")?,
-            set_range_text: function(prototype, "setRangeText")?,
+            set_selection_start: accessor("selectionStart", "set")?,
+            set_selection_end: accessor("selectionEnd", "set")?,
+            set_selection_direction: accessor("selectionDirection", "set")?,
+            set_selection_range: function(&input, "setSelectionRange")?,
+            set_range_text: function(&input, "setRangeText")?,
         })
+    }
+
+    pub(crate) fn is_text(&self, input: &HtmlInputElement) -> Result<bool, JsValue> {
+        Ok(self.input_type.call0(input)?.as_string().as_deref() == Some("text"))
+    }
+
+    pub(crate) fn read_attribute(
+        &self,
+        input: &HtmlInputElement,
+        name: &str,
+    ) -> Result<Option<String>, JsValue> {
+        let value = self.get_attribute.call1(input, &name.into())?;
+        if value.is_null() {
+            Ok(None)
+        } else {
+            value
+                .as_string()
+                .map(Some)
+                .ok_or_else(|| JsValue::from_str("Invalid native TextField attribute"))
+        }
+    }
+
+    pub(crate) fn is_enabled(&self, input: &HtmlInputElement) -> bool {
+        matches!(self.read_attribute(input, "disabled"), Ok(None))
+    }
+
+    pub(crate) fn write_attribute(
+        &self,
+        input: &HtmlInputElement,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<(), JsValue> {
+        match value {
+            Some(value) => self.set_attribute.call2(input, &name.into(), &value.into()),
+            None => self.remove_attribute.call1(input, &name.into()),
+        }
+        .map(|_| ())
+    }
+
+    // Keep an independent captured path for rollback if an attribute write
+    // throws after mutating the element.
+    pub(crate) fn restore_attribute(
+        &self,
+        input: &HtmlInputElement,
+        name: &str,
+        value: Option<&str>,
+    ) {
+        if self
+            .read_attribute(input, name)
+            .as_ref()
+            .map(|attribute| attribute.as_deref())
+            != Ok(value)
+        {
+            let _ = match value {
+                Some(value) => {
+                    self.set_attribute_ns
+                        .call3(input, &JsValue::NULL, &name.into(), &value.into())
+                }
+                None => self
+                    .remove_attribute_ns
+                    .call2(input, &JsValue::NULL, &name.into()),
+            };
+        }
+    }
+
+    pub(crate) fn focus(&self, target: &Element) -> Result<(), JsValue> {
+        self.focus.call0(target).map(|_| ())
+    }
+
+    pub(crate) fn blur(&self, target: &Element) -> Result<(), JsValue> {
+        self.blur.call0(target).map(|_| ())
     }
 
     pub(crate) fn read_value(&self, input: &HtmlInputElement) -> Result<String, JsValue> {
@@ -6300,7 +6400,7 @@ impl NativeTextField {
         })
     }
 
-    pub(crate) fn restore_selection(
+    pub(crate) fn write_selection(
         &self,
         input: &HtmlInputElement,
         selection: &InputSelection,
@@ -6312,6 +6412,22 @@ impl NativeTextField {
                 &selection.end.into(),
                 &selection.direction.as_str().into(),
             )
+            .map(|_| ())
+    }
+
+    pub(crate) fn restore_selection(
+        &self,
+        input: &HtmlInputElement,
+        selection: &InputSelection,
+    ) -> Result<(), JsValue> {
+        // Restore through independent accessors if the range method was the
+        // operation that failed. Set the end first so start is clamped
+        // against the restored end.
+        self.set_selection_end.call1(input, &selection.end.into())?;
+        self.set_selection_start
+            .call1(input, &selection.start.into())?;
+        self.set_selection_direction
+            .call1(input, &selection.direction.as_str().into())
             .map(|_| ())
     }
 }
@@ -6334,10 +6450,6 @@ impl InputSelection {
             end: normalize(self.end),
             direction: self.direction.clone(),
         }
-    }
-
-    pub(crate) fn apply(&self, input: &HtmlInputElement) -> Result<(), JsValue> {
-        input.set_selection_range_with_direction(self.start, self.end, &self.direction)
     }
 
     pub(crate) fn byte_offsets(&self, value: &str) -> (usize, Option<usize>) {
@@ -6367,7 +6479,7 @@ fn sync_text_field_event(
     // These listeners run on the input they were installed on, including
     // inputs from another realm where an instanceof check would fail.
     let input: &HtmlInputElement = target.unchecked_ref();
-    if input.disabled() {
+    if !native.is_enabled(input) {
         return;
     }
     let (Ok(value), Ok(selection)) = (native.read_value(input), native.read_selection(input))
@@ -6379,7 +6491,7 @@ fn sync_text_field_event(
     if !composing && owner.try_borrow().is_ok() {
         let normalized = selection.clamped_to(&value);
         if normalized != selection {
-            let _ = native.restore_selection(input, &normalized);
+            let _ = native.write_selection(input, &normalized);
         }
     }
     let (caret, anchor) = selection.byte_offsets(&value);
@@ -6457,7 +6569,7 @@ fn render_text_field(
         }
         None => (caret_utf16, caret_utf16, "none"),
     };
-    native.restore_selection(
+    native.write_selection(
         &input,
         &InputSelection {
             start,
@@ -6481,7 +6593,7 @@ fn render_text_field(
 
     // Retained inputs install their listeners once, including when mounted
     // disabled, so enabling one does not replace the input or its owner.
-    let retained = crate::live_update::record_native_leaf(owner, tree, node);
+    let retained = crate::live_update::record_text_field(owner, tree, node, &native);
     if retained || !field.disabled {
         let node_idx = node.id.index();
         let node_gen = node.id.generation();
@@ -6505,12 +6617,12 @@ fn render_text_field(
         }
 
         let owner_for_focus = Rc::clone(owner);
+        let native_on_focus = Rc::clone(&native);
         let onfocus = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            if event.current_target().is_some_and(|target| {
-                !target
-                    .unchecked_ref::<web_sys::HtmlInputElement>()
-                    .disabled()
-            }) {
+            if event
+                .current_target()
+                .is_some_and(|target| native_on_focus.is_enabled(target.unchecked_ref()))
+            {
                 focus_text_field(&owner_for_focus, node_idx, node_gen);
             }
         }) as Box<dyn FnMut(_)>);

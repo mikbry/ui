@@ -15,14 +15,14 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
-use web_sys::{Element, HtmlButtonElement, HtmlElement, HtmlInputElement, Node, ShadowRoot};
+use web_sys::{Element, HtmlButtonElement, HtmlInputElement, Node, ShadowRoot};
 
 #[derive(Default)]
 pub(crate) struct DomTargets {
     text: HashMap<NodeId, Element>,
     nodes: HashMap<NodeId, Element>,
     buttons: HashSet<NodeId>,
-    text_fields: HashSet<NodeId>,
+    text_fields: HashMap<NodeId, Rc<NativeTextField>>,
     checkboxes: HashMap<NodeId, CheckboxTarget>,
     checkbox_owner: Option<CheckboxOwner>,
 }
@@ -155,10 +155,32 @@ pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &El
     });
 }
 
-pub(crate) fn record_native_leaf(
+pub(crate) fn record_button(
     owner: &Rc<RefCell<AppTree>>,
     tree: &AppTree,
     node: &mikui_runtime::Node,
+) -> bool {
+    record_native_leaf(owner, tree, node, |targets| {
+        targets.buttons.insert(node.id);
+    })
+}
+
+pub(crate) fn record_text_field(
+    owner: &Rc<RefCell<AppTree>>,
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    native: &Rc<NativeTextField>,
+) -> bool {
+    record_native_leaf(owner, tree, node, |targets| {
+        targets.text_fields.insert(node.id, Rc::clone(native));
+    })
+}
+
+fn record_native_leaf(
+    owner: &Rc<RefCell<AppTree>>,
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    record: impl FnOnce(&mut DomTargets),
 ) -> bool {
     DOM_TARGETS.with_borrow_mut(|capture| {
         capture.as_mut().is_some_and(|capture| {
@@ -169,11 +191,8 @@ pub(crate) fn record_native_leaf(
             {
                 return false;
             }
-            match node.kind {
-                NodeKind::Button(_) => capture.targets.buttons.insert(node.id),
-                NodeKind::TextField(_) => capture.targets.text_fields.insert(node.id),
-                _ => false,
-            }
+            record(&mut capture.targets);
+            true
         })
     })
 }
@@ -535,12 +554,11 @@ impl DomMount {
     /// An offset inside a surrogate pair advances to the end of that pair.
     /// Equal state validates the original binding without writing. Placeholder
     /// and disabled changes alone leave the native value and selection in place.
-    /// Retained updates read and write through the document's native input
-    /// value accessor on `HTMLInputElement.prototype`, bypassing accessors
-    /// installed on the element or between it and that prototype.
+    /// Retained updates and edit listeners share the native input operations
+    /// captured at render, bypassing instance and later prototype overrides.
     /// Disabling releases native focus, and re-enabling keeps the original
     /// editing listeners. Only ordinary Root/View ancestry is supported.
-    /// Attribute writes use the element's methods and roll back on error.
+    /// Attribute writes are verified before the tree commits.
     /// A rejected write restores identifiable focus, including through the
     /// field's shadow ancestry and other accessible roots.
     /// The browser owns active composition. Host value replacements and
@@ -561,7 +579,7 @@ impl DomMount {
         let NodeKind::TextField(props) = &node.kind else {
             return Err(DomUpdateError::UnsupportedScope(id));
         };
-        let input = self.dom.check_text_field_binding(&tree, id, props)?;
+        let (input, native) = self.dom.check_text_field_binding(&tree, id, props)?;
         let normalized;
         let value = if value.contains(['\r', '\n']) {
             normalized = mikui_runtime::TextFieldProps::new(value).value;
@@ -576,71 +594,94 @@ impl DomMount {
             return Ok(false);
         }
 
-        let native = NativeTextField::new(&self.dom.document).map_err(DomUpdateError::Dom)?;
         let old_value = native.read_value(&input).map_err(DomUpdateError::Dom)?;
         let replace_value = value_changed && old_value != value;
         let selection = native.read_selection(&input).map_err(DomUpdateError::Dom)?;
+        let replacement = replace_value.then(|| selection.clamped_to(value));
+        let expected_value = if replace_value { value } else { &old_value };
         let shadow_roots = shadow_ancestry(&input);
         let active = active_element(&self.dom.document, &shadow_roots);
         let focus_target = active
             .as_ref()
             .filter(|element| can_restore_focus(element, &shadow_roots));
-        let attributes = ["placeholder", "aria-disabled", "tabindex", "disabled"]
-            .map(|name| (name, input.get_attribute(name)));
+        // Write disabled last because it may synchronously dispatch blur.
+        // Entries without a requested write must retain their exact prior value.
+        let attributes = [
+            (
+                "placeholder",
+                placeholder_changed.then_some(Some(placeholder)),
+            ),
+            (
+                "aria-disabled",
+                disabled_changed.then_some(disabled.then_some("true")),
+            ),
+            (
+                "tabindex",
+                disabled_changed.then_some(Some(if disabled { "-1" } else { "0" })),
+            ),
+            (
+                "disabled",
+                disabled_changed.then_some(disabled.then_some("")),
+            ),
+        ]
+        .into_iter()
+        .map(|(name, requested)| Ok((name, requested, native.read_attribute(&input, name)?)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(DomUpdateError::Dom)?;
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
 
-        let mut writes = Vec::new();
-        if placeholder_changed {
-            writes.push(("placeholder", Some(placeholder)));
-        }
-        if disabled_changed {
-            writes.extend([
-                ("aria-disabled", disabled.then_some("true")),
-                ("tabindex", Some(if disabled { "-1" } else { "0" })),
-                ("disabled", disabled.then_some("")),
-            ]);
-        }
         let result = (|| {
-            if replace_value {
-                native
-                    .write_value(&input, value)
-                    .map_err(DomUpdateError::Dom)?;
-                if native.read_value(&input).map_err(DomUpdateError::Dom)? != value {
-                    return Err(DomUpdateError::Dom(JsValue::from_str(
-                        "TextField value write rejected",
-                    )));
-                }
-                let replacement = selection.clamped_to(value);
-                replacement.apply(&input).map_err(DomUpdateError::Dom)?;
-                if native.read_selection(&input).map_err(DomUpdateError::Dom)? != replacement {
-                    return Err(DomUpdateError::Dom(JsValue::from_str(
-                        "TextField selection write rejected",
-                    )));
+            if let Some(replacement) = &replacement {
+                native.write_value(&input, value)?;
+                native.write_selection(&input, replacement)?;
+            }
+            for (name, requested, previous) in &attributes {
+                if let Some(expected) =
+                    requested.filter(|expected| *expected != previous.as_deref())
+                {
+                    native.write_attribute(&input, name, expected)?;
                 }
             }
-            write_attributes(&input, &writes)?;
             if disabled_changed
                 && disabled
                 && active_element(&self.dom.document, &shadow_roots).as_ref()
                     == Some(input.as_ref())
             {
-                input.blur().map_err(DomUpdateError::Dom)?;
+                native.blur(&input)?;
             }
-            Ok((
-                native.read_value(&input).map_err(DomUpdateError::Dom)?,
-                native.read_selection(&input).map_err(DomUpdateError::Dom)?,
-            ))
-        })();
+            // Native writes may dispatch synchronous events. Verify the final
+            // state even if the operations themselves reported success.
+            for (name, requested, previous) in &attributes {
+                if native.read_attribute(&input, name)?.as_deref()
+                    != requested.unwrap_or(previous.as_deref())
+                {
+                    return Err(JsValue::from_str(&format!(
+                        "TextField {name} write rejected"
+                    )));
+                }
+            }
+            let final_value = native.read_value(&input)?;
+            let final_selection = native.read_selection(&input)?;
+            if final_value != expected_value {
+                return Err(JsValue::from_str("TextField value write rejected"));
+            }
+            if &final_selection != replacement.as_ref().unwrap_or(&selection) {
+                return Err(JsValue::from_str("TextField selection write rejected"));
+            }
+            Ok((final_value, final_selection))
+        })()
+        .map_err(DomUpdateError::Dom);
         let (value, final_selection) = result.inspect_err(|_| {
             // Roll back while the event guard is still active, even if an
             // attribute method or selection operation failed after a write.
             if native.read_value(&input).as_ref() != Ok(&old_value) {
                 let _ = native.restore_value(&input, &old_value);
             }
-            for (name, value) in attributes.iter().rev() {
-                restore_attribute(&input, name, value.as_deref());
+            for (name, _, value) in attributes.iter().rev() {
+                native.restore_attribute(&input, name, value.as_deref());
             }
             restore_active_element(
+                &native,
                 &self.dom.document,
                 &shadow_roots,
                 active.as_ref(),
@@ -1212,24 +1253,32 @@ impl DomBindings {
         tree: &AppTree,
         id: NodeId,
         props: &mikui_runtime::TextFieldProps,
-    ) -> Result<HtmlInputElement, DomUpdateError> {
+    ) -> Result<(HtmlInputElement, Rc<NativeTextField>), DomUpdateError> {
         let targets = self.targets.borrow();
-        if !targets.text_fields.contains(&id) || !tree.get(id).unwrap().children.is_empty() {
-            return Err(DomUpdateError::UnsupportedScope(id));
-        }
+        let native = targets
+            .text_fields
+            .get(&id)
+            .filter(|_| tree.get(id).unwrap().children.is_empty())
+            .ok_or(DomUpdateError::UnsupportedScope(id))?;
         let input = targets
             .nodes
             .get(&id)
             .map(|element| element.unchecked_ref::<HtmlInputElement>())
-            .filter(|input| {
-                input.type_() == "text"
-                    && input.disabled() == props.disabled
-                    && input.placeholder() == props.placeholder
-                    && input.child_nodes().length() == 0
-            })
             .ok_or(DomUpdateError::StaleBinding(id))?;
+        let valid = || {
+            Ok(native.is_text(input)?
+                && native.read_attribute(input, "disabled")?.is_some() == props.disabled
+                && native
+                    .read_attribute(input, "placeholder")?
+                    .unwrap_or_default()
+                    == props.placeholder
+                && input.child_nodes().length() == 0)
+        };
+        if !valid().map_err(DomUpdateError::Dom)? {
+            return Err(DomUpdateError::StaleBinding(id));
+        }
         self.check_native_control_path(tree, id)?;
-        Ok(input.clone())
+        Ok((input.clone(), Rc::clone(native)))
     }
 
     fn check_native_control_path(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
@@ -1451,6 +1500,7 @@ fn can_restore_focus(element: &Element, shadow_roots: &[ShadowRoot]) -> bool {
 }
 
 fn restore_active_element(
+    native: &NativeTextField,
     document: &web_sys::Document,
     shadow_roots: &[ShadowRoot],
     previous: Option<&Element>,
@@ -1460,14 +1510,14 @@ fn restore_active_element(
         return;
     }
     if let Some(target) = focus_target.filter(|element| element.is_connected()) {
-        let _ = target.unchecked_ref::<HtmlElement>().focus();
+        let _ = native.focus(target);
     }
     // Release focus acquired during the failed write when the prior target
     // is opaque or no longer accepts focus.
     if let Some(current) =
         active_element(document, shadow_roots).filter(|current| Some(current) != previous)
     {
-        let _ = current.unchecked_ref::<HtmlElement>().blur();
+        let _ = native.blur(&current);
     }
 }
 

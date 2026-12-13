@@ -129,22 +129,20 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
   `);
   const beforeRejection = await state();
   await run(`
-    window.rangeFailure = function () {
-      HTMLInputElement.prototype.setSelectionRange.call(this, 0, 0, 'forward');
-      throw new Error('injected selection failure');
-    };
-    original.setSelectionRange = rangeFailure;
+    original.addEventListener('blur', () => original.removeAttribute('disabled'), { once: true });
   `);
-  await assert.rejects(patch('a🦊xy', 'Rejected', false), /injected selection failure/);
+  await assert.rejects(patch('a🦊xy', 'Rejected', true), /TextField disabled write rejected/);
   assert.deepEqual(await state(), beforeRejection);
-  assert.deepEqual((await state()).selection, [1, 4, 'backward']);
-  assert.equal(await run('return original.setSelectionRange === rangeFailure'), true);
-  await run('original.setSelectionRange = () => {}');
-  await assert.rejects(patch('a🦊xy', 'Rejected', false), /TextField selection write rejected/);
-  assert.deepEqual(await state(), beforeRejection);
-  await run('delete original.setSelectionRange');
+
+  await run(`
+    window.rangeFailure = () => { throw new Error('injected selection override'); };
+    original.setSelectionRange = rangeFailure;
+    original.setAttribute = () => {};
+  `);
   assert.equal(await patch('a🦊xy', 'Retried', false), true);
+  assert.equal(await run('return original.setSelectionRange === rangeFailure'), true);
   assert.deepEqual((await check('a🦊xy', 'Retried', false, 1)).selection, [1, 4, 'backward']);
+  await run('delete original.setSelectionRange; delete original.setAttribute');
 
   await run(`
     window.staleValue = () => 'stale';
