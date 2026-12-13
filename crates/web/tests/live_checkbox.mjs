@@ -55,6 +55,35 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
   await check(false, true, false, [false]);
   await clickLabel();
   await check(true, false, false, [false, true]);
+  const beforeRejection = await state();
+  for (const maskNativeState of [false, true]) {
+    await run(`
+      const { get } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'indeterminate');
+      Object.defineProperty(original, 'indeterminate', {
+        configurable: true, get: ${maskNativeState} ? () => true : get, set() {},
+      });
+    `);
+    await assert.rejects(patch(false, true, false), /Checkbox indeterminate write rejected/);
+    await run('delete original.indeterminate');
+    assert.deepEqual(await state(), beforeRejection);
+  }
+  await run(`
+    const mixed = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'indeterminate');
+    const checked = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked');
+    Object.defineProperty(original, 'indeterminate', {
+      configurable: true, get: mixed.get,
+      set(value) {
+        mixed.set.call(this, value);
+        checked.set.call(this, true);
+      },
+    });
+  `);
+  await assert.rejects(patch(false, true, false), /Checkbox checked write rejected/);
+  assert.deepEqual(await state(), beforeRejection);
+  await run("delete original.indeterminate");
+  assert.equal(await patch(false, true, false), true);
+  assert.equal((await state()).revision, beforeRejection.revision + 1);
+  await check(false, true, false, [false, true]);
   assert.equal(await patch(true, true, true), true);
   await clickLabel();
   await check(true, true, true, [false, true]);

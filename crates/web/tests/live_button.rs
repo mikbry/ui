@@ -220,9 +220,11 @@ fn preflight_rejects_stale_bindings_and_recovers_without_writes() {
     let original = attributes.map(|name| native.get_attribute(name));
     let fail = js_sys::Function::new_with_args(
         "name, value",
-        "Element.prototype.setAttribute.call(this, name, value);
+        "if (name === 'disabled') this.blur();
+         Element.prototype.setAttribute.call(this, name, value);
          if (name === 'disabled') throw new Error('test failure after native write');",
     );
+    native.focus().unwrap();
     js_sys::Reflect::set(&native, &"setAttribute".into(), fail.as_ref()).unwrap();
     assert!(matches!(
         mount.set_button_state(id, "Changed", true),
@@ -234,6 +236,7 @@ fn preflight_rejects_stale_bindings_and_recovers_without_writes() {
     assert_eq!(native.text_content().as_deref(), Some("Run"));
     assert_eq!(attributes.map(|name| native.get_attribute(name)), original);
     assert!(!native.disabled());
+    assert_eq!(document().active_element().as_ref(), Some(native.as_ref()));
     js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap();
     assert!(mount.set_button_state(id, "Changed", true).unwrap());
     assert!(native.disabled());

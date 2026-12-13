@@ -437,13 +437,18 @@ fn throwing_dom_write_is_a_failure_negative_and_retry_preserves_tree_and_payload
     assert!(mount.set_text_class(id, "font-bold").unwrap());
     // The empty-class removal path is fallible too.
     assert_eq!(watch.count(), 1);
+    let fail = js_sys::Function::new_with_args(
+        "name",
+        "Element.prototype.removeAttribute.call(this, name);
+         throw new Error('injected failure after class removal');",
+    );
     js_sys::Reflect::set(&target, &"removeAttribute".into(), &fail).unwrap();
     let revision = mount.tree().subtree_revision(id);
     assert!(matches!(
         mount.set_text_class(id, ""),
         Err(DomUpdateError::Dom(_))
     ));
-    assert_eq!(watch.count(), 0);
+    assert_eq!(watch.count(), 2);
     assert_eq!(mount.tree().subtree_revision(id), revision);
     assert_eq!(target.class_name(), "font-bold");
     js_sys::Reflect::delete_property(target.as_ref(), &"removeAttribute".into()).unwrap();
