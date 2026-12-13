@@ -17,23 +17,25 @@ root = Path.cwd()
 host_features = '--host-features' in sys.argv
 retry_failed = '--retry-failed' in sys.argv
 opacity = '--opacity' in sys.argv
+card = '--card' in sys.argv
 gpu_only = '--gpu-only' in sys.argv
-study = 'opacity' if opacity else 'embedded'
+study = 'card' if card else 'opacity' if opacity else 'embedded'
 base = Path('target/precision-464') / study
 out = root / base / ('gpu-validation' if gpu_only else
                      'host-feature-validation' if host_features else
                      'validation-rechecks' if retry_failed else 'validation')
-target_cache = 'target/opacity-native' if opacity else 'target/embedded-native'
+target_cache = f'target/{study}-native'
 out.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, CARGO_BUILD_JOBS='2', CARGO_INCREMENTAL='0',
            CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_TEST_DEBUG='0',
            CARGO_TARGET_DIR=str(root / target_cache),
            TMPDIR=str(out))
-if opacity:
+if opacity or card:
     env.update(CARGO_PROFILE_DEV_STRIP='none', CARGO_PROFILE_TEST_STRIP='none',
                RUST_TEST_THREADS='2')
 stable_cargo = Path(subprocess.check_output(
-    ['rustup', 'which', '--toolchain', 'stable', 'cargo'], text=True).strip())
+    ['rustup', 'which', *(['--toolchain', 'stable'] if os.uname().sysname == 'Darwin' else []),
+     'cargo'], text=True).strip())
 env['PATH'] = str(stable_cargo.parent) + os.pathsep + env['PATH']
 if os.uname().sysname == 'Darwin':
     env['DEVELOPER_DIR'] = '/Library/Developer/CommandLineTools'
@@ -114,6 +116,18 @@ if retry_failed:
 manifest = {'environment': {k: env[k] for k in ['CARGO_BUILD_JOBS', 'CARGO_INCREMENTAL',
             'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG']},
             'target': target_cache, 'checks': []}
+if card:
+    manifest['compiler'] = subprocess.check_output(['rustc', '-V'], env=env, text=True).strip()
+    manifest['source_sha256'] = {
+        p: hashlib.sha256((root / p).read_bytes()).hexdigest()
+        for p in ['Cargo.toml', 'Cargo.lock',
+                  'crates/wgpu/src/render/precision_card_gpu.rs',
+                  'crates/wgpu/src/render/precision_embedded_gpu.rs',
+                  'crates/wgpu/src/render/precision_embedded_layers_gpu.rs',
+                  'crates/wgpu/src/render/embedded.rs',
+                  'crates/wgpu/src/render/embedded_backdrop.rs',
+                  'crates/wgpu/src/render/embedded_layers.rs']
+    }
 for i, command in enumerate(commands):
     log = out / f'{i:03}.log'
     step_env = dict(env)

@@ -973,3 +973,6 @@ fn actual_embedded_blur_snapshot_and_host_resolve() {
 
 #[path = "precision_embedded_layers_gpu.rs"]
 mod layers;
+
+#[path = "precision_card_gpu.rs"]
+mod card_visibility;
