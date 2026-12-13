@@ -132,9 +132,10 @@ Full system Chrome 158.0.8127.108 passed the exact path-remapped bundle on an
 unrestricted macOS host. Each scale recorded 42 accessibility snapshots and 121
 trusted events. Both semantic negative controls removed the live invalid state
 and were rejected, then passed again after restoration. The final bundle
-checksums matched before and after the run. The
-[browser status](browser-status.json) and [compressed AX evidence](browser-measurements.json.gz)
-retain the measured results. The probe sends the Enter text payload required
+checksums matched before and after the run. The [browser status](browser-status.json)
+records the measured results and archive digest. The reproduction above writes
+the full accessibility snapshots and event records to the local target directory.
+The probe sends the Enter text payload required
 for native Chromium button activation. This run covers browser AX output and
 the measured controls; screen-reader announcements require a physical test.
 

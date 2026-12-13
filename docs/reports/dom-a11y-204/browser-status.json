@@ -17,10 +17,6 @@
     }
   ],
   "semanticNegativeControlsRejected": 2,
-  "rawArtifact": {
-    "path": "browser-measurements.json.gz",
-    "sha256": "4973795c779231a51754b5a8a730a3d9817f28ae5cb125716e233ca8398d14b8"
-  },
   "earlierSandboxAttempt": {
     "fixture": "examples/web-recipe-smoke/contrast.html",
     "backend": "default DOM",
@@ -33,5 +29,9 @@
       "code": "ERR_ASSERTION",
       "reason": "Chrome framework library load denied by filesystem sandbox"
     }
+  },
+  "capture": {
+    "output": "target/dom-a11y-probe/measurements.json",
+    "archivedGzipSha256": "4973795c779231a51754b5a8a730a3d9817f28ae5cb125716e233ca8398d14b8"
   }
 }
