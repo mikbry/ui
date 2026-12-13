@@ -59,6 +59,35 @@ loop. It leaves pending tree dirtiness intact. Worker ingress/wake (#272),
 theme selection (#204), and custom projections (#597) remain separate. See
 the [scope and verification record](../../docs/design/2026-12-12-dom-live-text-update.md).
 
+## Retained Button state (#296)
+
+`DomMount::set_button_state(id, label, disabled)` updates an ordinary leaf
+Button under the mounted Root or an ordinary View. It keeps the native button,
+variant, class and action. Label changes preserve focus on an enabled button.
+Disabling uses the native disabled state and follows the browser's focus
+behavior. An initially disabled Button can be enabled through the same API.
+
+Get the Button's `NodeId` from `tree()` or from a retained insertion. Release
+the tree read guard before calling the update. The original mount surface,
+target and ancestor bindings must validate even when the requested state is
+equal. Equal state returns `Ok(false)` without advancing revisions or writing
+to the DOM. A changed state advances the runtime revision once and preserves
+pending dirtiness. Restoring a disturbed DOM binding allows a retry.
+
+Run the browser suite with `wasm-pack test --headless --chrome crates/web --locked`.
+For trusted keyboard and pointer checks, start a ChromeDriver matching Chrome
+with `chromedriver --port=9515` in a separate terminal. Use a `wasm-bindgen` CLI
+matching the version in `Cargo.lock`.
+
+```sh
+wasm=$(cargo test -p mikui-web --target wasm32-unknown-unknown --test live_button \
+  --no-run --locked --message-format=json | jq -r \
+  'select(.reason == "compiler-artifact" and .target.name == "live_button") | .executable // empty')
+fixture=$(mktemp -d)
+wasm-bindgen --target web --out-name fixture --out-dir "$fixture" "$wasm"
+node crates/web/tests/live_button.mjs "$fixture"
+```
+
 ## Keyed sibling permutations (#296)
 
 `DomMount::reorder_children(parent, &ids)` permutes a complete mounted sibling

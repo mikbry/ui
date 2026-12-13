@@ -22,7 +22,7 @@
 //! (the round-7 anti-pattern) means the renderer never knows when to
 //! redraw. Actions propagate the dirty signal; arbitrary captured application
 //! state is not automatically projected into props. [`Mikui::mount`] returns
-//! a retained [`crate::DomMount`] for explicit Text updates and sibling
+//! a retained [`crate::DomMount`] for explicit Text and Button updates and sibling
 //! permutations and supported child insertion/removal (#296).
 
 use crate::app::WebApp;
@@ -93,7 +93,7 @@ impl Mikui {
         self.mount_with_capture(true)
     }
 
-    fn mount_with_capture(self, retain_checkboxes: bool) -> Result<crate::DomMount, JsValue> {
+    fn mount_with_capture(self, retain_controls: bool) -> Result<crate::DomMount, JsValue> {
         // Clear the loading message
         self.app.borrow().renderer().clear();
 
@@ -104,7 +104,7 @@ impl Mikui {
         let tree_rc = Rc::new(RefCell::new(tree));
 
         let (wrapper, targets) =
-            crate::live_update::capture_targets(&tree_rc, retain_checkboxes, || {
+            crate::live_update::capture_targets(&tree_rc, retain_controls, || {
                 let tree_ref = tree_rc.borrow();
                 render_tree(
                     &tree_ref,
