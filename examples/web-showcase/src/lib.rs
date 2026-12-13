@@ -1,9 +1,12 @@
+mod sidebar;
+
 use showcase_common::create_showcase_ui;
 use wasm_bindgen::prelude::*;
 
 pub fn run_showcase() -> Result<(), JsValue> {
     web_sys::console::log_1(&"mikui: Creating web app...".into());
-    mikui::run!(create_showcase_ui, web)
+    mikui::run!(create_showcase_ui, web)?;
+    sidebar::mount()
 }
 
 #[wasm_bindgen(start)]

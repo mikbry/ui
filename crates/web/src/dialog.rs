@@ -1180,6 +1180,12 @@ impl WebDialog {
     pub fn is_open(&self) -> bool {
         self.projection.borrow().model.is_open()
     }
+
+    pub(crate) fn is_uncovered(&self) -> bool {
+        let p = self.projection.borrow();
+        let top = p.layer.stack.borrow().top_node();
+        top.is_none_or(|top| top == p.node)
+    }
     /// A life token for discarding pending application completions after reopen.
     pub fn generation(&self) -> Option<u64> {
         let p = self.projection.borrow();
