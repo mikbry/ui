@@ -6,14 +6,14 @@
 re-export the same types. The follow-up DOM announcement adapter described below
 uses that lifecycle directly, without conversion or a second state machine.
 
-## Coverage audit (2026-12-12)
+## Coverage audit (2026-12-13)
 
 | Surface | Before this slice | After this slice |
 | --- | --- | --- |
 | Core | Shared lifecycle from #720 | Same `ToastStack`, `ToastId`, `ToastTarget`, `Toast`, and `ToastVariant`; no new schema |
 | WGPU | Immediate `toast_stack` and `toast_history`, severity theme tokens, hit targets | Same renderer and public paths, consuming core state |
 | DOM | Accessible announcement adapter from #733 | Owned interactive `WebToastStack`, composing the same announcer |
-| Console | No Toast projection or input adapter | Remains follow-up work |
+| Console | No Toast projection or input adapter | Bounded caller-owned [Console recipe](../crates/console/examples/toast/README.md), using the same lifecycle |
 
 For #597's public three-backend bar, DOM is the default web implementation
 ([ADR 0013](architecture/0013-mkui-goal-and-three-backend-bar.md)). The current
@@ -22,16 +22,16 @@ source is ahead of the tracker's original coverage snapshot:
 | Control family | Current shared/backend contract | Remaining gap |
 | --- | --- | --- |
 | Tooltip | Shared controlled `"tooltip"` custom node and headless `TooltipState`; WGPU atom, DOM projection/binding, console description rows | Integrated host input ownership still varies by backend; see [Tooltip contract](tooltip.md) |
-| Menu | Shared headless menu/overlay primitives, flat `MenuList`, and limited `ContextMenu` projections | Full Menubar/Dropdown/submenu and positioned popup integration |
-| Toast | Shared core lifecycle, WGPU stack/history, DOM announcement and this interactive mount | Custom-node lowering, console projection, integrated three-backend component |
+| Menu | Shared headless menu/overlay primitives, flat `MenuList`, limited `ContextMenu` and bounded DOM/WGPU/Console Dropdown recipes | Menubar, nested menus and integrated shared-tree projection |
+| Toast | Shared core lifecycle, WGPU stack/history, DOM announcement/interactive mount and bounded Console recipe | Custom-node lowering and integrated three-backend component |
 
 The shared overlay dependency [#271](https://github.com/mikbry/ui/issues/271)
 is closed. This in-flow Toast list has no anchored placement or modal dismissal
 scope; Tooltip and positioned Menu integration keep using the shared overlay
 primitives.
 
-This slice touches only the DOM Toast seam. It does not change parity fixtures,
-console retained-layout paths, WGPU MenuList, shared WGPU walkers, or App routing.
+The DOM mount and isolated Console recipe leave parity fixtures, Console
+retained-layout paths, WGPU MenuList, shared WGPU walkers and App routing unchanged.
 
 The shipped lifecycle has dismiss, mark-read, minimise/restore, derived unread
 count, history visibility, and a 50-entry history cap. Active storage is oldest
@@ -47,9 +47,10 @@ Repeated/late dismissal is harmless. No timer ownership moves into a renderer.
 `ToastTarget` describes the existing row controls; a user-defined action button
 and its callback are not part of the shipped API.
 
-The WGPU renderer has no Toast live-announcement adapter. Console Toast
-announcements remain follow-up work. Neither the core lifecycle nor the DOM
-announcement adapter adds motion or changes timing based on reduced motion.
+The WGPU renderer has no Toast live-announcement adapter. The Console recipe
+exposes visible announcement/expiry status without moving unrelated host focus;
+spoken terminal accessibility remains unverified. Neither the core lifecycle
+nor the projections change timing based on reduced motion.
 
 ## DOM announcement lifecycle
 
@@ -144,7 +145,10 @@ announcements. Text is inserted literally and the projection adds no motion.
 
 ## Remaining projection gap
 
-Shared-tree integration still needs a custom-node schema and terminal rows.
+Shared-tree integration still needs a custom-node schema. The isolated Console
+recipe now supplies terminal rows and keyboard browsing through the same core
+lifecycle, with host-owned expiry and bounded stacking; it does not lower
+through the shared tree.
 The explicit DOM seam above does not lower through `NodeKind::Custom`, so it
 does not complete #597's three-backend contract. Future integration should keep
 stable row IDs and separate announcements from history display. Decorative
