@@ -300,6 +300,10 @@ impl MenuListBuilder {
         }
     }
 
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
     pub fn item(mut self, label: impl Into<String>) -> Self {
         self.items.push(MenuListItem::new(label));
         self

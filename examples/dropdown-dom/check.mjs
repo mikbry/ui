@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const target = resolve(root, 'target/dropdown-dom-browser');
 const testCase = process.argv.find(arg => arg.startsWith('--case='))?.slice(7) ?? 'all';
-assert(['all', 'cross-mount', 'outside-press', 'focus-departure'].includes(testCase));
+assert(['all', 'nested', 'cross-mount', 'outside-press', 'focus-departure'].includes(testCase));
 await mkdir(target, { recursive: true });
 await readFile(resolve(root, 'target/dropdown-dom-pkg/dropdown_dom_bg.wasm'));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -112,8 +112,9 @@ async function run() {
     const focus = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
     const active = selector => evaluate(`document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
     const selected = index => evaluate(`recipe.selected(${index})`);
+    const center = selector => evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
     const click = async selector => {
-      const r = await evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+      const r = await center(selector);
       await send('Input.dispatchMouseEvent', {type:'mousePressed', ...r, button:'left', clickCount:1});
       await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...r, button:'left', clickCount:1});
     };
@@ -121,7 +122,156 @@ async function run() {
     assert.equal(await evaluate(`new Set(Array.from(document.querySelectorAll('[id]')).map(e=>e.id)).size === document.querySelectorAll('[id]').length`),true,'independent unique IDs');
     const open = index => evaluate(`recipe.is_open(${index})`);
     const actions = () => evaluate(`document.querySelector('#actions').textContent`);
-    const row = (id, index) => `#${id} [role=menuitem]:nth-child(${index+1})`;
+    const row = (id, index) => `#${id} > [role=menu] > :nth-child(${index+1} of [role=menuitem])`;
+    if (testCase === 'all' || testCase === 'nested') {
+      const branch = row('nested', 0);
+      const submenu = owner => `${owner} + [role=menu]`;
+      const childRow = (owner, index) => `${submenu(owner)} > [role=menuitem]:nth-child(${index+1})`;
+      const expanded = owner => evaluate(`document.querySelector(${JSON.stringify(owner)}).getAttribute('aria-expanded') === 'true'`);
+      const expectChildClosed = async owner => {
+        assert(!await expanded(owner));
+        assert(await evaluate(`document.querySelector(${JSON.stringify(submenu(owner))}).hidden`));
+      };
+      await focus('#nested button');
+      await key('Enter');
+      assert(await active(branch));
+      await expectChildClosed(branch);
+      await key('ArrowRight');
+      assert(await expanded(branch));
+      assert(await active(childRow(branch, 1)), 'Right opens the child at its first enabled action');
+      assert.equal(await actions(), '', 'opening a branch fires neither list callback');
+      assert(await evaluate(`(() => {
+        const owner = document.querySelector(${JSON.stringify(branch)});
+        const menu = owner.nextElementSibling;
+        return owner.getAttribute('aria-haspopup') === 'menu' &&
+          owner.getAttribute('aria-controls') === menu.id &&
+          menu.getAttribute('aria-labelledby') === owner.id &&
+          [menu, ...menu.children].every(element => element.tabIndex === -1);
+      })()`), 'submenu is named, owned and outside the Tab order');
+      const ax = (await send('Accessibility.getFullAXTree')).nodes.filter(n => !n.ignored);
+      const menuAx = ax.find(n => n.role?.value === 'menu' && n.name?.value === 'Export');
+      assert(menuAx && menuAx.parentId === ax.find(n => n.role?.value === 'menu' && n.name?.value === 'nested').nodeId,
+        'AX exposes the submenu inside its root menu');
+      assert(ax.some(n => n.role?.value === 'menuitem' && n.name?.value === 'Unsupported format'
+        && n.properties?.some(p => p.name === 'disabled' && p.value.value)), 'AX exposes disabled child');
+      assert.equal(ax.filter(n => n.role?.value === 'menu').length, 2, 'only the active path is visible to AX');
+
+      await key('ArrowUp');
+      assert(await active(childRow(branch, 2)), 'child Up wraps past the disabled row');
+      assert.equal(await selected(11), 0, 'child navigation leaves the parent selection on its owner');
+      await key('ArrowDown');
+      assert(await active(childRow(branch, 1)), 'child Down wraps independently');
+      await key('ArrowRight');
+      assert(await active(childRow(branch, 1)), 'Right on a leaf leaves focus in place');
+      await key('ArrowLeft');
+      await expectChildClosed(branch);
+      assert(await active(branch), 'Left restores focus to the parent item');
+      await key(' ', 'Space');
+      assert(await expanded(branch), 'Space opens the branch');
+      await key('Escape');
+      await expectChildClosed(branch);
+      assert(await open(11) && await active(branch), 'first Escape closes only the child');
+      await key('Escape');
+      assert(!await open(11) && await active('#nested button'), 'second Escape restores the root trigger');
+
+      await key('Enter');
+      await key('Enter');
+      await key('Enter');
+      assert.equal(await actions(), 'nested-export:1;', 'keyboard activation invokes only the child action, once');
+      assert(!await open(11) && await active('#nested button'));
+      await click('#nested button');
+      await click(row('nested', 1));
+      await expectChildClosed(row('nested', 1));
+      assert(await active(branch), 'disabled branch cannot open or take pointer focus');
+      await focus(row('nested', 1)); await key('ArrowRight'); await key('Enter');
+      await expectChildClosed(row('nested', 1));
+      await expectChildClosed(branch);
+      assert(await active(row('nested', 1)), 'a directly focused disabled branch cannot open any child');
+      await click(branch);
+      assert(await active(childRow(branch, 1)), 'trusted pointer opens the branch');
+      await click(childRow(branch, 0));
+      assert(await expanded(branch) && await active(childRow(branch, 1)), 'disabled child keeps the menu and focus intact');
+      await focus(childRow(branch, 0)); await key('Enter');
+      assert(await expanded(branch) && await active(childRow(branch, 0)), 'a directly focused disabled child cannot confirm');
+      assert.equal(await actions(), 'nested-export:1;');
+      await focus(childRow(branch, 1));
+      await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...await center(row('nested', 2))});
+      assert(await expanded(branch) && await active(childRow(branch, 1)), 'moving over a parent leaf does not steal child ownership');
+      await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...await center(childRow(branch, 2))});
+      assert(await active(childRow(branch, 2)), 'pointer movement highlights within the child');
+      await click(branch);
+      assert.equal(await actions(), 'nested-export:1;', 'clicking the open branch never confirms its highlighted child');
+      assert(await active(childRow(branch, 2)), 'clicking the open branch preserves its child selection');
+      await click(childRow(branch, 1));
+      assert.equal(await actions(), 'nested-export:1;nested-export:1;', 'trusted pointer invokes the child action once');
+      await expectChildClosed(branch);
+      assert(!await open(11) && await active('#nested button'));
+
+      await click('#nested button'); await click(branch);
+      const more = row('nested', 4);
+      await click(more);
+      await expectChildClosed(branch);
+      assert(await active(childRow(more, 0)), 'clicking a different branch replaces the child');
+      await click(row('nested', 2));
+      assert.equal(await actions(), 'nested-export:1;nested-export:1;nested:2;', 'root leaf stays routed to the root callback');
+      assert(!await open(11) && await active('#nested button'));
+
+      await click('#nested button');
+      const empty = row('nested', 3);
+      await click(empty);
+      assert(await active(submenu(empty)), 'an empty child focuses its menu container');
+      await key('Enter');
+      assert(await expanded(empty), 'an empty child cannot confirm');
+      await key('ArrowLeft');
+      assert(await active(empty));
+      await key('Escape');
+
+      await click('#nested button'); await click(branch);
+      await key('Tab');
+      assert(!await open(11) && await active('#nested-peer button'), 'Tab leaves both levels through native traversal');
+      await click('#nested button'); await click(branch);
+      await click('#before');
+      assert(!await open(11) && await active('#before'), 'outside pointer dismisses the entire path');
+      await click('#nested button'); await click(branch);
+      await focus('#after');
+      assert(!await open(11) && await active('#after'), 'outside focus dismisses the entire path');
+
+      await click('#nested button'); await click(branch);
+      await click('#nested-peer button');
+      assert(!await open(11) && await open(12), 'another mount owns its own subtree');
+      const peerBranch = row('nested-peer', 0);
+      await click(peerBranch);
+      assert(await active(childRow(peerBranch, 1)));
+      await expectChildClosed(branch);
+      await key('Escape'); await key('Escape');
+      await click('#nested button'); await click(branch);
+      await click(childRow(branch, 2));
+      assert(!await open(11) && await open(12), 'a child callback can synchronously open another mount');
+      assert(await active(peerBranch), 'closing the old tree preserves the new mount focus');
+      assert.equal(await actions(), 'nested-export:1;nested-export:1;nested:2;nested-export:2;');
+      await key('Escape');
+
+      await send('Emulation.setDeviceMetricsOverride', {width:500,height:420,deviceScaleFactor:1,mobile:false});
+      await evaluate(`document.querySelector('#nested').style.cssText='position:fixed;right:4px;top:24px'`);
+      await click('#nested button');
+      await key('ArrowRight');
+      assert(await evaluate(`(() => {
+        const owner=document.querySelector(${JSON.stringify(branch)}); const m=owner.nextElementSibling.getBoundingClientRect();
+        return m.left>=0 && m.right<=owner.getBoundingClientRect().left && m.top>=0 && m.bottom<=420;
+      })()`), 'submenu flips and clamps at the viewport edge');
+      await evaluate('recipe.unmount(11)');
+      assert(!await open(11));
+      assert.equal(await evaluate(`document.querySelector('#nested')`), null, 'unmount removes both levels');
+      await send('Emulation.clearDeviceMetricsOverride');
+      await click('#nested-peer button'); await click(peerBranch);
+      assert(await active(childRow(peerBranch, 1)), 'remaining mount still owns and focuses its child');
+      await evaluate(`recipe.unmount(12); document.querySelector('#actions').textContent = ''`);
+      await delay(20);
+      const input = await evaluate('window.inputEvents');
+      assert(input.some(e => e.trusted && e.key === 'ArrowRight' && e.prevented), 'trusted Right opened a child');
+      assert(input.some(e => e.trusted && e.click && e.role === 'menuitem'), 'trusted pointer click on a menu row');
+      console.log('PASS nested Dropdown DOM/AX, trusted activation, focus return, placement and mount ownership');
+    }
     if (testCase === 'all' || testCase === 'outside-press') {
       await evaluate(`window.outsidePresses = 0;
         const outside = document.createElement('div'); outside.id = 'outside';

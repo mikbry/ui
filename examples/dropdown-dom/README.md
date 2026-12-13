@@ -1,16 +1,19 @@
 # DOM Dropdown recipe under #597
 
-This bounded, one-level action menu mounts the existing
+This action menu mounts the shared
 `mikui_core::headless::Dropdown` through `mikui_web::dropdown::WebDropdown`.
-The shared #271 `OverlayBinding`, `OverlayStack` and `place_anchored` own
-keyboard navigation, Escape/Tab dismissal, outside/focus-loss predicates
-and trigger-relative placement. Activation invokes the model's guarded
+The root and its one open submenu share a #271 overlay entry. The shared
+`OverlayBinding`, `OverlayStack` and `place_anchored` drive root dismissal,
+focus-loss dismissal and anchored placement. Activation invokes the model's guarded
 confirmation without borrowing the shared stack, then removes only that
 mount's entry. A callback can destroy another mount or open another menu;
-cleanup preserves the new menu's overlay and focus. Pointer highlight uses
-the model's guarded `select_index`; disabled and invalid indices cannot
-replace its highlight.
-No flat `MenuList` projection changes are needed.
+cleanup preserves the new menu's overlay and focus.
+
+Use `Dropdown::builder().submenu(label, menu_list)` to add a root branch.
+Each child `MenuList` owns its own actions and receives its local row indices
+in `on_select`. The root callback receives root row indices. Opening a
+branch runs neither callback. Choosing a leaf closes both levels and
+returns focus to the root trigger.
 
 Create one `WebDropdownLayer` for the document and pass it to every independent
 mount. Each owner creates its own native trigger button, menu and rows. The
@@ -23,20 +26,26 @@ not synchronously query or update it. Remount to change rows; hosts must not
 externally mutate owned DOM or IDs.
 
 Enter/Space use the native trigger button's click activation. Down opens the
-first enabled action; Up opens the last. Up/Down in the menu wrap and skip
-disabled actions. Enter/Space confirm exactly once and return focus. Escape
-returns focus without confirming. Tab/Shift+Tab dismiss and let browser
+first enabled action. Up opens the last. Up/Down wrap and skip disabled
+rows within the focused level. Right, Enter, Space or a pointer click on
+a branch opens its submenu and focuses its first enabled row. Left or
+Escape in the child returns focus to its parent item. Escape in the root
+returns focus to the trigger. Tab/Shift+Tab dismiss both levels and let browser
 traversal continue from the trigger. Outside pointer presses close before
 native pointer focus runs; focus loss preserves the new focus destination.
 Outside pointerdown and focusin are captured before descendant handlers can
-stop propagation. Window blur also dismisses. Empty/all-disabled menus focus
+stop propagation. Hit testing uses DOM ownership for both surfaces. Pointer
+movement highlights rows in the active level. Clicking another branch
+replaces the child. Window blur also dismisses. Empty/all-disabled menus focus
 their menu container and cannot confirm. Disabled rows cannot acquire pointer
-focus. Closed menus are hidden from tab order and accessibility. The menu is named by its trigger;
-rows expose `menuitem` and `aria-disabled`. No spoken screen-reader acceptance
-is implied by browser accessibility-tree checks.
+focus. Closed menus are hidden. The child menu follows its parent item in the
+root menu, and each menu takes its accessible name from the item or button
+that opens it. Branches expose `aria-haspopup`, `aria-expanded` and
+`aria-controls`. [WAI-ARIA Menu and Menubar Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/)
 
-The popup uses fixed viewport coordinates with #271 flipping/clamping. Resize
-and captured scroll update placement. The fixture supplies styling, size limits
+The popups use fixed viewport coordinates with #271 flipping and clamping.
+The child prefers the right of its parent row. Resize and captured scroll
+update placement. The fixture supplies styling, size limits
 and visible focus outlines; consumers should provide equivalent CSS and avoid
 transformed/clipping ancestors that change fixed-position coordinates. This
 recipe's layer manages its Dropdown mounts only; composing it with a modal or
@@ -58,8 +67,10 @@ Tab/Shift+Tab, outside press/focus loss, viewport-edge placement, scroll,
 independent owners and stale-listener detection after unmount. `--serve` prints
 a URL for manual use. Workspace validation is separate from browser acceptance.
 
-Run `--case=outside-press`, `--case=focus-departure` or `--case=cross-mount`
-for independent regressions. The first uses a nonfocusable outside target
+Run `--case=nested` for the nested DOM and accessibility checks with trusted
+keyboard and pointer input. Run `--case=outside-press`,
+`--case=focus-departure` or `--case=cross-mount` for independent flat-menu
+regressions. The outside-press test uses a nonfocusable outside target
 that stops pointerdown and prevents native focus; the second moves focus
 without any outside pointer event and stops focusin. Cross-mount actions
 destroy another mounted owner and synchronously activate another menu via
@@ -70,8 +81,7 @@ Enter, Space and pointer input. All cases run in the default full fixture.
 This advances [#597](https://github.com/mikbry/ui/issues/597); it does not finish
 its three-backend contract. Further work stays on that existing issue:
 
-- Submenus and Menubar: nested trigger ownership, directional navigation,
-  nested placement, dismissal order and focus recovery.
+- Menubar and submenu projection in other backends.
 - Native/WGPU and console Dropdown projections with actual host input and
   accessibility acceptance; existing flat lists/conformance harnesses alone
   do not establish these projections.
@@ -83,7 +93,7 @@ its three-backend contract. Further work stays on that existing issue:
 This recipe adds no canvas worker #272 plumbing, #583 Sheet, or #296 live DOM
 updates. No public tracker mutation is part of this local change.
 
-## Local verification
+## Verification of the original flat recipe
 
 The macOS run passed locked full-workspace tests (including doctests), build
 and strict all-target Clippy. Aggregate commands excluded `console-showcase`,

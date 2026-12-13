@@ -1,5 +1,5 @@
 //! Isolated DOM Dropdown acceptance recipe under #597.
-use mikui_core::headless::Dropdown;
+use mikui_core::headless::{Dropdown, MenuList};
 use mikui_web::dropdown::{WebDropdown, WebDropdownLayer};
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -21,6 +21,8 @@ pub fn start() -> Result<(), JsValue> {
         "space-victim",
         "cross-pointer",
         "pointer-victim",
+        "nested",
+        "nested-peer",
     ] {
         let model = match id {
             "disabled" => Dropdown::builder().item_disabled("Unavailable").build(),
@@ -28,6 +30,35 @@ pub fn start() -> Result<(), JsValue> {
             "self-removing" => Dropdown::builder()
                 .item("Remove this menu")
                 .on_select(|_| unmount(4))
+                .build(),
+            "nested" | "nested-peer" => Dropdown::builder()
+                .submenu(
+                    "Export",
+                    MenuList::builder()
+                        .item_disabled("Unsupported format")
+                        .items(["Copy", "Save and open peer"])
+                        .on_select(move |i| {
+                            record_action(&format!("{id}-export"), i);
+                            if id == "nested" && i == 2 {
+                                click_trigger("nested-peer");
+                            }
+                        })
+                        .build(),
+                )
+                .submenu_disabled(
+                    "Unavailable",
+                    MenuList::builder().item("Hidden action").build(),
+                )
+                .item("Print")
+                .submenu("Empty", MenuList::builder().build())
+                .submenu(
+                    "More",
+                    MenuList::builder()
+                        .item("Duplicate")
+                        .on_select(move |i| record_action(&format!("{id}-more"), i))
+                        .build(),
+                )
+                .on_select(move |i| record_action(id, i))
                 .build(),
             "cross-enter" | "cross-space" | "cross-pointer" => Dropdown::builder()
                 .item("Remove another menu")
@@ -42,17 +73,7 @@ pub fn start() -> Result<(), JsValue> {
                     if i == 1 {
                         // Synchronously activate a different projection while
                         // the confirming projection's listener is still live.
-                        use wasm_bindgen::JsCast;
-                        web_sys::window()
-                            .unwrap()
-                            .document()
-                            .unwrap()
-                            .query_selector("#tools button")
-                            .unwrap()
-                            .unwrap()
-                            .dyn_into::<web_sys::HtmlElement>()
-                            .unwrap()
-                            .click();
+                        click_trigger("tools");
                     }
                 })
                 .build(),
@@ -73,6 +94,20 @@ pub fn start() -> Result<(), JsValue> {
     }
     MENUS.with(|m| *m.borrow_mut() = menus);
     Ok(())
+}
+
+fn click_trigger(id: &str) {
+    use wasm_bindgen::JsCast;
+    web_sys::window()
+        .unwrap()
+        .document()
+        .unwrap()
+        .query_selector(&format!("#{id} button"))
+        .unwrap()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap()
+        .click();
 }
 
 fn record_action(id: &str, i: usize) {
