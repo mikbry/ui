@@ -29,3 +29,7 @@ test = true
 [[example]]
 name = "dropdown"
 test = true
+
+[[example]]
+name = "toast"
+test = true
