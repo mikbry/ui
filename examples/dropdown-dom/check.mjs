@@ -342,6 +342,17 @@ async function run() {
       assert(!await open(11) && await active('#after'), 'outside focus dismisses the entire path');
 
       await click('#nested button'); await click(branch);
+      const peerStyle = await evaluate(`(() => {
+        const peer = document.querySelector('#nested-peer');
+        const style = peer.style.cssText;
+        // Keep this trigger outside the raised menu when exercising a
+        // real pointer-driven handoff between owners.
+        peer.style.cssText = 'position:fixed;left:24px;top:24px';
+        return style;
+      })()`);
+      const peerPoint = await center('#nested-peer button');
+      assert(await evaluate(`document.elementFromPoint(${peerPoint.x}, ${peerPoint.y})
+        .closest('button') === document.querySelector('#nested-peer button')`));
       await click('#nested-peer button');
       assert(!await open(11) && await open(12), 'another mount owns its own subtree');
       const peerBranch = row('nested-peer', 0);
@@ -349,6 +360,7 @@ async function run() {
       assert(await active(childRow(peerBranch, 1)));
       await expectChildClosed(branch);
       await key('Escape'); await key('Escape');
+      await evaluate(`document.querySelector('#nested-peer').style.cssText = ${JSON.stringify(peerStyle)}`);
       await click('#nested button'); await click(branch);
       await click(childRow(branch, 2));
       assert(!await open(11) && await open(12), 'a child callback can synchronously open another mount');
