@@ -286,7 +286,7 @@ pub fn issue_296_mount(_canvas: HtmlCanvasElement, _windowed: bool) {
                         .disabled(true)
                         .on_press(|| CALLS.set(CALLS.get() + 1)),
                 )
-                .child(Button::new("Next")),
+                .child(Button::new("Next").on_press(|| {})),
         )
         .mount()
         .unwrap();

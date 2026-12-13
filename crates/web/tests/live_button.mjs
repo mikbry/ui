@@ -19,6 +19,8 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
     assert.equal(snapshot.calls, calls);
     assert.equal(await run(`return original === document.querySelector('#after + div button')
       && original.nextElementSibling === next && original.type === 'button'`), true);
+    assert.deepEqual(await run(`return [original.getAttribute('aria-label'),
+      original.getAttribute('aria-disabled')]`), [label || null, disabled ? 'true' : null]);
     return snapshot;
   };
   const button = await session('/element', 'POST', { using: 'css selector', value: '#after + div button' });

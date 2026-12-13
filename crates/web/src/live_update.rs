@@ -474,16 +474,51 @@ impl DomMount {
             return Ok(false);
         }
 
+        let mut next = node.clone();
+        let NodeKind::Button(props) = &mut next.kind else {
+            unreachable!("validated Button binding");
+        };
+        props.label = label.to_owned();
+        props.disabled = disabled;
+        let semantics = mikui_runtime::access_semantics(&next);
+        let projected = mikui_a11y::aria_attributes_for_semantics(&semantics).attribute_pairs();
+        let attributes = ["aria-label", "aria-disabled", "tabindex", "disabled"];
+        let old_attributes = attributes.map(|name| button.get_attribute(name));
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
-        // Change the native boolean attribute before the infallible label
-        // write. Disabling may synchronously blur the Button.
-        if disabled_changed {
-            if disabled {
-                button.set_attribute("disabled", "")
+        // Write the native disabled state last: it can synchronously blur the
+        // Button, and the rest of the DOM mutation must already be valid.
+        for (index, name) in attributes.iter().enumerate() {
+            let value = if *name == "disabled" {
+                disabled.then_some("")
             } else {
-                button.remove_attribute("disabled")
+                projected
+                    .iter()
+                    .find(|(attribute, _)| attribute == name)
+                    .map(|(_, value)| value.as_str())
+            };
+            if old_attributes[index].as_deref() == value {
+                continue;
             }
-            .map_err(DomUpdateError::Dom)?;
+            let result = match value {
+                Some(value) => button.set_attribute(name, value),
+                None => button.remove_attribute(name),
+            };
+            if let Err(error) = result {
+                for (name, old_value) in attributes[..index]
+                    .iter()
+                    .zip(&old_attributes[..index])
+                    .rev()
+                {
+                    if button.get_attribute(name) == *old_value {
+                        continue;
+                    }
+                    let _ = match old_value {
+                        Some(value) => button.set_attribute(name, value),
+                        None => button.remove_attribute(name),
+                    };
+                }
+                return Err(DomUpdateError::Dom(error));
+            }
         }
         if label_changed {
             button.set_text_content(Some(label));
