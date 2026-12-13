@@ -1,0 +1,139 @@
+Native policy observations after #811. Paths are sanitized; addresses and values are observed.
+Excerpts below preserve each chrome assertion failure and selected native controls.
+Complete command exits and raw-log hashes are in validation.json. Full local logs stay under target/.
+No run in this record establishes foreground acceptance.
+
+Native session / architecture:
+native_session {"compiled_architecture":"x86_64","foreground_available":false,"front_pid":165,"kind":"session","loginwindow":true,"pid":13827,"translated":1,"translated_sysctl":0}
+
+Strict isolated attempt:
+native_session {"compiled_architecture":"x86_64","foreground_available":false,"front_pid":165,"kind":"session","loginwindow":true,"pid":18052,"translated":1,"translated_sysctl":0}
+
+x86_64-current-1-direct: exit 101
+chrome resize full=true scale=1 backing=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 513.0, height: 317.0 } } active=false key=false visible=true occlusion=0x2000 geometry=Geometry { bounds: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 513.0, height: 317.0 } }, layout: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 513.0, height: 289.0 } }, titlebar: Rect { origin: Point { x: 0.0, y: 289.0 }, size: Size { width: 513.0, height: 28.0 } }, insets: [0.0, 0.0, 0.0, 28.0], buttons: [Region([7.0, 295.0, 14.0, 16.0]), Region([27.0, 295.0, 14.0, 16.0]), Region([47.0, 295.0, 14.0, 16.0])] }; measured native controls/hit boundaries passed
+chrome resize full=true scale=1 backing=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 401.0 } } active=false key=false visible=true occlusion=0x2000 geometry=Geometry { bounds: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 401.0 } }, layout: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 373.0 } }, titlebar: Rect { origin: Point { x: 0.0, y: 373.0 }, size: Size { width: 701.0, height: 28.0 } }, insets: [0.0, 0.0, 0.0, 28.0], buttons: [Region([7.0, 379.0, 14.0, 16.0]), Region([27.0, 379.0, 14.0, 16.0]), Region([47.0, 379.0, 14.0, 16.0])] }; measured native controls/hit boundaries passed
+chrome material=Sidebar blend=BehindWindow state=FollowsWindow available=true reduceTransparency=false applied=Native; foreground stable
+
+thread 'main' (121231153) panicked at <checkout>/examples/appkit-surface-probe/src/appkit/chrome.rs:296:9:
+assertion `left == right` failed: chrome changed host identities or process policy
+  left: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7fdee0714d60, content: 0x7fdee0746b20, children: [0x7fdee16509d0], policy: 2 }
+ right: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7fdee0714d60, content: 0x7fdee0746b20, children: [0x7fdee16509d0], policy: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+surface_probe host: window closed/released last
+
+x86_64-trace-chrome-2: exit 101
+policy_observer pid=30322 translated=1 sysctl=0
+policy_observer setter pid=30322 requested=0
+policy_observer pid=30322 getter-transition app=0x7fc6f7209400 class=NSApplication singleton=0x7fc6f7209400 policy=2 running=2 active=0 frontPid=165 windows=0 setters=1 transforms=0
+policy_observer transform pid=30322 process=0:2 state=1
+policy_observer transform-result=0
+policy_observer pid=30322 getter-transition app=0x7fc6f7209400 class=NSApplication singleton=0x7fc6f7209400 policy=0 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+policy_observer pid=30322 getter-transition app=0x7fc6f7209400 class=NSApplication singleton=0x7fc6f7209400 policy=2 running=2 active=0 frontPid=165 windows=1 setters=1 transforms=1
+policy_observer window=0x7fc6f740ccb0 number=31414 visible=1 key=0 main=0 releasedWhenClosed=0 delegate=0x0 content=0x7fc6f7336ee0
+11  appkit-surface-probe                0x0000000104cbc898 _RINvNtCseqstF5UbVCg_3std2rt10lang_startuECsl8imeE7Hi1r_4main + 40
+12  appkit-surface-probe                0x0000000104cc1938 main + 24
+13  dyld                                0x00000002050a2530 start + 3056
+
+thread 'main' (121264387) panicked at <checkout>/examples/appkit-surface-probe/src/appkit/chrome.rs:296:9:
+assertion `left == right` failed: chrome changed host identities or process policy
+  left: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7fc6f740af50, content: 0x7fc6f7336ee0, children: [0x7fc6f705a280], policy: 2 }
+ right: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7fc6f740af50, content: 0x7fc6f7336ee0, children: [0x7fc6f705a280], policy: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+policy_observer pid=30322 getter-transition app=0x7fc6f7209400 class=NSApplication singleton=0x7fc6f7209400 policy=0 running=0 active=0 frontPid=165 windows=1 setters=1 transforms=1
+policy_observer window=0x7fc6f740ccb0 number=31414 visible=1 key=0 main=0 releasedWhenClosed=0 delegate=0x0 content=0x7fc6f7336ee0
+0   observer.dylib                      0x000000010d3e2aec policy + 156
+1   appkit-surface-probe                0x0000000104cbd24b _RINvNtCsl8imeE7Hi1r_4main6appkit5send0iEB4_ + 59
+2   appkit-surface-probe                0x0000000104cbf636 _RNvMs1_NtCsl8imeE7Hi1r_4main6appkitNtB5_4Host5state + 294
+3   appkit-surface-probe                0x0000000104cacf03 _RNvMs0_NtNtCsl8imeE7Hi1r_4main6appkit6chromeNtB5_6Chrome7dispose + 195
+4   appkit-surface-probe                0x0000000104cb5ed9 _RNvXs1_NtNtCsl8imeE7Hi1r_4main6appkit6chromeNtB5_6ChromeNtNtNtCs6bRNnwLyIhE_4core3ops4drop4Drop4drop + 9
+5   appkit-surface-probe                0x0000000104cbc651 _RINvNtCs6bRNnwLyIhE_4core3ptr9drop_glueNtNtNtCsl8imeE7Hi1r_4main6appkit6chrome6ChromeEBH_ + 17
+6   appkit-surface-probe                0x0000000104cae515 _RNvNtNtCsl8imeE7Hi1r_4main6appkit6chrome3run + 1445
+7   appkit-surface-probe                0x0000000104cbea4b _RNvCsl8imeE7Hi1r_4main4main + 603
+8   appkit-surface-probe                0x0000000104cc15aa _RNvYFEuINtNtNtCs6bRNnwLyIhE_4core3ops8function6FnOnceuE9call_onceCsl8imeE7Hi1r_4main + 10
+9   appkit-surface-probe                0x0000000104cb78dd _RINvNtNtCseqstF5UbVCg_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECsl8imeE7Hi1r_4main + 13
+10  appkit-surface-probe                0x0000000104cbe71c _RNCINvNtCseqstF5UbVCg_3std2rt10lang_startuE0Csl8imeE7Hi1r_4main + 12
+11  appkit-surface-probe                0x0000000104cf21c5 _RNvNtCseqstF5UbVCg_3std2rt19lang_start_internal + 901
+12  appkit-surface-probe                0x0000000104cbc898 _RINvNtCseqstF5UbVCg_3std2rt10lang_startuECsl8imeE7Hi1r_4main + 40
+13  appkit-surface-probe                0x0000000104cc1938 main + 24
+14  dyld                                0x00000002050a2530 start + 3056
+surface_probe host: window closed/released last
+
+x86_64-current-3-direct: exit 101
+chrome material=Sidebar blend=BehindWindow state=FollowsWindow available=true reduceTransparency=false applied=Native; foreground stable
+chrome material full=true scale=1 backing=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 401.0 } } active=false key=false visible=true occlusion=0x2000 geometry=Geometry { bounds: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 401.0 } }, layout: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 373.0 } }, titlebar: Rect { origin: Point { x: 0.0, y: 373.0 }, size: Size { width: 701.0, height: 28.0 } }, insets: [0.0, 0.0, 0.0, 28.0], buttons: [Region([7.0, 379.0, 14.0, 16.0]), Region([27.0, 379.0, 14.0, 16.0]), Region([47.0, 379.0, 14.0, 16.0])] }; measured native controls/hit boundaries passed
+chrome material=Content blend=WithinWindow state=Active available=true reduceTransparency=false applied=Native; foreground stable
+
+thread 'main' (121266911) panicked at <checkout>/examples/appkit-surface-probe/src/appkit/chrome.rs:296:9:
+assertion `left == right` failed: chrome changed host identities or process policy
+  left: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7fca3fe0bb80, content: 0x7fca3fe4a750, children: [0x7fca3ef413f0], policy: 2 }
+ right: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7fca3fe0bb80, content: 0x7fca3fe4a750, children: [0x7fca3ef413f0], policy: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+surface_probe host: window closed/released last
+
+x86_64-current-4-direct: exit 101
+chrome material=Sidebar blend=BehindWindow state=FollowsWindow available=true reduceTransparency=false applied=Native; foreground stable
+chrome material full=true scale=1 backing=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 401.0 } } active=false key=false visible=true occlusion=0x2000 geometry=Geometry { bounds: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 401.0 } }, layout: Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 701.0, height: 373.0 } }, titlebar: Rect { origin: Point { x: 0.0, y: 373.0 }, size: Size { width: 701.0, height: 28.0 } }, insets: [0.0, 0.0, 0.0, 28.0], buttons: [Region([7.0, 379.0, 14.0, 16.0]), Region([27.0, 379.0, 14.0, 16.0]), Region([47.0, 379.0, 14.0, 16.0])] }; measured native controls/hit boundaries passed
+chrome material=Content blend=WithinWindow state=Active available=true reduceTransparency=false applied=Native; foreground stable
+
+thread 'main' (121302289) panicked at <checkout>/examples/appkit-surface-probe/src/appkit/chrome.rs:296:9:
+assertion `left == right` failed: chrome changed host identities or process policy
+  left: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7f7dd5a13340, content: 0x7f7dd5b36a60, children: [0x7f7dd5809660], policy: 2 }
+ right: HostState { delegate: 0x0, window_delegate: 0x0, menu: 0x7f7dd5a13340, content: 0x7f7dd5b36a60, children: [0x7f7dd5809660], policy: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+surface_probe host: window closed/released last
+
+x86_64-idle-0: exit 2
+native_session {"compiled_architecture":"x86_64","foreground_available":false,"front_pid":165,"kind":"session","loginwindow":true,"pid":18165,"translated":1,"translated_sysctl":0}
+native_session {"active":false,"app":"0x7fb244d06c50","content":"0x7fb243f609e0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":18165,"to":2,"turn":12,"visible":true,"window":"0x7fb244c128c0"}
+native_session {"active":false,"app":"0x7fb244d06c50","content":"0x7fb243f609e0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":18165,"to":0,"turn":12,"visible":true,"window":"0x7fb244c128c0"}
+native_session {"active":false,"app":"0x7fb244d06c50","content":"0x7fb243f609e0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":18165,"to":2,"turn":23,"visible":true,"window":"0x7fb244c128c0"}
+native_session {"active":false,"app":"0x7fb244d06c50","content":"0x7fb243f609e0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":18165,"to":0,"turn":23,"visible":true,"window":"0x7fb244c128c0"}
+native_session {"changes":4,"initial":0,"kind":"idle-result","pid":18165,"windowed":true}
+
+x86_64-windowless-0: exit 2
+native_session {"compiled_architecture":"x86_64","foreground_available":false,"front_pid":165,"kind":"session","loginwindow":true,"pid":18535,"translated":1,"translated_sysctl":0}
+native_session {"active":false,"app":"0x7f8ff8b051c0","content":"0x0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":18535,"to":2,"turn":24,"visible":false,"window":"0x0"}
+native_session {"active":false,"app":"0x7f8ff8b051c0","content":"0x0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":18535,"to":0,"turn":25,"visible":false,"window":"0x0"}
+native_session {"changes":2,"initial":0,"kind":"idle-result","pid":18535,"windowed":false}
+
+x86_64-trace-idle-1: exit 2
+policy_observer pid=20918 translated=1 sysctl=0
+native_session {"compiled_architecture":"x86_64","foreground_available":false,"front_pid":165,"kind":"session","loginwindow":true,"pid":20918,"translated":1,"translated_sysctl":0}
+policy_observer setter pid=20918 requested=0
+policy_observer pid=20918 getter-transition app=0x7f8310b05c00 class=NSApplication singleton=0x7f8310b05c00 policy=2 running=2 active=0 frontPid=165 windows=0 setters=1 transforms=0
+policy_observer transform pid=20918 process=0:2 state=1
+policy_observer transform-result=0
+policy_observer pid=20918 getter-transition app=0x7f8310b05c00 class=NSApplication singleton=0x7f8310b05c00 policy=0 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+policy_observer pid=20918 getter-transition app=0x7f8310b05c00 class=NSApplication singleton=0x7f8310b05c00 policy=2 running=2 active=0 frontPid=165 windows=1 setters=1 transforms=1
+policy_observer window=0x7f83108245c0 number=31353 visible=1 key=0 main=0 releasedWhenClosed=0 delegate=0x0 content=0x7f8310856fe0
+native_session {"active":false,"app":"0x7f8310b05c00","content":"0x7f8310856fe0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":20918,"to":2,"turn":38,"visible":true,"window":"0x7f83108245c0"}
+policy_observer pid=20918 getter-transition app=0x7f8310b05c00 class=NSApplication singleton=0x7f8310b05c00 policy=0 running=0 active=0 frontPid=165 windows=1 setters=1 transforms=1
+policy_observer window=0x7f83108245c0 number=31353 visible=1 key=0 main=0 releasedWhenClosed=0 delegate=0x0 content=0x7f8310856fe0
+native_session {"active":false,"app":"0x7f8310b05c00","content":"0x7f8310856fe0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":20918,"to":0,"turn":38,"visible":true,"window":"0x7f83108245c0"}
+native_session {"changes":2,"initial":0,"kind":"idle-result","pid":20918,"windowed":true}
+
+x86_64-trace-windowless-0: exit 2
+policy_observer pid=19016 translated=1 sysctl=0
+native_session {"compiled_architecture":"x86_64","foreground_available":false,"front_pid":165,"kind":"session","loginwindow":true,"pid":19016,"translated":1,"translated_sysctl":0}
+policy_observer setter pid=19016 requested=0
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=2 running=2 active=0 frontPid=165 windows=0 setters=1 transforms=0
+policy_observer transform pid=19016 process=0:2 state=1
+policy_observer transform-result=0
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=0 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=2 running=2 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":2,"turn":37,"visible":false,"window":"0x0"}
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=0 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":0,"turn":37,"visible":false,"window":"0x0"}
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=2 running=2 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":2,"turn":43,"visible":false,"window":"0x0"}
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=0 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":0,"turn":43,"visible":false,"window":"0x0"}
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=2 running=2 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":2,"turn":47,"visible":false,"window":"0x0"}
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=0 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":0,"turn":47,"visible":false,"window":"0x0"}
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=2 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":0,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":2,"turn":73,"visible":false,"window":"0x0"}
+policy_observer pid=19016 getter-transition app=0x7fd7a590ab50 class=NSApplication singleton=0x7fd7a590ab50 policy=0 running=0 active=0 frontPid=165 windows=0 setters=1 transforms=1
+native_session {"active":false,"app":"0x7fd7a590ab50","content":"0x0","from":2,"front_pid":165,"key":false,"kind":"idle-transition","pid":19016,"to":0,"turn":74,"visible":false,"window":"0x0"}
+native_session {"changes":8,"initial":0,"kind":"idle-result","pid":19016,"windowed":false}

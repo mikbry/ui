@@ -50,6 +50,24 @@ for SDK/architecture evidence, validation and remaining acceptance work.
 
 ## Controlled chrome and materials proof
 
+The intermittent activation-policy mismatch recorded after #811 has a separate
+[native diagnosis and session qualification](../../docs/reports/appkit-policy-676/README.md).
+Use the serial baseline comparison below on an unlocked desktop:
+
+```sh
+python3 examples/appkit-surface-probe/tools/validate_activation_policy.py
+```
+
+It compiles the unchanged public #802 control and current native-only source
+for arm64 and x86_64, then runs fresh processes in alternating order. A native
+driver checks actual foreground ownership, restores the prior foreground app
+when it still owns the handoff, and records the child's original exit status.
+Exit 3 means foreground qualification was unavailable; it is not acceptance.
+`--observe-unavailable-session --trace` additionally records unqualified chrome
+runs and native idle/windowless controls, with a separate diagnostic observer.
+The observer forwards original results, including failures; it is never linked
+into the probe. No policy repair or material-sequence change is made.
+
 ```sh
 cargo run --locked -p appkit-surface-probe --no-default-features -- --chrome-smoke
 cargo run --locked -p appkit-surface-probe --no-default-features -- --chrome-interactive
