@@ -397,6 +397,65 @@ passed. Existing Cargo unused-workspace-dependency manifest warnings remain;
 strict Rust/Clippy diagnostics passed. All builds used one worktree-local target,
 two jobs, disabled incremental compilation and zero dev/test/release debug info.
 
+## Gilrs event boundary follow-up (#203)
+
+After [#760](https://github.com/mikbry/ui/pull/760) and
+[#779](https://github.com/mikbry/ui/pull/779), the remaining software gap was
+between `Gilrs::next_event` and the already-tested button/intent handlers.
+`about_to_wait` now passes each device's numeric ID and actual `EventType` to
+`handle_gamepad_event`. That method owns the existing event match: pressed
+buttons use the shared navigation intents, LeftStickY uses the existing
+per-device hysteresis, and disconnect removes only that device's state.
+The numeric key is `usize::from(GamepadId)`, scoped to the one Gilrs context.
+Native codes do not define the host's logical bindings. The returned boolean
+is an exit request, not the shared delegate's consumed/ignored verdict.
+
+The new `gilrs_` tests construct real gilrs button and axis event variants
+and call that production boundary. They do not inject navigation intents or
+replace device polling. The public native-code helper supplies an opaque code
+without hardware, unsafe code, serialization features or new dependencies.
+Tests cover press-only activation; ignored repeat/release/value events,
+unbound buttons and unrelated axes; thresholds, hold suppression, neutral
+re-arm, reversal and non-finite values; separate device state; disconnect/
+reconnect; and blur cleanup, suppression and re-arm.
+
+One bounded journey binds the existing 1280×800 Field Guide scene to that
+path: Start opens pause, D-pad selects the guide, South enters, synthetic
+LeftStickY events reveal a row beyond a page, South opens details, and East
+or focused South restores list focus and scroll. It checks composed-overlay
+priority and blur/refocus, then cancels and confirms the existing quit dialog.
+The existing collection scene assertions verify unique visible focus and
+selected labels. An opt-in offscreen test observes this same event journey,
+compares focus pixels against a focus-removed scene, and requires identical
+restored list frames. It does not duplicate the broad route or keyboard-service
+tours from #760/#779.
+
+Only this gameplay host example and documentation change. No application
+library crate gains a raw gamepad API or dependency. The catalogue work in
+[#583](https://github.com/mikbry/ui/issues/583), accessibility attachment in
+[#605](https://github.com/mikbry/ui/issues/605), and native windowing in
+[#676](https://github.com/mikbry/ui/issues/676) remain independent.
+
+Reproduce the new checks in each text mode (run commands sequentially):
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target/host-gamepad-203" CARGO_BUILD_JOBS=2
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
+cargo test --locked -p host-embed-wgpu --features game,resolution-probe gilrs_
+cargo test --locked -p host-embed-wgpu --no-default-features \
+  --features game,resolution-probe gilrs_
+WGPU_BACKEND=metal cargo test --locked -p host-embed-wgpu \
+  --features game,resolution-probe gilrs_ -- --ignored --nocapture --test-threads=1
+WGPU_BACKEND=metal cargo test --locked -p host-embed-wgpu --no-default-features \
+  --features game,resolution-probe gilrs_ -- --ignored --nocapture --test-threads=1
+```
+
+The ignored filter explicitly runs both discovery and the offscreen journey.
+Discovery alone never establishes physical-input acceptance. See the
+[validation report](../../docs/reports/host-gamepad-203/README.md) for execution
+results and remaining hardware gates.
+
 ## Reproduce verification
 
 ```sh

@@ -3,6 +3,10 @@ use super::*;
 use field_guide::{FieldGuide, ENTRIES, FOCUS_FILL};
 use mikui_wgpu::{types::Affine2, Primitive};
 
+#[cfg(feature = "game")]
+#[path = "gamepad_acceptance.rs"]
+mod gamepad_acceptance;
+
 fn scene(app: &HostApp) -> Scene {
     build_hud_scene(
         app.viewport,
@@ -458,6 +462,58 @@ mod optical {
     const WIDTH: u32 = 1280;
     const HEIGHT: u32 = 800;
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+    #[cfg(feature = "game")]
+    #[test]
+    #[ignore = "requires an offscreen WGPU adapter"]
+    fn gilrs_events_offscreen_focus_and_restore() {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("gilrs journey GPU adapter; no silent skip");
+        println!(
+            "gilrs_optical adapter={:?} viewport=1280x800 slug={} physical_input_exercised=false",
+            adapter.get_info(),
+            cfg!(feature = "slug")
+        );
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let mut renderer = EmbeddedRenderer::new(&device, FORMAT, EmbeddedColorSpace::Linear);
+        let mut scrolled = None;
+        gamepad_acceptance::journey(|app, name| {
+            #[cfg(feature = "slug")]
+            renderer.set_slug_font(Some(app.hud_font_id));
+            let frame = scene(app);
+            let focus = painted_highlights(&frame);
+            assert_eq!(focus.len(), 1);
+            let pixels = render(&device, &queue, &mut renderer, app, &frame, (WIDTH, HEIGHT));
+            let mut plain = frame.clone();
+            plain
+                .primitives
+                .retain(|p| !matches!(p, Primitive::Quad(q) if q.fill == FOCUS_FILL));
+            let unfocused = render(&device, &queue, &mut renderer, app, &plain, (WIDTH, HEIGHT));
+            let mut changed = 0;
+            for (index, (a, b)) in pixels.chunks(4).zip(unfocused.chunks(4)).enumerate() {
+                if a != b {
+                    changed += 1;
+                    let x = (index as u32 % WIDTH) as f32;
+                    let y = (index as u32 / WIDTH) as f32;
+                    assert!(x >= focus[0].origin.x.floor() && x < focus[0].width_end().ceil());
+                    assert!(y >= focus[0].origin.y.floor() && y < focus[0].height_end().ceil());
+                }
+            }
+            assert!(changed > 1000, "visible focus from gilrs event journey");
+            match name {
+                "02-scrolled" => scrolled = Some(pixels.clone()),
+                "04-canceled" | "05-confirmed-back" | "06-refocused" => {
+                    assert_eq!(Some(&pixels), scrolled.as_ref(), "restored frame: {name}");
+                }
+                _ => {}
+            }
+            println!("gilrs_optical frame={name} focus_pixels={changed}");
+        });
+    }
 
     #[test]
     #[ignore = "requires an offscreen WGPU adapter"]
