@@ -1,10 +1,9 @@
-# Generic Dialog lifecycle and owned DOM projection under #597
+# Generic Dialog lifecycle and backend projections under #597
 
 #816 added `mikui_core::headless::Dialog`, also exported from the core prelude.
 It supplies retained modal lifecycle and focus policy using the #271
 `OverlayStack`, `OverlayEntry`, identity ownership and `DismissOn::modal()`.
-The bounded default-DOM binding below follows that policy. Native and Console
-Generic Dialog projections remain open on #597.
+The bounded DOM, Console and native WGPU projections below follow that policy.
 
 The inspected existing contracts remain separate:
 
@@ -16,9 +15,7 @@ The inspected existing contracts remain separate:
 | WGPU `ConfirmDialogController` | One-shot native confirmation controller with its own router and result. |
 
 The bounded default-DOM projection after #816 is `mikui_web::dialog::WebDialog`,
-with the standalone `examples/dialog-dom` host. Native router integration still
-requires a precise dismissal-reason handoff. No shared panel painter, Console
-selection path, shared-tree schema or existing widget default style is changed.
+with the standalone `examples/dialog-dom` host.
 
 ## Transitions and application ownership
 
@@ -102,10 +99,8 @@ These are headless contract tests; they are not browser, GPU or terminal input
 evidence. Existing AlertDialog/Sheet suites provide regression coverage for their
 unchanged contracts.
 
-Remaining #597 Dialog work includes native/Console projections and any shared-tree
-`NodeKind::Custom` schema needed for ordinary component construction. Nested menus
-and Menubar remain separate tracker work. The original headless evidence above
-is separate from the bounded DOM fixture and its validation below.
+The original headless evidence above is separate from the backend fixtures
+and their validation below.
 
 Validation commands use `--locked`, `CARGO_BUILD_JOBS=2`, `CARGO_INCREMENTAL=0`
 and `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`,
@@ -205,3 +200,42 @@ application callbacks/reentry. Foreign overlays share the stack and retain
 their own input/paint/lifecycle ownership. Existing Sheet/alert paths are
 unchanged. The [isolated fixture and PTY test](../crates/console/examples/generic_dialog/README.md)
 document host responsibilities and the keyboard-only scope.
+
+## Native WGPU projection
+
+`mikui_wgpu::input_router::InputRouter` retains generic Dialogs in its shared
+overlay stack. A native scene host paints the scrim and named panel with
+`components::titled_dialog`, then supplies live `HitTestEntry`s for its
+controls. `open_dialog` takes the actual trigger or programmatic return
+target, the painted panel bounds, and the control identities in Tab order.
+`dialog_focus` reports the active control or the panel fallback. Use it to
+drive the focus indication, and use `notify_focus_moved` when pointer
+activation moves focus. Refresh after geometry or eligibility changes,
+including on covered panels. Supply exact, live identities and omit hidden
+or inert controls from the hit list.
+
+Route each event once, before background input. Escape and primary backdrop
+presses close through the shared lifecycle and produce a typed result through
+`take_dialog_dismissed`. The current gesture stays consumed across the close.
+Tab and Shift+Tab wrap inside the topmost Dialog. A foreign overlay above it
+owns dismissal for that event, and window blur leaves the modal open.
+
+Capture `dialog_generation` before validation or deferred work. Pass it to
+`close_dialog` with an explicit CloseControl, Cancel, Confirm, Programmatic
+or Unmount request. Consume the returned focus destination before invoking
+application callbacks. Unmount through this API while removing an open panel.
+Ordinary activation is host-owned, as are text editing, accessibility
+integration, and declarative tree construction.
+
+Run the retained native scene example:
+
+```sh
+cargo run -p mikui-wgpu --example generic_dialog --locked
+```
+
+Tab to **Open settings** and press Enter or Space. **Preview** updates content
+inside the Dialog. **Cancel** or **Save** submits an explicit close request.
+Escape and backdrop presses dismiss the panel, and focus returns to the
+eligible opener. Append `-- --window-smoke` for the surface redraw smoke,
+or run with `--features offscreen -- --offscreen-smoke` for native GPU readback
+before, during and after a modal.
