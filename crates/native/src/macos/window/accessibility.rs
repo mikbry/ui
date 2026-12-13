@@ -82,6 +82,40 @@ struct State {
     announced_geometry: Option<Geometry>,
     focus: Option<u64>,
     announced_focus: Option<u64>,
+    needs_restoration: bool,
+}
+
+impl State {
+    fn note_unpublished_frame(&mut self) {
+        self.needs_restoration |=
+            !self.live && (!self.announced.is_empty() || self.announced_focus.is_some());
+    }
+
+    fn announce_layout(&mut self) -> bool {
+        let changed = self.needs_restoration
+            || self.announced != self.nodes
+            || self.announced_geometry != self.geometry;
+        if changed {
+            self.announced.clone_from(&self.nodes);
+            self.announced_geometry = self.geometry;
+        }
+        changed
+    }
+
+    fn announce_focus(&mut self) -> bool {
+        let changed =
+            self.announced_focus != self.focus || (self.needs_restoration && self.focus.is_some());
+        self.announced_focus = self.focus;
+        changed
+    }
+
+    fn finish_publication(&mut self, published: bool) {
+        if published {
+            self.needs_restoration = false;
+        } else {
+            self.note_unpublished_frame();
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -138,6 +172,7 @@ pub(super) struct Publication {
     view: Id,
     events: Weak<Events>,
     state: RefCell<State>,
+    publishing: RefCell<()>,
     original_role: Element,
     original_is_element: ObjcBool,
     detached: std::cell::Cell<bool>,
@@ -367,6 +402,7 @@ impl<'window> AccessibilityAttachment<'window> {
                 view,
                 events: Rc::downgrade(&window.events),
                 state: RefCell::default(),
+                publishing: RefCell::default(),
                 original_role,
                 original_is_element,
                 detached: std::cell::Cell::new(false),
@@ -384,6 +420,13 @@ impl<'window> AccessibilityAttachment<'window> {
     /// Clear cached native values and queued actions before host mutation.
     pub fn invalidate(&self) {
         self.publication.invalidate();
+    }
+
+    /// Record a frame turn that ended with the attachment empty. The next
+    /// publication must announce any restored children and focus, even when
+    /// they match the values announced before the gap.
+    pub fn note_unpublished_frame(&self) {
+        self.publication.state.borrow_mut().note_unpublished_frame();
     }
 
     /// Ticket for the current unclosed window and geometry generation.
@@ -439,6 +482,25 @@ impl<'window> AccessibilityAttachment<'window> {
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
     ) -> bool {
+        // Notification callbacks can invalidate or detach this candidate.
+        // Keep its element transaction exclusive until that reentry is reviewed.
+        let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
+            return false;
+        };
+        let published = self.publish_candidate(ticket, nodes, focus);
+        self.publication
+            .state
+            .borrow_mut()
+            .finish_publication(published);
+        published
+    }
+
+    fn publish_candidate(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+    ) -> bool {
         if !self.is_current(&ticket) {
             return false;
         }
@@ -477,7 +539,7 @@ impl<'window> AccessibilityAttachment<'window> {
             }
             new_elements.insert(node.id, Element(object));
         }
-        state.elements.retain(|id, _| roles.contains_key(id));
+        let new_ids: Vec<_> = new_elements.keys().copied().collect();
         state.elements.extend(new_elements);
         let focus = focus.filter(|id| {
             nodes
@@ -540,7 +602,8 @@ impl<'window> AccessibilityAttachment<'window> {
         ELEMENTS.with(|entries| {
             let mut entries = entries.borrow_mut();
             let owner = Rc::downgrade(&self.publication);
-            for (&id, element) in &state.elements {
+            for &id in roles.keys() {
+                let element = &state.elements[&id];
                 entries.insert(element.0, (owner.clone(), id, ticket.number));
             }
         });
@@ -548,45 +611,97 @@ impl<'window> AccessibilityAttachment<'window> {
         state.nodes = nodes;
         state.focus = focus;
         state.geometry = Some(ticket.geometry);
-        let layout_changed =
-            state.announced != state.nodes || state.announced_geometry != state.geometry;
-        if layout_changed {
-            state.announced = state.nodes.clone();
-            state.announced_geometry = state.geometry;
-        }
+        let layout_changed = state.announce_layout();
         drop(state);
         if layout_changed {
             unsafe {
                 NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification)
             };
         }
-        if !self.review(&ticket) {
-            return false;
-        }
-        let focus_notification = {
-            let mut state = self.publication.state.borrow_mut();
-            if state.announced_focus == focus {
-                None
-            } else {
-                state.announced_focus = focus;
-                let target = focus.map_or(view, |id| state.elements[&id].0);
-                Some(Element(unsafe { send0(target, sel("retain")) }))
-            }
-        };
-        if let Some(target) = focus_notification {
-            unsafe {
-                NSAccessibilityPostNotification(
-                    target.0,
-                    NSAccessibilityFocusedUIElementChangedNotification,
-                )
+        let current = self.review(&ticket);
+        if current {
+            let focus_notification = {
+                let mut state = self.publication.state.borrow_mut();
+                state.announce_focus().then(|| {
+                    let target = focus.map_or(view, |id| state.elements[&id].0);
+                    Element(unsafe { send0(target, sel("retain")) })
+                })
             };
+            if let Some(target) = focus_notification {
+                unsafe {
+                    NSAccessibilityPostNotification(
+                        target.0,
+                        NSAccessibilityFocusedUIElementChangedNotification,
+                    )
+                };
+            }
         }
-        self.review(&ticket)
+        let published = current && self.review(&ticket);
+        {
+            let mut state = self.publication.state.borrow_mut();
+            if published {
+                state.elements.retain(|id, _| roles.contains_key(id));
+            } else {
+                // Preserve the last successful objects so an aborted omission
+                // cannot retire them. Candidate-only objects stay detached.
+                for id in new_ids {
+                    state.elements.remove(&id);
+                }
+            }
+        }
+        published
     }
 }
 
 impl Drop for AccessibilityAttachment<'_> {
     fn drop(&mut self) {
         self.publication.detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_layout_and_focus_are_announced_once_after_an_empty_turn() {
+        let mut state = State {
+            nodes: vec![AccessibilityNode {
+                id: 1,
+                parent: None,
+                role: AccessibilityRole::Button,
+                name: Some("Button".to_owned()),
+                help: None,
+                bounds: [20.0, 30.0, 100.0, 40.0],
+                enabled: true,
+                focusable: true,
+                pressable: true,
+            }],
+            live: true,
+            focus: Some(1),
+            ..State::default()
+        };
+        assert!(state.announce_layout());
+        assert!(state.announce_focus());
+        state.finish_publication(true);
+
+        // A temporary invalidation within a successful turn still deduplicates.
+        state.live = false;
+        state.live = true;
+        assert!(!state.announce_layout());
+        assert!(!state.announce_focus());
+        state.finish_publication(true);
+
+        // A failed native publish and a skipped presentation can both leave
+        // the attachment empty until a later turn.
+        state.live = false;
+        state.finish_publication(false);
+        state.note_unpublished_frame();
+        state.live = true;
+        assert!(state.announce_layout());
+        assert!(state.announce_focus());
+        state.finish_publication(true);
+        assert!(!state.announce_layout());
+        assert!(!state.announce_focus());
     }
 }

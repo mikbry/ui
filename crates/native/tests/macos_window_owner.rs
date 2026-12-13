@@ -132,6 +132,20 @@ mod appkit {
             Some((1, AccessibilityAction::Focus))
         );
 
+        attachment.invalidate();
+        let mut invalid = node.clone();
+        invalid.bounds[2] = 0.0;
+        assert!(!attachment.publish(attachment.generation().unwrap(), vec![invalid], None));
+        assert!(child().is_null());
+        assert!(!press(element));
+        assert!(attachment.publish(
+            attachment.generation().unwrap(),
+            vec![node.clone()],
+            Some(1)
+        ));
+        assert_eq!(child(), element);
+        assert!(query::<Bool>(element, c"isAccessibilityFocused") != Bool::from(false));
+
         assert!(press(element));
         assert!(window.take_redraw_request());
         window.set_content_size([401.0, 241.0]);

@@ -47,12 +47,32 @@ struct Published {
     version: TreeVersion,
     walk: WalkSnapshot,
     press_routes: HashMap<NodeId, ActionId>,
+    projection: NativeProjection,
 }
 
 struct Plan {
     published: Published,
     nodes: Vec<AccessibilityNode>,
     focus: Option<u64>,
+}
+
+impl Plan {
+    fn publish(
+        self,
+        app: &RefCell<WgpuApp>,
+        presented: bool,
+        publish: impl FnOnce(Vec<AccessibilityNode>, Option<u64>) -> bool,
+    ) -> Option<Published> {
+        if !presented
+            || !app
+                .borrow()
+                .core()
+                .is_some_and(|core| self.published.version.is_current(core.borrow().tree()))
+        {
+            return None;
+        }
+        publish(self.nodes, self.focus).then_some(self.published)
+    }
 }
 
 enum Dispatch {
@@ -75,7 +95,8 @@ pub struct AppKitAccessibility<'window> {
     app: Rc<RefCell<WgpuApp>>,
     attachment: Option<AccessibilityAttachment<'window>>,
     tree_identity: Option<Weak<()>>,
-    projection: NativeProjection,
+    // Keep the last successful projection across empty turns. The attachment
+    // fences native actions while its publication is invalidated.
     published: Option<Published>,
 }
 
@@ -89,7 +110,6 @@ impl<'window> AppKitAccessibility<'window> {
             app: Rc::new(RefCell::new(app)),
             attachment: None,
             tree_identity,
-            projection: NativeProjection::default(),
             published: None,
         }
     }
@@ -112,7 +132,6 @@ impl<'window> AppKitAccessibility<'window> {
         } else {
             self.attachment = None;
             self.published = None;
-            self.projection = NativeProjection::default();
         }
         true
     }
@@ -120,9 +139,9 @@ impl<'window> AppKitAccessibility<'window> {
     /// Retire the current publication before mutating data through an external
     /// alias. A successful subsequent presentation can republish it.
     pub fn invalidate(&mut self) {
-        self.published = None;
         if let Some(attachment) = &self.attachment {
             attachment.invalidate();
+            attachment.note_unpublished_frame();
             self.window.request_redraw();
         }
     }
@@ -163,14 +182,12 @@ impl<'window> AppKitAccessibility<'window> {
             return result;
         }
 
-        self.published = None;
         let Self {
             window,
             app,
             attachment,
-            projection,
             tree_identity,
-            ..
+            published,
         } = self;
         let attachment = attachment.as_ref();
         let change = || {
@@ -183,7 +200,6 @@ impl<'window> AppKitAccessibility<'window> {
                     app.walk_cache = crate::walker::WalkCache::new();
                     app.focused_node = None;
                     app.cancel_pending_activation_key();
-                    projection.retire();
                     *tree_identity = identity;
                 }
             }
@@ -208,24 +224,22 @@ impl<'window> AppKitAccessibility<'window> {
         };
 
         let plan = generation.zip(walk).and_then(|(generation, walk)| {
-            plan(&app.borrow(), projection, walk).map(|plan| (generation, plan))
+            plan(&app.borrow(), published.as_ref(), walk).map(|plan| (generation, plan))
         });
-        if window.is_occluded() {
-            return result;
+        if !window.is_closed() && !window.is_occluded() {
+            result.presented = present(&app.borrow());
         }
-        result.presented = present(&app.borrow());
         if let Some((generation, plan)) = plan {
-            let current = app
-                .borrow()
-                .core()
-                .is_some_and(|core| plan.published.version.is_current(core.borrow().tree()));
-            if result.presented && current {
-                let attachment = attachment.expect("frame has an accessibility lease");
-                result.published = attachment.publish(generation, plan.nodes, plan.focus);
-                if result.published {
-                    self.published = Some(plan.published);
-                }
+            let attachment = attachment.expect("frame has an accessibility lease");
+            if let Some(next) = plan.publish(app, result.presented, |nodes, focus| {
+                attachment.publish(generation, nodes, focus)
+            }) {
+                *published = Some(next);
+                result.published = true;
             }
+        }
+        if let Some(attachment) = attachment.filter(|_| !result.published) {
+            attachment.note_unpublished_frame();
         }
         result
     }
@@ -246,7 +260,7 @@ impl<'window> AppKitAccessibility<'window> {
             AccessibilityAction::Press => NativeAction::Press,
         };
         let mut local = None;
-        let source = self.projection.resolve_request(
+        let source = published.projection.resolve_request(
             NativeNodeId::from_raw(id),
             action,
             &current,
@@ -274,7 +288,11 @@ impl<'window> AppKitAccessibility<'window> {
 fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
     match action {
         Some(Dispatch::Focus(node)) => {
-            app.borrow_mut().set_focused_node(Some(node));
+            let mut app = app.borrow_mut();
+            if app.focused_node != Some(node) {
+                app.set_focused_node(Some(node));
+                app.invalidate_focus_paint();
+            }
         }
         Some(Dispatch::Press(handler)) => {
             let Ok(mut handler) = handler.try_borrow_mut() else {
@@ -291,9 +309,14 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
     true
 }
 
-fn plan(app: &WgpuApp, projection: &mut NativeProjection, walk: WalkSnapshot) -> Option<Plan> {
+fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Option<Plan> {
     let core = app.core()?.borrow();
     let tree = core.tree();
+    let version = TreeVersion::read(tree);
+    let mut projection = previous.map_or_else(NativeProjection::default, |p| p.projection.clone());
+    if previous.is_some_and(|p| !p.version.identity.ptr_eq(&version.identity)) {
+        projection.retire();
+    }
     let access = compute_accessibility_tree(tree, &walk.layout);
     let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
     let press_routes: HashMap<_, _> = app
@@ -313,9 +336,10 @@ fn plan(app: &WgpuApp, projection: &mut NativeProjection, walk: WalkSnapshot) ->
     let (nodes, focus) = native_nodes(tree, &walk, snapshot, f64::from(app.ui_scale()));
     Some(Plan {
         published: Published {
-            version: TreeVersion::read(tree),
+            version,
             walk,
             press_routes,
+            projection,
         },
         nodes,
         focus,
@@ -410,6 +434,134 @@ mod tests {
     use mikui_core::components::Mikui;
     use mikui_runtime::{ButtonVariant, TextVariant};
 
+    fn buttons() -> (Rc<RefCell<WgpuApp>>, [NodeId; 2]) {
+        let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_local(|_| {});
+        let buttons = ["First", "Second"].map(|name| {
+            tree.push_button(
+                tree.root(),
+                name,
+                ButtonVariant::Primary,
+                "w-40 h-12 mt-4",
+                Some(action),
+            )
+            .unwrap()
+        });
+        let mut app = WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        );
+        app.set_surface_size(400, 240, 1.0);
+        (Rc::new(RefCell::new(app)), buttons)
+    }
+
+    #[test]
+    fn ax_focus_moves_the_painted_ring_in_the_first_candidate_reporting_focus() {
+        use crate::types::{Color, Primitive};
+
+        let (app, [first, second]) = buttons();
+        let (_, baseline) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let baseline = baseline.unwrap();
+        let [first_frame, second_frame] =
+            [first, second].map(|button| baseline.frames.get(button).unwrap());
+        let rings = || {
+            app.borrow()
+                .scene()
+                .primitives
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Primitive::Quad(quad) if quad.fill == Color::TRANSPARENT => {
+                        quad.stroke.map(|stroke| (quad.rect, stroke.width))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let assert_ring = |frame: crate::types::Rect| {
+            let rings = rings();
+            let [(rect, width)] = rings.as_slice() else {
+                panic!("expected exactly one focus ring, got {rings:?}");
+            };
+            assert!(*width > 0.0);
+            assert_eq!(*rect, frame.expand(*width));
+        };
+        assert!(rings().is_empty());
+
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || assert!(app.borrow_mut().apply_tab_press(false)),
+        );
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(initial.focus, Some(initial.nodes[0].id));
+        assert_ring(first_frame);
+        let published = initial.publish(&app, true, |_, _| true).unwrap();
+        // Warm the retained scene before an AX-only focus change.
+        WgpuApp::update_owner_frame(&app, || {}, || {});
+
+        let (applied, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || dispatch_action(&app, Some(Dispatch::Focus(second))),
+        );
+        assert!(applied);
+        let next = plan(&app.borrow(), Some(&published), walk.unwrap()).unwrap();
+        next.publish(&app, true, |nodes, focus| {
+            assert_eq!(nodes[1].name.as_deref(), Some("Second"));
+            assert_eq!(focus, Some(nodes[1].id));
+            assert_ring(second_frame);
+            true
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn failed_hidden_candidates_preserve_the_last_published_button_id() {
+        let (app, [button, _]) = buttons();
+        let core = app.borrow().core().unwrap().clone();
+        let mut previous = None;
+        let mut previous_id = None;
+        let mut stage = |class: &str, presented, native_accepts| {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    core.borrow_mut()
+                        .tree_mut()
+                        .set_class(button, class)
+                        .unwrap();
+                },
+            );
+            let candidate = plan(&app.borrow(), previous.as_ref(), walk.unwrap()).unwrap();
+            let id = candidate
+                .nodes
+                .iter()
+                .find(|node| node.name.as_deref() == Some("First"))
+                .map(|node| node.id);
+            assert_eq!(id.is_some(), class != "hidden");
+            if let Some(published) = candidate.publish(&app, presented, |_, _| {
+                assert!(
+                    presented,
+                    "a failed presentation must skip native publication"
+                );
+                native_accepts
+            }) {
+                previous = Some(published);
+                previous_id = id;
+            }
+            (id, previous_id)
+        };
+        let (id, _) = stage("w-40 h-12 mt-4", true, true);
+        assert!(id.is_some());
+        assert_eq!(stage("hidden", false, true), (None, id));
+        assert_eq!(stage("hidden", true, false), (None, id));
+        assert_eq!(stage("w-40 h-12 mt-4", true, true), (id, id));
+        assert_eq!(stage("hidden", true, true), (None, None));
+        let (returned, _) = stage("w-40 h-12 mt-4", true, true);
+        assert!(returned.is_some());
+        assert_ne!(returned, id);
+    }
+
     #[test]
     fn bounded_publication_uses_walk_geometry_and_executable_routes() {
         let mut tree = AppTree::new();
@@ -445,8 +597,7 @@ mod tests {
         );
         let walk = walk.unwrap();
         let bounds = walk.frames.get(button).unwrap();
-        let mut projection = NativeProjection::default();
-        let initial = plan(&app.borrow(), &mut projection, walk).unwrap();
+        let initial = plan(&app.borrow(), None, walk).unwrap();
         let [group, label, button_node] = initial.nodes.as_slice() else {
             panic!("expected only the reviewed roles: {:?}", initial.nodes);
         };
@@ -482,7 +633,7 @@ mod tests {
                     .is_some());
             },
         );
-        let no_action = plan(&app.borrow(), &mut projection, walk.unwrap()).unwrap();
+        let no_action = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);

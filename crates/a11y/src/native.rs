@@ -120,7 +120,7 @@ impl std::error::Error for IdExhausted {}
 /// runtime `NodeId`. IDs survive consecutive included snapshots; omitted nodes
 /// are retired, so even hide/show cannot revive a queued native request ID.
 /// Storage is bounded by the current tree; the monotonic counter never resets.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct NativeProjection {
     ids: HashMap<NodeId, NativeNodeId>,
     next_id: u64,
