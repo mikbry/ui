@@ -2488,6 +2488,21 @@ impl CanvasApp {
         }
         let key = key_from_dom_key_string(&dom_key);
 
+        // A held Space still belongs to the live Checkbox after its first
+        // keydown toggles it. Declining activation alone lets Chrome's default
+        // scroll/focus behavior run on repeats. Consume without mutating the
+        // tree or rebuilding; unrelated, disabled and hidden controls retain
+        // their ordinary Space handling.
+        if event.repeat()
+            && key == Key::Space
+            && self.focused_node.is_some_and(|focused| {
+                is_enabled_visible_checkbox(self.core.tree(), focused, self.logical_size.0)
+            })
+        {
+            event.prevent_default();
+            return false;
+        }
+
         if key == Key::Escape {
             // #446 follow-up (codex review): Escape must also cancel an
             // in-progress text-field drag-selection (and the press-to-arm
@@ -3512,6 +3527,15 @@ fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> b
                 | "textarea"
                 | "context_menu_trigger"
         )
+}
+
+/// Only a live Checkbox may own Space repeats; stale focus must not swallow
+/// ordinary browser input after disabling, hiding or removing the control.
+fn is_enabled_visible_checkbox(tree: &AppTree, focused: NodeId, viewport_width: f32) -> bool {
+    matches!(tree.get(focused).map(|node| &node.kind),
+        Some(NodeKind::Custom { type_name, props })
+            if type_name == "checkbox" && is_keyboard_focusable_custom(type_name, props))
+        && !tree.is_hidden_at_viewport(focused, viewport_width)
 }
 
 /// A MenuList is a composite Tab stop, but its effective enabled row is the
@@ -7303,6 +7327,27 @@ mod tests {
             is_checked(&app),
             "a repeat KeyDown (held Space) must not toggle it again"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn checkbox_space_repeat_ownership_requires_an_enabled_visible_checkbox() {
+        use mikui_core::components::{Checkbox, Mikui as CoreMikui, TextField, View};
+
+        let app = CoreMikui::new()
+            .child(Checkbox::new())
+            .child(Checkbox::new().disabled(true))
+            .child(TextField::new(""))
+            .child(Checkbox::new().class("hidden"))
+            .child(View::new().class("hidden sm:block").child(Checkbox::new()));
+        let tree = app.tree();
+        let ids = &tree.get(tree.root()).unwrap().children;
+        assert!(is_enabled_visible_checkbox(tree, ids[0], 800.0));
+        for &id in &ids[1..4] {
+            assert!(!is_enabled_visible_checkbox(tree, id, 800.0));
+        }
+        let nested = tree.get(ids[4]).unwrap().children[0];
+        assert!(is_enabled_visible_checkbox(tree, nested, 800.0));
+        assert!(!is_enabled_visible_checkbox(tree, nested, 400.0));
     }
 
     /// #581 review round 5: ArrowRight/ArrowLeft on a Tab-focused

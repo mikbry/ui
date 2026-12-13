@@ -1,5 +1,10 @@
 # Checkbox DOM visual and input parity — #276
 
+Next: the [opt-in Canvas palette/focus candidate](canvas-focus/README.md)
+retains 16px geometry. Full system Chrome exposed a Space-repeat focus
+bug in both Canvas paints. The shared input repair passed the full Chrome
+Metal and SwiftShader matrices.
+
 Follow-up: the [isolated canvas geometry candidate](canvas-geometry/README.md)
 measures 18px → 16px Checkbox boxes in actual Chrome with Slug and bitmap
 text. It preserves shared/native defaults and reports the remaining canvas
