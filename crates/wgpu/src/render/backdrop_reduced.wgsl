@@ -1,7 +1,6 @@
-// Test-only #250 candidate, appended to the shipped backdrop shader so that
-// weights, geometry, clip and premultiplied tint use the same definitions.
-// For even dimensions one bilinear lookup is an exact 2x2 box reduction.
-// Odd extents use normalized full-frame mapping with ceil(size/2) samples.
+// Half-resolution embedded snapshot passes, shared with the #757 study.
+// One bilinear lookup at even extents gives an exact 2x2 box reduction.
+// The study also tests odd extents using normalized full-frame UVs.
 @fragment
 fn fs_reduce(in: FullscreenVsOut) -> @location(0) vec4<f32> {
     return textureSample(src_tex, src_sampler, in.uv);

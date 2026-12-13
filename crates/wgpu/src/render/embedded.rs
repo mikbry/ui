@@ -1186,6 +1186,7 @@ impl EmbeddedRenderer {
                                     backdrop: *backdrop,
                                     transform,
                                     coverage_scale_y,
+                                    in_transform: !transform_stack.is_empty(),
                                     clip: clip_stack.last().copied(),
                                     mask_bind_group,
                                 });
@@ -1409,11 +1410,13 @@ impl EmbeddedRenderer {
             // never occur. All panels sample the SAME host snapshot; earlier
             // UI is ordered on the destination but never silently resampled.
             let mut start = 0;
+            let mut reduced_frame = super::backdrop::ReducedBackdropFrame::default();
             for (index, draw) in lane_draws.iter().enumerate() {
                 let LaneDraw::Backdrop {
                     backdrop,
                     transform,
                     coverage_scale_y,
+                    in_transform,
                     clip,
                     mask_bind_group,
                 } = draw
@@ -1431,17 +1434,30 @@ impl EmbeddedRenderer {
                     );
                 }
                 if let Some(scissor) = resolved_scissor(*clip, target_width, target_height) {
-                    self.backdrop
-                        .as_ref()
-                        .expect("backdrop resources prepared")
-                        .composite(
+                    let blur = self.backdrop.as_ref().expect("backdrop resources prepared");
+                    let target = super::backdrop::BackdropCompositeTarget {
+                        source,
+                        draw_target: view,
+                        resolve_target: None,
+                    };
+                    let reduced = !in_transform
+                        && coverage_scale_y.is_none()
+                        && blur.try_composite_reduced(
+                            &mut reduced_frame,
                             device,
                             encoder,
-                            super::backdrop::BackdropCompositeTarget {
-                                source,
-                                draw_target: view,
-                                resolve_target: None,
-                            },
+                            target,
+                            backdrop,
+                            device_pixel_ratio,
+                            scissor,
+                            &self.clip_mask_bind_group_layout,
+                            mask_bind_group,
+                        );
+                    if !reduced {
+                        blur.composite(
+                            device,
+                            encoder,
+                            target,
                             backdrop,
                             *transform,
                             device_pixel_ratio,
@@ -1450,6 +1466,7 @@ impl EmbeddedRenderer {
                             mask_bind_group,
                             |_| {},
                         );
+                    }
                 }
                 start = index + 1;
             }
@@ -1671,6 +1688,7 @@ enum LaneDraw {
         backdrop: crate::Backdrop,
         transform: Option<crate::types::Affine2>,
         coverage_scale_y: Option<f32>,
+        in_transform: bool,
         clip: super::ActiveClip,
         mask_bind_group: wgpu::BindGroup,
     },
