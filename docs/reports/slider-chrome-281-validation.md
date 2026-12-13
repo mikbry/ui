@@ -6,10 +6,12 @@ the eligible track, filled segment, and thumb in that order, using the
 existing inset border path for the track and thumb. Slider has no shadow.
 
 The three shapes select their paint path independently. A square fill with
-no border keeps the Quad's hard edge. Bounds with a side under one logical
-pixel, degenerate or nonfinite bounds, and nonfinite radius or stroke width
-also keep their authored Quads. A zero-width filled segment contributes no
-pixels. Fractional positions and ordinary fractional lengths are supported.
+no border keeps the Quad's hard edge. Finite bounds with a side under one
+logical pixel or a degenerate extent, and shapes with nonfinite radius or
+stroke width, keep their authored Quads. The Slug build discards shapes with
+nonfinite bounds before selecting a paint path. A zero-width filled segment
+contributes no pixels. Fractional positions and ordinary fractional lengths
+are supported.
 
 The tests compare against independently authored legacy Quads. They drive
 `WgpuApp` and the registered Slider renderer in light and dark themes, checking
