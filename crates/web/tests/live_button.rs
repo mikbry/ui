@@ -216,20 +216,97 @@ fn preflight_rejects_stale_bindings_and_recovers_without_writes() {
     check();
     host.append_child(mount.root()).unwrap();
 
-    let fail = js_sys::Function::new_no_args("throw new Error('test attribute write');");
+    let attributes = ["aria-label", "aria-disabled", "tabindex", "disabled"];
+    let original = attributes.map(|name| native.get_attribute(name));
+    let fail = js_sys::Function::new_with_args(
+        "name, value",
+        "Element.prototype.setAttribute.call(this, name, value);
+         if (name === 'disabled') throw new Error('test failure after native write');",
+    );
     js_sys::Reflect::set(&native, &"setAttribute".into(), fail.as_ref()).unwrap();
     assert!(matches!(
         mount.set_button_state(id, "Changed", true),
         Err(DomUpdateError::Dom(_))
     ));
     assert_eq!(mount.tree().subtree_revision(id), revision);
+    assert_eq!(props(&mount, id).label, "Run");
+    assert!(!props(&mount, id).disabled);
     assert_eq!(native.text_content().as_deref(), Some("Run"));
+    assert_eq!(attributes.map(|name| native.get_attribute(name)), original);
     assert!(!native.disabled());
     js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap();
     assert!(mount.set_button_state(id, "Changed", true).unwrap());
     assert!(native.disabled());
     assert_eq!(native.text_content().as_deref(), Some("Changed"));
     host.remove();
+}
+
+#[wasm_bindgen_test]
+fn synchronous_blur_dispatch_respects_each_mounts_borrow() {
+    let (host, app) = host_app();
+    let nested_calls = Rc::new(Cell::new(0));
+    let count = nested_calls.clone();
+    let mount = app
+        .child(Button::new("Disable").on_press(|| {}))
+        .child(
+            ScrollArea::new()
+                .child(Button::new("Nested").on_press(move || count.set(count.get() + 1))),
+        )
+        .mount()
+        .unwrap();
+    let native = button(&mount);
+    let nested: HtmlButtonElement = mount
+        .root()
+        .query_selector("button[aria-label='Nested']")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    assert_eq!(nested.text_content().as_deref(), Some("Nested"));
+
+    let (other_host, other_app) = host_app();
+    let other_calls = Rc::new(Cell::new(0));
+    let count = other_calls.clone();
+    let other = other_app
+        .child(Button::new("Independent").on_press(move || count.set(count.get() + 1)))
+        .mount()
+        .unwrap();
+    let independent = button(&other);
+    let blurs = Rc::new(Cell::new(0));
+    let count = blurs.clone();
+    let nested_target = nested.clone();
+    let on_blur = Closure::<dyn FnMut()>::new(move || {
+        count.set(count.get() + 1);
+        nested_target.click();
+        independent.click();
+    });
+    native
+        .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+    native.focus().unwrap();
+    assert_eq!(document().active_element().as_ref(), Some(native.as_ref()));
+    // Force the focus transition inside the mutation even on browsers that
+    // defer the native blur until after setAttribute returns.
+    let blur_on_disable = js_sys::Function::new_with_args(
+        "name, value",
+        "if (name === 'disabled') this.blur();
+         Element.prototype.setAttribute.call(this, name, value);",
+    );
+    js_sys::Reflect::set(&native, &"setAttribute".into(), blur_on_disable.as_ref()).unwrap();
+    assert!(mount
+        .set_button_state(button_id(&mount), "Disable", true)
+        .unwrap());
+    js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap();
+    assert_eq!(blurs.get(), 1);
+    assert_eq!(nested_calls.get(), 0);
+    assert_eq!(other_calls.get(), 1);
+    nested.click();
+    assert_eq!(nested_calls.get(), 1);
+    native
+        .remove_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+    host.remove();
+    other_host.remove();
 }
 
 #[wasm_bindgen_test]

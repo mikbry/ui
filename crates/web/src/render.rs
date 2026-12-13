@@ -6076,7 +6076,11 @@ fn fire_action(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> boo
     let id = mikui_runtime::ActionId::from_raw(index, generation);
     // Clone the creation-time action before calling application code. A
     // callback may reorder/patch its mount or drop it during dispatch.
-    let action = owner.borrow().actions().get(id).cloned();
+    let Ok(tree) = owner.try_borrow() else {
+        return false;
+    };
+    let action = tree.actions().get(id).cloned();
+    drop(tree);
     let mut ctx = mikui_runtime::RuntimeCtx::default();
     if let Some(action) = action {
         (action.borrow_mut())(&mut ctx);

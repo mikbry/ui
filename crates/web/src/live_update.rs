@@ -504,17 +504,19 @@ impl DomMount {
                 None => button.remove_attribute(name),
             };
             if let Err(error) = result {
-                for (name, old_value) in attributes[..index]
+                // A patched DOM method can throw after applying the write.
+                // Restore via the namespaced API to bypass that method.
+                for (name, old_value) in attributes[..=index]
                     .iter()
-                    .zip(&old_attributes[..index])
+                    .zip(&old_attributes[..=index])
                     .rev()
                 {
                     if button.get_attribute(name) == *old_value {
                         continue;
                     }
                     let _ = match old_value {
-                        Some(value) => button.set_attribute(name, value),
-                        None => button.remove_attribute(name),
+                        Some(value) => button.set_attribute_ns(None, name, value),
+                        None => button.remove_attribute_ns(None, name),
                     };
                 }
                 return Err(DomUpdateError::Dom(error));
