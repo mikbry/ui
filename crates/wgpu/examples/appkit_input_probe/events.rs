@@ -105,6 +105,27 @@ extern "C" fn foreign_number(_: Id, _: Sel) -> isize {
     100_002
 }
 
+// Exercise captured 2x backing on hosts whose screens only provide 1x.
+// Override the getter only while constructing the fixture snapshots.
+pub(super) fn with_backing_scale_2x<T>(window: &AppKitWindow, capture: impl FnOnce() -> T) -> T {
+    let _class = unsafe {
+        ScopedSubclass::new(
+            window.as_raw().as_ptr(),
+            c"MikuiTestBackingScaleWindow",
+            &[(
+                c"backingScaleFactor",
+                backing_scale_2x as *const c_void,
+                c"d@:",
+            )],
+        )
+    };
+    capture()
+}
+
+extern "C" fn backing_scale_2x(_: Id, _: Sel) -> f64 {
+    2.0
+}
+
 pub(super) fn scroll(
     bridge: &AppKitInputRouter<'_>,
     precise: bool,

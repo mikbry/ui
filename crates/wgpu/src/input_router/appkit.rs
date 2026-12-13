@@ -4,8 +4,8 @@ use mikui_native::appkit::{AppKitInput, AppKitInputSession, AppKitInputSnapshot,
 /// An input router bound to an owned AppKit window's input session.
 ///
 /// The host owns the event pump and passes its current hit entries at delivery.
-/// A consumed outcome is a routing verdict for the host. Native dispatch and
-/// applying UI actions remain the host's responsibility.
+/// The verdict controls host-side input handling. The host still dispatches
+/// each original native event exactly once through AppKit.
 pub struct AppKitInputRouter<'window> {
     session: AppKitInputSession<'window>,
     router: InputRouter,
@@ -39,7 +39,8 @@ impl<'window> AppKitInputRouter<'window> {
     /// Suspend input and cancel current pointer, modifier and key ownership.
     ///
     /// Call on the host's focus-loss transition, before delivering any more
-    /// input. Claim any overlay dismissals before routing the next event.
+    /// input. Synchronize dismissals as described in [Self::route] before
+    /// delivering another snapshot.
     pub fn focus_lost(&mut self) -> RouteOutcome {
         if !self.session.focus_lost() {
             return RouteOutcome::ignored();
@@ -58,6 +59,22 @@ impl<'window> AppKitInputRouter<'window> {
 
     /// Route a captured event. Returns `None` if its window/session is stale.
     ///
+    /// Pass the positive, finite host UI scale used to lay out `hits`
+    /// (1.0 at default zoom).
+    /// Hit testing divides the backing-pixel cursor by the snapshot's
+    /// backing scale times `ui_scale`. Cursor state stays in backing pixels.
+    /// For direct [InputRouter::hovered_node] queries, pass that same
+    /// combined scale from the snapshot that last updated the cursor.
+    ///
+    /// After every accepted snapshot (`Some`), even when the verdict is
+    /// [Ignored](mikui_core::input::Routed::Ignored), synchronize all overlay
+    /// bindings with [`OverlayBinding::sync_after_route`](crate::components::OverlayBinding::sync_after_route)
+    /// and claim any remaining overlay dismissals with
+    /// [InputRouter::take_dismissed]. Drain [InputRouter::take_dialog_dismissed]
+    /// as well. Apply closes, refocus and hit-list updates before handling
+    /// the verdict or delivering the next snapshot. The next accepted
+    /// input clears unclaimed dismissals.
+    ///
     /// Scroll snapshots update the router's cursor and return an ignored
     /// verdict. Use the accepted snapshot's position and delta to apply the
     /// host's scrolling policy. Secondary buttons also remain host-owned.
@@ -65,6 +82,7 @@ impl<'window> AppKitInputRouter<'window> {
         &mut self,
         snapshot: &AppKitInputSnapshot,
         hits: &[HitTestEntry],
+        ui_scale: f64,
     ) -> Option<RouteOutcome> {
         if !self.session.accepts(snapshot) {
             return None;
@@ -86,7 +104,7 @@ impl<'window> AppKitInputRouter<'window> {
                 self.router.route_cursor_moved(x, y);
                 if button == 0 {
                     self.router
-                        .route_pointer_input(pressed, hits, position.scale_factor)
+                        .route_pointer_input(pressed, hits, position.scale_factor * ui_scale)
                 } else {
                     RouteOutcome::ignored()
                 }

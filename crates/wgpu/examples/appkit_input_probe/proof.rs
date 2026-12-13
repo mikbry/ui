@@ -1,8 +1,10 @@
 use super::events;
+use mikui_core::headless::{DialogCloseReason, DialogOpenReason};
 use mikui_core::input::Routed;
 use mikui_core::overlay::DismissOn;
 use mikui_native::appkit::{AppKitInput, AppKitInputSnapshot, AppKitScrollDelta, AppKitWindow};
 use mikui_runtime::NodeId;
+use mikui_wgpu::components::OverlayBinding;
 use mikui_wgpu::input_router::appkit::{router_key_from_appkit, AppKitInputRouter};
 use mikui_wgpu::input_router::{router_key_from_winit, InputRouter, RouteOutcome, RouterKey};
 use mikui_wgpu::types::{CornerRadii, Point, Rect, Size};
@@ -45,6 +47,116 @@ fn check_outcome(
     assert_eq!(actual.click.map(|hit| hit.node), click);
 }
 
+fn check_scaled_pointer(window: &AppKitWindow, bridge: &mut AppKitInputRouter<'_>, number: isize) {
+    let hits = [button(1, 10.0)];
+    let node = hits[0].node;
+    let ui_scale = 1.5;
+    let backing_scale = 2.0;
+    // At 2x backing and 1.5x UI scale, straddle the hit's right edge
+    // (x = 40) by half a layout unit with both points inside its Y range.
+    let inside = [59.25, 286.25];
+    let adjacent = [60.75, 286.25];
+    let cases = [
+        (5, inside, Routed::Ignored, None, None, Some(node)),
+        (1, inside, Routed::Consumed, Some(node), None, Some(node)),
+        (2, inside, Routed::Consumed, None, Some(node), Some(node)),
+        (1, adjacent, Routed::Ignored, None, None, None),
+        (2, adjacent, Routed::Ignored, None, None, None),
+        (1, inside, Routed::Consumed, Some(node), None, Some(node)),
+        (6, adjacent, Routed::Consumed, Some(node), None, None),
+        (2, adjacent, Routed::Consumed, None, None, None),
+    ];
+    let snapshots = events::with_backing_scale_2x(window, || {
+        cases.map(|(kind, point, ..)| events::pointer(bridge, point, kind, 0, number).unwrap())
+    });
+    for (snapshot, (_, point, verdict, armed, click, hover)) in snapshots.iter().zip(cases) {
+        let position = match snapshot.input() {
+            AppKitInput::PointerMoved { position }
+            | AppKitInput::PointerButton { position, .. } => position,
+            _ => panic!("expected pointer snapshot"),
+        };
+        assert_eq!(position.scale_factor, backing_scale);
+        assert_eq!(position.backing(), [point[0] * backing_scale, 61.5]);
+        let outcome = bridge.route(snapshot, &hits, ui_scale).unwrap();
+        assert_eq!(outcome.routed, verdict);
+        assert_eq!(outcome.click.map(|hit| hit.node), click);
+        assert_eq!(bridge.router().armed(), armed);
+        assert_eq!(
+            bridge
+                .router()
+                .hovered_node(&hits, backing_scale * ui_scale),
+            hover
+        );
+    }
+}
+
+fn check_dismissal_delivery(bridge: &mut AppKitInputRouter<'_>, number: isize) {
+    let mut hits = vec![button(1, 10.0), button(2, 60.0)];
+    let trigger = hits[0].node;
+    let control = hits[1].node;
+    let popover = NodeId::from_raw(5, 0);
+    let dialog = NodeId::from_raw(6, 0);
+    let panel = Rect::new(Point::new(50.0, 10.0), Size::new(50.0, 50.0));
+    let binding = OverlayBinding::new(popover, trigger);
+
+    // The host commits dismissals while they still belong to this snapshot.
+    // Its updated hit list is then available for the next delivery.
+    let deliver = |bridge: &mut AppKitInputRouter<'_>, snapshot, hits: &mut Vec<HitTestEntry>| {
+        let outcome = bridge.route(snapshot, hits, 1.0)?;
+        let overlay = binding.sync_after_route(bridge.router_mut());
+        let dialog = bridge.router_mut().take_dialog_dismissed();
+        if overlay.is_some() || dialog.is_some() {
+            hits.retain(|hit| hit.node != control);
+        }
+        Some((outcome.routed, overlay, dialog))
+    };
+
+    binding.open(bridge.router_mut(), panel, vec![control]);
+    bridge.router_mut().notify_focus_moved(Some(control));
+    let tab = events::key(bridge, 48, 10, false, 0, number).unwrap();
+    let (verdict, dismissal, typed) = deliver(bridge, &tab, &mut hits).unwrap();
+    assert_eq!(verdict, Routed::Ignored);
+    assert_eq!(bridge.router().top_modal(), None);
+    assert_eq!(
+        dismissal
+            .expect("ignored Tab dismisses the popover")
+            .refocus,
+        Some(trigger)
+    );
+    assert!(typed.is_none());
+    assert_eq!(hits.len(), 1);
+    assert!(binding.sync_after_route(bridge.router_mut()).is_none());
+    let release = events::key(bridge, 48, 11, false, 0, number).unwrap();
+    let (verdict, dismissal, typed) = deliver(bridge, &release, &mut hits).unwrap();
+    assert_eq!(verdict, Routed::Ignored);
+    assert!(dismissal.is_none() && typed.is_none());
+
+    hits.push(button(2, 60.0));
+    bridge
+        .router_mut()
+        .open_dialog(
+            dialog,
+            DialogOpenReason::Trigger(trigger),
+            panel,
+            vec![control],
+            &hits,
+        )
+        .unwrap();
+    let escape = events::key(bridge, 53, 10, false, 0, number).unwrap();
+    let (verdict, dismissal, typed) = deliver(bridge, &escape, &mut hits).unwrap();
+    assert_eq!(verdict, Routed::Consumed);
+    assert!(dismissal.is_none());
+    let (closed_node, closed) = typed.expect("Escape produces a typed Dialog dismissal");
+    assert_eq!(closed_node, dialog);
+    assert_eq!(closed.reason, DialogCloseReason::Escape);
+    assert_eq!(closed.refocus, Some(trigger));
+    assert_eq!(hits.len(), 1);
+    let release = events::key(bridge, 53, 11, false, 0, number).unwrap();
+    let (verdict, dismissal, typed) = deliver(bridge, &release, &mut hits).unwrap();
+    assert_eq!(verdict, Routed::Consumed);
+    assert!(dismissal.is_none() && typed.is_none());
+}
+
 fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     let hits = [button(1, 10.0), button(2, 60.0), button(3, 110.0)];
     let mut bridge = AppKitInputRouter::new(window);
@@ -83,8 +195,8 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     let mut other_bridge = AppKitInputRouter::new(&other);
     let foreign = events::pointer(&other_bridge, inside, 1, 0, other_number).unwrap();
     assert_ne!(foreign.window_id(), first.window_id());
-    assert!(bridge.route(&foreign, &hits).is_none());
-    assert!(other_bridge.route(&first, &hits).is_none());
+    assert!(bridge.route(&foreign, &hits, 1.0).is_none());
+    assert!(other_bridge.route(&first, &hits, 1.0).is_none());
 
     for (precise, expected) in [
         (false, AppKitScrollDelta::Lines([5.0, -3.0])),
@@ -99,7 +211,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
             }
         );
         assert_eq!(
-            bridge.route(&scroll, &hits).unwrap().routed,
+            bridge.route(&scroll, &hits, 1.0).unwrap().routed,
             Routed::Ignored
         );
         assert_eq!(bridge.router().hovered_node(&hits, scale), Some(node));
@@ -115,7 +227,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
         }
     ));
     assert_eq!(
-        bridge.route(&right_click, &hits).unwrap().routed,
+        bridge.route(&right_click, &hits, 1.0).unwrap().routed,
         Routed::Ignored
     );
     assert!(bridge.router().armed().is_none());
@@ -158,7 +270,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
             )
         };
         check_outcome(
-            bridge.route(&event, &hits).unwrap(),
+            bridge.route(&event, &hits, 1.0).unwrap(),
             expected,
             verdict,
             click,
@@ -179,18 +291,21 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     assert!(bridge.router().armed().is_none());
     assert!(bridge.router().hovered_node(&hits, scale).is_none());
     assert!(!bridge.router().gesture_owned());
-    assert!(bridge.route(&release, &hits).is_none());
+    assert!(bridge.route(&release, &hits, 1.0).is_none());
     assert!(events::pointer(&bridge, inside, 1, 0, number).is_none());
     bridge.focus_gained();
     bridge.focus_gained();
-    assert!(bridge.route(&release, &hits).is_none());
+    assert!(bridge.route(&release, &hits, 1.0).is_none());
     let fresh_release = pointer(&bridge, 2, inside);
     assert_eq!(fresh_release.window_id(), release.window_id());
     assert_ne!(fresh_release.session_id(), release.session_id());
     assert_eq!(
-        bridge.route(&fresh_release, &hits).unwrap().routed,
+        bridge.route(&fresh_release, &hits, 1.0).unwrap().routed,
         Routed::Ignored
     );
+
+    check_scaled_pointer(window, &mut bridge, number);
+    check_dismissal_delivery(&mut bridge, number);
 
     // Host-owned A remains host-owned across focus gain; UI-owned W remains
     // consumed across blur, repeat and release. Separate codes cannot alias.
@@ -227,7 +342,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
                 }
             );
             check_outcome(
-                bridge.route(&event, &hits).unwrap(),
+                bridge.route(&event, &hits, 1.0).unwrap(),
                 host.route_keyboard(
                     router_key_from_winit(PhysicalKey::Code(host_code)),
                     kind == 10,
@@ -260,7 +375,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
         assert_eq!(modifiers.input(), AppKitInput::ModifiersChanged);
         assert_eq!(modifiers.modifiers().shift(), flags & SHIFT != 0);
         check_outcome(
-            bridge.route(&modifiers, &hits).unwrap(),
+            bridge.route(&modifiers, &hits, 1.0).unwrap(),
             host.route_modifiers_changed(flags & SHIFT != 0),
             Routed::Ignored,
             None,
@@ -275,7 +390,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
         for (kind, repeat) in [(10, false), (10, true), (11, false)] {
             let event = key(&bridge, 48, kind, repeat, flags);
             check_outcome(
-                bridge.route(&event, &hits).unwrap(),
+                bridge.route(&event, &hits, 1.0).unwrap(),
                 host.route_keyboard(
                     router_key_from_winit(PhysicalKey::Code(KeyCode::Tab)),
                     kind == 10,
@@ -292,7 +407,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     for (kind, repeat) in [(10, false), (10, true), (11, false)] {
         let event = key(&bridge, 53, kind, repeat, 0);
         check_outcome(
-            bridge.route(&event, &hits).unwrap(),
+            bridge.route(&event, &hits, 1.0).unwrap(),
             host.route_keyboard(
                 router_key_from_winit(PhysicalKey::Code(KeyCode::Escape)),
                 kind == 10,
@@ -303,13 +418,20 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
             None,
         );
         assert!(bridge.router().top_modal().is_none());
+        assert_eq!(
+            bridge.router_mut().take_dismissed().map(|(node, _)| node),
+            (kind == 10 && !repeat).then_some(NodeId::from_raw(4, 0))
+        );
     }
 
     // A held key cannot inherit ownership or retrigger a modal after a
     // focus transition, even if AppKit produces a new repeat in that session.
     bridge.router_mut().focus_text(node);
     let held = key(&bridge, 13, 10, false, SHIFT);
-    assert_eq!(bridge.route(&held, &hits).unwrap().routed, Routed::Consumed);
+    assert_eq!(
+        bridge.route(&held, &hits, 1.0).unwrap().routed,
+        Routed::Consumed
+    );
     let queued_release = key(&bridge, 13, 11, false, 0);
     let popover = NodeId::from_raw(5, 0);
     bridge.router_mut().push_overlay(
@@ -319,17 +441,18 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
         DismissOn::popover(),
     );
     bridge.focus_lost();
-    bridge.focus_lost();
     assert_eq!(
         bridge.router_mut().take_dismissed().map(|(node, _)| node),
         Some(popover)
     );
+    bridge.focus_lost();
+    assert!(bridge.router_mut().take_dismissed().is_none());
     assert!(!bridge.router().is_text_focused());
     bridge.focus_gained();
-    assert!(bridge.route(&queued_release, &hits).is_none());
+    assert!(bridge.route(&queued_release, &hits, 1.0).is_none());
     let fresh_release = key(&bridge, 13, 11, false, 0);
     assert_eq!(
-        bridge.route(&fresh_release, &hits).unwrap().routed,
+        bridge.route(&fresh_release, &hits, 1.0).unwrap().routed,
         Routed::Ignored
     );
 
@@ -340,7 +463,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     );
     let repeat = key(&bridge, 53, 10, true, 0);
     assert_eq!(
-        bridge.route(&repeat, &hits).unwrap().routed,
+        bridge.route(&repeat, &hits, 1.0).unwrap().routed,
         Routed::Ignored
     );
     assert!(bridge.router().top_modal().is_some());
@@ -359,14 +482,14 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     drop(bridge);
 
     let mut replacement = AppKitInputRouter::new(window);
-    assert!(replacement.route(&queued, &hits).is_none());
+    assert!(replacement.route(&queued, &hits, 1.0).is_none());
     let captured = pointer(&replacement, 5, inside);
     assert_eq!(captured.window_id(), queued.window_id());
     assert_ne!(captured.session_id(), queued.session_id());
-    assert!(replacement.route(&captured, &hits).is_some());
+    assert!(replacement.route(&captured, &hits, 1.0).is_some());
     window.close();
     replacement.focus_gained();
-    assert!(replacement.route(&captured, &hits).is_none());
+    assert!(replacement.route(&captured, &hits, 1.0).is_none());
     assert!(events::pointer(&replacement, inside, 5, 0, number).is_none());
     captured
 }
@@ -377,7 +500,7 @@ pub(super) fn run() {
         let window = AppKitWindow::new("Owned input fixture", [120.0; 2], [513.0, 317.0]);
         let mut router = AppKitInputRouter::new(&window);
         for snapshot in &previous {
-            assert!(router.route(snapshot, &[]).is_none());
+            assert!(router.route(snapshot, &[], 1.0).is_none());
         }
         drop(router);
         previous.push(check_window(&window));
