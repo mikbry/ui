@@ -49,7 +49,7 @@ async function run() {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true });
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     return result.value;
   };
@@ -104,7 +104,7 @@ async function run() {
       for (const type of ['keydown', 'pointerdown', 'pointermove', 'pointerup',
         'gotpointercapture', 'lostpointercapture', 'pointercancel']) {
         document.addEventListener(type, event => {
-          if (event.target.matches('.mikui-resizable-separator')) {
+          if (event.target instanceof Element && event.target.matches('.mikui-resizable-separator')) {
             inputEvents.push({ type, trusted: event.isTrusted, prevented: event.defaultPrevented,
               key: event.key, pointer: event.pointerType, id: event.pointerId });
           }
@@ -122,12 +122,18 @@ async function run() {
       await send('Input.dispatchKeyEvent', { ...input, type: 'keyUp' });
     };
     const value = (split = 'horizontal') => evaluate(`+handle(${split}).getAttribute('aria-valuenow')`);
-    const center = split => evaluate(`(() => {
-      const separator = handle(${split});
-      separator.scrollIntoView({block:'center'});
-      const {x, y, width, height} = separator.getBoundingClientRect();
-      return {x:Math.round(x + width / 2), y:Math.round(y + height / 2)};
-    })()`);
+    const center = async split => {
+      const point = await evaluate(`(async () => {
+        const separator = handle(${split});
+        separator.scrollIntoView({block:'center', behavior:'instant'});
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const {x, y, width, height} = separator.getBoundingClientRect();
+        const point = {x:Math.round(x + width / 2), y:Math.round(y + height / 2)};
+        return {...point, visible: document.elementFromPoint(point.x, point.y) === separator};
+      })()`);
+      assert(point.visible, `${split} separator is hittable at ${point.x},${point.y}`);
+      return {x:point.x, y:point.y};
+    };
     const geometry = (split, dimension) => evaluate(`(() => {
       const [a, b] = Array.from(${split}.querySelectorAll('.mikui-resizable-panel'),
         panel => panel.getBoundingClientRect().${dimension});
@@ -172,7 +178,7 @@ async function run() {
     assert.equal(await value('vertical'), 45);
 
     const mouse = (type, point) => send('Input.dispatchMouseEvent', {
-      type, ...point, button: type === 'mouseMoved' ? 'none' : 'left',
+      type, ...point, button: 'left',
       buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
     });
     const h = await center('horizontal');
