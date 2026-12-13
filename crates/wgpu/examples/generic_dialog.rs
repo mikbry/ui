@@ -34,7 +34,7 @@ mod native {
     };
     use winit::{
         application::ApplicationHandler,
-        event::{DeviceId, ElementState, MouseButton, StartCause, WindowEvent},
+        event::{DeviceEvent, DeviceId, ElementState, MouseButton, StartCause, WindowEvent},
         event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
         keyboard::{Key, ModifiersState, NamedKey},
         window::WindowId,
@@ -490,6 +490,17 @@ mod native {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             self.app.resumed(event_loop);
             self.rebuild();
+        }
+
+        fn device_event(
+            &mut self,
+            _event_loop: &ActiveEventLoop,
+            device_id: DeviceId,
+            event: DeviceEvent,
+        ) {
+            if self.router.route_device_event(device_id, &event) {
+                self.rebuild();
+            }
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

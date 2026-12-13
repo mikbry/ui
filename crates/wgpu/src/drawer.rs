@@ -1,5 +1,5 @@
 //! Native Drawer configuration and scene chrome. The host's
-//! [InputRouter](crate::input_router::InputRouter) owns the mounted lifecycle
+//! [`InputRouter`] owns the mounted lifecycle
 //! and routes input together with other overlays.
 
 use mikui_core::{

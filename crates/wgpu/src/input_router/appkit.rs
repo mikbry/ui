@@ -1,5 +1,7 @@
 use super::{HitTestEntry, InputRouter, RouteOutcome, RouterKey};
-use mikui_native::appkit::{AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitWindow};
+use mikui_native::appkit::{
+    AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitPointerPosition, AppKitWindow,
+};
 
 /// An input router bound to an owned AppKit window's input session.
 ///
@@ -92,32 +94,21 @@ impl<'window> AppKitInputRouter<'window> {
             .router
             .route_modifiers_changed(snapshot.modifiers().shift());
         Some(match snapshot.input() {
-            AppKitInput::PointerMoved { position } => {
-                let [x, y] = position.backing();
-                self.router.route_cursor_moved(x, y)
-            }
+            AppKitInput::PointerMoved { position } => self.route_position(position, ui_scale).0,
             AppKitInput::PointerButton {
                 position,
                 button,
                 pressed,
             } => {
-                let [x, y] = position.backing();
-                self.router.route_cursor_moved(x, y);
+                let (_, hit_scale) = self.route_position(position, ui_scale);
                 if button == 0 {
-                    let combined_scale = position.scale_factor * ui_scale;
-                    let hit_scale = if combined_scale.is_finite() && combined_scale > 0.0 {
-                        combined_scale
-                    } else {
-                        position.scale_factor
-                    };
                     self.router.route_pointer_input(pressed, hits, hit_scale)
                 } else {
                     RouteOutcome::ignored()
                 }
             }
             AppKitInput::Scroll { position, .. } => {
-                let [x, y] = position.backing();
-                self.router.route_cursor_moved(x, y);
+                self.route_position(position, ui_scale);
                 RouteOutcome::ignored()
             }
             AppKitInput::Key {
@@ -136,6 +127,22 @@ impl<'window> AppKitInputRouter<'window> {
             }
             _ => modifiers,
         })
+    }
+
+    fn route_position(
+        &mut self,
+        position: AppKitPointerPosition,
+        ui_scale: f64,
+    ) -> (RouteOutcome, f64) {
+        let combined_scale = position.scale_factor * ui_scale;
+        let hit_scale = if combined_scale.is_finite() && combined_scale > 0.0 {
+            combined_scale
+        } else {
+            position.scale_factor
+        };
+        self.router.observe_drawer_scale(hit_scale);
+        let [x, y] = position.backing();
+        (self.router.route_cursor_moved(x, y), hit_scale)
     }
 }
 

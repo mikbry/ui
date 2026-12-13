@@ -109,7 +109,7 @@ impl InputRouter {
         self.last_dismissed.retain(|(id, _)| *id != node);
         self.dialog_dismissed = None;
         self.drawer_dismissed = None;
-        self.drawer_press = None;
+        self.cancel_drawer_drag();
         self.cancel_toast_press();
         self.pointer.cancel();
         self.blur_text();
@@ -166,7 +166,7 @@ impl InputRouter {
                     drawer.viewport = bounds;
                 }
                 if viewport_changed && was_top {
-                    self.drawer_press = None;
+                    self.cancel_drawer_drag();
                     self.pointer.cancel();
                 }
                 refreshed
@@ -293,7 +293,7 @@ impl InputRouter {
     ) {
         self.owned_modals.remove(&node);
         if was_top {
-            self.drawer_press = None;
+            self.cancel_drawer_drag();
         }
         self.reconcile_overlay_removal(was_top, owned, refocus);
     }

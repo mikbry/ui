@@ -125,7 +125,7 @@ use winit::dpi::PhysicalPosition;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use winit::event::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -133,6 +133,7 @@ use mikui_core::input::Routed;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::NodeId;
 
+use self::drawer::DrawerDevice;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pointer::left_button_state;
 use crate::pointer::{hit_entry, ClickHit, PointerState};
@@ -508,7 +509,7 @@ impl InputRouter {
         {
             // Cancel the arm while retaining ownership of the matching release.
             self.pointer.cancel();
-            self.drawer_press = None;
+            self.cancel_drawer_drag();
         }
         self.cancel_toast_press();
         self.reconcile_overlay_push(node, was_already_topmost, &dropped);
@@ -1184,10 +1185,11 @@ impl InputRouter {
     /// passing anything else drifts hit-testing out of sync with what's on
     /// screen the moment `ui_scale != 1.0`.
     ///
-    /// Purely a `winit` translation (#385): every match arm below hands
-    /// off to one of the backend-neutral `route_*` methods this type also
-    /// exposes directly (`route_cursor_moved`, `route_pointer_input`, …) —
-    /// see this module's own header doc for the DOM-host equivalent.
+    /// The winit adapter shares pointer, focus and keyboard handling with
+    /// the backend-neutral `route_*` methods (#385). A Drawer grip started
+    /// here also tracks the initiating winit device.
+    /// Forward device events through [Self::route_device_event] to handle
+    /// removal of a device holding a Drawer grip.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn route(
         &mut self,
@@ -1199,28 +1201,43 @@ impl InputRouter {
         // claimed are gone now — see `last_dismissed`'s doc on why this
         // event-granularity bound replaces the old single-slot one.
         self.clear_dismissed();
+        self.observe_drawer_scale(scale_factor);
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.route_cursor_moved(position.x, position.y)
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            } => {
+                self.route_cursor_moved_for(position.x, position.y, DrawerDevice::Winit(*device_id))
             }
-            WindowEvent::CursorLeft { .. } => self.route_cursor_left(),
+            WindowEvent::CursorLeft { device_id } => {
+                if self.drawer_held_by_other_device(DrawerDevice::Winit(*device_id)) {
+                    RouteOutcome::from_consumed(self.gesture_owned)
+                } else {
+                    self.route_cursor_left()
+                }
+            }
             WindowEvent::Focused(false) => self.route_focus_lost(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if self.top_drawer().is_some() {
-                    self.drawer_press = None;
+                    self.cancel_drawer_drag();
                     self.pointer.on_cursor_left();
                 }
                 RouteOutcome::ignored()
             }
-            WindowEvent::MouseInput { state, button, .. } => {
+            WindowEvent::MouseInput {
+                device_id,
+                state,
+                button,
+            } => {
                 match left_button_state(*button, *state) {
                     // Non-primary buttons are not part of this contract
                     // yet; let the host see them.
                     None => RouteOutcome::ignored(),
-                    Some(state) => self.route_pointer_input(
+                    Some(state) => self.route_pointer_input_for(
                         state == ElementState::Pressed,
                         hit_entries,
                         scale_factor,
+                        DrawerDevice::Winit(*device_id),
                     ),
                 }
             }
@@ -1234,12 +1251,40 @@ impl InputRouter {
         }
     }
 
+    /// Forward winit device events to end a Drawer grip if its device is removed.
+    /// Returns whether a held grip was cleared, so the host can repaint.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn route_device_event(&mut self, device_id: DeviceId, event: &DeviceEvent) -> bool {
+        if matches!(event, DeviceEvent::Removed)
+            && self
+                .drawer_press
+                .as_ref()
+                .is_some_and(|press| press.device == DrawerDevice::Winit(device_id))
+        {
+            self.drawer_press = None;
+            self.gesture_owned = false;
+            self.pointer.on_cursor_left();
+            return true;
+        }
+        false
+    }
+
+    fn drawer_held_by_other_device(&self, device: DrawerDevice) -> bool {
+        self.drawer_press
+            .as_ref()
+            .is_some_and(|press| !press.device.matches(device))
+    }
+
     /// Backend-neutral half of `WindowEvent::CursorMoved` (#385): `x`/`y`
     /// are the same latched *physical*-pixel cursor position
     /// [`crate::pointer::PointerState::update_cursor_raw`] already takes —
     /// a DOM host passes whatever it derives a `PointerEvent`/`MouseEvent`
     /// position into there.
     pub fn route_cursor_moved(&mut self, x: f64, y: f64) -> RouteOutcome {
+        self.route_cursor_moved_for(x, y, DrawerDevice::Neutral)
+    }
+
+    fn route_cursor_moved_for(&mut self, x: f64, y: f64, device: DrawerDevice) -> RouteOutcome {
         // Same event-granularity staleness bound as `route_pointer_input`'s
         // own clear (review, this round): a host that skips claiming an
         // Escape/outside-press/Tab dismissal from an earlier event must
@@ -1250,7 +1295,9 @@ impl InputRouter {
         // method, bypasses that.
         self.clear_dismissed();
         self.pointer.update_cursor_raw(x, y);
-        self.sample_drawer_drag();
+        if !self.drawer_held_by_other_device(device) {
+            self.sample_drawer_drag();
+        }
         // The gesture-ownership flag (not `pointer.armed()`) decides this:
         // Escape/`CursorLeft` clear `armed` to stop the click from firing
         // but deliberately leave `gesture_owned` set, since the physical
@@ -1270,7 +1317,7 @@ impl InputRouter {
     }
 
     pub fn route_cursor_left(&mut self) -> RouteOutcome {
-        self.drawer_press = None;
+        self.cancel_drawer_drag();
         self.cancel_toast_press();
         // Same event-granularity staleness bound as `route_cursor_moved`'s
         // own clear, just above (review, this round).
@@ -1349,16 +1396,24 @@ impl InputRouter {
         hit_entries: &[HitTestEntry],
         scale_factor: f64,
     ) -> RouteOutcome {
+        self.route_pointer_input_for(pressed, hit_entries, scale_factor, DrawerDevice::Neutral)
+    }
+
+    fn route_pointer_input_for(
+        &mut self,
+        pressed: bool,
+        hit_entries: &[HitTestEntry],
+        scale_factor: f64,
+        device: DrawerDevice,
+    ) -> RouteOutcome {
         // Same event-granularity staleness bound as `route_keyboard`'s own
         // clear — this is the real neutral entry point an outside-press
         // dismissal (`dismiss_top`, below) goes through, and a `wasm32` DOM
         // host calls it directly, bypassing `route`'s own clear.
         self.cancel_toast_press();
         self.clear_dismissed();
-        if pressed && self.drawer_press.is_some() {
-            return RouteOutcome::from_consumed(true);
-        }
-        if !pressed && self.finish_drawer_drag(hit_entries, scale_factor) {
+        self.observe_drawer_scale(scale_factor);
+        if self.route_drawer_button(pressed, hit_entries, device) {
             return RouteOutcome::from_consumed(true);
         }
         if pressed && self.top_owned_modal().is_some() && !self.pointer.is_cursor_present() {
@@ -1396,7 +1451,7 @@ impl InputRouter {
                 let hit = hit_entry(&scoped, cursor).map(|entry| entry.node);
                 let point = to_core_point(cursor);
                 let hit = armed.or(hit);
-                if hit.is_none() && self.start_drawer_drag(cursor, scale_factor) {
+                if hit.is_none() && self.start_drawer_drag(cursor, scale_factor, device) {
                     self.gesture_owned = true;
                     return RouteOutcome::from_consumed(true);
                 }

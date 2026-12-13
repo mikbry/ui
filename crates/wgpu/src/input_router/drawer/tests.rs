@@ -6,7 +6,7 @@ use mikui_core::{
 };
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
-    event::{DeviceId, ElementState, MouseButton, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
 };
 
 use super::*;
@@ -82,13 +82,23 @@ fn mount(side: Side) -> (InputRouter, WgpuDrawer, Vec<HitTestEntry>) {
 }
 
 fn move_to(router: &mut InputRouter, point: Point, hits: &[HitTestEntry]) {
+    move_at(router, point, hits, SCALE, DeviceId::dummy());
+}
+
+fn move_at(
+    router: &mut InputRouter,
+    point: Point,
+    hits: &[HitTestEntry],
+    scale: f64,
+    device_id: DeviceId,
+) {
     router.route(
         &WindowEvent::CursorMoved {
-            device_id: DeviceId::dummy(),
-            position: PhysicalPosition::new(f64::from(point.x) * SCALE, f64::from(point.y) * SCALE),
+            device_id,
+            position: PhysicalPosition::new(f64::from(point.x) * scale, f64::from(point.y) * scale),
         },
         hits,
-        SCALE,
+        scale,
     );
 }
 
@@ -97,9 +107,18 @@ fn pointer(
     state: ElementState,
     hits: &[HitTestEntry],
 ) -> super::super::RouteOutcome {
+    pointer_from(router, state, hits, DeviceId::dummy())
+}
+
+fn pointer_from(
+    router: &mut InputRouter,
+    state: ElementState,
+    hits: &[HitTestEntry],
+    device_id: DeviceId,
+) -> super::super::RouteOutcome {
     router.route(
         &WindowEvent::MouseInput {
-            device_id: DeviceId::dummy(),
+            device_id,
             button: MouseButton::Left,
             state,
         },
@@ -127,17 +146,39 @@ fn start_drag(
     hits: &[HitTestEntry],
     duration: Duration,
 ) -> Point {
-    let grip = config.grip_rect(config.panel_rect(viewport()).unwrap());
-    let origin = Point::new(
-        grip.origin.x + grip.size.width / 2.0,
-        grip.origin.y + grip.size.height / 2.0,
-    );
+    let origin = grip_center(config);
     move_to(router, origin, hits);
     assert!(pointer(router, ElementState::Pressed, hits)
         .routed
         .is_consumed());
-    router.drawer_press.as_mut().unwrap().start -= duration;
+    router
+        .drawer_press
+        .as_mut()
+        .unwrap()
+        .drag
+        .as_mut()
+        .unwrap()
+        .start -= duration;
     origin
+}
+
+fn grip_center(config: WgpuDrawer) -> Point {
+    let grip = config.grip_rect(config.panel_rect(viewport()).unwrap());
+    Point::new(
+        grip.origin.x + grip.size.width / 2.0,
+        grip.origin.y + grip.size.height / 2.0,
+    )
+}
+
+fn painted_body(router: &InputRouter) -> Rect {
+    paint_drawer(
+        router,
+        node(PANEL),
+        &mut Scene::new(Size::new(420.0, 340.0)),
+        "Drawer",
+        &WgpuTheme::default(),
+    )
+    .unwrap()
 }
 
 fn travel(side: Side, start: Point, outward: f32) -> Point {
@@ -185,6 +226,197 @@ fn all_edges_settle_in_logical_pixels_and_move_paint_without_advancing_focus() {
         assert_eq!(router.take_drawer_dismissed(), None);
         assert!(paint_drawer(&router, node(PANEL), &mut scene, "Drawer", &theme).is_none());
     }
+}
+
+#[test]
+fn native_scale_round_trip_cancels_paint_immediately_and_cannot_settle() {
+    let (mut router, config, hits) = mount(Side::Bottom);
+    let resting = painted_body(&router);
+    let start = grip_center(config);
+    let moved = travel(config.side, start, 40.0);
+    move_to(&mut router, start, &hits);
+    pointer(&mut router, ElementState::Pressed, &hits);
+    move_to(&mut router, moved, &hits);
+    assert_eq!(
+        painted_body(&router).origin,
+        travel(config.side, resting.origin, 40.0)
+    );
+
+    move_at(&mut router, moved, &hits, SCALE * 1.5, DeviceId::dummy());
+    assert_eq!(painted_body(&router), resting);
+    move_to(&mut router, moved, &hits);
+    assert_eq!(painted_body(&router), resting);
+    let release = pointer(&mut router, ElementState::Released, &hits);
+    assert!(release.routed.is_consumed() && release.click.is_none());
+    assert_eq!(router.take_drawer_dismissed(), None);
+    assert_eq!(router.dialog_focus(&hits), Some(node(FIRST)));
+
+    move_to(&mut router, start, &hits);
+    pointer(&mut router, ElementState::Pressed, &hits);
+    move_to(&mut router, moved, &hits);
+    pointer(&mut router, ElementState::Released, &hits);
+    assert_eq!(
+        router.take_drawer_dismissed(),
+        Some((
+            node(PANEL),
+            WgpuDrawerDismissal::Drag {
+                refocus: Some(node(TRIGGER))
+            }
+        ))
+    );
+}
+
+#[test]
+fn removing_the_drag_device_cancels_paint_and_releases_ownership() {
+    let (mut router, config, hits) = mount(Side::Bottom);
+    let resting = painted_body(&router);
+    let start = grip_center(config);
+    move_to(&mut router, start, &hits);
+    pointer(&mut router, ElementState::Pressed, &hits);
+    move_to(&mut router, travel(config.side, start, 40.0), &hits);
+    assert_ne!(painted_body(&router), resting);
+
+    assert!(router.route_device_event(DeviceId::dummy(), &DeviceEvent::Removed));
+    assert_eq!(painted_body(&router), resting);
+    assert!(!pointer(&mut router, ElementState::Released, &hits)
+        .routed
+        .is_consumed());
+    assert_eq!(router.take_drawer_dismissed(), None);
+    assert_eq!(router.dialog_focus(&hits), Some(node(FIRST)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires an X11 display, for example xvfb-run"]
+fn native_grip_only_moves_settles_and_cancels_for_its_device() {
+    let owner = x11_pointer_device();
+    let other = DeviceId::dummy();
+    assert_ne!(owner, other);
+
+    let (mut router, config, hits) = mount(Side::Bottom);
+    let resting = painted_body(&router);
+    let start = grip_center(config);
+    let end = travel(config.side, start, 40.0);
+    move_at(&mut router, start, &hits, SCALE, owner);
+    pointer_from(&mut router, ElementState::Pressed, &hits, owner);
+    move_at(&mut router, end, &hits, SCALE, other);
+    assert_eq!(painted_body(&router), resting);
+
+    move_at(&mut router, end, &hits, SCALE, owner);
+    let shifted = painted_body(&router);
+    assert_ne!(shifted, resting);
+    move_at(&mut router, start, &hits, SCALE, other);
+    router.route(&WindowEvent::CursorLeft { device_id: other }, &hits, SCALE);
+    assert!(!router.route_device_event(other, &DeviceEvent::Removed));
+    let release = pointer_from(&mut router, ElementState::Released, &hits, other);
+    assert!(release.routed.is_consumed() && release.click.is_none());
+    assert_eq!(router.take_drawer_dismissed(), None);
+    assert_eq!(painted_body(&router), shifted);
+
+    router.route(&WindowEvent::CursorLeft { device_id: owner }, &hits, SCALE);
+    assert_eq!(painted_body(&router), resting);
+    pointer_from(&mut router, ElementState::Released, &hits, other);
+    let release = pointer_from(&mut router, ElementState::Released, &hits, owner);
+    assert!(release.routed.is_consumed() && release.click.is_none());
+    assert_eq!(router.take_drawer_dismissed(), None);
+
+    move_at(&mut router, start, &hits, SCALE, owner);
+    pointer_from(&mut router, ElementState::Pressed, &hits, owner);
+    move_at(&mut router, end, &hits, SCALE, owner);
+    pointer_from(&mut router, ElementState::Released, &hits, owner);
+    assert_eq!(
+        router.take_drawer_dismissed(),
+        Some((
+            node(PANEL),
+            WgpuDrawerDismissal::Drag {
+                refocus: Some(node(TRIGGER))
+            }
+        ))
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn x11_pointer_device() -> DeviceId {
+    use winit::{
+        application::ApplicationHandler,
+        event_loop::{ActiveEventLoop, EventLoop},
+        platform::{
+            pump_events::EventLoopExtPumpEvents,
+            x11::{EventLoopBuilderExtX11, WindowAttributesExtX11},
+        },
+        window::{Window, WindowId},
+    };
+
+    // winit exposes only one dummy ID. Get a distinct ID from an actual X11 event.
+    #[derive(Default)]
+    struct Probe {
+        window: Option<Window>,
+        device: Option<DeviceId>,
+    }
+
+    impl ApplicationHandler for Probe {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            let attrs = Window::default_attributes()
+                .with_override_redirect(true)
+                .with_inner_size(PhysicalSize::new(120, 100));
+            self.window = Some(event_loop.create_window(attrs).unwrap());
+        }
+
+        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+            match event {
+                WindowEvent::RedrawRequested => self
+                    .window
+                    .as_ref()
+                    .unwrap()
+                    .set_cursor_position(PhysicalPosition::new(20, 20))
+                    .unwrap(),
+                WindowEvent::CursorMoved { device_id, .. } => self.device = Some(device_id),
+                _ => {}
+            }
+        }
+    }
+
+    let mut event_loop = EventLoop::builder()
+        .with_x11()
+        .with_any_thread(true)
+        .build()
+        .unwrap();
+    let mut probe = Probe::default();
+    for _ in 0..20 {
+        event_loop.pump_app_events(Some(Duration::from_millis(100)), &mut probe);
+        if let Some(device) = probe.device {
+            return device;
+        }
+    }
+    panic!("expected an X11 cursor event");
+}
+
+#[test]
+fn manual_grip_motion_and_release_still_settle_without_a_device() {
+    let (mut router, config, hits) = mount(Side::Bottom);
+    let resting = painted_body(&router);
+    let start = grip_center(config);
+    router.route_cursor_moved(f64::from(start.x) * SCALE, f64::from(start.y) * SCALE);
+    assert!(router
+        .route_pointer_input(true, &hits, SCALE)
+        .routed
+        .is_consumed());
+    let end = travel(config.side, start, 40.0);
+    router.route_cursor_moved(f64::from(end.x) * SCALE, f64::from(end.y) * SCALE);
+    assert_ne!(painted_body(&router), resting);
+    assert!(router
+        .route_pointer_input(false, &hits, SCALE)
+        .routed
+        .is_consumed());
+    assert_eq!(
+        router.take_drawer_dismissed(),
+        Some((
+            node(PANEL),
+            WgpuDrawerDismissal::Drag {
+                refocus: Some(node(TRIGGER))
+            }
+        ))
+    );
 }
 
 #[test]
