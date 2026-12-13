@@ -676,7 +676,7 @@ fn render_node(
             render_toggle(node, id, props, document, owner)?
         }
         NodeKind::Custom { type_name, props } if type_name == "checkbox" => {
-            render_checkbox(node, id, props, document, owner)?
+            render_checkbox(node, tree, props, document, owner)?
         }
         // `"slider"`/`"segmented_select"` (#580/#598) are special-cased for
         // the same `id`/`owner` reason `"toggle"` above is.
@@ -2163,24 +2163,11 @@ fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
 /// every other backend uses.
 fn render_checkbox(
     node: &mikui_runtime::Node,
-    id: NodeId,
+    tree: &AppTree,
     props: &serde_json::Value,
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let checked = props
-        .get("checked")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let indeterminate = props
-        .get("indeterminate")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let disabled = props
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-
     let input = document
         .create_element("input")?
         .dyn_into::<web_sys::HtmlInputElement>()?;
@@ -2191,24 +2178,52 @@ fn render_checkbox(
         format!("checkbox {}", node.class.raw())
     };
     input.set_class_name(&class);
+    let [checked, indeterminate, disabled] = checkbox_state(props);
     input.set_checked(checked);
     input.set_indeterminate(indeterminate);
     input.set_disabled(disabled);
-    // #581 review round 9: pairs with a sibling `Label::for_id` carrying
-    // the same token — see `mikui_core::components::Checkbox::id`'s own
-    // doc. A real native `<label for>`/`<input id>` association, not
-    // ARIA: the browser drives both click-to-toggle and the accessible
-    // name from this alone.
+    // Pair with a sibling Label::for_id for native label activation and naming.
     if let Some(html_id) = props.get("id").and_then(|v| v.as_str()) {
         input.set_id(html_id);
     }
 
-    if !disabled {
+    let id = node.id;
+    if let Some(binding) = crate::live_update::record_checkbox(owner, tree, node, props, &input) {
+        // A retained update can enable an initially disabled checkbox.
         let owner = Rc::clone(owner);
-        let node_index = id.index();
-        let node_generation = id.generation();
+        let target = input.clone();
+        let dispatching = std::cell::Cell::new(false);
+        let nested_change = std::cell::Cell::new(false);
+        let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            // Ignore bubbled events from an injected child. An immutable
+            // closure lets us handle recursive dispatch before borrowing Rust.
+            if event.target() != event.current_target() {
+                return;
+            }
+            if dispatching.replace(true) {
+                nested_change.set(true);
+                return;
+            }
+            sync_retained_checkbox(&owner, id, &binding, &target);
+            if nested_change.replace(false) {
+                // A recursive click may have changed native state even though
+                // its event was ignored. Keep the callback's final model state.
+                if let Ok(tree) = owner.try_borrow() {
+                    if binding.validates(&tree, id, &target) {
+                        sync_checkbox_input(&tree, id, &target);
+                    }
+                }
+                nested_change.set(false);
+            }
+            dispatching.set(false);
+        }) as Box<dyn Fn(_)>);
+        // Scoped listener disposal removes the JS binding as well as the closure.
+        input.add_event_listener_with_callback("change", listener.as_ref().unchecked_ref())?;
+        windowed::keep_event_listener(&input, "change", listener);
+    } else if !disabled {
+        let owner = Rc::clone(owner);
         let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            sync_checkbox(&owner, node_index, node_generation);
+            sync_checkbox(&owner, id);
         }) as Box<dyn FnMut(_)>);
         input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
         windowed::keep_listener(onchange);
@@ -2217,12 +2232,45 @@ fn render_checkbox(
     Ok(input.into())
 }
 
-/// Drive `mikui_core::components::checkbox::activate` for the
-/// `"checkbox"` node at `(index, generation)` in `owner`, then fire
-/// whichever action it returns — the `onchange` half of
-/// [`render_checkbox`]'s write-back, mirroring [`sync_toggle`].
-fn sync_checkbox(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
-    let id = NodeId::from_raw(index, generation);
+fn checkbox_state(props: &serde_json::Value) -> [bool; 3] {
+    crate::live_update::CHECKBOX_STATE
+        .map(|key| props.get(key).and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
+/// Patch the native properties with the same mapping as initial render. Roll
+/// back earlier writes if a host-overridden setter rejects one; arbitrary
+/// effects of host code (including changes to focus) are outside this contract.
+pub(crate) fn apply_checkbox_props(
+    input: &web_sys::HtmlInputElement,
+    props: &serde_json::Value,
+) -> Result<(), JsValue> {
+    let keys = crate::live_update::CHECKBOX_STATE.map(JsValue::from_str);
+    let mut old = [false; 3];
+    for (index, key) in keys.iter().enumerate() {
+        old[index] = js_sys::Reflect::get(input, key)?
+            .as_bool()
+            .ok_or_else(|| JsValue::from_str("Checkbox property is not boolean"))?;
+    }
+    let desired = checkbox_state(props);
+    for (index, key) in keys.iter().enumerate() {
+        if old[index] == desired[index] {
+            continue;
+        }
+        let result = js_sys::Reflect::set(input, key, &desired[index].into());
+        if !matches!(result, Ok(true)) {
+            for previous in (0..index).rev().filter(|&at| old[at] != desired[at]) {
+                let _ = js_sys::Reflect::set(input, &keys[previous], &old[previous].into());
+            }
+            return Err(result
+                .err()
+                .unwrap_or_else(|| JsValue::from_str("Checkbox property write rejected")));
+        }
+    }
+    Ok(())
+}
+
+/// Ordinary renders retain their native change handler and write-back path.
+fn sync_checkbox(owner: &Rc<RefCell<AppTree>>, id: NodeId) {
     let action = mikui_core::components::checkbox::activate(&mut owner.borrow_mut(), id);
     let Some(action_id) = action else {
         return;
@@ -2232,6 +2280,52 @@ fn sync_checkbox(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
         owner.borrow_mut().mark_dirty();
     }
     ctx.drain_emitted();
+}
+
+fn sync_retained_checkbox(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    binding: &crate::live_update::CheckboxOwner,
+    input: &web_sys::HtmlInputElement,
+) {
+    let action = {
+        let Ok(mut tree) = owner.try_borrow_mut() else {
+            return;
+        };
+        if !binding.validates(&tree, id, input) || input.disabled() {
+            return;
+        }
+        let action_id = mikui_core::components::checkbox::activate(&mut tree, id);
+        // Native activation has already set these values. Also keep a manual
+        // change event coherent with the shared model activation semantics.
+        sync_checkbox_input(&tree, id, input);
+        action_id.and_then(|id| tree.actions().get(id).cloned())
+    };
+    let Some(action) = action else {
+        return;
+    };
+    // No tree or registry borrow crosses dispatch. A callback can patch or
+    // dispose its mount synchronously.
+    let mut ctx = mikui_runtime::RuntimeCtx::default();
+    if let Ok(mut handler) = action.try_borrow_mut() {
+        handler(&mut ctx);
+    }
+    if ctx.is_dirty() {
+        if let Ok(mut tree) = owner.try_borrow_mut() {
+            tree.mark_dirty();
+        }
+    }
+    ctx.drain_emitted();
+}
+
+fn sync_checkbox_input(tree: &AppTree, id: NodeId, input: &web_sys::HtmlInputElement) {
+    if let Some(mikui_runtime::Node {
+        kind: NodeKind::Custom { props, .. },
+        ..
+    }) = tree.get(id)
+    {
+        let _ = apply_checkbox_props(input, props);
+    }
 }
 
 /// Render a `"slider"` `NodeKind::Custom` node (#580/#598) as a real
