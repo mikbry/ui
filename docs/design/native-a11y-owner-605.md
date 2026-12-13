@@ -1,5 +1,33 @@
 # Proposed opt-in AppKit accessibility owner protocol (#605)
 
+## Owned-window integration
+
+`mikui_wgpu::app::AppKitAccessibility` implements the bounded protocol for an
+owned AppKit window. The host enables the Cargo feature `appkit-accessibility`
+and explicitly acquires the standard content view's child lease. WGPU derives
+the snapshot from its final frame walk. The native layer reuses the window
+owner's thin AppKit FFI and checks the attachment, geometry and generation
+before installing children and notifying. The host reports that it submitted
+and called present for that frame. Screen-compositor timing is a separate
+physical check.
+
+`update` fences queued actions before host mutations. A `redraw` turn can take
+one native action, revalidate the tree incarnation, revision, semantics and
+executable route, and apply it before drawing. The window owner invalidates the
+lease on native movement, resize, backing or occlusion notifications and clears
+it on native close. Focus uses WGPU's focus state. Press runs a registered
+local button handler outside app, tree and attachment borrows. Notifications are
+posted outside those borrows and reviewed after each native call.
+
+The [foreground example](../../examples/appkit-surface-probe/README.md#owned-wgpu-accessibility)
+uses the owned AppKit window and a visible Metal surface. Physical VoiceOver
+navigation and announcements, external AX client traversal, platform keyboard
+and IME coordination, and Windows and Unix adapter policy remain open under
+[#605](https://github.com/mikbry/ui/issues/605). The following proposal is the
+historical record of the pilot that preceded this integration.
+
+## Original pilot proposal
+
 Status: **proposed**, with a bounded notification-reentry proof in
 [#818](https://github.com/mikbry/ui/pull/818) and an
 [explicit WGPU owner update/flush slice](../reports/native-a11y-605/owner-ingress.md).

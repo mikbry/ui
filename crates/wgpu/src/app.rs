@@ -71,6 +71,11 @@ use winit::event::MouseButton;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
 mod owner_frame_tests;
+
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+mod appkit_accessibility;
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
@@ -2601,9 +2606,16 @@ impl WgpuApp {
         // Borrow scoping: `fire` only needs `&self`, so we drop the
         // immutable borrow before re-borrowing mutably to propagate the
         // dirty bit. Holding both at once is the round-7 anti-pattern.
-        let mut ctx = core.borrow().tree().actions().fire(action_id);
+        let ctx = core.borrow().tree().actions().fire(action_id);
+        self.finish_local_action(ctx)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_local_action(&mut self, mut ctx: mikui_runtime::RuntimeCtx) -> bool {
         if ctx.is_dirty() {
-            core.borrow_mut().tree_mut().mark_dirty();
+            if let Some(core) = &self.core {
+                core.borrow_mut().tree_mut().mark_dirty();
+            }
         }
         // #569: a showcase's visible theme-toggle button just fired (its
         // `on_press` handler, run above via `actions().fire`, has no
@@ -3690,6 +3702,15 @@ impl WgpuApp {
         closed_a_select
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn invalidate_focus_paint(&self) {
+        // Button paint reads focused_node without a tracked tree mutation.
+        // Invalidate retained paint for both the old and new focus targets.
+        if let Some(core) = &self.core {
+            core.borrow_mut().tree_mut().mark_dirty();
+        }
+    }
+
     /// Cancel an in-progress keyboard Enter/Space activation press, if
     /// any, and refresh [`WgpuApp::armed_node`] to match (#588 review) —
     /// the shared half of `Escape`'s and a lost window focus's own
@@ -3836,11 +3857,6 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return true;
         };
-        // Cloning the `Rc` (cheap) ends the borrow of `self.core` itself,
-        // so `self.restart_caret_blink()` below — a `&mut self` method
-        // call — can run while `core` is still alive and used again
-        // further down (`core.borrow_mut().tree_mut().mark_dirty()`).
-        let core = Rc::clone(core);
         // Review finding (round 3): a `"textarea"` node gets the same
         // tree-level `focused_text_field` singleton a `TextField` does —
         // `handle_text_field_focus_click`'s own mouse-click path already
@@ -3878,13 +3894,7 @@ impl WgpuApp {
             // to begin with) — no fade to animate into idle chrome.
             self.focus_ring_fade_anchor = None;
         }
-        // `focus_text_field`/`blur_text_field` only `touch()` the node(s)
-        // whose own focus actually changed — they say nothing about a
-        // `Button` gaining/losing the ring, which needs the same whole-
-        // cache flush `update_hovered_node`/`update_armed_node` trigger on
-        // every change, since `render_button` reads `focused_node` the
-        // same way it reads those.
-        core.borrow_mut().tree_mut().mark_dirty();
+        self.invalidate_focus_paint();
         true
     }
 
@@ -4331,10 +4341,7 @@ impl WgpuApp {
             return false;
         }
         self.set_focused_node(new_focus);
-        if let Some(core) = self.core.as_ref() {
-            core.borrow_mut().tree_mut().mark_dirty();
-        }
-        self.cancel_pending_activation_key();
+        self.invalidate_focus_paint();
         true
     }
 

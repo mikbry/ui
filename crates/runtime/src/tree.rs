@@ -466,6 +466,7 @@ pub struct ButtonProps {
 /// an [`ActionId`] that resolves through [`AppTree::actions`] /
 /// [`AppTree::actions_mut`].
 pub struct AppTree {
+    identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
     pub(crate) row_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
@@ -529,6 +530,7 @@ impl AppTree {
         edit: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> (Result<T, E>, Self) {
         let mut draft = Self {
+            identity: std::sync::Arc::new(()),
             nodes: self.nodes.clone(),
             free: self.free.clone(),
             root: self.root,
@@ -558,6 +560,7 @@ impl AppTree {
     /// Create an empty tree with a synthetic [`NodeKind::Root`].
     pub fn new() -> Self {
         let mut tree = Self {
+            identity: std::sync::Arc::new(()),
             collections: Default::default(),
             row_actions: Default::default(),
             nodes: Vec::new(),
@@ -578,6 +581,14 @@ impl AppTree {
 
     pub fn root(&self) -> NodeId {
         self.root
+    }
+
+    /// Opaque incarnation token for a host that caches IDs across frames.
+    /// Moving this tree preserves its identity. Replacing it, even with an
+    /// arena containing the same IDs and revisions, changes the token.
+    #[doc(hidden)]
+    pub fn identity(&self) -> std::sync::Weak<()> {
+        std::sync::Arc::downgrade(&self.identity)
     }
 
     pub fn is_dirty(&self) -> bool {

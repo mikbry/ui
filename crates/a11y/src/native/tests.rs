@@ -416,3 +416,41 @@ fn exhausted_ids_fail_without_replacing_the_last_advertised_snapshot() {
     );
     assert_eq!(projection.ids.len(), 1);
 }
+
+#[test]
+fn replacing_tree_retires_ids_even_when_runtime_ids_match() {
+    let mut tree = AppTree::new();
+    let button = tree
+        .push_button(tree.root(), "Before", ButtonVariant::Primary, "", None)
+        .unwrap();
+    let mut replacement = AppTree::new();
+    let replacement_button = replacement
+        .push_button(
+            replacement.root(),
+            "After",
+            ButtonVariant::Primary,
+            "",
+            None,
+        )
+        .unwrap();
+    assert_eq!(button, replacement_button);
+
+    let mut projection = NativeProjection::default();
+    let original = access(&tree, 400.0);
+    let old = native_id(
+        projection
+            .update(&original, "", Some(button), routes)
+            .unwrap(),
+        button,
+    );
+    projection.retire();
+    let live = access(&replacement, 400.0);
+    let current = projection
+        .update(&live, "", Some(replacement_button), routes)
+        .unwrap();
+    assert!(native_id(current, replacement_button).value() > old.value());
+    assert_eq!(
+        projection.resolve_request(old, NativeAction::Focus, &live, routes),
+        None
+    );
+}
