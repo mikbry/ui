@@ -193,3 +193,15 @@ transferred subtree. Externally detaching an open panel is also detected as
 Unmount. The last layer disconnects its observer, removes document/window
 listeners and drops scoped CSS. No forgotten/leaked closures or pending domain
 actions are retained. [Fixture and commands](../examples/dialog-dom/README.md).
+
+## Console projection
+
+`mikui_console::generic_dialog::ConsoleDialogLayer` mounts independent generic
+Dialog owners with the shared headless lifecycle and OverlayStack. It provides
+topmost keyboard routing, bounded terminal-cell paint, live cursor repair,
+explicit Cancel/Confirm/CloseControl reasons, per-life completion tokens and
+identity-scoped unmount/shutdown. State and focus results are consumed before
+application callbacks/reentry. Foreign overlays share the stack and retain
+their own input/paint/lifecycle ownership. Existing Sheet/alert paths are
+unchanged. The [isolated fixture and PTY test](../crates/console/examples/generic_dialog/README.md)
+document host responsibilities and the keyboard-only scope.
