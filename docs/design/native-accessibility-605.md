@@ -1,5 +1,15 @@
 # Native accessibility evidence and adapter scope (#605)
 
+## Proposed AppKit owner protocol after #801
+
+The [owner protocol](native-a11y-owner-605.md) and
+[reusable measured pilot](../reports/native-a11y-605/owner-adapter.md) extend
+the native lifecycle to bounded button/static-text/group trees, explicit
+unsupported nodes, pre-mutation invalidation, redraw and notification review,
+and Focus/Press reentry. Production dispatch remains off until the owner can
+guarantee native query freshness and lifecycle/event ownership. No dependency
+or opt-in policy changes; #676 and #250 stay independent. #605 remains open.
+
 ## Bounded macOS frame projection after #791
 
 The [same-layout frame projection and native geometry proof](../reports/native-a11y-605/frame-projection.md)

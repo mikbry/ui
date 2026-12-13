@@ -30,5 +30,6 @@ _Static_assert(sizeof(struct objc_super) == 16 && _Alignof(struct objc_super) ==
 _Static_assert(offsetof(struct objc_super, receiver) == 0 && offsetof(struct objc_super, super_class) == 8, "super fields");
 _Static_assert(__builtin_types_compatible_p(__typeof__(NSAccessibilityButtonRole), NSString *const), "role");
 _Static_assert(__builtin_types_compatible_p(__typeof__(NSAccessibilityGroupRole), NSString *const), "group");
+_Static_assert(__builtin_types_compatible_p(__typeof__(NSAccessibilityStaticTextRole), NSString *const), "static text");
 _Static_assert(__builtin_types_compatible_p(__typeof__(NSAccessibilityLayoutChangedNotification), NSString *const), "layout notification");
 _Static_assert(__builtin_types_compatible_p(__typeof__(NSAccessibilityFocusedUIElementChangedNotification), NSString *const), "focus notification");

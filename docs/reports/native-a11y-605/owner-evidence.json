@@ -1,0 +1,1292 @@
+{
+  "base": "9df2a51e55ba4df5d511c8b72fdad25374c4c249",
+  "scope": {
+    "production_dispatch": false,
+    "physical_at": false,
+    "physical_intel": false,
+    "windows_linux_acceptance": false
+  },
+  "runs": {
+    "focused": [
+      {
+        "label": "host",
+        "exit": 0,
+        "seconds": 0.01,
+        "log_sha256": "1a61404f36d88349db6a9e55b7cc8480aeaa0daab4e7baed765a5e664aead80c"
+      },
+      {
+        "label": "rust",
+        "exit": 0,
+        "seconds": 0.01,
+        "log_sha256": "52248686d763f1929fce8b0e984e531694f91c4530a974d250f61d18af23bf5a"
+      },
+      {
+        "label": "rosetta",
+        "exit": 0,
+        "seconds": 0.08,
+        "log_sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+      },
+      {
+        "label": "x86_64-rust",
+        "exit": 0,
+        "seconds": 0.01,
+        "log_sha256": "560a443562bbd60f8588d0bb45d84b3285d5220af16662132598475837c88c1d"
+      },
+      {
+        "label": "sdk",
+        "exit": 0,
+        "seconds": 1.6,
+        "log_sha256": "21dde4e6eb9721a6a56dce46ad76caaae3cd22ef6904020531b32106a0d8ac26"
+      },
+      {
+        "label": "callback-abi",
+        "exit": 0,
+        "seconds": 0.02,
+        "log_sha256": "47d9799b161c2b6f2c361f458cc2f3c06aff7d99a9bddd59fe8acbd3b8167426"
+      },
+      {
+        "label": "arm64-debug",
+        "exit": 0,
+        "seconds": 7.83,
+        "log_sha256": "34ffd6b3c89fc94905f19522278003762e85b6806deeada2526ce7d407d94d07",
+        "libtest_totals": {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 482759
+          }
+        ]
+      },
+      {
+        "label": "arm64-release",
+        "exit": 0,
+        "seconds": 7.83,
+        "log_sha256": "9ebd5df2a345d4b0adf511ab93f5a5d7b431459d58060d6de4e75cad6c38480c",
+        "libtest_totals": {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 438413
+          }
+        ]
+      },
+      {
+        "label": "arm64-clippy",
+        "exit": 0,
+        "seconds": 0.41,
+        "log_sha256": "5f09774fc92c4842a5542fac154de04b308ecc1565e101d302291e52b82243bc"
+      },
+      {
+        "label": "x86_64-debug",
+        "exit": 0,
+        "seconds": 9.9,
+        "log_sha256": "7fcc4801f98414ce358c4c2546ebe73e5c69480513edd857a41197eb4fb7a07f",
+        "libtest_totals": {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 616495
+          }
+        ]
+      },
+      {
+        "label": "x86_64-release",
+        "exit": 0,
+        "seconds": 8.81,
+        "log_sha256": "2774e45314c2e815380d1e3ac6972088569f158b83808454773a334724d52cc0",
+        "libtest_totals": {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 506171
+          }
+        ]
+      },
+      {
+        "label": "x86_64-clippy",
+        "exit": 0,
+        "seconds": 0.63,
+        "log_sha256": "b1dab034f573cb5c5061c304049a691292c0d35e326945d9a7d66c81a5762e3e"
+      },
+      {
+        "label": "bitmap",
+        "exit": 0,
+        "seconds": 5.14,
+        "log_sha256": "785a83e7167f812d672395b4a421c4fef79d45076d820b48a259a40912e2e616",
+        "libtest_totals": {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 318648
+          }
+        ]
+      },
+      {
+        "label": "bitmap-clippy",
+        "exit": 0,
+        "seconds": 0.39,
+        "log_sha256": "97fc8b26c93305fe60c7ed734ec8673c929ce09a4a128b11fa1ba37602911784"
+      },
+      {
+        "label": "fmt",
+        "exit": 0,
+        "seconds": 1.91,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "label": "diff",
+        "exit": 0,
+        "seconds": 0.15,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "workspace": [
+      {
+        "label": "fmt",
+        "exit": 0,
+        "seconds": 1.9,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "label": "workspace-test",
+        "exit": 0,
+        "seconds": 104.67,
+        "log_sha256": "6005ffdebb06da7d1c6f41b154baf90494e2fae9f1cc8bbd302e147d21850aaf",
+        "libtest_totals": {
+          "passed": 3431,
+          "failed": 0,
+          "ignored": 5
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 88085
+          }
+        ]
+      },
+      {
+        "label": "workspace-doc-test",
+        "exit": 0,
+        "seconds": 4.07,
+        "log_sha256": "10b3a931d5a6441789063b86317ba5dc211d672a54a6e1b5447b3cc8ff01beff",
+        "libtest_totals": {
+          "passed": 11,
+          "failed": 0,
+          "ignored": 8
+        }
+      },
+      {
+        "label": "workspace-build",
+        "exit": 0,
+        "seconds": 12.14,
+        "log_sha256": "7ebf028b5cbd86277d106200f57761587cba3cc31cb6dcbb6aae473d1eb7e994"
+      },
+      {
+        "label": "workspace-release",
+        "exit": 0,
+        "seconds": 71.87,
+        "log_sha256": "40e59e6143a9a88a358016bfce4d0d6e2f656cae53f16a28839f122a0359622b"
+      },
+      {
+        "label": "workspace-clippy",
+        "exit": 101,
+        "seconds": 17.57,
+        "log_sha256": "b3b07448c5b87ea60899c3d728704ca1520c88c11046dca780a00df2f9a81f1b"
+      },
+      {
+        "label": "workspace-rustdoc",
+        "exit": 0,
+        "seconds": 6.39,
+        "log_sha256": "93c85b00930860503323eaaf2068ce06f9d1fe8d5be0f01284a391f835d89fe4"
+      },
+      {
+        "label": "console-showcase-test",
+        "exit": 0,
+        "seconds": 6.55,
+        "log_sha256": "82b5b60556999ec3198c4958f33c6fc9e67ae9171f2f4754d80a73bb4ba6ee2b",
+        "libtest_totals": {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "console-showcase-build",
+        "exit": 0,
+        "seconds": 0.33,
+        "log_sha256": "ea9726bf2110a55ab9c27363ac64e54d918bcc0f5959d7c783712864cc0142d7"
+      },
+      {
+        "label": "console-showcase-build-release",
+        "exit": 0,
+        "seconds": 15.98,
+        "log_sha256": "2b65512f70af63cd7e8de4b2a055511be9101141f55782668191bf9c4e25315f"
+      },
+      {
+        "label": "console-showcase-clippy",
+        "exit": 0,
+        "seconds": 3.67,
+        "log_sha256": "0e4692e50083aa48abd66ee04a572971883df3315b7b697b0df8864196f624a4"
+      },
+      {
+        "label": "web-showcase-test",
+        "exit": 0,
+        "seconds": 4.02,
+        "log_sha256": "d723e7454fe65b1f28a36e5135d3fa01641fb810874d631575340fbc68033b72",
+        "libtest_totals": {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "web-showcase-build",
+        "exit": 0,
+        "seconds": 0.23,
+        "log_sha256": "6a845d95fbc582719818f3dc04fb8ea959220cdfe767064585b3f7e61204a638"
+      },
+      {
+        "label": "web-showcase-build-release",
+        "exit": 0,
+        "seconds": 5.91,
+        "log_sha256": "d3180b587a62e45aebc2fda8897effac9d56d75f5be415b31f1fd14fe7a2aea9"
+      },
+      {
+        "label": "web-showcase-clippy",
+        "exit": 0,
+        "seconds": 3.33,
+        "log_sha256": "22d2c32b4df12ee99fa333ea5adadad7daa80695b86d7a67855edac033ecb8fb"
+      },
+      {
+        "label": "native-showcase-test",
+        "exit": 0,
+        "seconds": 8.64,
+        "log_sha256": "f420defb58cf96375f563c9dc5b680caa5a7702990cd7bdf6b2ad387368f486e",
+        "libtest_totals": {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "native-showcase-build",
+        "exit": 0,
+        "seconds": 0.56,
+        "log_sha256": "8e82a2d53ba2227ae58bd68e419bf20f424c1ec978605a8530cc65bece0bfa12"
+      },
+      {
+        "label": "native-showcase-build-release",
+        "exit": 0,
+        "seconds": 20.18,
+        "log_sha256": "96e565c88e28cf8f6ee4471ebf0b077ca8c7417e707fe46a5360a672e983ca48"
+      },
+      {
+        "label": "native-showcase-clippy",
+        "exit": 0,
+        "seconds": 6.37,
+        "log_sha256": "fa549edb3e24f57c0a227a7d1154ce30343a6131ffe3a2f668e22bbe32cbeed5"
+      },
+      {
+        "label": "mikui-py-test",
+        "exit": 0,
+        "seconds": 9.68,
+        "log_sha256": "14f562d25d1a0f4659ba17688b7b8a8d4f269359f3fd999b5d410822bba197ba",
+        "libtest_totals": {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-py-build",
+        "exit": 0,
+        "seconds": 0.14,
+        "log_sha256": "091fd05c5af5437c4948b6a034aa9629d89b113a962e19d5443a584f26b576a4"
+      },
+      {
+        "label": "mikui-py-build-release",
+        "exit": 0,
+        "seconds": 18.95,
+        "log_sha256": "14add7ef33d4f8a579fa2f8aabd2fdb7d164859e397f15c37ace3b7da296c07f"
+      },
+      {
+        "label": "mikui-py-clippy",
+        "exit": 0,
+        "seconds": 4.33,
+        "log_sha256": "18c9b587eb1c9255ab7a82bd3676cb67057e5bd7f8c51214ecb03411d92c1205"
+      },
+      {
+        "label": "wgpu-no-default-test",
+        "exit": 0,
+        "seconds": 33.83,
+        "log_sha256": "98d766ff165c08d8e5643bbaaab66375aa3e923b2e9daec43a5a78fb4c0d3e2b",
+        "libtest_totals": {
+          "passed": 1323,
+          "failed": 0,
+          "ignored": 6
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 120662
+          }
+        ]
+      },
+      {
+        "label": "wgpu-no-default-clippy",
+        "exit": 0,
+        "seconds": 0.47,
+        "log_sha256": "96ae0931e707f5990197756d38261360da666774d16fedee12b2a487db2e80c4"
+      },
+      {
+        "label": "native-no-slug-test",
+        "exit": 0,
+        "seconds": 2.07,
+        "log_sha256": "5e5454d0fd8c033615ba2957dd80675e4fe57b7283c3256b94c25b987e6b6795",
+        "libtest_totals": {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "native-no-slug-clippy",
+        "exit": 0,
+        "seconds": 1.07,
+        "log_sha256": "33b92b6b6d74e1cf5c3e835dd127a41e698f083e0c8d061cebca237ef53ca6db"
+      },
+      {
+        "label": "mikui-core-all-test",
+        "exit": 0,
+        "seconds": 3.55,
+        "log_sha256": "a8aa96aa5013d0f8197731e09815ffba093998d0f7d6dbd830767f0eaa38fc90",
+        "libtest_totals": {
+          "passed": 588,
+          "failed": 0,
+          "ignored": 2
+        }
+      },
+      {
+        "label": "mikui-core-all-clippy",
+        "exit": 0,
+        "seconds": 1.43,
+        "log_sha256": "c1e636e330cfe5727010c0762c460fa9e9b95e2ba06592761561817d9edf3f1e"
+      },
+      {
+        "label": "mikui-runtime-all-test",
+        "exit": 0,
+        "seconds": 4.53,
+        "log_sha256": "fd5a0146d39bf315e75130d71302f429230d8149f075efca52230be5efe0967e",
+        "libtest_totals": {
+          "passed": 186,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-runtime-all-clippy",
+        "exit": 0,
+        "seconds": 0.81,
+        "log_sha256": "5ae95f5d44a791dc47578c92ca0ce86e7ff66dd9d447be345c28bd85a1b47a53"
+      },
+      {
+        "label": "mikui-text-all-test",
+        "exit": 0,
+        "seconds": 15.77,
+        "log_sha256": "e0b4346ade983e564c7e9e7e9fd7a1985bb8ca2b64a9a4a6517fbb82dcf773f9",
+        "libtest_totals": {
+          "passed": 209,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-text-all-clippy",
+        "exit": 0,
+        "seconds": 5.07,
+        "log_sha256": "9940f44e46c70dba8bc928dcf3540f9b3fdb002a90ff30ebeb807de8183d03ed"
+      },
+      {
+        "label": "mikui-web-all-test",
+        "exit": 0,
+        "seconds": 16.08,
+        "log_sha256": "bca9327f944be5f1e431650093dec45f8b1af61b0a1c4d54a0a68d585feb6119",
+        "libtest_totals": {
+          "passed": 77,
+          "failed": 0,
+          "ignored": 2
+        }
+      },
+      {
+        "label": "mikui-web-all-clippy",
+        "exit": 0,
+        "seconds": 1.36,
+        "log_sha256": "7a96f891f750c6b75c835d3a9bb1ad4b4f29505fe5913d03d4ff992ac4421614"
+      },
+      {
+        "label": "mikui-console-all-test",
+        "exit": 0,
+        "seconds": 4.33,
+        "log_sha256": "db293967e16a0e2cfabaf3885efc549f25003f2d14a737fb7abaa7fe51624256",
+        "libtest_totals": {
+          "passed": 264,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-console-all-clippy",
+        "exit": 0,
+        "seconds": 0.82,
+        "log_sha256": "ee5e08a59f51080d3bfa1c79c375f344530f15de6c34c2464d09c19edf446d3f"
+      },
+      {
+        "label": "mikui-vector2d-all-test",
+        "exit": 0,
+        "seconds": 1.29,
+        "log_sha256": "495fa3af0408dba4f4405ee72893b26805874153ea6adf97647f9107eb7f9a45",
+        "libtest_totals": {
+          "passed": 131,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-vector2d-all-clippy",
+        "exit": 0,
+        "seconds": 0.38,
+        "log_sha256": "292b5dcb37eff9cec48b17742a0356e544cc33aca32e3d445a3056162de7416b"
+      },
+      {
+        "label": "mikui-vector2d-wgpu-all-test",
+        "exit": 0,
+        "seconds": 0.84,
+        "log_sha256": "d2c5daf6cc53e1f9af8f8bdda6b76eb6b3e1e727dd944d4306b3c3fda655da8b",
+        "libtest_totals": {
+          "passed": 39,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-vector2d-wgpu-all-clippy",
+        "exit": 0,
+        "seconds": 0.39,
+        "log_sha256": "29974b070b3cd1b372ca74a6ceb688d4d72055298e7f1a76e5aa30fe758d1998"
+      },
+      {
+        "label": "atoms-on-wgpu-bitmap-test",
+        "exit": 0,
+        "seconds": 1.07,
+        "log_sha256": "3364266479aea495443ab1f076e1fc1aee9dacdb92a951e74776d28707f91274",
+        "libtest_totals": {
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "atoms-on-wgpu-bitmap-clippy",
+        "exit": 0,
+        "seconds": 0.36,
+        "log_sha256": "37b5265a2cf45d2c483b29f6c74a66b5f47ed00d24c0b9d50c0a2ff8278886ed"
+      },
+      {
+        "label": "text-bitmap-test",
+        "exit": 0,
+        "seconds": 0.33,
+        "log_sha256": "5a4cb365441eadef3346ccfa073c46d791d57e54608cae9a0878b677d09c75dc",
+        "libtest_totals": {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "text-bitmap-clippy",
+        "exit": 0,
+        "seconds": 0.2,
+        "log_sha256": "634d2b3291f8076d9418b3a4031000b49c92abdd995c9deefa99397d8b3caba8"
+      },
+      {
+        "label": "vector-showcase-bitmap-test",
+        "exit": 0,
+        "seconds": 0.67,
+        "log_sha256": "31c4697abacea31ee86108d2dfef3fdb3e49ec10e9709e166cb74aa78f0dcfd7",
+        "libtest_totals": {
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "vector-showcase-bitmap-clippy",
+        "exit": 0,
+        "seconds": 0.28,
+        "log_sha256": "ff1456f99d5b0b32a0cec723cb18682ba073ba50380c7c2b29b1730c57096a90"
+      },
+      {
+        "label": "host-embed-wgpu-bitmap-test",
+        "exit": 0,
+        "seconds": 1.22,
+        "log_sha256": "287113f049b7702f12b017d1e5c75871bd79466efc015365f8fbd17ad8216c8d",
+        "libtest_totals": {
+          "passed": 62,
+          "failed": 0,
+          "ignored": 1
+        }
+      },
+      {
+        "label": "host-embed-wgpu-bitmap-clippy",
+        "exit": 0,
+        "seconds": 0.45,
+        "log_sha256": "cb2d33f6ef78de7411369bd07528b416d36420e7d695aee11b958334504e4911"
+      },
+      {
+        "label": "atoms-on-wgpu-slug-test",
+        "exit": 0,
+        "seconds": 2.34,
+        "log_sha256": "c5a3d038198da9f99d3726fe3ef09ed26877bd975833e0724f74f81e093d52e5",
+        "libtest_totals": {
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "atoms-on-wgpu-slug-clippy",
+        "exit": 0,
+        "seconds": 1.14,
+        "log_sha256": "afbe30a828fcdf5eb3fa92316dcfc06381b7064e84a75d39480c9492a4c15422"
+      },
+      {
+        "label": "text-slug-test",
+        "exit": 0,
+        "seconds": 0.63,
+        "log_sha256": "226b6d3521a23e7adc0f562a0b01b6177e790f657ec12236990cbf6c66d3af68",
+        "libtest_totals": {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "text-slug-clippy",
+        "exit": 0,
+        "seconds": 0.24,
+        "log_sha256": "c450eaf81f41687f80710f5d7a7c56d4129d8928c95d2c5fb58a0e289e79589e"
+      },
+      {
+        "label": "vector-showcase-slug-test",
+        "exit": 0,
+        "seconds": 0.72,
+        "log_sha256": "0aaba3970edef1c8f99899988e3471d7d1244a436324f64234a6c2effd35f410",
+        "libtest_totals": {
+          "passed": 10,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "vector-showcase-slug-clippy",
+        "exit": 0,
+        "seconds": 0.28,
+        "log_sha256": "081ba7d3975a3cd1de9e8a5a24083cc68be52bb227f09ab8b8195487d8403de5"
+      },
+      {
+        "label": "mikui-c-console-test",
+        "exit": 0,
+        "seconds": 5.59,
+        "log_sha256": "8d2f3bd4707fd0bdbe3a32d06d212bcedf41307af0de0183814d6f4c3856f030",
+        "libtest_totals": {
+          "passed": 64,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-c-console-clippy",
+        "exit": 0,
+        "seconds": 3.9,
+        "log_sha256": "8bc75d9cbd646b1b89c495a44234453b759d0e79b9c98bbf6902d0154c8a546a"
+      },
+      {
+        "label": "mikui-c-web-test",
+        "exit": 0,
+        "seconds": 1.98,
+        "log_sha256": "3f93e54fc33a7af98b28d1c0dcb83129d0de939d4c041c55369f03ed3be10878",
+        "libtest_totals": {
+          "passed": 62,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "mikui-c-web-clippy",
+        "exit": 0,
+        "seconds": 1.12,
+        "log_sha256": "25c89161d61994fda7bd9f0f6a93872784743eba76d806fccffceb8ccc0ce3c4"
+      },
+      {
+        "label": "mikui-web-test",
+        "exit": 0,
+        "seconds": 2.21,
+        "log_sha256": "1a80e89b5ec25a7ac373369fae0aa63468ddb7e7d86db1538221c2f92cb4a988",
+        "libtest_totals": {
+          "passed": 8,
+          "failed": 0,
+          "ignored": 1
+        }
+      },
+      {
+        "label": "mikui-web-clippy",
+        "exit": 0,
+        "seconds": 0.77,
+        "log_sha256": "77106ca787c66a117a7c57b3facf11533bf89dcf54988b9fc573a65236493ee9"
+      },
+      {
+        "label": "mikui-console-test",
+        "exit": 0,
+        "seconds": 1.4,
+        "log_sha256": "8370a6965911166047c9edfc744a4262f655d8c4cbe598848caeb9bf0188deea",
+        "libtest_totals": {
+          "passed": 12,
+          "failed": 0,
+          "ignored": 1
+        }
+      },
+      {
+        "label": "mikui-console-clippy",
+        "exit": 0,
+        "seconds": 0.3,
+        "log_sha256": "99c5f1161d7ed4007e4c42331b37a48ad213ce6c8af487727bd8934dcac95600"
+      },
+      {
+        "label": "mikui-wgpu-test",
+        "exit": 0,
+        "seconds": 1.66,
+        "log_sha256": "f3b66b9844c4abee6ba36aa117d708290fe7cf097425d15a8959e835f745e535",
+        "libtest_totals": {
+          "passed": 8,
+          "failed": 0,
+          "ignored": 1
+        }
+      },
+      {
+        "label": "mikui-wgpu-clippy",
+        "exit": 0,
+        "seconds": 0.34,
+        "log_sha256": "3595a38dc45e359931cc7cda1e744056aa336a2df061ad51b7a0b0bd91eac449"
+      },
+      {
+        "label": "mikui-wgpu-slug-test",
+        "exit": 0,
+        "seconds": 1.59,
+        "log_sha256": "f9eff863ccd575d68142831112b95b44fe01abc6218f15f6f72aff27a8f441f3",
+        "libtest_totals": {
+          "passed": 10,
+          "failed": 0,
+          "ignored": 1
+        }
+      },
+      {
+        "label": "mikui-wgpu-slug-clippy",
+        "exit": 0,
+        "seconds": 0.36,
+        "log_sha256": "82c180196d712a69f554f890dced8b4575d8c0d1c6f68bbe1de5c0e3339286ee"
+      },
+      {
+        "label": "mikui-None-test",
+        "exit": 0,
+        "seconds": 1.31,
+        "log_sha256": "4251cf1c3ce0623b025d5eedf0dd7151d404ed0b994ebd51d2645e16f4d5ee69",
+        "libtest_totals": {
+          "passed": 11,
+          "failed": 0,
+          "ignored": 1
+        }
+      },
+      {
+        "label": "mikui-None-clippy",
+        "exit": 0,
+        "seconds": 0.28,
+        "log_sha256": "6ab12045450377e29a9bd2c1c6d2c0acb16fb034e096f206cf8155eadd7c63c4"
+      },
+      {
+        "label": "wgpu-all-compile",
+        "exit": 0,
+        "seconds": 7.91,
+        "log_sha256": "8282a154f1ef4ef14b0a83359738822ff6960d00dbd40d83ed41ee56a5332051"
+      },
+      {
+        "label": "wgpu-all-clippy",
+        "exit": 101,
+        "seconds": 3.46,
+        "log_sha256": "d6854d0f0a36006a02bad5a6a20791debf830742cc7f9a815adebc13159d80a4"
+      },
+      {
+        "label": "python-parity",
+        "exit": 0,
+        "seconds": 4.08,
+        "log_sha256": "f44fbe7cac00fdd799c52f3d7feab6639a324cf83b557e7544168ff77e9a43bd",
+        "libtest_totals": {
+          "passed": 27,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      {
+        "label": "workspace-final-test",
+        "exit": 0,
+        "seconds": 31.3,
+        "log_sha256": "cf14668fa618868811b39c980f9dffe4b25c6b7ca4e17592da43aa793727b650",
+        "libtest_totals": {
+          "passed": 3431,
+          "failed": 0,
+          "ignored": 5
+        },
+        "pilot": [
+          {
+            "created": 6,
+            "deallocated": 6,
+            "elapsed_us": 92835
+          }
+        ]
+      },
+      {
+        "label": "workspace-final-build",
+        "exit": 0,
+        "seconds": 0.36,
+        "log_sha256": "f5f327bc86565eff877cb16336ab599629c391c362be1919ea94fe2e786978ca"
+      },
+      {
+        "label": "final-fmt",
+        "exit": 0,
+        "seconds": 1.92,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "label": "final-diff",
+        "exit": 0,
+        "seconds": 0.19,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "review": [
+      {
+        "label": "workspace-clippy",
+        "exit": 0,
+        "seconds": 1.15,
+        "log_sha256": "91b92752544d7410e442ce86da9dd02d2461d401e22356439b6b8c7e72c5f8ba"
+      }
+    ]
+  },
+  "optional_gpu_clippy_comparison": {
+    "current": {
+      "exit": 101,
+      "seconds": 3.63,
+      "diagnostics": [
+        {
+          "file": "crates/wgpu/src/app_contrast_tests.rs",
+          "line": 185,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_contrast_tests.rs",
+          "line": 273,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_contrast_tests.rs",
+          "line": 274,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 341,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 397,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 398,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 423,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/capture.rs",
+          "line": 375,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/capture.rs",
+          "line": 375,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 1732,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3547,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3548,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3549,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3550,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/image.rs",
+          "line": 211,
+          "code": "dead_code",
+          "message": "function `build_image_pipeline` is never used"
+        },
+        {
+          "file": "crates/wgpu/src/render/mod.rs",
+          "line": 3458,
+          "code": "dead_code",
+          "message": "function `build_ui_pipeline` is never used"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 504,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 532,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 642,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 669,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+          "line": 242,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+          "line": 246,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/shadow.rs",
+          "line": 286,
+          "code": "dead_code",
+          "message": "function `build_shadow_pipeline` is never used"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_gpu.rs",
+          "line": 324,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_gpu.rs",
+          "line": 325,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 208,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 209,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 241,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 245,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        }
+      ],
+      "log_sha256": "b70ecc7dc34946f21ac918a6543aba8ea5a632b8f4bb1f2a309728971cd60aea"
+    },
+    "base_801": {
+      "exit": 101,
+      "seconds": 3.67,
+      "diagnostics": [
+        {
+          "file": "crates/wgpu/src/app_contrast_tests.rs",
+          "line": 185,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_contrast_tests.rs",
+          "line": 273,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_contrast_tests.rs",
+          "line": 274,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 341,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 397,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 398,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/app_plain_font_tests.rs",
+          "line": 423,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/capture.rs",
+          "line": 375,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/capture.rs",
+          "line": 375,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact_mut` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 1732,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3547,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3548,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3549,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/embedded.rs",
+          "line": 3550,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/image.rs",
+          "line": 211,
+          "code": "dead_code",
+          "message": "function `build_image_pipeline` is never used"
+        },
+        {
+          "file": "crates/wgpu/src/render/mod.rs",
+          "line": 3458,
+          "code": "dead_code",
+          "message": "function `build_ui_pipeline` is never used"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 504,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 532,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 642,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/offscreen.rs",
+          "line": 669,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+          "line": 242,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/sfnt_slug_gpu.rs",
+          "line": 246,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/shadow.rs",
+          "line": 286,
+          "code": "dead_code",
+          "message": "function `build_shadow_pipeline` is never used"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_gpu.rs",
+          "line": 324,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_gpu.rs",
+          "line": 325,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 208,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 209,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 241,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        },
+        {
+          "file": "crates/wgpu/src/render/slug_reference_parity.rs",
+          "line": 245,
+          "code": "clippy::chunks_exact_to_as_chunks",
+          "message": "using `chunks_exact` with a constant chunk size"
+        }
+      ],
+      "log_sha256": "95ea4ed48d4723052572701e355b099aa0d5f34de33f3d4eed2c8a937ae990f6"
+    },
+    "diagnostics_identical": true,
+    "diagnostic_sources_identical": true
+  },
+  "pixels_sha256": {
+    "pixels/arm64-debug/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-debug/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-debug/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-debug/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-debug/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-debug/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-debug/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-debug/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-debug/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-debug/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-debug/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-debug/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-debug/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-debug/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-debug/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-debug/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-debug/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-debug/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-debug/session-8605-owner-pilot-focused.png": "d9749f74bda82d180587c06bce500e6d57219827022bcaf49173c91df444724f",
+    "pixels/arm64-release/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-release/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-release/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-release/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-release/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-release/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-release/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-release/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-release/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-release/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/arm64-release/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/arm64-release/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/arm64-release/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-release/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-release/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-release/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-release/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/arm64-release/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/arm64-release/session-8605-owner-pilot-focused.png": "d9749f74bda82d180587c06bce500e6d57219827022bcaf49173c91df444724f",
+    "pixels/bitmap/frame-flipped-false-ui-1-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "pixels/bitmap/frame-flipped-false-ui-1-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "pixels/bitmap/frame-flipped-false-ui-1-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "pixels/bitmap/frame-flipped-false-ui-2-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "pixels/bitmap/frame-flipped-false-ui-2-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "pixels/bitmap/frame-flipped-false-ui-2-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "pixels/bitmap/frame-flipped-true-ui-1-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "pixels/bitmap/frame-flipped-true-ui-1-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "pixels/bitmap/frame-flipped-true-ui-1-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "pixels/bitmap/frame-flipped-true-ui-2-pixels-320x192.png": "5462c22a24d256c147f4dee6c73cec8173357cb1316402c8b4a736842ee90d8f",
+    "pixels/bitmap/frame-flipped-true-ui-2-pixels-400x240.png": "c0022f6b2a862f8f359a9878a3ece91c23c04dd6723690a9c465b4e321998d26",
+    "pixels/bitmap/frame-flipped-true-ui-2-pixels-800x480.png": "996d25629069a0291adfef82b2a025a6283770d1269790b9795f810d15947a85",
+    "pixels/bitmap/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/bitmap/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/bitmap/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/bitmap/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/bitmap/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/bitmap/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/bitmap/session-8605-owner-pilot-focused.png": "f3cc91bfd7782a44f7ce1d6a6a8963f930c0c61cbcc456e062edda6978b9f62b",
+    "pixels/x86_64-debug/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-debug/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-debug/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-debug/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-debug/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-debug/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-debug/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-debug/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-debug/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-debug/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-debug/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-debug/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-debug/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-debug/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-debug/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-debug/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-debug/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-debug/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-debug/session-8605-owner-pilot-focused.png": "d9749f74bda82d180587c06bce500e6d57219827022bcaf49173c91df444724f",
+    "pixels/x86_64-release/frame-flipped-false-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-release/frame-flipped-false-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-release/frame-flipped-false-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-release/frame-flipped-false-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-release/frame-flipped-false-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-release/frame-flipped-false-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-release/frame-flipped-true-ui-1-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-release/frame-flipped-true-ui-1-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-release/frame-flipped-true-ui-1-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-release/frame-flipped-true-ui-2-pixels-320x192.png": "e60af614131042d53c6dd968278366e6f76acf11ec64871013efd5cea7a4eaae",
+    "pixels/x86_64-release/frame-flipped-true-ui-2-pixels-400x240.png": "29b42ba77acb5e9bb7eb18605e16d9c5865b04f281cfdaec8cf7fefa01f561d8",
+    "pixels/x86_64-release/frame-flipped-true-ui-2-pixels-800x480.png": "4ffc46a81df84594bc365b9dfe35e6d82a46fb3429fcd821951e06d22c857064",
+    "pixels/x86_64-release/session-1-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-release/session-1-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-release/session-2-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-release/session-2-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-release/session-3-focused.png": "f9a0ca4995afde5b033cc949c32ded1e85d2665082ee046f7d521e085b688860",
+    "pixels/x86_64-release/session-3-initial.png": "572aa9b2abfbd61442f12e92b4e712581254c76cf60f538e9428bc509162e94f",
+    "pixels/x86_64-release/session-8605-owner-pilot-focused.png": "d9749f74bda82d180587c06bce500e6d57219827022bcaf49173c91df444724f"
+  },
+  "sources_sha256": {
+    "Cargo.lock": "fa5fc4b143b4c1ff212cd1cad4bc537cba05e974febb5c9c4942f9ab3f6b6a2a",
+    "crates/a11y/src/native.rs": "bd13a4620550833663f6f022fcd70004478984b14729da0b0979a2319874ffb0",
+    "crates/a11y/tests/appkit_node/audit.py": "ef92d5efaf7c0cfb08c9d964e2e0e8d06fd967d322d42d11d7faa0d91a66e658",
+    "crates/a11y/tests/appkit_node/ffi.rs": "994d92523edf9a30c3a0bc5518b625e2a486333834dacc2df425542113ed08b2",
+    "crates/a11y/tests/appkit_node/runtime_audit.m": "8601a7f463f7f189494dae419d71a650c5772ec3074287d1d2b407b18c072b9d",
+    "crates/wgpu/src/walker/frames.rs": "82faea7a1866d154972bcce7f4bee2c491de958c963993a6dcb1a1a7d38d4814",
+    "crates/wgpu/tests/a11y_host/geometry.rs": "e65c37206eefe1e1cf2643bc125e8861a3d6f6a78c8e32b6d30d7ec745ef25e6",
+    "crates/wgpu/tests/a11y_host/owner_adapter.rs": "750cfcf88a26bd0b41a031b534794e82c14171433bf5334aa81516520db63158",
+    "crates/wgpu/tests/a11y_host/owner_adapter_cases.rs": "a3c184f845021d4b02e109a1276f11f9e0c4e4fd3cb06be569f49c7710f2df82",
+    "crates/wgpu/tests/a11y_host/proof.rs": "717c2e13353610acd9d0a32217b4971a3d2d650ce9fce9cc9c7e0346924a6837",
+    "docs/design/native-a11y-owner-605.md": "508d93cc4131ef0e5ef4d463b8989be1593b6aa65cb6bb0093cb13101a5e7837",
+    "docs/design/native-accessibility-605.md": "2c17034e56e03eaf887cccef36addff665ed7dd05c586adad3c51a565f5a2aa2",
+    "docs/reports/native-a11y-605/host-validate.py": "c37536957137dd502ff7ec24bf39b916b7926f5790245e368c9d20c292e9b27d",
+    "docs/reports/native-a11y-605/owner-adapter.md": "26e3c4d3d3ea8a5b7dcae59f4883e90bb39b3edc81c76b1831dc96a51f5ade97",
+    "docs/reports/native-a11y-605/owner-evidence.py": "cd992d18d9ec21ca5ea7a8b6858c788cc78c564473a5321e1a32ae524357bca7"
+  },
+  "protected_diff": []
+}
