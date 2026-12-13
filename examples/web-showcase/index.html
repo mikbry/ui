@@ -31,6 +31,35 @@
     </style>
 </head>
 <body class="theme-container">
+    <section id="sidebar-showcase" aria-labelledby="sidebar-showcase-title">
+        <h2 id="sidebar-showcase-title">Responsive Sidebar</h2>
+        <div class="sidebar-example">
+            <div id="sidebar-left-scope">
+                <div class="sidebar-example-main">
+                    <h3 id="sidebar-workspace">Workspace</h3>
+                    <button id="sidebar-left-trigger" class="btn btn-outline btn-sm" type="button">Toggle workspace navigation</button>
+                </div>
+            </div>
+            <div id="sidebar-left-content" class="sidebar-example-content">
+                <a href="#sidebar-workspace" aria-current="location">Overview</a>
+                <a href="#sidebar-project">Projects</a>
+                <label for="sidebar-filter">Filter workspace</label>
+                <input id="sidebar-filter" type="search" autocomplete="off">
+            </div>
+        </div>
+        <div class="sidebar-example">
+            <div id="sidebar-right-scope">
+                <div class="sidebar-example-main">
+                    <h3 id="sidebar-project">Project</h3>
+                    <button id="sidebar-right-trigger" class="btn btn-outline btn-sm" type="button">Toggle project navigation</button>
+                </div>
+            </div>
+            <div id="sidebar-right-content" class="sidebar-example-content">
+                <a href="#sidebar-project" aria-current="location">Activity</a>
+                <a href="#sidebar-workspace">Workspace</a>
+            </div>
+        </div>
+    </section>
     <div id="app"></div>
     <details id="resizable-preview" open>
         <summary>Resizable panels</summary>

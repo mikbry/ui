@@ -87,6 +87,7 @@ pub mod render;
 pub mod renderer;
 pub mod resizable;
 pub mod sheet;
+pub mod sidebar;
 pub mod toast;
 pub mod tooltip;
 pub mod utils;
