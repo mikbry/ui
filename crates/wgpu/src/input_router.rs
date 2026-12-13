@@ -359,7 +359,7 @@ pub struct InputRouter {
     /// consult this flag instead of `armed()`.
     gesture_owned: bool,
     #[cfg(not(target_arch = "wasm32"))]
-    toast_press: Option<(NodeId, mikui_core::headless::toast::ToastTarget)>,
+    toast_press: Option<toast::ToastPress>,
     /// The nodes popped by *internal* dismissals this event and not yet
     /// claimed, each paired with its own *final* focus destination —
     /// not necessarily the trigger it was popped with, see this type's

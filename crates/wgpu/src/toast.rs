@@ -3,9 +3,11 @@
 //! The host draws this after page content and before modal surfaces. Route
 //! input through [`InputRouter::route_with_toast`](crate::input_router::InputRouter::route_with_toast)
 //! with the same projection. On change, repaint from the current tree.
-//! Call [`WgpuToastStack::expire`] before rebuilding and use
+//! Before routing input, call [`WgpuToastStack::expire`] and rebuild if rows
+//! expired so the remaining hit regions match their new positions. Use
 //! [`WgpuToastStack::next_deadline`] to wake an otherwise idle event loop.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use mikui_core::components::{ToastPlacement, ToastViewport};
@@ -22,6 +24,7 @@ const GUTTER: f32 = 12.0;
 /// One Toast viewport with stable targets and optional per-toast deadlines.
 pub struct WgpuToastStack {
     mount: NodeId,
+    life: Arc<()>,
     stack: ToastStack,
     deadlines: Vec<(ToastId, Instant)>,
     layout: PanelLayout<ToastTarget>,
@@ -33,6 +36,7 @@ impl WgpuToastStack {
         ToastViewport::placement(tree, mount)?;
         Some(Self {
             mount,
+            life: Arc::new(()),
             stack: ToastStack::new(),
             deadlines: Vec::new(),
             layout: PanelLayout::default(),
@@ -127,8 +131,12 @@ impl WgpuToastStack {
         &self.layout
     }
 
-    pub(crate) fn hit(&self, cursor: Point) -> Option<(NodeId, ToastTarget)> {
-        self.layout.hit(cursor).map(|hit| (self.mount, hit.target))
+    pub(crate) fn life(&self) -> &Arc<()> {
+        &self.life
+    }
+
+    pub(crate) fn hit(&self, cursor: Point) -> Option<ToastTarget> {
+        self.layout.hit(cursor).map(|hit| hit.target)
     }
 }
 

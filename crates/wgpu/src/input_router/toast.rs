@@ -1,8 +1,17 @@
+use std::sync::Arc;
+
 use mikui_core::headless::toast::ToastTarget;
 use winit::event::{ElementState, WindowEvent};
 
 use super::{left_button_state, HitTestEntry, InputRouter, RouteOutcome};
 use crate::toast::WgpuToastStack;
+
+#[derive(Debug)]
+pub(super) struct ToastPress {
+    // Keep the lifetime token alive until release, even if the owner is dropped.
+    life: Arc<()>,
+    target: ToastTarget,
+}
 
 impl InputRouter {
     /// Route one native event with a floating Toast viewport. A completed
@@ -43,10 +52,13 @@ impl InputRouter {
             None
         };
         if pressed {
-            if target.is_some() {
+            if let Some(target) = target {
                 self.clear_dismissed();
                 self.pointer.cancel();
-                self.toast_press = target;
+                self.toast_press = Some(ToastPress {
+                    life: Arc::clone(toast.life()),
+                    target,
+                });
                 self.gesture_owned = true;
                 return (RouteOutcome::from_consumed(true), None);
             }
@@ -55,7 +67,7 @@ impl InputRouter {
             self.gesture_owned = false;
             return (
                 RouteOutcome::from_consumed(true),
-                target.filter(|hit| *hit == armed).map(|(_, action)| action),
+                target.filter(|hit| *hit == armed.target && Arc::ptr_eq(&armed.life, toast.life())),
             );
         }
         // A Toast painted after an ordinary control masks that control at
@@ -93,14 +105,14 @@ mod tests {
         }
     }
 
-    fn setup() -> (AppTree, WgpuToastStack, InputRouter) {
+    fn setup() -> (AppTree, NodeId, WgpuToastStack, InputRouter) {
         let mut tree = AppTree::new();
         let root = tree.root();
         let id = ToastViewport::default()
             .lower_to_tree(&mut tree, root, &LoweringRegistry::with_defaults())
             .unwrap();
         let toast = WgpuToastStack::new(&tree, id).unwrap();
-        (tree, toast, InputRouter::new())
+        (tree, id, toast, InputRouter::new())
     }
 
     fn paint(tree: &AppTree, toast: &mut WgpuToastStack) {
@@ -127,7 +139,7 @@ mod tests {
 
     #[test]
     fn toast_owns_only_its_pointer_gesture_and_preserves_control_focus() {
-        let (tree, mut toast, mut router) = setup();
+        let (tree, _, mut toast, mut router) = setup();
         toast.push(ToastVariant::Info, "Persistent", None);
         paint(&tree, &mut toast);
         let (rect, target) = move_to_dismiss(&mut router, &toast);
@@ -163,7 +175,7 @@ mod tests {
 
     #[test]
     fn dialog_priority_blocks_overlapping_toast_targets_and_preserves_the_trap() {
-        let (tree, mut toast, mut router) = setup();
+        let (tree, _, mut toast, mut router) = setup();
         toast.push(ToastVariant::Info, "Persistent", None);
         paint(&tree, &mut toast);
         let (rect, target) = move_to_dismiss(&mut router, &toast);
@@ -200,7 +212,7 @@ mod tests {
 
     #[test]
     fn toast_appearing_mid_press_masks_the_underlying_control_on_release() {
-        let (tree, mut toast, mut router) = setup();
+        let (tree, _, mut toast, mut router) = setup();
         let bounds = Rect::new(Point::new(0.0, 0.0), Size::new(500.0, 300.0));
         let hits = [hit(NodeId::from_raw(2, 0), bounds)];
         router.route_cursor_moved(40.0, 40.0);
@@ -217,8 +229,38 @@ mod tests {
     }
 
     #[test]
+    fn replacing_the_toast_owner_on_the_same_mount_cancels_the_held_press() {
+        let (tree, mount, mut toast, mut router) = setup();
+        let id = toast.push(ToastVariant::Info, "Original", None);
+        paint(&tree, &mut toast);
+        let (rect, target) = move_to_dismiss(&mut router, &toast);
+        let hits = [hit(NodeId::from_raw(2, 0), rect)];
+        let (press, _) = router.route_toast_pointer(true, &hits, 2.0, &toast);
+        assert!(press.routed.is_consumed());
+        drop(toast);
+
+        let mut replacement = WgpuToastStack::new(&tree, mount).unwrap();
+        assert_eq!(
+            replacement.push(ToastVariant::Info, "Replacement", None),
+            id
+        );
+        paint(&tree, &mut replacement);
+        let (replacement_rect, replacement_target) = move_to_dismiss(&mut router, &replacement);
+        assert_eq!((replacement_rect, replacement_target), (rect, target));
+
+        let (release, action) = router.route_toast_pointer(false, &hits, 2.0, &replacement);
+        assert!(release.routed.is_consumed());
+        assert!(release.click.is_none());
+        assert_eq!(action, None);
+
+        router.route_toast_pointer(true, &hits, 2.0, &replacement);
+        let (_, action) = router.route_toast_pointer(false, &hits, 2.0, &replacement);
+        assert_eq!(action, Some(target));
+    }
+
+    #[test]
     fn expiry_and_cancellation_keep_a_stale_release_from_clicking_through() {
-        let (tree, mut toast, mut router) = setup();
+        let (tree, _, mut toast, mut router) = setup();
         let now = Instant::now();
         toast.push(ToastVariant::Warning, "Time limited", Some(now));
         paint(&tree, &mut toast);
