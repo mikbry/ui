@@ -161,11 +161,8 @@ impl Popup {
         Ok(())
     }
 
-    fn focus(&self, selected: Option<usize>) -> Result<(), JsValue> {
-        selected
-            .map(|i| &self.rows[i])
-            .unwrap_or(&self.element)
-            .focus()
+    fn focus_target(&self, selected: Option<usize>) -> &HtmlElement {
+        selected.map(|i| &self.rows[i]).unwrap_or(&self.element)
     }
 
     fn row_at(&self, target: &Node) -> Option<usize> {
@@ -269,18 +266,30 @@ impl Projection {
         }
         Ok(())
     }
-    fn focus_menu(&self) -> Result<(), JsValue> {
+    fn focus_menu(&mut self) -> Result<(), JsValue> {
         if !self.is_top() {
             return Ok(());
         }
-        if let Some(owner) = self.model.active_submenu() {
-            self.submenus[&owner].focus(
+        let target = if let Some(owner) = self.model.active_submenu() {
+            self.submenus[&owner].focus_target(
                 self.model
                     .submenu(owner)
                     .and_then(|menu| menu.selected_index()),
             )
         } else {
-            self.popup.focus(self.model.selected_index())
+            self.popup.focus_target(self.model.selected_index())
+        }
+        .clone();
+        target.focus()?;
+        // A synchronous focus handler can redirect focus while our
+        // document listener is unable to borrow this projection.
+        if !self.is_top() {
+            return Ok(());
+        }
+        match self.layer.document.active_element() {
+            Some(active) if active == *target.as_ref() => Ok(()),
+            Some(active) if self.root.contains(Some(&active)) => self.focus_entered(&active),
+            _ => self.close(false),
         }
     }
     fn focus_trigger(&self) -> Result<(), JsValue> {

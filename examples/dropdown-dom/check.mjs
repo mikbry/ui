@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const target = resolve(root, 'target/dropdown-dom-browser');
 const testCase = process.argv.find(arg => arg.startsWith('--case='))?.slice(7) ?? 'all';
 assert(['all', 'nested', 'cross-mount', 'outside-press', 'focus-departure',
-  'stale-key-target', 'focus-peer', 'callback-focus', 'callback-drop'].includes(testCase));
+  'stale-key-target', 'focus-peer', 'focus-redirect', 'callback-focus', 'callback-drop'].includes(testCase));
 await mkdir(target, { recursive: true });
 await readFile(resolve(root, 'target/dropdown-dom-pkg/dropdown_dom_bg.wasm'));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -192,6 +192,30 @@ async function run() {
       }
       assert.equal(await actions(), '');
       console.log('PASS peer takes ownership during root and child focus transfers');
+    }
+    if (runs('focus-redirect')) {
+      const peerBranch = row('nested-peer', 0);
+      const first = childRow(peerBranch, 1);
+      const second = childRow(peerBranch, 2);
+      await focus('#nested-peer button'); await key('ArrowDown');
+      await evaluate(`document.querySelector(${JSON.stringify(first)}).addEventListener('focus',
+        () => document.querySelector(${JSON.stringify(second)}).focus(), {once:true})`);
+      await key('ArrowRight');
+      assert(await active(second), 'a synchronous callback redirects focus to the second child');
+      await key('Enter');
+      assert.equal(await actions(), 'nested-peer-export:2;');
+      assert(!await open(12) && await active('#nested-peer button'));
+      await evaluate(`document.querySelector('#actions').textContent = ''`);
+
+      const branch = row('nested', 0);
+      await focus('#nested button'); await key('ArrowDown');
+      await evaluate(`document.querySelector(${JSON.stringify(childRow(branch, 1))}).addEventListener('focus',
+        () => document.querySelector('#after').focus(), {once:true})`);
+      await key('ArrowRight');
+      assert(!await open(11) && await active('#after'),
+        'a synchronous outside focus dismisses the entire path');
+      assert.equal(await actions(), '');
+      console.log('PASS synchronous focus redirection reconciles both child selection and outside dismissal');
     }
     if (runs('callback-focus') || runs('callback-drop')) {
       const branch = row('review-actions', 0);
