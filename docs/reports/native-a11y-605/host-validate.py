@@ -68,12 +68,16 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
             label = arch + ("-release" if profile else "-debug")
             steps.append((label, ["cargo", "test", *selection, "--features", "offscreen",
                 "--test", "macos_a11y_host", "--test", "walker_snapshot", "--test", "walker_frames", *profile]))
+            steps.append((label + "-owner-frame", ["cargo", "test", *selection,
+                "--lib", *profile, "owner_frame_tests"]))
         steps.append((arch + "-clippy", ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"]))
     steps += [
         ("bitmap", ["cargo", "test", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
             "--features", "offscreen", "--test", "macos_a11y_host", "--test", "walker_snapshot", "--test", "walker_frames"]),
         ("bitmap-clippy", ["cargo", "clippy", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
             "--all-targets", "--", "-D", "warnings"]),
+        ("bitmap-owner-frame", ["cargo", "test", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
+            "--lib", "owner_frame_tests"]),
         ("fmt", ["cargo", "fmt", "--all", "--check"]), ("diff", ["git", "diff", "--check"]),
     ]
     if args.only:
@@ -98,7 +102,8 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
         print("END", label, result.returncode, flush=True)
         if result.returncode:
             print((out / (label + ".log")).read_text()[-5000:], flush=True)
-    sources = ["crates/wgpu/src/walker.rs", "crates/wgpu/tests/macos_a11y_host.rs",
+    sources = ["crates/wgpu/src/walker.rs", "crates/wgpu/src/app.rs", "crates/wgpu/src/app_owner_frame_tests.rs",
+               "crates/wgpu/tests/a11y_host/owner_frame_cases.rs", "crates/wgpu/tests/macos_a11y_host.rs",
                "crates/wgpu/tests/a11y_host/proof.rs", "crates/wgpu/tests/walker_snapshot.rs",
                "crates/wgpu/tests/walker_frames.rs", "crates/wgpu/src/walker/frames.rs",
                "crates/wgpu/tests/a11y_host/geometry.rs", "crates/wgpu/tests/a11y_host/frames.rs",

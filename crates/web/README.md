@@ -1,5 +1,14 @@
 # mikui-web component recipes
 
+## Owned Generic Dialog (#597)
+
+`dialog::WebDialog` mounts the shared headless Dialog policy as a native modal
+surface with visible heading/description, named Close button, live Tab cycle,
+validated focus restoration and explicit close reasons. `WebDialogLayer` shares
+the host overlay stack and retains dismissal gestures through controlled reentry.
+The [standalone fixture](../../examples/dialog-dom/README.md) includes the Chrome
+keyboard/pointer harness and documents the bounded scope and validation status.
+
 ## Owned Dropdown action menu (#597)
 
 `dropdown::WebDropdown` mounts the shared headless Dropdown through #271's

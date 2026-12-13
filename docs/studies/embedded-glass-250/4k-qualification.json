@@ -1,0 +1,2623 @@
+{
+  "changed_source_sha256": {
+    "crates/wgpu/src/render/backdrop.rs": "d0ea4fdce848e9a48cc9a035ae61a7ee571d05935d285e6c89596442ca4d25a5",
+    "crates/wgpu/src/render/embedded.rs": "23c0c4ffc373ecc93ca5a4afefcae43de664844a6964619373cdb85f44bb4e91",
+    "crates/wgpu/src/render/embedded_backdrop.rs": "d4f29f45bbee8061e978f233024d53f75423854ac690a6307a135751a0e16172",
+    "crates/wgpu/src/render/host_4k_qualification.rs": "ace4511e96cd370f77345c7e78a7d342db981aa8303e2b2918b62cac934e747e",
+    "crates/wgpu/src/render/host_region_study.rs": "48bcac5f4f8f97ecad0b68589add67111d8f2103b5a0facee5265c75933eb961",
+    "docs/studies/embedded-glass-250/validate-4k.py": "4b6dc0538170c7127c689edd69814f68d00aa01bf138b7ac22d13f74ecafbee4"
+  },
+  "checks": {
+    "lavapipe": [
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "qualify_host_exact_4k_output",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "e1d070ec28825a25d98d79cf046f2a1f27e3d8bf94ed6b5312333b23418947df",
+        "name": "lavapipe-output-slug",
+        "seconds": 228.595,
+        "test_totals": [
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "f18225d3864ce12a189b37762fbd6d91c50549179fa6a576adea786d201a8685",
+        "name": "lavapipe-backdrop-slug",
+        "seconds": 7.204,
+        "test_totals": [
+          23,
+          0,
+          8
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "precision_embedded_gpu",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "a43812a0e8e40feaf87ff8e90548f2b9d7af489347fa80cb58cf196a12a53dfa",
+        "name": "lavapipe-precision-slug",
+        "seconds": 3.869,
+        "test_totals": [
+          7,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "qualify_host_exact_4k_output",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "4ad73d6540cce4aba8126b8cc9edd99e93f1eaa95215bf2b9d9a28a0006044a8",
+        "name": "lavapipe-output-bitmap",
+        "seconds": 165.031,
+        "test_totals": [
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "c3054f477ab59db8ca02cf842956ed4f7778bcdb7aded5000db33107602dc5a1",
+        "name": "lavapipe-backdrop-bitmap",
+        "seconds": 5.882,
+        "test_totals": [
+          23,
+          0,
+          8
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "precision_embedded_gpu",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "c47168f3a05618927df4d5d470e74f8902c2d467602b4980aa76a661c7e1e1b9",
+        "name": "lavapipe-precision-bitmap",
+        "seconds": 2.447,
+        "test_totals": [
+          7,
+          0,
+          0
+        ]
+      }
+    ],
+    "metal": [
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "qualify_host_exact_4k_output",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "7f7dabb6593c4db53df3c085a67975ea168c848d42709946b7ae7ef1a87027df",
+        "name": "metal-output-slug",
+        "seconds": 33.017,
+        "test_totals": [
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "007b6947c8de310d75d913cad7aefb68653298a7da84793b1f58ca5354867930",
+        "name": "metal-backdrop-slug",
+        "seconds": 20.542,
+        "test_totals": [
+          23,
+          0,
+          8
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "precision_embedded_gpu",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "289b4082ba4f01d072bbc39b7fe27166bbafcefa3c2ffda5e1ea6184801f4178",
+        "name": "metal-precision-slug",
+        "seconds": 13.541,
+        "test_totals": [
+          7,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "qualify_host_exact_4k_output",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "c7207057dab83063d67f6038bd394e860250005caabd270828b1e0f3a49e1f99",
+        "name": "metal-output-bitmap",
+        "seconds": 30.957,
+        "test_totals": [
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "0c10e0a2019e39ba26fccd42ce616685a56e36f9ee00587a3249826b113d24fa",
+        "name": "metal-backdrop-bitmap",
+        "seconds": 13.518,
+        "test_totals": [
+          23,
+          0,
+          8
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "precision_embedded_gpu",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "log_sha256": "46f1199f9ed2bb24b2ffedc4bd93223964dd9ca4411579bd3e82b599740281af",
+        "name": "metal-precision-bitmap",
+        "seconds": 6.91,
+        "test_totals": [
+          7,
+          0,
+          0
+        ]
+      }
+    ],
+    "normal": [
+      {
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "exit_code": 0,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "name": "fmt",
+        "seconds": 1.909,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py"
+        ],
+        "exit_code": 0,
+        "log_sha256": "5653e743d6c1891c04322a6aaabb6d97c93514031aa13bd68fb357248f7e3954",
+        "name": "workspace-test",
+        "seconds": 121.054,
+        "test_totals": [
+          3500,
+          0,
+          13
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "b970b85e0e9b3c5cdeec86240ef08ef327deb0226d584de46d22304338440dfe",
+        "name": "workspace-build",
+        "seconds": 4.039,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "0a4cd1cc7e0f960da23585fd789e7ce52f5f02adfdf59c10eb7a934b23ee98b3",
+        "name": "workspace-clippy",
+        "seconds": 23.445,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "doc",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--no-deps"
+        ],
+        "exit_code": 0,
+        "log_sha256": "fea60eddf32cb6c55210193ee938aa2348cc8d9d426f3b9881a5f93e7f5366f8",
+        "name": "workspace-doc",
+        "seconds": 7.649,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "console-showcase"
+        ],
+        "exit_code": 0,
+        "log_sha256": "aea7e5ae94b9239c2d678397ca4a21069181e976e069d6dae806b214591c09c9",
+        "name": "console-showcase-test",
+        "seconds": 6.198,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "console-showcase",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "2fa36e1af028b8c6ae6eac2e2b0edf059283f758ade9ec06bf26baece27f6156",
+        "name": "console-showcase-build",
+        "seconds": 0.236,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "console-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "aff4b0db79fe58d7d5cc1bc3f30fa1155ab71ffb9facb54f557f47dcb239c65f",
+        "name": "console-showcase-clippy",
+        "seconds": 3.513,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "web-showcase"
+        ],
+        "exit_code": 0,
+        "log_sha256": "f63049abe99807ef3a6b36fe3f656bb3b3332c2eecb0609c53bb4f5030f5c485",
+        "name": "web-showcase-test",
+        "seconds": 4.111,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "web-showcase",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "0fd63c5d4f3891eaf71b61a1d03f1e4b36789aa6ea20f20805d74a71da78b34a",
+        "name": "web-showcase-build",
+        "seconds": 0.238,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "web-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "061a258cb9dcb9ebdd3f5ad03fa584502edbe854110aebb130d697f2b885ef5b",
+        "name": "web-showcase-clippy",
+        "seconds": 3.404,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "native-showcase"
+        ],
+        "exit_code": 0,
+        "log_sha256": "9dd6cdbe2961f4820267cc272fb0e5b4823cd4ecf2342dc9bce3c2372d3b8af4",
+        "name": "native-showcase-test",
+        "seconds": 16.256,
+        "test_totals": [
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "native-showcase",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "4fe26321baab5d7bfcdfeb94c6cf6f3e5498044dbab29a5893db1ada5617efa0",
+        "name": "native-showcase-build",
+        "seconds": 0.386,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "native-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "fe59008941b5253d3e1a59c85e395c2ccde9353bbda709e24612f9047ac93cae",
+        "name": "native-showcase-clippy",
+        "seconds": 7.903,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-py"
+        ],
+        "exit_code": 0,
+        "log_sha256": "198f5cd7d35d9f7549385497736233be0e11a3ce9796da9e297ee2f54990be8f",
+        "name": "mikui-py-test",
+        "seconds": 10.061,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-py",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "f884884d6266631622586deec3408f2351ea7a2ed878097da6682f07e796282d",
+        "name": "mikui-py-build",
+        "seconds": 0.137,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-py",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "80f3d0f0e525eaf07e2d6df3f248a66a432ad8be5f952903c7d7fc83e3f939ad",
+        "name": "mikui-py-clippy",
+        "seconds": 4.203,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "d5b3feb4cc9e3575128fe8d0aea850c454e33182e38ef151c038e75352047635",
+        "name": "wgpu-bitmap-test",
+        "seconds": 38.435,
+        "test_totals": [
+          1329,
+          0,
+          6
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "b17c4a1293225c022ced602af99a509fa795eb1c79138567bdb0734eefdb5b28",
+        "name": "wgpu-bitmap-build",
+        "seconds": 0.184,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "109e8efa1ef972360085b21a03057fbab3f03876a5a778e833758b2bcdbcba08",
+        "name": "wgpu-bitmap-clippy",
+        "seconds": 5.348,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-core",
+          "--all-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "6e389d42ab5af6fdde276a56640864a57be38edbf783aa0fcb06c21e158e10f8",
+        "name": "mikui-core-all-features-test",
+        "seconds": 3.584,
+        "test_totals": [
+          599,
+          0,
+          2
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "013fae9a319df3eba6c1eae6b27564ee310a5a6f714eae601c26f62e8b1c296f",
+        "name": "mikui-core-all-features-build",
+        "seconds": 0.088,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "99021d56a4ce92e031b8f621c815f015b837d72266e82eb5db1c794954ffd4d7",
+        "name": "mikui-core-all-features-clippy",
+        "seconds": 1.41,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-runtime",
+          "--all-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "4c38de42e1b00554c72c3c6ae8d8ff01707947521035567c8799f6b64f531d54",
+        "name": "mikui-runtime-all-features-test",
+        "seconds": 3.826,
+        "test_totals": [
+          188,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "923c9f1c6846b7e319870508e1a2c2f45e22afd7aab0a449a328a53b6dd132c3",
+        "name": "mikui-runtime-all-features-build",
+        "seconds": 0.1,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "34d372826b78893d64450848d5c5b7dab8835760e381112f2b2e87ed34ab9400",
+        "name": "mikui-runtime-all-features-clippy",
+        "seconds": 0.964,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-text",
+          "--all-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "2a73a9d9d0daa7db65d1bda67466d1f7f4a73083d3b3378890db1b1f10fc96c7",
+        "name": "mikui-text-all-features-test",
+        "seconds": 15.684,
+        "test_totals": [
+          217,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "013fae9a319df3eba6c1eae6b27564ee310a5a6f714eae601c26f62e8b1c296f",
+        "name": "mikui-text-all-features-build",
+        "seconds": 0.097,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "6b92a2e4d6061e499af93fde442568e716165b1d0642c54d3399dde2594bc1e1",
+        "name": "mikui-text-all-features-clippy",
+        "seconds": 5.096,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "6cc92e14ec4abc548434a767935f1a6705f5e1f459c109c2532ed2fb088d5189",
+        "name": "mikui-web-all-features-test",
+        "seconds": 22.202,
+        "test_totals": [
+          77,
+          0,
+          2
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "bcf3b98485f2fde3bc7a1f3ef2239821b3cfb46175d69ffa5438b5a51eaf90be",
+        "name": "mikui-web-all-features-build",
+        "seconds": 0.362,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "0734fcd175d27914b2cf5cedda94dabda595d17065be2b17e0d62da161eaa139",
+        "name": "mikui-web-all-features-clippy",
+        "seconds": 3.421,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "fd1f48a8f72221be4b5373df92ad8f3df6aa8d9fc273f62864f55d2be72195b7",
+        "name": "mikui-console-all-features-test",
+        "seconds": 6.631,
+        "test_totals": [
+          287,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "929a145f66b02eda1750b233ddccfddf0d4e7e29282bf22dca409f4c1bff5a6e",
+        "name": "mikui-console-all-features-build",
+        "seconds": 0.541,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "502aaa15cc3add5582f32db29dea3407475dee490493a281207ea5f73f3685de",
+        "name": "mikui-console-all-features-clippy",
+        "seconds": 1.16,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "f3ac2d116512f911dc34fcfaa943e612147580b6e707fce2d611e621e4fef89b",
+        "name": "mikui-vector2d-all-features-test",
+        "seconds": 1.347,
+        "test_totals": [
+          131,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "013fae9a319df3eba6c1eae6b27564ee310a5a6f714eae601c26f62e8b1c296f",
+        "name": "mikui-vector2d-all-features-build",
+        "seconds": 0.09,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "547badf27fb7cbd3ebd553f4a79e45264ed63e53d3f053719f400164cbfbd611",
+        "name": "mikui-vector2d-all-features-clippy",
+        "seconds": 0.429,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "1ffd13e3ac33048fca33f1912a914e5ec461797da3f5da63373301d447cedd0d",
+        "name": "mikui-vector2d-wgpu-all-features-test",
+        "seconds": 1.315,
+        "test_totals": [
+          39,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "b705715d64bdcbe3111269745765f35ccea5866fdfd426a06aa8bcbe9e97045b",
+        "name": "mikui-vector2d-wgpu-all-features-build",
+        "seconds": 0.13,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "0957e52cfe2b53fb4ebb3d616b18559702cf5ffcc25b2135ed4e0403a00467bd",
+        "name": "mikui-vector2d-wgpu-all-features-clippy",
+        "seconds": 0.435,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console"
+        ],
+        "exit_code": 0,
+        "log_sha256": "859b86c210fcb9ce0126016a60f7e77caf2620eeb46690c2a7390c5b168f08f8",
+        "name": "c-console-test",
+        "seconds": 6.106,
+        "test_totals": [
+          64,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "2b633ed3e8a3e02e28755bda1bb531ffe4a79f5f27cbf2fe712d3d64a7f5ffe5",
+        "name": "c-console-build",
+        "seconds": 0.17,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "a73ee2e60ab257a43b094162d45b95d592075e4d93c5b3e50731a8245530eac6",
+        "name": "c-console-clippy",
+        "seconds": 3.879,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web"
+        ],
+        "exit_code": 0,
+        "log_sha256": "6496a452ae023b5ca6eee634bd8f0e2b076b8a4d18a90884c92611541f2656a1",
+        "name": "c-web-test",
+        "seconds": 2.133,
+        "test_totals": [
+          62,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "6c76faac376ebf417c64a4ed628c50ec4a2f047bf8ded9727f72d284247bf579",
+        "name": "c-web-build",
+        "seconds": 0.189,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "6e2fc2dbbf424cd7647b88fff0413eebdfdda6929655f6107edeb13cf4700ef0",
+        "name": "c-web-clippy",
+        "seconds": 1.58,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web"
+        ],
+        "exit_code": 0,
+        "log_sha256": "2ec56144a7e314ba2330dbfbb1858484f9e1ed380738a78b1f28f040fb50021b",
+        "name": "bridge-web-test",
+        "seconds": 4.066,
+        "test_totals": [
+          8,
+          0,
+          1
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "013fae9a319df3eba6c1eae6b27564ee310a5a6f714eae601c26f62e8b1c296f",
+        "name": "bridge-web-build",
+        "seconds": 0.096,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "07b7b78b470cca412ccdcd8c03ab088a9871fd2f366514013364fe93b6ab1740",
+        "name": "bridge-web-clippy",
+        "seconds": 0.793,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console"
+        ],
+        "exit_code": 0,
+        "log_sha256": "f88c55e14cd328cdddf78413f0824bafd1e4cbcc4424d53d5b99fdcf4570f320",
+        "name": "bridge-console-test",
+        "seconds": 1.921,
+        "test_totals": [
+          12,
+          0,
+          1
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "923c9f1c6846b7e319870508e1a2c2f45e22afd7aab0a449a328a53b6dd132c3",
+        "name": "bridge-console-build",
+        "seconds": 0.107,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "e783de02fa4ea7849e5b1aef19d76b31ba726df85ba002e5d55417d0da5a70a6",
+        "name": "bridge-console-clippy",
+        "seconds": 0.301,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu"
+        ],
+        "exit_code": 0,
+        "log_sha256": "76771e902cd03cbe34e4a94fcf868bfef817829084bc1c24a433c51b475c6650",
+        "name": "bridge-wgpu-test",
+        "seconds": 2.485,
+        "test_totals": [
+          8,
+          0,
+          1
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "b17c4a1293225c022ced602af99a509fa795eb1c79138567bdb0734eefdb5b28",
+        "name": "bridge-wgpu-build",
+        "seconds": 0.199,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "d63eaf15d8dc38256ce0d570d99b27308ae7515cbe5abecf4705fb7c4ab3f11b",
+        "name": "bridge-wgpu-clippy",
+        "seconds": 0.647,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug"
+        ],
+        "exit_code": 0,
+        "log_sha256": "5289ef72982f8a536b340b0778892264db98b8c715800f5b989abcfcc53d36f9",
+        "name": "bridge-wgpu-slug-test",
+        "seconds": 5.692,
+        "test_totals": [
+          10,
+          0,
+          1
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "81dd7beaeb8adb4334ebf2e38a073d78acba1ec50e6f4ef6e104c5d7c1bdf2ef",
+        "name": "bridge-wgpu-slug-build",
+        "seconds": 0.207,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "72503440c0de3eec3e8573058e6d7dee119d620ea651aed1c04273354d186576",
+        "name": "bridge-wgpu-slug-clippy",
+        "seconds": 1.41,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features"
+        ],
+        "exit_code": 0,
+        "log_sha256": "09e6471ec3afa2caaa245f6cc1d9cebb5747243d58d9cebc220facb409b9f147",
+        "name": "bridge-empty-test",
+        "seconds": 3.55,
+        "test_totals": [
+          11,
+          0,
+          1
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "013fae9a319df3eba6c1eae6b27564ee310a5a6f714eae601c26f62e8b1c296f",
+        "name": "bridge-empty-build",
+        "seconds": 0.091,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "log_sha256": "5625e3a81028440d240d7a44abb7116e9ce0c769e41a899db459b8854405a93d",
+        "name": "bridge-empty-clippy",
+        "seconds": 0.266,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--all-features",
+          "--no-run"
+        ],
+        "exit_code": 0,
+        "log_sha256": "95a91def7a446a88db4786a55a6f16fb626bde179f27b762d46831db85976ca9",
+        "name": "wgpu-all-feature-compile",
+        "seconds": 17.368,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--all-features",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "log_sha256": "f0d5b3ab2ff5c43534f25090a2d26ce0a283ed3bbcdbd4efe1a93b28a5b5bf3d",
+        "name": "wgpu-all-feature-build",
+        "seconds": 0.252,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "supplemental": [
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 101,
+        "log_sha256": "bac9c9c03a942a70c5409198e78f597ae50ae16cf3effc1de90770edf979ecd8",
+        "name": "gpu-clippy-slug",
+        "seconds": 4.432,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 101,
+        "log_sha256": "dda0d0a669cff7f3992014e980a371f2c8cc1f794d9d3d8c481bdac138898c3d",
+        "name": "gpu-clippy-bitmap",
+        "seconds": 4.096,
+        "test_totals": [
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "decision": "explicit per-call Apple M4 Max / Metal exact 4K opt-in; defaults unchanged",
+  "matrix": [
+    {
+      "content": "scene",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "quarter",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 64.0,
+      "selected_draws": 1,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "scene",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "grouped",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 64.0,
+      "selected_draws": 3,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "scene",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 64.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "quarter",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 1,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "grouped",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 3,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "scene",
+      "dpr": 4.0,
+      "height": 2160,
+      "layout": "quarter",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 64.0,
+      "selected_draws": 1,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "scene",
+      "dpr": 4.0,
+      "height": 2160,
+      "layout": "grouped",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 64.0,
+      "selected_draws": 3,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "scene",
+      "dpr": 4.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 64.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 4.0,
+      "height": 2160,
+      "layout": "quarter",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 1,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 4.0,
+      "height": 2160,
+      "layout": "grouped",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 3,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 4.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 1080,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 1920
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 1081,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 1921
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 360,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 640
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3839
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3841
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2159,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2161,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2161,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3841
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "full",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "solid",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "empty",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "edge",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 1,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "adjacent",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.5,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 2.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": true,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 16.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 63.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 129.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Rgba8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8Unorm",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8Unorm",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Bgra8UnormSrgb",
+      "radius": 128.0,
+      "selected_draws": 0,
+      "source": "Bgra8UnormSrgb",
+      "width": 3840
+    },
+    {
+      "content": "alpha",
+      "dpr": 1.0,
+      "height": 2160,
+      "layout": "mixed",
+      "nonuniform": false,
+      "output": "Rgba8Unorm",
+      "radius": 128.0,
+      "selected_draws": 2,
+      "source": "Rgba8Unorm",
+      "width": 3840
+    }
+  ],
+  "metal_png_sha256": {
+    "bitmap-after-bounded.png": "d6cc99eb57882f401ee85b87a528949aa1672b0deb720609bf41bfb47ecdb90c",
+    "bitmap-before-full.png": "d6cc99eb57882f401ee85b87a528949aa1672b0deb720609bf41bfb47ecdb90c",
+    "slug-after-bounded.png": "f6775bb50bb1c5f8fbd5c6033a3bcdc75a659198f1f1b718fc0765daae7caa29",
+    "slug-before-full.png": "f6775bb50bb1c5f8fbd5c6033a3bcdc75a659198f1f1b718fc0765daae7caa29"
+  },
+  "output_runs": [
+    {
+      "adapter": "AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+      "backend": "metal",
+      "before_equals_after_fnv1a64": [
+        "0a809c22d8e8da6d",
+        "a879df8ee392e472",
+        "11b3519f15d29e16",
+        "b9cdcf3d11e5b6af",
+        "aef01420553cf541",
+        "62a66d67b80bcbe4",
+        "fee1d7c703272df5",
+        "65d82c1a85cc1c6e",
+        "a2808fe132567e22",
+        "d9e56d0c3c252054",
+        "b4cb870b08e55908",
+        "d031150a3bb0c76f",
+        "20baa3d10519ebe7",
+        "53e2cba89db55fc8",
+        "70ad8d1143a13eb8",
+        "4ef5c95ce94084b0",
+        "167faa52d4993d77",
+        "76d5ede30ea086b9",
+        "a8c6278c7eab7cb7",
+        "5fc72211ba271ed5",
+        "62a66d67b80bcbe4",
+        "6acbf4b42ea26b5a",
+        "cf64680d7e235941",
+        "914da6628c82a325",
+        "7768cd2abbaa2563",
+        "3d06dd7cd3f63556",
+        "3652a154bfcb929c",
+        "c5968fe5cbfcc40b",
+        "b1ceb8412049147b",
+        "103780fc7208000e",
+        "d27247102e5d05e6",
+        "348ec744202fd9d5",
+        "62a66d67b80bcbe4",
+        "c253b6e1d99bd9d4",
+        "daa6ce164d893c10",
+        "2043e47834ff8f50",
+        "51541318c80fa9f6",
+        "588b5651094c55cf",
+        "e860110f3a414956",
+        "01c37cc56532f4e3",
+        "a61610d8299a3ffe",
+        "36dc0ffc4ca797b0",
+        "d4b812a559b59342",
+        "e699ce37d6c15a5c",
+        "d7685d1814dbd85a",
+        "251065eb93214fc4",
+        "5b595bc9b47600e2",
+        "4133e112787dbe5c",
+        "62a66d67b80bcbe4"
+      ],
+      "cases": 49,
+      "compared_bytes": 1543716008,
+      "lane": "slug",
+      "log_sha256": "7f7dabb6593c4db53df3c085a67975ea168c848d42709946b7ae7ef1a87027df",
+      "mismatched_bytes": 0
+    },
+    {
+      "adapter": "AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+      "backend": "metal",
+      "before_equals_after_fnv1a64": [
+        "0f764901a0e93f64",
+        "5818700d4a64665c",
+        "466d22ec619168f4",
+        "ee808656a562733a",
+        "bd170bc1a51cd78b",
+        "a93e109321de3dfa",
+        "6e980b4b73b11f0c",
+        "fac3d406c669dce2",
+        "f898ba1a65166a1a",
+        "868bb40c622c8782",
+        "0e7ec29c032bfc20",
+        "6148abd1f5113a62",
+        "7d2d8e285528c4f0",
+        "28d31ecb8b323f64",
+        "86fb879db7120b52",
+        "e6e57cdd08946615",
+        "bf559de077833764",
+        "5b33ed27fbdeb43e",
+        "10f121368247c13c",
+        "83eeb3e0936f9696",
+        "a93e109321de3dfa",
+        "2dbb8af1740f1362",
+        "5b9e0cd7f591af93",
+        "914da6628c82a325",
+        "7768cd2abbaa2563",
+        "3d06dd7cd3f63556",
+        "6ad94ed8048b42d6",
+        "5797ed08643fcfb6",
+        "f5cff58a22a25b29",
+        "782cf420d01951d3",
+        "2a1e5d6927ade681",
+        "55a9ca8f2ef17ed6",
+        "a93e109321de3dfa",
+        "8902137d68bbe715",
+        "cbb347898b08d986",
+        "129361a4ef54cc35",
+        "61bbe1cbce80b4bc",
+        "30519fbce3f451b8",
+        "756ef09cd8761914",
+        "9f10e043c173a794",
+        "b5eacb553dcf55ed",
+        "2c6678a08b4efaaf",
+        "47b749180bf804e1",
+        "914490b8088e227f",
+        "c6dbc89a8a4f8dfa",
+        "7177b4f9d1027623",
+        "4561168a9e75377a",
+        "13f1492c5724b4af",
+        "a93e109321de3dfa"
+      ],
+      "cases": 49,
+      "compared_bytes": 1543716008,
+      "lane": "bitmap",
+      "log_sha256": "c7207057dab83063d67f6038bd394e860250005caabd270828b1e0f3a49e1f99",
+      "mismatched_bytes": 0
+    },
+    {
+      "adapter": "AdapterInfo { name: \"llvmpipe (LLVM 15.0.6, 128 bits)\", vendor: 65541, device: 0, device_type: Cpu, device_pci_bus_id: \"\", driver: \"llvmpipe\", driver_info: \"Mesa 22.3.6 (LLVM 15.0.6)\", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 4, transient_saves_memory: Some(false), limit_bucket: None }",
+      "backend": "lavapipe",
+      "before_equals_after_fnv1a64": [
+        "7031dc0977f136e1",
+        "abe04f26086f2386",
+        "3a9676cb3ad55332",
+        "6a0736c918fcba7b",
+        "e7b88b496623cecc",
+        "618bf1470cd432ac",
+        "c6c6aa9a84ea27d4",
+        "7c0c6137cec0a9ba",
+        "1eaa1c05c54f238c",
+        "880d0909ca7fbbad",
+        "dc14a9c6ce20bf2e",
+        "292b690873b1a9a7",
+        "58f1d6b48c75ec3d",
+        "98f077a956989272",
+        "8e6268347f23c16c",
+        "befd46db27e21013",
+        "e5f8945edc6d4d24",
+        "01babcb66e1a74c8",
+        "2b0b0bf1a2be67eb",
+        "6f039135ebad3986",
+        "618bf1470cd432ac",
+        "336740e5f17f6469",
+        "9e3e1ecaa032aadf",
+        "914da6628c82a325",
+        "9cde5dc785e9afc1",
+        "48d830744dabed23",
+        "18bc4554d175b506",
+        "cd7f7a4073840101",
+        "19f26d3dfdc60a50",
+        "5f85b8ef3abd6748",
+        "cddb7d3fdef085aa",
+        "727c259e5980f2b8",
+        "618bf1470cd432ac",
+        "b33ea7493a39bac8",
+        "1653c4da2ac62ad0",
+        "57ab3b1be2923c80",
+        "e34464d99a904666",
+        "661882d204f45c9a",
+        "c19ee90f170f7d49",
+        "f60f4120e7749e06",
+        "ff0f974c9769a615",
+        "570e8518a9a9b449",
+        "3e7df8e666813b39",
+        "f77c9951f06dc179",
+        "2fce515f8e9f32d7",
+        "d50101984685a934",
+        "215a6cec04b9af6c",
+        "fb0ffe008d156204",
+        "618bf1470cd432ac"
+      ],
+      "cases": 49,
+      "compared_bytes": 1543716008,
+      "lane": "slug",
+      "log_sha256": "e1d070ec28825a25d98d79cf046f2a1f27e3d8bf94ed6b5312333b23418947df",
+      "mismatched_bytes": 0
+    },
+    {
+      "adapter": "AdapterInfo { name: \"llvmpipe (LLVM 15.0.6, 128 bits)\", vendor: 65541, device: 0, device_type: Cpu, device_pci_bus_id: \"\", driver: \"llvmpipe\", driver_info: \"Mesa 22.3.6 (LLVM 15.0.6)\", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 4, transient_saves_memory: Some(false), limit_bucket: None }",
+      "backend": "lavapipe",
+      "before_equals_after_fnv1a64": [
+        "cc939a84e9d7d2ff",
+        "8ffd4427c4320a34",
+        "69221172b5bba08b",
+        "6d20acbef323ae1f",
+        "a612383d15ca803e",
+        "688fc31a9cc41d2e",
+        "a7e306a271de96a3",
+        "14640def2c7e9d19",
+        "f060bc5a085709b0",
+        "53d386337226c0a8",
+        "b7440729768d626d",
+        "12b683d27f64c9ee",
+        "4c325a61be8f019d",
+        "6a64f63211a4cb40",
+        "68c814079f7a045f",
+        "f4213376d60f897c",
+        "7d8f83fc54e0ab67",
+        "e065ee2a69d7a214",
+        "a199dcebf2455a4d",
+        "4679bd541c5677a1",
+        "688fc31a9cc41d2e",
+        "005ed835540dcfd7",
+        "61dbfe3771c3c7af",
+        "914da6628c82a325",
+        "9cde5dc785e9afc1",
+        "48d830744dabed23",
+        "ba236402c004018c",
+        "e1af030cc17bc6b8",
+        "ecbd11d835b6e1f7",
+        "dee847040ff292e9",
+        "15fab4f88022d918",
+        "95f37b874a800829",
+        "688fc31a9cc41d2e",
+        "ccf5b0d81dc9b7a0",
+        "14b2c856442b1aa6",
+        "5586a0f5c3f84200",
+        "84a18ecafb27627e",
+        "c7369481a1550a01",
+        "6f6b4b184c0ab3e1",
+        "9b19237bb99399d9",
+        "d67e598677c8408d",
+        "b2329fa3ca3d3682",
+        "6c836d015c5e72c9",
+        "12e076bf65bfa48e",
+        "efd500e577e56710",
+        "8368d92972ea1b44",
+        "979ddfb0ff1ee38b",
+        "bd8a132eb2f5341c",
+        "688fc31a9cc41d2e"
+      ],
+      "cases": 49,
+      "compared_bytes": 1543716008,
+      "lane": "bitmap",
+      "log_sha256": "4ad73d6540cce4aba8126b8cc9edd99e93f1eaa95215bf2b9d9a28a0006044a8",
+      "mismatched_bytes": 0
+    }
+  ],
+  "reused_evidence": {
+    "case_indices": [
+      14,
+      15,
+      16,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      25,
+      26,
+      27
+    ],
+    "comparisons": 72,
+    "excluded_comparisons": 84,
+    "excluded_failures": 42,
+    "passing": 72,
+    "raw": "docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz",
+    "raw_sha256": "8e902f51177ee56167b2b3233f372cb6228c523d7a3ca85c59367545c69fb7bd",
+    "summary_sha256": "02bee13374cd7994fad3086d74218612f4006295154f886419399f24b438c4f9",
+    "worst_gpu_median_ratio": 0.75182074826143,
+    "worst_gpu_p95_ratio": 0.763311077291714
+  },
+  "schema": "host-exact-4k-qualification/1",
+  "source_tree_sha256": "595aca96fff4abc57df355cd5492391e6c03b4e7c5af5cacc1295c295a6d148b"
+}

@@ -1995,6 +1995,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dialog-dom"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

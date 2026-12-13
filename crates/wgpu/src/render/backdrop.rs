@@ -133,6 +133,8 @@ pub struct BackdropCompositeTarget<'a> {
 /// Real backdrop-blur GPU resources (#187). See the module docs.
 #[derive(Debug)]
 pub struct BackdropBlur {
+    // Per-call embedded opt-in; standalone and other entry points leave it off.
+    pub(super) host_region_4k: bool,
     // Test-only pass timestamps: no production API or dispatch change.
     #[cfg(all(test, feature = "gpu-tests"))]
     timing_queries: Option<wgpu::QuerySet>,
@@ -311,6 +313,7 @@ impl BackdropBlur {
         let scratch_view = create_scratch_view(device, format, width, height);
 
         Self {
+            host_region_4k: false,
             #[cfg(all(test, feature = "gpu-tests"))]
             timing_queries: None,
             #[cfg(all(test, feature = "gpu-tests"))]
@@ -491,12 +494,16 @@ impl BackdropBlur {
                 );
                 pass.set_scissor_rect(x, y, w, h);
             }
+            let region_enabled = self.host_region_4k
+                && [64.0, 128.0].contains(&(backdrop.blur_radius * device_pixel_ratio));
             #[cfg(all(test, feature = "gpu-tests"))]
-            if self.study_host_region && transform.is_none() && coverage_scale_y.is_none() {
+            let region_enabled = region_enabled || self.study_host_region;
+            if region_enabled && transform.is_none() && coverage_scale_y.is_none() {
                 if let Some((x, y, w, h)) =
                     host_region_bounds(backdrop, device_pixel_ratio, (self.width, self.height))
                 {
                     pass.set_scissor_rect(x, y, w, h);
+                    #[cfg(all(test, feature = "gpu-tests"))]
                     self.study_region_draws
                         .set(self.study_region_draws.get() + 1);
                 }
@@ -607,8 +614,7 @@ impl BackdropBlur {
 }
 
 // Reuse #783's exact halo, only after validating every input on which it relies.
-// This feasibility hook never changes the standalone or public renderer policy.
-#[cfg(all(test, feature = "gpu-tests"))]
+// Used by the bounded embedded opt-in and the original feasibility experiment.
 fn host_region_bounds(
     panel: &Backdrop,
     dpr: f32,
@@ -654,7 +660,6 @@ fn host_region_bounds(
         .then_some(bounds)
 }
 
-#[cfg(all(test, feature = "gpu-tests"))]
 fn selective_horizontal_bounds(
     panel: &Backdrop,
     dpr: f32,

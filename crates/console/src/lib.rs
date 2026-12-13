@@ -36,6 +36,7 @@ pub mod app;
 pub mod calendar;
 pub mod carousel;
 pub mod components;
+pub mod drawer_console;
 pub mod high_level;
 mod measure;
 // Shared overlay contract (#271) key mapping + sync glue — not one of the

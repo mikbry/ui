@@ -8,17 +8,24 @@ import { decodeFilmstrip } from './checkbox-png.mjs';
 import { measurePaint, assertBoxGeometry, geometryNegativeControls } from './checkbox-pixels.mjs';
 import { buildSources } from './checkbox-sources.mjs';
 
-const root = resolve(process.argv[2] ?? 'docs/reports/checkbox-276/canvas-focus/space-repeat-shell');
+const indicators = process.argv.includes('--indicators');
+const root = resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'docs/reports/checkbox-276/canvas-focus/space-repeat-shell');
+const variants = indicators
+  ? [['baseline', 'measured', 'legacy'], ['reference', 'measured', 'reference']]
+  : [['legacy', 'legacy', 'legacy'], ['measured', 'measured', 'legacy']];
+const expectedAdapter = process.argv.find(a => a.startsWith('--adapter='))?.split('=')[1];
+assert([undefined, 'metal', 'swiftshader'].includes(expectedAdapter));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const sources = await buildSources();
 const reports = [];
 const canvasCrops = new Map();
 let controls = 0;
-for (const lane of ['slug', 'bitmap']) for (const paint of ['legacy', 'measured']) {
-  const dir = resolve(root, `${paint}-${lane}`);
+for (const lane of ['slug', 'bitmap']) for (const [variant, paint, indicator] of variants) {
+  const dir = resolve(root, `${variant}-${lane}`);
   const report = JSON.parse(await readFile(resolve(dir, 'measurements.json'), 'utf8'));
   assert.equal(report.status, 'complete');
   assert.equal(report.canvasPaint, paint);
+  assert.equal(report.canvasIndicator, indicator);
   assert.equal(report.canvasLane, lane);
   assert.equal(report.canvasGeometry, 'measured');
   assert.equal(report.geometryRequired, true);
@@ -26,6 +33,8 @@ for (const lane of ['slug', 'bitmap']) for (const paint of ['legacy', 'measured'
   assert.equal(report.domVisualGate, 'pass');
   assert.equal(report.canvasVisualParity, 'not-established');
   assert.deepEqual(report.buildSourceSha256, sources, 'current Rust build inputs');
+  assert.equal(report.referenceSha256, sha(await readFile('examples/shadcn-parity/reference/checkbox.tsx')));
+  assert.equal(report.dependencyLockSha256, sha(await readFile('examples/shadcn-parity/reference/package-lock.json')));
   for (const [path, hash] of Object.entries(report.sourceSha256)) {
     // The independent verifier does not produce the captured pixels.
     if (path === 'examples/shadcn-parity/verify-checkbox-focus.mjs') continue;
@@ -44,8 +53,24 @@ for (const lane of ['slug', 'bitmap']) for (const paint of ['legacy', 'measured'
     assert.equal(record.samples.length, 9);
     assert(record.inputEvents.length > 0 && record.inputEvents.every(e => e.trusted));
     assert(record.inputEvents.some(e => e.key === ' ' && e.repeat));
+    if (indicators && record.pane === 'shadcn') {
+      const state = record.samples[0].observed.states;
+      assert.equal(state[1].checked, true);
+      assert.equal(state[2].mixed, true);
+      for (const i of [1, 2]) {
+        assert.equal(state[i].indicator.path, 'M20 6 9 17l-5-5');
+        assert.equal(state[i].indicator.viewBox, '0 0 24 24');
+        assert.equal(state[i].indicator.width, 14);
+        assert.equal(state[i].indicator.height, 14);
+        assert.equal(state[i].indicator.strokeWidth, '2px');
+        assert.equal(state[i].indicator.cap, 'round');
+        assert.equal(state[i].indicator.join, 'round');
+      }
+      assert.notEqual(state[1].indicator.color, state[2].indicator.color);
+      assert.notEqual(state[1].indicator.fill, state[2].indicator.fill);
+    }
     if (record.pane !== 'webgpu') continue;
-    canvasCrops.set(`${paint}-${lane}-${record.theme}`, crop);
+    canvasCrops.set(`${variant}-${lane}-${record.theme}`, crop);
     assert.deepEqual(record.spaceGesture.phases.map(p => p.phase), ['keydown', 'repeat-1', 'repeat-2', 'repeat-3', 'keyup']);
     for (const phase of record.spaceGesture.phases) {
       assert.equal(phase.focused, 'Checkbox: checked');
@@ -65,6 +90,16 @@ for (const lane of ['slug', 'bitmap']) for (const paint of ['legacy', 'measured'
     const surfaces = record.lane.gpu.configurations.filter(c => c.canvasId === 'mikui-canvas');
     assert(surfaces.length > 0);
     assert(surfaces.every(c => record.lane.gpu.adapters[c.adapterIndex]?.deviceRequested));
+    for (const surface of surfaces) {
+      const info = record.lane.gpu.adapters[surface.adapterIndex].info;
+      if (expectedAdapter === 'metal') {
+        assert.equal(info.isFallbackAdapter, false);
+        assert.match(JSON.stringify(info), /metal/i);
+      } else if (expectedAdapter === 'swiftshader') {
+        assert.equal(info.isFallbackAdapter, true);
+        assert.match(JSON.stringify(info), /swiftshader/i);
+      }
+    }
     for (let i = 0; i < 9; i++) {
       const sample = record.samples[i], pixels = crop(i);
       assert.deepEqual(measurePaint(pixels).paint, sample.paint, 'independently decoded paint');
@@ -106,11 +141,17 @@ for (const report of reports.slice(1)) {
   assert.equal(report.canvasWasmSha256, reports[0].canvasWasmSha256);
   assert.equal(report.domWasmSha256, reports[0].domWasmSha256);
 }
-for (const theme of ['light', 'dark']) for (const paint of ['legacy', 'measured']) {
-  const slug = canvasCrops.get(`${paint}-slug-${theme}`);
-  const bitmap = canvasCrops.get(`${paint}-bitmap-${theme}`);
+for (const theme of ['light', 'dark']) for (const [variant] of variants) {
+  const slug = canvasCrops.get(`${variant}-slug-${theme}`);
+  const bitmap = canvasCrops.get(`${variant}-bitmap-${theme}`);
   for (let i = 0; i < 9; i++) {
-    assert.deepEqual(slug(i), bitmap(i), `${paint}/${theme}/${i}: identical Canvas RGBA across text lanes`);
+    assert.deepEqual(slug(i), bitmap(i), `${variant}/${theme}/${i}: identical Canvas RGBA across text lanes`);
   }
+}
+if (indicators) for (const theme of ['light', 'dark']) for (const lane of ['slug', 'bitmap']) {
+  const baseline = canvasCrops.get(`baseline-${lane}-${theme}`);
+  const reference = canvasCrops.get(`reference-${lane}-${theme}`);
+  for (const i of [0, 3, 4, 6, 8])
+    assert.deepEqual(baseline(i), reference(i), `${theme}/${lane}/${i}: unchanged non-indicator state`);
 }
 console.log('PASS: independent current-source screenshot, DOM, 16px geometry, trusted input, adapter/device and focus extent checks in both themes/text lanes; 128 negative controls. Full canvas parity is not established.');

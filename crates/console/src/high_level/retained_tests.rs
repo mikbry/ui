@@ -1,4 +1,5 @@
 use super::*;
+mod checkbox;
 mod insertion;
 mod layout;
 mod removal;
