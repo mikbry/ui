@@ -107,34 +107,55 @@ impl WgpuSheet {
     /// it, and supply enabled descendant IDs to `open`. Uses Dialog tokens.
     pub fn paint(&self, scene: &mut Scene, title: &str, theme: &WgpuTheme) -> Option<Rect> {
         let panel = self.panel_rect()?;
-        let mut style = theme.dialog();
-        style.panel.corner_radius = 0.0;
-        dialog(scene, panel, style);
-        let inset = style.panel.padding;
-        let content = Rect::new(
-            Point::new(
-                panel.origin.x + inset.left.min(panel.size.width),
-                panel.origin.y + inset.top.min(panel.size.height),
-            ),
-            Size::new(
-                (panel.size.width - inset.left - inset.right).max(0.0),
-                (panel.size.height - inset.top - inset.bottom).max(0.0),
-            ),
-        );
-        scene.push_clip(panel);
-        label(
-            scene,
-            content,
-            title,
-            theme.text_style(TextVariant::Heading),
-        );
-        scene.pop_clip();
-        let title_height = 40.0_f32.min(content.size.height);
-        Some(Rect::new(
-            Point::new(content.origin.x, content.origin.y + title_height),
-            Size::new(content.size.width, content.size.height - title_height),
-        ))
+        Some(paint_edge_panel(scene, panel, title, theme))
     }
+}
+
+pub(crate) fn paint_edge_panel(
+    scene: &mut Scene,
+    panel: Rect,
+    title: &str,
+    theme: &WgpuTheme,
+) -> Rect {
+    let mut style = theme.dialog();
+    style.panel.corner_radius = 0.0;
+    dialog(scene, panel, style);
+    let content = edge_panel_title_bounds(panel, theme);
+    scene.push_clip(panel);
+    label(
+        scene,
+        content,
+        title,
+        theme.text_style(TextVariant::Heading),
+    );
+    scene.pop_clip();
+    below_title(content)
+}
+
+pub(crate) fn edge_panel_body_bounds(panel: Rect, theme: &WgpuTheme) -> Rect {
+    below_title(edge_panel_title_bounds(panel, theme))
+}
+
+fn edge_panel_title_bounds(panel: Rect, theme: &WgpuTheme) -> Rect {
+    let inset = theme.dialog().panel.padding;
+    Rect::new(
+        Point::new(
+            panel.origin.x + inset.left.min(panel.size.width),
+            panel.origin.y + inset.top.min(panel.size.height),
+        ),
+        Size::new(
+            (panel.size.width - inset.left - inset.right).max(0.0),
+            (panel.size.height - inset.top - inset.bottom).max(0.0),
+        ),
+    )
+}
+
+fn below_title(content: Rect) -> Rect {
+    let title_height = 40.0_f32.min(content.size.height);
+    Rect::new(
+        Point::new(content.origin.x, content.origin.y + title_height),
+        Size::new(content.size.width, content.size.height - title_height),
+    )
 }
 
 #[cfg(test)]

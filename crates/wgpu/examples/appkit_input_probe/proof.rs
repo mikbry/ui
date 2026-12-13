@@ -5,10 +5,12 @@ use mikui_core::overlay::DismissOn;
 use mikui_native::appkit::{AppKitInput, AppKitInputSnapshot, AppKitScrollDelta, AppKitWindow};
 use mikui_runtime::NodeId;
 use mikui_wgpu::components::OverlayBinding;
+use mikui_wgpu::drawer::{paint_drawer, WgpuDrawer, WgpuDrawerDismissal};
 use mikui_wgpu::input_router::appkit::{router_key_from_appkit, AppKitInputRouter};
 use mikui_wgpu::input_router::{router_key_from_winit, InputRouter, RouteOutcome, RouterKey};
 use mikui_wgpu::types::{CornerRadii, Point, Rect, Size};
 use mikui_wgpu::walker::HitTestEntry;
+use mikui_wgpu::{Scene, WgpuTheme};
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -123,6 +125,98 @@ fn check_invalid_ui_scale(
         assert_eq!(outcome.click.map(|click| click.node), Some(node));
         assert_eq!(bridge.router().hovered_node(&hits, 2.0), Some(node));
     }
+}
+
+fn check_drawer_ui_scale(window: &AppKitWindow, bridge: &mut AppKitInputRouter<'_>, number: isize) {
+    let node = NodeId::from_raw(7, 0);
+    let hits = [button(1, 10.0)];
+    let trigger = hits[0].node;
+    let size = Size::new(513.0, 317.0);
+    let viewport = Rect::new(Point::new(0.0, 0.0), size);
+    let drawer = WgpuDrawer {
+        extent: 100.0,
+        ..WgpuDrawer::default()
+    };
+    bridge
+        .router_mut()
+        .open_drawer(
+            node,
+            DialogOpenReason::Trigger(trigger),
+            viewport,
+            drawer,
+            vec![],
+            &hits,
+        )
+        .unwrap();
+    let theme = WgpuTheme::default();
+    let resting = drawer.body_rect(viewport, &theme).unwrap();
+    let body = |bridge: &AppKitInputRouter<'_>| {
+        paint_drawer(
+            bridge.router(),
+            node,
+            &mut Scene::new(size),
+            "Drawer",
+            &theme,
+        )
+        .unwrap()
+    };
+    let grip = drawer.grip_rect(drawer.panel_rect(viewport).unwrap());
+    let x = f64::from(grip.origin.x + grip.size.width / 2.0);
+    let y = f64::from(size.height - (grip.origin.y + grip.size.height / 2.0));
+    let [press, moved, release] = events::with_backing_scale_2x(window, || {
+        [(1, y), (6, y - 40.0), (2, y - 40.0)]
+            .map(|(kind, y)| events::pointer(bridge, [x, y], kind, 0, number).unwrap())
+    });
+
+    // Both accepted event types must reset the drag immediately, even
+    // though the zoom returns to its original value before the release.
+    for (code, kind, modifiers) in [(0, 10, 0), (56, 12, SHIFT)] {
+        bridge.route(&press, &hits, 1.0).unwrap();
+        bridge.route(&moved, &hits, 1.0).unwrap();
+        assert_eq!(body(bridge).origin.y, resting.origin.y + 40.0);
+        let changed = events::key(bridge, code, kind, false, modifiers, number).unwrap();
+        assert!(matches!(
+            changed.input(),
+            AppKitInput::Key { .. } | AppKitInput::ModifiersChanged
+        ));
+        bridge.route(&changed, &hits, 1.5).unwrap();
+        assert_eq!(body(bridge), resting);
+        let restored = events::key(
+            bridge,
+            code,
+            if kind == 10 { 11 } else { 12 },
+            false,
+            0,
+            number,
+        )
+        .unwrap();
+        bridge.route(&restored, &hits, 1.0).unwrap();
+        let outcome = bridge.route(&release, &hits, 1.0).unwrap();
+        assert_eq!(outcome.routed, Routed::Consumed);
+        assert!(outcome.click.is_none());
+        assert_eq!(bridge.router_mut().take_drawer_dismissed(), None);
+        assert_eq!(body(bridge), resting);
+    }
+
+    bridge.route(&press, &hits, 1.0).unwrap();
+    bridge.route(&moved, &hits, 1.0).unwrap();
+    let changed = events::key(bridge, 56, 12, false, 0, number).unwrap();
+    for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
+        bridge.route(&changed, &hits, invalid).unwrap();
+        assert_eq!(body(bridge).origin.y, resting.origin.y + 40.0);
+    }
+    let outcome = bridge.route(&release, &hits, 1.0).unwrap();
+    assert_eq!(outcome.routed, Routed::Consumed);
+    assert!(outcome.click.is_none());
+    assert_eq!(
+        bridge.router_mut().take_drawer_dismissed(),
+        Some((
+            node,
+            WgpuDrawerDismissal::Drag {
+                refocus: Some(trigger)
+            }
+        ))
+    );
 }
 
 fn check_dismissal_delivery(bridge: &mut AppKitInputRouter<'_>, number: isize) {
@@ -342,6 +436,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     check_scaled_pointer(window, &mut bridge, number);
     check_invalid_ui_scale(window, &mut bridge, number);
     check_dismissal_delivery(&mut bridge, number);
+    check_drawer_ui_scale(window, &mut bridge, number);
 
     // Host-owned A remains host-owned across focus gain; UI-owned W remains
     // consumed across blur, repeat and release. Separate codes cannot alias.

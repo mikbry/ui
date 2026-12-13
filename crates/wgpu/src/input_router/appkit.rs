@@ -1,5 +1,7 @@
 use super::{HitTestEntry, InputRouter, RouteOutcome, RouterKey};
-use mikui_native::appkit::{AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitWindow};
+use mikui_native::appkit::{
+    AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitPointerPosition, AppKitWindow,
+};
 
 /// An input router bound to an owned AppKit window's input session.
 ///
@@ -9,6 +11,7 @@ use mikui_native::appkit::{AppKitInput, AppKitInputSession, AppKitInputSnapshot,
 pub struct AppKitInputRouter<'window> {
     session: AppKitInputSession<'window>,
     router: InputRouter,
+    cursor_backing_scale: Option<f64>,
 }
 
 impl<'window> AppKitInputRouter<'window> {
@@ -18,6 +21,7 @@ impl<'window> AppKitInputRouter<'window> {
         Self {
             session: window.input_session(),
             router: InputRouter::new(),
+            cursor_backing_scale: None,
         }
     }
 
@@ -46,6 +50,7 @@ impl<'window> AppKitInputRouter<'window> {
             return RouteOutcome::ignored();
         }
         self.router.route_cursor_left();
+        self.cursor_backing_scale = None;
         self.router.shift_held = false;
         self.router.key_ownership.clear();
         self.router.blur_text();
@@ -66,6 +71,8 @@ impl<'window> AppKitInputRouter<'window> {
     /// use default zoom. Cursor state stays in backing pixels. For direct
     /// [InputRouter::hovered_node] queries, use the same effective scale
     /// from the snapshot that last updated the cursor.
+    /// Key and modifier snapshots also observe zoom changes during a Drawer
+    /// drag, using the last cursor snapshot's backing scale.
     ///
     /// After every accepted snapshot (`Some`), even when the verdict is
     /// [Ignored](mikui_core::input::Routed::Ignored), synchronize all overlay
@@ -92,50 +99,68 @@ impl<'window> AppKitInputRouter<'window> {
             .router
             .route_modifiers_changed(snapshot.modifiers().shift());
         Some(match snapshot.input() {
-            AppKitInput::PointerMoved { position } => {
-                let [x, y] = position.backing();
-                self.router.route_cursor_moved(x, y)
-            }
+            AppKitInput::PointerMoved { position } => self.route_position(position, ui_scale).0,
             AppKitInput::PointerButton {
                 position,
                 button,
                 pressed,
             } => {
-                let [x, y] = position.backing();
-                self.router.route_cursor_moved(x, y);
+                let (_, hit_scale) = self.route_position(position, ui_scale);
                 if button == 0 {
-                    let combined_scale = position.scale_factor * ui_scale;
-                    let hit_scale = if combined_scale.is_finite() && combined_scale > 0.0 {
-                        combined_scale
-                    } else {
-                        position.scale_factor
-                    };
                     self.router.route_pointer_input(pressed, hits, hit_scale)
                 } else {
                     RouteOutcome::ignored()
                 }
             }
             AppKitInput::Scroll { position, .. } => {
-                let [x, y] = position.backing();
-                self.router.route_cursor_moved(x, y);
+                self.route_position(position, ui_scale);
                 RouteOutcome::ignored()
             }
-            AppKitInput::Key {
-                code,
-                pressed,
-                repeat,
-            } => {
-                let key = router_key_from_appkit(code);
-                // A key held across a focus transition may start delivering
-                // repeats again before the host sees a new press.
-                if repeat && !self.router.key_ownership.contains_key(&key) {
-                    RouteOutcome::ignored()
+            input => {
+                if let Some(backing_scale) = self.cursor_backing_scale {
+                    self.observe_hit_scale(backing_scale, ui_scale);
+                }
+                if let AppKitInput::Key {
+                    code,
+                    pressed,
+                    repeat,
+                } = input
+                {
+                    let key = router_key_from_appkit(code);
+                    // A key held across a focus transition may start delivering
+                    // repeats again before the host sees a new press.
+                    if repeat && !self.router.key_ownership.contains_key(&key) {
+                        RouteOutcome::ignored()
+                    } else {
+                        self.router.route_keyboard(key, pressed, repeat, hits)
+                    }
                 } else {
-                    self.router.route_keyboard(key, pressed, repeat, hits)
+                    modifiers
                 }
             }
-            _ => modifiers,
         })
+    }
+
+    fn route_position(
+        &mut self,
+        position: AppKitPointerPosition,
+        ui_scale: f64,
+    ) -> (RouteOutcome, f64) {
+        self.cursor_backing_scale = Some(position.scale_factor);
+        let hit_scale = self.observe_hit_scale(position.scale_factor, ui_scale);
+        let [x, y] = position.backing();
+        (self.router.route_cursor_moved(x, y), hit_scale)
+    }
+
+    fn observe_hit_scale(&mut self, backing_scale: f64, ui_scale: f64) -> f64 {
+        let combined_scale = backing_scale * ui_scale;
+        let hit_scale = if combined_scale.is_finite() && combined_scale > 0.0 {
+            combined_scale
+        } else {
+            backing_scale
+        };
+        self.router.observe_drawer_scale(hit_scale);
+        hit_scale
     }
 }
 
