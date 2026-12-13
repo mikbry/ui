@@ -107,6 +107,8 @@ pub mod scroll;
 pub mod sheet;
 pub mod text_edit;
 pub mod theme;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod toast;
 pub mod toast_stack;
 pub mod tooltip;
 pub mod types;

@@ -1740,7 +1740,7 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
 /// (`false`, or the prop absent) keeps ordinary flow behavior.
 fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
     match type_name {
-        "tooltip" => true,
+        "tooltip" | mikui_core::components::ToastViewport::TYPE_NAME => true,
         "badge" => props
             .get("overlay")
             .and_then(|v| v.as_bool())
@@ -3003,6 +3003,10 @@ fn walk_node_dispatch(
         NodeKind::Image(img) => {
             render_image(node, img, ctx, rect.unwrap_or_else(fallback_rect), layouts)
         }
+        // A host-owned Toast viewport paints with the current controller
+        // after the normal walk, so it contributes no in-flow primitives or hits.
+        NodeKind::Custom { type_name, .. }
+            if type_name == mikui_core::components::ToastViewport::TYPE_NAME => {}
         NodeKind::Custom { type_name, props } => {
             // Custom renderers may read state that lives outside the tree
             // (#229 — see the module docs): poison this subtree for caching
