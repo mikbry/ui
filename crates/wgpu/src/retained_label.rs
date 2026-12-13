@@ -5,19 +5,19 @@
 //! surface scene with the same system, DPR=1, and no hinting or clip.
 //! On refusal, the host uses its full ordinary measurement and paint path.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
-#[cfg(not(target_arch = "wasm32"))]
-use mikui_runtime::NodeId;
-use mikui_runtime::{AppTree, Node, NodeKind, ResolvedStyle, TextProps};
+use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle, TextProps};
 use mikui_text::shaping::opentype::bidi::ParagraphDirection;
 use mikui_text::{CompositeTextSystem, FontId, HintingMode, LayoutSpec, TextSystem};
 
 use crate::bidi_text::{prepare_bidi_text, GuardedBidiText};
 use crate::walker::{
     leading_none_line_height_px, text_font_size_px, walk_app_tree_with_snapshot,
-    walk_prepared_label, PreparedLabel, WalkOptions, WalkOutput, WalkSnapshot,
+    walk_prepared_labels, PreparedLabel, WalkOptions, WalkOutput, WalkSnapshot,
 };
 use crate::{Primitive, Rect, WgpuRendererRegistry};
 
@@ -91,17 +91,13 @@ pub fn walk_root_label(
     let Some(shaped) = prepare_label(node, text, system, candidates, direction) else {
         return fallback();
     };
-    let prepared = PreparedLabel {
-        node: node.id,
-        measured: shaped.layout().measured(),
-        paint_runs: shaped.paint_runs(),
-    };
-    let (walk, snapshot) = walk_prepared_label(tree, registry, options, &prepared)?;
+    let prepared = [(node.id, prepared_label(&shaped))].into();
+    let (walk, snapshot) = walk_prepared_labels(tree, registry, options, &prepared)?;
     let Some(Primitive::PositionedText { origin, color, .. }) = walk.scene.primitives.first()
     else {
         return fallback();
     };
-    if !line_fits(&snapshot, node, &shaped) {
+    if !line_fits(&snapshot, node.id, &shaped) {
         return fallback();
     }
     let Ok(isolated) = shaped.scene(*origin, options.viewport, *color) else {
@@ -176,11 +172,18 @@ fn prepare_label(
     .ok()
 }
 
-fn line_fits(snapshot: &WalkSnapshot, node: &Node, shaped: &GuardedBidiText) -> bool {
+fn prepared_label(shaped: &GuardedBidiText) -> PreparedLabel<'_> {
+    PreparedLabel {
+        measured: shaped.layout().measured(),
+        paint_runs: shaped.paint_runs(),
+    }
+}
+
+fn line_fits(snapshot: &WalkSnapshot, node: NodeId, shaped: &GuardedBidiText) -> bool {
     // Recovery slack for legacy wrapping cannot authorize actual overflow.
     snapshot
         .layout
-        .text_content_width_px(node.id)
+        .text_content_width_px(node)
         .is_some_and(|width| {
             width.is_finite()
                 && width - mikui_layout::WIDTH_RECOVERY_EPSILON_PX
@@ -203,22 +206,45 @@ pub struct RetainedViewLabel {
     pub scope: RootLabelScope,
 }
 
+/// Opt in all eligible Label/Text children of one ordinary column View
+/// through [`crate::WgpuApp::set_retained_view_labels`].
+///
+/// The host surface and tree restrictions are those of [`RetainedViewLabel`].
+/// Each child tries the same ordered face candidates and paragraph direction
+/// independently. A plain child whose source, outlines or final bounds refuse
+/// shaping uses ordinary measurement and paint in the same frame.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct RetainedViewLabels {
+    pub system: Arc<CompositeTextSystem>,
+    pub candidates: Vec<FontId>,
+    pub direction: ParagraphDirection,
+    pub scope: RootLabelScope,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ViewLabelRequest {
+    pub node: Option<NodeId>,
+    pub labels: RetainedViewLabels,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct ViewLabelFrame {
     pub walk: WalkOutput,
     pub snapshot: WalkSnapshot,
-    pub shaped: GuardedBidiText,
+    pub shaped: Vec<(NodeId, GuardedBidiText)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl RetainedViewLabel {
+impl ViewLabelRequest {
     pub(crate) fn try_walk(
         &self,
         tree: &AppTree,
         registry: &WgpuRendererRegistry,
         options: &WalkOptions<'_>,
     ) -> Option<ViewLabelFrame> {
-        if !self.scope.admits(options, &self.system) || tree.has_windowed_rows() {
+        let labels = &self.labels;
+        if !labels.scope.admits(options, &labels.system) || tree.has_windowed_rows() {
             return None;
         }
         let root = tree.get(tree.root())?;
@@ -253,51 +279,76 @@ impl RetainedViewLabel {
         {
             return None;
         }
-        let index = view.children.iter().position(|&id| id == self.node)?;
-        for &id in view.children.iter().filter(|&&id| id != self.node) {
-            plain_text(tree, tree.get(id)?)?;
-        }
-        let node = tree.get(self.node)?;
-        let text = plain_text(tree, node)?;
-        let shaped = prepare_label(
-            node,
-            text,
-            self.system.clone(),
-            &self.candidates,
-            self.direction,
-        )?;
-        let prepared = PreparedLabel {
-            node: self.node,
-            measured: shaped.layout().measured(),
-            paint_runs: shaped.paint_runs(),
-        };
-        let (walk, snapshot) = walk_prepared_label(tree, registry, options, &prepared).ok()?;
-        if !line_fits(&snapshot, node, &shaped) {
-            return None;
-        }
+        // Validate the entire topology before shaping any child.
+        let children: Vec<_> = view
+            .children
+            .iter()
+            .map(|&id| {
+                let node = tree.get(id)?;
+                Some((node, plain_text(tree, node)?))
+            })
+            .collect::<Option<_>>()?;
+        let mut shaped: HashMap<_, _> = children
+            .into_iter()
+            .filter(|(node, _)| self.node.is_none_or(|id| id == node.id))
+            .filter_map(|(node, text)| {
+                let shape = prepare_label(
+                    node,
+                    text,
+                    labels.system.clone(),
+                    &labels.candidates,
+                    labels.direction,
+                )?;
+                Some((node.id, shape))
+            })
+            .collect();
 
-        // Each plain sibling contributes exactly one ordinary Text primitive.
-        // Require the whole paint stream to have that order and only the
-        // checked positioned span at the selected child's slot.
-        let Primitive::PositionedText { origin, color, .. } = walk.scene.primitives.get(index)?
-        else {
-            return None;
-        };
-        let isolated = shaped.scene(*origin, options.viewport, *color).ok()?;
-        let end = index + isolated.primitives.len();
-        if walk.scene.primitives.get(index..end)? != isolated.primitives
-            || walk.scene.primitives.len() != view.children.len() - 1 + isolated.primitives.len()
-            || !walk.scene.primitives[..index]
+        'layout: while !shaped.is_empty() {
+            let prepared = shaped
                 .iter()
-                .chain(&walk.scene.primitives[end..])
-                .all(|primitive| matches!(primitive, Primitive::Text(_)))
-        {
-            return None;
+                .map(|(&id, shape)| (id, prepared_label(shape)))
+                .collect();
+            let (walk, snapshot) = walk_prepared_labels(tree, registry, options, &prepared).ok()?;
+
+            // Prove the complete paint stream in child order. A plain
+            // fallback child contributes one Text. A shaped child must
+            // contribute exactly its guarded positioned span.
+            let mut paint = walk.scene.primitives.iter().peekable();
+            for &id in &view.children {
+                let Some(shape) = shaped.get(&id) else {
+                    if !matches!(paint.next(), Some(Primitive::Text(_))) {
+                        return None;
+                    }
+                    continue;
+                };
+                let Some(Primitive::PositionedText { origin, color, .. }) = paint.peek() else {
+                    return None;
+                };
+                let isolated = shape.scene(*origin, options.viewport, *color).ok();
+                let Some(isolated) = isolated.filter(|_| line_fits(&snapshot, id, shape)) else {
+                    // This child's ordinary height can move later labels.
+                    // Recheck them at their new origins before committing.
+                    shaped.remove(&id);
+                    continue 'layout;
+                };
+                let span = &isolated.primitives;
+                if !paint.by_ref().take(span.len()).eq(span) {
+                    return None;
+                }
+            }
+            if paint.next().is_some() {
+                return None;
+            }
+            return Some(ViewLabelFrame {
+                walk,
+                snapshot,
+                shaped: view
+                    .children
+                    .iter()
+                    .filter_map(|&id| Some((id, shaped.remove(&id)?)))
+                    .collect(),
+            });
         }
-        Some(ViewLabelFrame {
-            walk,
-            snapshot,
-            shaped,
-        })
+        None
     }
 }

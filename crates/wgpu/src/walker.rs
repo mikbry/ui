@@ -1622,7 +1622,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
 struct RegisteredLayoutMeasure<'a> {
     leaf: &'a WgpuLeafMeasure<'a>,
     registry: &'a WgpuRendererRegistry,
-    label: Option<&'a PreparedLabel<'a>>,
+    labels: Option<&'a PreparedLabels<'a>>,
 }
 
 impl LeafMeasure for RegisteredLayoutMeasure<'_> {
@@ -1644,7 +1644,7 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        if let Some(label) = self.label.filter(|label| label.node == id) {
+        if let Some(label) = self.labels.and_then(|labels| labels.get(&id)) {
             // Keep the ordinary offered width. Intrinsic width and line
             // height come from the same prepared run used by paint.
             return Measured::new(
@@ -2389,19 +2389,20 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<No
 }
 
 pub(crate) struct PreparedLabel<'a> {
-    pub node: NodeId,
     pub measured: &'a mikui_text::TextLayout,
     pub paint_runs: &'a [mikui_text::LayoutRun],
 }
 
+pub(crate) type PreparedLabels<'a> = HashMap<NodeId, PreparedLabel<'a>>;
+
 // Only the checked retained-label projections supply this state. Default
 // walks, caches, snapshot ingress and all editable nodes always pass None.
 #[cfg(feature = "opentype-shaping")]
-pub(crate) fn walk_prepared_label(
+pub(crate) fn walk_prepared_labels(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
-    label: &PreparedLabel<'_>,
+    labels: &PreparedLabels<'_>,
 ) -> Result<(WalkOutput, WalkSnapshot), MikuiError> {
     let mut snapshot = None;
     let (output, _) = walk_app_tree_inner_with_snapshot(
@@ -2412,7 +2413,7 @@ pub(crate) fn walk_prepared_label(
         false,
         None,
         Some(&mut snapshot),
-        Some(label),
+        Some(labels),
     )?;
     Ok((
         output,
@@ -2423,7 +2424,7 @@ pub(crate) fn walk_prepared_label(
 struct WalkLayout<'a> {
     geometry: &'a mikui_layout::LayoutResult,
     text_measure: &'a WgpuLeafMeasure<'a>,
-    label: Option<&'a PreparedLabel<'a>>,
+    labels: Option<&'a PreparedLabels<'a>>,
 }
 
 fn walk_app_tree_inner(
@@ -2455,7 +2456,7 @@ fn walk_app_tree_inner_with_snapshot(
     supports_disabled_layers: bool,
     preedit: Option<PreeditPaint<'_>>,
     snapshot: Option<&mut Option<WalkSnapshot>>,
-    label: Option<&PreparedLabel<'_>>,
+    labels: Option<&PreparedLabels<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
@@ -2486,7 +2487,7 @@ fn walk_app_tree_inner_with_snapshot(
     let registered_measure = RegisteredLayoutMeasure {
         leaf: &measure,
         registry,
-        label,
+        labels,
     };
     let (tree, mut layout_result) = match source {
         WalkTree::Read(tree) => (
@@ -2609,7 +2610,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &WalkLayout {
                     geometry: &layout_result,
                     text_measure: &measure,
-                    label,
+                    labels,
                 },
                 0.0,
                 &mut layouts,
@@ -4329,7 +4330,7 @@ fn render_text(
     // `tessellate_text` derives its own `max_lines` from that height later
     // — same text system, same spec, same width, so the two can never
     // disagree.
-    if let Some(label) = layout.label.filter(|label| label.node == node.id) {
+    if let Some(label) = layout.labels.and_then(|labels| labels.get(&node.id)) {
         ctx.scene.primitives.extend(
             label
                 .paint_runs

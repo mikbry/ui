@@ -15,6 +15,11 @@ use std::sync::Arc;
 
 const FONT: &[u8] = include_bytes!("../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
 const MIXED: &str = "éffi (سَلَام) 12 z";
+#[cfg(any(
+    feature = "slug",
+    all(feature = "gpu-tests", not(target_arch = "wasm32"))
+))]
+const MIRRORED: &str = "س(ب) 12 z";
 #[cfg(feature = "slug")]
 const CASES: &[(&str, &str)] = &[
     (
@@ -22,7 +27,7 @@ const CASES: &[(&str, &str)] = &[
         include_str!("../../text/tests/fixtures/amiri/mixed.shaping.txt"),
     ),
     (
-        "س(ب) 12 z",
+        MIRRORED,
         include_str!("../../text/tests/fixtures/amiri/mirrored.shaping.txt"),
     ),
 ];
@@ -389,7 +394,7 @@ mod view_host {
     use super::*;
     use mikui_core::components::{Label, Mikui, Text, View};
     use mikui_text::HintingMode;
-    use mikui_wgpu::retained_label::{RetainedViewLabel, RootLabelScope};
+    use mikui_wgpu::retained_label::{RetainedViewLabel, RetainedViewLabels, RootLabelScope};
     use mikui_wgpu::{WgpuApp, WgpuRendererRegistry};
     use std::{cell::RefCell, rc::Rc};
 
@@ -400,6 +405,29 @@ mod view_host {
                 .child(Text::new("ordinary sibling"))
                 .child(Label::new(MIXED).class("p-4")),
         )
+    }
+
+    #[cfg(any(feature = "slug", feature = "gpu-tests"))]
+    pub(super) fn multiple_tree() -> Mikui {
+        Mikui::new().child(
+            View::new()
+                .class("flex flex-col p-4 gap-2 text-muted-foreground")
+                .child(Label::new(MIXED).class("px-2"))
+                .child(Text::new("unsupported aאבz"))
+                .child(Text::new(MIRRORED).class("text-xl leading-none")),
+        )
+    }
+
+    pub(super) fn multiple_request(
+        system: &Arc<CompositeTextSystem>,
+        faces: [mikui_text::FontId; 2],
+    ) -> RetainedViewLabels {
+        RetainedViewLabels {
+            system: system.clone(),
+            candidates: faces.to_vec(),
+            direction: ParagraphDirection::Auto,
+            scope: RootLabelScope::default(),
+        }
     }
 
     pub(super) fn setup_app(
@@ -593,6 +621,27 @@ mod view_host {
         let request = request(&app.borrow(), &system, [lato, spec.font_id]);
         assert_fallback(&app, request);
     }
+
+    #[test]
+    fn multiple_label_request_with_rich_sibling_uses_the_complete_ordinary_walk() {
+        let (system, spec, lato) = setup(14.0);
+        let app = setup_app(
+            Mikui::new().child(
+                View::new()
+                    .class("p-4")
+                    .child(Label::new(MIXED))
+                    .child(Text::from_markup("<b>rich sibling</b>")),
+            ),
+            &system,
+        );
+        let mut app = app.borrow_mut();
+        assert!(app.update_frame());
+        let ordinary = app.scene().clone();
+        app.set_retained_view_labels(Some(multiple_request(&system, [lato, spec.font_id])));
+        assert!(app.update_frame());
+        assert!(app.shaped_view_labels().is_empty());
+        assert_eq!(app.scene(), &ordinary);
+    }
 }
 
 #[cfg(feature = "slug")]
@@ -601,6 +650,7 @@ mod shaped {
     use mikui_text::{GlyphFormat, LayoutGlyph, LayoutRun, TextLayout, TextRenderClass};
     use mikui_vector2d::{SlugBlobCache, SlugConfig};
     use mikui_wgpu::slug_text::place_slug_run;
+    use std::ops::Range;
 
     fn rows(oracle: &str) -> Vec<[i32; 6]> {
         oracle
@@ -678,6 +728,23 @@ mod shaped {
     fn near(a: f32, b: f32) {
         assert!((a - b).abs() < 0.001, "{a} != {b}");
     }
+    fn source_ranges(source: &str, oracle: &str) -> Vec<(Range<usize>, Range<usize>)> {
+        let mut boundaries: Vec<_> = rows(oracle).iter().map(|row| row[1] as usize).collect();
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        boundaries.push(source.len());
+        boundaries
+            .windows(2)
+            .map(|pair| {
+                let [start, end] = [pair[0], pair[1]];
+                (
+                    start..end,
+                    source[..start].chars().count()..source[..end].chars().count(),
+                )
+            })
+            .collect()
+    }
+
     fn geometry(layout: &TextLayout, source: &str, spec: &LayoutSpec, oracle: &str) {
         let expected = rows(oracle);
         let scale = spec.font_size_px / 1000.0;
@@ -725,7 +792,7 @@ mod shaped {
     // sizes and can cross an RGBA quantization boundary on Lavapipe. Keep the
     // reference glyphs zero-offset and absolute, avoiding a second reassociation
     // through their per-glyph run origins. No bridge output supplies positions.
-    fn reference_at_origin(
+    pub(super) fn reference_at_origin(
         source: &str,
         spec: &LayoutSpec,
         oracle: &str,
@@ -981,23 +1048,10 @@ mod shaped {
             assert_eq!(shaped.layout().source(), MIXED);
             let measured = shaped.layout().measured();
             geometry(measured, MIXED, &spec, CASES[0].1);
-            let ranges = shaped.layout().source_ranges();
-            let mut boundaries: Vec<_> =
-                rows(CASES[0].1).iter().map(|row| row[1] as usize).collect();
-            boundaries.sort_unstable();
-            boundaries.dedup();
-            boundaries.push(MIXED.len());
-            let expected: Vec<_> = boundaries
-                .windows(2)
-                .map(|pair| {
-                    let [start, end] = [pair[0], pair[1]];
-                    (
-                        start..end,
-                        MIXED[..start].chars().count()..MIXED[..end].chars().count(),
-                    )
-                })
-                .collect();
-            assert_eq!(ranges, expected);
+            assert_eq!(
+                shaped.layout().source_ranges(),
+                source_ranges(MIXED, CASES[0].1)
+            );
 
             let core = app.core().unwrap().borrow();
             let accessibility =
@@ -1054,6 +1108,158 @@ mod shaped {
         assert!(app.update_frame());
         assert!(app.shaped_view_label().is_none());
         assert_eq!(app.scene(), &ordinary);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn host_view_commits_independent_shapes_and_refreshes_them_after_mutation() {
+        use mikui_wgpu::WgpuApp;
+
+        let (system, spec, lato) = setup(14.0);
+        let app = view_host::setup_app(view_host::multiple_tree(), &system);
+        let [first, middle, last] = view_host::children(&app.borrow()).try_into().unwrap();
+        let (_, baseline) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let ordinary = app.borrow().scene().clone();
+        let request = view_host::multiple_request(&system, [lato, spec.font_id]);
+        let (_, snapshot) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || app.borrow_mut().set_retained_view_labels(Some(request)),
+        );
+        let snapshot = snapshot.unwrap();
+        let mut app = app.borrow_mut();
+        {
+            let [(first_id, first_shape), (last_id, last_shape)] = app.shaped_view_labels() else {
+                panic!("two independently shaped labels");
+            };
+            assert_eq!((*first_id, *last_id), (first, last));
+            let mut painted = app.scene().primitives.as_slice();
+            let core = app.core().unwrap().borrow();
+            let accessibility =
+                mikui_a11y::compute_accessibility_tree(core.tree(), &snapshot.layout);
+            for ((node, shape), ((source, oracle), (size, leading, padding))) in app
+                .shaped_view_labels()
+                .iter()
+                .zip(CASES.iter().zip([(14.0, 21.0, 8.0), (20.0, 20.0, 0.0)]))
+            {
+                let layout = shape.layout();
+                assert_eq!(layout.source(), *source);
+                assert_eq!(layout.source_ranges(), source_ranges(source, oracle));
+                let spec = LayoutSpec {
+                    font_id: spec.font_id,
+                    font_size_px: size,
+                    line_height_px: leading,
+                    ..Default::default()
+                };
+                geometry(layout.measured(), source, &spec, oracle);
+                let rect = snapshot.layout.get(*node).unwrap();
+                near(rect.size.height, layout.measured().block_height_px);
+                let label = accessibility.get(*node).unwrap();
+                assert_eq!(label.name.as_deref(), Some(*source));
+                assert_eq!(label.bounds, rect);
+
+                let Primitive::PositionedText { origin, color, .. } = painted[0] else {
+                    panic!("shaped label paint");
+                };
+                assert_eq!(origin, Point::new(rect.origin.x + padding, rect.origin.y));
+                let expected = shape.scene(origin, app.scene().viewport, color).unwrap();
+                let (span, rest) = painted.split_at(expected.primitives.len());
+                assert_eq!(span, expected.primitives);
+                painted = rest;
+                if *node == first {
+                    assert_eq!(painted[0], ordinary.primitives[1]);
+                    painted = &painted[1..];
+                }
+            }
+            assert!(painted.is_empty());
+            assert_eq!(
+                snapshot.layout.get(middle),
+                baseline.unwrap().layout.get(middle)
+            );
+            assert_ne!(
+                first_shape.layout().source_ranges(),
+                last_shape.layout().source_ranges()
+            );
+        }
+        assert!(!app.update_frame());
+        let core = app.core().unwrap().clone();
+        {
+            let mut core = core.borrow_mut();
+            assert!(core.tree_mut().set_text(first, "aאבz"));
+            assert!(core.tree_mut().set_text(middle, MIXED));
+            assert!(core.tree_mut().remove_node(last).is_some());
+        }
+        assert!(app.update_frame());
+        let (node, shape) = app
+            .shaped_view_label()
+            .expect("only the changed sibling shaped");
+        assert_eq!(node, middle);
+        assert_eq!(shape.layout().source(), MIXED);
+        assert_eq!(
+            shape.layout().source_ranges(),
+            source_ranges(MIXED, CASES[0].1)
+        );
+        assert!(matches!(
+            app.scene().primitives.first(),
+            Some(Primitive::Text(text)) if text.content == "aאבz"
+        ));
+        assert!(core.borrow_mut().tree_mut().set_text(first, "office"));
+        assert!(app.update_frame());
+        let [(first_id, first_shape), (middle_id, middle_shape)] = app.shaped_view_labels() else {
+            panic!("two labels using independent faces");
+        };
+        assert_eq!((*first_id, *middle_id), (first, middle));
+        assert_eq!(first_shape.layout().measured().runs[0].font_id, lato);
+        assert_eq!(
+            middle_shape.layout().measured().runs[0].font_id,
+            spec.font_id
+        );
+        app.set_retained_view_labels(None);
+        assert!(app.update_frame());
+        assert!(app.shaped_view_labels().is_empty());
+        assert!(app
+            .scene()
+            .primitives
+            .iter()
+            .all(|p| matches!(p, Primitive::Text(_))));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn host_view_falls_back_per_label_at_final_width_and_ink_bounds() {
+        let (system, spec, lato) = setup(14.0);
+        let app = view_host::setup_app(view_host::multiple_tree(), &system);
+        let [first, _, last] = view_host::children(&app.borrow()).try_into().unwrap();
+        let mut app = app.borrow_mut();
+        let core = app.core().unwrap().clone();
+        let long = format!("{MIXED} {MIXED} {MIXED}");
+        assert!(core.borrow_mut().tree_mut().set_text(first, &long));
+        app.set_surface_size(145, 192, 1.0);
+        assert!(app.update_frame());
+        let ordinary = app.scene().clone();
+        app.set_retained_view_labels(Some(view_host::multiple_request(
+            &system,
+            [lato, spec.font_id],
+        )));
+        assert!(app.update_frame());
+        assert_eq!(app.shaped_view_label().unwrap().0, last);
+        assert_eq!(app.scene().primitives[..2], ordinary.primitives[..2]);
+        let Primitive::Text(ordinary_last) = &ordinary.primitives[2] else {
+            panic!("ordinary last label");
+        };
+        assert!(matches!(
+            app.scene().primitives[2],
+            Primitive::PositionedText { origin, .. } if origin == ordinary_last.rect.origin
+        ));
+
+        assert!(core.borrow_mut().tree_mut().set_text(first, MIXED));
+        app.set_surface_size(512, 64, 1.0);
+        assert!(app.update_frame());
+        assert_eq!(app.shaped_view_label().unwrap().0, first);
+        assert!(matches!(
+            app.scene().primitives.last(),
+            Some(Primitive::Text(text)) if text.content == MIRRORED
+        ));
     }
 
     #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
@@ -1335,7 +1541,7 @@ mod shaped {
     }
 }
 
-#[cfg(all(feature = "slug", feature = "gpu-tests", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
 #[path = "common/shaped_frame.rs"]
 mod shaped_frame;
 
@@ -1388,6 +1594,68 @@ mod gpu {
         host.queue().submit([encoder.finish()]);
         host.read_rgba().unwrap()
     }
+
+    #[test]
+    fn multiple_host_labels_match_the_offscreen_reference() {
+        let (system, spec, lato) = setup(14.0);
+        let app = view_host::setup_app(view_host::multiple_tree(), &system);
+        let mut app = app.borrow_mut();
+        assert!(app.update_frame());
+        let ordinary = app.scene().clone();
+        app.set_retained_view_labels(Some(view_host::multiple_request(
+            &system,
+            [lato, spec.font_id],
+        )));
+        assert!(app.update_frame());
+        #[cfg(feature = "slug")]
+        let reference = {
+            assert_eq!(app.shaped_view_labels().len(), 2);
+            let [Primitive::Text(first), sibling, Primitive::Text(last)] =
+                ordinary.primitives.as_slice()
+            else {
+                panic!("three ordinary labels");
+            };
+            let mut reference = Scene::new(ordinary.viewport);
+            for (index, (text, (source, oracle))) in
+                [first, last].into_iter().zip(CASES).enumerate()
+            {
+                if index == 1 {
+                    reference.push(sibling.clone());
+                }
+                let spec = LayoutSpec {
+                    font_id: spec.font_id,
+                    font_size_px: text.style.font_size_px,
+                    line_height_px: text.style.line_height_px,
+                    ..Default::default()
+                };
+                reference.primitives.extend(
+                    super::shaped::reference_at_origin(
+                        source,
+                        &spec,
+                        oracle,
+                        text.rect.origin,
+                        text.style.color,
+                    )
+                    .primitives,
+                );
+            }
+            reference
+        };
+        #[cfg(not(feature = "slug"))]
+        let reference = {
+            assert!(app.shaped_view_labels().is_empty());
+            assert_eq!(app.scene(), &ordinary);
+            ordinary
+        };
+        let (host, mut renderer) = host();
+        let expected = draw(&host, &mut renderer, &reference, &*system);
+        let actual = draw(&host, &mut renderer, app.scene(), &*system);
+        assert!(actual.chunks_exact(4).any(|pixel| pixel[0] < 240));
+        super::shaped_frame::assert_same_frame(&expected, &actual);
+        #[cfg(feature = "slug")]
+        assert_ne!(actual, draw(&host, &mut renderer, &ordinary, &*system));
+    }
+
     #[test]
     fn explicit_whole_source_bitmap_degradation_remains_visible_in_both_lanes() {
         let (host, mut renderer) = host();
