@@ -243,6 +243,116 @@ fn retained_value_does_not_invoke_overrides_with_direct_div_focus() {
 }
 
 #[wasm_bindgen_test]
+fn native_events_ignore_shadowed_value_and_selection_getters() {
+    let (host, app) = host_app();
+    let mount = app.child(TextField::new("abcd")).mount().unwrap();
+    let id = field_id(&mount);
+    let native = input(&mount);
+    native.focus().unwrap();
+
+    let update_native = js_sys::Function::new_with_args(
+        "input",
+        "const prototype = HTMLInputElement.prototype;
+         const { set } = Object.getOwnPropertyDescriptor(prototype, 'value');
+         Object.defineProperties(input, {
+           value: { get: () => 'stale' },
+           selectionStart: { get: () => 0 },
+           selectionEnd: { get: () => 0 },
+           selectionDirection: { get: () => 'forward' },
+         });
+         return (value, start) => {
+           set.call(input, value);
+           prototype.setSelectionRange.call(input, start, 3, 'backward');
+         };",
+    )
+    .call1(&JsValue::UNDEFINED, &native)
+    .unwrap()
+    .unchecked_into::<js_sys::Function>();
+    let edit = |value: &str, start: u32| {
+        update_native
+            .call2(&JsValue::UNDEFINED, &value.into(), &start.into())
+            .unwrap();
+    };
+    let dispatch = |name| native.dispatch_event(&Event::new(name).unwrap()).unwrap();
+    let check = |value: &str, caret| {
+        let state = props(&mount, id);
+        assert_eq!(
+            (state.value.as_str(), state.caret, state.anchor),
+            (value, caret, Some(5))
+        );
+    };
+
+    assert!(mount.set_text_field_state(id, "a🦀b", "", false).unwrap());
+    dispatch("compositionstart");
+    edit("a🦊b", 1);
+    dispatch("input");
+    check("a🦊b", 1);
+    edit("a🦀c", 1);
+    dispatch("compositionend");
+    check("a🦀c", 1);
+    edit("a🦀d", 0);
+    dispatch("selectionchange");
+    check("a🦀d", 0);
+    edit("a🦀e", 1);
+    native.blur().unwrap();
+    check("a🦀e", 1);
+    assert_eq!(native.value(), "stale");
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn rejected_selection_write_restores_native_range_and_allows_retry() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(TextField::new("a🦀bc").placeholder("Before"))
+        .mount()
+        .unwrap();
+    let id = field_id(&mount);
+    let native = input(&mount);
+    native.focus().unwrap();
+    native
+        .set_selection_range_with_direction(1, 4, "backward")
+        .unwrap();
+    dispatch_input(&native);
+    let before = props(&mount, id);
+    let revision = mount.tree().subtree_revision(id);
+
+    let cleanup = js_sys::Function::new_with_args(
+        "input",
+        "input.setRangeText = () => { throw new Error('injected range text override'); };
+         input.setSelectionRange = function () {
+           HTMLInputElement.prototype.setSelectionRange.call(this, 0, 0, 'forward');
+           this.dispatchEvent(new Event('input'));
+           throw new Error('injected selection failure');
+         };
+         return () => {
+           delete input.setSelectionRange;
+           delete input.setRangeText;
+         };",
+    )
+    .call1(&JsValue::UNDEFINED, &native)
+    .unwrap()
+    .unchecked_into::<js_sys::Function>();
+    let result = mount.set_text_field_state(id, "a🦊xy", "After", false);
+
+    assert!(matches!(result, Err(DomUpdateError::Dom(error))
+        if error.unchecked_ref::<js_sys::Error>().message() == "injected selection failure"));
+    assert_eq!(native.value(), before.value);
+    assert_eq!(native.placeholder(), before.placeholder);
+    assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
+    assert_eq!(props(&mount, id), before);
+    assert_eq!(mount.tree().subtree_revision(id), revision);
+    cleanup.call0(&JsValue::UNDEFINED).unwrap();
+    assert!(mount
+        .set_text_field_state(id, "a🦊xy", "After", false)
+        .unwrap());
+    assert_eq!(input(&mount), native);
+    assert_eq!(native.value(), "a🦊xy");
+    assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn failed_native_value_setter_leaves_the_mount_retryable() {
     let (host, app) = host_app();
     let mount = app.child(TextField::new("before")).mount().unwrap();
@@ -823,9 +933,17 @@ pub fn issue_296_text_field_state() -> String {
         let native = input(mount);
         let next: HtmlButtonElement = native.next_element_sibling().unwrap().dyn_into().unwrap();
         let focused = document().active_element();
+        let value = js_sys::Function::new_with_args(
+            "input",
+            "return Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').get.call(input);",
+        )
+        .call1(&JsValue::UNDEFINED, &native)
+        .unwrap()
+        .as_string()
+        .unwrap();
         json!({
             "model": [state.value, state.placeholder, state.disabled],
-            "native": [native.value(), native.placeholder(), native.disabled()],
+            "native": [value, native.placeholder(), native.disabled()],
             "edit": [state.caret, state.anchor],
             "selection": selection(&native),
             "fieldFocused": focused.as_ref() == Some(native.as_ref()),

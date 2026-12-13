@@ -7,7 +7,7 @@
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
-use crate::render::InputSelection;
+use crate::render::NativeTextField;
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -576,10 +576,10 @@ impl DomMount {
             return Ok(false);
         }
 
-        let native_value = InputValue::new(&self.dom.document).map_err(DomUpdateError::Dom)?;
-        let old_value = native_value.read(&input).map_err(DomUpdateError::Dom)?;
+        let native = NativeTextField::new(&self.dom.document).map_err(DomUpdateError::Dom)?;
+        let old_value = native.read_value(&input).map_err(DomUpdateError::Dom)?;
         let replace_value = value_changed && old_value != value;
-        let selection = InputSelection::capture(&input).map_err(DomUpdateError::Dom)?;
+        let selection = native.read_selection(&input).map_err(DomUpdateError::Dom)?;
         let shadow_roots = shadow_ancestry(&input);
         let active = active_element(&self.dom.document, &shadow_roots);
         let focus_target = active
@@ -602,18 +602,21 @@ impl DomMount {
         }
         let result = (|| {
             if replace_value {
-                native_value
-                    .write(&input, value)
+                native
+                    .write_value(&input, value)
                     .map_err(DomUpdateError::Dom)?;
-                if native_value.read(&input).map_err(DomUpdateError::Dom)? != value {
+                if native.read_value(&input).map_err(DomUpdateError::Dom)? != value {
                     return Err(DomUpdateError::Dom(JsValue::from_str(
                         "TextField value write rejected",
                     )));
                 }
-                selection
-                    .clamped_to(value)
-                    .restore(&input)
-                    .map_err(DomUpdateError::Dom)?;
+                let replacement = selection.clamped_to(value);
+                replacement.apply(&input).map_err(DomUpdateError::Dom)?;
+                if native.read_selection(&input).map_err(DomUpdateError::Dom)? != replacement {
+                    return Err(DomUpdateError::Dom(JsValue::from_str(
+                        "TextField selection write rejected",
+                    )));
+                }
             }
             write_attributes(&input, &writes)?;
             if disabled_changed
@@ -623,13 +626,16 @@ impl DomMount {
             {
                 input.blur().map_err(DomUpdateError::Dom)?;
             }
-            native_value.read(&input).map_err(DomUpdateError::Dom)
+            Ok((
+                native.read_value(&input).map_err(DomUpdateError::Dom)?,
+                native.read_selection(&input).map_err(DomUpdateError::Dom)?,
+            ))
         })();
-        let value = result.inspect_err(|_| {
+        let (value, final_selection) = result.inspect_err(|_| {
             // Roll back while the event guard is still active, even if an
             // attribute method or selection operation failed after a write.
-            if native_value.read(&input).as_ref() != Ok(&old_value) {
-                let _ = input.set_range_text_with_start_and_end(&old_value, 0, u32::MAX);
+            if native.read_value(&input).as_ref() != Ok(&old_value) {
+                let _ = native.restore_value(&input, &old_value);
             }
             for (name, value) in attributes.iter().rev() {
                 restore_attribute(&input, name, value.as_deref());
@@ -640,14 +646,17 @@ impl DomMount {
                 active.as_ref(),
                 focus_target,
             );
-            if InputSelection::capture(&input).is_ok_and(|current| current != selection) {
-                let _ = selection.restore(&input);
+            if !native
+                .read_selection(&input)
+                .is_ok_and(|current| current == selection)
+            {
+                let _ = native.restore_selection(&input, &selection);
             }
         })?;
 
         // A synchronous blur/selection event may have queued an edit. Use
         // the final native value and selection for this target in one touch.
-        let (caret, anchor) = crate::render::read_text_field_selection(&input, &value);
+        let (caret, anchor) = final_selection.byte_offsets(&value);
         let changed = tree.set_text_field_state(id, &value, caret, anchor, placeholder, disabled);
         field_events.discard_value(id);
         field_events.commit(&mut tree);
@@ -1375,47 +1384,6 @@ fn restore_attribute(element: &Element, name: &str, value: Option<&str>) {
             Some(value) => element.set_attribute_ns(None, name, value),
             None => element.remove_attribute_ns(None, name),
         };
-    }
-}
-
-struct InputValue {
-    get: js_sys::Function,
-    set: js_sys::Function,
-}
-
-impl InputValue {
-    fn new(document: &web_sys::Document) -> Result<Self, JsValue> {
-        let missing = || JsValue::from_str("Native HTMLInputElement value accessor unavailable");
-        // A document without a browsing context can use the current window's
-        // accessor. The Web IDL receiver check accepts inputs across realms.
-        let window = document
-            .default_view()
-            .or_else(web_sys::window)
-            .ok_or_else(missing)?;
-        let constructor = js_sys::Reflect::get(&window, &"HTMLInputElement".into())?;
-        let prototype = js_sys::Reflect::get(&constructor, &"prototype".into())?;
-        let prototype = js_sys::Object::try_from(&prototype).ok_or_else(missing)?;
-        let descriptor = js_sys::Reflect::get_own_property_descriptor(prototype, &"value".into())?;
-        let accessor = |name: &str| {
-            js_sys::Reflect::get(&descriptor, &name.into())?
-                .dyn_into::<js_sys::Function>()
-                .map_err(|_| missing())
-        };
-        Ok(Self {
-            get: accessor("get")?,
-            set: accessor("set")?,
-        })
-    }
-
-    fn read(&self, input: &HtmlInputElement) -> Result<String, JsValue> {
-        self.get
-            .call0(input)?
-            .as_string()
-            .ok_or_else(|| JsValue::from_str("Invalid native TextField value"))
-    }
-
-    fn write(&self, input: &HtmlInputElement, value: &str) -> Result<(), JsValue> {
-        self.set.call1(input, &value.into()).map(|_| ())
     }
 }
 

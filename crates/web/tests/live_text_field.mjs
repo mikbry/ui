@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { withWebGpuFixture } from './webgpu_fixture_runner.mjs';
 
-await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup, info }) => {
+await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup, session, info }) => {
   await setup(false);
   await run(`
     window.original = document.querySelector('#after + div input');
@@ -122,5 +122,52 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
   assert.deepEqual(await run('return [...closedRoot.children].map(input => input.value)'), ['', 'q']);
   await check('delegated update', 'Ready', false, 1);
   assert.deepEqual(await run('return inputEvents'), [true, true, true]);
+  await run(`
+    original.focus();
+    original.setSelectionRange(1, 4, 'backward');
+    original.dispatchEvent(new Event('selectionchange'));
+  `);
+  const beforeRejection = await state();
+  await run(`
+    window.rangeFailure = function () {
+      HTMLInputElement.prototype.setSelectionRange.call(this, 0, 0, 'forward');
+      throw new Error('injected selection failure');
+    };
+    original.setSelectionRange = rangeFailure;
+  `);
+  await assert.rejects(patch('a🦊xy', 'Rejected', false), /injected selection failure/);
+  assert.deepEqual(await state(), beforeRejection);
+  assert.deepEqual((await state()).selection, [1, 4, 'backward']);
+  assert.equal(await run('return original.setSelectionRange === rangeFailure'), true);
+  await run('original.setSelectionRange = () => {}');
+  await assert.rejects(patch('a🦊xy', 'Rejected', false), /TextField selection write rejected/);
+  assert.deepEqual(await state(), beforeRejection);
+  await run('delete original.setSelectionRange');
+  assert.equal(await patch('a🦊xy', 'Retried', false), true);
+  assert.deepEqual((await check('a🦊xy', 'Retried', false, 1)).selection, [1, 4, 'backward']);
+
+  await run(`
+    window.staleValue = () => 'stale';
+    Object.defineProperty(original, 'value', { get: staleValue });
+  `);
+  assert.equal(await patch('a🦀bc', 'Retried', false), true);
+  await check('a🦀bc', 'Retried', false, 1);
+  const selectionWasTrusted = await session('/execute/async', 'POST', {
+    script: `
+      const done = arguments[arguments.length - 1];
+      original.addEventListener('selectionchange', event => done(event.isTrusted), { once: true });
+      original.setSelectionRange(1, 3, 'backward');
+    `, args: [],
+  });
+  assert.equal(selectionWasTrusted, true);
+  const selected = await check('a🦀bc', 'Retried', false, 1);
+  assert.deepEqual(selected.selection, [1, 3, 'backward']);
+  assert.deepEqual(selected.edit, [1, 5]);
+  await press('q');
+  const typed = await check('aqbc', 'Retried', false, 1);
+  assert.deepEqual(typed.edit, [2, null]);
+  assert.deepEqual(await run('return inputEvents'), [true, true, true, true]);
+  assert.equal(await run(`return original.value === 'stale'
+    && Object.getOwnPropertyDescriptor(original, 'value').get === staleValue`), true);
   console.log(`PASS retained TextField identity, selection, trusted editing, and external focus (Chrome ${info.capabilities.browserVersion})`);
 }, { mount: 'issue_296_text_field_mount', snapshot: 'issue_296_text_field_state' });

@@ -44,7 +44,7 @@ use mikui_runtime::{
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Document, Element, Node};
+use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
@@ -6215,7 +6215,108 @@ fn update_text_field(owner: &Rc<RefCell<AppTree>>, id: NodeId, change: TextField
     false
 }
 
-#[derive(Default, PartialEq)]
+/// HTMLInputElement operations from the input's realm. Listeners capture
+/// these functions at render time and use the event's current target as the
+/// receiver, so they neither retain a DOM node nor resolve descriptors per event.
+pub(crate) struct NativeTextField {
+    value_getter: js_sys::Function,
+    value_setter: js_sys::Function,
+    selection_start: js_sys::Function,
+    selection_end: js_sys::Function,
+    selection_direction: js_sys::Function,
+    set_selection_range: js_sys::Function,
+    set_range_text: js_sys::Function,
+}
+
+impl NativeTextField {
+    pub(crate) fn new(document: &Document) -> Result<Self, JsValue> {
+        let missing = || JsValue::from_str("Native HTMLInputElement operations unavailable");
+        // Documents without a browsing context can use the current window's
+        // prototype. Web IDL receiver checks accept inputs across realms.
+        let window = document
+            .default_view()
+            .or_else(web_sys::window)
+            .ok_or_else(missing)?;
+        let constructor = js_sys::Reflect::get(&window, &"HTMLInputElement".into())?;
+        let prototype = js_sys::Reflect::get(&constructor, &"prototype".into())?;
+        let prototype = js_sys::Object::try_from(&prototype).ok_or_else(missing)?;
+        let function = |object: &JsValue, name: &str| {
+            js_sys::Reflect::get(object, &name.into())?
+                .dyn_into::<js_sys::Function>()
+                .map_err(|_| missing())
+        };
+        let accessor = |property: &str, name: &str| {
+            let descriptor =
+                js_sys::Reflect::get_own_property_descriptor(prototype, &property.into())?;
+            function(&descriptor, name)
+        };
+        Ok(Self {
+            value_getter: accessor("value", "get")?,
+            value_setter: accessor("value", "set")?,
+            selection_start: accessor("selectionStart", "get")?,
+            selection_end: accessor("selectionEnd", "get")?,
+            selection_direction: accessor("selectionDirection", "get")?,
+            set_selection_range: function(prototype, "setSelectionRange")?,
+            set_range_text: function(prototype, "setRangeText")?,
+        })
+    }
+
+    pub(crate) fn read_value(&self, input: &HtmlInputElement) -> Result<String, JsValue> {
+        self.value_getter
+            .call0(input)?
+            .as_string()
+            .ok_or_else(|| JsValue::from_str("Invalid native TextField value"))
+    }
+
+    pub(crate) fn write_value(&self, input: &HtmlInputElement, value: &str) -> Result<(), JsValue> {
+        self.value_setter.call1(input, &value.into()).map(|_| ())
+    }
+
+    pub(crate) fn restore_value(
+        &self,
+        input: &HtmlInputElement,
+        value: &str,
+    ) -> Result<(), JsValue> {
+        // The value setter may have thrown after changing the value.
+        self.set_range_text
+            .call3(input, &value.into(), &0.into(), &u32::MAX.into())
+            .map(|_| ())
+    }
+
+    pub(crate) fn read_selection(
+        &self,
+        input: &HtmlInputElement,
+    ) -> Result<InputSelection, JsValue> {
+        let start = self.selection_start.call0(input)?.as_f64();
+        let end = self.selection_end.call0(input)?.as_f64();
+        let direction = self.selection_direction.call0(input)?.as_string();
+        let (Some(start), Some(end), Some(direction)) = (start, end, direction) else {
+            return Err(JsValue::from_str("Invalid native TextField selection"));
+        };
+        Ok(InputSelection {
+            start: start as u32,
+            end: end as u32,
+            direction,
+        })
+    }
+
+    pub(crate) fn restore_selection(
+        &self,
+        input: &HtmlInputElement,
+        selection: &InputSelection,
+    ) -> Result<(), JsValue> {
+        self.set_selection_range
+            .call3(
+                input,
+                &selection.start.into(),
+                &selection.end.into(),
+                &selection.direction.as_str().into(),
+            )
+            .map(|_| ())
+    }
+}
+
+#[derive(PartialEq)]
 pub(crate) struct InputSelection {
     start: u32,
     end: u32,
@@ -6223,15 +6324,6 @@ pub(crate) struct InputSelection {
 }
 
 impl InputSelection {
-    pub(crate) fn capture(input: &web_sys::HtmlInputElement) -> Result<Self, JsValue> {
-        let start = input.selection_start()?.unwrap_or_default();
-        Ok(Self {
-            start,
-            end: input.selection_end()?.unwrap_or(start),
-            direction: input.selection_direction()?.unwrap_or_default(),
-        })
-    }
-
     pub(crate) fn clamped_to(&self, value: &str) -> Self {
         let normalize = |offset| {
             let byte = utf16_offset_to_byte_offset(value, offset as usize);
@@ -6244,11 +6336,11 @@ impl InputSelection {
         }
     }
 
-    pub(crate) fn restore(&self, input: &web_sys::HtmlInputElement) -> Result<(), JsValue> {
+    pub(crate) fn apply(&self, input: &HtmlInputElement) -> Result<(), JsValue> {
         input.set_selection_range_with_direction(self.start, self.end, &self.direction)
     }
 
-    fn byte_offsets(&self, value: &str) -> (usize, Option<usize>) {
+    pub(crate) fn byte_offsets(&self, value: &str) -> (usize, Option<usize>) {
         let start = utf16_offset_to_byte_offset(value, self.start as usize);
         let end = utf16_offset_to_byte_offset(value, self.end as usize);
         match self.direction.as_str() {
@@ -6259,15 +6351,6 @@ impl InputSelection {
     }
 }
 
-pub(crate) fn read_text_field_selection(
-    input: &web_sys::HtmlInputElement,
-    value: &str,
-) -> (usize, Option<usize>) {
-    InputSelection::capture(input)
-        .unwrap_or_default()
-        .byte_offsets(value)
-}
-
 /// Sync the native value and directional selection into the owning tree.
 /// Browsers may accept a UTF-16 offset inside a surrogate pair. Move those
 /// endpoints to the same character boundary used for the tree's byte offsets.
@@ -6276,24 +6359,27 @@ fn sync_text_field_event(
     id: NodeId,
     event: &web_sys::Event,
     composing: bool,
+    native: &NativeTextField,
 ) {
     let Some(target) = event.current_target() else {
         return;
     };
     // These listeners run on the input they were installed on, including
     // inputs from another realm where an instanceof check would fail.
-    let input: &web_sys::HtmlInputElement = target.unchecked_ref();
+    let input: &HtmlInputElement = target.unchecked_ref();
     if input.disabled() {
         return;
     }
-    let value = input.value();
-    let selection = InputSelection::capture(input).unwrap_or_default();
+    let (Ok(value), Ok(selection)) = (native.read_value(input), native.read_selection(input))
+    else {
+        return;
+    };
     // A retained transaction owns the native state until it commits or rolls
     // back. Its synchronous events can queue model changes without DOM writes.
     if !composing && owner.try_borrow().is_ok() {
         let normalized = selection.clamped_to(&value);
         if normalized != selection {
-            let _ = normalized.restore(input);
+            let _ = native.restore_selection(input, &normalized);
         }
     }
     let (caret, anchor) = selection.byte_offsets(&value);
@@ -6339,9 +6425,10 @@ fn render_text_field(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let input: web_sys::HtmlInputElement = create_html_element(document, "input")?;
+    let input: HtmlInputElement = create_html_element(document, "input")?;
     input.set_type("text");
-    input.set_value(&field.value);
+    let native = Rc::new(NativeTextField::new(document)?);
+    native.write_value(&input, &field.value)?;
     input.set_placeholder(&field.placeholder);
     input.set_disabled(field.disabled);
 
@@ -6359,18 +6446,25 @@ fn render_text_field(
     // `selectionStart` and `selectionDirection` says which end `caret`
     // actually is.
     let caret_utf16 = byte_offset_to_utf16_offset(&field.value, field.caret) as u32;
-    match field.anchor {
+    let (start, end, direction) = match field.anchor {
         Some(anchor) => {
             let anchor_utf16 = byte_offset_to_utf16_offset(&field.value, anchor) as u32;
-            let (start, end, direction) = if field.caret <= anchor {
+            if field.caret <= anchor {
                 (caret_utf16, anchor_utf16, "backward")
             } else {
                 (anchor_utf16, caret_utf16, "forward")
-            };
-            input.set_selection_range_with_direction(start, end, direction)?;
+            }
         }
-        None => input.set_selection_range(caret_utf16, caret_utf16)?,
-    }
+        None => (caret_utf16, caret_utf16, "none"),
+    };
+    native.restore_selection(
+        &input,
+        &InputSelection {
+            start,
+            end,
+            direction: direction.into(),
+        },
+    )?;
 
     let class = if node.class.raw().is_empty() {
         "text-field".to_string()
@@ -6397,12 +6491,13 @@ fn render_text_field(
         // may arrive while the browser is still editing the composition range.
         for (name, active) in [("compositionstart", true), ("compositionend", false)] {
             let owner = Rc::clone(owner);
+            let native = Rc::clone(&native);
             let composing = Rc::clone(&composing);
             let id = node.id;
             let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
                 composing.set(active);
                 if !active {
-                    sync_text_field_event(&owner, id, &event, false);
+                    sync_text_field_event(&owner, id, &event, false, &native);
                 }
             }) as Box<dyn FnMut(_)>);
             input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
@@ -6423,10 +6518,17 @@ fn render_text_field(
         windowed::keep_event_listener(&input, "focus", onfocus);
 
         let owner_for_blur = Rc::clone(owner);
+        let native_on_blur = Rc::clone(&native);
         let composing_on_blur = Rc::clone(&composing);
         let id = node.id;
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            sync_text_field_event(&owner_for_blur, id, &event, composing_on_blur.get());
+            sync_text_field_event(
+                &owner_for_blur,
+                id,
+                &event,
+                composing_on_blur.get(),
+                &native_on_blur,
+            );
             blur_text_field(&owner_for_blur, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
         input.add_event_listener_with_callback("blur", onblur.as_ref().unchecked_ref())?;
@@ -6447,9 +6549,10 @@ fn render_text_field(
         // `selectionchange` on the element itself.
         for name in ["input", "selectionchange", "keyup", "mouseup"] {
             let owner = Rc::clone(owner);
+            let native = Rc::clone(&native);
             let composing = Rc::clone(&composing);
             let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
-                sync_text_field_event(&owner, id, &event, composing.get());
+                sync_text_field_event(&owner, id, &event, composing.get(), &native);
             }) as Box<dyn FnMut(_)>);
             input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
             windowed::keep_event_listener(&input, name, listener);
