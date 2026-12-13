@@ -137,12 +137,13 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   assert.equal(await evaluate(`(() => {
     const dialog = ${query(covering)};
     dialog.show();
+    document.querySelector('#cover-drawer').focus();
     try { recipe.open_covering_dialog(); }
     catch (error) { return error.name; }
   })()`), 'InvalidStateError');
   assert.equal(await stack(), 1, 'failed open leaves the underlying stack intact');
   assert(await evaluate(`${query(covering)}.open && !${query(covering)}.matches(':modal')`));
-  assert(await active('#cover-drawer'), 'failed open preserves focus');
+  assert(await active('#cover-drawer'), 'failed open preserves eligible focus');
   await evaluate(`${query(covering)}.close();
     ${query(covering)}.addEventListener('beforetoggle', function veto(event) {
       this.removeEventListener('beforetoggle', veto);
@@ -220,7 +221,7 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   const chordEnd = { ...chordStart, y: chordStart.y + 90 };
   await evaluate('drawerPointerInputs.length = 0');
   await mouse('mousePressed', chordStart);
-  await mouse('mouseMoved', chordEnd, 'none', 1);
+  await mouse('mouseMoved', chordEnd, 'left', 1);
   const mousePointer = await evaluate(`drawerPointerInputs.find(event => event.type === 'gotpointercapture'
     && event.trusted && event.kind === 'mouse')?.id`);
   assert(Number.isInteger(mousePointer));
@@ -243,7 +244,7 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
 
   // A host can consume the chord move before it reaches the Drawer.
   await mouse('mousePressed', chordStart);
-  await mouse('mouseMoved', chordEnd, 'none', 1);
+  await mouse('mouseMoved', chordEnd, 'left', 1);
   await mouse('mousePressed', chordEnd, 'right', 3);
   await evaluate(`window.addEventListener('pointermove', function consumeChordMove(event) {
     if (event.isTrusted && event.buttons === 2) {
