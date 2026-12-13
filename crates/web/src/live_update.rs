@@ -674,12 +674,16 @@ impl DomMount {
         let (value, final_selection) = result.inspect_err(|_| {
             // Roll back while the event guard is still active, even if an
             // attribute method or selection operation failed after a write.
-            if native.read_value(&input).as_ref() != Ok(&old_value) {
-                let _ = native.restore_value(&input, &old_value);
-            }
-            for (name, _, value) in attributes.iter().rev() {
-                native.restore_attribute(&input, name, value.as_deref());
-            }
+            let restore_properties = || {
+                // Restore disabled first, since setting it can dispatch blur.
+                for (name, _, value) in attributes.iter().rev() {
+                    native.restore_attribute(&input, name, value.as_deref());
+                }
+                if native.read_value(&input).as_ref() != Ok(&old_value) {
+                    let _ = native.restore_value(&input, &old_value);
+                }
+            };
+            restore_properties();
             restore_active_element(
                 &native,
                 &self.dom.document,
@@ -687,6 +691,9 @@ impl DomMount {
                 active.as_ref(),
                 focus_target,
             );
+            // Focus restoration can synchronously run host focus or blur
+            // handlers. Restore their edits without dispatching focus again.
+            restore_properties();
             if !native
                 .read_selection(&input)
                 .is_ok_and(|current| current == selection)

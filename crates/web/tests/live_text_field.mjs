@@ -128,10 +128,28 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
     original.dispatchEvent(new Event('selectionchange'));
   `);
   const beforeRejection = await state();
+  const attributes = () => run(`return ['placeholder', 'aria-disabled', 'tabindex', 'disabled']
+    .map(name => original.getAttribute(name))`);
+  const beforeAttributes = await attributes();
   await run(`
-    original.addEventListener('blur', () => original.removeAttribute('disabled'), { once: true });
+    window.rollbackEvents = [];
+    original.addEventListener('blur', event => {
+      rollbackEvents.push(['blur', event.isTrusted, original.disabled]);
+      original.removeAttribute('disabled');
+    }, { once: true });
+    original.addEventListener('focus', event => {
+      rollbackEvents.push(['focus', event.isTrusted, original.disabled]);
+      original.placeholder = 'Changed during rollback focus';
+      original.setAttribute('aria-disabled', 'true');
+      original.tabIndex = -1;
+      const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      set.call(original, 'Changed during rollback focus');
+      original.setSelectionRange(0, 2, 'forward');
+    }, { once: true });
   `);
   await assert.rejects(patch('a🦊xy', 'Rejected', true), /TextField disabled write rejected/);
+  assert.deepEqual(await run('return rollbackEvents'), [['blur', true, true], ['focus', true, false]]);
+  assert.deepEqual(await attributes(), beforeAttributes);
   assert.deepEqual(await state(), beforeRejection);
 
   await run(`
@@ -141,7 +159,10 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
   `);
   assert.equal(await patch('a🦊xy', 'Retried', false), true);
   assert.equal(await run('return original.setSelectionRange === rangeFailure'), true);
-  assert.deepEqual((await check('a🦊xy', 'Retried', false, 1)).selection, [1, 4, 'backward']);
+  const retried = await check('a🦊xy', 'Retried', false, 1);
+  assert.equal(retried.fieldFocused, true);
+  assert.equal(retried.revision, beforeRejection.revision + 1);
+  assert.deepEqual(retried.selection, [1, 4, 'backward']);
   await run('delete original.setSelectionRange; delete original.setAttribute');
 
   await run(`
