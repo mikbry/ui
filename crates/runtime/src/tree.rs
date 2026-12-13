@@ -1212,6 +1212,15 @@ impl AppTree {
     /// Overwrite a `Button` node's label in place. Same no-op-on-equal
     /// contract as [`AppTree::set_text`].
     pub fn set_button_label(&mut self, id: NodeId, label: &str) -> bool {
+        let Some(NodeKind::Button(button)) = self.get(id).map(|node| &node.kind) else {
+            return false;
+        };
+        self.set_button_state(id, label, button.disabled)
+    }
+
+    /// Set a Button's label and disabled state in one tracked mutation.
+    /// Keeps the node, variant and action. Equal or invalid targets return false.
+    pub fn set_button_state(&mut self, id: NodeId, label: &str, disabled: bool) -> bool {
         let changed = {
             let Some(node) = self.get_mut(id) else {
                 return false;
@@ -1219,11 +1228,14 @@ impl AppTree {
             let NodeKind::Button(button) = &mut node.kind else {
                 return false;
             };
-            if button.label == label {
+            if button.label == label && button.disabled == disabled {
                 false
             } else {
-                button.label.clear();
-                button.label.push_str(label);
+                if button.label != label {
+                    button.label.clear();
+                    button.label.push_str(label);
+                }
+                button.disabled = disabled;
                 true
             }
         };
@@ -2086,6 +2098,47 @@ mod tests {
             panic!("expected Button")
         };
         assert_eq!(b.label, "Resume");
+    }
+
+    #[test]
+    fn set_button_state_tracks_both_changes_in_one_revision() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let action = tree.actions_mut().register_local(|_| {});
+        let button = tree
+            .push_button(
+                root,
+                "Pause",
+                ButtonVariant::Secondary,
+                "px-4",
+                Some(action),
+            )
+            .unwrap();
+        let sibling = tree.push_view(root, "").unwrap();
+        let before = tree.subtree_revision(root).unwrap();
+        let sibling_revision = tree.subtree_revision(sibling);
+        let epoch = tree.epoch();
+        tree.clear_dirty();
+        assert!(tree.set_button_state(button, "Reprendre ▶", true));
+        let node = tree.get(button).unwrap();
+        let NodeKind::Button(props) = &node.kind else {
+            panic!("expected Button");
+        };
+        assert_eq!(props.label, "Reprendre ▶");
+        assert!(props.disabled);
+        assert_eq!(props.variant, ButtonVariant::Secondary);
+        assert_eq!(props.on_press, Some(action));
+        assert_eq!(node.class.raw(), "px-4");
+        assert_eq!(tree.subtree_revision(button), Some(before + 1));
+        assert_eq!(tree.subtree_revision(root), Some(before + 1));
+        assert_eq!(tree.subtree_revision(sibling), sibling_revision);
+        assert!(tree.is_dirty());
+        assert_eq!(tree.epoch(), epoch);
+        assert!(!tree.set_button_state(button, "Reprendre ▶", true));
+        assert!(!tree.set_button_state(sibling, "Reprendre ▶", true));
+        assert!(!tree.set_button_state(NodeId::from_raw(99, 0), "", false));
+        assert_eq!(tree.subtree_revision(root), Some(before + 1));
+        assert!(tree.is_dirty());
     }
 
     // ---- per-subtree revision tracking (#229) ----
