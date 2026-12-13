@@ -1,0 +1,287 @@
+// Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const target = resolve(root, 'target/dialog-dom-browser');
+await mkdir(target, { recursive: true });
+await readFile(resolve(root, 'target/dialog-dom-pkg/dialog_dom_bg.wasm'));
+const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
+  ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
+const server = createServer(async (request, response) => {
+  try {
+    const path = new URL(request.url, 'http://localhost').pathname;
+    const files = {
+      '/': ['examples/dialog-dom/index.html', 'text/html'],
+      '/pkg/dialog_dom.js': ['target/dialog-dom-pkg/dialog_dom.js', 'text/javascript'],
+      '/pkg/dialog_dom_bg.wasm': ['target/dialog-dom-pkg/dialog_dom_bg.wasm', 'application/wasm'],
+    };
+    if (!files[path]) return response.writeHead(404).end();
+    const [file, type] = files[path];
+    response.setHeader('Content-Type', type);
+    response.end(await readFile(resolve(root, file)));
+  } catch (error) { response.writeHead(500).end(String(error)); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+async function run() {
+  const dir = await mkdtemp(resolve(target, 'chrome-'));
+  let stderr = '', ws, child;
+  const browserErrors = [];
+  const pending = new Map();
+  let nextId = 0;
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => { pending.delete(id); reject(Error(`${method} timed out`)); }, 10000);
+    pending.set(id, { resolve, reject, timer });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true });
+    assert(!exceptionDetails, JSON.stringify(exceptionDetails));
+    return result.type === 'bigint' ? BigInt(result.unserializableValue.slice(0,-1)) : result.value;
+  };
+  try {
+    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+      '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
+      ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean), 'about:blank']);
+    child.stderr.on('data', data => { stderr += data; });
+    let launchError;
+    child.on('error', error => { launchError = error; });
+    let port;
+    const deadline = Date.now() + 15000;
+    while (!port && Date.now() < deadline) {
+      if (launchError) throw launchError;
+      assert(child.exitCode === null && child.signalCode === null, `Chrome exited: ${stderr}`);
+      try { port = Number((await readFile(resolve(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (!port) await delay(50);
+    }
+    assert(port, `Chrome startup timed out: ${stderr}`);
+    const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10000) })).json();
+    ws = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('CDP connection timed out')), 10000);
+      ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+      ws.addEventListener('error', () => { clearTimeout(timer); reject(Error('CDP connection failed')); }, { once: true });
+    });
+    ws.addEventListener('message', event => {
+      const message = JSON.parse(event.data), call = pending.get(message.id);
+      if (message.method === 'Runtime.exceptionThrown' || (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error')) browserErrors.push(message.params);
+      if (!call) return;
+      pending.delete(message.id); clearTimeout(call.timer);
+      if (message.error) call.reject(Error(JSON.stringify(message.error))); else call.resolve(message.result);
+    });
+    const browser = await send('Browser.getVersion');
+    await send('Page.enable');
+    await send('Runtime.enable');
+    const navigation = await send('Page.navigate', { url: origin });
+    assert(!navigation.errorText, navigation.errorText);
+    const deadlineReady = Date.now() + 30000;
+    while (!await evaluate('!!window.recipe') && Date.now() < deadlineReady) await delay(50);
+    assert(await evaluate('!!window.recipe'), 'WASM recipe mounted');
+    await evaluate(`window.inputEvents = [];
+      window.addEventListener('keydown', e => setTimeout(() => {
+        window.inputEvents.push({key:e.key, trusted:e.isTrusted, prevented:e.defaultPrevented});
+      }), true);
+      window.addEventListener('click', e => setTimeout(() => {
+        window.inputEvents.push({click:true, trusted:e.isTrusted, prevented:e.defaultPrevented});
+      }), true);`);
+    const key = async (key, code = key, modifiers = 0) => {
+      const windowsVirtualKeyCode = key === 'Tab' ? 9 : key === 'Enter' ? 13 : key === ' ' ? 32 : key === 'Escape' ? 27 : 0;
+      const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : '';
+      await send('Input.dispatchKeyEvent', {type:'keyDown', key, code, modifiers,
+        windowsVirtualKeyCode, text, unmodifiedText:text});
+      await send('Input.dispatchKeyEvent', {type:'keyUp', key, code, modifiers, windowsVirtualKeyCode});
+    };
+    const focus = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    const active = selector => evaluate(`document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
+    const selected = index => evaluate(`recipe.selected(${index})`);
+    const click = async selector => {
+      const r = await evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+      await send('Input.dispatchMouseEvent', {type:'mousePressed', ...r, button:'left', clickCount:1});
+      await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...r, button:'left', clickCount:1});
+    };
+    const panel = i => `[data-fixture="${i}"]`;
+    const closeButton = i => `${panel(i)} [data-dialog-close]`;
+    const opened = i => evaluate(`recipe.is_open(${i})`);
+    const reasons = () => evaluate('recipe.reasons()');
+    const checks = [];
+    assert(await evaluate(`(()=>{const a=document.querySelector('[data-fixture="0"]'),b=document.querySelector('[data-fixture="1"]');return a.getAttribute('aria-labelledby')!==b.getAttribute('aria-labelledby')&&a.getAttribute('aria-describedby')!==b.getAttribute('aria-describedby')})()`),'distinct heading and description identities');
+    const until = async (test, label) => {
+      const end=Date.now()+5000;
+      while(!await test() && Date.now()<end) await delay(25);
+      assert(await test(),label);
+    };
+    const escape = () => key('Escape');
+    const press = async (type, x=5,y=5,button='left') => send('Input.dispatchMouseEvent',{type,x,y,button,clickCount:1});
+    await focus('#before'); await key('Tab'); assert(await active('#trigger-0'));
+    await key('Enter'); assert(await opened(0)); assert(await active(closeButton(0)));
+    assert.equal(await evaluate('recipe.stack_len()'),1);
+    assert.equal(await evaluate(`document.querySelector('#trigger-0').getAttribute('aria-expanded')`),'true');
+    await key('Tab'); assert(await active('#name-0'));
+    await key('Tab','Tab',8); assert(await active(closeButton(0)));
+    await key('Tab','Tab',8); assert(await active('#confirm-0'));
+    await key('Tab'); assert(await active(closeButton(0)));
+    await focus('#ordinary'); await key('Enter'); assert(await opened(0),'ordinary Enter does not confirm');
+    await escape(); assert(!await opened(0)); assert(await active('#trigger-0')); assert.equal(await reasons(),'escape');
+    await key(' ','Space'); assert(await opened(0),'native Space opens');
+    await click(closeButton(0)); assert(!await opened(0)); assert(await active('#trigger-0'));
+    checks.push('trusted Enter/Space, initial focus, both Tab boundaries, ordinary action, Escape and Close reasons/restoration');
+
+    await evaluate('recipe.open_from(0,"alternate")');
+    assert(await opened(0)); await escape(); assert(await active('#alternate'),'actual opener rather than default');
+    await focus('#before'); await evaluate('recipe.open(0)'); await escape(); assert(await active('#before'),'programmatic captured focus');
+    await evaluate('recipe.open(0)'); await click('#cancel-0'); assert(!await opened(0));
+    await evaluate('recipe.open(0)'); await click('#confirm-0'); assert(!await opened(0));
+    assert((await reasons()).endsWith('cancel,confirm'));
+    checks.push('actual alternate and programmatic opener, explicit Cancel/Confirm');
+
+    await evaluate('recipe.open(0)');
+    await focus('#name-0');
+    await evaluate(`window.consumeEscape=e=>{if(e.key==='Escape')e.preventDefault()};document.querySelector('#name-0').addEventListener('keydown',consumeEscape)`);
+    await escape(); assert(await opened(0),'editor consumed Escape');
+    await evaluate(`document.querySelector('#name-0').removeEventListener('keydown',consumeEscape)`);
+    await key('Escape','Escape',2); assert(await opened(0),'modified Escape');
+    await evaluate(`document.querySelector('#name-0').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true}))`);
+    assert(await opened(0),'composing Escape');
+    await escape(); assert(!await opened(0));
+    checks.push('descendant consumed, modified and composing Escape preserve editor behavior');
+
+    await evaluate('recipe.open(0);recipe.reenter()');
+    const oldLife = await evaluate('recipe.generation(0)');
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    assert(await opened(0),'synchronous callback reopens');
+    const newLife=await evaluate('recipe.generation(0)'); assert(newLife>oldLife);
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,autoRepeat:true});
+    assert(await opened(0),'held Escape does not close new life');
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await delay(30); assert(await opened(0),'queued native close event cannot close reopened life');
+    assert.equal(await evaluate(`recipe.request(0,${oldLife}n,'confirm','confirm-0')`),false,'stale async completion');
+    assert.equal(await evaluate(`recipe.request(0,${newLife}n,'confirm','trigger-0')`),false,'nonowned control');
+    await escape(); assert(!await opened(0));
+    await evaluate(`recipe.open(0);window.replaceLife=e=>{if(e.target.matches('[data-dialog-close]')){recipe.close(0);recipe.open(0)}};document.addEventListener('click',replaceLife,true)`);
+    await click(closeButton(0)); assert(await opened(0),'same click cannot close replaced life');
+    await evaluate(`document.removeEventListener('click',replaceLife,true)`);await escape();
+    checks.push('controlled reentry, held Escape/release, queued close, stale generation/nonowned rejection and click life snapshot');
+
+    await click('#trigger-0'); await click('#nested');
+    assert(await opened(0)); assert(await opened(1)); assert(await active(closeButton(1)));
+    assert.equal(await evaluate('recipe.open_from(1,"trigger-0")'),false,'already-open no-op');
+    await escape(); assert(await opened(0)); assert(!await opened(1)); assert(await active('#nested'));
+    await escape(); assert(await active('#trigger-0'));
+    await evaluate('recipe.open(0);recipe.open_from(1,"nested");recipe.close(0)');
+    assert(await opened(1)); assert(await active(closeButton(1)),'covered removal retains top focus');
+    await escape(); assert(!await opened(1)); assert(!await active('#nested'),'removed parent control not restored');
+    checks.push('nested top-only dismissal, parent control restoration and covered parent removal');
+
+    await evaluate('recipe.open(0);recipe.foreign(true)');
+    await escape(); assert(await opened(0),'foreign top suspends Dialog');
+    await evaluate('window.releaseForeign=true'); await escape(); assert(await opened(0),'same event cannot dismiss newly uncovered Dialog');
+    await escape(); assert(!await opened(0));
+    await evaluate('recipe.open(0);recipe.foreign(true);window.releaseForeign=true');
+    await press('mousePressed'); await press('mouseReleased'); assert(await opened(0),'foreign press release cannot fall through');
+    await escape();
+    await evaluate(`recipe.open(0);window.foreignPanel=document.createElement('dialog');foreignPanel.innerHTML='<button id="foreign-focus">Foreign control</button>';document.body.append(foreignPanel);foreignPanel.showModal();recipe.foreign(true);recipe.close(0)`);
+    assert(await active('#foreign-focus'),'covered close preserves current foreign native modal focus');
+    await evaluate('foreignPanel.close();foreignPanel.remove();recipe.foreign(false)');
+    checks.push('foreign overlay suspension, original-top capture snapshot, covered close preserves current native top focus');
+
+    await evaluate('recipe.open(0)');
+    await press('mousePressed',5,5,'right'); await press('mouseReleased',5,5,'right'); assert(await opened(0),'secondary press ignored');
+    const r=await evaluate(`(()=>{const r=document.querySelector('${panel(0)}').getBoundingClientRect();return {x:r.x+8,y:r.y+8}})()`);
+    await press('mousePressed',r.x,r.y); await press('mouseReleased',r.x,r.y); assert(await opened(0),'interior chrome stays open');
+    await evaluate('recipe.reenter();gestures.length=0');
+    const beforeOutside=await reasons(); await press('mousePressed');
+    assert(await opened(0),'outside close callback reopens');
+    await press('mouseReleased'); assert(await opened(0),'release/click cannot dismiss reentry');
+    assert.equal(await reasons(),beforeOutside+',outside');
+    assert.equal(await evaluate('window.backgroundClicks||0'),0,'no backdrop click-through');
+    await until(() => evaluate(`gestures.some(e=>e.type==='pointerup'&&e.trusted&&e.prevented)`),'dismissal release consumed at capture');
+    await escape();
+    checks.push('trusted secondary/interior/outside pointer geometry, gesture swallowing through reentry, no click-through');
+
+    for (const attr of ['disabled','aria-disabled','hidden','inert']) {
+      await evaluate(`recipe.open_from(0,'alternate');document.querySelector('#alternate').setAttribute('${attr}','${attr==='aria-disabled'?'true':''}')`);
+      await escape(); assert(!await opened(0)); assert(!await active('#alternate'),attr+' opener cannot retain focus');
+      await evaluate(`document.querySelector('#alternate').removeAttribute('${attr}')`);
+    }
+    await evaluate(`recipe.open_from(0,'alternate');window.oldAlternate=document.querySelector('#alternate');oldAlternate.remove();let b=document.createElement('button');b.id='alternate';b.textContent='Replacement opener';document.body.append(b)`);
+    await escape(); assert(!await active('#alternate'),'replacement with same HTML id is not original identity');
+    await evaluate(`recipe.open(0);document.querySelector('#name-0').focus();document.querySelector('#name-0').disabled=true`);
+    await until(()=>active(closeButton(0)),'disabled focused control repaired');
+    await evaluate(`document.querySelector('#name-0').disabled=false;window.savedContent=document.querySelector('#content-0');savedContent.remove();document.querySelector('${closeButton(0)}').disabled=true`);
+    await until(()=>active(panel(0)),'empty eligible content focuses panel');
+    await key('Tab'); assert(await active(panel(0))); await key('Tab','Tab',8); assert(await active(panel(0)));
+    await evaluate(`document.querySelector('${panel(0)}').append(savedContent);document.querySelector('${closeButton(0)}').disabled=false`);
+    await escape();
+    checks.push('removed/disabled/hidden/inert and same-id replaced openers, disabled current focus repair, empty panel Tab fallback');
+
+    await evaluate('recipe.open(0)');
+    const ax=await send('Accessibility.getFullAXTree');
+    assert(ax.nodes.some(n=>!n.ignored&&n.role?.value==='dialog'&&n.name?.value==='Edit profile 1'&&n.description?.value==='Changes stay local until you confirm.'),'named dialog and description in AX tree');
+    assert(ax.nodes.some(n=>!n.ignored&&n.role?.value==='heading'&&n.name?.value==='Edit profile 1'),'real heading');
+    assert(ax.nodes.some(n=>!n.ignored&&n.role?.value==='button'&&n.name?.value==='Close'),'named Close');
+    await evaluate(`document.querySelector('#after').focus()`); assert(!await active('#after'),'native background inert');
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:480,deviceScaleFactor:1,mobile:false});
+    assert(await evaluate(`(()=>{const r=document.querySelector('${panel(0)}').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()`),'bounded narrow viewport');
+    const shot=await send('Page.captureScreenshot',{format:'png'});
+    await writeFile(resolve(target,'dialog.png'),Buffer.from(shot.data,'base64'));
+    await send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
+    checks.push('Chrome AX name/description/heading/Close, native inert background, narrow viewport bounds');
+
+    await evaluate(`recipe.open_from(1,'nested');window.oldPanel=document.querySelector('${panel(1)}');window.oldTrigger=document.querySelector('#trigger-1');recipe.dispose_last();document.body.append(oldPanel)`);
+    assert.equal(await evaluate('recipe.stack_len()'),1,'drop removes owned entry only');
+    const countBeforeDrop=await reasons();
+    await evaluate('oldTrigger.click()'); assert(!await evaluate('oldPanel.open'),'trigger listener removed');
+    await evaluate('oldPanel.showModal();oldPanel.querySelector("[data-dialog-close]").click()');
+    assert(await evaluate('oldPanel.open'),'retained Close has no handler');
+    await evaluate('oldPanel.close();oldPanel.remove()');
+    assert.equal(await reasons(),countBeforeDrop);
+    await evaluate(`document.querySelector('${panel(0)}').remove()`);
+    await until(async()=>await evaluate('recipe.stack_len()')===0,'detached panel unmount cleanup');
+    assert((await reasons()).endsWith('unmount'));
+    await evaluate('recipe.unmount()');
+    assert.equal(await evaluate('rustListeners.filter(r=>r.active).length'),0,'all owned listeners removed');
+    assert.equal(await evaluate('observers.size'),0,'last layer disconnects observer');
+    await focus('#before'); await escape(); await click('#after');
+    assert.equal(await evaluate('window.backgroundClicks'),1,'last layer releases background handlers');
+    checks.push('drop/unmount ownership cleanup, retained DOM handlers removed and last-layer teardown');
+    const inputs=await evaluate('window.inputEvents');
+    assert(inputs.some(e=>e.click&&e.trusted));assert(inputs.some(e=>e.key==='Tab'&&e.trusted&&e.prevented));
+    assert.deepEqual(browserErrors,[],'no browser exceptions or Rust errors');
+    await writeFile(resolve(target,'report.json'),JSON.stringify({browser:browser.product,executable:chrome,extraArgs:process.env.CHROME_EXTRA_ARGS||'',checks,inputEvents:inputs},null,2));
+    console.log(`PASS: Generic Dialog ${checks.length} trusted Chrome check groups`);
+  } catch(error) {
+    await writeFile(resolve(target,'failure.json'),JSON.stringify({error:String(error),stack:error.stack,browserErrors},null,2));
+    throw error;
+  } finally {
+    for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:++nextId,method:'Browser.close'}));
+      await Promise.race([exited, delay(2000)]);
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+        await Promise.race([exited, delay(2000)]);
+      }
+    }
+    ws?.close();
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
+      await rm(dir, { recursive: true, force: true });
+    } else {
+      child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
+      console.error('Chrome did not exit; its temporary profile was retained.');
+    }
+  }
+}
+
+if (process.argv.includes('--serve')) {
+  console.log(`Manual recipe: ${origin}`);
+} else {
+  try { await run(); } finally { server.closeAllConnections(); server.close(); }
+}
