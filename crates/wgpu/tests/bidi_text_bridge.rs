@@ -1657,6 +1657,84 @@ mod gpu {
     }
 
     #[test]
+    fn wrapped_fallback_moves_the_next_label_out_of_the_guarded_viewport() {
+        let (system, spec, lato) = setup(14.0);
+        let app = view_host::setup_app(view_host::multiple_tree(), &system);
+        let [first, middle, last] = view_host::children(&app.borrow()).try_into().unwrap();
+        let mut app = app.borrow_mut();
+        app.set_retained_view_labels(Some(view_host::multiple_request(
+            &system,
+            [lato, spec.font_id],
+        )));
+        assert!(app.update_frame());
+        #[cfg(feature = "slug")]
+        assert_eq!(app.shaped_view_labels().last().unwrap().0, last);
+
+        let core = app.core().unwrap().clone();
+        assert!(core
+            .borrow_mut()
+            .tree_mut()
+            .set_text(middle, &"office ".repeat(150)));
+        assert!(app.update_frame());
+        let actual_scene = app.scene().clone();
+        #[cfg(feature = "slug")]
+        assert!(matches!(app.shaped_view_labels(), [(id, _)] if *id == first));
+        #[cfg(not(feature = "slug"))]
+        {
+            let _ = (first, last);
+            assert!(app.shaped_view_labels().is_empty());
+        }
+
+        app.set_retained_view_labels(None);
+        assert!(app.update_frame());
+        let ordinary = app.scene();
+        let [Primitive::Text(first), Primitive::Text(middle), Primitive::Text(last)] =
+            ordinary.primitives.as_slice()
+        else {
+            panic!("three ordinary labels");
+        };
+        assert!(middle.rect.size.height > ordinary.viewport.height);
+        assert!(last.rect.origin.y > ordinary.viewport.height);
+        assert_eq!(
+            &actual_scene.primitives[actual_scene.primitives.len() - 2..],
+            &ordinary.primitives[1..],
+        );
+
+        #[cfg(feature = "slug")]
+        let reference = {
+            let spec = LayoutSpec {
+                font_id: spec.font_id,
+                font_size_px: first.style.font_size_px,
+                line_height_px: first.style.line_height_px,
+                ..Default::default()
+            };
+            let (source, oracle) = CASES[0];
+            let mut reference = super::shaped::reference_at_origin(
+                source,
+                &spec,
+                oracle,
+                first.rect.origin,
+                first.style.color,
+            );
+            reference
+                .primitives
+                .extend_from_slice(&ordinary.primitives[1..]);
+            reference
+        };
+        #[cfg(not(feature = "slug"))]
+        let reference = {
+            let _ = first;
+            assert_eq!(&actual_scene, ordinary);
+            ordinary.clone()
+        };
+        let (host, mut renderer) = host();
+        let expected = draw(&host, &mut renderer, &reference, &*system);
+        let actual = draw(&host, &mut renderer, &actual_scene, &*system);
+        assert!(actual.chunks_exact(4).any(|pixel| pixel[0] < 240));
+        super::shaped_frame::assert_same_frame(&expected, &actual);
+    }
+
+    #[test]
     fn explicit_whole_source_bitmap_degradation_remains_visible_in_both_lanes() {
         let (host, mut renderer) = host();
         let (system, spec, _) = setup(23.0);

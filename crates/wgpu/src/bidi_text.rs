@@ -26,16 +26,22 @@ impl std::error::Error for BidiTextError {}
 /// Frozen registry and geometry shared by retained measurement and paint.
 /// Invisible source controls and verified U+0020 ink are omitted from paint;
 /// original ranges and all advances remain in `layout().measured()`.
+#[derive(Clone)]
 pub struct GuardedBidiText {
     system: Arc<CompositeTextSystem>,
-    layout: BidiLayout,
-    paint_runs: Vec<mikui_text::LayoutRun>,
+    layout: Arc<BidiLayout>,
+    paint_runs: Arc<[mikui_text::LayoutRun]>,
     ink: [f32; 4],
 }
 
 impl GuardedBidiText {
     pub(crate) fn paint_runs(&self) -> &[mikui_text::LayoutRun] {
         &self.paint_runs
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ink_fits(&self, origin: Point, viewport: Size) -> bool {
+        crate::latin_text::ink_fits(self.ink, origin, viewport)
     }
 
     pub fn layout(&self) -> &BidiLayout {
@@ -101,8 +107,8 @@ pub fn prepare_bidi_text(
         .map_err(BidiTextError::Paint)?;
         Ok(GuardedBidiText {
             system,
-            layout,
-            paint_runs,
+            layout: Arc::new(layout),
+            paint_runs: paint_runs.into(),
             ink,
         })
     }

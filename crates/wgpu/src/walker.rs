@@ -2427,6 +2427,19 @@ struct WalkLayout<'a> {
     labels: Option<&'a PreparedLabels<'a>>,
 }
 
+impl<'a> WgpuLeafMeasure<'a> {
+    pub(crate) fn for_walk(options: &'a WalkOptions<'_>) -> Self {
+        Self {
+            theme: &options.theme,
+            text_system: options.text_system,
+            slug_font_id: options.slug_font_id,
+            slug_font_id_bold: options.slug_font_id_bold,
+            slug_font_id_medium: options.slug_font_id_medium,
+            viewport_width: options.viewport.width,
+        }
+    }
+}
+
 fn walk_app_tree_inner(
     source: WalkTree<'_>,
     registry: &WgpuRendererRegistry,
@@ -2447,6 +2460,16 @@ fn walk_app_tree_inner(
     )
 }
 
+#[cfg(all(
+    test,
+    feature = "opentype-shaping",
+    feature = "slug",
+    not(target_arch = "wasm32")
+))]
+std::thread_local! {
+    pub(crate) static RETAINED_LABEL_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[allow(clippy::too_many_arguments)] // Private per-walk prepared geometry; public options stay compatible.
 fn walk_app_tree_inner_with_snapshot(
     source: WalkTree<'_>,
@@ -2458,6 +2481,13 @@ fn walk_app_tree_inner_with_snapshot(
     snapshot: Option<&mut Option<WalkSnapshot>>,
     labels: Option<&PreparedLabels<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    #[cfg(all(
+        test,
+        feature = "opentype-shaping",
+        feature = "slug",
+        not(target_arch = "wasm32")
+    ))]
+    RETAINED_LABEL_WALKS.set(RETAINED_LABEL_WALKS.get() + 1);
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -2475,14 +2505,7 @@ fn walk_app_tree_inner_with_snapshot(
     // call over the whole tree, before any painting — see the module docs'
     // "Layout model" section. `render_view`/`render_text`/`render_button`
     // below each just look up their own already-computed rect.
-    let measure = WgpuLeafMeasure {
-        theme: &options.theme,
-        text_system: options.text_system,
-        slug_font_id: options.slug_font_id,
-        slug_font_id_bold: options.slug_font_id_bold,
-        slug_font_id_medium: options.slug_font_id_medium,
-        viewport_width: options.viewport.width,
-    };
+    let measure = WgpuLeafMeasure::for_walk(options);
     let viewport = mikui_layout::Size::new(options.viewport.width, options.viewport.height);
     let registered_measure = RegisteredLayoutMeasure {
         leaf: &measure,

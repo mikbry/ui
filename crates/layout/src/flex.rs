@@ -527,6 +527,11 @@ fn gap_px(style: &ResolvedStyle, dir: Direction) -> f32 {
     units as f32 * TAILWIND_UNIT_PX
 }
 
+/// Gap between in-flow children of a column, in logical pixels.
+pub fn column_gap_px(style: &ResolvedStyle) -> f32 {
+    gap_px(style, Direction::Column)
+}
+
 fn padding_x_px(style: &ResolvedStyle) -> f32 {
     style
         .padding_x
@@ -2341,7 +2346,7 @@ fn layout_column_children(
     budget: Option<f32>,
 ) -> (Vec<(NodeId, Point, ComputedNode)>, Size) {
     let style = &node.resolved;
-    let gap = gap_px(style, Direction::Column);
+    let gap = column_gap_px(style);
     let align_mode = align(style);
     let plans = plan_children(tree, measure, viewport_width, node);
 
