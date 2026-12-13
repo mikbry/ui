@@ -6,15 +6,76 @@
     <title>mikui - Modern UI Framework for Rust & C++</title>
     <link href="./dist/styles.css" rel="stylesheet">
     <link href="./themes.css" rel="stylesheet">
+    <style>
+        #resizable-preview { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }
+        #resizable-preview summary { cursor: pointer; font-size: 1.25rem; font-weight: 600; }
+        #resizable-examples { display: grid; gap: 1rem; }
+        #resizable-examples .mikui-resizable {
+            height: 12rem;
+            border: 1px solid var(--border, GrayText);
+            border-radius: .5rem;
+        }
+        .split-content { display: block; padding: .5rem; }
+        .split-content input {
+            display: block;
+            width: 100%;
+            min-width: 0;
+            margin-top: .25rem;
+            padding: .25rem .5rem;
+            border: 1px solid var(--border, GrayText);
+            border-radius: .25rem;
+        }
+        @media (min-width: 48rem) {
+            #resizable-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+    </style>
 </head>
 <body class="theme-container">
+    <section id="sidebar-showcase" aria-labelledby="sidebar-showcase-title">
+        <h2 id="sidebar-showcase-title">Responsive Sidebar</h2>
+        <div class="sidebar-example">
+            <div id="sidebar-left-scope">
+                <div class="sidebar-example-main">
+                    <h3 id="sidebar-workspace">Workspace</h3>
+                    <button id="sidebar-left-trigger" class="btn btn-outline btn-sm" type="button">Toggle workspace navigation</button>
+                </div>
+            </div>
+            <div id="sidebar-left-content" class="sidebar-example-content">
+                <a href="#sidebar-workspace" aria-current="location">Overview</a>
+                <a href="#sidebar-project">Projects</a>
+                <label for="sidebar-filter">Filter workspace</label>
+                <input id="sidebar-filter" type="search" autocomplete="off">
+            </div>
+        </div>
+        <div class="sidebar-example">
+            <div id="sidebar-right-scope">
+                <div class="sidebar-example-main">
+                    <h3 id="sidebar-project">Project</h3>
+                    <button id="sidebar-right-trigger" class="btn btn-outline btn-sm" type="button">Toggle project navigation</button>
+                </div>
+            </div>
+            <div id="sidebar-right-content" class="sidebar-example-content">
+                <a href="#sidebar-project" aria-current="location">Activity</a>
+                <a href="#sidebar-workspace">Workspace</a>
+            </div>
+        </div>
+    </section>
     <div id="app"></div>
+    <details id="resizable-preview" open>
+        <summary>Resizable panels</summary>
+        <p>Drag a divider or focus it and use the arrow keys.</p>
+        <div id="resizable-examples"></div>
+    </details>
     
     <script type="module">
-        import init from './pkg/web_showcase.js';
+        import init, { set_resizable_preview_visible } from './pkg/web_showcase.js';
         
         async function run() {
             await init();
+            const preview = document.getElementById('resizable-preview');
+            const update = () => set_resizable_preview_visible(preview.open);
+            preview.addEventListener('toggle', update);
+            update();
         }
         
         run().catch(console.error);

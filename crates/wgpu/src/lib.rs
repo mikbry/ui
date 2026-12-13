@@ -100,6 +100,7 @@ pub mod prelude;
 // dependency and compile on `wasm32` too (#277) — the winit-owned `Renderer`
 // shell itself stays native-only via its own per-item `cfg` inside the
 // module. See `mikui_web`'s `webgpu` feature for the wasm32 host.
+pub mod drawer;
 pub mod render;
 pub mod render_command;
 pub mod renderer;

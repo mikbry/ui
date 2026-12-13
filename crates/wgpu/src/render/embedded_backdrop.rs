@@ -21,10 +21,11 @@ pub enum EmbeddedBackdropPolicy {
     /// Opt into approximate half-resolution blur with full-resolution pane coverage.
     ///
     /// Requires even physical extents from 1920×1080 through 3840×2160
-    /// (inclusive on each axis), linear RGBA8 source/output and uniform DPR
-    /// in 1..=4. Only visible, untransformed screen-space panes at
-    /// physical radii 64..=128 qualify. The first eligible radius gets one
-    /// shared filter chain per call. Panes at other radii and unsupported
+    /// (inclusive on each axis), matching RGBA8 or BGRA8 source/output
+    /// (linear UNORM or sRGB), and uniform DPR in 1..=4. Only visible,
+    /// untransformed screen-space panes at physical radii 64..=128 qualify.
+    /// The first eligible radius gets one shared filter chain per call.
+    /// Panes at other radii and unsupported
     /// inputs use `FullFrame` after the usual snapshot validation.
     ///
     /// Bilinear reduction and reconstruction soften fine detail and can
@@ -63,8 +64,8 @@ fn half_resolution_target(
         && (1080..=2160).contains(&height)
         && width % 2 == 0
         && height % 2 == 0
-        && source == wgpu::TextureFormat::Rgba8Unorm
-        && destination == wgpu::TextureFormat::Rgba8Unorm
+        && source == destination
+        && supported(source)
         && sx == sy
         && (1.0..=4.0).contains(&sx)
 }
@@ -403,14 +404,17 @@ mod policy_tests {
         }
         let size = (1920, 1080);
         let viewport = crate::Size::new(1920.0, 1080.0);
-        for unsupported in [
+        for format in [
             wgpu::TextureFormat::Rgba8UnormSrgb,
             wgpu::TextureFormat::Bgra8Unorm,
             wgpu::TextureFormat::Bgra8UnormSrgb,
         ] {
-            assert!(!half_resolution_target(size, viewport, unsupported, rgba));
-            assert!(!half_resolution_target(size, viewport, rgba, unsupported));
+            assert!(half_resolution_target(size, viewport, format, format));
+            assert!(!half_resolution_target(size, viewport, format, rgba));
+            assert!(!half_resolution_target(size, viewport, rgba, format));
         }
+        let hdr = wgpu::TextureFormat::Rgba16Float;
+        assert!(!half_resolution_target(size, viewport, hdr, hdr));
         for viewport in [
             crate::Size::new(1920.0, 540.0),
             crate::Size::new(3840.0, 2160.0),

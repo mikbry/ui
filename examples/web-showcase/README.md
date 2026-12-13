@@ -29,6 +29,19 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Sidebar browser check
+
+The grouped showcase includes a left workspace Sidebar and a right project
+Sidebar. After building the showcase, run the trusted keyboard and pointer
+probe from the repository root with Node 22+ and Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --sidebar
+```
+
+Set `CHROME_BIN` to use a different Chromium executable. See the
+[Sidebar API](../../docs/sidebar.md) for the mounting and layout contract.
+
 ## Development
 
 The showcase demonstrates:
@@ -37,3 +50,21 @@ The showcase demonstrates:
 - State management
 - Event handling
 - Tailwind-like styling system
+
+## Resizable panels
+
+The showcase's **Resizable panels** section mounts side-by-side and stacked
+splits. Collapsing the section drops both owners. Reopening it starts a fresh
+preview. See the [Resizable contract](../../docs/resizable.md) for sizing and
+interaction details.
+
+After building the showcase, run the regression from the repository root with
+Node 22+ and Chrome installed.
+
+```sh
+node examples/web-showcase/check-resizable.mjs
+```
+
+Set `CHROME_BIN` to choose a Chrome binary. The regression loads the normal
+showcase page and uses Chrome DevTools input events for keyboard, mouse, and
+touch interactions.

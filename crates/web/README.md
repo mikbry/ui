@@ -422,3 +422,9 @@ outside the contract. See the [Chrome evidence](../../docs/reports/plain-font-20
 for narrow layout, 2× host CSS zoom, actual painted fonts, hit/focus, field state,
 mount/reload and unavailable storage measurements. This advances one #204
 acceptance case and does not close its native or screen-reader work.
+
+### Resizable panels (#583)
+
+`mikui_web::resizable::WebResizable` projects a bounded headless split into
+two persistent DOM panel slots and one keyboard- and pointer-operable
+separator. See the [Resizable contract and showcase](../../docs/resizable.md).

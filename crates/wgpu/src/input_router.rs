@@ -112,6 +112,7 @@
 //! logic itself the way the `<canvas>` path's own hand-rolled
 //! `CanvasApp::apply_tab_press` does today for its no-modal case.
 
+mod drawer;
 mod generic_dialog;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;
@@ -124,7 +125,7 @@ use winit::dpi::PhysicalPosition;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use winit::event::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -132,6 +133,7 @@ use mikui_core::input::Routed;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::NodeId;
 
+use self::drawer::DrawerDevice;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pointer::left_button_state;
 use crate::pointer::{hit_entry, ClickHit, PointerState};
@@ -213,14 +215,14 @@ pub fn is_primary_pointer_button(button: i16) -> bool {
 /// backend-neutral one — the same convert-at-the-call-site pattern
 /// `mikui-layout::geometry` documents, since `mikui-core` must not depend on
 /// a renderer crate.
-fn to_core_rect(rect: Rect) -> mikui_core::geometry::Rect {
+pub(crate) fn to_core_rect(rect: Rect) -> mikui_core::geometry::Rect {
     mikui_core::geometry::Rect::new(
         mikui_core::geometry::Point::new(rect.origin.x, rect.origin.y),
         mikui_core::geometry::Size::new(rect.size.width, rect.size.height),
     )
 }
 
-fn from_core_rect(rect: mikui_core::geometry::Rect) -> Rect {
+pub(crate) fn from_core_rect(rect: mikui_core::geometry::Rect) -> Rect {
     Rect::new(
         crate::types::Point::new(rect.origin.x, rect.origin.y),
         crate::types::Size::new(rect.size.width, rect.size.height),
@@ -296,8 +298,10 @@ pub struct InputRouter {
     /// caller, not a restriction: it's whichever entry is topmost,
     /// modal or not.
     modal_stack: OverlayStack,
-    dialogs: HashMap<NodeId, generic_dialog::OpenDialog>,
+    owned_modals: HashMap<NodeId, generic_dialog::OpenModal>,
     dialog_dismissed: Option<(NodeId, mikui_core::headless::DialogClosed)>,
+    drawer_dismissed: Option<(NodeId, crate::drawer::WgpuDrawerDismissal)>,
+    drawer_press: Option<drawer::DrawerPress>,
     /// Node currently claiming all keyboard input, e.g. a composing text
     /// field (#185). `Some` makes every non-Escape key event `Consumed`.
     text_focus: Option<NodeId>,
@@ -477,7 +481,7 @@ impl InputRouter {
         modal: bool,
         trigger: Option<NodeId>,
     ) {
-        if self.dialogs.contains_key(&node) {
+        if self.owned_modals.contains_key(&node) {
             return;
         }
         // A still-queued dismissal for this exact node, from some earlier
@@ -491,7 +495,7 @@ impl InputRouter {
         // construction, which would otherwise be indistinguishable
         // from a genuine refresh here).
         let was_already_topmost = self.modal_stack.top_node() == Some(node);
-        let previously_top_dialog = self.top_dialog();
+        let previously_top_owned_modal = self.top_owned_modal();
         let dropped = self.modal_stack.push(OverlayEntry {
             node,
             rect: to_core_rect(rect),
@@ -500,9 +504,12 @@ impl InputRouter {
             modal,
             trigger,
         });
-        if previously_top_dialog.is_some() && self.top_dialog() != previously_top_dialog {
+        if previously_top_owned_modal.is_some()
+            && self.top_owned_modal() != previously_top_owned_modal
+        {
             // Cancel the arm while retaining ownership of the matching release.
             self.pointer.cancel();
+            self.cancel_drawer_drag();
         }
         self.cancel_toast_press();
         self.reconcile_overlay_push(node, was_already_topmost, &dropped);
@@ -632,7 +639,10 @@ impl InputRouter {
     /// dialog's on-screen chrome moved, nothing about which control is
     /// Tab-focused or armed changed.
     pub fn update_top_modal_panel_rect(&mut self, panel_rect: Rect) {
-        self.modal_stack.set_top_rect(to_core_rect(panel_rect));
+        // Retained Drawers refresh through their viewport-based lifecycle.
+        if self.top_drawer().is_none() {
+            self.modal_stack.set_top_rect(to_core_rect(panel_rect));
+        }
     }
 
     /// Close a modal surface explicitly (a button inside it, a backdrop
@@ -671,7 +681,7 @@ impl InputRouter {
     /// tracked one ([`InputRouter::push_modal`]/[`InputRouter::push_overlay`]
     /// don't; [`InputRouter::push_overlay_with_trigger`] does).
     pub fn pop_overlay_with_trigger(&mut self) -> Option<(NodeId, Option<NodeId>)> {
-        if self.top_dialog().is_some() {
+        if self.top_owned_modal().is_some() {
             return None;
         }
         let popped = self.modal_stack.pop()?;
@@ -718,7 +728,7 @@ impl InputRouter {
     /// (`was_top` false) used to leave `trap_focus` pointing at a
     /// control that no longer exists anywhere in the stack.
     pub fn remove_overlay_with_trigger(&mut self, node: NodeId) -> Option<Option<NodeId>> {
-        if self.dialogs.contains_key(&node) {
+        if self.owned_modals.contains_key(&node) {
             return None;
         }
         let was_top = self.modal_stack.top_node() == Some(node);
@@ -757,6 +767,7 @@ impl InputRouter {
     fn clear_dismissed(&mut self) {
         self.last_dismissed.clear();
         self.dialog_dismissed = None;
+        self.drawer_dismissed = None;
     }
 
     /// Pops the topmost overlay the same way [`InputRouter::pop_overlay`]
@@ -1174,10 +1185,11 @@ impl InputRouter {
     /// passing anything else drifts hit-testing out of sync with what's on
     /// screen the moment `ui_scale != 1.0`.
     ///
-    /// Purely a `winit` translation (#385): every match arm below hands
-    /// off to one of the backend-neutral `route_*` methods this type also
-    /// exposes directly (`route_cursor_moved`, `route_pointer_input`, …) —
-    /// see this module's own header doc for the DOM-host equivalent.
+    /// The winit adapter shares pointer, focus and keyboard handling with
+    /// the backend-neutral `route_*` methods (#385). A Drawer grip started
+    /// here also tracks the initiating winit device.
+    /// Forward device events through [Self::route_device_event] to handle
+    /// removal of a device holding a Drawer grip.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn route(
         &mut self,
@@ -1189,21 +1201,43 @@ impl InputRouter {
         // claimed are gone now — see `last_dismissed`'s doc on why this
         // event-granularity bound replaces the old single-slot one.
         self.clear_dismissed();
+        self.observe_drawer_scale(scale_factor);
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.route_cursor_moved(position.x, position.y)
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            } => {
+                self.route_cursor_moved_for(position.x, position.y, DrawerDevice::Winit(*device_id))
             }
-            WindowEvent::CursorLeft { .. } => self.route_cursor_left(),
+            WindowEvent::CursorLeft { device_id } => {
+                if self.drawer_held_by_other_device(DrawerDevice::Winit(*device_id)) {
+                    RouteOutcome::from_consumed(self.gesture_owned)
+                } else {
+                    self.route_cursor_left()
+                }
+            }
             WindowEvent::Focused(false) => self.route_focus_lost(),
-            WindowEvent::MouseInput { state, button, .. } => {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if self.top_drawer().is_some() {
+                    self.cancel_drawer_drag();
+                    self.pointer.on_cursor_left();
+                }
+                RouteOutcome::ignored()
+            }
+            WindowEvent::MouseInput {
+                device_id,
+                state,
+                button,
+            } => {
                 match left_button_state(*button, *state) {
                     // Non-primary buttons are not part of this contract
                     // yet; let the host see them.
                     None => RouteOutcome::ignored(),
-                    Some(state) => self.route_pointer_input(
+                    Some(state) => self.route_pointer_input_for(
                         state == ElementState::Pressed,
                         hit_entries,
                         scale_factor,
+                        DrawerDevice::Winit(*device_id),
                     ),
                 }
             }
@@ -1217,12 +1251,40 @@ impl InputRouter {
         }
     }
 
+    /// Forward winit device events to end a Drawer grip if its device is removed.
+    /// Returns whether a held grip was cleared, so the host can repaint.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn route_device_event(&mut self, device_id: DeviceId, event: &DeviceEvent) -> bool {
+        if matches!(event, DeviceEvent::Removed)
+            && self
+                .drawer_press
+                .as_ref()
+                .is_some_and(|press| press.device == DrawerDevice::Winit(device_id))
+        {
+            self.drawer_press = None;
+            self.gesture_owned = false;
+            self.pointer.on_cursor_left();
+            return true;
+        }
+        false
+    }
+
+    fn drawer_held_by_other_device(&self, device: DrawerDevice) -> bool {
+        self.drawer_press
+            .as_ref()
+            .is_some_and(|press| !press.device.matches(device))
+    }
+
     /// Backend-neutral half of `WindowEvent::CursorMoved` (#385): `x`/`y`
     /// are the same latched *physical*-pixel cursor position
     /// [`crate::pointer::PointerState::update_cursor_raw`] already takes —
     /// a DOM host passes whatever it derives a `PointerEvent`/`MouseEvent`
     /// position into there.
     pub fn route_cursor_moved(&mut self, x: f64, y: f64) -> RouteOutcome {
+        self.route_cursor_moved_for(x, y, DrawerDevice::Neutral)
+    }
+
+    fn route_cursor_moved_for(&mut self, x: f64, y: f64, device: DrawerDevice) -> RouteOutcome {
         // Same event-granularity staleness bound as `route_pointer_input`'s
         // own clear (review, this round): a host that skips claiming an
         // Escape/outside-press/Tab dismissal from an earlier event must
@@ -1233,6 +1295,9 @@ impl InputRouter {
         // method, bypasses that.
         self.clear_dismissed();
         self.pointer.update_cursor_raw(x, y);
+        if !self.drawer_held_by_other_device(device) {
+            self.sample_drawer_drag();
+        }
         // The gesture-ownership flag (not `pointer.armed()`) decides this:
         // Escape/`CursorLeft` clear `armed` to stop the click from firing
         // but deliberately leave `gesture_owned` set, since the physical
@@ -1252,6 +1317,7 @@ impl InputRouter {
     }
 
     pub fn route_cursor_left(&mut self) -> RouteOutcome {
+        self.cancel_drawer_drag();
         self.cancel_toast_press();
         // Same event-granularity staleness bound as `route_cursor_moved`'s
         // own clear, just above (review, this round).
@@ -1288,6 +1354,7 @@ impl InputRouter {
     /// `sync_after_route` — already called after every `route`/
     /// `route_key_with_hits` — picks it up with no further wiring.
     pub fn route_focus_lost(&mut self) -> RouteOutcome {
+        self.drawer_press = None;
         self.cancel_toast_press();
         // Same event-granularity staleness bound as `route_pointer_input`'s
         // own clear — a `wasm32` DOM host calls this directly, bypassing
@@ -1329,13 +1396,47 @@ impl InputRouter {
         hit_entries: &[HitTestEntry],
         scale_factor: f64,
     ) -> RouteOutcome {
+        self.route_pointer_input_for(pressed, hit_entries, scale_factor, DrawerDevice::Neutral)
+    }
+
+    fn route_pointer_input_for(
+        &mut self,
+        pressed: bool,
+        hit_entries: &[HitTestEntry],
+        scale_factor: f64,
+        device: DrawerDevice,
+    ) -> RouteOutcome {
         // Same event-granularity staleness bound as `route_keyboard`'s own
         // clear — this is the real neutral entry point an outside-press
         // dismissal (`dismiss_top`, below) goes through, and a `wasm32` DOM
         // host calls it directly, bypassing `route`'s own clear.
         self.cancel_toast_press();
+        if self.preflight_pointer_button(pressed, hit_entries, scale_factor, device) {
+            return RouteOutcome::from_consumed(true);
+        }
+        self.route_pointer_button(pressed, hit_entries, scale_factor, device)
+    }
+
+    fn preflight_pointer_button(
+        &mut self,
+        pressed: bool,
+        hit_entries: &[HitTestEntry],
+        scale_factor: f64,
+        device: DrawerDevice,
+    ) -> bool {
         self.clear_dismissed();
-        if pressed && self.top_dialog().is_some() && !self.pointer.is_cursor_present() {
+        self.observe_drawer_scale(scale_factor);
+        self.route_drawer_button(pressed, hit_entries, device)
+    }
+
+    fn route_pointer_button(
+        &mut self,
+        pressed: bool,
+        hit_entries: &[HitTestEntry],
+        scale_factor: f64,
+        device: DrawerDevice,
+    ) -> RouteOutcome {
+        if pressed && self.top_owned_modal().is_some() && !self.pointer.is_cursor_present() {
             self.pointer.cancel();
             self.gesture_owned = true;
             return RouteOutcome::from_consumed(true);
@@ -1370,8 +1471,12 @@ impl InputRouter {
                 let hit = hit_entry(&scoped, cursor).map(|entry| entry.node);
                 let point = to_core_point(cursor);
                 let hit = armed.or(hit);
-                if self.top_dialog().is_some() {
-                    self.dismiss_dialog(
+                if hit.is_none() && self.start_drawer_drag(cursor, scale_factor, device) {
+                    self.gesture_owned = true;
+                    return RouteOutcome::from_consumed(true);
+                }
+                if self.top_owned_modal().is_some() {
+                    self.dismiss_owned_modal(
                         mikui_core::headless::DialogCloseRequest::OutsidePress { point, hit },
                         hit_entries,
                     );
@@ -1394,7 +1499,7 @@ impl InputRouter {
                     // further check re-derives `hit` purely from the
                     // click's own position against whatever's topmost
                     // now.
-                    while self.top_dialog().is_none() {
+                    while self.top_owned_modal().is_none() {
                         let scoped = self.scope_to_topmost_modal(hit_entries).unwrap_or_default();
                         let hit = hit_entry(&scoped, cursor).map(|entry| entry.node);
                         if !self
@@ -1537,7 +1642,7 @@ impl InputRouter {
                     return RouteOutcome::from_consumed(decision.is_consumed());
                 }
             }
-            let decision = if repeat && self.top_dialog().is_some() {
+            let decision = if repeat && self.top_owned_modal().is_some() {
                 Routed::Consumed
             } else {
                 self.decide_key_press(&key, hit_entries)
@@ -1834,8 +1939,8 @@ impl InputRouter {
     /// release can't resurrect it, then fall through to the host once
     /// that's done — e.g. the host's own pause menu.
     fn decide_escape_press(&mut self, hit_entries: &[HitTestEntry]) -> bool {
-        if self.top_dialog().is_some() {
-            self.dismiss_dialog(
+        if self.top_owned_modal().is_some() {
+            self.dismiss_owned_modal(
                 mikui_core::headless::DialogCloseRequest::Escape,
                 hit_entries,
             );
