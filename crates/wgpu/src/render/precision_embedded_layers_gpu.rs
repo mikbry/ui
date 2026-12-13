@@ -2,7 +2,7 @@
 use super::*;
 use crate::EmbeddedLayerError as E;
 
-fn quantize(mut p: [f64; 4], format: wgpu::TextureFormat) -> [f64; 4] {
+pub(super) fn quantize(mut p: [f64; 4], format: wgpu::TextureFormat) -> [f64; 4] {
     for c in &mut p[..3] {
         *c = reference_load(reference_store(*c, format), format);
     }
@@ -10,7 +10,11 @@ fn quantize(mut p: [f64; 4], format: wgpu::TextureFormat) -> [f64; 4] {
     p
 }
 
-fn source_over(color: [f64; 4], background: [f64; 4], format: wgpu::TextureFormat) -> [f64; 4] {
+pub(super) fn source_over(
+    color: [f64; 4],
+    background: [f64; 4],
+    format: wgpu::TextureFormat,
+) -> [f64; 4] {
     let mut p = [0.0; 4];
     for i in 0..3 {
         p[i] = reference_decode(color[i]) * color[3] + background[i] * (1.0 - color[3]);
@@ -21,7 +25,12 @@ fn source_over(color: [f64; 4], background: [f64; 4], format: wgpu::TextureForma
 
 // Independent premultiplied CSS endpoint interpolation, expressed as weighted
 // endpoint colors/alphas rather than calling shader/present/Color helpers.
-fn group(layer: [f64; 4], bg: [f64; 4], opacity: f64, format: wgpu::TextureFormat) -> [f64; 4] {
+pub(super) fn group(
+    layer: [f64; 4],
+    bg: [f64; 4],
+    opacity: f64,
+    format: wgpu::TextureFormat,
+) -> [f64; 4] {
     let enabled_alpha = layer[3] + bg[3] * (1.0 - layer[3]);
     let alpha = (1.0 - opacity) * bg[3] + opacity * enabled_alpha;
     let mut p = [0.0; 4];
@@ -45,7 +54,7 @@ fn group(layer: [f64; 4], bg: [f64; 4], opacity: f64, format: wgpu::TextureForma
     quantize(p, format)
 }
 
-fn expected_bytes(
+pub(super) fn expected_bytes(
     p: [f64; 4],
     format: wgpu::TextureFormat,
     present_alpha: Option<bool>,
@@ -71,7 +80,7 @@ fn expected_bytes(
     bytes
 }
 
-fn host_clear(
+pub(super) fn host_clear(
     encoder: &mut wgpu::CommandEncoder,
     device: &wgpu::Device,
     target: &wgpu::Texture,
