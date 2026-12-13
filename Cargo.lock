@@ -5365,6 +5365,7 @@ name = "web-showcase"
 version = "0.10.0"
 dependencies = [
  "mikui",
+ "mikui-web",
  "showcase-common",
  "wasm-bindgen",
  "web-sys",

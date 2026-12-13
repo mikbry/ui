@@ -1,0 +1,282 @@
+// Trusted Chrome input against the normal web showcase. Node 22+, no npm dependencies.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const showcase = resolve(root, 'examples/web-showcase');
+const target = resolve(root, 'target/resizable-browser');
+await mkdir(target, { recursive: true });
+await readFile(resolve(showcase, 'pkg/web_showcase_bg.wasm'));
+const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
+  ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
+const server = createServer(async (request, response) => {
+  try {
+    const path = new URL(request.url, 'http://localhost').pathname;
+    const files = {
+      '/': ['index.html', 'text/html'],
+      '/pkg/web_showcase.js': ['pkg/web_showcase.js', 'text/javascript'],
+      '/pkg/web_showcase_bg.wasm': ['pkg/web_showcase_bg.wasm', 'application/wasm'],
+      '/themes.css': ['themes.css', 'text/css'],
+      '/dist/styles.css': ['dist/styles.css', 'text/css'],
+      '/favicon.ico': [null, 'image/x-icon'],
+    };
+    if (!files[path]) return response.writeHead(404).end();
+    const [file, type] = files[path];
+    response.setHeader('Content-Type', type);
+    if (!file) return response.writeHead(204).end();
+    response.end(await readFile(resolve(showcase, file)));
+  } catch (error) { response.writeHead(500).end(String(error)); }
+});
+await new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', resolve);
+});
+const origin = `http://127.0.0.1:${server.address().port}`;
+async function run() {
+  const dir = await mkdtemp(resolve(target, 'chrome-'));
+  let stderr = '', ws, child;
+  const browserErrors = [];
+  const pending = new Map();
+  let nextId = 0;
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => { pending.delete(id); reject(Error(`${method} timed out`)); }, 10000);
+    pending.set(id, { resolve, reject, timer });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true });
+    assert(!exceptionDetails, JSON.stringify(exceptionDetails));
+    return result.value;
+  };
+  try {
+    child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+      '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
+      ...(process.env.CHROME_EXTRA_ARGS || '').split(/\s+/).filter(Boolean), 'about:blank']);
+    child.stderr.on('data', data => { stderr += data; });
+    let launchError;
+    child.on('error', error => { launchError = error; });
+    let port;
+    const deadline = Date.now() + 15000;
+    while (!port && Date.now() < deadline) {
+      if (launchError) throw launchError;
+      assert(child.exitCode === null && child.signalCode === null, `Chrome exited: ${stderr}`);
+      try { port = Number((await readFile(resolve(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (!port) await delay(50);
+    }
+    assert(port, `Chrome startup timed out: ${stderr}`);
+    const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10000) })).json();
+    ws = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('CDP connection timed out')), 10000);
+      ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+      ws.addEventListener('error', () => { clearTimeout(timer); reject(Error('CDP connection failed')); }, { once: true });
+    });
+    ws.addEventListener('message', event => {
+      const message = JSON.parse(event.data), call = pending.get(message.id);
+      if (message.method === 'Runtime.exceptionThrown' || (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error')) browserErrors.push(message.params);
+      if (!call) return;
+      pending.delete(message.id); clearTimeout(call.timer);
+      if (message.error) call.reject(Error(JSON.stringify(message.error))); else call.resolve(message.result);
+    });
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 1200, height: 900, deviceScaleFactor: 1, mobile: false,
+    });
+    await send('Page.navigate', { url: origin });
+    const deadlineReady = Date.now() + 30000;
+    while (!await evaluate('document.querySelectorAll(".mikui-resizable").length === 2')
+      && Date.now() < deadlineReady) await delay(50);
+    assert.equal(await evaluate('document.querySelectorAll(".mikui-resizable").length'), 2,
+      'both splits mounted through the normal showcase');
+    await evaluate(`(() => {
+      window.horizontal = document.querySelector('.mikui-resizable[data-orientation=horizontal]');
+      window.vertical = document.querySelector('.mikui-resizable[data-orientation=vertical]');
+      window.handle = root => root.querySelector('[role=separator]');
+      window.field = horizontal.querySelector('input');
+      window.inputEvents = [];
+      for (const type of ['keydown', 'pointerdown', 'pointermove', 'pointerup',
+        'gotpointercapture', 'lostpointercapture', 'pointercancel']) {
+        document.addEventListener(type, event => {
+          if (event.target.matches('.mikui-resizable-separator')) {
+            inputEvents.push({ type, trusted: event.isTrusted, prevented: event.defaultPrevented,
+              key: event.key, pointer: event.pointerType, id: event.pointerId });
+          }
+        });
+      }
+      document.querySelector('#resizable-preview summary').focus();
+    })()`);
+
+    const key = async (key, modifiers = 0) => {
+      const windowsVirtualKeyCode = {
+        Tab: 9, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
+      }[key];
+      const input = { key, code: key, modifiers, windowsVirtualKeyCode };
+      await send('Input.dispatchKeyEvent', { ...input, type: 'rawKeyDown' });
+      await send('Input.dispatchKeyEvent', { ...input, type: 'keyUp' });
+    };
+    const value = (split = 'horizontal') => evaluate(`+handle(${split}).getAttribute('aria-valuenow')`);
+    const center = split => evaluate(`(() => {
+      const separator = handle(${split});
+      separator.scrollIntoView({block:'center'});
+      const {x, y, width, height} = separator.getBoundingClientRect();
+      return {x:Math.round(x + width / 2), y:Math.round(y + height / 2)};
+    })()`);
+    const geometry = (split, dimension) => evaluate(`(() => {
+      const [a, b] = Array.from(${split}.querySelectorAll('.mikui-resizable-panel'),
+        panel => panel.getBoundingClientRect().${dimension});
+      return 100 * a / (a + b);
+    })()`);
+    const near = (actual, expected) => assert(Math.abs(actual - expected) < 0.1, `${actual} ≈ ${expected}`);
+
+    assert.deepEqual(await evaluate(`[horizontal, vertical].map(root => {
+      const separator = handle(root);
+      return ['aria-orientation','aria-label','aria-valuemin','aria-valuemax','aria-valuenow']
+        .map(name => separator.getAttribute(name))
+        .concat(document.getElementById(separator.getAttribute('aria-controls')) === root.firstElementChild);
+    })`), [['vertical', 'Notes', '30', '75', '50', true], ['horizontal', 'Draft', '30', '75', '50', true]]);
+    const { nodes } = await send('Accessibility.getFullAXTree');
+    assert(nodes.some(node => !node.ignored && node.role?.value === 'separator'
+      && node.name?.value === 'Notes' && Number(node.value?.value) === 50));
+
+    await key('Tab');
+    assert(await evaluate('document.activeElement === field'));
+    await send('Input.insertText', { text: 'Keep my draft' });
+    await evaluate('field.setSelectionRange(1, 4)');
+    await key('Tab');
+    assert(await evaluate('document.activeElement === handle(horizontal)'));
+    await key('ArrowRight');
+    assert.equal(await value(), 55);
+    near(await geometry('horizontal', 'width'), 55);
+    await key('ArrowDown');
+    await key('ArrowLeft', 8);
+    assert.equal(await value(), 55);
+    await key('Home');
+    assert.equal(await value(), 30);
+    await key('End');
+    assert.equal(await value(), 75);
+    await evaluate('horizontal.dir = "rtl"');
+    await key('ArrowRight');
+    assert.equal(await value(), 70);
+    await evaluate('horizontal.removeAttribute("dir"); handle(vertical).focus()');
+    await key('ArrowUp');
+    assert.equal(await value('vertical'), 45);
+    near(await geometry('vertical', 'height'), 45);
+    await key('ArrowLeft');
+    assert.equal(await value('vertical'), 45);
+
+    const mouse = (type, point) => send('Input.dispatchMouseEvent', {
+      type, ...point, button: type === 'mouseMoved' ? 'none' : 'left',
+      buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
+    });
+    const h = await center('horizontal');
+    const left = { x: 1, y: h.y };
+    await mouse('mousePressed', h);
+    await mouse('mouseMoved', left);
+    assert.equal(await value(), 30);
+    assert(await evaluate(`inputEvents.some(event => event.type === 'gotpointercapture'
+      && event.trusted && event.pointer === 'mouse')`));
+    const right = { x: 1199, y: h.y };
+    await mouse('mouseMoved', right);
+    assert.equal(await value(), 75);
+    await mouse('mouseReleased', right);
+    near(await geometry('horizontal', 'width'), 75);
+    assert(await evaluate('field === horizontal.querySelector("input") && field.isConnected'
+      + ' && field.value === "Keep my draft" && field.selectionStart === 1 && field.selectionEnd === 4'));
+
+    const touch = (type, point) => send('Input.dispatchTouchEvent', {
+      type, touchPoints: point ? [{...point, id: 1}] : [],
+    });
+    const v = await center('vertical');
+    const below = { x: v.x, y: v.y + 110 };
+    await touch('touchStart', v);
+    await touch('touchMove', below);
+    assert.equal(await value('vertical'), 75);
+    await touch('touchCancel');
+    assert.equal(await value('vertical'), 45);
+    assert(await evaluate(`inputEvents.some(event => event.type === 'pointercancel'
+      && event.trusted && event.pointer === 'touch')`));
+    await touch('touchStart', v);
+    await touch('touchMove', below);
+    await touch('touchEnd');
+    assert.equal(await value('vertical'), 75);
+
+    const interrupted = await center('horizontal');
+    const moved = { x: interrupted.x - 18, y: interrupted.y };
+    await mouse('mousePressed', interrupted);
+    await mouse('mouseMoved', moved);
+    assert(await value() < 75);
+    await evaluate(`handle(horizontal).releasePointerCapture(
+      inputEvents.findLast(event => event.type === 'pointerdown').id)`);
+    await mouse('mouseMoved', { x: moved.x - 1, y: moved.y });
+    assert.equal(await value(), 75, 'losing capture rolls back the drag');
+    await mouse('mouseReleased', moved);
+
+    const drag = await center('horizontal');
+    await mouse('mousePressed', drag);
+    await mouse('mouseMoved', { x: drag.x - 18, y: drag.y });
+    const lastValue = await value();
+    assert(lastValue < 75 && lastValue > 30);
+    assert(await evaluate(`handle(horizontal).hasPointerCapture(
+      inputEvents.findLast(event => event.type === 'pointerdown').id)`));
+    await evaluate(`document.getElementById('resizable-preview').open = false`);
+    const deadlineClosed = Date.now() + 5000;
+    while (await evaluate('horizontal.isConnected') && Date.now() < deadlineClosed) await delay(25);
+    assert(await evaluate(`!horizontal.isConnected && !vertical.isConnected &&
+      !handle(horizontal).hasPointerCapture(inputEvents.findLast(event => event.type === 'pointerdown').id)`));
+    await mouse('mouseReleased', left);
+    await evaluate('document.body.append(horizontal); handle(horizontal).focus()');
+    await key('Home');
+    assert.equal(await value(), lastValue, 'disposed separator has no keyboard listener');
+    await evaluate(`horizontal.remove(); document.querySelector('#resizable-preview summary').focus()`);
+    const {x, y} = await evaluate(`(() => {
+      const rect = document.activeElement.getBoundingClientRect();
+      return {x:Math.round(rect.x + 10), y:Math.round(rect.y + rect.height / 2)};
+    })()`);
+    await mouse('mousePressed', {x, y});
+    await mouse('mouseReleased', {x, y});
+    const deadlineReopened = Date.now() + 5000;
+    while (!await evaluate('!!document.querySelector("#resizable-examples [role=separator]")')
+      && Date.now() < deadlineReopened) await delay(25);
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#resizable-examples [role=separator]'),
+      node => node.getAttribute('aria-valuenow'))`), ['50', '50']);
+
+    const events = await evaluate('inputEvents');
+    assert(events.some(e => e.trusted && e.key === 'ArrowRight' && e.prevented));
+    assert(events.some(e => e.trusted && e.key === 'ArrowDown' && !e.prevented));
+    assert(events.some(e => e.trusted && e.type === 'lostpointercapture'));
+    assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+    console.log('PASS: layout, ARIA, trusted keyboard, mouse capture, touch cancellation, content identity, teardown');
+  } finally {
+    for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:++nextId,method:'Browser.close'}));
+      await Promise.race([exited, delay(2000)]);
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+        await Promise.race([exited, delay(2000)]);
+      }
+    }
+    ws?.close();
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
+      await rm(dir, { recursive: true, force: true });
+    } else {
+      child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
+      console.error('Chrome did not exit; its temporary profile was retained.');
+    }
+  }
+}
+
+try {
+  await run();
+} finally {
+  server.closeAllConnections();
+  server.close();
+}
