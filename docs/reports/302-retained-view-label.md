@@ -26,6 +26,14 @@ scene. The accessibility projection continues to use the node's original
 source and the retained layout bounds. Pass `None` to queue a return to
 ordinary measurement and paint.
 
+To opt in every eligible child of the same View, call
+`app.set_retained_view_labels(Some(RetainedViewLabels { system, candidates,
+direction, scope }))`. This replaces any previous selection.
+`app.shaped_view_labels()` returns the successfully shaped nodes in View child
+order. Each entry holds the measurement and source map for that node's own
+original string. The singular accessor returns an entry when exactly one label
+shaped in the committed scene.
+
 The synthetic root contains exactly one ordinary View with an identity
 transform. Its children are plain, identity-transform Text leaves, including
 Label. The View admits padding, foreground, gap, and column layout. Leaves
@@ -38,10 +46,13 @@ The selected leaf uses the positioned run's intrinsic width and block height
 in layout and paints that same run at its settled padded origin. Siblings use
 their ordinary measurement and paint. The leaf must fit in one unwrapped line
 at its allocated content width, and actual outline ink must fit the viewport
-with a two-pixel reserve. Rich text, editing, scroll containers, wider nesting,
-other View styles, unsupported input or font outlines, and bitmap-only builds
-use the host's complete ordinary walk. The source map is absent on a
-fallback frame.
+with a two-pixel reserve. In the multiple-label mode, a plain child with
+unsupported input, failed font preparation, or insufficient room uses
+ordinary measurement and paint. The walk checks the remaining shaped children
+at their settled positions after fallback layout. Each fallback child is absent
+from the source map. Rich text, editing, scroll containers, wider nesting,
+unsupported styles, and bitmap-only builds use the host's complete ordinary
+walk.
 
 ## Scripts, source clusters, and faces
 

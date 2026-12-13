@@ -60,7 +60,10 @@ use crate::walker::{
     WalkOptions, WalkSnapshot,
 };
 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-use crate::{bidi_text::GuardedBidiText, retained_label::RetainedViewLabel};
+use crate::{
+    bidi_text::GuardedBidiText,
+    retained_label::{RetainedViewLabel, RetainedViewLabels, ViewLabelRequest},
+};
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 #[cfg(not(target_arch = "wasm32"))]
@@ -135,9 +138,9 @@ pub struct WgpuApp {
     scene: Scene,
     text_system: Arc<dyn TextSystem>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-    retained_view_label: Option<RetainedViewLabel>,
+    retained_view_labels: Option<ViewLabelRequest>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-    shaped_view_label: Option<(NodeId, GuardedBidiText)>,
+    shaped_view_labels: Vec<(NodeId, GuardedBidiText)>,
     /// `FontId` component text should route through the Slug lane against
     /// (#311), or `None` to keep the bitmap lane — threaded into the native
     /// `Renderer` via [`Renderer::set_slug_font`] as soon as `resumed`
@@ -884,9 +887,9 @@ impl WgpuApp {
             scene,
             text_system: Arc::new(BitmapTextSystem::new()),
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-            retained_view_label: None,
+            retained_view_labels: None,
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-            shaped_view_label: None,
+            shaped_view_labels: Vec::new(),
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
@@ -1058,7 +1061,7 @@ impl WgpuApp {
         self.scene = scene;
         #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
         {
-            self.shaped_view_label = None;
+            self.shaped_view_labels.clear();
         }
     }
 
@@ -1070,19 +1073,49 @@ impl WgpuApp {
     /// [`RetainedViewLabel`].
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
     pub fn set_retained_view_label(&mut self, request: Option<RetainedViewLabel>) {
-        self.retained_view_label = request;
+        self.set_view_label_request(request.map(|request| ViewLabelRequest {
+            node: Some(request.node),
+            labels: RetainedViewLabels {
+                system: request.system,
+                candidates: request.candidates,
+                direction: request.direction,
+                scope: request.scope,
+            },
+        }));
+    }
+
+    /// Select all eligible Label/Text children of the supported View on the
+    /// next host-owned frame. Replaces any prior label request. Pass `None`
+    /// to restore ordinary measurement and paint. See [`RetainedViewLabels`]
+    /// and report the physical target using [`Self::set_surface_size`].
+    #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+    pub fn set_retained_view_labels(&mut self, request: Option<RetainedViewLabels>) {
+        self.set_view_label_request(request.map(|labels| ViewLabelRequest { node: None, labels }));
+    }
+
+    #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+    fn set_view_label_request(&mut self, request: Option<ViewLabelRequest>) {
+        self.retained_view_labels = request;
         if let Some(core) = &self.core {
             core.borrow_mut().tree_mut().mark_dirty();
         }
     }
 
-    /// Source mapping and positioned measurement for the selected node in
-    /// the last committed scene. An ordinary fallback frame returns `None`.
+    /// Source mapping and positioned measurement when exactly one label
+    /// shaped in the last committed scene.
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
     pub fn shaped_view_label(&self) -> Option<(NodeId, &GuardedBidiText)> {
-        self.shaped_view_label
-            .as_ref()
-            .map(|(node, text)| (*node, text))
+        let [(node, text)] = self.shaped_view_labels() else {
+            return None;
+        };
+        Some((*node, text))
+    }
+
+    /// Shaped labels in the last committed scene, in View child order.
+    /// Each label's source ranges are relative to its own original string.
+    #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
+    pub fn shaped_view_labels(&self) -> &[(NodeId, GuardedBidiText)] {
+        &self.shaped_view_labels
     }
 
     pub fn text_system(&self) -> &Arc<dyn TextSystem> {
@@ -1099,7 +1132,7 @@ impl WgpuApp {
     pub fn set_text_system(&mut self, text_system: Arc<dyn TextSystem>) {
         self.text_system = text_system;
         #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-        if self.retained_view_label.is_some() {
+        if self.retained_view_labels.is_some() {
             if let Some(core) = &self.core {
                 core.borrow_mut().tree_mut().mark_dirty();
             }
@@ -1884,7 +1917,7 @@ impl WgpuApp {
             };
             let mut pass_snapshot = None;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-            let mut shaped_view_label = None;
+            let mut shaped_view_labels = Vec::new();
             let (output, scroll_areas) = {
                 let mut core_ref = core.borrow_mut();
                 // Only a live windowed Renderer can composite layer markers.
@@ -1898,7 +1931,7 @@ impl WgpuApp {
                             show_caret: preedit.show_caret,
                         });
                 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
-                let shaped_walk = self.retained_view_label.as_ref().and_then(|request| {
+                let shaped_walk = self.retained_view_labels.as_ref().and_then(|request| {
                     let (width, height, os_scale) = self.last_surface_size?;
                     if self.state.is_some()
                         || preedit.is_some()
@@ -1909,10 +1942,10 @@ impl WgpuApp {
                     }
                     let frame = request.try_walk(core_ref.tree(), registry, &options)?;
                     pass_snapshot = Some(frame.snapshot);
-                    shaped_view_label = Some((request.node, frame.shaped));
+                    shaped_view_labels = frame.shaped;
                     Some(frame.walk)
                 });
-                #[cfg(not(feature = "opentype-shaping"))]
+                #[cfg(not(all(feature = "opentype-shaping", not(target_arch = "wasm32"))))]
                 let shaped_walk = None;
                 let out = if let Some(out) = shaped_walk {
                     out
@@ -1967,7 +2000,7 @@ impl WgpuApp {
             self.scene = output.scene;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             {
-                self.shaped_view_label = shaped_view_label;
+                self.shaped_view_labels = shaped_view_labels;
             }
             // Replace the capture with precisely the pass that replaced the
             // scene, including hover reconciliation and cached render replay.
