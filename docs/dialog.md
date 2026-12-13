@@ -1,9 +1,10 @@
-# Generic Dialog lifecycle under #597
+# Generic Dialog lifecycle and owned DOM projection under #597
 
-This slice after #809 adds `mikui_core::headless::Dialog`, also exported from
-the core prelude. It supplies retained modal lifecycle and focus policy using
-the #271 `OverlayStack`, `OverlayEntry`, identity ownership and
-`DismissOn::modal()`. It does not complete Dialog's three backend projections.
+#816 added `mikui_core::headless::Dialog`, also exported from the core prelude.
+It supplies retained modal lifecycle and focus policy using the #271
+`OverlayStack`, `OverlayEntry`, identity ownership and `DismissOn::modal()`.
+The bounded default-DOM binding below follows that policy. Native and Console
+Generic Dialog projections remain open on #597.
 
 The inspected existing contracts remain separate:
 
@@ -14,11 +15,10 @@ The inspected existing contracts remain separate:
 | WGPU `dialog` / `titled_dialog` | Scene chrome painted with host-supplied geometry and state. |
 | WGPU `ConfirmDialogController` | One-shot native confirmation controller with its own router and result. |
 
-A projection is deferred deliberately: connecting this lifecycle to the existing
-native router requires a precise dismissal-reason handoff; a DOM binding also
-needs owned mounting, accessible naming and native focus handling. Those are
-separate reviewable slices. No shared panel painter, Console selection path,
-event router, backend, shared-tree schema or dependency changes are included.
+The bounded default-DOM projection after #816 is `mikui_web::dialog::WebDialog`,
+with the standalone `examples/dialog-dom` host. Native router integration still
+requires a precise dismissal-reason handoff. No shared panel painter, Console
+selection path, shared-tree schema or existing widget default style is changed.
 
 ## Transitions and application ownership
 
@@ -102,11 +102,10 @@ These are headless contract tests; they are not browser, GPU or terminal input
 evidence. Existing AlertDialog/Sheet suites provide regression coverage for their
 unchanged contracts.
 
-Remaining #597 Dialog work includes DOM/native/Console projections, accessible
-name/description/close controls, real input/focus/reentry/teardown proof per
-projection, and any shared-tree `NodeKind::Custom` schema needed for ordinary
-component construction. Nested menus and Menubar remain separate tracker work.
-No new real backend proof is claimed for this headless-only slice.
+Remaining #597 Dialog work includes native/Console projections and any shared-tree
+`NodeKind::Custom` schema needed for ordinary component construction. Nested menus
+and Menubar remain separate tracker work. The original headless evidence above
+is separate from the bounded DOM fixture and its validation below.
 
 Validation commands use `--locked`, `CARGO_BUILD_JOBS=2`, `CARGO_INCREMENTAL=0`
 and `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`,
@@ -118,7 +117,7 @@ the aggregate also follows CI's `mikui-py` exclusion; Python parity runs in its
 own interpreter-linked feature suite. Compatible feature suites run per package,
 and WGPU all-features tests compile without claiming GPU execution.
 
-Local verification passed 38 locked checks with Rust/Clippy 1.100.1, plus
+The #816 headless validation passed 38 locked checks with Rust/Clippy 1.100.1, plus
 formatting and diff checks. The 11 Dialog tests passed under both default and
 all core features. A separate Rust 1.87.0 all-target core compile also passed.
 The checks covered workspace tests/build/strict Clippy, each showcase's separate
@@ -132,3 +131,65 @@ target after the active Homebrew toolchain reported a missing WASM standard
 library. WASM tests were compiled, not executed. Scoped command records/logs
 are in `target/dialog-validation/`; Cargo artifacts are in
 `target/dialog-lifecycle/`.
+
+## Bounded owned DOM projection
+
+`mikui_web::dialog::{WebDialogLayer, WebDialog, WebDialogCloseRequest}` mounts a
+native `<dialog>` using `showModal()`. The browser supplies top-layer modality
+and inert background; the layer retains a local Tab/Shift+Tab cycle over live
+light-DOM stops. The panel is the focus fallback when no control is eligible.
+Sheet's existing focus queries moved unchanged into a private shared helper;
+Dialog also uses its closed-details query for live eligibility. Date Picker's
+shared-stack, weak-owner and event-start top snapshot conventions are reused.
+AlertDialog keeps its existing destructive-confirmation behavior.
+
+Create one layer per document, passing the host's `Rc<RefCell<OverlayStack>>`
+and an identity callback `FnMut(&HtmlElement) -> NodeId`. Return an existing
+host identity for registered controls, or allocate a fresh generational ID for
+a new DOM element, disjoint from all other stack IDs. The layer caches exact
+DOM object identities while referenced; replacing an element with the same HTML
+`id` cannot inherit its identity. Foreign overlays share this same stack and
+own their native mounting/focus behavior. A foreign top entry suspends Dialog
+routing and focus repair; its removal cannot expose Dialog to the same event.
+
+`WebDialog::new` takes plain-text heading, optional description, transferred host
+content and optional host trigger. It mounts in `document.body`, creates distinct
+heading/description associations and a named native Close button, and restores
+trigger ARIA attributes on Drop. The 512px default surface clamps to viewport
+margins and scrolls overflowing content. CSS applies only to `.mikui-dialog`.
+No canvas, tree walker, portal framework, SSR/hydration, animation or form-submit
+integration is included. Focus queries are for light DOM; cross-document content
+and Shadow DOM traversal require host handling. This does not claim screen-reader
+interoperability or a general accessibility audit.
+
+`open_from` records the actual eligible opener. `open` captures currently focused
+eligible DOM content, without relying on the default trigger. Repeated open is a
+no-op. Native focus recovery is validated against the shared model's result;
+removed, disabled, hidden, inert and replaced openers cannot regain focus. Covered
+removal preserves actual surviving-overlay focus. Live content changes refresh
+ownership and repair focus only for the current topmost Dialog, using a document
+observer and explicit `refresh` for changes outside observable DOM mutations.
+
+Ordinary content clicks and Enter do not confirm. The native Close button,
+Escape and fresh primary backdrop presses submit distinct shared close reasons.
+A backdrop gesture is consumed through pointerup and click, including reentry.
+Modified/composing or descendant-consumed Escape stays with the editor; held
+Escape and its release cannot close a new life. Native cancel cannot bypass
+these checks. Window blur never closes. Queued old native close events cannot
+close a reopened native surface.
+
+For controlled work, capture `generation()` before starting validation/async work,
+then call `request_close(generation, WebDialogCloseRequest::Confirm(control))` or
+`Cancel(control)` only after the application accepts it. The control must still
+be live and owned. Tokens are local to that owner and successful opening life.
+Stale/duplicate/rejected requests return false without notifications. `on_close`
+receives the shared `DialogClosed` reason after state, stack and focus are committed
+and all projection borrows are released; a callback may reopen synchronously.
+Use a weak owner reference in callbacks to avoid application-created Rc cycles.
+
+Keep the owner alive while mounted. Drop reports Unmount for an open life,
+unregisters its listeners, removes only its stack identity and detaches the
+transferred subtree. Externally detaching an open panel is also detected as
+Unmount. The last layer disconnects its observer, removes document/window
+listeners and drops scoped CSS. No forgotten/leaked closures or pending domain
+actions are retained. [Fixture and commands](../examples/dialog-dom/README.md).
