@@ -1,7 +1,7 @@
 //! Narrow retained DOM updates for ordinary [`crate::Mikui::mount`] owners.
 //!
 //! This slice of #296 patches plain leaf Text content/classes, permutes
-//! mounted siblings and removes supported children explicitly. It does not
+//! mounted siblings, inserts and removes supported children explicitly. It does not
 //! subscribe to arbitrary tree mutations or acknowledge the whole tree's dirty
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
@@ -110,6 +110,8 @@ pub enum DomUpdateError {
     InvalidClass(String),
     #[error("invalid child keys or sibling coverage")]
     InvalidKeys,
+    #[error("insertion supports only ordinary Views, plain Text, Button and TextField (at most 256 nodes and 32 levels)")]
+    UnsupportedInsertion,
     #[error("removed Button shares an action with a surviving Button: {0:?}")]
     SharedAction(mikui_runtime::ActionId),
     #[error("DOM binding is detached, replaced, or out of order: {0:?}")]
@@ -126,7 +128,7 @@ impl From<DomUpdateError> for JsValue {
     }
 }
 
-/// Creation-time key association for a complete mounted sibling list.
+/// Stable application-key association for a complete mounted sibling list.
 /// Keys are local to this handle and cannot be rebound after removal.
 /// The borrowed mount owns every element and listener; dropping this key
 /// association does not dispose children.
@@ -137,6 +139,33 @@ pub struct DomKeyedChildren<'a, K> {
 }
 
 impl<K: Eq + Hash + Clone> DomKeyedChildren<'_, K> {
+    /// Insert a fresh key before a surviving key, or append with `None`.
+    /// Removed keys remain reserved. Failures never add a key association.
+    pub fn insert(
+        &mut self,
+        key: K,
+        before: Option<&K>,
+        child: impl mikui_core::components::Component + 'static,
+    ) -> Result<NodeId, DomUpdateError> {
+        if self.bindings.contains_key(&key) {
+            return Err(DomUpdateError::InvalidKeys);
+        }
+        let before = before
+            .map(|key| {
+                self.bindings
+                    .get(key)
+                    .copied()
+                    .ok_or(DomUpdateError::InvalidKeys)
+            })
+            .transpose()?;
+        let bound = self.bindings.values().copied().collect();
+        let id = self
+            .mount
+            .insert_child_checked(self.parent, before, child, Some(&bound))?;
+        self.bindings.insert(key, id);
+        Ok(id)
+    }
+
     /// Remove one bound child and its descendants. A removed key stays stale;
     /// it cannot be rebound, and removing it again returns `MissingNode`.
     pub fn remove(&self, key: &K) -> Result<(), DomUpdateError> {
@@ -168,14 +197,25 @@ impl<K: Eq + Hash + Clone> DomKeyedChildren<'_, K> {
 pub struct DomMount {
     owner: Rc<RefCell<AppTree>>,
     wrapper: Element,
+    surface: Element,
+    document: web_sys::Document,
     targets: RefCell<DomTargets>,
     dispose_on_drop: bool,
 }
 
 impl DomMount {
-    pub(crate) fn new(owner: Rc<RefCell<AppTree>>, wrapper: Element, targets: DomTargets) -> Self {
+    pub(crate) fn new(
+        owner: Rc<RefCell<AppTree>>,
+        wrapper: Element,
+        targets: DomTargets,
+        surface: Element,
+    ) -> Self {
         Self {
             owner,
+            document: surface
+                .owner_document()
+                .expect("mount surface has a document"),
+            surface,
             wrapper,
             targets: RefCell::new(targets),
             dispose_on_drop: true,
@@ -342,6 +382,120 @@ impl DomMount {
         Ok(())
     }
 
+    /// Insert one newly built ordinary subtree before a direct child, or
+    /// append with `None`. Uses the normal component lowering and DOM builder.
+    ///
+    /// The closed set is ordinary View, plain leaf Text (including Label),
+    /// leaf Button and leaf TextField, up to 256 nodes and 32 levels. Other
+    /// shapes return `UnsupportedInsertion`. Parent/anchor generations, the
+    /// original mount surface and all live scope bindings validate first.
+    /// No surviving element moves. Failed construction/attachment leaves the
+    /// tree, keys, targets, registrations and listener ownership unchanged.
+    /// Host scripts that themselves mutate existing DOM are outside rollback.
+    /// Release any `tree()` read guard before calling.
+    pub fn insert_child(
+        &self,
+        parent: NodeId,
+        before: Option<NodeId>,
+        child: impl mikui_core::components::Component + 'static,
+    ) -> Result<NodeId, DomUpdateError> {
+        self.insert_child_checked(parent, before, child, None)
+    }
+
+    fn insert_child_checked(
+        &self,
+        parent: NodeId,
+        before: Option<NodeId>,
+        child: impl mikui_core::components::Component + 'static,
+        bound: Option<&HashSet<NodeId>>,
+    ) -> Result<NodeId, DomUpdateError> {
+        // Lower before borrowing the live owner. Unknown nested builders and
+        // rejected payload destructors may call application code on drop.
+        let mut source = AppTree::new();
+        let source_root = source.root();
+        let source_id = mikui_core::components::LoweringRegistry::with_defaults()
+            .lower_boxed(Box::new(child), &mut source, source_root)
+            .map_err(|_| DomUpdateError::UnsupportedInsertion)?;
+        check_insertion(&source, source_id)?;
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        self.preflight(&tree, parent)?;
+        if bound.is_some_and(|bound| {
+            tree.get(parent)
+                .unwrap()
+                .children
+                .iter()
+                .any(|id| !bound.contains(id))
+        }) {
+            return Err(DomUpdateError::InvalidKeys);
+        }
+        if let Some(before) = before {
+            let anchor = tree
+                .get(before)
+                .ok_or(DomUpdateError::MissingNode(before))?;
+            if anchor.parent != Some(parent) {
+                return Err(DomUpdateError::InvalidKeys);
+            }
+        }
+        let parent_element = self.targets.borrow().nodes[&parent].clone();
+        let anchor = before.map(|id| self.targets.borrow().nodes[&id].clone());
+        let selection = SelectionEndpoints::capture(&parent_element)?;
+        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
+        let mut rendered = None;
+        let mut new_targets = DomTargets::default();
+        let (result, retired) = tree.edit_nodes(|draft| {
+            let id = copy_insertion(&source, source_id, draft, parent);
+            if let Some(before) = before {
+                let mut order = draft.get(parent).unwrap().children.clone();
+                order.pop();
+                let at = order.iter().position(|id| *id == before).unwrap();
+                order.insert(at, id);
+                draft.reorder_children(parent, &order);
+            }
+            let (element, targets) = capture_targets(&self.owner, || {
+                crate::render::render_ordinary_child(draft, id, &self.document, &self.owner)
+            });
+            let element = element.map_err(DomUpdateError::Dom)?;
+            rendered = Some(element.clone());
+            parent_element
+                .insert_before(&element, anchor.as_ref().map(AsRef::as_ref))
+                .map_err(DomUpdateError::Dom)?;
+            // Host code can synchronously focus/edit fields during native
+            // attachment. Restoring an older document Selection would also
+            // overwrite Chrome's newer native input selection/direction.
+            if let Some(selection) = selection.filter(|_| !field_events.has_events()) {
+                selection.restore()?;
+            }
+            new_targets = targets;
+            Ok(id)
+        });
+        if result.is_ok() {
+            let mut targets = self.targets.borrow_mut();
+            targets.nodes.extend(new_targets.nodes);
+            targets.text.extend(new_targets.text);
+            field_events.commit(&mut tree);
+        } else {
+            // End the event queue before releasing the mutation guard, so
+            // failed IDs can never target later reuse of an allocation slot.
+            drop(field_events);
+            if let Some(element) = &rendered {
+                element.remove();
+            }
+        }
+        drop(tree);
+        if result.is_err() {
+            if let Some(element) = rendered {
+                crate::render::dispose_windowed_collections(&element);
+            }
+        }
+        // Retired actions and source builders can own reentrant destructors.
+        drop(retired);
+        drop(source);
+        result
+    }
+
     /// Remove one direct child and its supported ordinary subtree.
     ///
     /// Checks the same Root/View scope and exact bindings as reorder, before
@@ -502,6 +656,12 @@ impl DomMount {
     }
 
     fn preflight(&self, tree: &AppTree, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
+        if !self.surface.is_connected()
+            || self.wrapper.parent_element().as_ref() != Some(&self.surface)
+            || self.wrapper.owner_document().as_ref() != Some(&self.document)
+        {
+            return Err(DomUpdateError::StaleBinding(tree.root()));
+        }
         let targets = self.targets.borrow();
         let node = tree
             .get(parent)
@@ -542,6 +702,7 @@ impl DomMount {
             {
                 return Err(DomUpdateError::StaleBinding(id));
             }
+            self.check_child_bindings(tree, id, element)?;
             ancestor = node.parent;
         }
         self.check_subtree(tree, parent)?;
@@ -578,6 +739,15 @@ impl DomMount {
             for child in &node.children {
                 self.check_subtree(tree, *child)?;
             }
+        } else {
+            match &node.kind {
+                NodeKind::Text(text) => check_plain_payload(element, &text.content, id)?,
+                NodeKind::Button(props) => check_plain_payload(element, &props.label, id)?,
+                NodeKind::TextField(_) if element.child_nodes().length() != 0 => {
+                    return Err(DomUpdateError::StaleBinding(id));
+                }
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -596,6 +766,56 @@ impl Drop for DomMount {
             self.wrapper.remove();
         }
     }
+}
+
+fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
+    let mut pending = vec![(root, 1)];
+    let mut count = 0;
+    while let Some((id, depth)) = pending.pop() {
+        count += 1;
+        let node = tree.get(id).ok_or(DomUpdateError::UnsupportedInsertion)?;
+        let supported = match &node.kind {
+            NodeKind::View(props) => props.aspect_ratio.is_none(),
+            NodeKind::Text(_) => node.children.is_empty() && tree.rich_text(id).is_none(),
+            NodeKind::Button(_) | NodeKind::TextField(_) => node.children.is_empty(),
+            _ => false,
+        };
+        if !supported || count > 256 || depth > 32 {
+            return Err(DomUpdateError::UnsupportedInsertion);
+        }
+        pending.extend(node.children.iter().map(|id| (*id, depth + 1)));
+    }
+    if tree.len() != count + 1 || tree.get(tree.root()).unwrap().children != [root] {
+        return Err(DomUpdateError::UnsupportedInsertion);
+    }
+    Ok(())
+}
+
+// Copy a validated builder result into staged live allocation slots. Actions
+// keep the exact local callback object but receive this owner's ActionIds.
+fn copy_insertion(source: &AppTree, id: NodeId, target: &mut AppTree, parent: NodeId) -> NodeId {
+    let node = source.get(id).expect("validated insertion");
+    let new_id = target.push_view_unchecked(parent, node.class.clone());
+    let mut copied = node.clone();
+    copied.id = new_id;
+    copied.parent = Some(parent);
+    copied.children.clear();
+    if let NodeKind::Button(props) = &mut copied.kind {
+        props.on_press = props.on_press.map(|id| {
+            target.actions_mut().register_local_action(
+                source
+                    .actions()
+                    .get(id)
+                    .expect("lowered local action")
+                    .clone(),
+            )
+        });
+    }
+    *target.get_mut(new_id).expect("fresh insertion") = copied;
+    for child in &node.children {
+        copy_insertion(source, *child, target, new_id);
+    }
+    new_id
 }
 
 // A plain payload has either no child (empty content) or one Text node.

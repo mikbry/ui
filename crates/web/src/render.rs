@@ -315,6 +315,26 @@ pub(crate) fn apply_plain_class(element: &Element, class: &str) -> Result<(), Js
     }
 }
 
+/// A prevalidated ordinary insertion uses exactly the mount-time DOM builder
+/// and listener owner, without installing another wrapper or document hooks.
+pub(crate) fn render_ordinary_child(
+    tree: &AppTree,
+    id: NodeId,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    windowed::render_scope(|| {
+        render_node(
+            tree,
+            id,
+            document,
+            &WebRendererRegistry::new(),
+            owner,
+            &mut Vec::new(),
+        )
+    })
+}
+
 fn render_node(
     tree: &AppTree,
     id: NodeId,
@@ -6020,7 +6040,7 @@ thread_local! {
     static PENDING_TEXT_FIELD_EVENTS: RefCell<Vec<Rc<PendingTextFieldEvents>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Capture synchronous native events without releasing removal's tree guard.
+/// Capture synchronous native events without releasing a retained edit's tree guard.
 /// Each operation has its own owner and queue so nested independent mounts
 /// cannot drain or overwrite one another's events, even with equal node IDs.
 pub(crate) struct TextFieldEventGuard(Rc<PendingTextFieldEvents>);
@@ -6035,6 +6055,10 @@ impl TextFieldEventGuard {
         Self(pending)
     }
 
+    pub(crate) fn has_events(&self) -> bool {
+        !self.0.events.borrow().is_empty()
+    }
+
     pub(crate) fn commit(self, tree: &mut AppTree) {
         for (id, change) in self.0.events.take() {
             // Removed generations are inert, including the departing blur.
@@ -6047,7 +6071,7 @@ impl TextFieldEventGuard {
 
 impl Drop for TextFieldEventGuard {
     fn drop(&mut self) {
-        // A failed native removal discards its events without runtime writes.
+        // A failed native edit discards its events without runtime writes.
         // No queue or owner survives the operation, including on early return.
         PENDING_TEXT_FIELD_EVENTS.with_borrow_mut(|queues| {
             queues.retain(|pending| !Rc::ptr_eq(pending, &self.0));

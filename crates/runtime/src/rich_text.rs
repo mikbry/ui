@@ -11,7 +11,7 @@ pub struct InlineStyle {
 }
 
 /// Visible text and its inline styles. Renderers insert the strings as text.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RichText {
     text: String,
     runs: Vec<(Range<usize>, InlineStyle)>,

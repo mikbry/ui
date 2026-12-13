@@ -86,6 +86,7 @@ pub struct ActionRegistry {
     remote_hook: RefCell<Option<RemoteHook>>,
 }
 
+#[derive(Clone)]
 struct Slot {
     /// Bumped by [`ActionRegistry::remove`] every time this slot is freed,
     /// so a pre-removal `ActionId` is rejected once the slot is recycled.
@@ -94,6 +95,22 @@ struct Slot {
 }
 
 impl ActionRegistry {
+    pub(crate) fn stage_allocations(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            free: self.free.clone(),
+            row_allocations: self.row_allocations.clone(),
+            // Dispatch hooks belong to the live owner, never the draft.
+            remote_hook: RefCell::new(None),
+        }
+    }
+
+    pub(crate) fn swap_allocations(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.slots, &mut other.slots);
+        std::mem::swap(&mut self.free, &mut other.free);
+        std::mem::swap(&mut self.row_allocations, &mut other.row_allocations);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
