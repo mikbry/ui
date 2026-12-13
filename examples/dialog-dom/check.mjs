@@ -1,5 +1,6 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkDrawer } from './check-drawer.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -253,9 +254,11 @@ async function run() {
     checks.push('drop/unmount ownership cleanup, retained DOM handlers removed and last-layer teardown');
     const inputs=await evaluate('window.inputEvents');
     assert(inputs.some(e=>e.click&&e.trusted));assert(inputs.some(e=>e.key==='Tab'&&e.trusted&&e.prevented));
+    await checkDrawer({ evaluate, send, key, focus, active });
+    checks.push('owned Drawer with shared Dialog stack, focus, edge geometry, captured drag and teardown');
     assert.deepEqual(browserErrors,[],'no browser exceptions or Rust errors');
     await writeFile(resolve(target,'report.json'),JSON.stringify({browser:browser.product,executable:chrome,extraArgs:process.env.CHROME_EXTRA_ARGS||'',checks,inputEvents:inputs},null,2));
-    console.log(`PASS: Generic Dialog ${checks.length} trusted Chrome check groups`);
+    console.log(`PASS: Generic Dialog and Drawer ${checks.length} trusted Chrome check groups`);
   } catch(error) {
     await writeFile(resolve(target,'failure.json'),JSON.stringify({error:String(error),stack:error.stack,browserErrors},null,2));
     throw error;

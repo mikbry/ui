@@ -262,6 +262,7 @@ pub struct OverlayEntry {
 #[derive(Debug, Default)]
 pub struct OverlayStack {
     entries: Vec<OverlayEntry>,
+    top_revision: u64,
     /// Pairs of (an entry's own node, the *specific* trigger value that
     /// was cleared for it because the control it named vanished
     /// elsewhere — a parent's own removal, or a shrinking push —
@@ -407,6 +408,7 @@ impl OverlayStack {
             self.invalidated_triggers
                 .retain(|&(node, _)| node != entry.node);
             self.entries.push(entry);
+            self.top_revision += 1;
             Vec::new()
         }
     }
@@ -422,6 +424,7 @@ impl OverlayStack {
     /// IDs can accumulate in a long-lived stack").
     pub fn pop(&mut self) -> Option<OverlayEntry> {
         let popped = self.entries.pop()?;
+        self.top_revision += 1;
         self.invalidated_triggers
             .retain(|&(node, _)| node != popped.node);
         Some(popped)
@@ -443,6 +446,9 @@ impl OverlayStack {
     pub fn remove(&mut self, node: NodeId) -> Option<OverlayEntry> {
         let index = self.entries.iter().position(|entry| entry.node == node)?;
         let removed = self.entries.remove(index);
+        if index == self.entries.len() {
+            self.top_revision += 1;
+        }
         // Review, a later round: expires this entry's own invalidation
         // record the same way `pop` does, for the same reason — gone
         // for good, with nothing left to ever refresh it, it would
@@ -486,6 +492,12 @@ impl OverlayStack {
 
     pub fn top_node(&self) -> Option<NodeId> {
         self.top().map(|entry| entry.node)
+    }
+
+    /// Changes whenever a different overlay becomes topmost, even if the
+    /// original owner regains the top before the host next samples the stack.
+    pub fn top_revision(&self) -> u64 {
+        self.top_revision
     }
 
     pub fn top_rect(&self) -> Option<Rect> {

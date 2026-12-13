@@ -127,6 +127,44 @@ gesture age from a release sample. It does not paint intermediate transforms,
 damping, overlay fades, background scaling or settle motion. No snap points,
 handle cycling, nondismissible/nonmodal mode or nested scaling are claimed.
 
+## DOM projection
+
+Mount a normal DOM Drawer with `mikui_web::drawer::WebDrawer` and share the
+document's `mikui_web::dialog::WebDialogLayer` with other Drawers and Dialogs.
+
+```rust,ignore
+let drawer = WebDrawer::new(
+    &layer,
+    "Edit profile",
+    Some("Update the profile details."),
+    content,
+    Some(trigger),
+    Side::Right,
+    320.0,
+)?;
+```
+
+Construction mounts the panel in the layer's document and transfers the content.
+The trigger is optional. Its native click opens the panel with that button as
+the return target. Call `open_from` to supply another actual opener, or `open`
+to capture current focus. The browser's modal top layer supplies background
+inertness. The shared layer owns Tab traversal, Escape and backdrop dismissal.
+The built-in Close button and `close` provide explicit dismissal. Drop
+unmounts the panel and releases its listeners and trigger attributes.
+
+The panel follows its selected physical edge and clamps to the current viewport.
+Only the dedicated grip starts a pointer drag, leaving content available for
+editing, selection, and scrolling. A primary pointer is captured on the grip
+and locks to the panel axis before movement is projected. On release the
+headless policy determines whether the Drawer closes or returns to its open
+position. Capture loss, resize, coverage, and a close or unmount invalidate the
+gesture. `on_close` reports a modal close or drag dismissal after focus is
+restored.
+
+The [DOM browser fixture](../examples/dialog-dom/README.md) includes the Drawer
+and Dialog in a shared layer and exercises trusted keyboard and pointer input
+in Chrome.
+
 ## Evidence and remaining projections
 
 `crates/core/tests/drawer_lifecycle.rs` exercises the public API against the real
@@ -141,13 +179,10 @@ These are headless tests, not trusted keyboard/pointer, GPU or terminal evidence
 
 | Projection | Remaining work |
 | --- | --- |
-| DOM | Owned mounting/teardown, accessible name/description, native controls and actual focus/traversal, scroll/inert behavior, trusted keyboard/pointer/drag proof, current-life cancellation and restoration. Reuse shared policy when integrating; the active Dialog DOM and #204 browser fixture are untouched. |
 | Native WGPU / browser WebGPU | Bind existing scene chrome/router to shared lifecycle results, clip/hit-test panel/content, implement approved drag/capture/cancel/settle, resize and teardown; measure rendering and input in the supported text lanes. Browser WebGPU runtime proof remains separate from compilation. |
-| Console | Project bounded cell geometry and enabled controls, cursor traversal, fresh keyboard activation/close, resize, retained ownership, redraw and teardown. No terminal pointer/drag support is implied; a keyboard-only projection need not synthesize drag samples. Real PTY and terminal restoration evidence remain open. |
+| Console | Shipped in #870 with real PTY coverage. |
 
-No renderer routes, theme system, shared-tree schema, backend adapter or dependency
-is added. Drawer is not complete across the three backends; #583 remains open,
-along with Sidebar, Resizable and Navigation Menu.
+Native WGPU Drawer, Sidebar, Resizable and Navigation Menu remain part of #583.
 
 ## Validation
 
