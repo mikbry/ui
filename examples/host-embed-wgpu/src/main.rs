@@ -2176,7 +2176,7 @@ struct HostApp {
     #[cfg(feature = "game")]
     gamepad: Option<gilrs::Gilrs>,
     #[cfg(feature = "game")]
-    sticks: std::collections::HashMap<gilrs::GamepadId, controller::VerticalStick>,
+    sticks: std::collections::HashMap<usize, controller::VerticalStick>,
     last_toast_at: f32,
     toast_cycle: usize,
     /// Latest `CursorMoved` position, in logical window coordinates —
@@ -2425,6 +2425,27 @@ impl HostApp {
         self.handle_intent(intent, now)
     }
 
+    /// The actual gilrs polling boundary. IDs are context-local numeric keys;
+    /// native event codes are deliberately irrelevant to these logical bindings.
+    /// Returns only an exit request, just like the keyboard/intent adapters.
+    #[cfg(feature = "game")]
+    fn handle_gamepad_event(&mut self, id: usize, event: gilrs::EventType, now: Instant) -> bool {
+        match event {
+            gilrs::EventType::ButtonPressed(button, _) => self.handle_gamepad_button(button, now),
+            gilrs::EventType::AxisChanged(gilrs::Axis::LeftStickY, value, _)
+                if self.window_focused =>
+            {
+                let intent = self.sticks.entry(id).or_default().update(value);
+                intent.is_some_and(|intent| self.handle_intent(intent, now))
+            }
+            gilrs::EventType::Disconnected => {
+                self.sticks.remove(&id);
+                false
+            }
+            _ => false,
+        }
+    }
+
     /// Host-owned keyboard routing (ADR 0012).
     fn handle_key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
         if self.handle_host_key(&event.logical_key, event.physical_key, Instant::now()) {
@@ -2643,23 +2664,7 @@ impl ApplicationHandler for HostApp {
         // The host's continuous redraws already wake the event loop.
         while let Some(event) = self.gamepad.as_mut().and_then(gilrs::Gilrs::next_event) {
             let now = Instant::now();
-            let exit = match event.event {
-                gilrs::EventType::ButtonPressed(button, _) => {
-                    self.handle_gamepad_button(button, now)
-                }
-                gilrs::EventType::AxisChanged(gilrs::Axis::LeftStickY, value, _)
-                    if self.window_focused =>
-                {
-                    let intent = self.sticks.entry(event.id).or_default().update(value);
-                    intent.is_some_and(|intent| self.handle_intent(intent, now))
-                }
-                gilrs::EventType::Disconnected => {
-                    self.sticks.remove(&event.id);
-                    false
-                }
-                _ => false,
-            };
-            if exit {
+            if self.handle_gamepad_event(event.id.into(), event.event, now) {
                 event_loop.exit();
                 break;
             }
