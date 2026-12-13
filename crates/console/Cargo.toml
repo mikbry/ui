@@ -22,6 +22,11 @@ unicode-width = { workspace = true }
 # the workspace manifest's own comment on this dependency.
 unicode-segmentation = { workspace = true }
 
+# Isolated generic Dialog lifecycle fixture (independent of Sheet examples).
+[[example]]
+name = "generic_dialog"
+test = true
+
 [[example]]
 name = "date_picker"
 test = true
