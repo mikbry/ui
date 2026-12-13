@@ -10,9 +10,16 @@ use std::ptr::{self, NonNull};
 use std::rc::Rc;
 use std::sync::Once;
 
+mod accessibility;
+pub use accessibility::{
+    AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
+    AccessibilityRole,
+};
+
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     static NSWindowDidResizeNotification: Id;
+    static NSWindowDidMoveNotification: Id;
     static NSWindowDidChangeBackingPropertiesNotification: Id;
     static NSWindowDidEndLiveResizeNotification: Id;
     static NSWindowDidChangeOcclusionStateNotification: Id;
@@ -35,6 +42,24 @@ const MAX_FRAME_COORDINATE: f64 = 32_767.0;
 struct Events {
     redraw: Cell<bool>,
     closed: Cell<bool>,
+    accessibility: RefCell<std::rc::Weak<accessibility::Publication>>,
+}
+
+impl Events {
+    fn invalidate_accessibility(&self) {
+        let publication = self.accessibility.borrow().upgrade();
+        if let Some(publication) = publication {
+            publication.invalidate();
+            self.redraw.set(true);
+        }
+    }
+
+    fn detach_accessibility(&self) {
+        let publication = self.accessibility.take().upgrade();
+        if let Some(publication) = publication {
+            publication.detach();
+        }
+    }
 }
 
 thread_local! {
@@ -42,18 +67,30 @@ thread_local! {
 }
 
 extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
-    with_window_events(notification, |events| events.redraw.set(true));
+    let name: Id = unsafe { send0(notification, sel("name")) };
+    let moved =
+        unsafe { from_objc_bool(send1(name, sel("isEqual:"), NSWindowDidMoveNotification)) };
+    with_window_events(notification, |events| {
+        if !moved || events.accessibility.borrow().strong_count() != 0 {
+            events.redraw.set(true);
+            events.invalidate_accessibility();
+        }
+    });
 }
 
 extern "C" fn will_close(_observer: Id, _selector: Sel, notification: Id) {
-    with_window_events(notification, |events| events.closed.set(true));
+    with_window_events(notification, |events| {
+        events.closed.set(true);
+        events.detach_accessibility();
+    });
 }
 
 fn with_window_events(notification: Id, update: impl FnOnce(&Events)) {
     let window: Id = unsafe { send0(notification, sel("object")) };
     let _ = WINDOW_EVENTS.try_with(|windows| {
-        if let Some(events) = windows.borrow().get(&window) {
-            update(events);
+        let events = windows.borrow().get(&window).cloned();
+        if let Some(events) = events {
+            update(&events);
         }
     });
 }
@@ -222,6 +259,7 @@ impl AppKitWindow {
             let center: Id = send0(class("NSNotificationCenter"), sel("defaultCenter"));
             for name in [
                 NSWindowDidResizeNotification,
+                NSWindowDidMoveNotification,
                 NSWindowDidChangeBackingPropertiesNotification,
                 NSWindowDidEndLiveResizeNotification,
                 NSWindowDidChangeOcclusionStateNotification,
@@ -273,6 +311,7 @@ impl AppKitWindow {
     /// Close the window. The owner keeps its native references until drop.
     pub fn close(&self) {
         if !self.events.closed.replace(true) {
+            self.events.detach_accessibility();
             let _pool = AutoreleasePool::new();
             unsafe { send0::<()>(self.window.as_ptr(), sel("close")) };
         }
@@ -323,6 +362,7 @@ impl AppKitWindow {
                     y: current.y + current.height - decorated.height,
                     ..decorated
                 });
+                self.events.invalidate_accessibility();
                 send1::<_, ()>(window, sel("setContentSize:"), Size { width, height })
             };
         }

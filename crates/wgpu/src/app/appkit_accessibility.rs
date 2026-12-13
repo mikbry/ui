@@ -1,0 +1,504 @@
+use super::{WalkSnapshot, WgpuApp};
+use mikui_a11y::compute_accessibility_tree;
+use mikui_a11y::native::{
+    HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
+};
+use mikui_native::appkit::{
+    AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
+    AppKitWindow,
+};
+use mikui_runtime::{AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Weak;
+
+/// Result of one owned AppKit frame turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppKitFrame {
+    pub action_applied: bool,
+    pub presented: bool,
+    pub published: bool,
+}
+
+struct TreeVersion {
+    identity: Weak<()>,
+    revision: Option<u64>,
+    epoch: u64,
+}
+
+impl TreeVersion {
+    fn read(tree: &AppTree) -> Self {
+        Self {
+            identity: tree.identity(),
+            revision: tree.subtree_revision(tree.root()),
+            epoch: tree.epoch(),
+        }
+    }
+
+    fn is_current(&self, tree: &AppTree) -> bool {
+        self.identity.ptr_eq(&tree.identity())
+            && self.revision == tree.subtree_revision(tree.root())
+            && self.epoch == tree.epoch()
+    }
+}
+
+struct Published {
+    version: TreeVersion,
+    walk: WalkSnapshot,
+    press_routes: HashMap<NodeId, ActionId>,
+}
+
+struct Plan {
+    published: Published,
+    nodes: Vec<AccessibilityNode>,
+    focus: Option<u64>,
+}
+
+enum Dispatch {
+    Focus(NodeId),
+    Press(LocalAction),
+}
+
+/// Opt-in accessibility owner for a declarative [WgpuApp] rendered into an
+/// owned [AppKitWindow]. Call on process main. Creation leaves accessibility
+/// disabled; enable it explicitly with [Self::set_enabled].
+///
+/// Route every application change through [Self::update] or invalidate
+/// before changing shared state. While attached, the host must leave the
+/// window's standard content view and its accessibility properties in place.
+/// Native window movement, resize, backing/visibility events and close
+/// invalidate through the window owner. The host services its redraw requests
+/// from the AppKit event loop.
+pub struct AppKitAccessibility<'window> {
+    window: &'window AppKitWindow,
+    app: Rc<RefCell<WgpuApp>>,
+    attachment: Option<AccessibilityAttachment<'window>>,
+    tree_identity: Option<Weak<()>>,
+    projection: NativeProjection,
+    published: Option<Published>,
+}
+
+impl<'window> AppKitAccessibility<'window> {
+    /// Take ownership of a host-rendered WGPU app. A declarative app tree is
+    /// required to enable accessibility.
+    pub fn new(window: &'window AppKitWindow, app: WgpuApp) -> Self {
+        let tree_identity = app.core().map(|core| core.borrow().tree().identity());
+        Self {
+            window,
+            app: Rc::new(RefCell::new(app)),
+            attachment: None,
+            tree_identity,
+            projection: NativeProjection::default(),
+            published: None,
+        }
+    }
+
+    /// Enable or disable this window's native child lease. Returns false if
+    /// enabling fails (closed window, scene-only app or unavailable lease).
+    /// Enabling schedules the first publication on the next presented frame.
+    pub fn set_enabled(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if self.window.is_closed() || self.app.borrow().core().is_none() {
+                return false;
+            }
+            if self.attachment.is_none() {
+                self.attachment = AccessibilityAttachment::attach(self.window);
+                if self.attachment.is_none() {
+                    return false;
+                }
+                self.window.request_redraw();
+            }
+        } else {
+            self.attachment = None;
+            self.published = None;
+            self.projection = NativeProjection::default();
+        }
+        true
+    }
+
+    /// Retire the current publication before mutating data through an external
+    /// alias. A successful subsequent presentation can republish it.
+    pub fn invalidate(&mut self) {
+        self.published = None;
+        if let Some(attachment) = &self.attachment {
+            attachment.invalidate();
+            self.window.request_redraw();
+        }
+    }
+
+    /// Retire the publication and discard queued actions before applying a
+    /// host change. Rebuild and present the resulting frame. See [Self::redraw]
+    /// for the presentation contract.
+    pub fn update(
+        &mut self,
+        change: impl FnOnce(&mut WgpuApp),
+        present: impl FnOnce(&WgpuApp) -> bool,
+    ) -> AppKitFrame {
+        self.turn(None, change, present)
+    }
+
+    /// Service a window redraw request. Revalidate and apply any queued native
+    /// action, then rebuild. The presentation callback submits and presents
+    /// that frame, returning false if it could not present. Accessibility
+    /// publication follows successful presentation.
+    ///
+    /// Call this when the window requests a redraw, including requests raised
+    /// by native actions. Use [Self::update] for application changes. The
+    /// presentation callback must leave the app tree intact. The native tree
+    /// includes reviewed roles and geometry from a completed walk.
+    pub fn redraw(&mut self, present: impl FnOnce(&WgpuApp) -> bool) -> AppKitFrame {
+        let dispatch = self.resolve_action();
+        self.turn(dispatch, |_| {}, present)
+    }
+
+    fn turn(
+        &mut self,
+        dispatch: Option<Dispatch>,
+        change: impl FnOnce(&mut WgpuApp),
+        present: impl FnOnce(&WgpuApp) -> bool,
+    ) -> AppKitFrame {
+        let mut result = AppKitFrame::default();
+        if self.window.is_closed() {
+            return result;
+        }
+
+        self.published = None;
+        let Self {
+            window,
+            app,
+            attachment,
+            projection,
+            tree_identity,
+            ..
+        } = self;
+        let attachment = attachment.as_ref();
+        let change = || {
+            result.action_applied = dispatch_action(app, dispatch);
+            {
+                let mut app = app.borrow_mut();
+                change(&mut app);
+                let identity = app.core().map(|core| core.borrow().tree().identity());
+                if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
+                    app.walk_cache = crate::walker::WalkCache::new();
+                    app.focused_node = None;
+                    app.cancel_pending_activation_key();
+                    projection.retire();
+                    *tree_identity = identity;
+                }
+            }
+            let metrics = window.content_view().metrics();
+            let [width, height] = metrics.backing_size.map(|size| size.round() as u32);
+            let mut app = app.borrow_mut();
+            if app.last_surface_size != Some((width, height, metrics.scale_factor)) {
+                app.set_surface_size(width, height, metrics.scale_factor as f32);
+            }
+            drop(app);
+            // Capture the generation after native changes in this turn, before
+            // the walk and the host's potentially reentrant presentation.
+            attachment.and_then(AccessibilityAttachment::generation)
+        };
+
+        let (generation, walk) = if let Some(attachment) = attachment {
+            WgpuApp::update_owner_frame(app, || attachment.invalidate(), change)
+        } else {
+            change();
+            app.borrow_mut().update_frame();
+            (None, None)
+        };
+
+        let plan = generation.zip(walk).and_then(|(generation, walk)| {
+            plan(&app.borrow(), projection, walk).map(|plan| (generation, plan))
+        });
+        if window.is_occluded() {
+            return result;
+        }
+        result.presented = present(&app.borrow());
+        if let Some((generation, plan)) = plan {
+            let current = app
+                .borrow()
+                .core()
+                .is_some_and(|core| plan.published.version.is_current(core.borrow().tree()));
+            if result.presented && current {
+                let attachment = attachment.expect("frame has an accessibility lease");
+                result.published = attachment.publish(generation, plan.nodes, plan.focus);
+                if result.published {
+                    self.published = Some(plan.published);
+                }
+            }
+        }
+        result
+    }
+
+    fn resolve_action(&self) -> Option<Dispatch> {
+        let (id, action) = self.attachment.as_ref()?.take_action()?;
+        let published = self.published.as_ref()?;
+        let app = self.app.borrow();
+        let core = app.core()?.borrow();
+        let tree = core.tree();
+        if !published.version.is_current(tree) || tree.is_dirty() {
+            return None;
+        }
+        let current = compute_accessibility_tree(tree, &published.walk.layout);
+        let focus_routes = app.focus_order();
+        let action = match action {
+            AccessibilityAction::Focus => NativeAction::Focus,
+            AccessibilityAction::Press => NativeAction::Press,
+        };
+        let mut local = None;
+        let source = self.projection.resolve_request(
+            NativeNodeId::from_raw(id),
+            action,
+            &current,
+            |node| {
+                let focus = focus_routes.contains(&node.id) && is_button(tree, node.id);
+                let route = app
+                    .hit_test_entries()
+                    .iter()
+                    .filter(|hit| hit.node == node.id)
+                    .find_map(|hit| press_route(tree, hit));
+                local = route.filter(|action| published.press_routes.get(&node.id) == Some(action));
+                HostActions {
+                    focus,
+                    press: focus && local.is_some(),
+                }
+            },
+        )?;
+        match action {
+            NativeAction::Focus => Some(Dispatch::Focus(source)),
+            NativeAction::Press => tree.actions().get(local?).cloned().map(Dispatch::Press),
+        }
+    }
+}
+
+fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
+    match action {
+        Some(Dispatch::Focus(node)) => {
+            app.borrow_mut().set_focused_node(Some(node));
+        }
+        Some(Dispatch::Press(handler)) => {
+            let Ok(mut handler) = handler.try_borrow_mut() else {
+                return false;
+            };
+            let mut ctx = RuntimeCtx::default();
+            // No app/core/tree or native state borrow spans user code.
+            handler(&mut ctx);
+            drop(handler);
+            app.borrow_mut().finish_local_action(ctx);
+        }
+        None => return false,
+    }
+    true
+}
+
+fn plan(app: &WgpuApp, projection: &mut NativeProjection, walk: WalkSnapshot) -> Option<Plan> {
+    let core = app.core()?.borrow();
+    let tree = core.tree();
+    let access = compute_accessibility_tree(tree, &walk.layout);
+    let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
+    let press_routes: HashMap<_, _> = app
+        .hit_test_entries()
+        .iter()
+        .filter_map(|hit| {
+            let action = press_route(tree, hit)?;
+            Some((hit.node, action))
+        })
+        .collect();
+    let snapshot = projection
+        .update(&access, "", walk.focused_node, |node| HostActions {
+            focus: focus_routes.contains(&node.id) && is_button(tree, node.id),
+            press: focus_routes.contains(&node.id) && press_routes.contains_key(&node.id),
+        })
+        .ok()?;
+    let (nodes, focus) = native_nodes(tree, &walk, snapshot, f64::from(app.ui_scale()));
+    Some(Plan {
+        published: Published {
+            version: TreeVersion::read(tree),
+            walk,
+            press_routes,
+        },
+        nodes,
+        focus,
+    })
+}
+
+fn same_tree(before: Option<&Weak<()>>, after: Option<&Weak<()>>) -> bool {
+    match (before, after) {
+        (Some(before), Some(after)) => before.ptr_eq(after),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn is_button(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id)
+        .is_some_and(|node| matches!(node.kind, NodeKind::Button(_)))
+}
+
+fn press_route(tree: &AppTree, hit: &crate::walker::HitTestEntry) -> Option<ActionId> {
+    let NodeKind::Button(button) = &tree.get(hit.node)?.kind else {
+        return None;
+    };
+    let action = button.on_press?;
+    (!hit.disabled && hit.action == Some(action) && tree.actions().get(action).is_some())
+        .then_some(action)
+}
+
+fn native_nodes(
+    tree: &AppTree,
+    walk: &WalkSnapshot,
+    snapshot: &NativeSnapshot,
+    ui_scale: f64,
+) -> (Vec<AccessibilityNode>, Option<u64>) {
+    let mut nodes = Vec::new();
+    let mut groups = HashSet::new();
+    let mut focus = None;
+    for node in snapshot.iter() {
+        let Some(source) = node.source else { continue };
+        let Some(runtime) = tree.get(source) else {
+            continue;
+        };
+        // Same built-in role and ancestor allowlist as the AppKit owner pilot.
+        let role = match (&runtime.kind, node.role) {
+            (NodeKind::View(_), AccessRole::Generic) | (NodeKind::Card(_), AccessRole::Group) => {
+                AccessibilityRole::Group
+            }
+            (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
+            _ => continue,
+        };
+        let parent = node.parent.filter(|id| *id != NativeNodeId::WINDOW);
+        if parent.is_some_and(|id| !groups.contains(&id)) {
+            continue;
+        }
+        let Ok(frame) = walk.frames.get(source) else {
+            continue;
+        };
+        if role == AccessibilityRole::Group {
+            groups.insert(node.id);
+        }
+        let id = node.id.value();
+        let focusable = node.actions.contains(&NativeAction::Focus);
+        if node.id == snapshot.focus && focusable {
+            focus = Some(id);
+        }
+        nodes.push(AccessibilityNode {
+            id,
+            parent: parent.map(NativeNodeId::value),
+            role,
+            name: node.name.clone(),
+            help: node.description.clone(),
+            bounds: [
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height,
+            ]
+            .map(|value| f64::from(value) * ui_scale),
+            enabled: !node.disabled,
+            focusable,
+            pressable: node.actions.contains(&NativeAction::Press),
+        });
+    }
+    (nodes, focus)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::WgpuRendererRegistry;
+    use mikui_core::components::Mikui;
+    use mikui_runtime::{ButtonVariant, TextVariant};
+
+    #[test]
+    fn bounded_publication_uses_walk_geometry_and_executable_routes() {
+        let mut tree = AppTree::new();
+        let group = tree.push_view(tree.root(), "w-64 h-48").unwrap();
+        tree.push_text(group, "Label", TextVariant::Body, "h-8")
+            .unwrap();
+        let action = tree.actions_mut().register_local(|_| {});
+        let button = tree
+            .push_button(
+                group,
+                "Press",
+                ButtonVariant::Primary,
+                "w-40 h-12",
+                Some(action),
+            )
+            .unwrap();
+        let scroll = tree.push_scroll_area(group, "w-48 h-20").unwrap();
+        tree.push_text(scroll, "Pruned descendant", TextVariant::Body, "h-8")
+            .unwrap();
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                let mut app = app.borrow_mut();
+                app.set_ui_scale(1.25);
+                app.set_surface_size(800, 480, 2.0);
+                app.set_focused_node(Some(button));
+            },
+        );
+        let walk = walk.unwrap();
+        let bounds = walk.frames.get(button).unwrap();
+        let mut projection = NativeProjection::default();
+        let initial = plan(&app.borrow(), &mut projection, walk).unwrap();
+        let [group, label, button_node] = initial.nodes.as_slice() else {
+            panic!("expected only the reviewed roles: {:?}", initial.nodes);
+        };
+        assert_eq!(group.role, AccessibilityRole::Group);
+        assert_eq!(label.role, AccessibilityRole::StaticText);
+        assert_eq!(label.parent, Some(group.id));
+        assert_eq!(button_node.role, AccessibilityRole::Button);
+        assert_eq!(button_node.parent, Some(group.id));
+        assert_eq!(
+            button_node.bounds,
+            [
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height
+            ]
+            .map(|v| f64::from(v) * 1.25)
+        );
+        assert_eq!(initial.focus, Some(button_node.id));
+        assert!(button_node.focusable && button_node.pressable);
+        assert_eq!(initial.published.press_routes.get(&button), Some(&action));
+
+        let core = app.borrow().core().unwrap().clone();
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(core
+                    .borrow_mut()
+                    .tree_mut()
+                    .actions_mut()
+                    .remove(action)
+                    .is_some());
+            },
+        );
+        let no_action = plan(&app.borrow(), &mut projection, walk.unwrap()).unwrap();
+        assert_eq!(no_action.nodes[2].id, button_node.id);
+        assert!(!no_action.nodes[2].pressable);
+        assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn equal_runtime_ids_and_revisions_do_not_authorize_another_tree() {
+        let tree = AppTree::new();
+        let replacement = AppTree::new();
+        assert_eq!(tree.root(), replacement.root());
+        assert_eq!(
+            tree.subtree_revision(tree.root()),
+            replacement.subtree_revision(replacement.root())
+        );
+        let version = TreeVersion::read(&tree);
+        assert!(version.is_current(&tree));
+        assert!(!version.is_current(&replacement));
+    }
+}

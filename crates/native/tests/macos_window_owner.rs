@@ -1,7 +1,10 @@
 //! Exercise the public window API on AppKit's main thread.
 #[cfg(target_os = "macos")]
 mod appkit {
-    use mikui_native::appkit::AppKitWindow;
+    use mikui_native::appkit::{
+        AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
+        AppKitWindow,
+    };
     use std::cell::Cell;
     use std::ffi::{c_char, c_void, CStr};
 
@@ -64,6 +67,98 @@ mod appkit {
     unsafe fn send_void(window: &AppKitWindow, name: &CStr) {
         let send: unsafe extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
         send(window.as_raw().as_ptr(), sel_registerName(name.as_ptr()));
+    }
+
+    unsafe fn query<R>(object: Id, name: &CStr) -> R {
+        let send: unsafe extern "C" fn(Id, Sel) -> R =
+            std::mem::transmute(objc_msgSend as *const ());
+        send(object, sel_registerName(name.as_ptr()))
+    }
+
+    unsafe fn check_accessibility_lease(window: &AppKitWindow, other: &AppKitWindow) {
+        let view = window.content_view().as_raw().as_ptr();
+        let child = || -> Id {
+            let children: Id = query(view, c"accessibilityChildren");
+            query(children, c"firstObject")
+        };
+        let press =
+            |object| query::<Bool>(object, c"accessibilityPerformPress") != Bool::from(false);
+        assert!(child().is_null());
+        let attachment = AccessibilityAttachment::attach(window).unwrap();
+        let unrelated = AccessibilityAttachment::attach(other).unwrap();
+        assert!(AccessibilityAttachment::attach(window).is_none());
+        let mut node = AccessibilityNode {
+            id: 1,
+            parent: None,
+            role: AccessibilityRole::Button,
+            name: Some("Owned accessibility action".to_owned()),
+            help: None,
+            bounds: [20.0, 30.0, 100.0, 40.0],
+            enabled: true,
+            focusable: true,
+            pressable: true,
+        };
+        assert!(!attachment.publish(unrelated.generation().unwrap(), vec![node.clone()], None));
+        let stale = attachment.generation().unwrap();
+        post(window, NSWindowDidResizeNotification);
+        assert!(!attachment.publish(stale, vec![node.clone()], None));
+        assert!(attachment.publish(
+            attachment.generation().unwrap(),
+            vec![node.clone()],
+            Some(1)
+        ));
+        let element = query::<Id>(child(), c"retain");
+        assert!(!element.is_null());
+        assert_eq!(query::<Id>(element, c"accessibilityParent"), view);
+        assert_eq!(
+            query::<Bool>(element, c"isAccessibilityFocused"),
+            Bool::from(true)
+        );
+        assert!(press(element));
+        assert!(!press(element));
+        assert_eq!(
+            attachment.take_action(),
+            Some((1, AccessibilityAction::Press))
+        );
+        let set_focus: unsafe extern "C" fn(Id, Sel, Bool) =
+            std::mem::transmute(objc_msgSend as *const ());
+        set_focus(
+            element,
+            sel_registerName(c"setAccessibilityFocused:".as_ptr()),
+            Bool::from(true),
+        );
+        assert_eq!(
+            attachment.take_action(),
+            Some((1, AccessibilityAction::Focus))
+        );
+
+        assert!(press(element));
+        assert!(window.take_redraw_request());
+        window.set_content_size([401.0, 241.0]);
+        assert!(window.take_redraw_request());
+        assert!(attachment.take_action().is_none());
+        assert!(child().is_null());
+        assert!(!press(element));
+        node.name = Some("Updated".to_owned());
+        node.enabled = false;
+        assert!(attachment.publish(attachment.generation().unwrap(), vec![node], Some(1)));
+        assert_eq!(child(), element);
+        assert!(!press(element));
+        assert_eq!(
+            query::<Bool>(element, c"isAccessibilityFocused"),
+            Bool::from(false)
+        );
+
+        // Native close must retire the graph before the content view releases.
+        send_void(window, c"close");
+        assert!(window.is_closed());
+        assert!(attachment.generation().is_none());
+        assert!(child().is_null());
+        assert!(query::<Id>(element, c"accessibilityParent").is_null());
+        assert!(!press(element));
+        query::<()>(element, c"release");
+        assert!(unrelated.generation().is_some());
+        println!("macos_window_owner: AX lease, generation fencing and retained callbacks passed");
     }
 
     unsafe fn check_pending_resize_invalidation(window: &AppKitWindow) {
@@ -201,6 +296,9 @@ mod appkit {
         let replacement = AppKitWindow::new("Replacement", [100.0, 100.0], [400.0, 300.0]);
         replacement.request_redraw();
         assert!(replacement.take_redraw_request());
+        let accessibility_window =
+            AppKitWindow::new("Owned AX lease", [100.0, 100.0], [400.0, 240.0]);
+        unsafe { check_accessibility_lease(&accessibility_window, &replacement) };
         println!("macos_window_owner: lifecycle, backing metrics and redraw checks passed");
     }
 }

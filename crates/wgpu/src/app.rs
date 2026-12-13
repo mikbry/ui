@@ -71,6 +71,11 @@ use winit::event::MouseButton;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
 mod owner_frame_tests;
+
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+mod appkit_accessibility;
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
@@ -2597,9 +2602,16 @@ impl WgpuApp {
         // Borrow scoping: `fire` only needs `&self`, so we drop the
         // immutable borrow before re-borrowing mutably to propagate the
         // dirty bit. Holding both at once is the round-7 anti-pattern.
-        let mut ctx = core.borrow().tree().actions().fire(action_id);
+        let ctx = core.borrow().tree().actions().fire(action_id);
+        self.finish_local_action(ctx)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_local_action(&mut self, mut ctx: mikui_runtime::RuntimeCtx) -> bool {
         if ctx.is_dirty() {
-            core.borrow_mut().tree_mut().mark_dirty();
+            if let Some(core) = &self.core {
+                core.borrow_mut().tree_mut().mark_dirty();
+            }
         }
         // #569: a showcase's visible theme-toggle button just fired (its
         // `on_press` handler, run above via `actions().fire`, has no

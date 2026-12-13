@@ -13,6 +13,7 @@ CHECK(objc_registerClassPair, void (*)(Class));
 CHECK(class_addMethod, BOOL (*)(Class, SEL, IMP, const char *));
 CHECK(pthread_main_np, int (*)(void));
 CHECK(NSAccessibilityPostNotification, void (*)(id, NSAccessibilityNotificationName));
+CHECK(NSAccessibilityFrameInView, NSRect (*)(NSView *, NSRect));
 _Static_assert(sizeof(IMP) == sizeof(void *) && _Alignof(IMP) == _Alignof(void *), "IMP representation");
 _Static_assert(sizeof(BOOL) == 1 && _Alignof(BOOL) == 1, "BOOL layout");
 #if __arm64__

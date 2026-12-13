@@ -289,3 +289,35 @@ macOS require their own runs. Intel-architecture execution under Rosetta
 must be reported separately from physical Intel hardware. See the
 [resize verification record](../../docs/reports/appkit-resize-676/README.md)
 and [design gates](../../docs/design/native-windowing-676.md).
+
+## Owned WGPU accessibility
+
+Run the foreground example from a macOS desktop session with Metal:
+
+```sh
+cargo run --locked -p appkit-surface-probe --features accessibility \
+  --example accessibility -- --enable
+```
+
+The example renders a WGPU view, static text and a counter button. The button's
+native AX Focus action sets the WGPU focus and its AX Press action increments
+the visible counter. Omitting `--enable` leaves the native child lease off.
+
+Run the same executable with `--smoke` to check in-process AppKit queries and
+callbacks on a presented surface. It covers the default-off state, presentation
+failure, reciprocal hierarchy, role/name/frame, Focus and Press, duplicate
+requests, resize, same-ID tree replacement, reactivation and close. A desktop
+session is required to activate the application and acquire a visible drawable.
+
+The reusable API is `mikui_wgpu::app::AppKitAccessibility` with the
+`appkit-accessibility` feature. Construct it from an owned `AppKitWindow` and
+host-rendered `WgpuApp`, then enable it explicitly. Use `update` for host
+mutations and `redraw` for redraw requests, including native actions. Return
+success from the presentation callback after submitting and presenting that
+frame. The adapter then installs the child list and posts AppKit notifications.
+Leave the standard content view in place and use the owner boundary for tree,
+viewport and UI-scale changes. If a separate alias must change application
+state, call `invalidate` first and service the resulting redraw.
+
+See the [owner protocol](../../docs/design/native-a11y-owner-605.md) for the
+supported roles and remaining platform acceptance.
