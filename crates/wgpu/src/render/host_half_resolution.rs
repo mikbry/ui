@@ -275,6 +275,52 @@ fn embedded_half_resolution_shares_only_the_first_eligible_radius_per_call() {
 }
 
 #[test]
+fn embedded_half_resolution_ignores_panes_outside_the_scissor_for_radius_selection() {
+    let host = OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
+    let device = host.device();
+    let (snapshot, target) = targets(device, SIZE, FORMAT);
+    let mut renderer = EmbeddedRenderer::new(device, FORMAT, EmbeddedColorSpace::Linear);
+    // Both full-frame radii sample the same stripe phase. The reduced lane
+    // averages each pair and makes incorrect selection visible in readback.
+    upload(&host, &snapshot, |x, _| {
+        if x % 2 == 0 {
+            [192, 0, 0, 192]
+        } else {
+            [0; 4]
+        }
+    });
+    let visible = Backdrop {
+        rect: rect(700.0, 100.0, 460.0, 450.0),
+        corner_radii: CornerRadii::all(0.0),
+        blur_radius: 64.0,
+        tint: Color::TRANSPARENT,
+    };
+    let mut scissored = Scene::new(Size::new(1920.0, 1080.0));
+    scissored.push_clip(rect(0.0, 0.0, 320.0, 1080.0));
+    scissored.push(Primitive::Backdrop(Backdrop {
+        rect: rect(400.0, 100.0, 240.0, 450.0),
+        blur_radius: 128.0,
+        ..visible
+    }));
+    scissored.pop_clip();
+    scissored.push(Primitive::Backdrop(visible));
+
+    let mut control = Scene::new(Size::new(1920.0, 1080.0));
+    control.push(Primitive::Backdrop(visible));
+    let expected = render(&host, &mut renderer, &snapshot, &target, &control, HALF);
+    let full = render(&host, &mut renderer, &snapshot, &target, &control, FULL);
+    assert_ne!(
+        pixel(&expected, SIZE.0, 900, 350),
+        pixel(&full, SIZE.0, 900, 350)
+    );
+    let actual = render(&host, &mut renderer, &snapshot, &target, &scissored, HALF);
+    assert!(
+        actual == expected,
+        "clipped pane claimed the radius of the visible pane"
+    );
+}
+
+#[test]
 #[ignore = "explicit GPU timing and actual-pass count for the production policy"]
 fn profile_embedded_half_resolution() {
     use crate::render::embedded::StudyPassTiming;

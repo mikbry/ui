@@ -696,7 +696,7 @@ fn host_region_bounds(
     dpr: f32,
     size: (u32, u32),
 ) -> Option<(u32, u32, u32, u32)> {
-    if !visible_screen_panel(panel, dpr, size)
+    if !screen_panel_overlaps(panel, dpr, (0, 0, size.0, size.1))
         || !(16.0..=128.0).contains(&(panel.blur_radius * dpr))
     {
         return None;
@@ -707,8 +707,9 @@ fn host_region_bounds(
         .then_some(bounds)
 }
 
-fn visible_screen_panel(panel: &Backdrop, dpr: f32, size: (u32, u32)) -> bool {
+fn screen_panel_overlaps(panel: &Backdrop, dpr: f32, scissor: (u32, u32, u32, u32)) -> bool {
     let rect = panel.rect;
+    let (x, y, width, height) = scissor;
     [
         rect.origin.x,
         rect.origin.y,
@@ -732,12 +733,12 @@ fn visible_screen_panel(panel: &Backdrop, dpr: f32, size: (u32, u32)) -> bool {
         && rect.size.width > 0.0
         && rect.size.height > 0.0
         && dpr > 0.0
-        && size.0 > 0
-        && size.1 > 0
-        && rect.origin.x * dpr < size.0 as f32
-        && rect.origin.y * dpr < size.1 as f32
-        && (rect.origin.x + rect.size.width) * dpr > 0.0
-        && (rect.origin.y + rect.size.height) * dpr > 0.0
+        && width > 0
+        && height > 0
+        && rect.origin.x * dpr < (x + width) as f32
+        && rect.origin.y * dpr < (y + height) as f32
+        && (rect.origin.x + rect.size.width) * dpr > x as f32
+        && (rect.origin.y + rect.size.height) * dpr > y as f32
 }
 
 fn selective_horizontal_bounds(

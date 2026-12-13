@@ -1,6 +1,6 @@
 //! One shared half-resolution blur of the immutable host snapshot.
 
-use super::{create_scratch_view, visible_screen_panel, BackdropBlur, BackdropCompositeTarget};
+use super::{create_scratch_view, screen_panel_overlaps, BackdropBlur, BackdropCompositeTarget};
 use super::{BlurParams, CompositeVertex};
 use crate::Backdrop;
 use std::sync::OnceLock;
@@ -189,7 +189,7 @@ impl BackdropBlur {
         if !self.host_half_resolution
             || !(64.0..=128.0).contains(&radius)
             || frame.radius.is_some_and(|prepared| prepared != radius)
-            || !visible_screen_panel(panel, dpr, (self.width, self.height))
+            || !screen_panel_overlaps(panel, dpr, scissor)
         {
             return false;
         }

@@ -10,7 +10,8 @@ The half-resolution policy accepts matching linear RGBA8 textures with even
 physical dimensions from 1920×1080 through 3840×2160, tested independently
 on each axis, and uniform DPR between 1 and 4. A visible, untransformed
 screen-space pane is eligible at a physical radius of 64–128 pixels. The
-first eligible pane with a nonempty scissor selects the radius for the call.
+first eligible pane whose bounds intersect its active scissor selects the
+radius for the call.
 Other eligible panes with the same physical radius share its filtered
 snapshot. Other radii, exterior halos, panes in transform scopes, and valid
 snapshot targets outside the tier's limits use the established full-frame
