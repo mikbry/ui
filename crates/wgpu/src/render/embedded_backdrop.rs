@@ -4,8 +4,7 @@ use super::{EmbeddedColorSpace, EmbeddedRenderer};
 use crate::Scene;
 use mikui_text::TextSystem;
 
-/// Per-call horizontal blur policy for an explicit host snapshot.
-/// All variants preserve the full-resolution kernel, scratch and composition.
+/// Per-call blur policy for an explicit host snapshot.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum EmbeddedBackdropPolicy {
     /// Established full-frame horizontal pass, including for all existing calls.
@@ -19,6 +18,18 @@ pub enum EmbeddedBackdropPolicy {
     /// Other adapters, formats, extents, scales and panes use `FullFrame`.
     /// No allocation reduction or host frame-budget guarantee is implied.
     MetalM4Max4kRegions,
+    /// Opt into approximate half-resolution blur with full-resolution pane coverage.
+    ///
+    /// Requires even physical extents from 1920×1080 through 3840×2160
+    /// (inclusive on each axis), linear RGBA8 source/output and uniform DPR
+    /// in 1..=4. Only visible, untransformed screen-space panes at
+    /// physical radii 64..=128 qualify. The first eligible radius gets one
+    /// shared filter chain per call. Panes at other radii and unsupported
+    /// inputs use `FullFrame` after the usual snapshot validation.
+    ///
+    /// Bilinear reduction and reconstruction soften fine detail and can
+    /// visibly differ from the full-resolution kernel on periodic content.
+    HalfResolutionLargeRadius,
 }
 
 fn measured_adapter(backend: wgpu::Backend, name: &str) -> bool {
@@ -38,6 +49,24 @@ fn exact_4k_target(
         && destination == wgpu::TextureFormat::Rgba8Unorm
         && sx == sy
         && [1.0, 4.0].contains(&sx)
+}
+
+fn half_resolution_target(
+    (width, height): (u32, u32),
+    viewport: crate::Size,
+    source: wgpu::TextureFormat,
+    destination: wgpu::TextureFormat,
+) -> bool {
+    let sx = width as f32 / viewport.width;
+    let sy = height as f32 / viewport.height;
+    (1920..=3840).contains(&width)
+        && (1080..=2160).contains(&height)
+        && width % 2 == 0
+        && height % 2 == 0
+        && source == wgpu::TextureFormat::Rgba8Unorm
+        && destination == wgpu::TextureFormat::Rgba8Unorm
+        && sx == sy
+        && (1.0..=4.0).contains(&sx)
 }
 
 /// A full-frame host snapshot and a separate output texture.
@@ -238,23 +267,32 @@ impl EmbeddedRenderer {
     ) -> Result<(), EmbeddedBackdropError> {
         target.validate(self, scene)?;
         let size = (target.destination.width(), target.destination.height());
+        let half_resolution = policy == EmbeddedBackdropPolicy::HalfResolutionLargeRadius
+            && half_resolution_target(
+                size,
+                scene.viewport,
+                target.source.format(),
+                target.destination.format(),
+            );
         if scene.primitives.iter().any(|primitive| {
             matches!(
                 primitive,
                 crate::Primitive::Backdrop(_) | crate::Primitive::BackdropWithShadow { .. }
             )
         }) {
-            if let Some(blur) = &mut self.backdrop {
-                blur.resize(device, size.0, size.1);
-            } else {
-                self.backdrop = Some(super::super::backdrop::BackdropBlur::new(
+            let blur = self.backdrop.get_or_insert_with(|| {
+                super::super::backdrop::BackdropBlur::new_lazy(
                     device,
                     self.target_format,
                     size.0,
                     size.1,
                     1,
                     &self.clip_mask_bind_group_layout,
-                ));
+                )
+            });
+            blur.resize_lazy(size.0, size.1);
+            if !half_resolution {
+                blur.full_scratch(device);
             }
         }
         if let Some(blur) = &mut self.backdrop {
@@ -266,6 +304,7 @@ impl EmbeddedRenderer {
             };
             #[cfg(all(test, feature = "gpu-tests"))]
             let adapter_fits = adapter_fits || self.study_host_4k_replay;
+            blur.host_half_resolution = half_resolution;
             blur.host_region_4k = policy == EmbeddedBackdropPolicy::MetalM4Max4kRegions
                 && adapter_fits
                 && exact_4k_target(
@@ -305,6 +344,7 @@ impl EmbeddedRenderer {
         );
         if let Some(blur) = &mut self.backdrop {
             blur.host_region_4k = false;
+            blur.host_half_resolution = false;
         }
         Ok(())
     }
@@ -314,6 +354,8 @@ impl EmbeddedRenderer {
     /// uniforms/vertices, clip buffers, pipelines and driver overhead.
     /// Old frame counters remain per-call allocations; this is retained
     /// storage, including on an empty or legacy call after blur was used.
+    /// The half-resolution tier uses two quarter-area textures. Both
+    /// scratch types are retained if used at the same extent.
     pub fn backdrop_scratch_bytes(&self) -> u64 {
         self.backdrop
             .as_ref()
@@ -330,6 +372,53 @@ impl EmbeddedRenderer {
 #[cfg(test)]
 mod policy_tests {
     use super::*;
+
+    #[test]
+    fn half_resolution_checks_extent_format_and_scale() {
+        let rgba = wgpu::TextureFormat::Rgba8Unorm;
+        for size in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+            for dpr in [1.0, 1.5, 2.0, 4.0] {
+                assert!(half_resolution_target(
+                    size,
+                    crate::Size::new(size.0 as f32 / dpr, size.1 as f32 / dpr),
+                    rgba,
+                    rgba,
+                ));
+            }
+        }
+        for size in [
+            (1918, 1080),
+            (1920, 1078),
+            (1921, 1080),
+            (1920, 1081),
+            (3842, 2160),
+            (3840, 2162),
+        ] {
+            assert!(!half_resolution_target(
+                size,
+                crate::Size::new(size.0 as f32, size.1 as f32),
+                rgba,
+                rgba,
+            ));
+        }
+        let size = (1920, 1080);
+        let viewport = crate::Size::new(1920.0, 1080.0);
+        for unsupported in [
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Bgra8Unorm,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        ] {
+            assert!(!half_resolution_target(size, viewport, unsupported, rgba));
+            assert!(!half_resolution_target(size, viewport, rgba, unsupported));
+        }
+        for viewport in [
+            crate::Size::new(1920.0, 540.0),
+            crate::Size::new(3840.0, 2160.0),
+            crate::Size::new(384.0, 216.0),
+        ] {
+            assert!(!half_resolution_target(size, viewport, rgba, rgba));
+        }
+    }
 
     #[test]
     fn adapter_policy_does_not_generalize() {
