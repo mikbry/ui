@@ -23,6 +23,10 @@ unicode-width = { workspace = true }
 unicode-segmentation = { workspace = true }
 
 [[example]]
+name = "date_picker"
+test = true
+
+[[example]]
 name = "worker_ingress"
 test = true
 
