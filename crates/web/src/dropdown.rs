@@ -1,6 +1,6 @@
 //! Owned DOM Dropdown recipe for #597, using the #271 contract.
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
     rc::{Rc, Weak},
 };
@@ -27,6 +27,10 @@ struct Layer {
 impl Layer {
     fn top(&self) -> Option<Rc<RefCell<Projection>>> {
         let id = self.stack.borrow().top_node()?;
+        self.mount(id)
+    }
+
+    fn mount(&self, id: NodeId) -> Option<Rc<RefCell<Projection>>> {
         self.mounts.borrow().get(&id)?.upgrade()
     }
 }
@@ -64,11 +68,7 @@ impl WebDropdownLayer {
             let callback = Closure::wrap(Box::new(move |event: Event| {
                 let Some(layer) = weak.upgrade() else { return };
                 let Some(top) = layer.top() else { return };
-                // Programmatic focus during a projection update is synchronous.
-                let Ok(mut p) = top.try_borrow_mut() else {
-                    return;
-                };
-                let result = (|| {
+                Projection::update(&top, |p| {
                     if name == "resize" || name == "scroll" {
                         return p.place();
                     }
@@ -101,10 +101,7 @@ impl WebDropdownLayer {
                         p.focus_entered(target.as_ref().unwrap())?;
                     }
                     Ok(())
-                })();
-                if let Err(error) = result {
-                    web_sys::console::error_1(&error);
-                }
+                });
             }) as Box<dyn FnMut(Event)>);
             let target: EventTarget = target;
             target.add_event_listener_with_callback_and_bool(
@@ -201,6 +198,7 @@ impl Popup {
 struct Projection {
     model: Dropdown,
     layer: Rc<Layer>,
+    alive: Rc<Cell<bool>>,
     node: NodeId,
     binding: OverlayBinding,
     root: HtmlElement,
@@ -209,12 +207,38 @@ struct Projection {
     submenus: BTreeMap<usize, Popup>,
 }
 impl Projection {
+    fn update(projection: &RefCell<Self>, action: impl FnOnce(&mut Self) -> Result<(), JsValue>) {
+        // A DOM focus change can run another mount's listeners synchronously.
+        let Ok(mut p) = projection.try_borrow_mut() else {
+            return;
+        };
+        if !p.alive.get() {
+            return;
+        }
+        let result = action(&mut p);
+        let reconciled = p.reconcile();
+        if let Err(error) = result.and(reconciled) {
+            web_sys::console::error_1(&error);
+        }
+    }
+
+    fn reconcile(&mut self) -> Result<(), JsValue> {
+        // A peer may have removed our stack entry while this update held a
+        // borrow. Only this mount's model and DOM need to catch up.
+        if self.model.is_open() && !self.is_top() {
+            self.close(false)?;
+        }
+        Ok(())
+    }
+
     fn is_top(&self) -> bool {
-        self.model.is_open() && self.layer.stack.borrow().top_node() == Some(self.node)
+        self.alive.get()
+            && self.model.is_open()
+            && self.layer.stack.borrow().top_node() == Some(self.node)
     }
 
     fn place(&self) -> Result<(), JsValue> {
-        if !self.model.is_open() {
+        if !self.is_top() {
             return Ok(());
         }
         let window = self.layer.document.default_view().unwrap();
@@ -246,6 +270,9 @@ impl Projection {
         Ok(())
     }
     fn focus_menu(&self) -> Result<(), JsValue> {
+        if !self.is_top() {
+            return Ok(());
+        }
         if let Some(owner) = self.model.active_submenu() {
             self.submenus[&owner].focus(
                 self.model
@@ -256,6 +283,35 @@ impl Projection {
             self.popup.focus(self.model.selected_index())
         }
     }
+    fn focus_trigger(&self) -> Result<(), JsValue> {
+        if self.alive.get()
+            && self.trigger.is_connected()
+            && self.layer.stack.borrow().top_node().is_none()
+        {
+            self.trigger.focus()?;
+        }
+        Ok(())
+    }
+
+    fn key_targets_selection(&self, event: &Event) -> bool {
+        let (popup, index, disabled) = if let Some(owner) = self.model.active_submenu() {
+            let menu = self.model.submenu(owner).unwrap();
+            let Some(index) = menu.selected_index() else {
+                return false;
+            };
+            (&self.submenus[&owner], index, menu.is_item_disabled(index))
+        } else {
+            let Some(index) = self.model.selected_index() else {
+                return false;
+            };
+            (&self.popup, index, self.model.is_item_disabled(index))
+        };
+        let row = &popup.rows[index];
+        !disabled
+            && event.target().as_ref() == Some(row.as_ref())
+            && self.layer.document.active_element().as_ref() == Some(row.as_ref())
+    }
+
     fn focus_entered(&mut self, target: &Node) -> Result<(), JsValue> {
         if let Some(owner) = self.model.active_submenu() {
             let popup = &self.submenus[&owner];
@@ -276,11 +332,6 @@ impl Projection {
         self.sync()
     }
     fn open(&mut self, last: bool) -> Result<(), JsValue> {
-        if let Some(other) = self.layer.top() {
-            if let Ok(mut other) = other.try_borrow_mut() {
-                other.close(false)?;
-            }
-        }
         let selected = if last {
             (0..self.model.len())
                 .rev()
@@ -291,12 +342,28 @@ impl Projection {
         if let Some(i) = selected {
             self.model.select_index(i);
         }
-        self.binding.open(
-            &mut self.layer.stack.borrow_mut(),
-            &mut self.model,
-            Rect::new(Point::new(0.0, 0.0), Size::ZERO),
-            vec![self.node],
-        );
+        let displaced = {
+            let mut stack = self.layer.stack.borrow_mut();
+            let displaced = stack.top_node().filter(|&node| node != self.node);
+            if let Some(node) = displaced {
+                stack.remove(node);
+            }
+            self.binding.open(
+                &mut stack,
+                &mut self.model,
+                Rect::new(Point::new(0.0, 0.0), Size::ZERO),
+                vec![self.node],
+            );
+            displaced
+        };
+        if let Some(other) = displaced.and_then(|node| self.layer.mount(node)) {
+            if let Ok(mut other) = other.try_borrow_mut() {
+                other.reconcile()?;
+            }
+        }
+        if !self.is_top() {
+            return Ok(());
+        }
         self.model.focus();
         self.sync()?;
         self.place()?;
@@ -308,7 +375,7 @@ impl Projection {
         self.model.blur();
         self.sync()?;
         if return_focus {
-            self.trigger.focus()?;
+            self.focus_trigger()?;
         }
         Ok(())
     }
@@ -323,15 +390,24 @@ impl Projection {
             // it, and remove only our entry afterward (a new top may exist).
             self.model.confirm();
             let refocus = if self.model.is_open() {
-                None
+                false
             } else {
+                // Hiding the popup can clear focus, so check the callback's
+                // destination while its rows are still visible.
+                let focus_inside = self
+                    .layer
+                    .document
+                    .active_element()
+                    .is_some_and(|active| self.root.contains(Some(&active)));
                 self.layer
                     .stack
                     .borrow_mut()
                     .remove(self.node)
                     .and_then(|entry| entry.trigger)
+                    .is_some()
+                    && focus_inside
             };
-            (true, refocus.is_some())
+            (true, refocus)
         } else if matches!(key, Key::Left | Key::Right) || (key == Key::Escape && child.is_some()) {
             if let Some(key) = key.as_str() {
                 self.model.handle_key_down(key);
@@ -358,8 +434,8 @@ impl Projection {
                 self.place()?;
             }
             self.focus_menu()?;
-        } else if refocus && self.layer.stack.borrow().top_node().is_none() {
-            self.trigger.focus()?;
+        } else if refocus {
+            self.focus_trigger()?;
         }
         Ok(())
     }
@@ -431,6 +507,7 @@ impl Drop for Projection {
 /// mount's dismissal scope and are limited to one child level.
 pub struct WebDropdown {
     projection: Rc<RefCell<Projection>>,
+    alive: Rc<Cell<bool>>,
     listeners: Vec<Listener>,
 }
 impl WebDropdown {
@@ -479,9 +556,11 @@ impl WebDropdown {
         }
         root.append_child(&trigger)?;
         root.append_child(&popup.element)?;
+        let alive = Rc::new(Cell::new(true));
         let projection = Rc::new(RefCell::new(Projection {
             model,
             layer: layer.0.clone(),
+            alive: alive.clone(),
             node,
             binding: OverlayBinding::new(node, node),
             root,
@@ -496,6 +575,7 @@ impl WebDropdown {
             .insert(node, Rc::downgrade(&projection));
         let mut owner = Self {
             projection,
+            alive,
             listeners: Vec::new(),
         };
         owner.projection.borrow().sync()?;
@@ -554,16 +634,9 @@ impl WebDropdown {
                 return Ok(());
             }
             if let Some(key) = crate::overlay::from_dom_key_str(&k.key()) {
-                // Assistive technology can focus a disabled row directly.
-                // Opening or confirming must follow the focused row.
-                if (key.is_activation() || key == Key::Right)
-                    && event
-                        .target()
-                        .and_then(|t| t.dyn_into::<HtmlElement>().ok())
-                        .is_some_and(|t| {
-                            t.get_attribute("aria-disabled").as_deref() == Some("true")
-                        })
-                {
+                // An earlier capture listener may have moved focus, including
+                // between levels. Only the original, still-focused row may act.
+                if (key.is_activation() || key == Key::Right) && !p.key_targets_selection(event) {
                     event.prevent_default();
                     event.stop_propagation();
                     return Ok(());
@@ -607,12 +680,7 @@ impl WebDropdown {
         let weak = Rc::downgrade(&self.projection);
         let callback = Closure::wrap(Box::new(move |event: Event| {
             let Some(p) = weak.upgrade() else { return };
-            let Ok(mut p) = p.try_borrow_mut() else {
-                return;
-            };
-            if let Err(error) = action(&mut p, &event) {
-                web_sys::console::error_1(&error);
-            }
+            Projection::update(&p, |p| action(p, &event));
         }) as Box<dyn FnMut(Event)>);
         target.add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())?;
         self.listeners.push((target, name, callback, false));
@@ -630,6 +698,7 @@ impl WebDropdown {
 }
 impl Drop for WebDropdown {
     fn drop(&mut self) {
+        self.alive.set(false);
         remove_listeners(&mut self.listeners);
         // An in-flight listener retains the projection until its model/stack
         // borrows have ended. Its Drop then detaches the DOM and overlay, so

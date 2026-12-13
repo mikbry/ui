@@ -129,9 +129,7 @@ impl Dropdown {
             return;
         }
         if let Some(menu) = self.submenus.get_mut(&owner) {
-            if let Some(index) = menu.items().iter().position(|item| !item.is_disabled()) {
-                menu.select_index(index);
-            }
+            menu.select_first_enabled();
             self.active_submenu = Some(owner);
         }
     }
@@ -307,11 +305,12 @@ mod tests {
         let actions = Rc::new(RefCell::new(Vec::new()));
         let child_actions = actions.clone();
         let root_actions = actions.clone();
-        let child = MenuList::builder()
+        let mut child = MenuList::builder()
             .item_disabled("Unavailable")
             .items(["Copy", "Save"])
             .on_select(move |i| child_actions.borrow_mut().push(("child", i)))
             .build();
+        child.select_index(0);
         let mut menu = Dropdown::builder()
             .items(["Open", "Print"])
             .submenu("Export", child)
@@ -374,12 +373,17 @@ mod tests {
 
     #[test]
     fn disabled_branches_and_unavailable_child_actions_cannot_confirm() {
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let child_actions = actions.clone();
+        let mut unavailable = MenuList::builder()
+            .item_disabled("Leaf")
+            .on_select(move |i| child_actions.borrow_mut().push(i))
+            .build();
+        unavailable.select_index(0);
+        assert_eq!(unavailable.selected_index(), Some(0));
         let mut menu = Dropdown::builder()
             .submenu_disabled("Disabled", MenuList::builder().item("Leaf").build())
-            .submenu(
-                "Unavailable",
-                MenuList::builder().item_disabled("Leaf").build(),
-            )
+            .submenu("Unavailable", unavailable)
             .submenu("Empty", MenuList::builder().build())
             .build();
         KeyboardInteractable::handle_key_down(&mut menu, "ArrowRight");
@@ -391,14 +395,17 @@ mod tests {
             menu.select_index(owner);
             menu.confirm();
             assert_eq!(menu.active_submenu(), Some(owner));
+            assert_eq!(menu.submenu(owner).unwrap().selected_index(), None);
             assert!(!menu.select_submenu_index(owner, 0));
             KeyboardInteractable::handle_key_down(&mut menu, "ArrowDown");
             menu.confirm();
+            assert_eq!(menu.submenu(owner).unwrap().selected_index(), None);
             assert_eq!(menu.active_submenu(), Some(owner));
             assert!(menu.is_open());
         }
         menu.close();
         assert_eq!(menu.active_submenu(), None);
+        assert!(actions.borrow().is_empty());
     }
 
     #[test]

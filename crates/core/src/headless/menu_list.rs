@@ -128,6 +128,10 @@ impl MenuList {
         }
     }
 
+    pub(super) fn select_first_enabled(&mut self) {
+        self.state.selected_index = self.items.iter().position(|item| !item.disabled);
+    }
+
     /// Whether `index` is a disabled item. Renderers use this to dim a
     /// disabled row; out-of-range is reported as not disabled.
     pub fn is_item_disabled(&self, index: usize) -> bool {

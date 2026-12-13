@@ -13,7 +13,8 @@ Use `Dropdown::builder().submenu(label, menu_list)` to add a root branch.
 Each child `MenuList` owns its own actions and receives its local row indices
 in `on_select`. The root callback receives root row indices. Opening a
 branch runs neither callback. Choosing a leaf closes both levels and
-returns focus to the root trigger.
+returns focus to the root trigger if the owner survives and the callback
+leaves focus inside the mount.
 
 Create one `WebDropdownLayer` for the document and pass it to every independent
 mount. Each owner creates its own native trigger button, menu and rows. The
@@ -75,6 +76,8 @@ that stops pointerdown and prevents native focus; the second moves focus
 without any outside pointer event and stops focusin. Cross-mount actions
 destroy another mounted owner and synchronously activate another menu via
 Enter, Space and pointer input. All cases run in the default full fixture.
+The review regressions also run individually with `--case=stale-key-target`,
+`--case=focus-peer`, `--case=callback-focus` and `--case=callback-drop`.
 
 ## Remaining scope on #597
 

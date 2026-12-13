@@ -2,7 +2,7 @@
 use mikui_core::headless::{Dropdown, MenuList};
 use mikui_web::dropdown::{WebDropdown, WebDropdownLayer};
 use std::cell::RefCell;
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::{prelude::*, JsCast};
 thread_local! { static MENUS: RefCell<Vec<Option<WebDropdown>>> = const { RefCell::new(Vec::new()) }; }
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
@@ -23,6 +23,7 @@ pub fn start() -> Result<(), JsValue> {
         "pointer-victim",
         "nested",
         "nested-peer",
+        "review-actions",
     ] {
         let model = match id {
             "disabled" => Dropdown::builder().item_disabled("Unavailable").build(),
@@ -31,6 +32,27 @@ pub fn start() -> Result<(), JsValue> {
                 .item("Remove this menu")
                 .on_select(|_| unmount(4))
                 .build(),
+            "review-actions" => {
+                let focus_after: web_sys::HtmlElement =
+                    document.get_element_by_id("after").unwrap().dyn_into()?;
+                let index = menus.len();
+                Dropdown::builder()
+                    .submenu(
+                        "Actions",
+                        MenuList::builder()
+                            .items(["Focus after menus", "Remove this menu"])
+                            .on_select(move |i| {
+                                record_action("review-actions", i);
+                                if i == 0 {
+                                    focus_after.focus().unwrap();
+                                } else {
+                                    unmount(index);
+                                }
+                            })
+                            .build(),
+                    )
+                    .build()
+            }
             "nested" | "nested-peer" => Dropdown::builder()
                 .submenu(
                     "Export",
@@ -58,6 +80,11 @@ pub fn start() -> Result<(), JsValue> {
                         .on_select(move |i| record_action(&format!("{id}-more"), i))
                         .build(),
                 )
+                .submenu("All disabled", {
+                    let mut menu = MenuList::builder().item_disabled("Unavailable").build();
+                    menu.select_index(0);
+                    menu
+                })
                 .on_select(move |i| record_action(id, i))
                 .build(),
             "cross-enter" | "cross-space" | "cross-pointer" => Dropdown::builder()
@@ -97,7 +124,6 @@ pub fn start() -> Result<(), JsValue> {
 }
 
 fn click_trigger(id: &str) {
-    use wasm_bindgen::JsCast;
     web_sys::window()
         .unwrap()
         .document()
