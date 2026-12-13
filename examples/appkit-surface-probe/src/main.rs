@@ -11,6 +11,13 @@ mod gpu {
         AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
     };
 
+    #[derive(Debug, PartialEq)]
+    pub enum FrameOutcome {
+        Presented(Metrics),
+        ZeroExtent,
+        Occluded,
+    }
+
     // Field order releases the surface before queue/device. The child borrow
     // and main-thread marker also constrain destruction, including unwinding.
     pub struct SurfaceLease<'child> {
@@ -73,21 +80,12 @@ mod gpu {
             }
         }
 
-        pub fn frame(
-            &mut self,
-            stage: &str,
-            round: usize,
-            require_retina: bool,
-        ) -> Option<Metrics> {
-            self.try_frame(stage, round, require_retina)
-                .expect("drawable unavailable")
-        }
         pub fn try_frame(
             &mut self,
             stage: &str,
             round: usize,
             require_retina: bool,
-        ) -> Result<Option<Metrics>, String> {
+        ) -> Result<FrameOutcome, String> {
             // A lease can survive a host's session revocation through interior
             // state. Check its immutable provenance before configure/acquire.
             self.child.check()?;
@@ -111,7 +109,7 @@ mod gpu {
             let height = metrics.backing.height.round() as u32;
             if width == 0 || height == 0 {
                 println!("surface_probe round {round} stage={stage}: zero backing; configure/acquire/present skipped");
-                return Ok(None);
+                return Ok(FrameOutcome::ZeroExtent);
             }
             assert!(width <= self.device.limits().max_texture_dimension_2d);
             assert!(height <= self.device.limits().max_texture_dimension_2d);
@@ -132,6 +130,7 @@ mod gpu {
             println!("surface_probe round {round} stage={stage}: observed={metrics:?} configured={width}x{height} layer={:?}; acquiring drawable", self.child.layer_metrics());
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+                wgpu::CurrentSurfaceTexture::Occluded => return Ok(FrameOutcome::Occluded),
                 other => return Err(format!("drawable unavailable at {stage}: {other:?}")),
             };
             let texture_extent = frame.texture.size();
@@ -197,7 +196,7 @@ mod gpu {
             assert_eq!(self.child.layer_metrics(), (expected, metrics.scale));
             self.frames += 1;
             println!("surface_probe round {round} stage={stage} frame={} configurations={}: metrics={metrics:?} configured={}x{} layer={:?} texture={texture_extent:?} submitted=1 presented=1 GPU-complete", self.frames, self.configurations, self.config.width, self.config.height, self.child.layer_metrics());
-            Ok(Some(metrics))
+            Ok(FrameOutcome::Presented(metrics))
         }
     }
 }
@@ -233,6 +232,7 @@ fn main() {
 #[cfg(all(target_os = "macos", feature = "surface"))]
 fn surface(args: Vec<String>) {
     use appkit::{Child, Host, MainThread, Pool, Size};
+    use gpu::FrameOutcome;
     use std::time::{Duration, Instant};
     assert!(
         args.iter().all(|arg| matches!(
@@ -269,9 +269,12 @@ fn surface(args: Vec<String>) {
         let mut surface = gpu::SurfaceLease::attach(&instance, child.surface_target());
         let mut draw = |stage: &str| {
             child.assert_attached(&original);
-            let metrics = surface
-                .frame(stage, round, require_retina)
-                .expect("scripted size is nonzero");
+            let outcome = surface
+                .try_frame(stage, round, require_retina)
+                .expect("drawable unavailable");
+            let FrameOutcome::Presented(metrics) = outcome else {
+                panic!("scripted frame at {stage} did not present: {outcome:?}");
+            };
             child.assert_attached(&original);
             metrics
         };
@@ -340,18 +343,41 @@ fn surface(args: Vec<String>) {
         assert_eq!(draw("restore").logical, first.logical);
         assert_eq!(surface.frames, 17);
         assert_eq!(surface.configurations, 17);
-        // Bounded observation also redraws a changed actual size while the
-        // operator examines the window. No scheduler or tracking-mode claim.
+        // The scripted frames already consumed the latest size. Subsequent
+        // frames follow the owner's coalesced AppKit notifications.
+        host.take_visible_redraw_request();
+        let draw_observed_change = |surface: &mut gpu::SurfaceLease<'_>| {
+            host.take_visible_redraw_request().then(|| {
+                surface
+                    .try_frame("observed-change", round, require_retina)
+                    .expect("drawable unavailable")
+            })
+        };
+        if !interactive && round == 0 {
+            let counters = (surface.frames, surface.configurations);
+            host.order_window(false);
+            host.pump(Duration::from_millis(100));
+            assert!(host.is_occluded());
+            host.resize(latest);
+            assert_eq!(draw_observed_change(&mut surface), None);
+            assert_eq!((surface.frames, surface.configurations), counters);
+
+            host.order_window(true);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while host.is_occluded() && Instant::now() < deadline {
+                host.pump(Duration::from_millis(20));
+            }
+            assert!(!host.is_occluded(), "restored window stayed occluded");
+            let Some(FrameOutcome::Presented(metrics)) = draw_observed_change(&mut surface) else {
+                panic!("visible window did not present its deferred redraw");
+            };
+            assert_eq!(metrics.logical, latest);
+        }
         let deadline = Instant::now() + Duration::from_millis(if interactive { 5000 } else { 100 });
-        let mut last = child.metrics();
         while Instant::now() < deadline {
             host.pump(Duration::from_millis(20));
             child.assert_attached(&original);
-            if child.metrics() != last {
-                if let Some(metrics) = surface.frame("observed-change", round, require_retina) {
-                    last = metrics;
-                }
-            }
+            draw_observed_change(&mut surface);
         }
         println!("surface_probe round {round}: frames={} configurations={}; attached host ownership preserved", surface.frames, surface.configurations);
         drop(surface);

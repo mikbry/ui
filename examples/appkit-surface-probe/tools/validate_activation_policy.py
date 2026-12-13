@@ -4,7 +4,7 @@
 Needs the installed Apple SDK and a Rust compiler with both Darwin std targets.
 Exit 3 means the native foreground qualification was unavailable. Observation
 mode preserves every child failure and never counts a blocked run as a pass.
-No Cargo dependencies, policy repair, retries or desktop setting changes.
+No external dependencies, policy repair, retries or desktop setting changes.
 """
 import argparse
 import hashlib
@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+from validate_text_input import native_rlib
 
 ROOT = Path(__file__).resolve().parents[3]
 TOOLS = Path(__file__).resolve().parent
@@ -78,8 +79,9 @@ def main():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         hashes["baseline/" + name] = hashlib.sha256(data).hexdigest()
-    for path in sorted((ROOT / SOURCE).rglob("*.rs")):
-        hashes["current/" + str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    for source in [ROOT / SOURCE, ROOT / "crates/native/src"]:
+        for path in sorted(source.rglob("*.rs")):
+            hashes["current/" + str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
     for path in [TOOLS / "policy_session.m", TOOLS / "policy_observer.m", Path(__file__)]:
         hashes[str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
     (out / "sources.json").write_text(json.dumps(dict(baseline=baseline, sha256=hashes), indent=2) + "\n")
@@ -98,12 +100,17 @@ def main():
                     "-o", directory / "observer.dylib"]):
                 raise SystemExit(1)
         run(cpu + "-native-status", [driver, "--status"])
+        target = rust + "-apple-darwin"
+        library = directory / "libmikui_native.rlib"
+        if run(cpu + "-current-std-lib", native_rlib(library, target)):
+            raise SystemExit(1)
         for variant, source in [("baseline", out / "baseline" / SOURCE), ("current", ROOT / SOURCE)]:
             binary = directory / variant / "appkit-surface-probe"
             binary.parent.mkdir(exist_ok=True)
+            extern = ["--extern", f"mikui_native={library}"] if variant == "current" else []
             if run(cpu + "-" + variant + "-std-build", ["rustc", "--edition", "2021", "-D", "warnings",
-                    "-C", "debuginfo=0", "-C", "linker=" + CLANG, "--target", rust + "-apple-darwin",
-                    source / "main.rs", "-o", binary]):
+                    "-C", "debuginfo=0", "-C", "linker=" + CLANG, "--target", target,
+                    *extern, source / "main.rs", "-o", binary]):
                 raise SystemExit(1)
             run(cpu + "-" + variant + "-slices", ["/usr/bin/lipo", "-archs", binary])
             binaries[cpu, variant] = binary

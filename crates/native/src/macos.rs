@@ -36,6 +36,8 @@ type NSUInteger = usize;
 #[allow(non_camel_case_types)]
 type CGFloat = f64;
 
+pub(crate) mod window;
+
 /// `BOOL`'s underlying representation differs by architecture: real C
 /// `bool` (1 byte, `0`/`1`) on arm64, `signed char` on x86_64 (kept for
 /// ABI compatibility with older 32-bit-era code) — see

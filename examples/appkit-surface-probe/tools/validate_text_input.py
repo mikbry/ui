@@ -15,6 +15,14 @@ ROOT = Path(__file__).resolve().parents[3]
 TOOLS = Path(__file__).resolve().parent
 
 
+def native_rlib(output, target=None):
+    command = ["rustc", "--edition", "2021", "--crate-name", "mikui_native",
+               "--crate-type", "rlib", "-D", "warnings"]
+    if target:
+        command += ["--target", target]
+    return [*command, str(ROOT / "crates/native/src/lib.rs"), "-o", str(output)]
+
+
 def matrix():
     aggregate = ["--workspace", "--exclude", "console-showcase", "--exclude", "web-showcase",
                  "--exclude", "native-showcase", "--exclude", "mikui-py"]
@@ -74,8 +82,7 @@ def proof(out, rosetta):
     if rosetta:
         steps.append(("rosetta", ["/usr/bin/arch", "-x86_64", "/usr/sbin/sysctl", "-in", "sysctl.proc_translated"]))
         architectures.append("x86_64")
-    # Compile exactly the private handwritten native modules with std only. This
-    # additionally establishes that this input proof needs no binding dependency.
+    # Compile the handwritten modules with the dependency-free window owner.
     entry = out / "native_only.rs"
     entry.write_text('#![allow(dead_code)]\n' +
                      f'#[path = "{ROOT / "examples/appkit-surface-probe/src/chrome.rs"}"] mod chrome;\n' +
@@ -85,13 +92,15 @@ def proof(out, rosetta):
     for arch in architectures:
         target = arch + "-apple-darwin"
         selection = ["-p", "appkit-surface-probe", "--target", target, "--locked"]
+        native = out / f"libmikui_native-{arch}.rlib"
         steps += [
             (arch + "-aliases", ["rustc", "--edition", "2021", "--crate-type", "lib", "--emit", "metadata", "-D", "warnings", "--target", target, str(out / "abi/bindings.rs"), "-o", str(out / (arch + ".rmeta"))]),
             (arch + "-model", ["cargo", "test", *selection]),
             (arch + "-build", ["cargo", "build", *selection]),
             (arch + "-standalone-run", ["cargo", "run", *selection, "--", "--text-smoke"]),
             (arch + "-clippy", ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"]),
-            (arch + "-native-std", ["rustc", "--edition", "2021", "-D", "warnings", "-C", "debuginfo=0", "-C", "linker=/Library/Developer/CommandLineTools/usr/bin/clang", "--target", target, str(entry), "-o", str(out / (arch + "-native"))]),
+            (arch + "-native-std-lib", native_rlib(native, target)),
+            (arch + "-native-std", ["rustc", "--edition", "2021", "-D", "warnings", "-C", "debuginfo=0", "-C", "linker=/Library/Developer/CommandLineTools/usr/bin/clang", "--target", target, "--extern", f"mikui_native={native}", str(entry), "-o", str(out / (arch + "-native"))]),
             (arch + "-native-run", [str(out / (arch + "-native"))]),
             (arch + "-dependencies", ["cargo", "tree", "-p", "mikui-native", "--target", target, "--locked", "-e", "normal,build"]),
             (arch + "-native-lifecycle", ["cargo", "test", "-p", "mikui-native", "--target", target, "--all-targets", "--locked"]),

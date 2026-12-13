@@ -1,5 +1,6 @@
 //! Native OS menu bar + tray icon (#555) and window vibrancy (#558),
-//! macOS first.
+//! macOS first. The opt-in macOS `appkit::AppKitWindow`
+//! API also provides a renderer-independent window owner.
 //!
 //! **Zero external dependencies.** No `muda`, no `tray-icon`, no `objc2`,
 //! no `cacao`, no `window-vibrancy` — the macOS backend (a private
@@ -14,10 +15,9 @@
 //! A private `model` module (re-exported at the crate root) is the
 //! platform-agnostic menu/tray/vibrancy shape: [`MenuBar`], [`Menu`],
 //! [`MenuItem`], [`StatusItem`], [`VibrancyMaterial`], [`VibrancyState`].
-//! It compiles, and is fully unit-testable, on every target. The four
-//! free functions below ([`install_menu_bar`], [`install_status_item`],
-//! [`poll_actions`], [`install_vibrancy`]) are the only way to turn
-//! that model into real OS UI; off macOS they compile to documented
+//! It compiles, and is fully unit-testable, on every target. The model's
+//! functions ([`install_menu_bar`], [`install_status_item`], [`poll_actions`],
+//! [`install_vibrancy`]) compile off macOS to documented
 //! no-ops (a private `stub` module) rather than being `cfg`-gated out,
 //! so calling code never needs a `#[cfg(target_os = "macos")]` of its
 //! own.
@@ -52,9 +52,8 @@
 //!
 //! # Traffic lights (close/minimize/zoom)
 //!
-//! Out of scope for this crate entirely — any real `NSWindow` already
-//! gets the standard traffic-light buttons for free from AppKit. There
-//! is nothing for this crate to build. The "embedded" look (no separate
+//! AppKit provides the standard traffic-light buttons on titled windows.
+//! The "embedded" look (no separate
 //! opaque titlebar bar, buttons sitting directly in the content view,
 //! #557) is covered by `mikui-wgpu`'s own `Mikui::with_embedded_titlebar`
 //! instead, since winit's own `WindowAttributesExtMacOS` flags
@@ -73,6 +72,12 @@ pub use model::*;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
+
+/// Opt-in AppKit window ownership for applications with a main-thread host loop.
+#[cfg(target_os = "macos")]
+pub mod appkit {
+    pub use crate::macos::window::{AppKitContentView, AppKitWindow, WindowMetrics};
+}
 
 /// Test-only AppKit introspection seam — not part of this crate's real
 /// public contract (hence `#[doc(hidden)]`). `macos` is a private

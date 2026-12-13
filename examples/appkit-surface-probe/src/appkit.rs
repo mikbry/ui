@@ -1,5 +1,4 @@
-//! Private main-thread host and scoped child lease. Public SDK signatures;
-//! no GPU dependency or production window/input API.
+//! Probe host, scoped child lease and AppKit diagnostics.
 
 #[path = "appkit/attachment.rs"]
 pub(super) mod attachment;
@@ -8,6 +7,7 @@ pub(super) mod chrome;
 #[path = "appkit/text_input.rs"]
 pub(super) mod text_input;
 
+use mikui_native::appkit::AppKitWindow;
 use std::ffi::{c_char, c_void, CStr};
 use std::marker::PhantomData;
 use std::ptr;
@@ -132,7 +132,9 @@ impl Drop for Pool<'_> {
 
 pub(super) struct Host<'a> {
     app: Id,
+    // Used by the probe's raw chrome, text and attachment diagnostics.
     window: Id,
+    owner: AppKitWindow,
     main: &'a MainThread,
 }
 #[derive(Debug, PartialEq)]
@@ -181,26 +183,9 @@ impl<'a> Host<'a> {
                     });
                 }
             }
-            let allocated: Id = send0(class(c"NSWindow"), c"alloc");
-            assert!(!allocated.is_null());
-            let init: unsafe extern "C" fn(Id, Sel, Rect, usize, usize, Bool) -> Id =
-                std::mem::transmute(objc_msgSend as *const ());
-            let window = init(
-                allocated,
-                sel_registerName(c"initWithContentRect:styleMask:backing:defer:".as_ptr()),
-                Rect {
-                    origin: Point { x: 120.0, y: 120.0 },
-                    size: Size {
-                        width: 513.0,
-                        height: 317.0,
-                    },
-                },
-                1 | 2 | 4 | 8, // titled, closable, miniaturizable, resizable
-                2,
-                boolean(false),
-            );
-            assert!(!window.is_null());
-            send1::<_, ()>(window, c"setReleasedWhenClosed:", boolean(false));
+            let owner =
+                AppKitWindow::new("Mikui AppKit surface probe", [120.0, 120.0], [513.0, 317.0]);
+            let window = owner.as_raw().as_ptr();
             send1::<_, ()>(
                 window,
                 c"setContentMinSize:",
@@ -214,20 +199,18 @@ impl<'a> Host<'a> {
                     send1::<_, ()>(window, c"setFrameOrigin:", origin);
                 }
             }
-            let title: Id = send1(
-                class(c"NSString"),
-                c"stringWithUTF8String:",
-                c"Mikui AppKit surface probe".as_ptr(),
-            );
-            assert!(!title.is_null());
-            send1::<_, ()>(window, c"setTitle:", title);
-            send1::<_, ()>(window, c"makeKeyAndOrderFront:", ptr::null_mut::<c_void>());
+            owner.show();
             send1::<_, ()>(app, c"activateIgnoringOtherApps:", boolean(true));
             println!(
                 "surface_probe host windowNumber={}",
                 send0::<isize>(window, c"windowNumber")
             );
-            Self { app, window, main }
+            Self {
+                app,
+                window,
+                owner,
+                main,
+            }
         }
     }
     pub fn state(&self) -> HostState {
@@ -252,11 +235,31 @@ impl<'a> Host<'a> {
     pub fn resize(&self, size: Size) {
         assert!(size.width.is_finite() && size.width >= 161.0 && size.width <= 901.0);
         assert!(size.height.is_finite() && size.height >= 97.0 && size.height <= 557.0);
-        unsafe { send1::<_, ()>(self.window, c"setContentSize:", size) }
+        self.owner.set_content_size([size.width, size.height]);
     }
     #[cfg(feature = "surface")]
     pub fn content_size(&self) -> Size {
-        unsafe { rect(send0(self.window, c"contentView"), c"bounds").size }
+        let [width, height] = self.owner.content_view().metrics().logical_size;
+        Size { width, height }
+    }
+    #[cfg(feature = "surface")]
+    pub fn take_visible_redraw_request(&self) -> bool {
+        !self.owner.is_occluded() && self.owner.take_redraw_request()
+    }
+
+    #[cfg(feature = "surface")]
+    pub fn order_window(&self, visible: bool) {
+        let selector = if visible {
+            c"orderFront:"
+        } else {
+            c"orderOut:"
+        };
+        unsafe { send1::<_, ()>(self.window, selector, ptr::null_mut::<c_void>()) };
+    }
+
+    #[cfg(feature = "surface")]
+    pub fn is_occluded(&self) -> bool {
+        self.owner.is_occluded()
     }
     // Bounded diagnostic event pump, not a production scheduler or run-loop
     // acceptance claim. Dispatch native events once, never interpret text.
@@ -286,12 +289,8 @@ impl<'a> Host<'a> {
 }
 impl Drop for Host<'_> {
     fn drop(&mut self) {
-        unsafe {
-            send1::<_, ()>(self.window, c"orderOut:", ptr::null_mut::<c_void>());
-            send0::<()>(self.window, c"close");
-            send0::<()>(self.window, c"release");
-        }
-        println!("surface_probe host: window closed/released last");
+        self.owner.close();
+        println!("surface_probe host: window closed");
     }
 }
 

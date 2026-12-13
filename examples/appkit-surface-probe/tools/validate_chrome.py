@@ -28,13 +28,15 @@ def proof(out, rosetta):
     for arch in architectures:
         target = arch + "-apple-darwin"
         selection = ["-p", "appkit-surface-probe", "--target", target, "--locked"]
+        native = out / f"libmikui_native-{arch}.rlib"
         steps += [
             (arch + "-aliases", ["rustc", "--edition", "2021", "--crate-type", "lib", "--emit", "metadata", "-D", "warnings", "--target", target, str(out / "abi/bindings.rs"), "-o", str(out / (arch + ".rmeta"))]),
             (arch + "-policy", ["cargo", "test", *selection, "--no-default-features"]),
             (arch + "-clippy", ["cargo", "clippy", *selection, "--no-default-features", "--all-targets", "--", "-D", "warnings"]),
             (arch + "-run", ["cargo", "run", *selection, "--no-default-features", "--", "--chrome-smoke"]),
             (arch + "-dependencies", ["cargo", "tree", *selection, "--no-default-features", "-e", "normal,build"]),
-            (arch + "-native-std", ["rustc", "--edition", "2021", "-D", "warnings", "-C", "debuginfo=0", "-C", "linker=/Library/Developer/CommandLineTools/usr/bin/clang", "--target", target, str(entry), "-o", str(out / (arch + "-native"))]),
+            (arch + "-native-std-lib", shared.native_rlib(native, target)),
+            (arch + "-native-std", ["rustc", "--edition", "2021", "-D", "warnings", "-C", "debuginfo=0", "-C", "linker=/Library/Developer/CommandLineTools/usr/bin/clang", "--target", target, "--extern", f"mikui_native={native}", str(entry), "-o", str(out / (arch + "-native"))]),
             (arch + "-native-run", [str(out / (arch + "-native"))]),
             (arch + "-text-regression", ["cargo", "run", *selection, "--no-default-features", "--", "--text-smoke"]),
             (arch + "-lifecycle", ["cargo", "test", "-p", "mikui-native", "--target", target, "--all-targets", "--locked"]),

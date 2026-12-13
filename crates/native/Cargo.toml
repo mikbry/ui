@@ -34,3 +34,8 @@ path = "tests/macos_window_probe.rs"
 name = "macos_run_loop_probe"
 harness = false
 path = "tests/macos_run_loop_probe.rs"
+
+[[test]]
+name = "macos_window_owner"
+harness = false
+path = "tests/macos_window_owner.rs"

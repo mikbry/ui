@@ -2,12 +2,13 @@
 """Compile the actual private native leases and verify rejected lifetime/thread uses.
 
 Only temporary diagnostic copies are written; runtime sources are unchanged.
-The surface adapter itself is std-only; omit the WGPU-driving run fixture in
+The adapter and native window owner need no external bindings; omit the WGPU-driving run fixture in
 these copies so its real borrow types can be checked without linking WGPU.
 """
 import argparse
 from pathlib import Path
 import subprocess
+from validate_text_input import native_rlib
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "examples/appkit-surface-probe/src"
@@ -54,10 +55,12 @@ fn invalid(main: MainThread) {
 }
 ''', "E0277"),
     ]
+    native = out / "libmikui_native.rlib"
+    subprocess.run(native_rlib(native), check=True)
     for name, code, error in cases:
         (out / "attachment.rs").write_text(attachment + code)
         command = ["rustc", "--edition", "2021", "--emit", "metadata", "--cfg", 'feature="surface"',
-                   str(out / "entry.rs"), "-o", str(out / "check.rmeta")]
+                   "--extern", f"mikui_native={native}", str(out / "entry.rs"), "-o", str(out / "check.rmeta")]
         result = subprocess.run(command, capture_output=True, text=True)
         (out / (name + ".log")).write_text(result.stdout + result.stderr)
         if error is None:

@@ -232,6 +232,7 @@ dependencies = [
 name = "appkit-surface-probe"
 version = "0.10.0"
 dependencies = [
+ "mikui-native",
  "pollster",
  "raw-window-handle",
  "wgpu",
