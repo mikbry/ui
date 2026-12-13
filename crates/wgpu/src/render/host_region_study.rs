@@ -3,6 +3,9 @@ use super::*;
 use crate::theme::TextVariant;
 use crate::types::NodeTransform;
 
+#[path = "host_4k_qualification.rs"]
+mod host_4k_qualification;
+
 const ID: &str = "host-local-exact-region-feasibility-v1";
 
 fn text_system() -> (mikui_text::CompositeTextSystem, Option<mikui_text::FontId>) {
@@ -30,11 +33,16 @@ fn renderer(
     candidate: bool,
     font: Option<mikui_text::FontId>,
 ) -> EmbeddedRenderer {
-    let mut renderer = EmbeddedRenderer::new(
-        device,
-        wgpu::TextureFormat::Rgba8Unorm,
-        EmbeddedColorSpace::Linear,
-    );
+    renderer_with_format(device, candidate, font, wgpu::TextureFormat::Rgba8Unorm)
+}
+
+fn renderer_with_format(
+    device: &wgpu::Device,
+    candidate: bool,
+    font: Option<mikui_text::FontId>,
+    format: wgpu::TextureFormat,
+) -> EmbeddedRenderer {
+    let mut renderer = EmbeddedRenderer::new(device, format, EmbeddedColorSpace::Linear);
     renderer.study_host_regions = candidate;
     #[cfg(feature = "slug")]
     renderer.set_slug_font(font);
