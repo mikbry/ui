@@ -228,13 +228,17 @@ See the [guarded bridge contract and evidence](../reports/302-latin-textsystem-b
 The legacy bitmap-only renderer rejects this paint seam deterministically;
 its ordinary text provider remains usable.
 
-Keep all public acceptance items pending until the shaping path actually sits
-behind `TextSystem` and a shared final layout drives production measurement and
-paint. Require font-derived ligature and mark fixtures, mixed-direction
-paragraph/line ordering and caret tests, safe wrapping/context tests, primary /
-secondary / bitmap cluster fallback, valid-empty versus failed-outline tests,
-cache invalidation, and backend capability documentation. Preserve existing
-bitmap behavior. This local contract/prototype alone does not close #302.
+The bounded production path now uses that shared geometry for opt-in retained
+WGPU labels, including plain Text leaves inside nested transparent column
+Views. The mixed Latin and Arabic planner retains original UTF-8 byte and
+scalar clusters, resolved direction, and visual glyph order. Whole-line face
+retry, empty outline handling for spaces, and the ordinary bitmap path are
+part of the documented contract. See the [retained host contract and issue
+acceptance](../reports/302-retained-view-label.md).
+
+Shaped wrapping, caret and editing semantics, automatic cluster-level font
+fallback, and default-provider adoption remain design topics beyond the
+supported single-line contract.
 
 ## Verification
 
@@ -242,6 +246,5 @@ Run the prototype fixtures with `cargo test --locked -p mikui-text shaping`.
 The fixtures supply glyph IDs and visual order directly to exercise the
 proposed cluster contract. Run the independent engine fixtures with
 `cargo test --locked -p mikui-text --features opentype-shaping --test opentype_shaping`.
-End-to-end production shaping remains a completion gate.
 The independent mixed-direction fixtures run with
 `cargo test --locked -p mikui-text --features opentype-shaping --test bidi_shaping`.

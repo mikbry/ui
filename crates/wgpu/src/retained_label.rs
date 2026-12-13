@@ -1,8 +1,9 @@
 //! Opt-in retained Label/Text projections within #823's paint bounds.
 //!
 //! The root entry admits one plain Text leaf. The native app host also
-//! admits one ordinary View with plain Text children. Both use a complete
-//! surface scene with the same system, DPR=1, and no hinting or clip.
+//! admits one ordinary column View with nested column Views and plain Text
+//! leaves. Both use a complete surface scene with the same system, DPR=1,
+//! and no hinting or clip.
 //! On refusal, the host uses its full ordinary measurement and paint path.
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -11,7 +12,7 @@ use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
-use mikui_layout::flex::column_gap_px;
+use mikui_layout::{flex::column_gap_px, LayoutResult};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle, TextProps};
 use mikui_text::shaping::opentype::bidi::ParagraphDirection;
 use mikui_text::{CompositeTextSystem, FontId, HintingMode, LayoutSpec, TextSystem};
@@ -22,7 +23,7 @@ use crate::walker::{
     walk_prepared_labels, PreparedLabel, WalkOptions, WalkOutput, WalkSnapshot,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{walker::WgpuLeafMeasure, Point};
+use crate::{walker::WgpuLeafMeasure, Point, Size};
 use crate::{Primitive, Rect, WgpuRendererRegistry};
 
 /// Actual surface paint policy. Any non-default policy selects complete fallback.
@@ -201,7 +202,7 @@ fn width_fits(width: f32, shaped: &GuardedBidiText) -> bool {
             >= shaped.layout().measured().logical_width_px
 }
 
-/// Opt in one ordinary Label/Text under one View through
+/// Opt in one ordinary Label/Text descendant of an ordinary column View through
 /// [`crate::WgpuApp::set_retained_view_label`]. The host draws the complete
 /// scene at DPR=1 with the same text system and without hinting, external
 /// clipping, transforms, or opacity. Changing the scope requires a new
@@ -216,12 +217,13 @@ pub struct RetainedViewLabel {
     pub scope: RootLabelScope,
 }
 
-/// Opt in all eligible Label/Text children of one ordinary column View
+/// Opt in all eligible Label/Text descendants of an ordinary column View
 /// through [`crate::WgpuApp::set_retained_view_labels`].
 ///
 /// The host surface and tree restrictions are those of [`RetainedViewLabel`].
-/// Each child tries the same ordered face candidates and paragraph direction
-/// independently. A plain child whose source, outlines or final bounds refuse
+/// Transparent nested column Views may contain more Views and plain Text leaves.
+/// Each leaf tries the same ordered face candidates and paragraph direction
+/// independently. A plain leaf whose source, outlines or final bounds refuse
 /// shaping uses ordinary measurement and paint in the same frame.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
@@ -268,44 +270,17 @@ impl ViewLabelRequest {
             return None;
         }
         let view = tree.get(view_id)?;
-        let NodeKind::View(props) = &view.kind else {
-            return None;
-        };
-        let style = &view.resolved;
-        let supported = ResolvedStyle {
-            flex: style.flex,
-            flex_column: style.flex_column,
-            gap: style.gap,
-            foreground: style.foreground,
-            padding: style.padding,
-            padding_x: style.padding_x,
-            padding_y: style.padding_y,
-            ..Default::default()
-        };
-        if props.aspect_ratio.is_some()
-            || !view.transform.is_identity()
-            || (style.flex && !style.flex_column)
-            || supported != *style
-        {
-            return None;
-        }
-        // Validate the entire topology before shaping any child.
-        let children: Vec<_> = view
-            .children
-            .iter()
-            .map(|&id| {
-                let node = tree.get(id)?;
-                Some((node, plain_text(tree, node)?))
-            })
-            .collect::<Option<_>>()?;
+        // Validate the entire topology before preparing any leaf.
+        let mut leaves = Vec::new();
+        collect_view_labels(tree, view, &mut leaves)?;
         // Faces and direction are fixed for the frame. Reuse preparation
         // for identical source and metrics, while checking each origin.
         let mut prepared_sources = HashMap::new();
-        let candidates: Vec<_> = children
-            .into_iter()
-            .map(|(node, text)| {
+        let mut candidates: HashMap<_, _> = leaves
+            .iter()
+            .filter_map(|&(node, text)| {
                 if self.node.is_some_and(|id| id != node.id) {
-                    return (node, None);
+                    return None;
                 }
                 let spec = label_spec(node, text);
                 let key = (
@@ -322,47 +297,31 @@ impl ViewLabelRequest {
                         labels.direction,
                     )
                 });
-                (node, shape.clone())
+                Some((node.id, shape.as_ref()?.clone()))
             })
             .collect();
-        if candidates.iter().all(|(_, shape)| shape.is_none()) {
+        if candidates.is_empty() {
             return None;
         }
 
-        // The admitted column stretches every child to the same width and
-        // has no main-axis distribution. Ordinary layout gives us each
-        // child's offered width and wrapped fallback height in one pass.
-        // Once a child is settled, only its height affects the next origin.
+        // Offered widths and fallback heights come from ordinary layout.
+        // Settle leaves in paint order, propagating each column's final
+        // height before checking the next sibling's ink at its new origin.
         let ordinary = mikui_layout::compute_layout(
             tree,
             mikui_layout::Size::new(options.viewport.width, options.viewport.height),
             &WgpuLeafMeasure::for_walk(options),
         );
-        let view_rect = ordinary.get(view_id)?;
-        let (_, view_pad_y) = mikui_layout::leaf_padding_px(style);
-        let gap = column_gap_px(style);
-        let mut cursor_y = 0.0;
         let mut shaped = Vec::new();
-        for (node, candidate) in candidates {
-            let rect = ordinary.get(node.id)?;
-            let width = ordinary.text_content_width_px(node.id)?;
-            let (pad_x, pad_y) = mikui_layout::leaf_padding_px(&node.resolved);
-            let origin = Point::new(
-                rect.origin.x + pad_x,
-                (view_rect.origin.y + (cursor_y + view_pad_y)) + pad_y,
-            );
-            let height = if let Some(shape) = candidate.filter(|shape| {
-                width_fits(width, shape) && shape.ink_fits(origin, options.viewport)
-            }) {
-                let height = shape.layout().measured().block_height_px + pad_y * 2.0;
-                shaped.push((node.id, shape));
-                height
-            } else {
-                rect.size.height
-            };
-            cursor_y += height;
-            cursor_y += gap;
-        }
+        settle_view_labels(
+            tree,
+            view,
+            ordinary.get(view_id)?.origin.y,
+            &ordinary,
+            options.viewport,
+            &mut candidates,
+            &mut shaped,
+        )?;
         if shaped.is_empty() {
             return None;
         }
@@ -377,13 +336,17 @@ impl ViewLabelRequest {
         // either the scene or the ordered source maps.
         let mut paint = walk.scene.primitives.iter().peekable();
         let mut selected = shaped.iter().peekable();
-        for &id in &view.children {
+        for (node, _) in leaves {
+            let id = node.id;
             if selected.peek().is_some_and(|(node, _)| *node == id) {
                 let (_, shape) = selected.next()?;
-                let Some(Primitive::PositionedText { origin, color, .. }) = paint.peek() else {
+                let Some(Primitive::PositionedText { color, .. }) = paint.peek() else {
                     return None;
                 };
-                let isolated = shape.scene(*origin, options.viewport, *color).ok()?;
+                let rect = snapshot.layout.get(id)?;
+                let (pad_x, pad_y) = mikui_layout::leaf_padding_px(&node.resolved);
+                let origin = Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y);
+                let isolated = shape.scene(origin, options.viewport, *color).ok()?;
                 let span = &isolated.primitives;
                 if !line_fits(&snapshot, id, shape) || !paint.by_ref().take(span.len()).eq(span) {
                     return None;
@@ -401,6 +364,88 @@ impl ViewLabelRequest {
             shaped,
         })
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_view_labels<'a>(
+    tree: &'a AppTree,
+    view: &'a Node,
+    leaves: &mut Vec<(&'a Node, &'a TextProps)>,
+) -> Option<()> {
+    let NodeKind::View(props) = &view.kind else {
+        return None;
+    };
+    let style = &view.resolved;
+    let supported = ResolvedStyle {
+        flex: style.flex,
+        flex_column: style.flex_column,
+        gap: style.gap,
+        foreground: style.foreground,
+        padding: style.padding,
+        padding_x: style.padding_x,
+        padding_y: style.padding_y,
+        ..Default::default()
+    };
+    if props.aspect_ratio.is_some()
+        || !view.transform.is_identity()
+        || (style.flex && !style.flex_column)
+        || supported != *style
+    {
+        return None;
+    }
+    for &id in &view.children {
+        let node = tree.get(id)?;
+        if let Some(text) = plain_text(tree, node) {
+            leaves.push((node, text));
+        } else {
+            collect_view_labels(tree, node, leaves)?;
+        }
+    }
+    Some(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn settle_view_labels(
+    tree: &AppTree,
+    view: &Node,
+    view_y: f32,
+    ordinary: &LayoutResult,
+    viewport: Size,
+    candidates: &mut HashMap<NodeId, GuardedBidiText>,
+    shaped: &mut Vec<(NodeId, GuardedBidiText)>,
+) -> Option<f32> {
+    let (_, view_pad_y) = mikui_layout::leaf_padding_px(&view.resolved);
+    let gap = column_gap_px(&view.resolved);
+    let mut cursor_y = 0.0;
+    for (index, &id) in view.children.iter().enumerate() {
+        let node = tree.get(id)?;
+        // Match the layout engine's relative padding and absolute origin
+        // additions so nested offsets use the same floating-point geometry.
+        let node_y = view_y + (cursor_y + view_pad_y);
+        let height = if matches!(node.kind, NodeKind::View(_)) {
+            settle_view_labels(tree, node, node_y, ordinary, viewport, candidates, shaped)?
+        } else {
+            let rect = ordinary.get(id)?;
+            let width = ordinary.text_content_width_px(id)?;
+            let (pad_x, pad_y) = mikui_layout::leaf_padding_px(&node.resolved);
+            let origin = Point::new(rect.origin.x + pad_x, node_y + pad_y);
+            if let Some(shape) = candidates
+                .remove(&id)
+                .filter(|shape| width_fits(width, shape) && shape.ink_fits(origin, viewport))
+            {
+                let height = shape.layout().measured().block_height_px + pad_y * 2.0;
+                shaped.push((id, shape));
+                height
+            } else {
+                rect.size.height
+            }
+        };
+        cursor_y += height;
+        if index + 1 < view.children.len() {
+            cursor_y += gap;
+        }
+    }
+    Some(cursor_y + view_pad_y * 2.0)
 }
 
 #[cfg(all(test, feature = "slug", not(target_arch = "wasm32")))]
