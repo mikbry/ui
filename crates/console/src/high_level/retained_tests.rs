@@ -3,6 +3,7 @@ mod checkbox;
 mod insertion;
 mod layout;
 mod removal;
+mod views;
 use mikui_core::components::{Button, ScrollArea, Text, TextField, Toggle};
 use std::{
     cell::Cell,

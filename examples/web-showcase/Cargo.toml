@@ -16,6 +16,9 @@ mikui-web = { path = "../../crates/web" }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+mikui-web = { path = "../../crates/web" }
+
 [features]
 default = ["console_error_panic_hook"]
 console_error_panic_hook = ["mikui/console_error_panic_hook"]

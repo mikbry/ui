@@ -129,15 +129,16 @@ impl Mikui {
     /// Run with retained terminal rows. Unchanged frames write no bytes.
     ///
     /// Uses the same input, tree update and identity-preserving layout route
-    /// as [`Self::run`]. Flat root-level text, button, toggle, checkbox and
-    /// text-field trees, also including leaf Select, RadioGroup and SegmentedSelect
-    /// pickers, reuse unchanged layouts across keyed insertions, moves, removals
+    /// as [`Self::run`]. Text, Button, Toggle, Checkbox, TextField, Select,
+    /// RadioGroup and SegmentedSelect leaves can reuse their layouts at the
+    /// root or inside ordinary Views across keyed insertions, moves, removals
     /// and prop changes. Insert with the runtime's `push_*` operations, then
-    /// `AppTree::reorder_children` to place the new generational IDs; only new
-    /// or changed leaves need projection.
+    /// `AppTree::reorder_children` to place the new generational IDs. Leaves
+    /// are projected again when their data or inherited row style changes.
     /// Removing the selected leaf clamps selection and ends its edit session;
     /// surviving fields keep their caret and selection by generational identity.
-    /// Other trees use full layout.
+    /// Hidden ancestors also invalidate their rows. Trees with scrolling,
+    /// overlays, measured Views or other unsupported scopes use full layout.
     /// Noninteractive trees keep the one-shot full repaint behavior.
     /// The session owns stdout; callbacks that print to it must use `run`
     /// instead, since external writes cannot be detected by the presenter.
@@ -1165,7 +1166,7 @@ impl Mikui {
             .retained_layout
             .as_mut()
             .and_then(|cache| cache.build(self.core.tree(), (width, height)));
-        let retained_flat = cached.is_some();
+        let retained_rows = cached.is_some();
         let (layout, selectables, stats) = cached.unwrap_or_else(|| {
             build_layout_for_height(
                 self.core.tree_mut(),
@@ -1202,11 +1203,11 @@ impl Mikui {
         // plain clamp as a last resort.
         let exact_match = selected_identity
             .and_then(|identity| selectables.iter().position(|s| s.id() == identity));
-        // A removed/hidden flat leaf must not lend its edit session to the
+        // A removed/hidden retained leaf must not lend its edit session to the
         // control selected by the positional fallback, including a new field
         // in a recycled arena slot. Surviving identities retain their state.
         // Keep the established scroll/container fallback behavior unchanged.
-        if retained_flat && exact_match.is_none() {
+        if retained_rows && exact_match.is_none() {
             self.stop_editing();
         }
         let same_area_match = exact_match.or_else(|| {

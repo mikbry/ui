@@ -361,10 +361,9 @@ fn insertion_into_empty_flat_tree_and_unsupported_hidden_shapes_use_existing_pat
     let mut cached = RetainedPresenter::new(Sink::default());
     let mut fresh = RetainedPresenter::new(Sink::default());
     ansi_matches(&mut app, &mut cached, &mut fresh);
-    for shape in ["view", "scroll", "custom", "nested"] {
+    for shape in ["scroll", "custom", "nested"] {
         let tree = app.core.tree_mut();
         let unsupported = match shape {
-            "view" => tree.push_view(root, "hidden").unwrap(),
             "scroll" => tree.push_scroll_area(root, "hidden").unwrap(),
             "custom" => tree
                 .push_custom(root, "unsupported", serde_json::json!({}), "hidden")
