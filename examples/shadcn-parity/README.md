@@ -40,6 +40,9 @@ that path does and doesn't cover yet.
   shared Mikui DOM and WebGPU row, with trusted pointer/keyboard input in
   both themes. [Baseline, isolated candidate and production evidence](../../docs/reports/checkbox-276/README.md)
   document the bounded DOM improvement and remaining WebGPU differences.
+- `verify-checkbox-focus.mjs` — independently rechecks the opt-in
+  [Canvas Checkbox palette/focus candidate](../../docs/reports/checkbox-276/canvas-focus/README.md),
+  including actual renderer adapter/device evidence and unchanged 16px geometry.
 - `verify-checkbox-canvas.mjs` — checks the retained real Chrome
   [16px canvas Checkbox candidate](../../docs/reports/checkbox-276/canvas-geometry/README.md)
   in Slug and bitmap text lanes, with explicit painted bounds, color probes,

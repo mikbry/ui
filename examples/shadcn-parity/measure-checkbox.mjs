@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs';
 import { measurePaint, assertBoxGeometry, geometryNegativeControls } from './checkbox-pixels.mjs';
 import { buildSources } from './checkbox-sources.mjs';
@@ -15,12 +15,15 @@ const canvasLane = process.env.CHECKBOX_TEXT ?? 'slug';
 assert(['slug', 'bitmap'].includes(canvasLane), 'known canvas text lane');
 const canvasGeometry = process.env.CHECKBOX_GEOMETRY ?? 'measured';
 assert(['measured', 'legacy'].includes(canvasGeometry), 'known canvas geometry');
+const canvasPaint = process.env.CHECKBOX_PAINT ?? 'legacy';
+assert(['measured', 'legacy'].includes(canvasPaint), 'known canvas paint');
 const hash = data => createHash('sha256').update(data).digest('hex');
 const report = {
   status: 'incomplete', revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   measurementLabel: process.env.CHECKBOX_LABEL ?? (candidate ? 'isolated CSS candidate' : 'production'),
   canvasLane,
   canvasGeometry,
+  canvasPaint,
   environment: { platform: process.platform, arch: process.arch, chromeExtraArgs: process.env.CHROME_EXTRA_ARGS ?? '',
     vulkanIcd: process.env.VK_ICD_FILENAMES ?? null },
   geometryMethod: 'compositor midlines, exact RGB byte differences from uniform background; centered extent and four screenshot negative controls',
@@ -28,6 +31,8 @@ const report = {
   canvasVisualParity: 'not-established',
   lowContrastMidlines: [],
   generatedAt: new Date().toISOString(),
+  browserExecutable: process.env.CHROME_BIN ? { name: basename(process.env.CHROME_BIN),
+    sha256: hash(await readFile(process.env.CHROME_BIN)) } : null,
   buildSourceSha256: await buildSources(),
   sourceSha256: Object.fromEntries(await Promise.all([
     'crates/web/styles.css', 'crates/web/tests/reduced_motion.rs',
@@ -41,6 +46,7 @@ const report = {
     'examples/shadcn-parity/measure-checkbox.mjs', 'examples/shadcn-parity/checkbox-pixels.mjs',
     'examples/shadcn-parity/checkbox-png.mjs', 'examples/shadcn-parity/verify-checkbox-canvas.mjs',
     'examples/shadcn-parity/checkbox-sources.mjs',
+    'examples/shadcn-parity/verify-checkbox-focus.mjs',
     'docs/reports/checkbox-276/canvas-geometry/source-reconciliation.json',
     'examples/shadcn-parity/measure-input-text.mjs',
     'examples/shadcn-parity/verify-checkbox-readiness.mjs',
@@ -82,7 +88,7 @@ try {
   await save();
   for (const theme of ['light', 'dark']) for (const pane of ['shadcn', 'mikui', 'webgpu']) {
     console.log(`Measuring Checkbox ${pane}-${theme}`);
-    const record = await withPage(`http://127.0.0.1:${port}/${pane}.html?theme=${theme}&checkboxText=${canvasLane}&checkboxGeometry=${canvasGeometry}`, async cdp => {
+    const record = await withPage(`http://127.0.0.1:${port}/${pane}.html?theme=${theme}&checkboxText=${canvasLane}&checkboxGeometry=${canvasGeometry}&checkboxPaint=${canvasPaint}&checkboxEvidence=1`, async cdp => {
       report.browser ??= await cdp.send('Browser.getVersion');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 2400, deviceScaleFactor: 1, mobile: false });
       const lane = pane === 'webgpu' ? await evaluate(cdp, `({
@@ -90,8 +96,11 @@ try {
         slugBytes: Number(document.documentElement.dataset.lastFrameSlugBytes)
       })`) : null;
       if (lane) {
-        lane.adapter = await evaluate(cdp, `(async () => { const a = await navigator.gpu.requestAdapter();
-          const i = a?.info; return i ? { vendor: i.vendor, architecture: i.architecture, device: i.device, description: i.description } : null; })()`, { awaitPromise: true });
+        lane.gpu = await evaluate(cdp, 'window.__checkboxGpu');
+        assert(lane.gpu?.adapters.some(a => a.deviceRequested), 'actual renderer requested its device');
+        const surfaces = lane.gpu.configurations.filter(c => c.canvasId === 'mikui-canvas');
+        assert(surfaces.length > 0, 'actual fixture canvas surface configured');
+        assert(surfaces.every(c => lane.gpu.adapters[c.adapterIndex]?.deviceRequested), 'surface uses recorded adapter device');
         assert.equal(lane.hasSlugFont, String(canvasLane === 'slug'));
         if (canvasLane === 'slug') assert(lane.slugBytes > 0, 'Slug GPU buffers actually rendered');
         // Bitmap text can coexist with Slug vector component chrome, so
@@ -104,14 +113,28 @@ try {
       await evaluate(cdp, `(async () => {
         await document.fonts.ready;
         window.__check = { events: [], changes: 0 };
+        const inputs = new WeakMap();
         for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup', 'change'])
           document.addEventListener(type, e => {
-            window.__check.events.push({ type, trusted: e.isTrusted, key: e.key, repeat: e.repeat });
+            const record = { type, trusted: e.isTrusted, key: e.key, code: e.code, repeat: e.repeat,
+              target: e.target.id || e.target.tagName, focusedBefore: window.__check.api?.debug_focused_control() };
+            inputs.set(e, record);
+            window.__check.events.push(record);
             if (type === 'change' && e.target.matches('.checkbox, [data-slot=checkbox]')) window.__check.changes++;
           }, true);
+        for (const type of ['keydown', 'keyup']) document.addEventListener(type, e => {
+          Object.assign(inputs.get(e), { defaultPrevented: e.defaultPrevented,
+            focusedAfter: window.__check.api?.debug_focused_control() });
+        });
         document.activeElement?.blur();
         if (${pane === 'webgpu'}) {
           window.__check.api = await import('./pkg-canvas/shadcn_parity.js');
+          window.__check.submissions = 0;
+          const submit = GPUQueue.prototype.submit;
+          GPUQueue.prototype.submit = function(...args) {
+            window.__check.submissions++;
+            return submit.apply(this, args);
+          };
           document.querySelector('canvas').focus();
         } else {
           window.__check.els = [...document.querySelectorAll(${JSON.stringify(pane === 'shadcn' ? '[data-slot=checkbox]' : '.checkbox')})];
@@ -151,12 +174,12 @@ try {
       await evaluate(cdp, 'document.activeElement?.blur()');
       const observe = () => evaluate(cdp, `(() => {
         const s = window.__check;
-        return { focused: s.api ? s.api.debug_focused_control() : s.els.indexOf(document.activeElement),
+        return { canvasFocusVisible: s.api ? document.querySelector('canvas').matches(':focus-visible') : null, focused: s.api ? s.api.debug_focused_control() : s.els.indexOf(document.activeElement),
           states: s.els?.map(e => ({ checked: e.checked ?? e.getAttribute('aria-checked') === 'true',
             mixed: e.indeterminate ?? e.getAttribute('aria-checked') === 'mixed', disabled: e.disabled,
             focusVisible: e.matches(':focus-visible'), width: e.getBoundingClientRect().width,
             height: e.getBoundingClientRect().height, appearance: getComputedStyle(e).appearance })),
-          changes: s.changes, events: s.events.slice() };
+          changes: s.changes, submissions: s.submissions, events: s.events.slice() };
       })()`);
       const frames = [];
       const capture = async (state, index) => {
@@ -220,9 +243,46 @@ try {
       await click(1); await tab(true);
       assert.equal(await identity(), pane === 'webgpu' ? 'Checkbox: unchecked' : 0);
       await capture('focus-unchecked', 0);
+      // Observe every phase, including settled browser defaults before keyup.
+      // The old handler toggled once but let a repeat move internal focus in
+      // full Chrome, which Headless Shell alone did not expose.
+      const position = () => evaluate(cdp, `({ scrollX, scrollY,
+        center: window.__check.api?.debug_focused_control_center(),
+        canvas: document.querySelector('canvas')?.getBoundingClientRect().toJSON() })`);
+      const spaceGesture = { before: await observe(), position: await position(), phases: [] };
+      report.activeSpaceGesture = { pane, theme, gesture: spaceGesture };
+      const checkSpace = async phase => {
+        await pause();
+        const observed = await observe(), currentPosition = await position();
+        const previous = spaceGesture.phases.at(-1);
+        spaceGesture.phases.push({ phase, focused: observed.focused, states: observed.states,
+          changes: observed.changes, submissions: observed.submissions,
+          event: observed.events.at(-1), position: currentPosition });
+        assert.equal(observed.focused, pane === 'webgpu' ? 'Checkbox: checked' : 0, `${phase}: Space retains focus`);
+        assert.deepEqual(currentPosition, spaceGesture.position, `${phase}: Space does not scroll or move the control`);
+        // Native DOM/Radix controls commit Space on release; Canvas commits
+        // on the first keydown. Preserve each backend's existing timing.
+        if (pane !== 'webgpu') assert.equal(observed.states[0].checked, phase === 'keyup', `${phase}: only one activation`);
+        if (pane === 'mikui') assert.equal(observed.changes, spaceGesture.before.changes + Number(phase === 'keyup'));
+        if (pane === 'webgpu' && phase !== 'keyup') {
+          const event = observed.events.at(-1);
+          assert.equal(event.type, 'keydown');
+          assert.equal(event.trusted, true);
+          assert.equal(event.defaultPrevented, true, `${phase}: browser default prevented`);
+        }
+        if (pane === 'webgpu' && previous)
+          assert.equal(observed.submissions, previous.submissions, `${phase}: no repeat/release redraw`);
+      };
       await keyEvent('keyDown', ' ', 'Space', 32);
-      await keyEvent('keyDown', ' ', 'Space', 32, { autoRepeat: true });
+      await checkSpace('keydown');
+      for (let i = 1; i <= 3; i++) {
+        await keyEvent('keyDown', ' ', 'Space', 32, { autoRepeat: true });
+        await checkSpace(`repeat-${i}`);
+      }
       await keyEvent('keyUp', ' ', 'Space', 32);
+      await checkSpace('keyup');
+      delete report.activeSpaceGesture;
+      delete spaceGesture.before.events;
       await capture('space-checked', 0);
       if (pane === 'webgpu') assert.equal(await identity(), 'Checkbox: checked');
       else assert.equal((await observe()).states[0].checked, true);
@@ -255,7 +315,19 @@ try {
       await writeFile(resolve(out, name), png);
       report.filmstripSha256 ??= {};
       report.filmstripSha256[name] = hash(png);
-      return { pane, theme, lane, centers, inputEvents: afterDisabled.events, samples: frames.map(({ png, ...f }) => f) };
+      let unrelatedSpace = null;
+      if (pane === 'webgpu') {
+        for (let i = 0; i < 100 && await identity() !== 'RadioGroup'; i++) await tab();
+        assert.equal(await identity(), 'RadioGroup');
+        await keyEvent('keyDown', ' ', 'Space', 32, { autoRepeat: true });
+        unrelatedSpace = (await observe()).events.at(-1);
+        assert.equal(unrelatedSpace.focusedBefore, 'RadioGroup');
+        assert.equal(unrelatedSpace.trusted, true);
+        assert.equal(unrelatedSpace.repeat, true);
+        assert.equal(unrelatedSpace.defaultPrevented, false, 'unrelated control retains ordinary Space default');
+        await keyEvent('keyUp', ' ', 'Space', 32);
+      }
+      return { pane, theme, lane, centers, spaceGesture, unrelatedSpace, inputEvents: afterDisabled.events, samples: frames.map(({ png, ...f }) => f) };
     });
     report.records.push(record); await save();
   }
