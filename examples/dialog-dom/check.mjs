@@ -1,6 +1,7 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
+import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,19 +9,26 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const target = resolve(root, 'target/dialog-dom-browser');
+const sidebar = process.argv.includes('--sidebar');
+const target = resolve(root, sidebar ? 'target/sidebar-dom-browser' : 'target/dialog-dom-browser');
 await mkdir(target, { recursive: true });
-await readFile(resolve(root, 'target/dialog-dom-pkg/dialog_dom_bg.wasm'));
+const files = sidebar ? {
+  '/': ['examples/web-showcase/index.html', 'text/html'],
+  '/dist/styles.css': ['examples/web-showcase/dist/styles.css', 'text/css'],
+  '/themes.css': ['examples/web-showcase/themes.css', 'text/css'],
+  '/pkg/web_showcase.js': ['examples/web-showcase/pkg/web_showcase.js', 'text/javascript'],
+  '/pkg/web_showcase_bg.wasm': ['examples/web-showcase/pkg/web_showcase_bg.wasm', 'application/wasm'],
+} : {
+  '/': ['examples/dialog-dom/index.html', 'text/html'],
+  '/pkg/dialog_dom.js': ['target/dialog-dom-pkg/dialog_dom.js', 'text/javascript'],
+  '/pkg/dialog_dom_bg.wasm': ['target/dialog-dom-pkg/dialog_dom_bg.wasm', 'application/wasm'],
+};
+for (const [file] of Object.values(files)) await readFile(resolve(root, file));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const server = createServer(async (request, response) => {
   try {
     const path = new URL(request.url, 'http://localhost').pathname;
-    const files = {
-      '/': ['examples/dialog-dom/index.html', 'text/html'],
-      '/pkg/dialog_dom.js': ['target/dialog-dom-pkg/dialog_dom.js', 'text/javascript'],
-      '/pkg/dialog_dom_bg.wasm': ['target/dialog-dom-pkg/dialog_dom_bg.wasm', 'application/wasm'],
-    };
     if (!files[path]) return response.writeHead(404).end();
     const [file, type] = files[path];
     response.setHeader('Content-Type', type);
@@ -42,7 +50,7 @@ async function run() {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true });
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: sidebar });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     return result.type === 'bigint' ? BigInt(result.unserializableValue.slice(0,-1)) : result.value;
   };
@@ -80,6 +88,12 @@ async function run() {
     const browser = await send('Browser.getVersion');
     await send('Page.enable');
     await send('Runtime.enable');
+    if (sidebar) {
+      await checkSidebar({ evaluate, send, origin });
+      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+      console.log(`PASS: responsive Sidebar on ${browser.product}`);
+      return;
+    }
     const navigation = await send('Page.navigate', { url: origin });
     assert(!navigation.errorText, navigation.errorText);
     const deadlineReady = Date.now() + 30000;

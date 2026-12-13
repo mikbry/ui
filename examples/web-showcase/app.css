@@ -6,6 +6,58 @@ body {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
+#sidebar-showcase {
+  max-width: 70rem;
+  margin: 2rem auto;
+  padding-inline: 1rem;
+}
+
+#sidebar-showcase h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.sidebar-example {
+  margin-block-start: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: clip;
+}
+
+.sidebar-example-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 9rem;
+  padding: 1rem;
+}
+
+.sidebar-example-main h3 {
+  margin-bottom: .75rem;
+  font-weight: 600;
+}
+
+.sidebar-example-content {
+  display: grid;
+  gap: .5rem;
+  padding: 1rem;
+}
+
+.sidebar-example-content :is(a, input) {
+  padding: .25rem .5rem;
+  border-radius: var(--radius);
+}
+
+.sidebar-example-content a:is(:hover, [aria-current]) {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+
+.sidebar-example-content input {
+  width: 100%;
+  border: 1px solid var(--sidebar-border);
+  background: var(--background);
+}
+
 /* Component classes */
 * {
   .btn {

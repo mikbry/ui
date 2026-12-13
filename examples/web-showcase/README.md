@@ -29,6 +29,19 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Sidebar browser check
+
+The grouped showcase includes a left workspace Sidebar and a right project
+Sidebar. After building the showcase, run the trusted keyboard and pointer
+probe from the repository root with Node 22+ and Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --sidebar
+```
+
+Set `CHROME_BIN` to use a different Chromium executable. See the
+[Sidebar API](../../docs/sidebar.md) for the mounting and layout contract.
+
 ## Development
 
 The showcase demonstrates:
