@@ -1,17 +1,24 @@
 //! Owned DOM projection of the headless Resizable split.
 
-use std::{cell::Cell, cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
 
 use mikui_core::headless::{Resizable, ResizableOrientation};
 use mikui_core::layout::FlexDirection;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event, HtmlElement, KeyboardEvent, PointerEvent};
 
-struct Drag {
+struct DragRequest {
     pointer_id: i32,
     start_coordinate: f64,
-    start_primary: f64,
     percent_per_pixel: f64,
+}
+
+struct Drag {
+    request: Rc<DragRequest>,
+    start_primary: f64,
 }
 
 struct Projection {
@@ -19,6 +26,7 @@ struct Projection {
     root: HtmlElement,
     panels: [HtmlElement; 2],
     separator: HtmlElement,
+    pending: Option<Rc<DragRequest>>,
     drag: Option<Drag>,
 }
 
@@ -78,8 +86,16 @@ impl Projection {
         self.model.sizes() != before
     }
 
-    fn begin_drag(&mut self, event: &PointerEvent) {
-        if self.drag.is_some() || !event.is_primary() || event.button() != 0 {
+    fn request_drag(&mut self, event: &PointerEvent, projection: &Weak<RefCell<Self>>) {
+        if self.drag.is_some()
+            || event.target() != event.current_target()
+            || !event.is_primary()
+            || event.button() != 0
+            || self.pending.as_ref().is_some_and(|request| {
+                request.pointer_id != event.pointer_id()
+                    && self.separator.has_pointer_capture(request.pointer_id)
+            })
+        {
             return;
         }
         let span: f64 = self
@@ -102,12 +118,39 @@ impl Projection {
             return;
         }
         let direction = if self.reversed() { -1.0 } else { 1.0 };
-        self.drag = Some(Drag {
+        let request = Rc::new(DragRequest {
             pointer_id,
             start_coordinate: self.coordinate(event),
-            start_primary: self.model.sizes()[0],
             percent_per_pixel: direction * 100.0 / span,
         });
+        self.pending = Some(Rc::clone(&request));
+
+        // An ancestor can replace pending capture during this same pointerdown.
+        // Check in a new task, after bubbling, since a microtask can run between
+        // trusted event listeners. A superseded request receives no lost event.
+        if let Some(window) = self
+            .root
+            .owner_document()
+            .and_then(|doc| doc.default_view())
+        {
+            let request = Rc::downgrade(&request);
+            let projection = projection.clone();
+            let check = Closure::once_into_js(move || {
+                if let (Some(projection), Some(request)) = (projection.upgrade(), request.upgrade())
+                {
+                    let mut projection = projection.borrow_mut();
+                    if projection
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| Rc::ptr_eq(pending, &request))
+                        && !projection.separator.has_pointer_capture(pointer_id)
+                    {
+                        projection.pending = None;
+                    }
+                }
+            });
+            let _ = window.set_timeout_with_callback(check.unchecked_ref());
+        }
     }
 
     fn pointer(&mut self, event: &PointerEvent) -> bool {
@@ -115,21 +158,36 @@ impl Projection {
             return false;
         }
         let name = event.type_();
-        if name == "pointerdown" {
-            self.begin_drag(event);
-            return false;
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|request| request.pointer_id == event.pointer_id())
+        {
+            match name.as_str() {
+                "gotpointercapture"
+                    if event.is_trusted()
+                        && self.separator.has_pointer_capture(event.pointer_id()) =>
+                {
+                    self.drag = self.pending.take().map(|request| Drag {
+                        request,
+                        start_primary: self.model.sizes()[0],
+                    });
+                }
+                "pointerup" | "pointercancel" | "lostpointercapture" => self.pending = None,
+                _ => {}
+            }
         }
         let Some(drag) = &self.drag else {
             return false;
         };
-        if drag.pointer_id != event.pointer_id() {
+        if drag.request.pointer_id != event.pointer_id() {
             return false;
         }
         let changed = match name.as_str() {
             "pointermove" | "pointerup" => {
-                let delta = self.coordinate(event) - drag.start_coordinate;
+                let delta = self.coordinate(event) - drag.request.start_coordinate;
                 self.model
-                    .set_primary(drag.start_primary + delta * drag.percent_per_pixel)
+                    .set_primary(drag.start_primary + delta * drag.request.percent_per_pixel)
             }
             "pointercancel" | "lostpointercapture" => self.model.set_primary(drag.start_primary),
             _ => return false,
@@ -141,9 +199,14 @@ impl Projection {
     }
 
     fn release_drag(&mut self) {
-        if let Some(drag) = self.drag.take() {
-            if self.separator.has_pointer_capture(drag.pointer_id) {
-                let _ = self.separator.release_pointer_capture(drag.pointer_id);
+        let request = self
+            .drag
+            .take()
+            .map(|drag| drag.request)
+            .or_else(|| self.pending.take());
+        if let Some(request) = request {
+            if self.separator.has_pointer_capture(request.pointer_id) {
+                let _ = self.separator.release_pointer_capture(request.pointer_id);
             }
         }
     }
@@ -233,25 +296,39 @@ impl WebResizable {
         root.append_child(&first)?;
         root.append_child(&separator)?;
         root.append_child(&second)?;
+        let projection = Projection {
+            model,
+            root,
+            panels: [first, second],
+            separator,
+            pending: None,
+            drag: None,
+        };
+        projection.sync()?;
+
+        // Reparenting connected custom elements can synchronously dispatch
+        // events on the separator from a lifecycle callback.
+        projection.panels[0].append_child(&primary)?;
+        projection.panels[1].append_child(&secondary)?;
 
         let mut owner = Self {
-            projection: Rc::new(RefCell::new(Projection {
-                model,
-                root,
-                panels: [first, second],
-                separator,
-                drag: None,
-            })),
+            projection: Rc::new(RefCell::new(projection)),
             listeners: Vec::new(),
         };
-        owner.projection.borrow().sync()?;
         owner.listen("keydown", |p, event| {
             event
                 .dyn_ref::<KeyboardEvent>()
                 .is_some_and(|key| p.keydown(key))
         })?;
+        let projection = Rc::downgrade(&owner.projection);
+        owner.listen("pointerdown", move |p, event| {
+            if let Some(pointer) = event.dyn_ref::<PointerEvent>() {
+                p.request_drag(pointer, &projection);
+            }
+            false
+        })?;
         for name in [
-            "pointerdown",
+            "gotpointercapture",
             "pointermove",
             "pointerup",
             "pointercancel",
@@ -263,10 +340,6 @@ impl WebResizable {
                     .is_some_and(|pointer| p.pointer(pointer))
             })?;
         }
-        let projection = owner.projection.borrow();
-        projection.panels[0].append_child(&primary)?;
-        projection.panels[1].append_child(&secondary)?;
-        drop(projection);
         Ok(owner)
     }
 

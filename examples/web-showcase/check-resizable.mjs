@@ -224,11 +224,49 @@ async function run() {
     assert.equal(await value(), 75, 'losing capture rolls back the drag');
     await mouse('mouseReleased', moved);
 
+    await evaluate(`(() => {
+      const separator = handle(horizontal);
+      const ancestor = horizontal.parentElement;
+      window.handoff = { separatorEvents: inputEvents.length };
+      ancestor.addEventListener('pointerdown', event => {
+        handoff.trusted = event.isTrusted;
+        handoff.bubbled = event.target === separator && event.eventPhase === Event.BUBBLING_PHASE;
+        handoff.separatorRequested = separator.hasPointerCapture(event.pointerId);
+        ancestor.setPointerCapture(event.pointerId);
+        handoff.ancestorRequested = ancestor.hasPointerCapture(event.pointerId);
+        handoff.separatorStillRequested = separator.hasPointerCapture(event.pointerId);
+      }, { once: true });
+      ancestor.addEventListener('gotpointercapture', event => {
+        handoff.ancestorActivated = event.isTrusted && event.target === ancestor;
+      }, { once: true });
+    })()`);
+    const contested = await center('horizontal');
+    await mouse('mousePressed', contested);
+    await mouse('mouseMoved', { x: contested.x - 18, y: contested.y });
+    assert.deepEqual(await evaluate(`[
+      handoff.trusted, handoff.bubbled, handoff.separatorRequested,
+      handoff.ancestorRequested, handoff.separatorStillRequested, handoff.ancestorActivated,
+      inputEvents.slice(handoff.separatorEvents).filter(event =>
+        event.type === 'gotpointercapture' || event.type === 'lostpointercapture').length,
+    ]`), [true, true, true, true, false, true, 0]);
+    assert.equal(await value(), 75, 'the competing capture never starts a separator drag');
+    await evaluate('handle(horizontal).focus()');
+    await key('ArrowLeft');
+    assert.equal(await value(), 70, 'keyboard resize works during the competing capture');
+    await mouse('mouseReleased', contested);
+
+    const tap = await center('horizontal');
+    await mouse('mousePressed', tap);
+    await mouse('mouseReleased', tap);
+    assert.equal(await value(), 70, 'a tap leaves the split unchanged');
+
     const drag = await center('horizontal');
+    const span = await evaluate(`Array.from(horizontal.querySelectorAll('.mikui-resizable-panel'))
+      .reduce((width, panel) => width + panel.getBoundingClientRect().width, 0)`);
     await mouse('mousePressed', drag);
     await mouse('mouseMoved', { x: drag.x - 18, y: drag.y });
     const lastValue = await value();
-    assert(lastValue < 75 && lastValue > 30);
+    near(lastValue, 70 - 18 * 100 / span);
     assert(await evaluate(`handle(horizontal).hasPointerCapture(
       inputEvents.findLast(event => event.type === 'pointerdown').id)`));
     await evaluate(`document.getElementById('resizable-preview').open = false`);
@@ -258,7 +296,7 @@ async function run() {
     assert(events.some(e => e.trusted && e.key === 'ArrowDown' && !e.prevented));
     assert(events.some(e => e.trusted && e.type === 'lostpointercapture'));
     assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
-    console.log('PASS: layout, ARIA, trusted keyboard, mouse capture, touch cancellation, content identity, teardown');
+    console.log('PASS: layout, ARIA, trusted keyboard, mouse capture and handoff, touch cancellation, content identity, teardown');
   } finally {
     for (const call of pending.values()) { clearTimeout(call.timer); call.reject(Error('CDP closed')); }
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
