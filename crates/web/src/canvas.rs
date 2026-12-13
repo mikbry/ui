@@ -5656,15 +5656,10 @@ impl CanvasHandle {
         self.inner.borrow().slug_font_id.is_some()
     }
 
-    /// Test/debug introspection only — the Slug-lane GPU buffer bytes the
-    /// most recent frame actually allocated (#374), via
-    /// [`mikui_wgpu::EmbeddedRenderer::last_frame_slug_bytes`]. Unlike
-    /// [`Self::debug_has_slug_font`] (which only reports whether a font
-    /// *id was selected*, true as soon as [`mount`]'s caller passes one,
-    /// before a single frame has drawn), this is `0` until a scene with at
-    /// least one real Slug glyph has actually gone through
-    /// `EmbeddedRenderer::render_into` — proof that `slug_font_id`'s
-    /// effect reached the GPU, not just that it was set.
+    /// Debug counter for Slug GPU buffer bytes allocated by the last submitted
+    /// frame, via [`mikui_wgpu::EmbeddedRenderer::last_frame_slug_bytes`].
+    /// Component paths and glyphs both contribute, so this counter can be
+    /// nonzero when [`Self::debug_has_slug_font`] is false.
     pub fn debug_last_frame_slug_bytes(&self) -> usize {
         let app = self.inner.borrow();
         match (&app.readable, app.active_render_mode) {

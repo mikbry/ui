@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { classifyAdapter, requireAppleMetal } from './adapter-evidence.mjs';
@@ -18,12 +18,22 @@ const files = new Map([
   ...['precision_canvas.js', 'precision_canvas_bg.wasm'].map(p => [`/pkg/${p}`, new URL(`examples/precision-canvas/pkg/${p}`, root)]),
   ['/present.wgsl', new URL('crates/wgpu/src/render/present.wgsl', root)],
 ]);
+const production = process.argv.includes('--production');
+const productionWasmPath = '/pkg/precision_canvas_bg.wasm';
+const productionWasm = production ? await readFile(files.get(productionWasmPath)) : null;
+const evidence = production ? {
+  checkoutCommit: execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: fileURLToPath(root), encoding: 'utf8',
+  }).trim(),
+  servedWasmSha256: createHash('sha256').update(productionWasm).digest('hex'),
+} : null;
 const server = createServer(async (req, res) => {
   try {
-    const file = files.get(new URL(req.url, 'http://localhost').pathname);
+    const path = new URL(req.url, 'http://localhost').pathname;
+    const file = files.get(path);
     if (!file) { res.writeHead(404).end(); return; }
     res.setHeader('Content-Type', /\.(mjs|js)$/.test(file.pathname) ? 'text/javascript' : file.pathname.endsWith('.wasm') ? 'application/wasm' : file.pathname.endsWith('.html') ? 'text/html' : 'text/plain');
-    res.end(await readFile(file));
+    res.end(path === productionWasmPath && productionWasm ? productionWasm : await readFile(file));
   } catch { res.writeHead(500).end(); }
 });
 
@@ -33,7 +43,6 @@ await mkdir(generated, { recursive: true });
 const profile = await mkdtemp(fileURLToPath(new URL('precision-464-chrome-', generated)));
 const chrome = process.env.CHROME_BIN ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const hardwareRequired = process.env.REQUIRE_APPLE_METAL === '1';
-const production = process.argv.includes('--production');
 const output = new URL(production ? 'target/precision-464/production-canvas/'
   : hardwareRequired ? 'target/precision-464/hardware-canvas/' : 'target/precision-464/canvas/', root);
 await mkdir(output, { recursive:true });
@@ -90,7 +99,7 @@ try {
       send, evaluate, output,
       verifyAdapter: adapter => (hardwareRequired ? requireAppleMetal : classifyAdapter)(adapter, gpu),
     });
-    const result = { hardwareRequired, browser: await send('Browser.getVersion'), gpu, rows };
+    const result = { ...evidence, hardwareRequired, browser: await send('Browser.getVersion'), gpu, rows };
     await writeFile(new URL('results.json', output), JSON.stringify(result, null, 2) + '\n');
     await rm(new URL('failure.json', output), {force:true});
     console.log(JSON.stringify(result, null, 2));

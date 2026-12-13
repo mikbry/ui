@@ -38,5 +38,6 @@ translucent and opacity-layer fallbacks, bitmap and Slug text, and recovery
 after a theme switch and resize. Gray, half-white and near-black swatches
 test the transfer and blend behavior independently of the shadow. Production
 cases use the public mount API without changing any GPU descriptor.
-Screenshots and recorded adapter identity go to
+Screenshots, adapter identity, checkout commit, and the SHA-256 of the Wasm
+served by the runner go to
 `target/precision-464/production-canvas/`.
