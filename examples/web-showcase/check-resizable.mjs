@@ -94,11 +94,22 @@ async function run() {
       window.addEventListener('gotpointercapture', event => {
         const race = window.closedHandoff;
         if (!event.isTrusted || !race || race.returned || event.pointerId !== race.id) return;
+        race.firstCapture = event;
         race.hidden = event.target === race.host && event.composedPath()[0] === race.host;
         race.competitorWasPending = race.competitor.hasPointerCapture(event.pointerId);
         race.separator.setPointerCapture(event.pointerId);
         race.returned = race.separator.hasPointerCapture(event.pointerId);
       }, true);
+      for (const type of ['pointermove', 'lostpointercapture']) {
+        window.addEventListener(type, event => {
+          const race = window.closedHandoff;
+          if (race?.skipIntervening && race.returned && !race.separatorActivated
+            && event.isTrusted && event.pointerId === race.id) {
+            race.interveningStopped = true;
+            event.stopImmediatePropagation();
+          }
+        }, true);
+      }
     ` });
     await send('Page.navigate', { url: origin });
     const deadlineReady = Date.now() + 30000;
@@ -201,6 +212,15 @@ async function run() {
       type, ...point, button: 'left',
       buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
     });
+    const pressPending = async () => {
+      await evaluate(`handle(horizontal).addEventListener('pointerdown', event => {
+        window.pendingId = event.pointerId;
+      }, { once: true })`);
+      const point = await center('horizontal');
+      await mouse('mousePressed', point);
+      assert(await evaluate('handle(horizontal).hasPointerCapture(pendingId)'));
+      return point;
+    };
     const h = await center('horizontal');
     const left = { x: 1, y: h.y };
     await mouse('mousePressed', h);
@@ -439,59 +459,100 @@ async function run() {
       await key('ArrowLeft');
       assert.equal(await value(), 70);
       if (mode === 'closed') {
-        await evaluate(`(() => {
-          const separator = handle(horizontal);
-          const competitor = document.createElement('div');
-          splitTree.append(competitor);
-          const race = window.closedHandoff = { host: shadowHost, separator, competitor };
-          window.closedTakeover = new Promise(resolve => {
-            separator.addEventListener('pointerdown', event => setTimeout(() => {
-              race.id = event.pointerId;
-              race.originalPress = event.isTrusted;
-              race.separatorWasPending = separator.hasPointerCapture(race.id);
-              competitor.setPointerCapture(race.id);
-              resolve(competitor.hasPointerCapture(race.id));
-            }, 50), { once: true });
-          });
-          competitor.addEventListener('gotpointercapture', event => {
-            race.competitorActivated = event.isTrusted && event.target === competitor
-              && event.pointerId === race.id && race.returned;
-          }, { once: true });
-          separator.addEventListener('gotpointercapture', event => {
-            race.separatorActivated = event.isTrusted && event.target === separator
-              && event.pointerId === race.id;
-          }, { once: true });
-        })()`);
-        const contested = await center('horizontal');
-        await mouse('mousePressed', contested);
-        assert(await evaluate('closedTakeover'), 'the closed-root competitor took capture in a later task');
-        await mouse('mouseMoved', { x: contested.x - 10, y: contested.y });
-        await mouse('mouseMoved', { x: contested.x - 24, y: contested.y });
-        await mouse('mouseMoved', { x: contested.x - 40, y: contested.y });
-        assert(await evaluate(`closedHandoff.originalPress && closedHandoff.separatorWasPending
-          && closedHandoff.hidden && closedHandoff.competitorWasPending
-          && closedHandoff.competitorActivated && closedHandoff.separatorActivated`));
-        assert.equal(await value(), 70, 'an early window handback inside a closed root cannot revive the offer');
-        assert.equal(await rootCaptureListeners(), 0, 'a superseded offer removes its root listener');
-        await evaluate('handle(horizontal).focus(); closedHandoff.competitor.remove(); closedHandoff = null');
-        await key('ArrowLeft');
-        assert.equal(await value(), 65, 'keyboard works during the returned capture');
-        await mouse('mouseReleased', contested);
-        assert.equal(await value(), 65, 'release after the handback leaves keyboard sizing intact');
-        await key('ArrowRight');
+        for (const [location, skipIntervening] of [
+          ['same root', false], ['host', false], ['outer root', false], ['host', true],
+        ]) {
+          const scenario = skipIntervening ? `${location} with intervening events stopped` : location;
+          await evaluate(`(() => {
+            const location = ${JSON.stringify(location)};
+            const separator = handle(horizontal);
+            const competitor = location === 'host' ? shadowHost : document.createElement('div');
+            if (location === 'same root') splitTree.append(competitor);
+            let outerHost;
+            if (location === 'outer root') {
+              outerHost = document.createElement('div');
+              shadowHost.before(outerHost);
+              outerHost.attachShadow({ mode: 'closed' }).append(shadowHost, competitor);
+            }
+            const race = window.closedHandoff = {
+              host: outerHost ?? shadowHost, separator, competitor, outerHost,
+              skipIntervening: ${skipIntervening},
+            };
+            const listeners = race.listeners = new AbortController();
+            const options = { signal: listeners.signal };
+            window.closedTakeover = new Promise(resolve => {
+              separator.addEventListener('pointerdown', event => setTimeout(() => {
+                race.id = event.pointerId;
+                race.originalPress = event.isTrusted;
+                race.separatorWasPending = separator.hasPointerCapture(race.id);
+                competitor.setPointerCapture(race.id);
+                resolve(competitor.hasPointerCapture(race.id));
+              }, 50), { ...options, once: true });
+            });
+            splitTree.addEventListener('gotpointercapture', event => {
+              if (event === race.firstCapture) race.firstReachedSplitTree = true;
+            }, { ...options, capture: true });
+            competitor.addEventListener('gotpointercapture', event => {
+              race.competitorActivated = event === race.firstCapture && event.isTrusted
+                && event.target === competitor && event.pointerId === race.id && race.returned;
+            }, { ...options, once: true });
+            separator.addEventListener('gotpointercapture', event => {
+              race.separatorActivated = event !== race.firstCapture && event.isTrusted
+                && event.target === separator && event.pointerId === race.id;
+            }, { ...options, once: true });
+          })()`);
+          const contested = await center('horizontal');
+          await mouse('mousePressed', contested);
+          assert(await evaluate('closedTakeover'), `${scenario} competitor took capture in a later task`);
+          await mouse('mouseMoved', { x: contested.x - 10, y: contested.y });
+          await mouse('mouseMoved', { x: contested.x - 24, y: contested.y });
+          await mouse('mouseMoved', { x: contested.x - 40, y: contested.y });
+          assert.deepEqual(await evaluate(`[
+            closedHandoff.originalPress, closedHandoff.separatorWasPending, closedHandoff.hidden,
+            closedHandoff.competitorWasPending, closedHandoff.competitorActivated,
+            closedHandoff.separatorActivated, !!closedHandoff.firstReachedSplitTree,
+            !!closedHandoff.interveningStopped,
+          ]`), [true, true, true, true, true, true, location === 'same root', skipIntervening], scenario);
+          assert.equal(await value(), 70, `${scenario} handback cannot revive the offer`);
+          await evaluate('handle(horizontal).focus()');
+          await key('ArrowLeft');
+          assert.equal(await value(), 65, 'keyboard works during the returned capture');
+          await mouse('mouseReleased', contested);
+          assert.equal(await value(), 65, 'release after the handback leaves keyboard sizing intact');
+          await key('ArrowRight');
+          await evaluate(`(() => {
+            const { competitor, outerHost, listeners } = closedHandoff;
+            listeners.abort();
+            if (competitor !== shadowHost) competitor.remove();
+            if (outerHost) {
+              outerHost.before(shadowHost);
+              outerHost.remove();
+            }
+            closedHandoff = null;
+          })()`);
+          assert.equal(await rootCaptureListeners(), 0, 'no capture observer remains on the root');
+        }
 
-        const pendingPoint = await center('horizontal');
-        await mouse('mousePressed', pendingPoint);
-        assert.equal(await rootCaptureListeners(), 1);
+        const pendingPoint = await pressPending();
+        assert.equal(await rootCaptureListeners(), 0, 'pending capture needs no shadow-root listener');
         await evaluate('horizontal.remove(); splitTree.append(horizontal)');
-        assert.equal(await rootCaptureListeners(), 0, 'detaching a pending offer removes its root listener');
+        assert(await evaluate('!handle(horizontal).hasPointerCapture(pendingId)'));
         await mouse('mouseReleased', pendingPoint);
 
+        await evaluate(`(() => {
+          window.captureCheckpoint = {};
+          window.addEventListener('gotpointercapture', event => {
+            if (event.isTrusted) queueMicrotask(() => { captureCheckpoint.event = event; });
+          }, { capture: true, once: true });
+          handle(horizontal).addEventListener('gotpointercapture', event => {
+            captureCheckpoint.beforeTarget = event === captureCheckpoint.event;
+          }, { once: true });
+        })()`);
         const point = await center('horizontal');
         await mouse('mousePressed', point);
         await mouse('mouseMoved', { x: point.x - 20, y: point.y });
+        assert(await evaluate('captureCheckpoint.beforeTarget'), 'a microtask ran before target confirmation');
         assert(await value() < 70, 'a fresh press can start a drag in the closed root');
-        assert.equal(await rootCaptureListeners(), 0, 'first capture removes the offer listener');
         await evaluate(`(() => {
           const [, , , id] = shadowCapture.findLast(([name]) => name === 'gotpointercapture');
           shadowCapture.length = 0;
@@ -546,13 +607,12 @@ async function run() {
       window.splitTree = host.attachShadow({ mode: 'closed' });
       splitTree.append(horizontal);
     })()`);
-    const pendingPoint = await center('horizontal');
-    await mouse('mousePressed', pendingPoint);
-    assert.equal(await rootCaptureListeners(), 1);
+    const pendingPoint = await pressPending();
+    assert.equal(await rootCaptureListeners(), 0);
     await evaluate(`document.getElementById('resizable-preview').open = false`);
     const deadlineDropped = Date.now() + 5000;
     while (await evaluate('horizontal.isConnected') && Date.now() < deadlineDropped) await delay(25);
-    assert(await evaluate('!horizontal.isConnected'));
+    assert(await evaluate('!horizontal.isConnected && !handle(horizontal).hasPointerCapture(pendingId)'));
     assert.equal(await rootCaptureListeners(), 0, 'dropping a pending owner removes its root listener');
     await mouse('mouseReleased', pendingPoint);
 

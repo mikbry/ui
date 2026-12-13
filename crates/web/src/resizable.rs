@@ -24,15 +24,18 @@ struct Drag {
     start_primary: f64,
 }
 
+struct PendingDrag {
+    request: DragRequest,
+    candidate: Option<PointerEvent>,
+}
+
 struct Projection {
     model: Resizable,
     root: HtmlElement,
     panels: [HtmlElement; 2],
     separator: HtmlElement,
-    pending: Option<DragRequest>,
+    pending: Option<PendingDrag>,
     drag: Option<Drag>,
-    capture_offer_callback: Option<Closure<dyn FnMut(Event)>>,
-    capture_offer_root: Option<ShadowRoot>,
     disconnect_observer: Option<Observer>,
     ancestors: Vec<Node>,
     closed_hosts: Vec<Element>,
@@ -101,9 +104,11 @@ impl Projection {
             || event.composed_path().get(0) != *self.separator.unchecked_ref::<JsValue>()
             || !event.is_primary()
             || event.button() != 0
-            || self.pending.as_ref().is_some_and(|request| {
-                request.pointer_id != event.pointer_id()
-                    && self.separator.has_pointer_capture(request.pointer_id)
+            || self.pending.as_ref().is_some_and(|pending| {
+                pending.request.pointer_id != event.pointer_id()
+                    && self
+                        .separator
+                        .has_pointer_capture(pending.request.pointer_id)
             })
         {
             return;
@@ -126,29 +131,52 @@ impl Projection {
         let pointer_id = event.pointer_id();
         self.pending = None;
         if self.watch_ancestors().is_err()
-            || self.watch_capture_offer().is_err()
             || self.separator.set_pointer_capture(pointer_id).is_err()
         {
-            self.stop_watching();
+            self.stop_watching_ancestors();
             return;
         }
         let direction = if self.reversed() { -1.0 } else { 1.0 };
-        self.pending = Some(DragRequest {
-            pointer_id,
-            start_coordinate: self.coordinate(event),
-            percent_per_pixel: direction * 100.0 / span,
+        self.pending = Some(PendingDrag {
+            request: DragRequest {
+                pointer_id,
+                start_coordinate: self.coordinate(event),
+                percent_per_pixel: direction * 100.0 / span,
+            },
+            candidate: None,
         });
     }
 
     fn scope_pointer(&mut self, event: &PointerEvent) -> bool {
         let request = self
-            .drag
+            .pending
             .as_ref()
-            .map(|drag| &drag.request)
-            .or(self.pending.as_ref());
+            .map(|pending| &pending.request)
+            .or_else(|| self.drag.as_ref().map(|drag| &drag.request));
         if !event.is_trusted()
             || request.is_none_or(|request| request.pointer_id != event.pointer_id())
         {
+            return false;
+        }
+        let name = event.type_();
+        if let Some(pending) = &mut self.pending {
+            if name == "gotpointercapture" && pending.candidate.is_none() {
+                // A closed root can hide the actual capture target, and
+                // pending capture can already have been handed back. Only
+                // the separator seeing this very dispatch can confirm it.
+                pending.candidate = Some(event.clone());
+                return false;
+            }
+            if matches!(name.as_str(), "pointerdown" | "pointerup" | "pointercancel") {
+                return self.cancel_drag();
+            }
+            // Propagation may have skipped the separator. A later dispatch
+            // ends the offer, even if capture has since come back.
+            self.pending = None;
+            self.stop_watching_ancestors();
+            return false;
+        }
+        if name == "pointermove" {
             return false;
         }
 
@@ -158,17 +186,10 @@ impl Projection {
             .closed_hosts
             .iter()
             .any(|host| origin == *host.unchecked_ref::<JsValue>());
-        match event.type_().as_str() {
-            "gotpointercapture" => {
-                // A closed root can hide the actual capture target. The
-                // offer listener in that root checks it after window capture.
-                if own || (hidden && self.separator.has_pointer_capture(event.pointer_id())) {
-                    return false;
-                }
-                if self.pending.take().is_some() {
-                    self.stop_watching();
-                    return false;
-                }
+        match name.as_str() {
+            "gotpointercapture"
+                if !own && !(hidden && self.separator.has_pointer_capture(event.pointer_id())) =>
+            {
                 self.cancel_drag()
             }
             "pointerdown" | "pointercancel" => self.cancel_drag(),
@@ -195,27 +216,21 @@ impl Projection {
             return false;
         }
         let name = event.type_();
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|request| request.pointer_id == event.pointer_id())
-        {
-            match name.as_str() {
-                "gotpointercapture" => {
-                    if !self.separator.has_pointer_capture(event.pointer_id()) {
-                        self.pending = None;
-                        self.stop_watching();
-                        return false;
-                    }
-                    self.stop_watching_capture_offer();
-                    self.drag = self.pending.take().map(|request| Drag {
-                        request,
+        if let Some(pending) = &self.pending {
+            if pending.request.pointer_id != event.pointer_id() {
+                return false;
+            }
+            if name == "gotpointercapture" && pending.candidate.as_ref() == Some(event) {
+                if self.separator.has_pointer_capture(event.pointer_id()) {
+                    self.drag = self.pending.take().map(|pending| Drag {
+                        request: pending.request,
                         start_primary: self.model.sizes()[0],
                     });
+                } else {
+                    self.cancel_drag();
                 }
-                "pointerup" | "pointercancel" | "lostpointercapture" => return self.cancel_drag(),
-                _ => {}
             }
+            return false;
         }
         let Some(drag) = &self.drag else {
             return false;
@@ -247,32 +262,8 @@ impl Projection {
         changed
     }
 
-    fn watch_capture_offer(&mut self) -> Result<(), JsValue> {
-        if let Ok(root) = self.separator.get_root_node().dyn_into::<ShadowRoot>() {
-            let callback = self.capture_offer_callback.as_ref().unwrap();
-            root.add_event_listener_with_callback_and_bool(
-                "gotpointercapture",
-                callback.as_ref().unchecked_ref(),
-                true,
-            )?;
-            self.capture_offer_root = Some(root);
-        }
-        Ok(())
-    }
-
-    fn stop_watching_capture_offer(&mut self) {
-        if let Some(root) = self.capture_offer_root.take() {
-            let callback = self.capture_offer_callback.as_ref().unwrap();
-            let _ = root.remove_event_listener_with_callback_and_bool(
-                "gotpointercapture",
-                callback.as_ref().unchecked_ref(),
-                true,
-            );
-        }
-    }
-
     fn watch_ancestors(&mut self) -> Result<(), JsValue> {
-        self.stop_watching();
+        self.stop_watching_ancestors();
         let (observer, _) = self.disconnect_observer.as_ref().unwrap();
         let options = MutationObserverInit::new();
         options.set_child_list(true);
@@ -296,8 +287,7 @@ impl Projection {
         }
     }
 
-    fn stop_watching(&mut self) {
-        self.stop_watching_capture_offer();
+    fn stop_watching_ancestors(&mut self) {
         if let Some((observer, _)) = &self.disconnect_observer {
             observer.disconnect();
         }
@@ -328,8 +318,8 @@ impl Projection {
             .drag
             .take()
             .map(|drag| drag.request)
-            .or_else(|| self.pending.take());
-        self.stop_watching();
+            .or_else(|| self.pending.take().map(|pending| pending.request));
+        self.stop_watching_ancestors();
         if let Some(request) = request {
             if self.separator.has_pointer_capture(request.pointer_id) {
                 let _ = self.separator.release_pointer_capture(request.pointer_id);
@@ -430,8 +420,6 @@ impl WebResizable {
             separator,
             pending: None,
             drag: None,
-            capture_offer_callback: None,
-            capture_offer_root: None,
             disconnect_observer: None,
             ancestors: Vec::new(),
             closed_hosts: Vec::new(),
@@ -449,22 +437,6 @@ impl WebResizable {
             listeners: Vec::new(),
         };
         owner.observe_disconnect()?;
-        let callback = owner.listener_callback(|p, event| {
-            if event.dyn_ref::<PointerEvent>().is_some_and(|pointer| {
-                pointer.is_trusted()
-                    && p.pending
-                        .as_ref()
-                        .is_some_and(|request| request.pointer_id == pointer.pointer_id())
-                    && pointer.composed_path().get(0) != *p.separator.unchecked_ref::<JsValue>()
-            }) {
-                // The event records a competing acquisition even when an
-                // earlier listener has already handed pending capture back.
-                p.pending = None;
-                p.stop_watching();
-            }
-            false
-        });
-        owner.projection.borrow_mut().capture_offer_callback = Some(callback);
         owner.listen(&separator, "keydown", false, |p, event| {
             event
                 .dyn_ref::<KeyboardEvent>()
@@ -498,12 +470,13 @@ impl WebResizable {
         } else {
             document.clone().into()
         };
-        // Capture phase sees a takeover even if the new owner immediately
-        // returns capture, and sees terminal events routed outside the split.
+        // Capture phase records the first offer before it reaches the
+        // separator and sees moves and terminal events outside the split.
         for name in [
             "gotpointercapture",
             "lostpointercapture",
             "pointerdown",
+            "pointermove",
             "pointerup",
             "pointercancel",
         ] {
