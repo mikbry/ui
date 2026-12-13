@@ -1,0 +1,3751 @@
+{
+  "schema": "host-region-reconciliation-250/1",
+  "generated_at_utc": "2026-12-13T00:19:40.713310+00:00",
+  "status": "locked validation and reconciled GPU evidence complete",
+  "head_before_merge": "22d95593d9cc8952dbf08642836dfabbf71fa4c8",
+  "integrated_main": "241ac4a29217ed47994e880737e8a8bc232be4e0",
+  "merge_state": "Resolved source combines original #807 and main at 241ac4a2.",
+  "source_sha256": {
+    ".cargo/audit.toml": "a7839eee96c534e7197cec641c9d06146e3de786cb5dad32efdc96d499ca82c0",
+    ".github/workflows/ci.yml": "3f2ecddf0093384035bb17aa9d1ac995fe2af42ec543513704b9a02b55708a2f",
+    "Cargo.lock": "fa5fc4b143b4c1ff212cd1cad4bc537cba05e974febb5c9c4942f9ab3f6b6a2a",
+    "Cargo.toml": "df9f1f154a1612090d14280fc34c236d807f88e378a78979ba504eef811b9494",
+    "bindings/README.md": "3ecfb6b3f60b2b5d2bc16051ee6fbb2a7cd838938243905cc2a17a5c933fe34c",
+    "bindings/cpp/mikui.hpp": "305cc065c51575df8f4255a9af2926027956c32c9b16fae06c53f181ee0e3569",
+    "crates/a11y/Cargo.toml": "d9cd543204b9b94b2144f0c3eaae58456ef9fd5f0de14e46864d1131807c1c43",
+    "crates/a11y/src/lib.rs": "4d259c4c19f07a26a8d942a5857a937b3ec13c0ca5cf44e29f25d27c99db7e49",
+    "crates/a11y/src/native/tests.rs": "85d5e3cc5f6e70bddb0380cbaabaf056ff4ee2805beb936a682a58c5b469dfb7",
+    "crates/a11y/src/native.rs": "bd13a4620550833663f6f022fcd70004478984b14729da0b0979a2319874ffb0",
+    "crates/a11y/tests/appkit_node/audit.py": "f19aab545e1b4736e15a43fb02f68f7314b9c424835becc7bd7db56f7aa2edc6",
+    "crates/a11y/tests/appkit_node/ffi.rs": "994d92523edf9a30c3a0bc5518b625e2a486333834dacc2df425542113ed08b2",
+    "crates/a11y/tests/appkit_node/proof.rs": "98c3cbb06668bde71a41a1377270e013315bea0a86ff7e124dd6c748015d99ea",
+    "crates/a11y/tests/appkit_node/runtime_audit.m": "2004c457f84dc493ff38b1158ed23018f53e4aac07cb016c0c35dc14a126cc83",
+    "crates/a11y/tests/macos_appkit_node.rs": "7f68fa20ef02c509ae454aefa3101fcdcf8bb2ce7762f720f830e37d5c50035e",
+    "crates/c/Cargo.toml": "4a690e212541a8fefafc8ea7372d8683bc8f61632748073a9260b1633afad272",
+    "crates/c/build.rs": "c84f9d4b95183d3108dd0244e2bb91070a2b7cb3eb4e9b99a26a8ce3fd452b09",
+    "crates/c/include/mikui.h": "0d2580864ff0cdbea26a7792ddb2225e9ff5f1e2863eca492d8818d425a93f21",
+    "crates/c/src/lib.rs": "ebdb2de26b8ddaa7c53477cbe6d5b792517e91cd228cdb52e42d913405e9dd40",
+    "crates/c/tests/button_abi.c": "22ea3ce517da14f54435888e2469f61592acab422d00663b334acf0087a48735",
+    "crates/c/tests/cpp_wrapper.cpp": "60b4b0e6e35f7901a7af106f1185d1ef3b5ea6df36a11c5992fab876591f10da",
+    "crates/c/tests/parity.rs": "d3661bee1b7ca2a12319b7af9e4e9b5f981e740557cdd82dde1e8310880c7836",
+    "crates/conformance/Cargo.toml": "7bf51dd74829f5c7c6631e887853a9e503ad1fb681b5b669791513b782deb796",
+    "crates/conformance/src/gaps.rs": "ca763918e3c6e8c2f11644ada108661e8d5d8a22ede4bb39f56c79dc57e14b24",
+    "crates/conformance/src/lib.rs": "8743740597cb53d3f9bc39cd74740ae7b815bbb5549c76b9fdbddb29e1032760",
+    "crates/conformance/src/oracle.rs": "8a8357331c66000ee07ee77ae187ff11c9aca7137f7d5458380d907195a60aac",
+    "crates/conformance/src/report.rs": "f654e65edaeb2c964caaff44fa3780e7423474bb54df7c79f7875bde8f5ce14d",
+    "crates/console/Cargo.toml": "9999132f4ac3897b4408142059eaed500b0c92a3b0139138347495b6864754ad",
+    "crates/console/examples/calendar.md": "9079ce3cedf21ef7211fc1657e00b370f99ac06eece8191753a6e669abdbd2a9",
+    "crates/console/examples/calendar.py": "b1864df87d16ce6d51044ec3d864500da23394752628fb6c7b22656396aa945b",
+    "crates/console/examples/calendar.rs": "1f281a6e8ce80527c19d97163384537698feaa798b94175b334f6e08b155458b",
+    "crates/console/examples/carousel.md": "21d036e85d4ff1edc05ed7b868af49e1e1bac4200b38bd0cb5f3bf711f66ece6",
+    "crates/console/examples/carousel.rs": "c103514861bf4022b93dd3b1e243b752a666cbe9b7e132af695a114b4bc036d9",
+    "crates/console/examples/dropdown/README.md": "6006c92b97ed47e6f662a89cd8a336dba2be60c90fa913e8beb665869f65a097",
+    "crates/console/examples/dropdown/VALIDATION.md": "be1cf34c2f3a60f46518afa37a2c88f9ad7ec56a65db1e6399858c9a5615995b",
+    "crates/console/examples/dropdown/recipe.rs": "54f7cac97842629513b510279d369464218947c1681e8c65e4179b0e9cbb28f0",
+    "crates/console/examples/dropdown/tests.rs": "00f3c54977ef80435f9baa1f0bfe64cf01bbe2107a336a507b3dce85ffe045a7",
+    "crates/console/examples/dropdown.rs": "e81000f7458c3ae292843f1b4ea886256ad462737e41fe095733d734bc7341bf",
+    "crates/console/examples/menu_list.rs": "bfd6ecc3d43dd0de3fc441188cb0d20ee3589b7e9d6c89e58c51147fbf28639f",
+    "crates/console/examples/retained-keyed.rs": "ece19c9734b29bd51fb558137da47e9a6d897bb1942ad3dc0c75469f8446cbe4",
+    "crates/console/examples/retained.rs": "0979bf7d48eee853ed0bf7e207ed122daab18b78d00035c14d748f9722b9bc89",
+    "crates/console/examples/sheet.rs": "95ef19d779fe95f80d61320854c940dd02d7ace420a74f67cfbf7d8feeafd08b",
+    "crates/console/examples/worker_ingress/check_pty.py": "da78bcfb862b4565006ee6e42cd7267576d9f033ab66a514a6aa6a821f285e0e",
+    "crates/console/examples/worker_ingress/mod.rs": "0f5c1d9b2c208995942547027e3a33477deb30f0f93db40299ec4bfefbb6e7cf",
+    "crates/console/examples/worker_ingress/tests.rs": "d144d1ec6fc5a592d29ef9e1cc1c69901fd75b1aacc91f45c661d59ed39bd79e",
+    "crates/console/examples/worker_ingress.rs": "b63d4d5594b69204a7cf26990b3f04372f4b12d4d9182bc087cd514467d969f9",
+    "crates/console/src/app.rs": "8ea3944b2b5100cdafdd4e7760b61d2de3fbfdef6b9e2ae69c2abe4f3e2adbdb",
+    "crates/console/src/calendar.rs": "ed3fb83e30581e56bfe13c4315fe1757200846d16b7ceec339ae72257342e9a6",
+    "crates/console/src/carousel.rs": "44942778b28bfd752380a7ba82fbe80fccdc613d230d3cca0a9d7690b68ea183",
+    "crates/console/src/components/retained_layout.rs": "c82f73488bbd9b45a9a9d6033a59af16b85c8fe511adff2ba44dd1a488f2dbfd",
+    "crates/console/src/components.rs": "a5ba152d374c452bbc33f72a9bab989a29d03f3104daf32277220995d40dab4c",
+    "crates/console/src/high_level/retained_tests/layout.rs": "281dc838e66fca83dc1f0a586c974fec6039de8bc9016d61fc21f6d114c90453",
+    "crates/console/src/high_level/retained_tests.rs": "07e6feef35c15bd2ed134f2d98f85c607fb6efb9d1fe4d61ef85e11090c72312",
+    "crates/console/src/high_level.rs": "5d2684485b89cc69defb276a982c3da79fe364edd2b4206e5d1462e84ae1eb5f",
+    "crates/console/src/lib.rs": "7011d13252844529d09dc9b6365a54d15c25d4deab0a6dede37a832e3c119fb1",
+    "crates/console/src/measure.rs": "898445d7c77539f78fe3f92e321f58454a84a6406dcc56477b39e027a56aedfc",
+    "crates/console/src/overlay.rs": "d998f3846658f24b434f5d7bd7b2e29710855bc3ba9137487457b33ead7fbe74",
+    "crates/console/src/prelude.rs": "de5596e81db9e114e6b444a37c9fca11d0cb0f76743c93da2936fe655e81c4bb",
+    "crates/console/src/renderer/frame.rs": "868f5237bc8e3579cc3fbb128bd8ddd94cfd91221dada90d52f44a76f37a84bd",
+    "crates/console/src/renderer/retained.rs": "97fc930f52791e4b26908a5ea0665116377e9aeacfbee06c27ebf61ee2d33e44",
+    "crates/console/src/renderer.rs": "df177e816d9e7887c1041406cd34b43dc8dbe67a8c5ae24c3adac4d74ab0eb27",
+    "crates/console/src/sheet.rs": "52e41588fce636d541c2cedff4229de82c70e659ae4bfe31ac671961bd575f5a",
+    "crates/console/tests/aspect_ratio.rs": "c006080ca29e4f6baefd93d62cd82df55eee858fff8169b5a6fec017b477e5b4",
+    "crates/console/tests/carousel.rs": "0836a4c498ad779d1382f2361840ddb3c7283ce7547e0609dc560cd73d48b5eb",
+    "crates/console/tests/carousel_pty.py": "b0ed26d05a59c3b21ddc9e046883406137956e44bc10a845133ed9a165f875bf",
+    "crates/console/tests/dropdown_pty.py": "06e3f3a1b644e85f08d98fbbc4f49ad8bef6cde41c3701c06894e04ac48ef4d4",
+    "crates/console/tests/retained_keyed_pty.py": "1d437c4aaedf316c15ccf0391da91e60afe8242241f5c52331c7c87cec6004d7",
+    "crates/console/tests/retained_output.rs": "b90a746d914c9e5adf0039f57e83d41aa1fa42f73dcb5191d754ba87679339f5",
+    "crates/console/tests/root_glob_matches_prelude.rs": "8ebd8fc1122bd2732d0cca39a2477115dde04d9e8a9c6c7d65e16fddf16e951b",
+    "crates/console/tests/tooltip.rs": "b6f5ad74a70ef92e781ced0a56a986dd5398e6bb685f53025eed3a69a4ef0ada",
+    "crates/core/Cargo.toml": "6ae758aea86638bee20f0ad43970c492f26240f3a5e796e0abb5af47f83f6759",
+    "crates/core/src/animation.rs": "6b8edb9098336efd8cc4ae1d0a4a0324efdba1a9c3a85290b5cf7f86479064e9",
+    "crates/core/src/components/accordion.rs": "8f70ef5c55f1b980f5aabdaf19be8d1b16e824b04c877cc5e0356280566a6474",
+    "crates/core/src/components/alert.rs": "f5fa353340b9d07d224da2bbf17e6ba406afd8da6bf9d1d83e8cea3841b1674c",
+    "crates/core/src/components/alert_dialog.rs": "25f067d3850480b2aa4914347a1657417995e04a5f49ec96d16ec96aff1bdaac",
+    "crates/core/src/components/aspect_ratio.rs": "0e75784c4248907349d0147c6be584b1cb31a29ee65e6dd9e7d63c6991212365",
+    "crates/core/src/components/avatar.rs": "d6c81ee89641d135116ab5bc034edf0f8057393125927babde94f836086c7255",
+    "crates/core/src/components/badge.rs": "806d43ccd44ab8baf0c0b2cb12ce802ebf7d082aab7ec0340559edcc84651ed1",
+    "crates/core/src/components/breadcrumb.rs": "d086e5c722c792648d4b536be5f4fdf01e1391dcdf1de8c9d3d7f8cd82e7a5f5",
+    "crates/core/src/components/button.rs": "0ff2058f4dd844782a38a70026c3e2d1cf67c2e189358cc1cdeee4e0e897b086",
+    "crates/core/src/components/card.rs": "20b8734a20876d834c1b7c8416d573bf064af8b851a3f53b10b4298b4e9887ce",
+    "crates/core/src/components/checkbox.rs": "613438565ad800bfb81cda211987cf5bf0b2525253f1c173d17241ef72fe16eb",
+    "crates/core/src/components/collapsible.rs": "7919a1e7ccad70aefbac88ca7ee47a4a2671f3761344732b393f838e6a3ff90b",
+    "crates/core/src/components/command.rs": "d902eb9da5763ec293e541ee2b425b82241cf7617a63a09bbfc21433536b179b",
+    "crates/core/src/components/context_menu.rs": "93703b6a6ffe0151888ff1120a423ac07d164723a2fde06be3ec5bb0ea1742de",
+    "crates/core/src/components/disclosure.rs": "aad6a7b8cb72930148a73dbfec40807d376a6f39690173814d6d1a6809eda5ef",
+    "crates/core/src/components/hover_card.rs": "ffef20b82ed161da51d26370c3f39276d4f46868659334e91a9b06b40b79777b",
+    "crates/core/src/components/image.rs": "a2b6dcab7ad386cb7ea06a02a34b35f4920dd5894c61e6e9e522b401ad20f9ef",
+    "crates/core/src/components/input_otp.rs": "1f54e6fefb53800978fe788dcdfea4aa8fb1452778f744ebf7ae8cff3cce0c76",
+    "crates/core/src/components/label.rs": "2ef51c4508ed789104ccc0e02fa03439860b27b48d8bdf6050c4005d219e5413",
+    "crates/core/src/components/menu_list.rs": "2a17932a46de86ee51e132a2a3c0223832b15bcb9fadbe1ae1a16d1102c1b5cd",
+    "crates/core/src/components/mod.rs": "650a9e8e12600c467a54951daf98091610d639378128c59b6e2705a4b42e2981",
+    "crates/core/src/components/pagination.rs": "723c8c7b4400465f3a03f5a755aa9960411daec24a707da1ed3ed9214eae07c4",
+    "crates/core/src/components/radio_group.rs": "94fa45f137eddffaf498ab237afd7ab01bed150636d02c179f3eac55dc6ff3a6",
+    "crates/core/src/components/scroll_area.rs": "2f4e66c4a5edf8037055e404b06b710fa8259ae9830c7043101b6aa69685d326",
+    "crates/core/src/components/segmented_select.rs": "22f3ff0f8697f9205cc3466e723aec1821a2f3e0552850ef22df8009c0855724",
+    "crates/core/src/components/select.rs": "d0dcc99737be0ff4a7ed0590317680685bca4896395a67b534d03c03e7950a81",
+    "crates/core/src/components/separator.rs": "324d06c67ae13905e08d9d44f45a5fdd45054d20d1d7edf693363423f5b40798",
+    "crates/core/src/components/skeleton.rs": "d46fae19f867bb4734a1993fc829406795217819ce445d409ee1102b336da6c8",
+    "crates/core/src/components/slider.rs": "dceee4bde6253c1a551fe8bfe0ced1ff6b7ee0a6cc007e64630dc8333e7aefe6",
+    "crates/core/src/components/table.rs": "35c2beedd79d0046944d802499c1ee40fa86e57803372f2603a7a8ebaf40cb02",
+    "crates/core/src/components/tabs.rs": "7e4a5b3fe1ab1747ad56b2af5e0b3a5ab50cb3e5d2736b3c81da8365b9d30662",
+    "crates/core/src/components/text.rs": "20b2fcaf0ec0e9a50efb9ce0910ce3fa761c83b206da78ea2411ee9faf98e35a",
+    "crates/core/src/components/text_field.rs": "f3f654bbdcb790461b2488950b2ae83f523b1db4f5ed5655c3ed5674dd5a7d13",
+    "crates/core/src/components/textarea.rs": "31d1430e24dcf8fa31f8d3c5fdecf0246f9a5eb959dec7ecdedc3878ab2edc87",
+    "crates/core/src/components/toggle.rs": "d78f948576e020a08759bd3f23847a8d6fee8e7a0f2f7fc21e699176b009907b",
+    "crates/core/src/components/tooltip.rs": "4a71f6666847b38dd934f1412538abe7f60d4e9fbbaf09b78d0fa8332c187407",
+    "crates/core/src/components/view.rs": "a62626c35de77f5ec365c73810192a6296185bb3436b050ef1f7adb26e25fa88",
+    "crates/core/src/error.rs": "81869b7468ad0f30e0b5e1f267835b08cd06bbd4a75577021e1fa3f12fd46bc3",
+    "crates/core/src/event.rs": "07bcec8f6ed65f0bdde2af2beff9f39900afc7aadc1d1417ce7bdc6528a71a0e",
+    "crates/core/src/geometry.rs": "60f32a5a617173d42c42552bcdba4f4b5b81f83de6b52ba9c81bf3d66f5c4017",
+    "crates/core/src/headless/accordion.rs": "429579e2961e0215afec79a395e29e74f0b8b0704b55598fd02c1cd6eaf42e95",
+    "crates/core/src/headless/button.rs": "451d9b7ff11b62abf9b06377f3514a4846b35603c782997776e3475dc507246a",
+    "crates/core/src/headless/calendar.rs": "b2d2e90ddf1b27fe31f7e6d475465223c06ffea2a8ffee1e44f4e1882d67f6c2",
+    "crates/core/src/headless/carousel.rs": "e7dec0948789f24ac15816029b7a57b009f663074926fb8c57ac354dad20562f",
+    "crates/core/src/headless/checkbox.rs": "a9870d3f55029f713d7a61943a3da3a968b8b144566187e73b15a2b87f98fe04",
+    "crates/core/src/headless/combobox.rs": "c5e62e6f4ef38c626d649002fe32cbb0407953de71f30e8643eb1162620d8ed6",
+    "crates/core/src/headless/date_picker.rs": "62d9c6b5a7701f0fc8382f07297cdcc77eaafd5098bfb33ae2bfecd230d21b45",
+    "crates/core/src/headless/dropdown.rs": "37a480775d42dcc02a2535cdefdfd6c367af449948742ddfefa99da06dba7067",
+    "crates/core/src/headless/input_otp.rs": "178ec9dad221c3d865cbcf647184ca3467f5b000cb371919cf6cd99c08a280ae",
+    "crates/core/src/headless/menu_list.rs": "1f2dc5b549528d523686a848f911286cd5d05a415d32bf4260d915e910949191",
+    "crates/core/src/headless/mod.rs": "4acd7d6f05385b10130bf230a55aca39da57566da3ac955c657d48bf62e443c8",
+    "crates/core/src/headless/pagination.rs": "aabd446e4bf82a2866e8edd69a4b804f9ca2e7db5f72683390bf05e34cb92cd1",
+    "crates/core/src/headless/radio_group.rs": "31510b9ae3530f0909077521934210e841e218e3f1953c8f5e64e23228cd0103",
+    "crates/core/src/headless/segmented_select.rs": "ba22c60324d13f14a2f50038f441ed764387d2baaad8c0c58712239ca06519f2",
+    "crates/core/src/headless/select.rs": "6d08a32a3a77da49b917e180d319528454c641d5753238645b014cd3d90315e6",
+    "crates/core/src/headless/sheet.rs": "e6a7a4dfcebdaf4f4af99e4035cf466faa8f02d9de759a35449a28363954483a",
+    "crates/core/src/headless/slider.rs": "5e8f87272f45e7771e6dd536e7652f12c970d641e47cf6bc4ec830c830e20bf2",
+    "crates/core/src/headless/tabs.rs": "5cc231f3a4a6e737adf059f6b93771ded97d4c1aae6b555baee7d5242ff9af16",
+    "crates/core/src/headless/text.rs": "58f493c7ea457fe2d64d3a8cbd63f8df8e805f6d1dd6de24319567c448da3c47",
+    "crates/core/src/headless/text_edit.rs": "68bdb5d63c8885985451ac49d1e816e10a496571650fe3ecf20d0b3fe41d14ec",
+    "crates/core/src/headless/textarea.rs": "834c76b1299be08ad0b5ca308cf9be58fbfcb2ad9edd36c1624faa5293582629",
+    "crates/core/src/headless/toast.rs": "f06e0a2a0ec73df226fe88eab70df5a0448ae1c687d7596421eef3f4238a0dce",
+    "crates/core/src/headless/toggle.rs": "99ea12fe184926eca5accd4fb3246501a64978b85b6909260a57698ad4be1072",
+    "crates/core/src/headless/tooltip.rs": "44eb74dcead06fac152c4fd3b96a9e2ca84e7bd7b8e13f538e12c5f349e4526c",
+    "crates/core/src/headless/traits.rs": "0e623a6c7421358ef259c3a722d26f3eafd4679c4dd5a5a798e27967c7ca0252",
+    "crates/core/src/image.rs": "fe3977d0dfca5e10cc67e6498b5b750f55d4e4cdf1367fd72eeade9a10b5ec0f",
+    "crates/core/src/input.rs": "781e2097fcb62822cfd8776baacfd3149a63838f9fa22ecc8b6f59ee252c07d0",
+    "crates/core/src/layout.rs": "f0c25d2ad554a8973f6a4bec07b46a13e693e8d3e9982a288669aa3a07cf80e4",
+    "crates/core/src/lib.rs": "3262911da76722654b12a3629fdd78d7a0506c810acb966e40a7eb47a97f4fc8",
+    "crates/core/src/menu_conformance.rs": "a7bb5de2edd3673606889ddf2dc05b6aefd7d655e7cf1207b295ede1abcaf447",
+    "crates/core/src/overlay.rs": "c81605db38070435ca57fb33f7fb3e8ee62809d8593cf9eaa008ea3dc69ff6a2",
+    "crates/core/src/platform.rs": "fffe3bdb2be36478191ca9fa78ef7a27245527175284119135615ab334d9a5e2",
+    "crates/core/src/state.rs": "479c92d1025be903cd2c0a97ed852d5433149bcc4ec6e21d0c3763d38286f63a",
+    "crates/core/src/style.rs": "64edb758b5defa94e2eb867ca7b4eaa3a1c27531b769f7174ab0b707902255bb",
+    "crates/core/src/theme.rs": "299f2082a2673d227fe2729787ba4a2cdd95fafc17c1c07991f671b7ff541b52",
+    "crates/core/src/world_anchor.rs": "9b801416e63a41f6e9e74f12881a06a26bbf8adaf9344fa6b0928bb47667e39f",
+    "crates/core/tests/component_smoke.rs": "325d5b0138038bc7988997c87dbed2e0eb2e041823e9f347e2ca6325dc3a0b37",
+    "crates/core/tests/parity.rs": "43af468ac0b8ce85f99543821ffa505e5320d1581039f3442847ccc9b76cda79",
+    "crates/hud/Cargo.toml": "46bfb0c991a626371fa82a79bcb055519108c7f207b8419cf5f19012ab6543d4",
+    "crates/hud/src/lib.rs": "e977a556cb29dd63572a8ee28b34b9d639486c6e20070c552c7f15f4aa710827",
+    "crates/layout/Cargo.toml": "59da398a3905ca2bf563dfa6c8351d9423b715ce9d6eead0b03b461cc2d641ae",
+    "crates/layout/src/flex.rs": "291fbcabd1b888fbc8fe4589981caf54b134bb3ba41d2a0e9e6fea5759a471b0",
+    "crates/layout/src/geometry.rs": "eb74481a3b24bda362c33608f044819e9c3077f20aaf13ce186b77f66baaef19",
+    "crates/layout/src/lib.rs": "78e082edcc74f09205729111a256cccf7750996f18b389e40bc5edec4bcd74ba",
+    "crates/layout/src/measure.rs": "55a5a3a83143fbaf4ef9e243ecdbf1a6149aee1bf9d272e0513e57544b0c2dcb",
+    "crates/mikui/Cargo.toml": "326f30f5c8c3e06f1321a555012ac2e823566cc75ac5deb749ef761b3d3acb2e",
+    "crates/mikui/src/lib.rs": "580c942c9f52a14b94edd0a8c5eb40cba7888e2cafb8a868f59193ef1d8e726b",
+    "crates/mikui/tests/bridge_smoke.rs": "678a7a8671a7a4934b159cdb7699910000279ad4c4be95fa733b5ec0b8ca028d",
+    "crates/mikui/tests/no_backend.rs": "99b6c113b4d9483cd923243a3a0192049452ff07c685cecde401e63258e9df87",
+    "crates/mikui/tests/root_glob_matches_prelude.rs": "24ff669928e2fe94f3a8934a03784ecdb38087489571c7177db7c4a55b5e5ecd",
+    "crates/native/Cargo.toml": "7556be3cfd1a54301fb2fcab0346d830c5732c3c3b6b2efdbbf2c33b63b11ce4",
+    "crates/native/examples/run_loop_probe/README.md": "3b685c7d089b6b131f17c6d6cc8e03760a93a02016172e0bd6022aea2b63732b",
+    "crates/native/examples/run_loop_probe/appkit.rs": "2ee19152a09de0a14bb7fa4da65ee66def67a76dc4794d0ace2833bd633afd76",
+    "crates/native/examples/run_loop_probe.rs": "56d06d20d75f9c11f8d7eb398db4b1f873755b9dad6ba45b43fadbc0f2d23d3c",
+    "crates/native/examples/window_probe/README.md": "7239774d3be46f3b41a3b2321bdfc66574b69c998eb6d9f155ac679c25c427db",
+    "crates/native/examples/window_probe/appkit.rs": "47fbe5187e54176974378755469778f583c9ea5e97cd4d5846ab753988dba399",
+    "crates/native/examples/window_probe.rs": "7fd598f63eccc14c98dc7d18880e7c3c8e05463abd8728774ba315577cdeebe5",
+    "crates/native/src/lib.rs": "4c5ce7392c762b29cba3067657710a09c6f51c7624fbb7d50d2a0b47c699fdd0",
+    "crates/native/src/macos.rs": "af591be5951a6a00d53bb17ed80dc9ddc99ba9d4913217eb69b71cacac86f552",
+    "crates/native/src/model.rs": "4fb5fd3e1990563bdba16009788c194287972d624738b160f935a3da0e8b23ba",
+    "crates/native/src/stub.rs": "433c768425be786b34752e060e053d2ad2457f555e799b74762922a905971454",
+    "crates/native/tests/macos_appkit.rs": "6f576e8d1f915a3be1c63dd5f5b576a875315145ed10667a73ff43ec1fd72c46",
+    "crates/native/tests/macos_run_loop_probe.rs": "858d701baf041e5e8af2bfe62e49d8421ac5a63c1f2a763733f9722bf6ffdac3",
+    "crates/native/tests/macos_status_item_only.rs": "6e3cff48998f9393ac0a41043660eb6e8f6a923289dd69089267359bfb79f706",
+    "crates/native/tests/macos_vibrancy.rs": "8a2b86afcd5065fe473a144d064094b554da7be779cda946e7526e4296eefe44",
+    "crates/native/tests/macos_window_probe.rs": "9287698904eb0062a75c47f1897419ece96e2e3d388aa916e705b860a0dba555",
+    "crates/native/tools/ffi/README.md": "62b34293c3c1a0ceba4dfdb1614caef206a59493debf8838569f25569e4958ab",
+    "crates/native/tools/ffi/appkit.h": "512fffa347c1fe898643406ab950bc91294fba3fbee3d5d044aa8346d85b7640",
+    "crates/native/tools/ffi/generate.py": "09c7fa0a55d8563c68de09a6abeeada9f7bfae7dd41e986c8112e117fb5606a1",
+    "crates/native/tools/ffi/methods.json": "4025b644cd74d9f395f31477b550f37a38ee9204192d2b183a0b0cbf0cda138a",
+    "crates/native/tools/ffi/tests/check_sdk.py": "e511a621508a3e2b0992efd49a1897ada99a2056b3272e37efa94c8a6e0b954e",
+    "crates/native/tools/ffi/tests/fixtures/bad-layout.h": "e52fda672d26dc3f3c244e8d0197725d61b4f812a7290e492d8d0273cfbde1f4",
+    "crates/native/tools/ffi/tests/fixtures/duplicate.h": "3d2c41fc903f62a092a94e0d68aaefed48e0ac0e93fb581bec36cdab9f844b4e",
+    "crates/native/tools/ffi/tests/fixtures/subset.h": "581e43a37e57519f708100e7ec90e84d957c7c19cf292bd18e2135b6cf242cbe",
+    "crates/native/tools/ffi/tests/test_generate.py": "409a66692d27f6b7466698bf7a7a5992f8beb598d150b323ee9615642fcd8d8a",
+    "crates/py/Cargo.toml": "558fb37ff18acb52f8f66078daac57bc7afddd98cb044afa276d9a85f8d23535",
+    "crates/py/build.rs": "8f51bf436e2089049d266aa6b7d8df84bd8d367e269b2ded9f1dbba42806f9c8",
+    "crates/py/pyproject.toml": "9b1cff41ec3b41177c475874787c43d5073c801b55e5c289951e1fc3b914673f",
+    "crates/py/src/lib.rs": "6456228ea3e4c3ac443be8dbd79b0e46f2ac1b3cd852cb13507be54e1d35870e",
+    "crates/py/tests/console_dispatch.rs": "fb33291d2dc7de6ae85c5f7d3cfbf304cac8f51c49c9d438054b29f04938f8e2",
+    "crates/py/tests/parity.rs": "3cff8ebdc983416eccdb2c96c1dd1eed4c17e5f30081745b53746da755c32d83",
+    "crates/py/tests/smoke_py.rs": "d5c9b87389e3bb4ae59d09b41ec5b58e59584ba7fe72349833507c192fad98ff",
+    "crates/runtime/Cargo.toml": "0f5761c45eeb8adcd8236b2f35e4ddc0a614a5ba4dea55b966c273e1fef2fd85",
+    "crates/runtime/src/actions.rs": "b80bf0c0ca640a3d0397db1c456fd42a9f3c3b4f5d2882b04e5686d2a8e70e92",
+    "crates/runtime/src/animation.rs": "a4e0b8b278fc3245ed2e89304cf537f161cdc339e4b69d4c8823e3421053c953",
+    "crates/runtime/src/diff.rs": "d9381f769121e2e1f30146b5dcba24da70c02a3fb44ef4792501914c16145529",
+    "crates/runtime/src/interact.rs": "f787ff864979d02c9d73e29a687e568a5e2d1e06c7917b7753b9b78ac1590ff9",
+    "crates/runtime/src/lib.rs": "f1d8f1675127858be82b570da88061b321d9ac4273e0d3aac450898f1ea901b5",
+    "crates/runtime/src/props.rs": "a865ea8d8e88b4626a55c0f915fd0d53c0c47c2960ed8b3d346e2b40c7845375",
+    "crates/runtime/src/rich_text.rs": "090a94a93ec3f235fb891453dd64ab85b87ad64fd0f11e87b4a6b7d974e0c756",
+    "crates/runtime/src/semantics.rs": "c6d10fbfad83746642719f1374b5121d1f5af2031f9536c2ead4efb6d1782706",
+    "crates/runtime/src/snapshot.rs": "ccc25c183ad59134b4edce58d94bc56542c71199c43a436b3c6b6b748931b449",
+    "crates/runtime/src/style.rs": "4f4e9fd0c5325959850d3d65521ceeb43f7b50f13717be0daeb67ae368624ad2",
+    "crates/runtime/src/tree.rs": "bbb0ba5f3db5435f1c6467cb1dc3550712a74a5ee9784fac52eaeab9b933506c",
+    "crates/runtime/src/windowed.rs": "f57281cb2c70d79d27d4c81f74d28f7a31c1ce71ecec7d990aad943c5c8482bb",
+    "crates/runtime/tests/reduced_motion.rs": "e614db40dac69826b7bfa32c64744c62c69a753153c5046cbb5cb047ac541cd4",
+    "crates/style/Cargo.toml": "cb0051c9d07b939cce46169807386829e48ddf484b59feda901c1a017116f529",
+    "crates/style/src/contrast.rs": "5ab093cb94af6eec167640f8e4444240485714046ac06da96ff128b1278574eb",
+    "crates/style/src/lib.rs": "3c30e93b4a104b98fd8e70e7da285d4dd475d19311ab0ab78037568b07c61edf",
+    "crates/style/src/material.rs": "910cc8717c97b9630747ebd22fefe6ce7b4d81bb1fdac798d8418985775dbcb9",
+    "crates/style/src/oklch.rs": "04991e5a83bea4778f33b16ccd476eb052546c81d7453786173fa94502779f2a",
+    "crates/style/src/tokens.rs": "69b235c26bf220821a1cba7ce54e60b2346459be04f3106e62e437d9700e697e",
+    "crates/text/Cargo.toml": "d33ed501cef5412275b076c027431df88e9601b7759af00ca924bc749cc1d641",
+    "crates/text/SHAPING.md": "cc321698a66507f0f455b83c52481c0c3f3c4c9f93de6e3b841a305ac7292fa8",
+    "crates/text/src/bitmap.rs": "d803a586183ab13e5da519f061fc2c296daa2b5a05f64bb8e975b92ec20e7ef5",
+    "crates/text/src/canonical.rs": "25f35c2b0ab93236a414c01449fe99c4a73a1446c8daa1ced37cf4571ab6642b",
+    "crates/text/src/composite.rs": "6987d40603162c96babb15cb498b2dd0011c24b90a498eb9fdd3d31c4cbf5962",
+    "crates/text/src/engine.rs": "d9f3aa88e7562138dd44e1fc9aa0c2dcd8abc6dc257b992866e34a54a7c65014",
+    "crates/text/src/fallback.rs": "fe392bd12d8974ef0a4a1c8ec8f94c1009e50608ce5bab5019e229c8735715de",
+    "crates/text/src/font_id.rs": "7ff9f2c32aa8df4b1bbbc0bd60f87fca338b08cbf0023271cb39c235a12ad4fb",
+    "crates/text/src/hinting.rs": "6a03aec415418032244f83b8833d1eb9a9901dafe2af197d8652336a09bb10b5",
+    "crates/text/src/lib.rs": "4c25ef4c6c5e86acfc3900d141e094f61c03dc0d6ee0875e581279e49f9972e8",
+    "crates/text/src/outline.rs": "0b4e0e8d4f0132bb6550b05297dec9837cd97f7849fffe81ff886ab6391f2ca1",
+    "crates/text/src/sfnt/cff.rs": "9139b882e3df586815300a2c7c35d113541c7068cebf7afe62742b1c22b6d60f",
+    "crates/text/src/sfnt/gpos.rs": "fe0a521e1531aaa7e92bb8f3504b6e03cd953a1ee6a418bf06799c8700dec148",
+    "crates/text/src/sfnt.rs": "5b544b746c2c6af7ab48f0e7ef74bfb3bc954eddd2d23e75c167a57e53ceb090",
+    "crates/text/src/shaping/README.md": "61118ddb74f853f4250dc5aad2e65f024ab0c0e8073076ee39713d7dceb3f8ab",
+    "crates/text/src/shaping/ligature.rs": "814952157f00500f0a4ffe4e12b9344e9264b5bb7567bc84d1696ba54c5a0be2",
+    "crates/text/src/shaping/opentype/layout.rs": "3e5ee9993d2a85844e21d1364d6ba494262cd71115d90375364901b4c79a5dc5",
+    "crates/text/src/shaping/opentype.rs": "f25ec4b076ce2fd2d5518092f090b77ecb70dc8fd57a95cdf2c81c266bd4eaa1",
+    "crates/text/src/shaping/runs.rs": "060b1253516a96acefd669b8ca96b4c57c7b728dd524a2c272cb0b437404afa1",
+    "crates/text/src/shaping.rs": "9e2a965a3b4d62bc93a47aefd5e4ce303581a405f35bccceb2a7a9fb1a943965",
+    "crates/text/src/system.rs": "40e34c02dc40030c9906d45fc2c2aecc23c15f8a804673be12523757be351952",
+    "crates/text/src/wrap.rs": "c5a1d4f11a8d89db8b8d3559042f18202d8761de59bfb0c169f5d0611c1af53e",
+    "crates/text/tests/bitmap_smoke.rs": "871ffca9cd277acd0cab79c04e8d1d0245e0a3f56a586a2cf2e7639ce46e123f",
+    "crates/text/tests/contract.rs": "2f0e8eb366359158e27a987c73571b8afee8788512f375b6e5102737607b14e1",
+    "crates/text/tests/fixtures/abel/Abel-Regular.ttf": "8809dcad25318225052f88333e208c5aad4adcb7b2c934c135735ec19aa410b4",
+    "crates/text/tests/fixtures/abel/CALIBRATION.json": "f75622ab084a7003b2f73b3c98246b9b1899d3ad713847517d914095fef28eb2",
+    "crates/text/tests/fixtures/abel/OFL.txt": "4f4bc3806a1e55789c6ef75ca5fc628297b05292f74966474dc0d40324abc609",
+    "crates/text/tests/fixtures/abel/PROVENANCE.md": "f1d3f0b6c7f2a9bb4200604a18c2edfc1dacaf762c3b510cd347457688e2d45a",
+    "crates/text/tests/fixtures/abel/calibrate.mjs": "38bd68f7877039d1e9227bc52a01546c19b159b71ddb4c691a1af863f0a390f3",
+    "crates/text/tests/fixtures/cff/LICENSE-han.txt": "fcac737e761ec63dbfbdce11030a1780161920d80315edba9c8beff1c2bac5a2",
+    "crates/text/tests/fixtures/cff/LICENSE-serif.txt": "c21d7293d87b6d7ab1d0229a2f55b77f33a7613a6a4e66f6693d68d7d8d09464",
+    "crates/text/tests/fixtures/cff/MikuiCIDFixture-Regular.otf": "491b4b9b1a3eab859e4cdbcb7fb52545023d995990c708362a3e3fff0ea53341",
+    "crates/text/tests/fixtures/cff/MikuiFractional-100.otf": "a27402b2bccdfdc18284c2f1946329803923dcab36231e8b9dc03d1e7e4891bc",
+    "crates/text/tests/fixtures/cff/MikuiFractional-1000.otf": "8c4ef55021dce27946cc6e7386a04a7df21acd9d4e1c9f9c8648889f27ec80cf",
+    "crates/text/tests/fixtures/cff/MikuiFractional-10000.otf": "274494f2549f183a043b5cd1878e0b3779fc5095093e01bd57909379381c6713",
+    "crates/text/tests/fixtures/cff/MikuiSerifFixture-BoldItalic.otf": "e3a9b969b75422853c8fe467a929be00c64389a284cf23e04cf1fe3256b7c9db",
+    "crates/text/tests/fixtures/cff/PROVENANCE.md": "625b0af8457e37a012cc8a4cb7e60b2730a9f63bad354573da66dddf5ea5a631",
+    "crates/text/tests/fixtures/lato/Lato-Bold.shaping.txt": "6552d35f2b1f3591aebad60538bddde5abab0bf2194e0f7acafb075434d2a5f3",
+    "crates/text/tests/fixtures/lato/Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1",
+    "crates/text/tests/fixtures/lato/Lato-Italic.shaping.txt": "5845a8329b0d2a57415ec8ed1d1de346da1802c522007770d0d8609cebde9d32",
+    "crates/text/tests/fixtures/lato/Lato-Italic.ttf": "e399c44efe1387100531d26c7e4800c5d12251b890d6654a3098c7c679cb1786",
+    "crates/text/tests/fixtures/lato/Lato-Medium.shaping.txt": "833b50622ad2d147becd306e6b80262d8db999016cee451ded2a520f7a02d4a5",
+    "crates/text/tests/fixtures/lato/Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+    "crates/text/tests/fixtures/lato/Lato-Regular.shaping.txt": "1b2bc3b0afb038dd465f7acb49343cc56927056632286778db1173b2bb254e8f",
+    "crates/text/tests/fixtures/lato/Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+    "crates/text/tests/fixtures/lato/OFL.txt": "74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e",
+    "crates/text/tests/fixtures/lato/PROVENANCE.md": "134c71332fa90d87e348f0585604d938de259e4feacffe4521228bd9995bc76e",
+    "crates/text/tests/fixtures/lato/generate_shaping_oracle.py": "f6885d3957d673b00277a29e3eb5ae6136eceefc678c6f502f28306d5c9d5ab2",
+    "crates/text/tests/hinting_abel_regression.rs": "5ef606b8e85483571cb18dae80097488d5d236e060302f0efd0c02d990c72d1a",
+    "crates/text/tests/hinting_lato_regression.rs": "9476b30ebb696f9a84916998e4e9bacc61c133fc6501d68d194fb7ee9bd5e621",
+    "crates/text/tests/opentype_shaping.rs": "f02dd329d4355cc283a315712c29d6262341db808c2cda1c031d0e77f23ec133",
+    "crates/text/tests/sfnt_abel.rs": "39e30143788ae083954eb3c80121a28be7924147e8cf4eca28b8e485b5332e69",
+    "crates/text/tests/sfnt_cff_oracle.rs": "a01f06f9d7545004882f0e974e193e24dc557ad5c0507496f7a3102e74676184",
+    "crates/text/tests/sfnt_lato.rs": "625875fb5a4a6e564254ae6f3d5608cc51bdaec096428baf8edc802d396148a3",
+    "crates/text/tests/sfnt_lato_kerning.rs": "470507c5371437a6ddf551f177bd016e0648cce8447af739adc188ed78f33562",
+    "crates/text/tests/sfnt_oracle.rs": "c4d1d9339cde18d67b4af49b2dfaea572cf98abf5620e5ab94fd0433787e041d",
+    "crates/text/tests/sfnt_registry.rs": "6d43972259485f064d5fecc233e4a365eb26bb868ec7141aa9bf5c6198c7b9d3",
+    "crates/text/tests/shaping_ligature.rs": "0d9c35cdfc2d640ccd1ac9ce1460149254bd39fcd9083b6f853e20c55fe246f3",
+    "crates/text/tests/shaping_marks.rs": "4aa136b635ff3f1b98d6841416ee2b6345551ee67702890cbf8c8c765d86ce03",
+    "crates/vector2d/Cargo.toml": "f4a5b04ebcd5540b7665147a757e7d7bacec820eb2c206a7a5ad3629567d02a7",
+    "crates/vector2d/src/bezier.rs": "467a82723960d2d70037b34d4c45dd3408a9fced35c74586c76d58e9dda3c59d",
+    "crates/vector2d/src/encode.rs": "075e10a9ec857879875477383beb4d08930a4d71e8f4eda22d801d98e2e5016d",
+    "crates/vector2d/src/lib.rs": "2086347182346d183d9695fb0ef98599765170f7e510c7faf86b152eb5e0d5e6",
+    "crates/vector2d/src/outline.rs": "d7719ab47a61862ca708b08e90fae4c173e7dd39858253b6eac22e3f4330c03f",
+    "crates/vector2d/src/path.rs": "cee50295ec5ecec6f8e95793fd147d20b1b9cbbc9f8c9e868fff5c77987230a1",
+    "crates/vector2d/src/sfnt_bridge.rs": "8250bf21addcf52bf1285d7423b1a95294939a19d4cbb768159bd7f4a03c0e1d",
+    "crates/vector2d/src/slug.rs": "97369b2b7f2e4bd4f98c7c86c6c48bb20d4257b38dfcf943181e2bf4e6d3dd19",
+    "crates/vector2d/src/stroke.rs": "23d025c00d32812054745bec1ac01dce06a82b7efeb4f4c72d14a0600fe15b35",
+    "crates/vector2d/src/stroke_expand.rs": "e1a63b598e8dcdf6d5b69af23a1db81fa15260490da254fe63007225c6f011b7",
+    "crates/vector2d/tests/sfnt_bridge_abel.rs": "6eeb855c7f15775873cf3665b465f54a19b065ed4d0a41408a17c7ab5ec55a12",
+    "crates/vector2d/tests/slug_slice.rs": "8e47d322d517eff6ef06153e38dc0f0990254f85cf3a523bab249f0b66f22fab",
+    "crates/vector2d-svg/Cargo.toml": "7be358e0e9704a51117ec75b959b94d6090b59ff81500652b38722b64a3ccd08",
+    "crates/vector2d-svg/src/arc.rs": "10ff9da01b08223b529aae7c54085cb488fb316756c21972e770efb05b3f6ee6",
+    "crates/vector2d-svg/src/color.rs": "2aa20f6ba3d2eb215db103d598f3bffc8f20200a57a968761414eb2ebba5ab5d",
+    "crates/vector2d-svg/src/document.rs": "a823a2879b27b4431fc1d6c88454139b8d8856c3180ab0be6c22654d8338f320",
+    "crates/vector2d-svg/src/error.rs": "b7828253bef77ac8ab16b6cd0f0bc395e19186736f7bee556fc614104cb30e79",
+    "crates/vector2d-svg/src/gradient.rs": "716e9793147c5d63f62ecc72f5548febd34ac6ad760ec2a699211ab496448ee8",
+    "crates/vector2d-svg/src/lib.rs": "01a3b7b8d31a429a81b3c7940cec4a376f5dbdf39100095d7f4f51305460cdb3",
+    "crates/vector2d-svg/src/number.rs": "82e25e309c454130f154cfe94f16813c6059de72d21c7961a95c395eb3bd40f9",
+    "crates/vector2d-svg/src/paint.rs": "e79209a455b56eb8ddde865988f1b2f841bc46cf39fabec18080fdd639fb8463",
+    "crates/vector2d-svg/src/path_data.rs": "698727c11480a137a9928fc13f7244796214fbc7dbe81b6e740b16db7e2d5f7d",
+    "crates/vector2d-svg/src/transform.rs": "3c45245a1a4d9453d8b43154808abb10b7847e9ba8ebb34b0df66e9eaa570317",
+    "crates/vector2d-svg/tests/representative_art.rs": "2323b921868fdf67fa821e14f7d4db46ea88709d30c3ddd6fbb50220079b6adb",
+    "crates/vector2d-wgpu/Cargo.toml": "b88416f3b3bed67c8393c1abbc7b95b465cc0d31d5ceb9a934f33fc5f5240b7f",
+    "crates/vector2d-wgpu/src/geometry.rs": "c28d339959522453307238d820ecd0a48ce3ee77ee6357b5b406d4e977223c96",
+    "crates/vector2d-wgpu/src/gradient.rs": "50a298d1da9c14e6adc7c6711b019db191f661d494e28569b51ff390fa08db7c",
+    "crates/vector2d-wgpu/src/lib.rs": "0996a5a99a9f4edafd1e49412f67a9e02068c0db358b16f5490ad44502de406f",
+    "crates/vector2d-wgpu/src/quadratic_stroke.rs": "79e4fe8acee04014ce431b79d201a2a2c6aff27d3b6d4a5ae5fe97355adfc76d",
+    "crates/vector2d-wgpu/src/quadratic_stroke.wgsl": "8403fb67cdfd86fbd83a339b0b7231795f583d927ffe5d28cdf56f77efeeadab",
+    "crates/vector2d-wgpu/src/slug.wgsl": "fb247a81fa660775d9d32cb6f7a056ead8ead32b35885da09e1036b00db0f2d6",
+    "crates/web/Cargo.toml": "279333c67eff6630bbaf98bba597b19e84b56714998b2e4ae5882b30e2d89582",
+    "crates/web/README.md": "908bb35188dd93577900a86b31ba754a4f542e1b9518edcb2f076f73d9c3f8f7",
+    "crates/web/high-contrast.css": "aaba77466b63423b659926a4d5d5989a61709f2ab504712fc3d2044200262b72",
+    "crates/web/plain-font.css": "d7c51226491803f5989603a572e3c1c2c9f88088f68ced0dfa826c1666612f01",
+    "crates/web/src/app.rs": "1da20b6a084bb7cd3066742bc44741f26308e10602b11fcf272810e8d14824e1",
+    "crates/web/src/calendar.rs": "1aa5aa277d2b5ebaa614df20613ddda16d5c1b971c4f66c1195b4d39688a47ad",
+    "crates/web/src/canvas.rs": "09b1a4039449f4f3c30bee7de5fe80874b85a016f709d5f38b6e139a74d6b28a",
+    "crates/web/src/canvas_menu_list_tests.rs": "74f00c75a439eb770fc11e8a2f0bc8229e696d0bf62afd75f899c7a36799968b",
+    "crates/web/src/carousel.rs": "e171cda68cf0ddbb58208bafa5bae432f3bee21f9b48859d6a2b53a00477c420",
+    "crates/web/src/components.rs": "1837f42e8104f8576607de1179d62a5129937c6e1a833ea4e8f5e03e63815c90",
+    "crates/web/src/date_picker.rs": "14c325487b043ab749e04ccba1935b2014f35bca5af64ffdd9b877283776d255",
+    "crates/web/src/dropdown.rs": "17dbf7fa201cfdd24fd3ac62ec10dc0446c979495dd99880ab23974408abd68c",
+    "crates/web/src/high_level.rs": "a9992bdc24c402414a1a5f7cabd08dc2114e233b3ca25c717e056f5d92096830",
+    "crates/web/src/lib.rs": "1841278a69a8b517a7956d0e5e98d2b9f6e305fb777cf0d5d94298e3e69a3d82",
+    "crates/web/src/live_update.rs": "2db14c28e3a2f483fc77eac442b955966bcf9199f38264f712d7da2506edb973",
+    "crates/web/src/measure.rs": "de5bf32ac86efd5522c9257dbec077399fbbef3d4c52951ab64cbbe1724abb87",
+    "crates/web/src/overlay.rs": "79e79fe3fd0b84d416c90656ee61ce8fa3a1da2d8755d566b4ab9ccdeb872e8f",
+    "crates/web/src/platform.rs": "23fd4501cf1634fa557764df7a5cf5b2703ea42472c4fb4c7e50c9fc5bd54ecd",
+    "crates/web/src/prelude.rs": "02ecbfc4a53441dda568d1f5a0024eaefc3e4ae132130bbc2923c67e837e7876",
+    "crates/web/src/render/windowed.rs": "718c7d91e8ee0ec2c3b0d75dc1be905bde9e00fe9baef81d2844c24d0d8b9ca8",
+    "crates/web/src/render.rs": "9127af9f22d1dfea87301ca2ef05ce340cdfb9bc22ec1f51661483f14bdf2a9d",
+    "crates/web/src/renderer.rs": "87066498473e435f83b25bf22dc4816c2f12027a198739da12b5aa0c74d96229",
+    "crates/web/src/sheet.rs": "001f016faf6ac076bc359ea3bb6311807ec14e9068fb26fac2dd5d098f2c23fe",
+    "crates/web/src/toast/rows.rs": "96cf99e8235b3da1a96cde8305cd4a88af00b0e48b096ff700654b4fcbdfaebe",
+    "crates/web/src/toast.rs": "dddf4c8a6dd2792fd72b0eef0ace43698cdf39150b17ca6d008933fe0cb312ed",
+    "crates/web/src/tooltip.rs": "fd7bebc09a28b70cbefc124fdb13297bf960b5c0dbd6291e4d00db7d911f31c6",
+    "crates/web/src/utils.rs": "05c990b35b0581d24143fbc751368901da5022c757ab3ed63c1704118368371d",
+    "crates/web/styles.css": "c0a625ed527fbff752ec6119450b34d14aec4bed4208838d92b6c181c8edd6f1",
+    "crates/web/tests/alert_dialog_dom.rs": "29e9ddf49f0b13d56a5c5103cb66dbcd2c3754cffcb8951523ebef9de48abcd9",
+    "crates/web/tests/aria_attrs.rs": "e19f83686f02f8fa691e4f7991cb48743474f076f23098616e8777440d68aa25",
+    "crates/web/tests/aspect_ratio.rs": "3f859a92faf90263f2b456bbc4a19f649dc99ff17821a22246aa2854aeb3e469",
+    "crates/web/tests/backdrop_snapshot.rs": "cfd0626588a86ca1bc385fbc258f6964971b6c45d8430b16a8c258c67b948d6a",
+    "crates/web/tests/command_dom.rs": "8407c04dbcaaf258e17b9e8ce150cec3ae490dcbcc30eea2de7d630576ed78f8",
+    "crates/web/tests/context_menu_dom.rs": "f75b6e2babd6aec38de69b01639d75f2cdb71dcd25338fc969ba332539a34125",
+    "crates/web/tests/contrast_mode.rs": "1db669850ed83b07e0c923992b7a8b770054dd8bcdae5dc41a7822c0bde85596",
+    "crates/web/tests/custom_component_extension.rs": "5b944fa2812bb866c3bad04ba421016475008ddc2e971210a143c5d49aa343af",
+    "crates/web/tests/disclosure_dom.rs": "8e6f8d0b22fc38511ac13d364932bf38f1b91e609b656068999ad235a68a505a",
+    "crates/web/tests/dispatch_scope.rs": "93c02e99b43740b875eec7b74bdd013f3b40daca94880779ae0f92a12f945ea4",
+    "crates/web/tests/font_mode.rs": "1743244aa239353fe9610c81ef0f66d5a008a11db823851e16e1114b8ba3af33",
+    "crates/web/tests/hover_card_dom.rs": "2fd2852b70993f5b35b58ef5d024b0d8177aea1d50d592c38717940a0da1739a",
+    "crates/web/tests/inline_text.rs": "d248da662ceedc82aee4c45daa0c4cf93dcb169f05f7b9c5fc808dbf958f4ee4",
+    "crates/web/tests/live_keyed_removal.rs": "1bb95cc2e3dee98c75791e683be56bedcef9887652d1e23ffa5e57afd115ab04",
+    "crates/web/tests/live_keyed_reorder.rs": "cd1685d23d5c2331a222ae7a8affc870951749fde7fb1679eb37da46a30cd5fa",
+    "crates/web/tests/live_text_class.rs": "e6eb20ccfa3bf6442fed656fd822d3462020be062e406d804b05637099438e78",
+    "crates/web/tests/live_text_update.rs": "042bca72dcd2b4bd8406ac5fd42579dc463066178ec9844662fdf9d1a044d1cd",
+    "crates/web/tests/menu_list_canvas.rs": "3468265136c4fdd65db4534ff4960dc055f83840fd3e5ee9edc9a7091dc55e1e",
+    "crates/web/tests/menu_list_keyboard.mjs": "5baea35f08279e4647be4edb09fd2a53eaca12c795ec4b8a3509664287c7be3c",
+    "crates/web/tests/mobile_canvas.rs": "6ce6cbbbdecbd8247b58e44315e7527f46457208332299b6c9757865198014c9",
+    "crates/web/tests/overlay_conformance.rs": "f5f0d8fc913fe300c1b547822c78d5e0fe9477fc49b925f60fbf21a309c3ed85",
+    "crates/web/tests/radio_group_mount_scope.rs": "f661919d3b9e0813812814adcbe7aa898913ac06e8944e8c29f87c6ee1def01d",
+    "crates/web/tests/reduced_motion.rs": "e27ef3445e06338c09950ae22016a39f21108c2210553bbbaf7e18040e3791be",
+    "crates/web/tests/root_glob_matches_prelude.rs": "dda8dff9db6fe53183c223feb93b0dd272d70b482fedb12aa34cd9bf8e18f739",
+    "crates/web/tests/slider_off_grid_endpoint.rs": "b7b3deb60e0e3a8850db078271fd4857871a156232496e5631c32c05a90b28a8",
+    "crates/web/tests/table_cells.rs": "15e6f4dcdc184e4e2889e0c78f183238228a43e78b6149dae976e6da16adcf84",
+    "crates/web/tests/tabs_host_css_focusability.rs": "d6b5fbe00e63d8324345937b2b947baffb97b13ffc363f5acc60d9369a7775f3",
+    "crates/web/tests/tabs_panel_accessibility.rs": "4ad1839367d67f98988ab2f5897e231747993af6ef740529f1be154146031a04",
+    "crates/web/tests/tabs_roving_tabindex.rs": "0bf757ddab9db62d0c0e8d3126ac5b10df763cc08bc9eb39dd74c5fb9f10128e",
+    "crates/web/tests/text_field_attrs.rs": "b183d2ca1ba8a44db597dd69c568e4aa0950de3ad7a7aa17f6f93790f3285284",
+    "crates/web/tests/theme_default.rs": "33ecd18c9900aa72507798bc2b8f03f24559aa2287fdab493dae5000d8e3f6d3",
+    "crates/web/tests/toast_dom.rs": "624686c6ffc99d1d291ba625d45f4634966c5a0c4058757ae1b2742a7e5b7920",
+    "crates/web/tests/toast_rows_dom.rs": "fa7af16a6c016a366aa5af7bcf009f0b988a2d8cfd6ac4f952337a8ace079c3b",
+    "crates/web/tests/toggle_keyboard.mjs": "bd87789f107612c5cae05d97c91182df69d70300f347e7cbf2c4b490f3bdec25",
+    "crates/web/tests/toggle_keyboard.rs": "ea5ee9c133ee176e396216d6b2d9f3bf41bbc023917ae2793058297741af9e82",
+    "crates/web/tests/tooltip_dom.rs": "02826fedf0bf28db4ef7cf0f4c278beff328317e01ab032bc7456a79f3558ae7",
+    "crates/web/tests/transform_attrs.rs": "8c76dfefc99c950055cf5f02b5e0fffc0bb7c458fc086455bdc283dec996af65",
+    "crates/web/tests/web_smoke.rs": "800f994862712966693c68c2d9825266efe4f5252442be00c4d988627aa8cdc7",
+    "crates/web/tests/webgpu_fixture_runner.mjs": "c637f38d6a8f8dacf4a983ae0e87b12be0e080bd5395da40e0bdc702b33f3aa7",
+    "crates/web/tests/windowed_collection.rs": "ac65714f53b957848cf368c3c46c6d7ffab2251ef825abf793c980ecb6c050d6",
+    "crates/web/tests/windowed_keyboard.mjs": "0c426bd0084644c57253b5a89734bbcbaa2b76303a14a92d329b8b2fb61d3a08",
+    "crates/web/webdriver.json": "0acfa947d9ed5670d77499a94d34da987f5c6ec9a55043c2460d0f273d72e455",
+    "crates/wgpu/Cargo.toml": "de93079cc141c427616618834b1a255d0ed47f782fc1beeffda0aeaeb5e62ecb",
+    "crates/wgpu/examples/appkit_input_probe/README.md": "7ffd403b72f73771840fb4958809801b12426da4eba7dd4b689d8e3425b672b6",
+    "crates/wgpu/examples/appkit_input_probe/proof.rs": "de013a383548e73205766fe90837933223cfabf83f711bf98c9867234489ad4c",
+    "crates/wgpu/examples/appkit_input_probe.rs": "d3240871226034027b239cf06d7007db678d736aab33eaf4a9572649bfcb7586",
+    "crates/wgpu/examples/contrast/fixture.rs": "b33d2951ea72a3630a16bb8b37cb626198736813dc00733812249c537839283b",
+    "crates/wgpu/examples/contrast.rs": "ba0194a1bbc334e6bdc68fd82b47870eb21d4485b46208bc2d12d2ea72d1fa8a",
+    "crates/wgpu/examples/plain_font/fixture.rs": "e24fea28c2a1e964a563607e5b3055abe8c9b93193e937a3b802fc9b6d234e91",
+    "crates/wgpu/examples/plain_font.rs": "e509e16b187538c5d35119ddffa88c578b1e83bbb73d510560b9568ecbbf6f9b",
+    "crates/wgpu/examples/sheet.rs": "cfa63075fdbc58bab6699debd0314aa25cf1aa5fdd1a36b4c175d50cb5bd4f6a",
+    "crates/wgpu/src/app.rs": "47e4710332016eaa0bc40918dc45a5d1ccc6a873f119c9c60bdf7c49932bd4ba",
+    "crates/wgpu/src/app_contrast.rs": "98ee8e5fb76ea89ebc159b3fab0752547b9c81fcbd3727c4a53997d8c44c995e",
+    "crates/wgpu/src/app_contrast_tests.rs": "4389d764a04718c84a873858e9dabafda729677708070e72dedcec992fc381f8",
+    "crates/wgpu/src/app_menu_list_tests.rs": "fdf46c44183a5b2f1fab7ae5fd18f20f4efd3d4af2df333a7cb87aafa3cc9a30",
+    "crates/wgpu/src/app_plain_font.rs": "96ce4c5520803d31abf20bd95035ee9f6972d273403e4a74d4beb4ebd74faa37",
+    "crates/wgpu/src/app_plain_font_tests.rs": "ed38fbc8a409e6d7cbdfed1079fec94be46d8af079f5c55bec5ccafdc024ee82",
+    "crates/wgpu/src/app_toggle_keyboard_tests.rs": "a196f434afbcc81cc330461bae54f9bc7a5ee00183c78676679702871f1f588f",
+    "crates/wgpu/src/bridge.rs": "c3dfcc477f28a97705ad8c8d16ab42c6cb0065464d9c65d44f16ed02c08e8a3f",
+    "crates/wgpu/src/builder.rs": "6fdba570c1d49a6bdda760ef7f0a4d759e34ef4a898a3b450619196b6a715a3d",
+    "crates/wgpu/src/components/alert.rs": "0d59b086f946836de3b3c9ff019bb38d5f764d3c665e8a97498136274869a172",
+    "crates/wgpu/src/components/badge.rs": "d31b4e0bb1cf7b99d1f068f49217d6e9d7881c063a81a32b3aa272651637d006",
+    "crates/wgpu/src/components/badge_chrome_tests.rs": "72c2801da37bba6010b8e2d00cb44604f1047f276c337b888a6bf2e9b08bc18a",
+    "crates/wgpu/src/components/badge_gpu.rs": "fa9b0086343d2f853809823939cc8d576d2cefd4489a025ccef09d0bd5f42c5b",
+    "crates/wgpu/src/components/breadcrumb.rs": "3f79fa2b309658e576db326f55b6f33e5b50470c90a637f93ffea84e607c32ba",
+    "crates/wgpu/src/components/button.rs": "879d566fdbce1567d8f72bc2d4bc82133c833ca4b28aff0dea41284e1f88bb2f",
+    "crates/wgpu/src/components/calendar.rs": "b3ba521a0de67de3c461bfd290af80a456b728b4dfcb0ce9152a3e9cded0531c",
+    "crates/wgpu/src/components/card.rs": "9efcf4521f074ae39bf103597a69024a1b5a1e24c534626bde3c0c3fde69994e",
+    "crates/wgpu/src/components/carousel.rs": "c15ec0eb09cb2554217465bef3b643599259844bf683cf116a2ad03eb850445f",
+    "crates/wgpu/src/components/checkbox.rs": "b48dac60f3a3cf334035de4294654d261c8a2da375d81fff475ceb7eccd047c2",
+    "crates/wgpu/src/components/chip_group.rs": "b498d51e276a647103416ba65eab1946d4fcad39a6f5029d94908cc897d87a18",
+    "crates/wgpu/src/components/collection/tests.rs": "6ca08767a091ad30928385007fd086da3745d64187955c2ba96d70970f7f083d",
+    "crates/wgpu/src/components/collection.rs": "9984f4aa601463e1b5a88e2bb6a43119155fbbdcff5c285061a4e730300db277",
+    "crates/wgpu/src/components/counter_chip.rs": "8354945ab80c01fc76edf7eb011aeaf1fcbd413036e8f9a39c942ffee5268e92",
+    "crates/wgpu/src/components/counter_chip_chrome_tests.rs": "d63a5df8669de4f8d0bd9d7351cc49c1f6a0e5270b66943dbd7e3164fd4c612f",
+    "crates/wgpu/src/components/counter_chip_gpu.rs": "4779e42a2fe94d79a027d2fbbae0bcafd93ba2845c149cfb62c51e4453616a1a",
+    "crates/wgpu/src/components/dialog.rs": "42f03ca55c60c950e02d78d330988f864c0adfdcbf8e01bc56771674d43fdbb8",
+    "crates/wgpu/src/components/dot.rs": "95ac900e4c5b9fb41e8dd1faaf676f1d5db8069d0ef9cda6b65621a7dcbf240e",
+    "crates/wgpu/src/components/image.rs": "0c8adeb28a1516e74e03cceb893035d343942061edd9f17757313523e677e1ed",
+    "crates/wgpu/src/components/info_list.rs": "d253f92491136bee13bcf6838e636b0710a82269aa0ef83e69c14a67b2313acb",
+    "crates/wgpu/src/components/input_otp.rs": "0a13f2278f4360cd8a91eb5c338070c46e95ea5aec48df629d850995e7ce9165",
+    "crates/wgpu/src/components/menu.rs": "0d005950821515cf244a1d540e8df07d7d815d306426ecf3973bb6ba33941924",
+    "crates/wgpu/src/components/mod.rs": "cf6d30ed6631015f267e4450fa265da98c0c421e6c16bc09e14d6e1589fff8ac",
+    "crates/wgpu/src/components/overlay_binding.rs": "7f0151e8eea59aa1765802fdf699262e6a2c44007785cc3c6cd8f739d4379a45",
+    "crates/wgpu/src/components/panel.rs": "40cb6dfef1770b4a308f71095c23f587c090dd4e8e0ee0611cadec86924d120a",
+    "crates/wgpu/src/components/popover.rs": "eabd406456853e778001a91aee0efce9876f74ec96da5d180f9a9a76e437f808",
+    "crates/wgpu/src/components/progress_bar.rs": "39a47d14ce0dbd584f02bd3054afc23f8af9959c0c7c686625bc6c0503e67420",
+    "crates/wgpu/src/components/progress_bar_chrome_tests.rs": "9cee19b66b547914fc5844d9f2eb4603576f8bcd3c7c9957f66573178ae53c70",
+    "crates/wgpu/src/components/progress_bar_gpu.rs": "d0756b15abb8dee8daa42e3097ea2caf7c668343968ea6e8e6ad1116b627fff4",
+    "crates/wgpu/src/components/radio_group.rs": "92be49538d4b7fb8c2086cd8f0091371a779d39bad5d74449a09fca6646ac97b",
+    "crates/wgpu/src/components/rounded_chrome.rs": "ece8a1cdc2573ad24a374692287123ece2afb4238fee3dc7d1e0ec3b1396063d",
+    "crates/wgpu/src/components/scroll_area.rs": "64170028ed61cb0844c07775df0b6e6347a8ce321463563fe6a8e0d617a91ef8",
+    "crates/wgpu/src/components/scrollbar.rs": "443ad0509412b46152f51951d946dc7f1b4447f8e0e764866f261c92c75cc2b4",
+    "crates/wgpu/src/components/scrollbar_chrome_tests.rs": "cd966e744a8d8645cc97c7fd3398c74d8c4f3aca7a1f0ce3939fdc655a49ec63",
+    "crates/wgpu/src/components/scrollbar_gpu.rs": "861b6a352a88eae1b5c6a4b230659e78e87f167ed9bebfaac8ec162fd67619ef",
+    "crates/wgpu/src/components/segmented_select.rs": "ef14158c35ebd7de1f03a8fab02b6815c85bc86283dd397b201833f9b3cb3310",
+    "crates/wgpu/src/components/segmented_select_chrome_tests.rs": "532885e73610e514b862792ea62069c5fa36595f702ebd77f0b3d00db7d65191",
+    "crates/wgpu/src/components/segmented_select_gpu.rs": "a0d5426d143fdcae82aa4761e49772f90a21557bef22c1698b6613ef8c2322bf",
+    "crates/wgpu/src/components/select.rs": "632b29c93c2928724b939abdf9db2027c3d74aa1d55a9db4bc62e7c7711752fe",
+    "crates/wgpu/src/components/shadow.rs": "babfc81d5962388e2a5726837a90c861b4f238ed93a7fb33a06b0c9e64d03380",
+    "crates/wgpu/src/components/skeleton.rs": "905a4e2cb64b99519435b6d68024c5193af7990271ff598912e61612d7bb3bf0",
+    "crates/wgpu/src/components/slider.rs": "4c89bf898c8c5011ed84f024ddff1b391bc18c5543777094ad15aad85157a4e2",
+    "crates/wgpu/src/components/swatch.rs": "2cd2cf129f8989e774576e62845a6f950ed721f920bcb1a1d8452aa08e01a6e8",
+    "crates/wgpu/src/components/swatch_chrome_tests.rs": "89df1f95bb9ae7ff71aa897a4bfd65e884ff2a1f67a73778eeed0bb80dc78fac",
+    "crates/wgpu/src/components/swatch_gpu.rs": "3f38bc5851d5eb72bbc0546175a597b20f7f3c40f5cec327c3a1493a4180718a",
+    "crates/wgpu/src/components/text.rs": "e441e51728787cd923015332478b16dd90ca20f4421124dbb6b58537479d9553",
+    "crates/wgpu/src/components/text_field.rs": "779b25feef901aaa2a22a26aa47516bc1595e74d58da8c8d3b156ee061d4ad90",
+    "crates/wgpu/src/components/textarea.rs": "f24be95e1103bbe6da106dcbcd309b19c484ea8b140b30afa1890c98f00f32ff",
+    "crates/wgpu/src/components/toast.rs": "a39750169778d056f2b29de1f9bf9fa7f78c92eb1c7fc254750638464d2c0b70",
+    "crates/wgpu/src/components/toggle.rs": "cab37d9a8a7ba785e3a89399ba89680612d210a50bcbcc6320b07e7afb5a740e",
+    "crates/wgpu/src/components/toggle_chrome_tests.rs": "1740c13258b9a015a4c042b4c47f00ef59c5506ad29ad2d26035d22cf3f6aefb",
+    "crates/wgpu/src/components/toggle_gpu.rs": "19540164b1954887cd94e9c4de98a8fa5a2ad9540fca0aa02039e7a8835e91a6",
+    "crates/wgpu/src/components/tooltip.rs": "f3ce8dafd8bfe4eb31c893291a3292177d64932cca5c9132d44678dafd4a802c",
+    "crates/wgpu/src/components/tooltip_chrome_tests.rs": "20ccb63b2e17cb8fba344843be419c3766a70f255fb1f9c62c7d3a86d36e7109",
+    "crates/wgpu/src/components/tooltip_gpu.rs": "d21c243a319f71b148d1798b98ec7e97da2210b9758fe0080e69230114f5b619",
+    "crates/wgpu/src/confirm_dialog.rs": "568ffc4fd126968e6de0ab1caa7f4ed0b43106df61d517b95db983e10f7582a5",
+    "crates/wgpu/src/conformance.rs": "8469689cd79d21e63371cb537224d2439712bb6a686a44d07ec2974ed05febf5",
+    "crates/wgpu/src/high_level.rs": "90b93fb5aaf3bedda31501c0cea9e6ef2cd6e31719ce9bd2145bee2513af8569",
+    "crates/wgpu/src/input_router.rs": "5953e3ec01c060aef5d06d2249f67f1da0170f7c467db7e360cdccd9ceea55d7",
+    "crates/wgpu/src/latin_text.rs": "30f98ca100852217155a798039d746cf2d87cc96d9eec14dd42c44e139362d3f",
+    "crates/wgpu/src/lib.rs": "26ea67f62222eff45f6f64546b15d61066637acf7d0fc97816b135e26eaf79e2",
+    "crates/wgpu/src/macos_ime.rs": "b3e4cc9ab3e48a2bb49322a36e9fc9edd2e1e209069df2e92b33c57be4df65f8",
+    "crates/wgpu/src/pointer.rs": "4b7b9d920159f4d0894a431684ce6cdc0f8eb2a15eb9ee88af471dc0f25419eb",
+    "crates/wgpu/src/prelude.rs": "721a679f1f116eb994e8a9ab73db664c69aa4610e2a9f9249a6e7b161703c0de",
+    "crates/wgpu/src/render/backdrop.rs": "88c150e8e85382b35ebe61f79d5da5081235d29f89ec487a49278d630b0103f0",
+    "crates/wgpu/src/render/backdrop.wgsl": "105935db9ffc93bac6c1a6f29926e46946082f413bcc78c04ed216d98dea7e0f",
+    "crates/wgpu/src/render/button_vector_gpu.rs": "58654856626d677b6159a1c63f8db9480a3ae34592c61c409633bb57014ee913",
+    "crates/wgpu/src/render/capture.rs": "cf9bd6337bcbfa8fe1abcff9d927364327cf1756df8ab99bc5752dd4a2d96af9",
+    "crates/wgpu/src/render/card_shadow_vector_gpu.rs": "2fea2be8b8648f63942283fee0f6b83a065422f421a9252827769c0df8727aac",
+    "crates/wgpu/src/render/card_vector_gpu.rs": "7b59deccd51091474f2543131414843ca2f948d13171a3548fbef2f86c5d76d7",
+    "crates/wgpu/src/render/disabled_layer.rs": "23d9ce536a0d34225b3f634c10f75efe9550bba7cf27158fb26c510f51373694",
+    "crates/wgpu/src/render/disabled_layer_1x.wgsl": "cfef4cc57086375ab4e7ebc204c61139e0c745088d6a531c71b1462d8aac89b8",
+    "crates/wgpu/src/render/disabled_layer_msaa.wgsl": "9ee4d688d2f4670a14689a9d707f074070eb320a8e5da6cd59ec64bd88369099",
+    "crates/wgpu/src/render/dot_vector_gpu.rs": "186837e6eefe450e68b44812ae3e4233a6ac468134546421fcfd02edc8cf4afb",
+    "crates/wgpu/src/render/downsample_study.rs": "41e44e9d98ece6b4e43df0d4e8bb4745ae76981fe9e5005fe2954a851ba9f181",
+    "crates/wgpu/src/render/downsample_study.wgsl": "739780b27a0210281f3b53f83ff534b77868a81f135ee5f5e2015d3b411ea07d",
+    "crates/wgpu/src/render/embedded.rs": "f81beaa74669c144883b27d2279c3218094d556384097e80c455d24a680c0fbc",
+    "crates/wgpu/src/render/embedded_backdrop.rs": "c1abd9b2091dd7f29d9cb982ccccd270bcfbf1c69b7ce1428e2d8b8b757a55d3",
+    "crates/wgpu/src/render/embedded_budget_tests.rs": "14d6a6f8530bf741451df04a1ee72ea1377e63809bb8460ff0bbb44a74219a7e",
+    "crates/wgpu/src/render/embedded_layers.rs": "aca397b2e171ad85829e729365ccd8caf6558884cbf2bb6ae461970183503467",
+    "crates/wgpu/src/render/host_glass_probe.rs": "769208904eb1f52d7a82a5e5eb50f2b825ccfca0c38699e23b0048604a916956",
+    "crates/wgpu/src/render/host_region_study.rs": "574b457e179ea692614b2a78d507953bd48fb198253af619bcbaa6dc4842c3b9",
+    "crates/wgpu/src/render/image.rs": "77078ecb62400752497d371eea4ac18ccdadee479d6ca73f3d7e45b6956c212a",
+    "crates/wgpu/src/render/image.wgsl": "d6dc7654ea65607103d616c4f6d448823ebdd3de844c77ec2e83fcf6d572f2fa",
+    "crates/wgpu/src/render/image_gpu.rs": "ce919034a2ff99e04acf1f038e794e15bae8f52545aecbe4e07aef383e32dccf",
+    "crates/wgpu/src/render/linear_blend_gpu.rs": "a14d279181bbe52568b3e2dac6ca559aaff32ad50bff439f453f5f643f5f8720",
+    "crates/wgpu/src/render/mod.rs": "74ad20ea0fb33b406086b23f0776e144fa868f38faa90625c176d7776ea6e2dc",
+    "crates/wgpu/src/render/offscreen.rs": "10f0f539e5f8144156688b080252fe8311b3d6eaef6079eb655974a1187c6fe8",
+    "crates/wgpu/src/render/precision_embedded_gpu.rs": "6558973866ecfca402eade051a13ed3c36fd6da4f7a774c9112210fda8a73663",
+    "crates/wgpu/src/render/precision_embedded_layers_gpu.rs": "3cdfbe7f8bb0da9d6afceb7c30a8040c6c75b068429fe2146f0dd4d87a4a0cfc",
+    "crates/wgpu/src/render/precision_gpu.rs": "b9247753a972c13c892d54303a4ebdfaada87bb656fc3bd0d24869c80e70a2ea",
+    "crates/wgpu/src/render/precision_opaque_gpu.rs": "c838fdb924fd777a84f5673368df669bb05687a10d74979a46ac708d287908ba",
+    "crates/wgpu/src/render/present.wgsl": "1a3a6446db5cd01acf63e14f1c7949246af3199da3c40da9c2a1f1c0ecf8c442",
+    "crates/wgpu/src/render/present_premultiply_gpu.rs": "dd5c98a1debbe617673aa2306db4ab367380f83b2642d2deb08032c162b8e851",
+    "crates/wgpu/src/render/quadratic_stroke_gpu.rs": "3ad42626132e09f5eb35c8d9f4260ee8c3379868e730e9df7b0ef4311d3c2d9d",
+    "crates/wgpu/src/render/sfnt_slug_gpu.rs": "8d1bac889723f1b69de0f1e47e13c6f2ed0e2977b327f757c543abc2980fece8",
+    "crates/wgpu/src/render/shadow.rs": "137249a9d8e58e86365905e59884c6b511f60afdbe343207beaac866e1e55813",
+    "crates/wgpu/src/render/shadow.wgsl": "e322ea6a2c4221fd8afd9539bc132eba45dc4f82636ebc23cb6336567c6ff82b",
+    "crates/wgpu/src/render/slug_gpu.rs": "e6cbc1fcc39fd664aed4b2e53c03aacd214647c75e176a46df859496ac0909c8",
+    "crates/wgpu/src/render/slug_reference_parity.rs": "5f3189ee61bd58e55912b9b90541f90eea05d0c9e484047438857d2221c6ea63",
+    "crates/wgpu/src/render/ui_triangles.wgsl": "a662132a04868a4311ec985a090d88ba2804e8283338711bec9abeec1d43d424",
+    "crates/wgpu/src/render/vector_path_fill_rule_gpu.rs": "e541ac73b161c9877181b22bac16c573973994ac42dc9e6c966b13eb2079655d",
+    "crates/wgpu/src/render/vvl_regression.rs": "c6b3bac31a0090df40e8dd5f44488b5b228acd0b1cf39362391e944df054794c",
+    "crates/wgpu/src/render_command.rs": "c83c8630eb80218ebf2dc8ac150e85e19a74c78331d777ecfc97d3b123adfe0e",
+    "crates/wgpu/src/renderer.rs": "1b3d52c9bd773046281a2720fa9c6f28ff1a141bd120c858e3f39073c0b59640",
+    "crates/wgpu/src/rich_text.rs": "49db187bcc907f13048193f8d51ae7416fcf52de583adb6dcf3f16d5f60edccd",
+    "crates/wgpu/src/scroll.rs": "6de3b33c89d6d2341633b9aade0f9e83484b38fa19bf62761c16184c2c959d1f",
+    "crates/wgpu/src/sheet.rs": "352a3faf5f68c729b4a4bfbcb3b0accb017781de6f389a4452a9d78cd1b2ca7c",
+    "crates/wgpu/src/slug_text.rs": "4e321adc4e5bf8ff8bc989aede7edf5574d419fd37f6543723e39a484715056e",
+    "crates/wgpu/src/tessellation.rs": "2c03f187adadcacf049b93b4149f51eb5134b2cdfed4d374117e5489dcfb5630",
+    "crates/wgpu/src/text_edit.rs": "725dff952a585adf63c457504c1e2d9760fd56da2429ce854e5d19f4813cb464",
+    "crates/wgpu/src/theme.rs": "2eae16d7a5c81eafefef560f3581912922960d808ed7e0c5d07cabc0d2d18a96",
+    "crates/wgpu/src/toast_stack.rs": "dfb8d89b2d5dc0379bc0e71c31140993aabd97aaa2a718ed97ae89092afc558c",
+    "crates/wgpu/src/tooltip.rs": "63dec12782003686f9ece8519dc9c4834ebb7bef06245eab2c503836cd32e180",
+    "crates/wgpu/src/translucent_theme_gpu.rs": "6c3208823d485c6e4aae511a0fe5fbb862b5ac5601f29a11d5de38334e995f91",
+    "crates/wgpu/src/types.rs": "1129e2f7c7bd518ce82d1cbb8f1b595be60d5a79c9037bd9f366eebd22c2e713",
+    "crates/wgpu/src/walker/cache_probe.md": "2e439865410912130728aa27ebc618311d332862db937d915a544b1d727fcb6b",
+    "crates/wgpu/src/walker/cache_probe.rs": "390c9e02cb2aebc9837ddfa4522c5fc7d57418f217036733c11cfb2c015ffb50",
+    "crates/wgpu/src/walker/copy_cache_probe-results.txt": "0f1b33317f8f6b3b95bc43139e5d5c70172e6f227d23308f9f2f601a24ac8069",
+    "crates/wgpu/src/walker/copy_cache_probe-validation.md": "ba6b86514f240478cf7a62dc71f067b9ee75c75ecca99514e31f972a22440a67",
+    "crates/wgpu/src/walker/copy_cache_probe.md": "0c8c0fd2416da7dd081608a8c0fa31e7e5ee72895c46463321fa7604b5f752d9",
+    "crates/wgpu/src/walker/copy_cache_probe.py": "d814baac95023110bffe8bcca464e1ab07bd735c5c2cd7d5a012461a2dbbe51f",
+    "crates/wgpu/src/walker/copy_cache_probe.rs": "4e6ff0c2da39ce642927286828e9bb9dd686a1a6182c8f6d010f3b498108f120",
+    "crates/wgpu/src/walker/custom_cache_probe-results.txt": "c5437c1d763cd7e6974e094a50e39b93c22903c82408f088198c62aead0a563d",
+    "crates/wgpu/src/walker/custom_cache_probe-validation.md": "51e5cdceebda70d544803058c1254889363fef61fc53dffc0309289900f5b0c0",
+    "crates/wgpu/src/walker/custom_cache_probe.md": "2a57e570d95586a238872591cff579af9330d0656b21c7bd400fdcb666c4f33d",
+    "crates/wgpu/src/walker/custom_cache_probe.rs": "9657ef90c076df43e334a49bcb9fb5cc8bfc2f7604cd43791bb3208b70517c06",
+    "crates/wgpu/src/walker/frames.rs": "82faea7a1866d154972bcce7f4bee2c491de958c963993a6dcb1a1a7d38d4814",
+    "crates/wgpu/src/walker.rs": "89c0121880c9eff855bd21b7287142be9d2d7690458235d903b23b51bcc6fd8e",
+    "crates/wgpu/tests/a11y_host/frames.rs": "d49170bee0cdd315a5820a411fe49ae4dfe9282ce240c3be60c8f2b24b7594bc",
+    "crates/wgpu/tests/a11y_host/geometry.rs": "e65c37206eefe1e1cf2643bc125e8861a3d6f6a78c8e32b6d30d7ec745ef25e6",
+    "crates/wgpu/tests/a11y_host/proof.rs": "faf88011c23ee1367c2ba2d4e67f4b1bb62fcd102024fbd03eb412ce5ebe810e",
+    "crates/wgpu/tests/alloc_free_frame.rs": "195e88371dbcafc419b904520ae02e9c0540ec8b817fe4bd7ff0ea382a0f0083",
+    "crates/wgpu/tests/animation.rs": "aa818dfb0056b4494cade0603c3d7a2afacd287f10ab5fb51f8a7ebdc0c79b66",
+    "crates/wgpu/tests/aspect_ratio.rs": "cd4c3a47da6f0a9a72ca052986bdfa39ff85dd2592d088825f8a6bc444fd5cff",
+    "crates/wgpu/tests/common/shaped_frame.rs": "79cf31c19d51a04d11e94205df9a0657269d7f5fb1ff3ebe1b47b30f0dd43546",
+    "crates/wgpu/tests/conformance_known_gaps.rs": "1dc5c21d617aabddf028870ab70c9f846d2d2976dbcdfc78a5e854ea87df7b02",
+    "crates/wgpu/tests/font_fallback.rs": "ded0b057357d417fa89b1871cfebc2637c41d61c021bee6b94ab1eefea2087bc",
+    "crates/wgpu/tests/goldens/A_1.5x.png": "d6351112647efc67246a9b85ef9201bfe0611e0bb28b069727aa6e017a9216a9",
+    "crates/wgpu/tests/goldens/A_1x.png": "2d9e2f5c51a2dc96aa01620816d57ffd2a277a593eb6431ad5351d22cec61751",
+    "crates/wgpu/tests/goldens/A_2x.png": "33e948393cd5152fe3561445430a7c917d588c04fd1019256b55d4273706fc64",
+    "crates/wgpu/tests/goldens/H_1.5x.png": "31d43f8be9d6a89aaa152abdc1231d486a78f466035fb9775fbe1aff406b2651",
+    "crates/wgpu/tests/goldens/H_1x.png": "68589319762977cc479d6ea192a54f0d3cce82ea5504cfb2c1f560299b37b0ab",
+    "crates/wgpu/tests/goldens/H_2x.png": "950506245172cea4b15e45780a1ebdf78a25a565c1b7893b08caf5621b217c83",
+    "crates/wgpu/tests/goldens/M_1.5x.png": "17f6282f817e67b878d9fd19d9e166c89667370d44d3a63c5b9ecc039fa14319",
+    "crates/wgpu/tests/goldens/M_1x.png": "b2c0f1e2269d7b4c7b98fe23593e8241faf8aa6475839a0ba1bd1bd6d4efa312",
+    "crates/wgpu/tests/goldens/M_2x.png": "a884a17040a858b3a480317380079338ecae674b9a96581be12386e2b9f4d3ab",
+    "crates/wgpu/tests/goldens/V_1.5x.png": "3e1ec48e5cc347d4a59d7785bf2c6212fa5edd621394b093af5858211f19df19",
+    "crates/wgpu/tests/goldens/V_1x.png": "47c832bf6f9ef60ee674a5698ad031d621dc9dc54d64aeeeb9b7a642518cf4bb",
+    "crates/wgpu/tests/goldens/V_2x.png": "82ccd44c06dc39d3699c2be725b8267c69bac1410d9f70c429b2c06fd94108f6",
+    "crates/wgpu/tests/goldens/g_1.5x.png": "7972e08d93cbf20e877eaabd884074b2c5c36177a94457103e9c17b950693fe5",
+    "crates/wgpu/tests/goldens/g_1x.png": "52cc81f81f1c1328ff0814cf3babddd2593fb5243e5a1aed1411577c7753896f",
+    "crates/wgpu/tests/goldens/g_2x.png": "348bcdba6eeeab57145d1b2f55759e1c3e892cdbb593ba26b5b59bd6e18aa617",
+    "crates/wgpu/tests/goldens/o_1.5x.png": "28edc2013ab7ec52f370d7a33f8e874622452f969d583bdc79b103fa8f762c46",
+    "crates/wgpu/tests/goldens/o_1x.png": "ed2f07eb098ca8d3373c838d2977d39325ed045475292c03774ac7050a5ca4fa",
+    "crates/wgpu/tests/goldens/o_2x.png": "cc79af64d4a4f5cc9e0f9f73ce356e0f8b908e0172f931bb9c228aeb7f4319fd",
+    "crates/wgpu/tests/goldens/pipe_1.5x.png": "addef334cf6a1e116d566ceea16ef28abc2bb446c128f306a113fe873c3a2dcb",
+    "crates/wgpu/tests/goldens/pipe_1x.png": "7e4711a8c03eb28088e9ff7896d60c87ef8e258adb16de868b95dfd6878d141c",
+    "crates/wgpu/tests/goldens/pipe_2x.png": "f9e8aa453e1f14b5ae14d6bab9e1f5b35fc65271e9cee44d57767af1addf1ab4",
+    "crates/wgpu/tests/goldens/plus_1.5x.png": "f41be97cdbe41ae33645993889351b89dbe6abf40c93fa7398bfcaaee9adc1ba",
+    "crates/wgpu/tests/goldens/plus_1x.png": "88985ea28004c0a8cdfe09a0c0ba47a3125a8b9a9e603843151fb6f802fe0c19",
+    "crates/wgpu/tests/goldens/plus_2x.png": "18fefcd644db3a61655e62fc929eb1ccc67200ee0a2a9f4814a3cc76cd9e138b",
+    "crates/wgpu/tests/inline_text.rs": "86392c990284d8359ea78b33428ab32c3bc3339ac0b0abbc2ec0ed0d7dd94445",
+    "crates/wgpu/tests/latin_text_bridge.rs": "2deac21ca8902b6eda3cf00de786d52ea573f13dd39236c778e70de41192ffdc",
+    "crates/wgpu/tests/macos_a11y_host.rs": "1bd8458c551725a10f5eb9dca58d8da4885599badda086d8cc1c74e959d1ec13",
+    "crates/wgpu/tests/macos_appkit_input_probe.rs": "3b2458aa35574e672bd355396919bacf001e491c76510278576bddc8b5d79a30",
+    "crates/wgpu/tests/macos_embedded_titlebar.rs": "344ff60c4febf7dc62dc669a7df3a9b838efe5b84cf4d04a510c9e2c748bc4ca",
+    "crates/wgpu/tests/macos_vibrancy.rs": "d91e1eb3d6dab1100376d984bceab18cfa2ac3f366711bd95b633dd47d443b10",
+    "crates/wgpu/tests/mikui_layout_interop.rs": "53a06ed2edf8ad20b2e7d59fb3f3e93307951d544fc049b9fb0a8ad087c766a4",
+    "crates/wgpu/tests/msaa_no_regression.rs": "ff26a603231a8fe5ed762f17fd4da3a4cdd2075fa9c2226521f88d6361b96f27",
+    "crates/wgpu/tests/root_glob_matches_prelude.rs": "b3443af31b75f6a24df6c6fa094f76e3387fc664264a5a1a072dfaf11b4fcfcd",
+    "crates/wgpu/tests/rounded_component_chrome_gpu.rs": "cf4def2e1e790c7017f19802489d7d2c69a9d812b5a3fb6e104b94ffd2c9e687",
+    "crates/wgpu/tests/shadcn_token_parity.rs": "7a15f211f99f6e638f9a4eda60ac7c1a8c550ca23a86853d24a6976551a5c8b7",
+    "crates/wgpu/tests/shaped_run_placement.rs": "aeb0de343c6cea3a60f0bc0a5b417814242cd2e9b46a458bf3f2442f76cae587",
+    "crates/wgpu/tests/shaped_run_placement_oracle.md": "e63fa89f77069872e6a1865398a3f37faa52583a015725bb65333e4d479288a7",
+    "crates/wgpu/tests/shaped_run_placement_oracle.py": "aee82c84d93bf4985d8d3e504ac21c1f9e9a6502dbf13fc441500354236d05a3",
+    "crates/wgpu/tests/walker_frames.rs": "a1b96cff3efd67e9cfcc22825549f00df1fcea980b2efd91b13de37b073a0085",
+    "crates/wgpu/tests/walker_snapshot.rs": "39e96994ee653b4f7fd850cee950dd1cb4d82d5447944c2fca7256a7bfecd545",
+    "crates/wgpu/tests/windowed_cache_probe.rs": "191918a06215a30a79dbe55d2c1c889a97b51da5cba1e4de78963fb68c9e221c",
+    "deny.toml": "8b0823d091087ced30214df9c3905918a6424ca227b12df46887e86ead4435b1",
+    "docs/studies/embedded-glass-250/summarize-host-region.py": "3e96c7d4969c88ede8a53332e8073959b1b1d003db63fb77ef53d0d1ad2e2992",
+    "docs/studies/embedded-glass-250/validate-reconciled.py": "097720976fa7e49d937d7aa8051f97ef08bcefc2cd64e7ed108e87125757e1a7",
+    "examples/appkit-surface-probe/Cargo.toml": "076f65f98507c9df3733081f049f57bee24f16053652a483ea7a95ffb9e9773c",
+    "examples/appkit-surface-probe/README.md": "cd8e6d34327e34782ca1856e4ebfee2396931bcce6f7d26a0cddd5df1b0c064b",
+    "examples/appkit-surface-probe/src/appkit/chrome.rs": "fa3dc5dfa45956c91bbe3948862c697f7be2d142f23c7e5e0d9c84db50403b7e",
+    "examples/appkit-surface-probe/src/appkit/text_input/proof.rs": "b7b9637709e614d9841df3a747323db474b2fa75d5ba03b926afee69030ffee3",
+    "examples/appkit-surface-probe/src/appkit/text_input.rs": "efbb25be3fcd6e398539fcc2df9bd1e80e11167a7bfbc0544de812d831cd6770",
+    "examples/appkit-surface-probe/src/appkit.rs": "81f7b162840472e405e753020eadc261bdcbe230a063148942d22cd86530969f",
+    "examples/appkit-surface-probe/src/chrome.rs": "4e0870c259782e1f3ce88f109db20bc88f2054e34446291235a2494c94048858",
+    "examples/appkit-surface-probe/src/main.rs": "2f723834230c97a24189ba2ae882b4d3bf2d7ea78631b41f4ecfc2f196728777",
+    "examples/appkit-surface-probe/src/text.rs": "4efd8b4ab31779ad14f789246ba971c430eda89ca59edd7175b220eea5af2ea6",
+    "examples/appkit-surface-probe/tools/audit_chrome.py": "36f90aeedd87e6737da416034f24942a8d1f79755fa5d821cf2cf42e3efdfe36",
+    "examples/appkit-surface-probe/tools/audit_text_input.py": "6185c163c7c164eff9cdb816ea5b3900a5ffdb7c247ea198ee364468b13996f3",
+    "examples/appkit-surface-probe/tools/chrome_constants_audit.m": "58e9678201f4301cb3fff7af106cd235aee9af2785d68304a8a0f9f6c9c55719",
+    "examples/appkit-surface-probe/tools/text_runtime_audit.m": "fbfe5056be47448a7a41ddd455470c84ed0ded66d3453eb33959b0e24662df56",
+    "examples/appkit-surface-probe/tools/validate_chrome.py": "ef72750bc348284356852503c9ec358229eaf6c218aa0a3c5e0665fc90ed5d35",
+    "examples/appkit-surface-probe/tools/validate_text_input.py": "d9acb9bad905f84a7f2f0483aa56f92020eeee7ef9ddd1b9a8e214bfc2b4fda8",
+    "examples/atoms-on-wgpu/Cargo.toml": "ae6d63ba75a9134425ac6b80e24fbc062264e04b7fe25355e02c68318e4a7469",
+    "examples/atoms-on-wgpu/README.md": "fb299afcefa034b9fafc450bbe881d7a31ca1f186352eca9a9d9191b2cd15239",
+    "examples/atoms-on-wgpu/src/bin/worker-ingress.rs": "986af9a0373baa76c4dbbf6d8bc53aa6e00bc8e9d35b69f3814e4cd913b6ed6e",
+    "examples/atoms-on-wgpu/src/lib.rs": "443a9afa1530021c09ee5269093f05ae8df157dcf6eb1089d5e1283233aec44c",
+    "examples/atoms-on-wgpu/src/main.rs": "cb78922957d7aea4a79c724cec6a06cb104804ccd3e1ee574eaa53a0196d77b8",
+    "examples/atoms-on-wgpu/src/worker.rs": "6563b7811c4262389a0a4aacfb8fbe44c83863d13d8e95f4e42389949c8d5cf7",
+    "examples/atoms-on-wgpu/tests/worker_wake.rs": "4a1cca2a48cdded984c4e023cfd04b3e0449d5d844fe0ecd5bb2609933f54d2e",
+    "examples/c-example/Makefile": "c713ec485954717f36d469a33ab4b14d5dfe4cb95a9af3f05e095eb62364bde2",
+    "examples/c-example/README.md": "f135bb70c27ed7826e4b10cb27995493376ac30af3dddd3a1dae7228b79b7b46",
+    "examples/c-example/main.c": "c25ddafb057ec55f8ca0fdd958ceae84155a6a9462131575bfa698f8f83f71e6",
+    "examples/calendar-dom/Cargo.toml": "a45c6e7cfe007524bc5a474a511f6ed763ae893c8107c84fc1831f2900bc30c7",
+    "examples/calendar-dom/README.md": "766867de4060e828ec8096caa6fcd16e501fca09cfa2abfdd05eded638f32bdf",
+    "examples/calendar-dom/check.mjs": "5c2354248109517b931c7ea544f04e6fc14f6c2df4f70aaead63b777f2f04855",
+    "examples/calendar-dom/index.html": "b4bd03fe39e24625239c2bd3cd6cf5a30b8889af340c712dc1d3424015b121b2",
+    "examples/calendar-dom/src/lib.rs": "4d3873961f2e96ddd5e896b378a6a281591754762277781d8994583c888f5a73",
+    "examples/calendar-native/Cargo.toml": "d3041009ff85e5de8d6c2981f3eaebd1892703614dba62fb8482111712f3b4d8",
+    "examples/calendar-native/README.md": "624c53c62530b0ae08c51d2d241cc7987c8c60588fcfb79a5619d6f50c30bf1a",
+    "examples/calendar-native/src/bin/acceptance.rs": "686fc1c118c9ebac4c4dbdac01499f04aefb3025f18319d8e4c71ca16e08f618",
+    "examples/calendar-native/src/lib.rs": "2db03c2014e91dcdddec66fdbaf36e18ec800390ae42f98bbc1b023d3649de5a",
+    "examples/calendar-native/src/main.rs": "a77d5818fca35245f1c73623513f2b0b9217859351bdee1252e14935f9e2db64",
+    "examples/carousel-dom/Cargo.toml": "3230d209f52445f2dc38f5d92ec1d735c5e56ebd7cf6137e6a695a5d6db75d19",
+    "examples/carousel-dom/README.md": "90123601f5b7dc7182002556a58bb68bb0568d5427cce9e703d7e5041175fc8a",
+    "examples/carousel-dom/check.mjs": "aa6c6c12e7e2ba957333c38b1a845989a9d21f9cda5511b9a3b4610329877be5",
+    "examples/carousel-dom/index.html": "aae8eb75abc10b16a7d7bc57798b10298810363cf3a9e0d39bea3ceaa277b1f5",
+    "examples/carousel-dom/src/lib.rs": "a02d0524505cd50f126fb9324a19550fd112b0c7dba3a576279b4f16a23e0312",
+    "examples/carousel-native/Cargo.toml": "cd1dabe10ef59e99e9c7b5307241ab9540e4c776fd50c8f3900377f36c791b02",
+    "examples/carousel-native/README.md": "84375a09b055997508049e0bb52fc79d6702ed1178bbb91f087f6455cbba9fe7",
+    "examples/carousel-native/src/bin/acceptance.rs": "62a57819fd7d4dd869c6a5565c9323f19ca18f8523885a37c71f0a650d4fed06",
+    "examples/carousel-native/src/lib.rs": "ee1608aaee3df3f511cdb2936bf0ab88d180be6177112c14d2c2a9f23ef0d70f",
+    "examples/carousel-native/src/main.rs": "c965f190c122078906febbbf152e7a2c8c43c4aa7a82a0656a9db9632937aa60",
+    "examples/console-showcase/Cargo.toml": "2e0c3d1486ee8f596dfb5eb50ba4739cafe41175b5382b203895fe0053a502d4",
+    "examples/console-showcase/src/bin/aspect-ratio.rs": "64cb0633d48c2cbfb3c817e870e31e1ae113b63c0015517c9989ae39122a605e",
+    "examples/console-showcase/src/main.rs": "bd1029ce3b3339faa6f52f6162ee04bf41278ace38e58a3debc0c144e4188df1",
+    "examples/cpp-example/Makefile": "2a5f20d20e9f7eea1a922c303e58073652fdbab73ff00153d38208ae3a3b298d",
+    "examples/cpp-example/README.md": "6b136f2fa9225036fcf47f0fe8bcb1bca4e7ae8afd80845c7afcea408f7b8473",
+    "examples/cpp-example/main.cpp": "bd9e469b16f78192d94d92afad332072afea93976d569bc45362aa41a3a7ef87",
+    "examples/date-picker-dom/Cargo.toml": "5325f6baa10521bad3d81f1e9b7f76d0254a4c2ae125840e628ef701e2e7188c",
+    "examples/date-picker-dom/README.md": "28a38427c3e7744ed91238d272e0ab1027336962c1acec2ccab2d5c4552f17af",
+    "examples/date-picker-dom/check.mjs": "2bacf7aa108898ffde97365e0b837b2b1a2b56a06cb698cb87558ac45af89d4f",
+    "examples/date-picker-dom/index.html": "c75284da2e049241cbbcccd73b4bc4edd1f1b58055b18d849552554878f5abc6",
+    "examples/date-picker-dom/src/lib.rs": "8883da22c8b052c7a1a583c3cdb65c463231ae932652e1a060728bc78ea4a6a4",
+    "examples/destructive-token-audit/Cargo.toml": "f8296676ca5be72562d5cca5feae8109de371dcf57078d300dacdd57ce642bef",
+    "examples/destructive-token-audit/README.md": "89a0bd4f41110c4efe988ec853cfaa8ccfeb730222b268739676ca19250139d1",
+    "examples/destructive-token-audit/browser.json": "9867e9fd87f6f0b4f04d9f4437aa490238e59d55b596d3de92a97f8be84864f4",
+    "examples/destructive-token-audit/capture.mjs": "c550326c255034d81ba754570b3b5a8cf535f8c63d7a51ec9f5728bb77db882b",
+    "examples/destructive-token-audit/evidence/dark-10-0-baseline.png": "b75431c56e99a510b1202490c6ffc9f8f1c2109520d4edae0bea7ede349c4d89",
+    "examples/destructive-token-audit/evidence/dark-10-0-candidate.png": "21baa5772879a625620bfc02cd456fadfbdade801cf3f134c62ec7b603235584",
+    "examples/destructive-token-audit/evidence/dark-10-0-dom.png": "1712ba1e14ac132cb06d2916ea67e77b9cb0b084f29a2f0d1286a1e495184c38",
+    "examples/destructive-token-audit/evidence/dark-10-1-baseline.png": "21baa5772879a625620bfc02cd456fadfbdade801cf3f134c62ec7b603235584",
+    "examples/destructive-token-audit/evidence/dark-10-1-candidate.png": "21baa5772879a625620bfc02cd456fadfbdade801cf3f134c62ec7b603235584",
+    "examples/destructive-token-audit/evidence/dark-10-1-dom.png": "1712ba1e14ac132cb06d2916ea67e77b9cb0b084f29a2f0d1286a1e495184c38",
+    "examples/destructive-token-audit/evidence/dark-10-2-baseline.png": "21baa5772879a625620bfc02cd456fadfbdade801cf3f134c62ec7b603235584",
+    "examples/destructive-token-audit/evidence/dark-10-2-candidate.png": "21baa5772879a625620bfc02cd456fadfbdade801cf3f134c62ec7b603235584",
+    "examples/destructive-token-audit/evidence/dark-10-2-dom.png": "1712ba1e14ac132cb06d2916ea67e77b9cb0b084f29a2f0d1286a1e495184c38",
+    "examples/destructive-token-audit/evidence/dark-23-0-baseline.png": "fe7171ab7363d7392c42b1e06a46a37be464546851e979c262f2fff609beef59",
+    "examples/destructive-token-audit/evidence/dark-23-0-candidate.png": "269e20adcba5733fb13449cc1c9c0cf2646761db3264d5daba8fd36351227e70",
+    "examples/destructive-token-audit/evidence/dark-23-0-dom.png": "47a225b7b345d875776c6162057ca37d0f9b73aeaf9769a960dd724b39ef6aed",
+    "examples/destructive-token-audit/evidence/dark-23-1-baseline.png": "269e20adcba5733fb13449cc1c9c0cf2646761db3264d5daba8fd36351227e70",
+    "examples/destructive-token-audit/evidence/dark-23-1-candidate.png": "269e20adcba5733fb13449cc1c9c0cf2646761db3264d5daba8fd36351227e70",
+    "examples/destructive-token-audit/evidence/dark-23-1-dom.png": "47a225b7b345d875776c6162057ca37d0f9b73aeaf9769a960dd724b39ef6aed",
+    "examples/destructive-token-audit/evidence/dark-23-2-baseline.png": "269e20adcba5733fb13449cc1c9c0cf2646761db3264d5daba8fd36351227e70",
+    "examples/destructive-token-audit/evidence/dark-23-2-candidate.png": "269e20adcba5733fb13449cc1c9c0cf2646761db3264d5daba8fd36351227e70",
+    "examples/destructive-token-audit/evidence/dark-23-2-dom.png": "47a225b7b345d875776c6162057ca37d0f9b73aeaf9769a960dd724b39ef6aed",
+    "examples/destructive-token-audit/evidence/light-245-0-baseline.png": "11844bef8593ca8c9eaeebab2506f55cdaa59e411e886858477912803aba789e",
+    "examples/destructive-token-audit/evidence/light-245-0-candidate.png": "1322248da5b8485c055362291bef2a9829d41effd1e77f8ab4c2f71f29edb461",
+    "examples/destructive-token-audit/evidence/light-245-0-dom.png": "1322248da5b8485c055362291bef2a9829d41effd1e77f8ab4c2f71f29edb461",
+    "examples/destructive-token-audit/evidence/light-245-1-baseline.png": "ed5312b4989a29439e9d1f70eeac7040793bc713c132efaa9a5b885c0d4aaa16",
+    "examples/destructive-token-audit/evidence/light-245-1-candidate.png": "ed5312b4989a29439e9d1f70eeac7040793bc713c132efaa9a5b885c0d4aaa16",
+    "examples/destructive-token-audit/evidence/light-245-1-dom.png": "ed5312b4989a29439e9d1f70eeac7040793bc713c132efaa9a5b885c0d4aaa16",
+    "examples/destructive-token-audit/evidence/light-245-2-baseline.png": "ed5312b4989a29439e9d1f70eeac7040793bc713c132efaa9a5b885c0d4aaa16",
+    "examples/destructive-token-audit/evidence/light-245-2-candidate.png": "ed5312b4989a29439e9d1f70eeac7040793bc713c132efaa9a5b885c0d4aaa16",
+    "examples/destructive-token-audit/evidence/light-245-2-dom.png": "ed5312b4989a29439e9d1f70eeac7040793bc713c132efaa9a5b885c0d4aaa16",
+    "examples/destructive-token-audit/evidence/light-255-0-baseline.png": "8262ac7b900993253bfde6dd27ee97cd92b310d5387e12c9814a2b52e5f7dc5d",
+    "examples/destructive-token-audit/evidence/light-255-0-candidate.png": "732f95e411280ba2a6884ef6b32631802a1982d772a8c09c3925aeffab291177",
+    "examples/destructive-token-audit/evidence/light-255-0-dom.png": "732f95e411280ba2a6884ef6b32631802a1982d772a8c09c3925aeffab291177",
+    "examples/destructive-token-audit/evidence/light-255-1-baseline.png": "12065ef3614b97f5804dea87fda1523bd66dd570b375ee76b21f71cfafc99b6a",
+    "examples/destructive-token-audit/evidence/light-255-1-candidate.png": "12065ef3614b97f5804dea87fda1523bd66dd570b375ee76b21f71cfafc99b6a",
+    "examples/destructive-token-audit/evidence/light-255-1-dom.png": "12065ef3614b97f5804dea87fda1523bd66dd570b375ee76b21f71cfafc99b6a",
+    "examples/destructive-token-audit/evidence/light-255-2-baseline.png": "12065ef3614b97f5804dea87fda1523bd66dd570b375ee76b21f71cfafc99b6a",
+    "examples/destructive-token-audit/evidence/light-255-2-candidate.png": "12065ef3614b97f5804dea87fda1523bd66dd570b375ee76b21f71cfafc99b6a",
+    "examples/destructive-token-audit/evidence/light-255-2-dom.png": "12065ef3614b97f5804dea87fda1523bd66dd570b375ee76b21f71cfafc99b6a",
+    "examples/destructive-token-audit/native-metal.json": "b12a6646851e278709a2357508a282638dac4ebf343350beaca995250d37c100",
+    "examples/destructive-token-audit/src/lib.rs": "2e085e3342b4a70117153f880b1a6fbb0c5259555c1c72cc474f5ba4d27a0cec",
+    "examples/destructive-token-audit/src/main.rs": "62634ec0accf43d40c32966e6e547eefd845ae149605ae3eacaf4e58f82c3679",
+    "examples/dropdown-dom/Cargo.toml": "fe12ab4286c2c42d84ea95d301e1f56d25eeac1f09fac7adcff8e7bc1a65389d",
+    "examples/dropdown-dom/README.md": "7779b6153fd90ea0e49f225a41d0299dbcfac9db73cff67b139023a3d2f9b69f",
+    "examples/dropdown-dom/check.mjs": "db727c9975d4a61b004feb597b9e95324b123ca3d015096d298bfdc2d92d50b3",
+    "examples/dropdown-dom/index.html": "b4b91b8e4ff6143f1ddbc7fa2448ecb889fce1927186e11cbf9fcf17cbb107ba",
+    "examples/dropdown-dom/src/lib.rs": "6b8e133b2133e3905982716ea5ad5110fe9cbf2c9a7cf3a2f7af1365d60a0ae1",
+    "examples/dropdown-native/Cargo.toml": "c0640bc831db7c4b1c2a49cac60b8a6c6f1566945b84261325c7a809300a5b65",
+    "examples/dropdown-native/README.md": "03a8aa79c6134d8ef9a037a89d6e30d0c85e6ecac7cb6605d63cd93e5eb2e7b5",
+    "examples/dropdown-native/VALIDATION.md": "a0c87e8a4f66ab253533ffc9422a2ca326d1156606d1328c2d53ffdc49f0ede2",
+    "examples/dropdown-native/src/bin/acceptance.rs": "7a2d07f135da0684baf46c0a86c2cc3d28dcfc7ffc4c8f66d106452582f384de",
+    "examples/dropdown-native/src/lib.rs": "ca75060f6003f378094ec8fa77c65f3e65436de51be7dbfec57faca564ed4bb8",
+    "examples/dropdown-native/src/main.rs": "fdbad07420ddb6d23c80b1bf03f128f7d80c90830ee25e6cdb25ca73bf041e58",
+    "examples/dropdown-native/src/projection/tests.rs": "529050bfb6edfc095a78db16b570f3ba08381258fd2c2ffb04caa623e3d016d3",
+    "examples/dropdown-native/src/projection.rs": "41b3af8791a7956b37f1fd7e81b210a91625088e80102bb25b727592ec650906",
+    "examples/gamepad-scroll/Cargo.toml": "5254b110b15e474acef45cea27269c0edf0943d0e48517655034ccd7ea051db3",
+    "examples/gamepad-scroll/src/main.rs": "a9ccd423f85a4c7075f839f16a509e1ee76fff5648931a7a2e0a232d41aabca5",
+    "examples/headless-showcase/CAROUSEL.md": "aabbcc1e00d5ef5806d9d8de6aa28edf334bcb9ed4a254154dfc667dcaeef2b1",
+    "examples/headless-showcase/Cargo.toml": "3bd3156bf2ed4626deb0880095ac0f8bb269974b945b1e96c24703080212b6ad",
+    "examples/headless-showcase/src/bin/carousel.rs": "dadacd22a7ea4e38bb9ab879e6fa5c11254b1f1257bd7c6278799587cdbed77f",
+    "examples/headless-showcase/src/main.rs": "583298a0e338be33ec52b385982d43f0c6974df384c9001d5a4d33c49649055a",
+    "examples/host-embed-bevy/Cargo.toml": "a89fe0e917ede11352c470241c894dba4ed5f62da414078d578b163d3d07adf4",
+    "examples/host-embed-bevy/src/app.rs": "a651334a2592ae17860888f7d3ac2537041f10d08d82df20df96dbd2e89621ae",
+    "examples/host-embed-bevy/src/hud.rs": "38371a524533ae11fcb7846206ab92561fac734d442e58e27f8e2be29b628ce0",
+    "examples/host-embed-bevy/src/main.rs": "7513ef36ea6b25d09b7b4a040f9059b37c36484ba712d618978e4223d3e5deeb",
+    "examples/host-embed-bevy/src/smoke.rs": "e61d0344782cfd296b8cdf058016acfe70861707077d46a17588d145275405ff",
+    "examples/host-embed-wgpu/Cargo.toml": "d7605ef9ae0f423999f8732e1a8e704e7ded527bd7a2847fd871cbb914f7138f",
+    "examples/host-embed-wgpu/NAVIGATION.md": "b6cbc946f622023fea95899b6031a356bf2abe1343215237e12077ab15e4e2a6",
+    "examples/host-embed-wgpu/PROFILING.md": "63062c13ec1dc21fb82b0066ba08ea21d54c121a488231d90df7c7189211023f",
+    "examples/host-embed-wgpu/examples/resolve-compat.rs": "a0697366bad6a5caf9b685950a8b4edac4fc7b63f6d4a80889f8a575c182e01c",
+    "examples/host-embed-wgpu/examples/retained-input-coordinates.rs": "c8fc924166a024aae80a4e358b9d0579611c37144cb742f0a5970c485a7a79a5",
+    "examples/host-embed-wgpu/examples/retained-resolution.rs": "c38e349cf408213ba4f1976e6f9dafcdf76826670fc3a3e12777cbb0bfc2ade7",
+    "examples/host-embed-wgpu/examples/support/mod.rs": "3ccc2fe843f170b630406808c736680e1bd55fc5b01ba62086c6d7a38dd60c1d",
+    "examples/host-embed-wgpu/fonts/lato/OFL.txt": "19e7e97ffc31e58fa0e54919b8189b2ddcc6fd75539f387e2822b107b6a51423",
+    "examples/host-embed-wgpu/fonts/lato/PROVENANCE.md": "4239e5b3133e1e33c1a8f07fad662f5b138a068ded2c2eda810bbeb3b7a76c53",
+    "examples/host-embed-wgpu/src/controller.rs": "4792b08d48865d832d60ef9f4036de31a655be96d793042b1fd6b58f49a36585",
+    "examples/host-embed-wgpu/src/cube.wgsl": "0e6289839afef3ac1d0b4384e4fff21adebb15687e8c33426388ea4a6d2838c1",
+    "examples/host-embed-wgpu/src/field_guide.rs": "bbb29a459b28b7e8acb4e8bfd8768618050fbb832acac17072f9dff8310d8c2c",
+    "examples/host-embed-wgpu/src/field_guide_acceptance.rs": "3ab7ecacb9373487b9c0cd97a5c843246ef6602a7bb1cd16c4f74c356c79805d",
+    "examples/host-embed-wgpu/src/host_keyboard.rs": "6d960b0fa1977cf72a3c91a27b807041530ea2ed0e1d44d1d3ef467945c94968",
+    "examples/host-embed-wgpu/src/host_keyboard_acceptance.rs": "c17cb0d23cf451a5de4d3282ecf7a3168eccd5914594eba0ff3d75c1a72dfe2b",
+    "examples/host-embed-wgpu/src/main.rs": "a37d2eda2df972b40e9f8b44eacbb7d2c3f10a4587c9333ac5c9ed1a97c6ea1c",
+    "examples/host-embed-wgpu/src/mat4.rs": "d465e3a3c0866e5909deb69b1dbad9f5635409b494dcd4c6a630c8fee39e9c53",
+    "examples/host-embed-wgpu/src/profile.rs": "6a4a6c8094ea62456fbb1c247254a462d1079796e6c481b542a4d6b6cf752aea",
+    "examples/host-embed-wgpu/src/world_labels.rs": "5140d8df0a087f8cb5e022563fdb66859d6660cf53f76fa1b126ac10e5de6fcb",
+    "examples/native-menu-tray/Cargo.toml": "60cdc5ea2cadc8284696ade76cd6b46fae7f2ae993d52ba5b79deb5722ebe594",
+    "examples/native-menu-tray/src/main.rs": "85e2648ad3b2d64618d3efe188f5ccf0bfcb00428e95763b2cfc285323ca1a2c",
+    "examples/native-showcase/Cargo.toml": "c1f5ab8836519d0b1c447cdd0ffc020fe973c54d7466f3ceaff71e4e30fdfeeb",
+    "examples/native-showcase/src/main.rs": "f8bbf61b5cd3069cb7174a3027329edd1b2f0e2c396b13b945469f153829e142",
+    "examples/native-window/Cargo.toml": "1a928241f3abbef2957a7d3ce1a80eea678c936f00a7790b29c47b9296116cc7",
+    "examples/native-window/src/main.rs": "cf13238e1105e933d8d6584270d7c1131fee2794b949808239118e2636fea988",
+    "examples/precision-canvas/Cargo.toml": "e710a7cd9e24e58963c162143671c07e8e8b1cef5a45d07763b6f2173573021a",
+    "examples/precision-canvas/src/lib.rs": "b5e1d8fe83faf66a052cba804e106cb3764891544b88543eb8c32723da959162",
+    "examples/python-example/README.md": "c79c731c17288c260a2f5a185b165750e96e83ea44c392655baf7419ce032a33",
+    "examples/python-example/main.py": "8e3648620c922f3ecc16f979da64f02ce10add2c90e8fb04983cfb33fdf023d0",
+    "examples/scrollbar-track-audit/Cargo.toml": "e26f61d28e85ac6609dc25f7906b637249326bc62d9b848cd0dc0a6ed0b073ad",
+    "examples/scrollbar-track-audit/README.md": "6dc922ba24204b8ef402e06f81db0f6097aec11cd44ee0f23d0d953c7699c134",
+    "examples/scrollbar-track-audit/browser.json": "d9c2dfef0ab7ce568cc3a0f5773d02d8aa71459f0d7dd2cfce8c648ae0f19d9a",
+    "examples/scrollbar-track-audit/capture.mjs": "5fc091dd526694cd4db0af22917da882e14dee2c27acfb9316508b192f1ff6d5",
+    "examples/scrollbar-track-audit/evidence/dark-10-canvas.png": "f348db6e9c72d315a24e80814c47924aa9e9daf31bb6d8ac35bfa9036d02ff3a",
+    "examples/scrollbar-track-audit/evidence/dark-10-control.png": "f348db6e9c72d315a24e80814c47924aa9e9daf31bb6d8ac35bfa9036d02ff3a",
+    "examples/scrollbar-track-audit/evidence/dark-10-dom.png": "aab6994c674ebe27f7da8618e8c4b44df67c5c394902817f81fdbcb899ecd479",
+    "examples/scrollbar-track-audit/evidence/dark-23-canvas.png": "2a17dd52d1da33b4f8b4fb00b4f9221af6813000288b8b901c8fa816fea5af9f",
+    "examples/scrollbar-track-audit/evidence/dark-23-control.png": "2a17dd52d1da33b4f8b4fb00b4f9221af6813000288b8b901c8fa816fea5af9f",
+    "examples/scrollbar-track-audit/evidence/dark-23-dom.png": "c5f91645a0fa61a714c9f62ab669dd9c80b20950354c9e42c81a5c17f8e28ade",
+    "examples/scrollbar-track-audit/evidence/light-245-canvas.png": "c68e1b5784dde2c11966cb08e18d1b067b84c6cdfd4a0469148759086328b1b2",
+    "examples/scrollbar-track-audit/evidence/light-245-control.png": "c68e1b5784dde2c11966cb08e18d1b067b84c6cdfd4a0469148759086328b1b2",
+    "examples/scrollbar-track-audit/evidence/light-245-dom.png": "09c729a9114095b4e3dc206db8e862ceddf8ba56e08d01a3362b2ff47d9a2199",
+    "examples/scrollbar-track-audit/evidence/light-255-canvas.png": "3dceae38267a84752f95243d34059cb480899cebe9c576f40a069c2d9beccb5b",
+    "examples/scrollbar-track-audit/evidence/light-255-control.png": "3dceae38267a84752f95243d34059cb480899cebe9c576f40a069c2d9beccb5b",
+    "examples/scrollbar-track-audit/evidence/light-255-dom.png": "3dceae38267a84752f95243d34059cb480899cebe9c576f40a069c2d9beccb5b",
+    "examples/scrollbar-track-audit/native-metal.json": "94c25289d381c94502b34789bf6eb23fe6c9d1316fb139d06ef9b15e12410ba2",
+    "examples/scrollbar-track-audit/src/lib.rs": "fe603fd70bf1714b14b95e119a03d28cb9de038f59391cd93546a9830a2c5197",
+    "examples/scrollbar-track-audit/src/main.rs": "21c685fbfaef6abda3c0050401c5c194215bd483a6b2db373116e25db1c14c07",
+    "examples/scrollbar-track-audit/validation.json": "75c2ff7b2f94741703b22a9fdb224140240d8e39d16043bf0376a990beaaebc1",
+    "examples/shadcn-parity/.gitignore": "ca89ec542765395d9afb9c0b3acacd9c7991ebbc77177ec6ec9759e9c72e6cc3",
+    "examples/shadcn-parity/Cargo.toml": "3db874420f9a5fc033e073c9ca0c3a3ade01c68a1444c0c315420ce429237e82",
+    "examples/shadcn-parity/README.md": "efc8ec96d67885a6e605f62c729abadd16d358dd4a764cbd0bd28f8c2de67f65",
+    "examples/shadcn-parity/audit-translucent.mjs": "00ff6b72e4d531116b547c7a87452dc9d86b4281040fad34459185814aaf53c9",
+    "examples/shadcn-parity/build.sh": "2a5a83cd30f68728370acaab3782f6b52ebc18c1d9c30a4d4c44f015f1cd979b",
+    "examples/shadcn-parity/capture.mjs": "202e2a7c3730c057e09e99e990ff11fa584ae24a04e7a281ed25fbf0eeffae20",
+    "examples/shadcn-parity/checkbox-pixels.mjs": "0e1c10ddc4d573e2fe713d5ae6761a1fbf34286fcca53472003899aa091e95ca",
+    "examples/shadcn-parity/checkbox-png.mjs": "05b8bcd8ffba35c056d95b1931a0aff973d6ed34d66319a298c7562e13052097",
+    "examples/shadcn-parity/checkbox-sources.mjs": "e551c747f8526774d7a337b9bb3543b2108ddc7e84c45d571902b9ea4a2e699b",
+    "examples/shadcn-parity/compare-computed-styles.mjs": "7409c10ccb39f5b95c9881c6a2c11c04ce022da93c9ca6dc7de1481be1aaadaa",
+    "examples/shadcn-parity/compare-lib.mjs": "61bd1cf90a83d4916140d30e35966b2c4a14d6a76d27720378112be0dcd95a51",
+    "examples/shadcn-parity/compare-lib.test.mjs": "a650d3e6cacf8ce75ae6d071bf482c84ec6213ec7bdea21050145ad2b58adb66",
+    "examples/shadcn-parity/fonts/lato/Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1",
+    "examples/shadcn-parity/fonts/lato/Lato-Medium.ttf": "d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338",
+    "examples/shadcn-parity/fonts/lato/Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+    "examples/shadcn-parity/fonts/lato/OFL.txt": "74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e",
+    "examples/shadcn-parity/fonts/lato/PROVENANCE.md": "dcc99bb82df7bcaa37ec79b5854c1e5babbb3eb5040d965a9dba1627a072bf88",
+    "examples/shadcn-parity/index.html": "22fbfd857e44e6b2c8daf3eef4dba4b84017376203573cf23d6cca0f2af0d1c4",
+    "examples/shadcn-parity/known-gaps.mjs": "d5b76457f2647c64ef010db3258a701eba48b1022562622e9f71e3ac9127b744",
+    "examples/shadcn-parity/measure-button-drag.mjs": "dd5470302ace2fb2415ffd67bc50e8727b3255bcae3a8c1e660462a5548c3101",
+    "examples/shadcn-parity/measure-checkbox.mjs": "cdaf32cd9ba7b1ef99799b451c5d73cf6f3f4eb3c56e676c204dc2afe8935762",
+    "examples/shadcn-parity/measure-focus-ring.mjs": "b660fb741e83622f63ef33513741732c97b1f44bd264ae42545013d5c445d1cd",
+    "examples/shadcn-parity/measure-input-text.mjs": "d846c9aa56318f70631e119ddd20448c2fedc6ecbc1cac730e8463787083f7f1",
+    "examples/shadcn-parity/mikui.css": "ffc4b7fe5fbea1764bcab10e6bee0c968e41ab0b3ed390cbf60a619b7d6fae8a",
+    "examples/shadcn-parity/mikui.html": "51d78f45895995de11e951d21e534c0efb8ec2592170feff55ced5854fe54517",
+    "examples/shadcn-parity/oracle/COVERAGE.md": "30eed308bfc88ece3f63595355791546ad7accfd332a45ad5b2b0df1ad1c9f09",
+    "examples/shadcn-parity/oracle/web-report.json": "4b93f275ec9ed7152a1d67d8c864d699f32f9d52548a3f7c806fe0bd27a125ce",
+    "examples/shadcn-parity/parity-targets.mjs": "e9637a393486fbe37687483ed1a1f7ee29b6a19fb7be8f96ea7613d3ba42e5ac",
+    "examples/shadcn-parity/reference/LICENSE.md": "1564074e13439397221ffd522e2e504d56561994a23d371aa5e3ad43e4f5423f",
+    "examples/shadcn-parity/reference/README.md": "3c1cb431935b287116f1e82eb27e2da9130c7e7d363e4253d9d24523f83a36a2",
+    "examples/shadcn-parity/reference/checkbox-entry.tsx": "0b8d27274f19acab9bbdc702ad461f95da31b1ebc0687f853aa82ebee35954e0",
+    "examples/shadcn-parity/reference/checkbox.tsx": "ba0ac64064e2d8fa7299d53e9e84b9a4772fef8dd4cf6170c56d3030a1d69941",
+    "examples/shadcn-parity/reference/cn.ts": "ac14e849f98e3108bb5e9a4cca8f4dd262579ad2992e5bc8cc10ca651c05bec6",
+    "examples/shadcn-parity/reference/package-lock.json": "976c024f0705c12971cc014f38c735966046365c19c83cf7398f2825f90c412b",
+    "examples/shadcn-parity/reference/package.json": "77bfe18f1946018a8469f67d696829debf75d86bff6a4700e5845445927c829f",
+    "examples/shadcn-parity/screenshots/manifest.json": "325a4cfadd7fcf29b46e2b014c2a52d5874de35ec861ad486af6c9e3a54d0df7",
+    "examples/shadcn-parity/screenshots/mikui-dark-desktop-input-focus.png": "666b210da64c29a564e67fcacb0064143420214f13b9c02da510344a99d2209d",
+    "examples/shadcn-parity/screenshots/mikui-dark-desktop-invalid-focus.png": "4609a4cb4bf9f5dfd5b381892437b02f257a0783b0d8a3069591db254e92c6b9",
+    "examples/shadcn-parity/screenshots/mikui-dark-desktop.png": "2b2467b510f5cd6ea10a5ce7001925189b87ca547b1fbd597497b0a3e169aa9a",
+    "examples/shadcn-parity/screenshots/mikui-dark-narrow-input-focus.png": "042fc0bff47d8b2b382c1d41e304c9a794461d61cdf7eba0e0ef8a4182a7b96d",
+    "examples/shadcn-parity/screenshots/mikui-dark-narrow-invalid-focus.png": "e0c17664fca8d04491d4dacb1b726eefb73058b362345fe1bc752d9aaced5dba",
+    "examples/shadcn-parity/screenshots/mikui-dark-narrow.png": "29c5768e28a8a3af31609a1706b4348434128b832b24c665784bf70a0d53a532",
+    "examples/shadcn-parity/screenshots/mikui-light-desktop-input-focus.png": "56bdd1ae87ab75ec3b7000f1e5c2d18de7c8cf7a57b65116d2646d5e0c611b01",
+    "examples/shadcn-parity/screenshots/mikui-light-desktop-invalid-focus.png": "b5d26e3e4baf4294c01b54357783f8c3b19a3cdca5ce5925f1a115c0b572067d",
+    "examples/shadcn-parity/screenshots/mikui-light-desktop.png": "1d660fb5094ed4ebb70318368e1141d24c2821cb7980f3518e99b42c55ae412b",
+    "examples/shadcn-parity/screenshots/mikui-light-narrow-input-focus.png": "eb02c810a9bbd38388ffe1da4837e9ddfd3e6c24932de9364873540eeab87a8e",
+    "examples/shadcn-parity/screenshots/mikui-light-narrow-invalid-focus.png": "8724a89db8faa4668a2374c0c2cf2ce1181e77242d41fff652ed34e188ad8710",
+    "examples/shadcn-parity/screenshots/mikui-light-narrow.png": "f2925c3446296ebee731a6769caf38aa25319b3d275e0b40615d7ae3f6309f36",
+    "examples/shadcn-parity/screenshots/scroll-area-track-413-after-dark.png": "c90498ca566c9d9bacd7cdec6d7563c9e1911ef94b47580fa2baf1909eb923af",
+    "examples/shadcn-parity/screenshots/scroll-area-track-413-after-light.png": "bb89d016e5e79b5f0a504f777a5232cce34d790c23b5a166901961094b38fec7",
+    "examples/shadcn-parity/screenshots/scroll-area-track-413-before-dark.png": "851380ab429f4784bad5f0cf1ad7954a16f16d547cafa6d37a6429185db2ca53",
+    "examples/shadcn-parity/screenshots/scroll-area-track-413-before-light.png": "e26c43107e15a568ef37612cd4a56b0d3aadb8ed2a674439afec1874f8d67c7c",
+    "examples/shadcn-parity/screenshots/shadcn-dark-desktop-input-focus.png": "f4a96da7e2a82de979b4607947c21e0e87ad32c8c788801db6e83db35769ff51",
+    "examples/shadcn-parity/screenshots/shadcn-dark-desktop-invalid-focus.png": "c5f4f47a2589cf87736f33970ab7b758469f89ffa6cfb97fbe1f26120c2a56ae",
+    "examples/shadcn-parity/screenshots/shadcn-dark-desktop.png": "2e74ac79bbdda872362b7b7946a98514487788911b1627765c35ef6775b21590",
+    "examples/shadcn-parity/screenshots/shadcn-dark-narrow-input-focus.png": "7c7c5c1704a29823e62356fc0e249fa960fa0c9a8867967aaae65c4415f70d81",
+    "examples/shadcn-parity/screenshots/shadcn-dark-narrow-invalid-focus.png": "1e05f44415279f18a7cfa69a20b1e8ad0c84c7ab8066872448c0b0cd42e96ae0",
+    "examples/shadcn-parity/screenshots/shadcn-dark-narrow.png": "ef72b0fe59ee44b973d96fa81c77d3e6b5e13a81f52bd036af20f66270244e9f",
+    "examples/shadcn-parity/screenshots/shadcn-light-desktop-input-focus.png": "6adaaac8062d059cf0d41bece99af4b8805ca8c9614df7009d0426a2db846529",
+    "examples/shadcn-parity/screenshots/shadcn-light-desktop-invalid-focus.png": "17aad039df784ecd487ec095aaf6c54add75bbef14191224e9d6e8d7124ff3a4",
+    "examples/shadcn-parity/screenshots/shadcn-light-desktop.png": "8560cc073b315c0c567fe627be75776b09cdc580555264115ee4638696560f02",
+    "examples/shadcn-parity/screenshots/shadcn-light-narrow-input-focus.png": "9dba9aa763a3ab3dbba2bc29be2f0975ddca1bb67f5d838204330b40a611f1ac",
+    "examples/shadcn-parity/screenshots/shadcn-light-narrow-invalid-focus.png": "7692cc39f145f4ec655d09645e882f43122435959dee557e75d6ed6c65b951e9",
+    "examples/shadcn-parity/screenshots/shadcn-light-narrow.png": "e3a825cd4352cbebb84e78a42895399fe614712681f5acc5e708db8db6f4ba5d",
+    "examples/shadcn-parity/screenshots/webgpu-card-inset-divider-432-after.png": "8476cda361997e5b2aecdb4ab4e13e396c9d7b7e2c05e7f10893ceed5bd18481",
+    "examples/shadcn-parity/screenshots/webgpu-card-inset-divider-432-before.png": "71002a7098060c2ce75544fed0d3d274b964c0f28661772c629b412da9060a01",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-430-after-dark.png": "5bd2e71ab92f4d7eea8506539c062d998d090dcdc076cf904f0f9f01a80fdb15",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-430-after-light.png": "3de100f9779a7858e793d0874d1660ea423f79ced8fbaf4127af2fcb8bee602a",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-430-before-dark.png": "c00392d16c449eff59086d4ee9848b80bbac3f69e7563af514a380cc375f8099",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-430-before-light.png": "f94fd56b3d75502893f5e66a5ee4c0322e62241079d7023e3d7395c17da6bc80",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-442-after-dark.png": "a3adc6ec6c7ce981be4acfa67e548af7d6420dd02994c030100334f99cacc638",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-442-after-light.png": "c600ce775c46f2b863373138c246c4d0d96cbce86243bd557f0073e0ec582509",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-481-dark-crop-shadcn.png": "e7150ae794cb6833d9548f5806e200ee4b96a6b99808ef9baa0177df6e70a072",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-481-dark-crop-webgpu.png": "4bd41a25c703d8fd4a7b1499db9fe5f60fe80637ede2c1775e712be2d9a816fa",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-481-dark.png": "2dcb36dea5f02171a48795c242afee1213126d4dfd1cdff64ef31ea01efdbf17",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-481-light-crop-shadcn.png": "779cda58f3cad5d3604e7cd7a6dc06c2c7350bc388e855c4e2d521674474f370",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-481-light-crop-webgpu.png": "23afe95cc634dd951571d5ab8d5f6fce0039e6a5e338272ec3ddba46626584a6",
+    "examples/shadcn-parity/screenshots/webgpu-card-shadow-481-light.png": "d24f4b67993ce284c1855b6b4fe16d76ec68a47269de7741207cc886e377b322",
+    "examples/shadcn-parity/screenshots/webgpu-light-input-focus-424-after.png": "c5886d6be1dbedfe9c2fdc8d4a443974ad7b4152b125cb4ee2dd59e81957c44a",
+    "examples/shadcn-parity/screenshots/webgpu-light-input-focus-424-before.png": "83f6183b8fa333e9e3eeb5c8a3fb67dc7416d35b94e045890cad94e53db32133",
+    "examples/shadcn-parity/screenshots/webgpu-scroll-area-414-after.png": "725a3e9e83d267ec356e9f1fe45d4ce9d2a1209151a3def1349857785631ab3d",
+    "examples/shadcn-parity/screenshots/webgpu-scroll-area-414-before.png": "0b7db3a4d2fea0a2dbc9e3f19b90f96e4d2236893181a28022ad7914ed156159",
+    "examples/shadcn-parity/screenshots/webgpu-scroll-area-colors-426-after-dark.png": "0af09b03fd185e067db646ed5199928e1b4abd7be0c493b7dcd2ddf279c869ab",
+    "examples/shadcn-parity/screenshots/webgpu-scroll-area-colors-426-after-light.png": "c42afb557fe936bfc9a82874e2b72fa4a94be7fb2568ab7fdc61d7c771dbc899",
+    "examples/shadcn-parity/screenshots/webgpu-scroll-area-colors-426-before-dark.png": "06e7ce6f9f276bd1b9e49d0b49c47078944d4840523e1d3a46bbaeb388ec9a13",
+    "examples/shadcn-parity/screenshots/webgpu-scroll-area-colors-426-before-light.png": "456512143cb6746e9bb3ac504b5e651922e0b11197ab180d291d3577ec2ba61f",
+    "examples/shadcn-parity/screenshots/webgpu-scrollbar-weight-485-after-dark.png": "6cc576016e8cd70b097dac6bcd980fadad697858c7c944222596d6e9e1bba28d",
+    "examples/shadcn-parity/screenshots/webgpu-scrollbar-weight-485-after-light.png": "ccb68206149fe6e444c0fc0826db6f17a6ade74360593a3134c016a953c4adf7",
+    "examples/shadcn-parity/screenshots/webgpu-scrollbar-weight-485-before-dark.png": "6cc576016e8cd70b097dac6bcd980fadad697858c7c944222596d6e9e1bba28d",
+    "examples/shadcn-parity/screenshots/webgpu-scrollbar-weight-485-before-light.png": "219595264bf167c201d79c64fcd889aecc45254d8ca7f3d2af1764eeab7ee593",
+    "examples/shadcn-parity/shadcn-source.css": "71d6d2350556c7326b8cd600bcade74594c552c48ba3ac02bb44580af4235ee3",
+    "examples/shadcn-parity/shadcn.html": "9361280e004bc635f1fa6d390573d0f799bf1c6395b298375c3f797c4e53dec7",
+    "examples/shadcn-parity/src/conformance.rs": "840877940e57c7ff9403176aae297dbf6ee712a794553ec4e11836ab8b71b890",
+    "examples/shadcn-parity/src/lib.rs": "012353fa7c57c8f3e6217e5be3f7956b1f85d8316421483827dccdb0a681201a",
+    "examples/shadcn-parity/tokens.css": "33f2df1615cf556e20674def313d330936c8dc43710861fc9739d0cd689bbcd1",
+    "examples/shadcn-parity/translucent-token-audit.md": "462c4bb08cccc18dfbd68c944eeda156d25a265e6e49c4c3b6838ccda3aeaca1",
+    "examples/shadcn-parity/verify-browser-startup.mjs": "e71fc59b70d95395c6cba825ae6e327dcc1e14fe97ad8afe614ec8318e8042f5",
+    "examples/shadcn-parity/verify-checkbox-canvas.mjs": "37013e429080b105e59a025f7788fe0ecd83f1447cf6e745e2f2f25211a1b514",
+    "examples/shadcn-parity/verify-checkbox-readiness.mjs": "03b6399d9df384ce50706280bf1f2ac2e934ee891fae58c1f4de2767b41dc847",
+    "examples/shadcn-parity/verify-color-scheme.mjs": "8a1eb4099e15f9e48220d00d431bb1b77e24a69c080474926ea7a710406f73f0",
+    "examples/shadcn-parity/webgpu-smoke.mjs": "0f21062935d85ff1b6f07b87672beef1c47eece686ce18776bd5f478e7e88a9f",
+    "examples/shadcn-parity/webgpu.html": "19f211227b2ae64b7a9bdb7cd39957e48b653c20f10d94e1cb35aa2ee8687163",
+    "examples/sheet-dom/Cargo.toml": "7f05135818d3b5cbf9960b275b27b41057c763180d2dd8c140547d3e7114190f",
+    "examples/sheet-dom/README.md": "d99effcc92174ec58bfd8189ab77a80bbee38d8dce77607e49e8252e6bc396ac",
+    "examples/sheet-dom/check.mjs": "94ccc635b40e76867c2811fe838d9d06aa595ecb18f018e65eadde69f7ae7f07",
+    "examples/sheet-dom/index.html": "82f2c5be9d388d982fbfdbf16babe3dd1efaa155d1ce6f61858996bc4b15b11a",
+    "examples/sheet-dom/inline-resources.mjs": "73b55185645e4312c920c5c4922d5c205b6345d5e6ff831e682fbd61abf1eb50",
+    "examples/sheet-dom/measure-parity.mjs": "005bc99a1315d262398b59cafb1ffd3e9a91ccec3b1f45783a24bcce395a5cac",
+    "examples/sheet-dom/reference/LICENSE": "1564074e13439397221ffd522e2e504d56561994a23d371aa5e3ad43e4f5423f",
+    "examples/sheet-dom/reference/README.md": "a49a8292c086467d1fb6a1e25bd6ca49e5238780d156ab8cba4f24214c3eb5c5",
+    "examples/sheet-dom/reference/build.mjs": "e630d5089aab21244a6506421ac45046eb951a5a05711a86168161f0c8c140db",
+    "examples/sheet-dom/reference/cn.ts": "ac14e849f98e3108bb5e9a4cca8f4dd262579ad2992e5bc8cc10ca651c05bec6",
+    "examples/sheet-dom/reference/entry.tsx": "d6389db9f706aed9c0da5d6225b776487d6ad9e331d0928eb326ec50fdf7f243",
+    "examples/sheet-dom/reference/globals.css": "c5e271374236f23bcfd559ce64aaf6b8641ee7276156c0f803dd9cb24277af12",
+    "examples/sheet-dom/reference/index.html": "cd8b247ce44995a5640c20baf0f45577e80f8475b1107293b6e88932c9eccd0a",
+    "examples/sheet-dom/reference/package-lock.json": "f56e69609a643bef44b0fc9f5da155e99e693659e193036e4323c11f86438cbf",
+    "examples/sheet-dom/reference/package.json": "0249d1c0d5ea46586ae922a85870af0ea4c38c626ac42d2419885fba13cae332",
+    "examples/sheet-dom/reference/sheet.tsx": "ea473d38a26a9b0b879e5a13139899ad45e9782e896b3fa205c7763a6c506876",
+    "examples/sheet-dom/reference/sources.json": "8f183bbdfd7b17cbfbda76902a81e0e5fd328d9504a26d9872e6ae211820259f",
+    "examples/sheet-dom/src/lib.rs": "c6e0904da1e1acbfb7b4132cf0e72597c04267cb96d7c06b9fe5d1b64527d8de",
+    "examples/showcase-common/Cargo.toml": "39bd2a60a79cd11c57659b82e3b32403a3b2d3e6bc9c50e76d25abfac9b8b572",
+    "examples/showcase-common/src/lib.rs": "fec29539337b96af5b04b4e1a9db78702b73a1836d732f537c49a3005bad0cfd",
+    "examples/text/Cargo.toml": "80e60cb2d897da8fbb8f2f9eda3646b66d2060f532d25095d3407c1b4d55f2b3",
+    "examples/text/src/main.rs": "dd8a7a1f66cb8a3279bc1db3161ff0da56e59582251254bb1f36744929fc319a",
+    "examples/vector-showcase/Cargo.toml": "3f23b8d4ca0a20880bf9198edb541ca8d38f16bcd411ec73d64daa22cfa3861e",
+    "examples/vector-showcase/src/main.rs": "3e6267db0621685a143cccb3ac2feca7836137ffc8314d7bc15ffb5cda8602f5",
+    "examples/vector-showcase/src/sunset.svg": "43506d5e326c697e13113fc7c5452c981b3988fcf3dc5ba4d94d4f661d13c114",
+    "examples/vector-showcase/src/svg_art.rs": "e10b95f9ab10a0b29540a0549a558b1fa92551a6185b7ed5cc87bf3340cbf183",
+    "examples/web-recipe-smoke/.gitignore": "2174a90a202fd02dde6d259b63ac5cfcdb38af159b089100f9264285fa4fe2b8",
+    "examples/web-recipe-smoke/Cargo.toml": "12f3b25f030d5f12280f1d3eff6b5e767ea43adfe24c03f94930dcac05a81070",
+    "examples/web-recipe-smoke/README.md": "a31dcc3f36dbada09809d0057a2c61bb2bb4f805b5661253246005ea4e973061",
+    "examples/web-recipe-smoke/WORKER-CANVAS.md": "b72a0e989561fee2c12dc40521928c4333f0a28ecf2d7e8d82f551de6680c7ff",
+    "examples/web-recipe-smoke/WORKER-INGRESS.md": "8b3db63037d6cc68a0531f8aa976fc02949aeb3b6eed3ecb2a2e43b6cb30e475",
+    "examples/web-recipe-smoke/aspect-ratio.html": "2d38fd1e0b251975b17e23861ef9ba102a52b5eed852034e17b1fcbaedc90ea3",
+    "examples/web-recipe-smoke/canvas-touch.html": "1f436ffef19babc362b135406ab493645a7256a0cdd76ff5a9bface5b85dae11",
+    "examples/web-recipe-smoke/cascade.html": "82454f77cf9ba6bc33cd1fe338569d54d2660774a2c3cdf674c56c7723a7d8bd",
+    "examples/web-recipe-smoke/check-aspect-ratio.mjs": "2bb2f7e2dfc22f3db95f9b09c64c1f5928a158630d2c642b966b970943aed399",
+    "examples/web-recipe-smoke/check-canvas-touch.mjs": "0567f705de019336ed8df4cbf4d767fd6a64d78eac257d0f24543c357459ffb4",
+    "examples/web-recipe-smoke/check-cascade.mjs": "6058ff5f9aeb76ea49b5bbd9d6bf4bd60c0fb378c842099a39546638ed15a8bb",
+    "examples/web-recipe-smoke/check-contrast.mjs": "d3da204ce6fa39351bc01ab36f11ca97b47439c75576373e75fd65056ea313eb",
+    "examples/web-recipe-smoke/check-forced-colors.mjs": "a47858bf5e593adc83d20e3af56548bc7034583a7f2e20e6248c10a30c61bbd3",
+    "examples/web-recipe-smoke/check-mobile.mjs": "77ff3f5511af5c4bfce650eeee1385ce49b0fd952c109e4dc5e788870ea1a6ef",
+    "examples/web-recipe-smoke/check-phone-flow.mjs": "cd6c4b9f61067643009252d0e3befaecedc8874cb4ccc8da131ee6f21796e7c5",
+    "examples/web-recipe-smoke/check-phone-keyboard.mjs": "985f3e2a328f56fa854b47eef4149e52b87389f5cd9df2501c6256c71c154bfb",
+    "examples/web-recipe-smoke/check-plain-font.mjs": "e34e66e110edef05b358ccef841626b7cc7a36618d19564b1aca64f20c3b1ad8",
+    "examples/web-recipe-smoke/check-worker-canvas.mjs": "bac8897a05df15737416a204e8e35bbe89ba119339805c3b8a02e955b8d8118d",
+    "examples/web-recipe-smoke/check-worker-ingress.mjs": "f89769ac49b3255e22c2425925dae586c8bcc9ea0065cffbf40c55db9c1b1116",
+    "examples/web-recipe-smoke/contrast.html": "ac053b6994498dea543fe40873e48537715167f68d1724aafb0444694b365498",
+    "examples/web-recipe-smoke/forced-colors.html": "c9ed25d0431831e738d05de5b8180ad23a9b7a178cd6b16c4c73d2440d64cfec",
+    "examples/web-recipe-smoke/index.html": "2b494426d6b2a9a073cb449ff6f1e85b64b6dcaecc89e944b815bd8c60389ae8",
+    "examples/web-recipe-smoke/mobile.html": "18f1219d27ab85524c4a2e954acb646e415d6460f163c5d0e36e2229efd9c54d",
+    "examples/web-recipe-smoke/phone-flow-evidence.md": "13f8c8d0e9b87a6458676370dd54c9ee5a33d4dd286a940f9eb2ec1636f0572d",
+    "examples/web-recipe-smoke/phone-flow.html": "0d21b936cc6815426437c47e3b812b6c7465539fd3b4d8c0b5346fd91caec438",
+    "examples/web-recipe-smoke/phone-keyboard-acceptance.md": "467cf8788d99bc81165c52726f03728a087e5d53ad4ba87239f5715eb445bc10",
+    "examples/web-recipe-smoke/phone-keyboard-evidence.md": "bf0292f5985b2016099414fc3df37a19a418f73f3cd9952dacf76406f68954f2",
+    "examples/web-recipe-smoke/phone-keyboard.js": "db88ad270ebc65dfe19ac5021153354b709e27cddcf66495f84d63a8d59561a0",
+    "examples/web-recipe-smoke/plain-font.html": "a96e6b81d342a2d97bcee927a1937ec0fe31907c241ec262d0a8304bc12ff996",
+    "examples/web-recipe-smoke/src/aspect_ratio.rs": "ff225ac6fd2518b9080051a3b69edb4ea55e49c764c7407aff9fc4f79e8ce443",
+    "examples/web-recipe-smoke/src/contrast.rs": "4250708e253ec2050c7bf399c513f8068c1e5d11e8ee0e358de2dee285ee3dac",
+    "examples/web-recipe-smoke/src/forced_colors.rs": "bcfda0e5610cd839bb89e5f23c5ed137cb38eaff3a90b881b653d1491cbf5157",
+    "examples/web-recipe-smoke/src/lib.rs": "ef49529ef61fd624fb32fedce70eb51ecdfb48d8963edb3a581c69495ed89a05",
+    "examples/web-recipe-smoke/src/phone_flow.rs": "7c4847b9d15258b312734d6763d3f55e6f31b6a8d70e4903e62d9f4ba2bba8b2",
+    "examples/web-recipe-smoke/src/plain_font.rs": "173e02a8c4324528bd9b25fbe564c3b04ff005087df7a8132638ff81650dd2f6",
+    "examples/web-recipe-smoke/src/worker_canvas.rs": "9972907548b5abed26893e58d4c452b6299195031cd3714a4e73a55a2a9f26d4",
+    "examples/web-recipe-smoke/src/worker_ingress.rs": "6e72356761398218e75e7c9886821f24ce59f85a9e64222ee85e4e6f3cacb7b8",
+    "examples/web-recipe-smoke/src/worker_ingress_model.rs": "719d4f1a28ec547bf1cd71dab8a31f4987f086642f091cb50ba1b155d2e10742",
+    "examples/web-recipe-smoke/tailwind.css": "feb1562ea7158ab7377491a9ebc7ca5e4f09529888e3fa9f5bb95070aca85cca",
+    "examples/web-recipe-smoke/test-worker-ingress.mjs": "58b293b02e06f9344dd6016432ba7b4e98543f99c4717cb8fd21e6b682e8d890",
+    "examples/web-recipe-smoke/worker-canvas.html": "188de5d96aaf8ecb393bc9b43376848def11684760371b3af5bf2a2fca1036a4",
+    "examples/web-recipe-smoke/worker-canvas.js": "266dc0406aa61f04830f7f413a09ffdfdb4bf5d0b1edb7bfdf5cf17a0dce713f",
+    "examples/web-recipe-smoke/worker-ingress-worker.js": "2dedbcb91a2df083c3407ce34beca58bc7a0c1da0bd00b6fa2647f4f507f7cea",
+    "examples/web-recipe-smoke/worker-ingress.html": "28fd45ac409fc4837985ceeab5986309b8efed4877734e74f18085bf15257f71",
+    "examples/web-recipe-smoke/worker-ingress.js": "d76094bb76b967e0810239d03a9275d0375bcef75abb954c1e21a6e406a4e56d",
+    "examples/web-showcase/Cargo.toml": "500ac222f1c6a5b0c4e15a8f6d1eb26c7856822f404a776a5f6b5622e7e7f201",
+    "examples/web-showcase/README.md": "6e55bd32c00bdfb4c14e133dc3e75ea63ae64d5424821d513b8bf10d9aa7328c",
+    "examples/web-showcase/app.css": "74bb5529190654c67605c1a6214ae568f1d77d8e9486ac79e98f42d033a06ffc",
+    "examples/web-showcase/build.sh": "cbeabcca1314e8584fb7f540369f933bc94c70c4436532f8f33186583104826b",
+    "examples/web-showcase/globals.css": "e04c16d6da045945ab6f186d10202279c678bd35cc8da569eaf4afc380b079aa",
+    "examples/web-showcase/index.html": "48a6d4c45185a56183a0d2d3244d806c9f215bb8efb6a9a288586f75c408ca30",
+    "examples/web-showcase/package-lock.json": "42017056f90032b8b7f1ee7b5b9c94e0163dfa1c7fa909b0eb582d90abdbd2f6",
+    "examples/web-showcase/package.json": "052655146a9c05873a3e0c0ce1240c6d7ac5a49da73e6908cc07426bbee84827",
+    "examples/web-showcase/src/lib.rs": "1c9deeb760c0ab916613cea16166d7e008ecff3f7eca871f837cbc27335c3acb",
+    "examples/web-showcase/styles.css": "9c4d16f4c8a5de21a1d9b69d0d586733bf618cc7362db96360a9a43fc034630b",
+    "examples/web-showcase/tailwind.config.js": "a80d28c872252e3a85b983c45c92ec5b4569280f986c02bbdfd33f65e3731d5b",
+    "examples/web-showcase/themes.css": "10ca818857df5157baa928ee0e20bb919b7431eee4c9ca223d370c15f1418de3",
+    "examples/wgpu-screenshot/Cargo.toml": "f5810ddf5f4827a3d2c677dc78585c749a28ee5e13abaf57158b3e582d5b0be8",
+    "examples/wgpu-screenshot/README.md": "3a534b4ce2a30fd974c8dc105459468f1533ed1e167f32ff3aa844242af9e9c3",
+    "examples/wgpu-screenshot/screenshots/atoms-on-wgpu/atoms-on-wgpu-slug.png": "6dd013c50f579bc0526b262bb530d71387be5779eb225d9cdf117ed3d463d9de",
+    "examples/wgpu-screenshot/screenshots/atoms-on-wgpu/manifest.json": "0dae91d4f33caffc9614be756271c1728c95832d4b5f13803b81c020911f2d3d",
+    "examples/wgpu-screenshot/screenshots/shadcn-parity/manifest.json": "c76b9f401334249efe7c2ae5dd825d36af2643b06d106f9f061fefa1e59cfc0a",
+    "examples/wgpu-screenshot/screenshots/shadcn-parity/shadcn-parity-dark.png": "6c99834b752c5b9f080adfe9d58e2de64c81f5a2bd4466e080ea92e07093fb7b",
+    "examples/wgpu-screenshot/screenshots/shadcn-parity/shadcn-parity-light.png": "2d95e189ffa6b4fd3010b60df851a05609aa16a162c5fa2c9b6fe439d2c1a4cc",
+    "examples/wgpu-screenshot/src/bin/aspect-ratio-screenshot.rs": "dcb550c9ed4ccecea9d986ab46fe96b597f5898ddf329287215582861173832d",
+    "examples/wgpu-screenshot/src/bin/atoms-slug-screenshot.rs": "7d8c782e9eaa73b63f3e16d8d031ae1a363b5ce9804ed185d318b602e4484887",
+    "examples/wgpu-screenshot/src/bin/shadcn-parity-screenshot.rs": "0d6f9c2c1f78350ef2d3ea9643964a976d496465918b7ebebabeba775f893dca"
+  },
+  "normal_gates": {
+    "executed": 64,
+    "passed": 64
+  },
+  "gpu_gates": {
+    "executed": 24,
+    "passed": 24,
+    "quality_cases": 668,
+    "timing_intervals": 39996,
+    "metal_eligible_passing": 114,
+    "metal_eligible_total": 156,
+    "promote": false,
+    "roundtrip_byte_exact": true,
+    "negative_controls_rejected": 18,
+    "artifact_sha256": {
+      "docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz": "8e902f51177ee56167b2b3233f372cb6228c523d7a3ca85c59367545c69fb7bd",
+      "docs/studies/embedded-glass-250/reconciled/host-region-summary.json": "02bee13374cd7994fad3086d74218612f4006295154f886419399f24b438c4f9"
+    }
+  },
+  "historical_measurements": {
+    "source_head": "22d95593d9cc8952dbf08642836dfabbf71fa4c8",
+    "exact_reconciled_source": false,
+    "directory": "docs/studies/embedded-glass-250/historical-22d95593",
+    "sha256": {
+      "host-region-validation.json": "8af4b565d790b561093277a72d19428cbfc042f90bb1e39fcf5697094e51c191",
+      "README.md": "efec2f0c17f6a93fab89314b31c8efd5dbb978dba9598a7f57e37c45600f5def",
+      "host-region-summary.json": "dcd3211c8dca1d055930bd8d338b809b88fefc64e9d8ce0fdf4bdaabd911e96d",
+      "host-region-study.md": "e5c310eea4fe222fb8b805ae9a97a09b8627ac376b510ea510ffe762f1cd915e",
+      "host-region-raw.json.gz": "0ec41d6eece51baa24d95b29d97c1aea7e76a36a898a240e534dc6b5dbd1e1f9",
+      "summarize-host-region.py": "335bad8cb0cbefd3b6049d5204a6d7ac4b41c9ba7e86892a52181ea5addbcb81"
+    }
+  },
+  "source_audit": [
+    {
+      "file": "crates/wgpu/src/render/embedded_layers.rs",
+      "unchanged_from_integrated_main": true,
+      "sha256": "aca397b2e171ad85829e729365ccd8caf6558884cbf2bb6ae461970183503467"
+    },
+    {
+      "file": "crates/wgpu/src/render/precision_embedded_gpu.rs",
+      "unchanged_from_integrated_main": true,
+      "sha256": "6558973866ecfca402eade051a13ed3c36fd6da4f7a774c9112210fda8a73663"
+    },
+    {
+      "file": "crates/wgpu/src/render/precision_embedded_layers_gpu.rs",
+      "unchanged_from_integrated_main": true,
+      "sha256": "3cdfbe7f8bb0da9d6afceb7c30a8040c6c75b068429fe2146f0dd4d87a4a0cfc"
+    },
+    {
+      "file": "crates/wgpu/src/render/disabled_layer.rs",
+      "unchanged_from_integrated_main": true,
+      "sha256": "23d9ce536a0d34225b3f634c10f75efe9550bba7cf27158fb26c510f51373694"
+    },
+    {
+      "file": "crates/wgpu/src/render/backdrop.wgsl",
+      "unchanged_from_integrated_main": true,
+      "sha256": "105935db9ffc93bac6c1a6f29926e46946082f413bcc78c04ed216d98dea7e0f"
+    }
+  ],
+  "registration_overlap": "embedded_backdrop.rs keeps region/timing registration under test + gpu-tests, and the final None layer_target argument from #806. Both adjacent modules and StudyPassTiming are preserved. Opacity fixtures register under render::precision_embedded_gpu::layers::.",
+  "production_region_routing": "unchanged; experiment test-only and default off",
+  "resource_policy": {
+    "jobs_max": 2,
+    "incremental": false,
+    "dev_test_release_debug": 0,
+    "gate": "documented shared mkdir heavy gate; nonblocking acquisition; no owner mutation or waiting loop",
+    "cleanup": "none"
+  },
+  "completed_checks": [
+    {
+      "name": "fmt",
+      "commands": [
+        [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.928,
+      "log": "target/region-evidence/reconciled/heavy-fmt.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "workspace-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 146.196,
+      "log": "target/region-evidence/reconciled/heavy-workspace-test.log",
+      "log_sha256": "761ea1aced688a318371ffe922561ed86d2105d87659d6d2d156077d06632c1a",
+      "test_totals": [
+        3448,
+        0,
+        13
+      ]
+    },
+    {
+      "name": "workspace-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 6.088,
+      "log": "target/region-evidence/reconciled/heavy-workspace-build.log",
+      "log_sha256": "25c8b0d95b6310c2d1b0d777b574bf557e01a40b0e9170971d9cdb50bf78a925",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "workspace-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 27.283,
+      "log": "target/region-evidence/reconciled/heavy-workspace-clippy.log",
+      "log_sha256": "1fe964890a25339c36add299db289096aeed21dbc9b8e96051a1a3448de1a521",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "workspace-doc",
+      "commands": [
+        [
+          "cargo",
+          "doc",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--exclude",
+          "mikui-py",
+          "--no-deps"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 10.157,
+      "log": "target/region-evidence/reconciled/heavy-workspace-doc.log",
+      "log_sha256": "13449b8e7aa03bc92d91a1e3ed0c132e596ea6f210e3871c54b2f4c853ce5781",
+      "test_totals": [
+        0,
+        0,
+        0
+      ],
+      "environment": {
+        "RUSTDOCFLAGS": "-D warnings"
+      }
+    },
+    {
+      "name": "console-showcase-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "console-showcase"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 8.609,
+      "log": "target/region-evidence/reconciled/heavy-console-showcase-test.log",
+      "log_sha256": "1b2f090086cd1d7cb7845199f5c4c1652d1191d6aed11f23f63724b3d6d23e9a",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "console-showcase-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "console-showcase",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.262,
+      "log": "target/region-evidence/reconciled/heavy-console-showcase-build.log",
+      "log_sha256": "4a760de4f90f7292e3b826bd6c74ca625a27c5d09df9e0e0410e912899535a4b",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "console-showcase-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "console-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 4.146,
+      "log": "target/region-evidence/reconciled/heavy-console-showcase-clippy.log",
+      "log_sha256": "b286fed5785487eb3ea819b9131224613120cec438e7cf0f5b28dac8af0399e5",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "web-showcase-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "web-showcase"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 4.912,
+      "log": "target/region-evidence/reconciled/heavy-web-showcase-test.log",
+      "log_sha256": "46a893cc9fa5afb2ae648ff6b14c6ce6d590a548ce73d1fba739ca82a3d7a994",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "web-showcase-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "web-showcase",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.212,
+      "log": "target/region-evidence/reconciled/heavy-web-showcase-build.log",
+      "log_sha256": "a54e617cebc137122703d9a8e80e1a0d243e46f8ad3538810de5bc3ab3dd8138",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "web-showcase-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "web-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 3.732,
+      "log": "target/region-evidence/reconciled/heavy-web-showcase-clippy.log",
+      "log_sha256": "ffb1409d4da93e0232a7e689178c1e27a29ee87247c3c63dd497979f54ca9218",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "native-showcase-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "native-showcase"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 22.212,
+      "log": "target/region-evidence/reconciled/heavy-native-showcase-test.log",
+      "log_sha256": "bcc9953660b5409bbf8d46b64187b908ac6ad392f1eb35921112a481d3ab6b6f",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "native-showcase-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "native-showcase",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.829,
+      "log": "target/region-evidence/reconciled/heavy-native-showcase-build.log",
+      "log_sha256": "6977cbba25fd47e3e3bd5dd0c7547084e5f4015c119a1817a9b859bc15ab73de",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "native-showcase-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "native-showcase",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 11.436,
+      "log": "target/region-evidence/reconciled/heavy-native-showcase-clippy.log",
+      "log_sha256": "5406b4c029a6ed2d74a602287f55d85087deb9c2604543be3dbdeb5d4b27cdda",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-py-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-py"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 15.662,
+      "log": "target/region-evidence/reconciled/heavy-mikui-py-test.log",
+      "log_sha256": "2ba76814489619ae9a23776b05c2fb25038e2a995b697be863ab50b5c5887a62",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-py-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-py",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.426,
+      "log": "target/region-evidence/reconciled/heavy-mikui-py-build.log",
+      "log_sha256": "fab279de6b8cd16657b50799c048d252dc8e29198daa929cbfe0ecb7bca8872b",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-py-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-py",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 5.117,
+      "log": "target/region-evidence/reconciled/heavy-mikui-py-clippy.log",
+      "log_sha256": "dabca0987adfc4647b8cecd06dcb91004b04b84baac173473b3c14b69c6dc9fc",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "wgpu-bitmap-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 47.583,
+      "log": "target/region-evidence/reconciled/heavy-wgpu-bitmap-test.log",
+      "log_sha256": "1cdbca2630853e77fe9be16242344b119961b933ae7a60d2762121f594a35328",
+      "test_totals": [
+        1328,
+        0,
+        6
+      ]
+    },
+    {
+      "name": "wgpu-bitmap-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.308,
+      "log": "target/region-evidence/reconciled/heavy-wgpu-bitmap-build.log",
+      "log_sha256": "1c3112aa35dfbc59d22898596d897e6c9c382eb8376572c8a9f8b1463ee97ee1",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "wgpu-bitmap-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 6.59,
+      "log": "target/region-evidence/reconciled/heavy-wgpu-bitmap-clippy.log",
+      "log_sha256": "37401f4791dd24c0a041702c18b48b9289e3931b656ba585dcd2f42e35451462",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-core-all-features-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-core",
+          "--all-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 4.078,
+      "log": "target/region-evidence/reconciled/heavy-mikui-core-all-features-test.log",
+      "log_sha256": "1135f51250f1e75e8bcb981a308c3346d56cc59deb76c8f621415f24c42d50dc",
+      "test_totals": [
+        588,
+        0,
+        2
+      ]
+    },
+    {
+      "name": "mikui-core-all-features-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.243,
+      "log": "target/region-evidence/reconciled/heavy-mikui-core-all-features-build.log",
+      "log_sha256": "c65c9bb921e0828a6475f87c139466508a6feb97b73f4f0b7367c93fb17dd256",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-core-all-features-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.668,
+      "log": "target/region-evidence/reconciled/heavy-mikui-core-all-features-clippy.log",
+      "log_sha256": "665fb1d76d581f09492feec66f022a6735f1d6125bd8d086dbff5c059afcbdea",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-runtime-all-features-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-runtime",
+          "--all-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 4.774,
+      "log": "target/region-evidence/reconciled/heavy-mikui-runtime-all-features-test.log",
+      "log_sha256": "c9e33361780e2f4c1a45b430c9e5673b670ef812b74cd10d3d65486111c733f5",
+      "test_totals": [
+        186,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-runtime-all-features-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.083,
+      "log": "target/region-evidence/reconciled/heavy-mikui-runtime-all-features-build.log",
+      "log_sha256": "51822260c0af1d12bd6ac47e98c80ae50cb7fda15bf8e52399ca7e04ad6c758c",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-runtime-all-features-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.87,
+      "log": "target/region-evidence/reconciled/heavy-mikui-runtime-all-features-clippy.log",
+      "log_sha256": "0fb9d44b7a2cf5c0123d59d18f5463a949819bfc73a0a7af5e3a668f0a5a3503",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-text-all-features-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-text",
+          "--all-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 17.699,
+      "log": "target/region-evidence/reconciled/heavy-mikui-text-all-features-test.log",
+      "log_sha256": "6fecabe46797cf64a51fa0a8216712033314c12a0fcd76c9e4c9d84acac34415",
+      "test_totals": [
+        211,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-text-all-features-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.139,
+      "log": "target/region-evidence/reconciled/heavy-mikui-text-all-features-build.log",
+      "log_sha256": "1acea0f49a0f82e957e9cc0f259b3f79150d62ca4b8d63a1c7696d06e613aa89",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-text-all-features-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 5.901,
+      "log": "target/region-evidence/reconciled/heavy-mikui-text-all-features-clippy.log",
+      "log_sha256": "d51357c24dba158f0aac7fb870ae31f1b027f7880fd66aee5c7e326b2f34bf41",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-web-all-features-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 12.619,
+      "log": "target/region-evidence/reconciled/heavy-mikui-web-all-features-test.log",
+      "log_sha256": "a763577fc8ee975620b5bd4abb3eaf89c760f4fd4e7638ed7fd525013c2bd07e",
+      "test_totals": [
+        77,
+        0,
+        2
+      ]
+    },
+    {
+      "name": "mikui-web-all-features-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.314,
+      "log": "target/region-evidence/reconciled/heavy-mikui-web-all-features-build.log",
+      "log_sha256": "99883edd774b85304607fe8ca85f6d7062f8de59ba0f26e7427155dade209ae0",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-web-all-features-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 2.593,
+      "log": "target/region-evidence/reconciled/heavy-mikui-web-all-features-clippy.log",
+      "log_sha256": "c0d91bbd4ccf6b0683ef79c7eb81bc539ae67697f26a99f79dc841fd8db64327",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-console-all-features-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 6.855,
+      "log": "target/region-evidence/reconciled/heavy-mikui-console-all-features-test.log",
+      "log_sha256": "ea5bb8cf98e80d5c5f62f30bf6d58cea4909d3a1260dc16f5702dc2c714be2a7",
+      "test_totals": [
+        264,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-console-all-features-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.305,
+      "log": "target/region-evidence/reconciled/heavy-mikui-console-all-features-build.log",
+      "log_sha256": "e25e0ee3b8495d934949749cf4ccfb94ce9c174d35d07844c455d0153ae7dd4e",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-console-all-features-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.803,
+      "log": "target/region-evidence/reconciled/heavy-mikui-console-all-features-clippy.log",
+      "log_sha256": "87293c0b2b9ff4a0dea66fabd99674a557611723d93d90f63aca82493410f5e3",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-vector2d-all-features-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.274,
+      "log": "target/region-evidence/reconciled/heavy-mikui-vector2d-all-features-test.log",
+      "log_sha256": "e4383143e1b68063907b5ac0aa0d62dfcc9fce85c6097e4588b812ee755d93dd",
+      "test_totals": [
+        131,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-vector2d-all-features-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.081,
+      "log": "target/region-evidence/reconciled/heavy-mikui-vector2d-all-features-build.log",
+      "log_sha256": "51822260c0af1d12bd6ac47e98c80ae50cb7fda15bf8e52399ca7e04ad6c758c",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-vector2d-all-features-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.381,
+      "log": "target/region-evidence/reconciled/heavy-mikui-vector2d-all-features-clippy.log",
+      "log_sha256": "fb09206a19e0a516ed105f0bf63a59d1c264a5920ee3356da16599a4b4893c20",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-vector2d-wgpu-all-features-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.08,
+      "log": "target/region-evidence/reconciled/heavy-mikui-vector2d-wgpu-all-features-test.log",
+      "log_sha256": "75f1fc3ae105e0cff9f859ca3d3c0c0f0a142349caad371ca98cf6c73477ecb1",
+      "test_totals": [
+        39,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-vector2d-wgpu-all-features-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.109,
+      "log": "target/region-evidence/reconciled/heavy-mikui-vector2d-wgpu-all-features-build.log",
+      "log_sha256": "24ecfba41a0bb0689c3d91a146bbe0aafea9d26d2f93c82c61773db83b031f32",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mikui-vector2d-wgpu-all-features-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.401,
+      "log": "target/region-evidence/reconciled/heavy-mikui-vector2d-wgpu-all-features-clippy.log",
+      "log_sha256": "b2a3f520707644188b379040282e986db3434456cf3b4f0609b57226a1dac6a3",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "c-console-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 5.989,
+      "log": "target/region-evidence/reconciled/heavy-c-console-test.log",
+      "log_sha256": "b3eb77a55e24ff5e079722ef6929c8c316d0e4004c2059b9a8179da1bd5f04a0",
+      "test_totals": [
+        64,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "c-console-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.118,
+      "log": "target/region-evidence/reconciled/heavy-c-console-build.log",
+      "log_sha256": "fbb5bea5374171c1b6746248472f7d873c5d2aabe186511613fb0895a51f0d34",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "c-console-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 3.356,
+      "log": "target/region-evidence/reconciled/heavy-c-console-clippy.log",
+      "log_sha256": "4de7fb1ec993f8662aeaa025ada3447c2f8fa90b1a354b503a95c14e2de724d7",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "c-web-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.719,
+      "log": "target/region-evidence/reconciled/heavy-c-web-test.log",
+      "log_sha256": "b38c517ae4aa4f060cf4997837c3b75cf5d5f741625db11e54ea6ec97cd6fb10",
+      "test_totals": [
+        62,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "c-web-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.119,
+      "log": "target/region-evidence/reconciled/heavy-c-web-build.log",
+      "log_sha256": "ccf592beab991651c9d28c745ea3bbb9098eebe5143447a458074e19011b6bd3",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "c-web-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.997,
+      "log": "target/region-evidence/reconciled/heavy-c-web-clippy.log",
+      "log_sha256": "b545a16bd385cf058b978de5c73e3be221e124ff808c3baf40057023f37fa696",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-web-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 2.139,
+      "log": "target/region-evidence/reconciled/heavy-bridge-web-test.log",
+      "log_sha256": "48fa7aab71dc273263f557e1f5dfd3d5a25b3c0a7644c4bb48e37eb53c869a61",
+      "test_totals": [
+        8,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "bridge-web-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.096,
+      "log": "target/region-evidence/reconciled/heavy-bridge-web-build.log",
+      "log_sha256": "24ecfba41a0bb0689c3d91a146bbe0aafea9d26d2f93c82c61773db83b031f32",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-web-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.699,
+      "log": "target/region-evidence/reconciled/heavy-bridge-web-clippy.log",
+      "log_sha256": "67c5dabc22440c71dd999fcef41306e2c87b8098af42ef127b72f4ed34eaf858",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-console-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.717,
+      "log": "target/region-evidence/reconciled/heavy-bridge-console-test.log",
+      "log_sha256": "a3b2c642543280966b2a245a811f42073f407e94deb41d016c713e97fd23cd7d",
+      "test_totals": [
+        12,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "bridge-console-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.082,
+      "log": "target/region-evidence/reconciled/heavy-bridge-console-build.log",
+      "log_sha256": "51822260c0af1d12bd6ac47e98c80ae50cb7fda15bf8e52399ca7e04ad6c758c",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-console-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.236,
+      "log": "target/region-evidence/reconciled/heavy-bridge-console-clippy.log",
+      "log_sha256": "a769bdb5771852ad951841b836e9a54a5714800b9d102af7a90279a2867a73de",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-wgpu-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.621,
+      "log": "target/region-evidence/reconciled/heavy-bridge-wgpu-test.log",
+      "log_sha256": "a98f3e8cdacf40e597f3da7e80f8ebfe124f7186cc7383173b9548cdca77d670",
+      "test_totals": [
+        8,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "bridge-wgpu-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.108,
+      "log": "target/region-evidence/reconciled/heavy-bridge-wgpu-build.log",
+      "log_sha256": "bf00c90ad4866d2a108f0fcbe86c5c0fd72c3091b39570ba4d50a94ffc9b5074",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-wgpu-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.288,
+      "log": "target/region-evidence/reconciled/heavy-bridge-wgpu-clippy.log",
+      "log_sha256": "8fd34c3a5f75d2e329e392955b64a3e769e85dbd6f9654eda4472e2c02fb5aba",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-wgpu-slug-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 2.744,
+      "log": "target/region-evidence/reconciled/heavy-bridge-wgpu-slug-test.log",
+      "log_sha256": "698a852baf72056bdacfcad3cc36aea8015bb30c622c4cdabe99ef394752c85c",
+      "test_totals": [
+        10,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "bridge-wgpu-slug-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.11,
+      "log": "target/region-evidence/reconciled/heavy-bridge-wgpu-slug-build.log",
+      "log_sha256": "bf00c90ad4866d2a108f0fcbe86c5c0fd72c3091b39570ba4d50a94ffc9b5074",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-wgpu-slug-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.008,
+      "log": "target/region-evidence/reconciled/heavy-bridge-wgpu-slug-clippy.log",
+      "log_sha256": "66338f78f7533c4dd9d4f65deab8dc10da3298214eb352810db879bcb643393d",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-empty-test",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.27,
+      "log": "target/region-evidence/reconciled/heavy-bridge-empty-test.log",
+      "log_sha256": "1579539be627206e332c4a0c648af6916770dd49a2cd58f72546e1ec7f5abd47",
+      "test_totals": [
+        11,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "bridge-empty-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.077,
+      "log": "target/region-evidence/reconciled/heavy-bridge-empty-build.log",
+      "log_sha256": "51822260c0af1d12bd6ac47e98c80ae50cb7fda15bf8e52399ca7e04ad6c758c",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "bridge-empty-clippy",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.234,
+      "log": "target/region-evidence/reconciled/heavy-bridge-empty-clippy.log",
+      "log_sha256": "a769bdb5771852ad951841b836e9a54a5714800b9d102af7a90279a2867a73de",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "wgpu-all-feature-compile",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--all-features",
+          "--no-run"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 15.832,
+      "log": "target/region-evidence/reconciled/heavy-wgpu-all-feature-compile.log",
+      "log_sha256": "ed9c9f3c7c8485425427f5c7aeeafebfc31c90ab5d952f87d239d0b2e14224c2",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "wgpu-all-feature-build",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--all-features",
+          "--all-targets"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.205,
+      "log": "target/region-evidence/reconciled/heavy-wgpu-all-feature-build.log",
+      "log_sha256": "fdf5c0f299112f53a665b03ce47667b5fc6f6163b37de0099371c6a6e27de6bd",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-focused-slug",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 11.252,
+      "log": "target/region-evidence/reconciled/heavy-metal-focused-slug.log",
+      "log_sha256": "ab86cfb4c2f9e74c608c0f3739b3bf109524563bd1aaca91bfbd7d2dcc379452",
+      "test_totals": [
+        23,
+        0,
+        7
+      ]
+    },
+    {
+      "name": "metal-opacity-slug",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::precision_embedded_gpu::layers::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.466,
+      "log": "target/region-evidence/reconciled/heavy-metal-opacity-slug.log",
+      "log_sha256": "6a726152adf6155f81343b9c6396678e8a13c1dc6cfa474d11140c7f2577aa13",
+      "test_totals": [
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-precision-slug",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "precision_embedded_gpu",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 3.823,
+      "log": "target/region-evidence/reconciled/heavy-metal-precision-slug.log",
+      "log_sha256": "cb7ae07f12a43427a422fd861f447b6d242a33ccce433139de8cc4117fa423c0",
+      "test_totals": [
+        7,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-quality-slug",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "compare_host_region_quality",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 88.485,
+      "log": "target/region-evidence/reconciled/heavy-metal-quality-slug.log",
+      "log_sha256": "16408684aedec5f398aeb4fa4f7fa619612b8004794f023a9deabbc7aa72890f",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-timing-slug-1",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_host_region_seam",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 26.439,
+      "log": "target/region-evidence/reconciled/heavy-metal-timing-slug-1.log",
+      "log_sha256": "78e74a9eb3dc83c177ceff301cc8820e96b8017ff9cf80cbb3c8e550ef0e2d21",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-timing-slug-2",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_host_region_seam",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 26.559,
+      "log": "target/region-evidence/reconciled/heavy-metal-timing-slug-2.log",
+      "log_sha256": "390a636b6394998792746d9d9ed7fb031d0bfa6decc3ac67b03d360db56d30b8",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-timing-slug-3",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_host_region_seam",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 27.546,
+      "log": "target/region-evidence/reconciled/heavy-metal-timing-slug-3.log",
+      "log_sha256": "739d30da12afdb31e7b6b67e3cf605484bf6882bbb4a76879fa73520126b5ee6",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-focused-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::backdrop::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 7.269,
+      "log": "target/region-evidence/reconciled/heavy-metal-focused-bitmap.log",
+      "log_sha256": "ff49feb10eb67fab3d52004355903a3037dc06bc02de2bcfc8e7da39948763ed",
+      "test_totals": [
+        23,
+        0,
+        7
+      ]
+    },
+    {
+      "name": "metal-opacity-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "render::precision_embedded_gpu::layers::",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.776,
+      "log": "target/region-evidence/reconciled/heavy-metal-opacity-bitmap.log",
+      "log_sha256": "adddcaebdc9e384fdec15776e647bcd92b274555d7d20b43e79b8e33e02bb4fc",
+      "test_totals": [
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-precision-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "precision_embedded_gpu",
+          "--",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.606,
+      "log": "target/region-evidence/reconciled/heavy-metal-precision-bitmap.log",
+      "log_sha256": "aec27b575397d367eae62b70cc47cc5282fb441c3f7b6c9de92fa265a6711fa7",
+      "test_totals": [
+        7,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-quality-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "compare_host_region_quality",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 30.722,
+      "log": "target/region-evidence/reconciled/heavy-metal-quality-bitmap.log",
+      "log_sha256": "cbe8f26d4f03e593198fae6047203c82af39b38e5a83bdb5765f40417fa49bfd",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-timing-bitmap-1",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_host_region_seam",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 35.32,
+      "log": "target/region-evidence/reconciled/heavy-metal-timing-bitmap-1.log",
+      "log_sha256": "ba474d8b570902e1969546a5b9693de14b85aec215a076dc648c5c479456d5a6",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-timing-bitmap-2",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_host_region_seam",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 35.863,
+      "log": "target/region-evidence/reconciled/heavy-metal-timing-bitmap-2.log",
+      "log_sha256": "f6f2f24b2a178e0c1b48849e7c2f88ae2fae3f871e626d68bdb3f04bcf6e1abb",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "metal-timing-bitmap-3",
+      "commands": [
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--lib",
+          "profile_host_region_seam",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 34.721,
+      "log": "target/region-evidence/reconciled/heavy-metal-timing-bitmap-3.log",
+      "log_sha256": "412886958d26859a661340e1a1b607e3d5e1cc85ba70b325c38bc4b958e23fbe",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "lavapipe-focused-slug",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --features gpu-tests --lib render::backdrop:: -- --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 40.533,
+      "log": "target/region-evidence/reconciled/heavy-lavapipe-focused-slug.log",
+      "log_sha256": "d7b5236f3933ee3ad52114751d0a0a42f71f6b36c5e16171c6cb8d3b51363961",
+      "test_totals": [
+        23,
+        0,
+        7
+      ]
+    },
+    {
+      "name": "lavapipe-opacity-slug",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --features gpu-tests --lib render::precision_embedded_gpu::layers:: -- --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 2.927,
+      "log": "target/region-evidence/reconciled/heavy-lavapipe-opacity-slug.log",
+      "log_sha256": "d2304dd67f5e88afc234c736b1719a9a2a5caa5740039676f2c6500a4e3bcce1",
+      "test_totals": [
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "lavapipe-precision-slug",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --features gpu-tests --lib precision_embedded_gpu -- --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 6.924,
+      "log": "target/region-evidence/reconciled/heavy-lavapipe-precision-slug.log",
+      "log_sha256": "725ba754f209b203bc437bce6e4542605c15edbd3675089ec521acdf26b5068a",
+      "test_totals": [
+        7,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "lavapipe-full-slug",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --features gpu-tests --lib -- --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 99.277,
+      "log": "target/region-evidence/reconciled/heavy-lavapipe-full-slug.log",
+      "log_sha256": "6730f56131360ab1b53389cd3a52854f58cbf96c4e2ed24d9a725c5566be5e2c",
+      "test_totals": [
+        1537,
+        0,
+        12
+      ]
+    },
+    {
+      "name": "lavapipe-quality-slug",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --release --locked -p mikui-wgpu --features gpu-tests --lib compare_host_region_quality -- --ignored --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 142.462,
+      "log": "target/region-evidence/reconciled/heavy-lavapipe-quality-slug.log",
+      "log_sha256": "5fc9059dbd88265aabd5356240171aadd55412d764d200b99b2aafcd6fda5242",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "lavapipe-focused-bitmap",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --lib render::backdrop:: -- --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 14.21,
+      "log": "target/region-evidence/reconciled/linux-bitmap-lavapipe-focused-bitmap.log",
+      "log_sha256": "450ac7aa0609334b6f00effeb5aa830591398569f336190c5fc78bbc3b209a22",
+      "test_totals": [
+        23,
+        0,
+        7
+      ]
+    },
+    {
+      "name": "lavapipe-opacity-bitmap",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --lib render::precision_embedded_gpu::layers:: -- --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 2.18,
+      "log": "target/region-evidence/reconciled/linux-bitmap-lavapipe-opacity-bitmap.log",
+      "log_sha256": "0f696e694d1eee43aeb76feded63ac52823fee94e1592587494bc0e243a58c2b",
+      "test_totals": [
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "lavapipe-precision-bitmap",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --lib precision_embedded_gpu -- --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 4.181,
+      "log": "target/region-evidence/reconciled/linux-bitmap-lavapipe-precision-bitmap.log",
+      "log_sha256": "b8423d8cc464f1be0e2d0051e96e202d952a3cf649f1d43dd74da222d2de1f92",
+      "test_totals": [
+        7,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "lavapipe-full-bitmap",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --lib -- --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 64.048,
+      "log": "target/region-evidence/reconciled/linux-bitmap-lavapipe-full-bitmap.log",
+      "log_sha256": "44ded890080a498eb8bb68272c5089f9b56f1ba215f1760f563ffde87e7a5a8b",
+      "test_totals": [
+        1404,
+        0,
+        10
+      ]
+    },
+    {
+      "name": "lavapipe-quality-bitmap",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --release --locked -p mikui-wgpu --no-default-features --features gpu-tests --lib compare_host_region_quality -- --ignored --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 71.934,
+      "log": "target/region-evidence/reconciled/linux-bitmap-lavapipe-quality-bitmap.log",
+      "log_sha256": "ce95ea5f7d3baa58e03a6fda9968150ed47f5388094167231b7a4381e2b07526",
+      "test_totals": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "supplemental-gpu-clippy-slug",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--features",
+          "gpu-tests",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 101,
+      "seconds": 3.529,
+      "log": "target/region-evidence/reconciled/supplemental-supplemental-gpu-clippy-slug.log",
+      "log_sha256": "86b448a0af0390d3ee544d620c0c764ac6169c9bcfd4220411d83839e9084cc1",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "supplemental-gpu-clippy-bitmap",
+      "commands": [
+        [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--features",
+          "gpu-tests",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ]
+      ],
+      "exit_code": 101,
+      "seconds": 2.862,
+      "log": "target/region-evidence/reconciled/supplemental-supplemental-gpu-clippy-bitmap.log",
+      "log_sha256": "38f356037c3fa91e5139e6aa8c4de247bf374b6d4d126a0d9fd253a160f94ed7",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "historical-roundtrip",
+      "commands": [
+        [
+          "python3",
+          "docs/studies/embedded-glass-250/summarize-host-region.py",
+          "--from-raw",
+          "docs/studies/embedded-glass-250/historical-22d95593/host-region-raw.json.gz",
+          "--output",
+          "target/region-evidence/reconciled/historical-reproduced",
+          "--self-test"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 8.724,
+      "log": "target/region-evidence/reconciled/artifacts-historical-roundtrip.log",
+      "log_sha256": "29698bc129b463e802e3e2d68ca1efc2bcb8392b529247e7a7f5089223369c01",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "selective-roundtrip",
+      "commands": [
+        [
+          "python3",
+          "docs/studies/embedded-glass-250/summarize-downsample.py",
+          "--from-raw",
+          "docs/studies/embedded-glass-250/selective-raw.json.gz",
+          "--output",
+          "target/region-evidence/reconciled/selective-reproduced",
+          "--candidate",
+          "selective"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.187,
+      "log": "target/region-evidence/reconciled/artifacts-selective-roundtrip.log",
+      "log_sha256": "57d21968ff85d7cf81796166fdd5e65b7e9b3c331948845b2ec73d4c5c06c8c5",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "downsample-roundtrip",
+      "commands": [
+        [
+          "python3",
+          "docs/studies/embedded-glass-250/summarize-downsample.py",
+          "--from-raw",
+          "docs/studies/embedded-glass-250/downsample-raw.json.gz",
+          "--output",
+          "target/region-evidence/reconciled/downsample-reproduced"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.184,
+      "log": "target/region-evidence/reconciled/artifacts-downsample-roundtrip.log",
+      "log_sha256": "57d21968ff85d7cf81796166fdd5e65b7e9b3c331948845b2ec73d4c5c06c8c5",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "fmt",
+      "commands": [
+        [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 1.935,
+      "log": "target/region-evidence/reconciled/artifacts-fmt.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "whitespace",
+      "commands": [
+        [
+          "git",
+          "diff",
+          "--check"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.039,
+      "log": "target/region-evidence/reconciled/artifacts-whitespace.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "staged-whitespace",
+      "commands": [
+        [
+          "git",
+          "diff",
+          "--cached",
+          "--check"
+        ]
+      ],
+      "exit_code": 0,
+      "seconds": 0.06,
+      "log": "target/region-evidence/reconciled/artifacts-staged-whitespace.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "runnerSourceByPhase": {
+    "heavy": {
+      "docs/studies/embedded-glass-250/summarize-host-region.py": "42166e25a5fcfef891282ce111a703ab543a7306e1822e5e4604a036d69a455c",
+      "docs/studies/embedded-glass-250/validate-reconciled.py": "d8c5258c2b23aa11e883ff5b0ce1aaf4bd15f234b40767237403029b388e5093"
+    },
+    "linux-bitmap": {
+      "docs/studies/embedded-glass-250/summarize-host-region.py": "3e96c7d4969c88ede8a53332e8073959b1b1d003db63fb77ef53d0d1ad2e2992",
+      "docs/studies/embedded-glass-250/validate-reconciled.py": "097720976fa7e49d937d7aa8051f97ef08bcefc2cd64e7ed108e87125757e1a7"
+    },
+    "supplemental": {
+      "docs/studies/embedded-glass-250/summarize-host-region.py": "3e96c7d4969c88ede8a53332e8073959b1b1d003db63fb77ef53d0d1ad2e2992",
+      "docs/studies/embedded-glass-250/validate-reconciled.py": "097720976fa7e49d937d7aa8051f97ef08bcefc2cd64e7ed108e87125757e1a7"
+    },
+    "artifacts": {
+      "docs/studies/embedded-glass-250/summarize-host-region.py": "3e96c7d4969c88ede8a53332e8073959b1b1d003db63fb77ef53d0d1ad2e2992",
+      "docs/studies/embedded-glass-250/validate-reconciled.py": "097720976fa7e49d937d7aa8051f97ef08bcefc2cd64e7ed108e87125757e1a7"
+    }
+  },
+  "software_timing_attempt": {
+    "reason": "Stopped after verifying that Lavapipe performance was outside the Metal production promotion decision. Partial software samples are excluded from all measurements.",
+    "result": {
+      "name": "lavapipe-timing-slug-1",
+      "commands": [
+        [
+          "docker",
+          "run",
+          "--rm",
+          "--cpus=2",
+          "--mount",
+          "type=bind,src=$PWD,dst=/work,readonly",
+          "--mount",
+          "type=volume,source=<compatible-scoped-linux-cache>,dst=/target",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-registry,dst=/usr/local/cargo/registry",
+          "--mount",
+          "type=volume,source=mikui-local-preflight-cargo-git,dst=/usr/local/cargo/git",
+          "--workdir",
+          "/work",
+          "-e",
+          "CARGO_BUILD_JOBS=2",
+          "-e",
+          "CARGO_INCREMENTAL=0",
+          "-e",
+          "CARGO_PROFILE_DEV_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_TEST_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_RELEASE_DEBUG=0",
+          "-e",
+          "CARGO_PROFILE_DEV_STRIP=none",
+          "-e",
+          "CARGO_PROFILE_TEST_STRIP=none",
+          "-e",
+          "CARGO_TARGET_DIR=/target",
+          "mikui-local-preflight:lavapipe",
+          "bash",
+          "-c",
+          "set -euo pipefail\nexport VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json\nif ! test -f \"$VK_ICD_FILENAMES\"; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi\nexport VK_LAYER_PATH=/usr/share/vulkan/explicit_layer.d VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation*' XDG_RUNTIME_DIR=/tmp/region-vulkan\nmkdir -m 700 -p \"$XDG_RUNTIME_DIR\"\ncargo test --release --locked -p mikui-wgpu --features gpu-tests --lib profile_host_region_seam -- --ignored --nocapture --test-threads=1"
+        ]
+      ],
+      "exit_code": 137,
+      "seconds": 101.202,
+      "log": "target/region-evidence/reconciled/heavy-lavapipe-timing-slug-1.log",
+      "log_sha256": "82e7442678421c8597458921e2d7e6efe9e4a59a1789a145af6bcbac87905d0d",
+      "test_totals": [
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}

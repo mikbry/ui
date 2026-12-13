@@ -142,6 +142,14 @@ pub struct BackdropBlur {
     // restricting horizontal writes to the final pane's sampling footprint.
     #[cfg(all(test, feature = "gpu-tests"))]
     study_selective_horizontal: bool,
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) study_host_region: bool,
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) study_region_draws: std::cell::Cell<u32>,
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) study_transient_bytes: std::cell::Cell<u64>,
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) study_host_timing: Option<std::sync::Arc<super::embedded::StudyPassTiming>>,
     format: wgpu::TextureFormat,
     blur_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
@@ -309,6 +317,14 @@ impl BackdropBlur {
             timing_indices: (Some(0), Some(1)),
             #[cfg(all(test, feature = "gpu-tests"))]
             study_selective_horizontal: false,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_host_region: false,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_region_draws: std::cell::Cell::new(0),
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_transient_bytes: std::cell::Cell::new(0),
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_host_timing: None,
             format,
             blur_pipeline,
             composite_pipeline,
@@ -399,6 +415,9 @@ impl BackdropBlur {
 
         // Pass 1: horizontal blur, `source` -> `self.scratch_view`.
         let blur_params = BlurParams { texel, sigma, step };
+        #[cfg(all(test, feature = "gpu-tests"))]
+        self.study_transient_bytes
+            .set(self.study_transient_bytes.get() + std::mem::size_of::<BlurParams>() as u64);
         let blur_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mikui-wgpu Backdrop Blur Params"),
             contents: bytemuck::bytes_of(&blur_params),
@@ -444,13 +463,18 @@ impl BackdropBlur {
                 timestamp_writes: None,
                 #[cfg(all(test, feature = "gpu-tests"))]
                 timestamp_writes: self
-                    .timing_queries
+                    .study_host_timing
                     .as_ref()
-                    .filter(|_| self.timing_indices.0.is_some())
-                    .map(|query_set| wgpu::RenderPassTimestampWrites {
-                        query_set,
-                        beginning_of_pass_write_index: self.timing_indices.0,
-                        end_of_pass_write_index: None,
+                    .map(|timing| timing.writes())
+                    .or_else(|| {
+                        self.timing_queries
+                            .as_ref()
+                            .filter(|_| self.timing_indices.0.is_some())
+                            .map(|query_set| wgpu::RenderPassTimestampWrites {
+                                query_set,
+                                beginning_of_pass_write_index: self.timing_indices.0,
+                                end_of_pass_write_index: None,
+                            })
                     }),
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -466,6 +490,16 @@ impl BackdropBlur {
                     (self.width, self.height),
                 );
                 pass.set_scissor_rect(x, y, w, h);
+            }
+            #[cfg(all(test, feature = "gpu-tests"))]
+            if self.study_host_region && transform.is_none() && coverage_scale_y.is_none() {
+                if let Some((x, y, w, h)) =
+                    host_region_bounds(backdrop, device_pixel_ratio, (self.width, self.height))
+                {
+                    pass.set_scissor_rect(x, y, w, h);
+                    self.study_region_draws
+                        .set(self.study_region_draws.get() + 1);
+                }
             }
             pass.draw(0..3, 0..1);
         }
@@ -487,6 +521,12 @@ impl BackdropBlur {
         if vertices.is_empty() {
             return;
         }
+        #[cfg(all(test, feature = "gpu-tests"))]
+        self.study_transient_bytes.set(
+            self.study_transient_bytes.get()
+                + (std::mem::size_of::<CompositeParams>()
+                    + std::mem::size_of_val(vertices.as_slice())) as u64,
+        );
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mikui-wgpu Backdrop Composite Vertices"),
             contents: bytemuck::cast_slice(&vertices),
@@ -539,13 +579,18 @@ impl BackdropBlur {
                 timestamp_writes: None,
                 #[cfg(all(test, feature = "gpu-tests"))]
                 timestamp_writes: self
-                    .timing_queries
+                    .study_host_timing
                     .as_ref()
-                    .filter(|_| self.timing_indices.1.is_some())
-                    .map(|query_set| wgpu::RenderPassTimestampWrites {
-                        query_set,
-                        beginning_of_pass_write_index: None,
-                        end_of_pass_write_index: self.timing_indices.1,
+                    .map(|timing| timing.writes())
+                    .or_else(|| {
+                        self.timing_queries
+                            .as_ref()
+                            .filter(|_| self.timing_indices.1.is_some())
+                            .map(|query_set| wgpu::RenderPassTimestampWrites {
+                                query_set,
+                                beginning_of_pass_write_index: None,
+                                end_of_pass_write_index: self.timing_indices.1,
+                            })
                     }),
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -559,6 +604,54 @@ impl BackdropBlur {
             pass.draw(0..vertices.len() as u32, 0..1);
         }
     }
+}
+
+// Reuse #783's exact halo, only after validating every input on which it relies.
+// This feasibility hook never changes the standalone or public renderer policy.
+#[cfg(all(test, feature = "gpu-tests"))]
+fn host_region_bounds(
+    panel: &Backdrop,
+    dpr: f32,
+    size: (u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let rect = panel.rect;
+    if ![
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+        rect.origin.x + rect.size.width,
+        rect.origin.y + rect.size.height,
+        rect.origin.x * dpr,
+        rect.origin.y * dpr,
+        (rect.origin.x + rect.size.width) * dpr,
+        (rect.origin.y + rect.size.height) * dpr,
+        panel.blur_radius,
+        dpr,
+        panel.corner_radii.top_left,
+        panel.corner_radii.top_right,
+        panel.corner_radii.bottom_left,
+        panel.corner_radii.bottom_right,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+        || rect.size.width <= 0.0
+        || rect.size.height <= 0.0
+        || !(16.0..=128.0).contains(&(panel.blur_radius * dpr))
+        || dpr <= 0.0
+        || size.0 == 0
+        || size.1 == 0
+        || rect.origin.x * dpr >= size.0 as f32
+        || rect.origin.y * dpr >= size.1 as f32
+        || (rect.origin.x + rect.size.width) * dpr <= 0.0
+        || (rect.origin.y + rect.size.height) * dpr <= 0.0
+    {
+        return None;
+    }
+    let bounds = selective_horizontal_bounds(panel, dpr, size);
+    // Full coverage and large sampling footprints keep the full-resolution route.
+    (u64::from(bounds.2) * u64::from(bounds.3) * 2 < u64::from(size.0) * u64::from(size.1))
+        .then_some(bounds)
 }
 
 #[cfg(all(test, feature = "gpu-tests"))]

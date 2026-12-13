@@ -5,6 +5,9 @@ use super::super::{composite_vertices, create_scratch_view, CompositeParams, Com
 use super::*;
 use wgpu::util::DeviceExt;
 
+#[path = "host_region_study.rs"]
+mod host_region_study;
+
 struct HalfResolution {
     // Reuse the shipped layout/sampler and full-size geometry conventions.
     shared: BackdropBlur,
