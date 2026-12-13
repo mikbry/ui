@@ -37,3 +37,21 @@ The showcase demonstrates:
 - State management
 - Event handling
 - Tailwind-like styling system
+
+## Resizable panels
+
+The showcase's **Resizable panels** section mounts side-by-side and stacked
+splits. Collapsing the section drops both owners. Reopening it starts a fresh
+preview. See the [Resizable contract](../../docs/resizable.md) for sizing and
+interaction details.
+
+After building the showcase, run the regression from the repository root with
+Node 22+ and Chrome installed.
+
+```sh
+node examples/web-showcase/check-resizable.mjs
+```
+
+Set `CHROME_BIN` to choose a Chrome binary. The regression loads the normal
+showcase page and uses Chrome DevTools input events for keyboard, mouse, and
+touch interactions.
