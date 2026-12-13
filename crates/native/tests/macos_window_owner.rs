@@ -5,8 +5,9 @@ mod appkit {
         AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
         AppKitWindow,
     };
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::ffi::{c_char, c_void, CStr};
+    use std::sync::OnceLock;
 
     type Id = *mut c_void;
     type Sel = *const c_void;
@@ -24,7 +25,11 @@ mod appkit {
         fn class_addMethod(class: Id, name: Sel, imp: *const c_void, types: *const c_char) -> Bool;
         fn sel_registerName(name: *const c_char) -> Sel;
         fn objc_msgSend();
+        fn dlsym(handle: Id, symbol: *const c_char) -> Id;
+        static NSAccessibilityLayoutChangedNotification: Id;
+        static NSAccessibilityFocusedUIElementChangedNotification: Id;
         static NSWindowDidChangeBackingPropertiesNotification: Id;
+        static NSWindowDidChangeOcclusionStateNotification: Id;
         static NSWindowDidEndLiveResizeNotification: Id;
         static NSWindowDidResizeNotification: Id;
     }
@@ -41,6 +46,23 @@ mod appkit {
 
     thread_local! {
         static INVALIDATIONS: Cell<usize> = const { Cell::new(0) };
+        static AX_NOTIFICATIONS: RefCell<Vec<(Id, Id)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // Capture the adapter's calls at the AppKit boundary without requiring an
+    // AX client with Accessibility permission. Still post through AppKit.
+    #[export_name = "NSAccessibilityPostNotification"]
+    unsafe extern "C" fn record_ax_notification(target: Id, notification: Id) {
+        type Post = unsafe extern "C" fn(Id, Id);
+        static POST: OnceLock<Post> = OnceLock::new();
+        let post = POST.get_or_init(|| {
+            let original = dlsym(-1isize as Id, c"NSAccessibilityPostNotification".as_ptr());
+            assert!(!original.is_null()); // RTLD_NEXT resolves AppKit's implementation.
+            std::mem::transmute::<Id, Post>(original)
+        });
+        AX_NOTIFICATIONS
+            .with(|notifications| notifications.borrow_mut().push((target, notification)));
+        post(target, notification);
     }
 
     extern "C" fn record_invalidation(_view: Id, _selector: Sel, invalidated: Bool) {
@@ -131,6 +153,58 @@ mod appkit {
             attachment.take_action(),
             Some((1, AccessibilityAction::Focus))
         );
+
+        let publish_same = || {
+            assert!(attachment.publish(
+                attachment.generation().unwrap(),
+                vec![node.clone()],
+                Some(1)
+            ));
+            assert_eq!(child(), element);
+        };
+        let take_notifications = || AX_NOTIFICATIONS.with(RefCell::take);
+        let restored = [
+            (view, NSAccessibilityLayoutChangedNotification),
+            (element, NSAccessibilityFocusedUIElementChangedNotification),
+        ];
+        assert_eq!(take_notifications(), restored);
+
+        // An ordinary turn clears and immediately republishes the same graph.
+        // A native event during that turn finds the children already empty.
+        attachment.invalidate();
+        post(window, NSWindowDidResizeNotification);
+        publish_same();
+        assert!(take_notifications().is_empty());
+
+        // Resize away and back without a host turn, returning to the same geometry.
+        assert!(press(element));
+        let stale = attachment.generation().unwrap();
+        let metrics = window.content_view().metrics();
+        window.set_content_size([401.0, 241.0]);
+        assert!(child().is_null());
+        window.set_content_size([400.0, 240.0]);
+        assert_eq!(window.content_view().metrics(), metrics);
+        assert!(attachment.take_action().is_none());
+        assert!(!press(element));
+        assert!(take_notifications().is_empty());
+        attachment.invalidate(); // The first host turn after the gap.
+        publish_same();
+        assert_eq!(take_notifications(), restored);
+        assert!(!attachment.publish(stale, vec![node.clone()], Some(1)));
+        assert!(take_notifications().is_empty());
+
+        // Deliver AppKit's occlusion event twice with no host redraw between
+        // them, without depending on WindowServer visibility in this test.
+        post(window, NSWindowDidChangeOcclusionStateNotification);
+        assert!(child().is_null());
+        post(window, NSWindowDidChangeOcclusionStateNotification);
+        assert!(take_notifications().is_empty());
+        attachment.invalidate();
+        publish_same();
+        assert_eq!(take_notifications(), restored);
+        attachment.invalidate();
+        publish_same();
+        assert!(take_notifications().is_empty());
 
         attachment.invalidate();
         let mut invalid = node.clone();

@@ -179,7 +179,17 @@ pub(super) struct Publication {
 }
 
 impl Publication {
-    pub(super) fn invalidate(&self) {
+    pub(super) fn invalidate_between_frames(&self) {
+        // A native event may arrive during a frame turn that already cleared
+        // the graph. That turn records any gap if it ends without publishing.
+        let was_live = self.state.borrow().live;
+        self.invalidate();
+        if was_live {
+            self.state.borrow_mut().note_unpublished_frame();
+        }
+    }
+
+    fn invalidate(&self) {
         let _pool = AutoreleasePool::new();
         let mut state = self.state.borrow_mut();
         state.generation = state.generation.saturating_add(1);
@@ -417,9 +427,15 @@ impl<'window> AccessibilityAttachment<'window> {
         }
     }
 
-    /// Clear cached native values and queued actions before host mutation.
+    /// Clear cached native values and queued actions at the start of a frame.
+    /// If this frame cannot publish, call [Self::note_unpublished_frame].
     pub fn invalidate(&self) {
         self.publication.invalidate();
+    }
+
+    /// Clear the publication for a host change outside a frame turn.
+    pub fn invalidate_between_frames(&self) {
+        self.publication.invalidate_between_frames();
     }
 
     /// Record a frame turn that ended with the attachment empty. The next
@@ -452,7 +468,7 @@ impl<'window> AccessibilityAttachment<'window> {
     fn review(&self, ticket: &AccessibilityGeneration) -> bool {
         let current = self.is_current(ticket);
         if !current && self.publication.state.borrow().generation == ticket.number {
-            self.invalidate();
+            self.invalidate_between_frames();
             self.window.request_redraw();
         }
         current

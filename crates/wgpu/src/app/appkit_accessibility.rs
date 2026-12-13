@@ -140,8 +140,7 @@ impl<'window> AppKitAccessibility<'window> {
     /// alias. A successful subsequent presentation can republish it.
     pub fn invalidate(&mut self) {
         if let Some(attachment) = &self.attachment {
-            attachment.invalidate();
-            attachment.note_unpublished_frame();
+            attachment.invalidate_between_frames();
             self.window.request_redraw();
         }
     }
@@ -289,6 +288,7 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
     match action {
         Some(Dispatch::Focus(node)) => {
             let mut app = app.borrow_mut();
+            app.blur_focused_text_field();
             if app.focused_node != Some(node) {
                 app.set_focused_node(Some(node));
                 app.invalidate_focus_paint();
@@ -513,6 +513,102 @@ mod tests {
             true
         })
         .unwrap();
+    }
+
+    #[test]
+    fn ax_button_focus_ends_text_field_focus_before_paint_and_publication() {
+        use crate::types::{Color, Primitive};
+        use winit::event::Ime;
+
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(tree.root(), "abc", "", "w-40 h-12 mt-4", false, false, None)
+            .unwrap();
+        assert!(tree.set_text_field_value(field, "abc", 2, Some(1)));
+        let action = tree.actions_mut().register_local(|_| {});
+        let button = tree
+            .push_button(
+                tree.root(),
+                "Next",
+                ButtonVariant::Primary,
+                "w-40 h-12 mt-4",
+                Some(action),
+            )
+            .unwrap();
+        let mut app = WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        );
+        app.set_surface_size(400, 240, 1.0);
+        app.rebuild_scene_from_tree();
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(field));
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("X".into(), Some((1, 1)))));
+        let app = Rc::new(RefCell::new(app));
+        let paints_text = |text: &str| {
+            app.borrow().scene().primitives.iter().any(
+                |primitive| matches!(primitive, Primitive::Text(painted) if painted.content == text),
+            )
+        };
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert!(paints_text("aXc"));
+        let published = initial
+            .publish(&app, true, |_, focus| focus.is_none())
+            .unwrap();
+
+        let (applied, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || dispatch_action(&app, Some(Dispatch::Focus(button))),
+        );
+        assert!(applied);
+        let walk = walk.unwrap();
+        assert_eq!(walk.focused_node, Some(button));
+        let frame = walk.frames.get(button).unwrap();
+        let next = plan(&app.borrow(), Some(&published), walk).unwrap();
+        next.publish(&app, true, |nodes, focus| {
+            let [node] = nodes.as_slice() else {
+                panic!("expected only the Button in the native projection");
+            };
+            assert_eq!(node.name.as_deref(), Some("Next"));
+            assert_eq!(focus, Some(node.id));
+            let app = app.borrow();
+            let rings: Vec<_> = app
+                .scene()
+                .primitives
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Primitive::Quad(quad) if quad.fill == Color::TRANSPARENT => {
+                        quad.stroke.map(|stroke| (quad.rect, stroke.width))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let [(rect, width)] = rings.as_slice() else {
+                panic!("expected only the Button focus ring, got {rings:?}");
+            };
+            assert_eq!(*rect, frame.expand(*width));
+            assert!(app.preedit.is_none());
+            assert!(!app.ime_session_active);
+            assert_eq!(app.pending_ime_target, Some(None));
+            let core = app.core().unwrap().borrow();
+            let tree = core.tree();
+            assert_eq!(tree.focused_text_field(), None);
+            let NodeKind::TextField(field) = &tree.get(field).unwrap().kind else {
+                unreachable!()
+            };
+            assert_eq!(
+                (field.value.as_str(), field.caret, field.anchor),
+                ("abc", 2, Some(1))
+            );
+            true
+        })
+        .unwrap();
+        assert!(paints_text("abc"));
+        assert!(!paints_text("aXc"));
     }
 
     #[test]

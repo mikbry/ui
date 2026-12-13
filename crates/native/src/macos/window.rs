@@ -49,7 +49,7 @@ impl Events {
     fn invalidate_accessibility(&self) {
         let publication = self.accessibility.borrow().upgrade();
         if let Some(publication) = publication {
-            publication.invalidate();
+            publication.invalidate_between_frames();
             self.redraw.set(true);
         }
     }
