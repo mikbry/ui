@@ -10,7 +10,7 @@
 //! anchor point for free.
 
 use crate::theme::WgpuTheme;
-use crate::toast_stack::{ToastId, ToastStack, ToastTarget};
+use crate::toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
 use crate::types::{
     CornerRadii, HitRegion, PanelLayout, Point, Quad, Rect, Scene, Shadow, Size, Stroke, Text,
     TextAlign, TextStyle,
@@ -73,16 +73,43 @@ pub fn toast_stack<T>(
     theme: &WgpuTheme,
     to_target: impl Fn(ToastTarget) -> T,
 ) -> Vec<(ToastId, Rect)> {
-    let mut rects = Vec::with_capacity(stack.active().len());
-    let mut y = region.origin.y;
+    toast_rows(
+        scene,
+        layout,
+        region,
+        stack.active().iter().rev(),
+        theme,
+        to_target,
+        false,
+    )
+}
 
-    for toast in stack.active().iter().rev() {
+// With bottom placement, the newest row stays against the viewport edge
+// when other rows are added or removed.
+pub(crate) fn toast_rows<'a, T>(
+    scene: &mut Scene,
+    layout: &mut PanelLayout<T>,
+    region: Rect,
+    rows: impl ExactSizeIterator<Item = &'a Toast>,
+    theme: &WgpuTheme,
+    to_target: impl Fn(ToastTarget) -> T,
+    from_bottom: bool,
+) -> Vec<(ToastId, Rect)> {
+    let mut rects = Vec::with_capacity(rows.len());
+    let mut edge = if from_bottom {
+        region.height_end()
+    } else {
+        region.origin.y
+    };
+
+    for toast in rows {
         let height = if toast.minimised {
             MINIMISED_HEIGHT
         } else {
             FULL_HEIGHT
         };
-        if y + height > region.height_end() {
+        let y = if from_bottom { edge - height } else { edge };
+        if y < region.origin.y || y + height > region.height_end() {
             break;
         }
 
@@ -186,7 +213,11 @@ pub fn toast_stack<T>(
         });
 
         rects.push((toast.id, rect));
-        y += height + GAP;
+        edge = if from_bottom {
+            y - GAP
+        } else {
+            y + height + GAP
+        };
     }
 
     rects

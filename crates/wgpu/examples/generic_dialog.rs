@@ -1,5 +1,11 @@
 //! Native retained Dialog recipe. Run with
 //! `cargo run -p mikui-wgpu --example generic_dialog --locked`.
+//! Click **Notify** for a timed toast, or **Save** for a persistent toast.
+//! Pass `--toast-smoke` to exercise expiry while a modal owns focus.
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "generic_dialog/toast_preview.rs"]
+mod toast_preview;
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
@@ -10,6 +16,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::time::{Duration, Instant};
+
+    use mikui_core::headless::toast::ToastTarget;
     use mikui_core::headless::{DialogCloseReason, DialogClosed, DialogOpenReason};
     use mikui_runtime::NodeId;
     use mikui_wgpu::{
@@ -20,11 +29,13 @@ mod native {
     };
     use winit::{
         application::ApplicationHandler,
-        event::{ElementState, WindowEvent},
-        event_loop::{ActiveEventLoop, EventLoop},
+        event::{DeviceId, ElementState, MouseButton, StartCause, WindowEvent},
+        event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
         keyboard::{Key, ModifiersState, NamedKey},
         window::WindowId,
     };
+
+    use super::toast_preview::ToastPreview;
 
     const PANEL: u32 = 1;
     const OPEN: u32 = 2;
@@ -50,6 +61,9 @@ mod native {
         page_actions: usize,
         last_close: Option<DialogCloseReason>,
         smoke_stage: Option<u8>,
+        toast: ToastPreview,
+        toast_smoke: bool,
+        timer_woke: bool,
     }
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -125,6 +139,7 @@ mod native {
             self.last_close = Some(closed.reason);
             if closed.reason == DialogCloseReason::Confirm(node(SAVE)) {
                 self.saves += 1;
+                self.toast.notify(None);
             }
         }
 
@@ -147,7 +162,10 @@ mod native {
                 self.page_focus = Some(id);
                 match id.index() {
                     OPEN => self.open(),
-                    BACKGROUND => self.page_actions += 1,
+                    BACKGROUND => {
+                        self.page_actions += 1;
+                        self.toast.notify(Some(Duration::from_secs(2)));
+                    }
                     _ => {}
                 }
             }
@@ -181,6 +199,7 @@ mod native {
             );
             for hit in &self.hits {
                 if hit.node == node(PREVIEW) {
+                    self.toast.paint(&mut scene, &theme);
                     let body = titled_dialog(
                         &mut scene,
                         panel(viewport),
@@ -197,7 +216,7 @@ mod native {
                 }
                 let title = match hit.node.index() {
                     OPEN => "Open settings",
-                    BACKGROUND => "Background action",
+                    BACKGROUND => "Notify",
                     PREVIEW => "Preview",
                     CANCEL => "Cancel",
                     SAVE => "Save",
@@ -215,6 +234,9 @@ mod native {
                     &theme,
                     false,
                 );
+            }
+            if !self.hits.iter().any(|hit| hit.node == node(PREVIEW)) {
+                self.toast.paint(&mut scene, &theme);
             }
             if open && self.router.dialog_focus(&self.hits) == Some(node(PANEL)) {
                 titled_dialog(
@@ -284,6 +306,30 @@ mod native {
                     );
                     assert_eq!(self.page_focus, Some(node(OPEN)));
                 }
+                2 if self.toast_smoke => {
+                    self.open();
+                    self.toast.notify(Some(Duration::from_millis(750)));
+                }
+                3 if self.toast_smoke => {
+                    if self.toast.stack.next_deadline().is_some() {
+                        return;
+                    }
+                    assert!(self.timer_woke, "winit woke for the Toast deadline");
+                    assert_eq!(self.toast.stack.stack().active().len(), 1);
+                    assert_eq!(self.toast.stack.stack().history().len(), 1);
+                    assert_eq!(self.router.dialog_focus(&self.hits), Some(node(PREVIEW)));
+                    self.activate(node(CANCEL));
+                    self.rebuild();
+                    self.dismiss_toast_in_smoke();
+                    assert!(self.toast.stack.stack().active().is_empty());
+                    assert_eq!(self.page_focus, Some(node(OPEN)));
+                }
+                4 if self.toast_smoke => {
+                    assert!(self.toast.stack.layout().hit_regions.is_empty());
+                    println!("Toast: native timer wake, modal focus, and typed dismissal passed");
+                    event_loop.exit();
+                    return;
+                }
                 _ => {
                     println!(
                         "Generic Dialog: native redraws before, during and after modal passed"
@@ -295,9 +341,54 @@ mod native {
             self.smoke_stage = Some(stage + 1);
             self.rebuild();
         }
+
+        fn dismiss_toast_in_smoke(&mut self) {
+            let hit = self
+                .toast
+                .stack
+                .layout()
+                .hit_regions
+                .iter()
+                .find(|hit| matches!(hit.target, ToastTarget::Dismiss(_)))
+                .expect("persistent toast has a dismiss region");
+            let scale = self.input_scale();
+            self.router.route_cursor_moved(
+                f64::from(hit.rect.origin.x + hit.rect.size.width / 2.0) * scale,
+                f64::from(hit.rect.origin.y + hit.rect.size.height / 2.0) * scale,
+            );
+            for state in [ElementState::Pressed, ElementState::Released] {
+                let event = WindowEvent::MouseInput {
+                    device_id: DeviceId::dummy(),
+                    button: MouseButton::Left,
+                    state,
+                };
+                let (routed, target) =
+                    self.router
+                        .route_with_toast(&event, &self.hits, scale, &self.toast.stack);
+                assert!(routed.routed.is_consumed());
+                if let Some(target) = target {
+                    assert!(self.toast.stack.apply(target));
+                }
+            }
+        }
+
+        fn input_scale(&self) -> f64 {
+            self.app.renderer().map_or(1.0, |renderer| {
+                f64::from(renderer.size().0) / f64::from(self.app.scene().viewport.width.max(1.0))
+            })
+        }
     }
 
     impl ApplicationHandler for Host {
+        fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+            if let StartCause::ResumeTimeReached {
+                requested_resume, ..
+            } = cause
+            {
+                self.timer_woke |= self.toast.stack.next_deadline() == Some(requested_resume);
+            }
+        }
+
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             self.app.resumed(event_loop);
             self.rebuild();
@@ -314,11 +405,13 @@ mod native {
                 return;
             }
             let modal = self.router.top_modal().is_some();
-            let scale = self.app.renderer().map_or(1.0, |renderer| {
-                f64::from(renderer.size().0) / f64::from(self.app.scene().viewport.width.max(1.0))
-            });
-            let routed = self.router.route(&event, &self.hits, scale);
-            if let Some((_, closed)) = self.router.take_dialog_dismissed() {
+            let scale = self.input_scale();
+            let (routed, toast_target) =
+                self.router
+                    .route_with_toast(&event, &self.hits, scale, &self.toast.stack);
+            if let Some(target) = toast_target {
+                self.toast.stack.apply(target);
+            } else if let Some((_, closed)) = self.router.take_dialog_dismissed() {
                 self.closed(closed);
             } else if let Some(click) = routed.click {
                 self.activate(click.node);
@@ -356,7 +449,18 @@ mod native {
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            if self.toast.stack.expire(Instant::now()) {
+                self.rebuild();
+            }
             self.app.about_to_wait(event_loop);
+            if let Some(deadline) = self.toast.stack.next_deadline() {
+                let deadline = match event_loop.control_flow() {
+                    ControlFlow::Wait => deadline,
+                    ControlFlow::WaitUntil(current) => current.min(deadline),
+                    ControlFlow::Poll => return,
+                };
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            }
         }
     }
 
@@ -402,6 +506,7 @@ mod native {
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let app =
             WgpuApp::new(Scene::new(Size::new(640.0, 360.0))).with_window_title("Generic Dialog");
+        let toast_smoke = std::env::args().any(|arg| arg == "--toast-smoke");
         let mut host = Host {
             app,
             router: InputRouter::new(),
@@ -412,9 +517,11 @@ mod native {
             saves: 0,
             page_actions: 0,
             last_close: None,
-            smoke_stage: std::env::args()
-                .any(|arg| arg == "--window-smoke")
+            smoke_stage: (toast_smoke || std::env::args().any(|arg| arg == "--window-smoke"))
                 .then_some(0),
+            toast: ToastPreview::new(),
+            toast_smoke,
+            timer_woke: false,
         };
         #[cfg(feature = "offscreen")]
         if std::env::args().any(|arg| arg == "--offscreen-smoke") {
