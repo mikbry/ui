@@ -1,5 +1,30 @@
 # Public web recipe browser smoke
 
+## Bounded default-DOM accessibility coverage (#204)
+
+[`check-dom-a11y.mjs`](check-dom-a11y.mjs) reuses the unchanged `contrast.html`
+Rust mount. It checks Chrome AX roles, computed names, disabled/focusable,
+pressed, invalid, checked and current value states throughout trusted Tab,
+Shift+Tab, Enter, Space and typing actions at host CSS zoom 1 and 2, in
+standard and selected high contrast. Assertions bind to backend DOM IDs and
+retain actual AX nodes, not just DOM attribute strings. Removing `aria-invalid`
+from a live field must fail the semantic expectation; restoring it must recover.
+
+```sh
+CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 RUSTFLAGS="--remap-path-prefix=$PWD=workspace --remap-path-prefix=$HOME/.cargo=cargo --remap-path-prefix=$HOME/.rustup=toolchain" wasm-pack build examples/web-recipe-smoke --target web --out-dir ../../target/contrast-pkg --dev --no-opt -- --locked
+node examples/web-recipe-smoke/check-dom-a11y.mjs
+```
+
+Node 22+, Chrome and the WASM toolchain are required. `CHROME_BIN`,
+`CHROME_EXTRA_ARGS` and `CONTRAST_PKG_DIR` work as in the contrast probe.
+Results go to `target/dom-a11y-probe/measurements.json`; a failed or blocked
+run exits nonzero. `--serve` provides the unchanged recipe for manual inspection.
+If the browser sandbox blocks launch, `sh docs/reports/dom-a11y-204/prepare-host.sh`
+packages the generated mount and runner for an unrestricted host without a Rust
+or npm install. See the [inventory, evidence status and limits](../../docs/reports/dom-a11y-204/README.md).
+Chrome AX observations do not establish physical screen-reader announcements
+or all P0 application screens; native observer/attachment work remains in #605.
+
 ## Selectable application plain font (#204)
 
 [`plain-font.html`](plain-font.html) uses the normal `Mikui` entry point and
