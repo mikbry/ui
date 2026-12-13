@@ -336,7 +336,56 @@ fn native_grip_only_moves_settles_and_cancels_for_its_device() {
 }
 
 #[cfg(target_os = "linux")]
-fn x11_pointer_device() -> DeviceId {
+#[test]
+#[ignore = "requires an X11 display, for example xvfb-run"]
+fn foreign_press_after_scale_cancellation_cannot_dismiss_drawer_backdrop() {
+    let owner = x11_pointer_device();
+    let other = DeviceId::dummy();
+    assert_ne!(owner, other);
+
+    let (mut router, config, hits) = mount(Side::Bottom);
+    let resting = painted_body(&router);
+    let start = grip_center(config);
+    let end = travel(config.side, start, 40.0);
+    move_at(&mut router, start, &hits, SCALE, owner);
+    pointer_from(&mut router, ElementState::Pressed, &hits, owner);
+    move_at(&mut router, end, &hits, SCALE, owner);
+    assert_ne!(painted_body(&router), resting);
+
+    let backdrop = Point::new(210.0, 150.0);
+    move_at(&mut router, backdrop, &hits, SCALE * 1.5, owner);
+    assert_eq!(painted_body(&router), resting);
+    move_at(&mut router, backdrop, &hits, SCALE, other);
+    for (state, device) in [
+        (ElementState::Pressed, other),
+        (ElementState::Released, other),
+        (ElementState::Released, owner),
+    ] {
+        let outcome = pointer_from(&mut router, state, &hits, device);
+        assert!(outcome.routed.is_consumed() && outcome.click.is_none());
+        assert_eq!(router.top_modal(), Some(node(PANEL)));
+        assert_eq!(router.take_drawer_dismissed(), None);
+    }
+
+    pointer_from(&mut router, ElementState::Pressed, &hits, other);
+    assert!(matches!(
+        router.take_drawer_dismissed(),
+        Some((panel, WgpuDrawerDismissal::Modal(closed)))
+            if panel == node(PANEL) && closed.refocus == Some(node(TRIGGER))
+    ));
+    let release = pointer_from(&mut router, ElementState::Released, &hits, other);
+    assert!(release.routed.is_consumed() && release.click.is_none());
+    assert_eq!(router.take_drawer_dismissed(), None);
+}
+
+#[cfg(target_os = "linux")]
+pub(in crate::input_router) fn x11_pointer_device() -> DeviceId {
+    static DEVICE: std::sync::OnceLock<DeviceId> = std::sync::OnceLock::new();
+    *DEVICE.get_or_init(probe_x11_pointer_device)
+}
+
+#[cfg(target_os = "linux")]
+fn probe_x11_pointer_device() -> DeviceId {
     use winit::{
         application::ApplicationHandler,
         event_loop::{ActiveEventLoop, EventLoop},

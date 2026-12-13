@@ -1411,11 +1411,31 @@ impl InputRouter {
         // dismissal (`dismiss_top`, below) goes through, and a `wasm32` DOM
         // host calls it directly, bypassing `route`'s own clear.
         self.cancel_toast_press();
-        self.clear_dismissed();
-        self.observe_drawer_scale(scale_factor);
-        if self.route_drawer_button(pressed, hit_entries, device) {
+        if self.preflight_pointer_button(pressed, hit_entries, scale_factor, device) {
             return RouteOutcome::from_consumed(true);
         }
+        self.route_pointer_button(pressed, hit_entries, scale_factor, device)
+    }
+
+    fn preflight_pointer_button(
+        &mut self,
+        pressed: bool,
+        hit_entries: &[HitTestEntry],
+        scale_factor: f64,
+        device: DrawerDevice,
+    ) -> bool {
+        self.clear_dismissed();
+        self.observe_drawer_scale(scale_factor);
+        self.route_drawer_button(pressed, hit_entries, device)
+    }
+
+    fn route_pointer_button(
+        &mut self,
+        pressed: bool,
+        hit_entries: &[HitTestEntry],
+        scale_factor: f64,
+        device: DrawerDevice,
+    ) -> RouteOutcome {
         if pressed && self.top_owned_modal().is_some() && !self.pointer.is_cursor_present() {
             self.pointer.cancel();
             self.gesture_owned = true;

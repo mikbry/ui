@@ -204,6 +204,9 @@ impl InputRouter {
         let Some(press) = &self.drawer_press else {
             return false;
         };
+        if !press.device.matches(device) {
+            return true;
+        }
         if pressed {
             // A new press can begin a normal gesture once the old drag is cancelled.
             if press.drag.is_none() {
@@ -212,12 +215,10 @@ impl InputRouter {
             }
             return true;
         }
-        if press.device.matches(device) {
-            let press = self.drawer_press.take().expect("held Drawer button");
-            self.gesture_owned = false;
-            if let Some(drag) = press.drag {
-                self.finish_drawer_drag(drag, hits);
-            }
+        let press = self.drawer_press.take().expect("held Drawer button");
+        self.gesture_owned = false;
+        if let Some(drag) = press.drag {
+            self.finish_drawer_drag(drag, hits);
         }
         true
     }
@@ -250,4 +251,4 @@ impl InputRouter {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests;
+pub(super) mod tests;

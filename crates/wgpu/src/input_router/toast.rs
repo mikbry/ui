@@ -51,6 +51,9 @@ impl InputRouter {
         toast: &WgpuToastStack,
         device: DrawerDevice,
     ) -> (RouteOutcome, Option<ToastTarget>) {
+        if self.preflight_pointer_button(pressed, hits, scale, device) {
+            return (RouteOutcome::from_consumed(true), None);
+        }
         let target = if self.top_modal().is_none() && self.pointer.is_cursor_present() {
             self.pointer
                 .cursor_logical(scale)
@@ -60,9 +63,7 @@ impl InputRouter {
         };
         if pressed {
             if let Some(target) = target {
-                self.clear_dismissed();
                 self.pointer.cancel();
-                self.drawer_press = None;
                 self.toast_press = Some(ToastPress {
                     life: Arc::clone(toast.life()),
                     target,
@@ -71,7 +72,6 @@ impl InputRouter {
                 return (RouteOutcome::from_consumed(true), None);
             }
         } else if let Some(armed) = self.toast_press.take() {
-            self.clear_dismissed();
             self.gesture_owned = false;
             return (
                 RouteOutcome::from_consumed(true),
@@ -85,8 +85,9 @@ impl InputRouter {
         } else {
             hits
         };
+        self.cancel_toast_press();
         (
-            self.route_pointer_input_for(pressed, hits, scale, device),
+            self.route_pointer_button(pressed, hits, scale, device),
             None,
         )
     }
@@ -161,11 +162,27 @@ mod tests {
         hits: &[HitTestEntry],
         toast: &WgpuToastStack,
     ) -> (RouteOutcome, Option<ToastTarget>) {
-        use winit::event::{DeviceId, MouseButton};
+        pointer_from(
+            router,
+            pressed,
+            hits,
+            toast,
+            winit::event::DeviceId::dummy(),
+        )
+    }
+
+    fn pointer_from(
+        router: &mut InputRouter,
+        pressed: bool,
+        hits: &[HitTestEntry],
+        toast: &WgpuToastStack,
+        device_id: winit::event::DeviceId,
+    ) -> (RouteOutcome, Option<ToastTarget>) {
+        use winit::event::MouseButton;
 
         router.route_with_toast(
             &WindowEvent::MouseInput {
-                device_id: DeviceId::dummy(),
+                device_id,
                 state: if pressed {
                     ElementState::Pressed
                 } else {
@@ -298,6 +315,68 @@ mod tests {
             router.take_drawer_dismissed(),
             Some((node, WgpuDrawerDismissal::Drag { refocus: None }))
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an X11 display, for example xvfb-run"]
+    fn foreign_toast_press_cannot_take_a_cancelled_drawer_release() {
+        use crate::input_router::drawer::tests::x11_pointer_device;
+        use crate::input_router::WgpuDialogCloseRequest;
+        use winit::event::DeviceId;
+
+        let owner = x11_pointer_device();
+        let other = DeviceId::dummy();
+        assert_ne!(owner, other);
+        let (tree, _, mut toast, mut router) = setup();
+        toast.push(ToastVariant::Info, "Persistent", None);
+        paint(&tree, &mut toast);
+        let node = NodeId::from_raw(2, 0);
+        let drawer = WgpuDrawer {
+            extent: 100.0,
+            ..WgpuDrawer::default()
+        };
+        let viewport = Rect::new(Point::new(0.0, 0.0), Size::new(500.0, 300.0));
+        router
+            .open_drawer(
+                node,
+                DialogOpenReason::Programmatic { return_focus: None },
+                viewport,
+                drawer,
+                vec![],
+                &[],
+            )
+            .unwrap();
+        let grip = drawer.grip_rect(drawer.panel_rect(viewport).unwrap());
+        router.route_cursor_moved(
+            f64::from(grip.origin.x + grip.size.width / 2.0) * 2.0,
+            f64::from(grip.origin.y + grip.size.height / 2.0) * 2.0,
+        );
+        let (press, _) = pointer_from(&mut router, true, &[], &toast, owner);
+        assert!(press.routed.is_consumed());
+        let life = router.dialog_generation(node).unwrap();
+        router
+            .close_dialog(&life, WgpuDialogCloseRequest::Unmount, &[])
+            .unwrap();
+
+        let (rect, target) = move_to_dismiss(&mut router, &toast);
+        let hits = [hit(NodeId::from_raw(3, 0), rect)];
+        for (pressed, device) in [(true, other), (false, owner)] {
+            let (outcome, action) = pointer_from(&mut router, pressed, &hits, &toast, device);
+            assert!(outcome.routed.is_consumed() && outcome.click.is_none());
+            assert_eq!(action, None);
+        }
+        let (release, action) = pointer_from(&mut router, false, &hits, &toast, other);
+        assert!(release.click.is_none());
+        assert_eq!(action, None);
+
+        let (press, action) = pointer_from(&mut router, true, &hits, &toast, other);
+        assert!(press.routed.is_consumed() && press.click.is_none());
+        assert_eq!(action, None);
+        let (release, action) = pointer_from(&mut router, false, &hits, &toast, other);
+        assert!(release.routed.is_consumed() && release.click.is_none());
+        assert_eq!(action, Some(target));
+        assert!(toast.apply(target));
     }
 
     #[test]
