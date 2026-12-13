@@ -58,13 +58,13 @@ fn center(r: Region) -> [f64; 2] {
     let [x, y, w, h] = r.0;
     [x + w / 2., y + h / 2.]
 }
-unsafe fn children(view: Id) -> Vec<Id> {
+pub(super) unsafe fn children(view: Id) -> Vec<Id> {
     let array: Id = send0(view, c"subviews");
     (0..send0::<usize>(array, c"count"))
         .map(|i| send1(array, c"objectAtIndex:", i))
         .collect()
 }
-unsafe fn insert_below(parent: Id, child: Id, sibling: Id) {
+pub(super) unsafe fn insert_below(parent: Id, child: Id, sibling: Id) {
     let call: unsafe extern "C" fn(Id, Sel, Id, isize, Id) =
         std::mem::transmute(objc_msgSend as *const ());
     call(
@@ -75,14 +75,14 @@ unsafe fn insert_below(parent: Id, child: Id, sibling: Id) {
         sibling,
     );
 }
-unsafe fn new_view(name: &CStr, bounds: Rect) -> Id {
+pub(super) unsafe fn new_view(name: &CStr, bounds: Rect) -> Id {
     let allocated: Id = send0(class(name), c"alloc");
     assert!(!allocated.is_null());
     let view: Id = send1(allocated, c"initWithFrame:", bounds);
     assert!(!view.is_null());
     view
 }
-unsafe fn remove_release(view: Id) {
+pub(super) unsafe fn remove_release(view: Id) {
     send0::<()>(view, c"removeFromSuperview");
     assert!(send0::<Id>(view, c"superview").is_null());
     assert!(send0::<Id>(view, c"window").is_null());
@@ -90,7 +90,7 @@ unsafe fn remove_release(view: Id) {
 }
 
 #[derive(Debug, PartialEq)]
-struct WindowState {
+pub(super) struct WindowState {
     style: usize,
     title: isize,
     transparent: bool,
@@ -101,7 +101,7 @@ struct WindowState {
     hidden: [bool; 3],
 }
 impl WindowState {
-    unsafe fn read(window: Id) -> Self {
+    pub(super) unsafe fn read(window: Id) -> Self {
         Self {
             style: send0(window, c"styleMask"),
             title: send0(window, c"titleVisibility"),

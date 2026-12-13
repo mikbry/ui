@@ -1,5 +1,53 @@
 # AppKit surface attachment and resize probe (#676)
 
+## Host-owned view attachment proof
+
+```sh
+cargo run --locked -p appkit-surface-probe --no-default-features -- --host-smoke
+cargo run --locked -p appkit-surface-probe -- --host-surface
+python3 examples/appkit-surface-probe/tools/validate_attachment.py
+python3 examples/appkit-surface-probe/tools/validate_attachment.py --mode matrix
+```
+
+The standalone fixture owns one NSWindow and two pre-existing, layer-backed
+child NSViews with native host controls. The attachment borrows a typed target
+lease and inserts only its own NSTextInputClient rendering receiver beneath
+those controls. It never replaces a host content view, target layer, sibling,
+delegate or menu, and never changes borrowed window chrome or launch policy.
+Only the existing standalone helper owns application launch and window teardown.
+No external application or production renderer is involved.
+
+Three host-view lifetimes each replace A → B → A. Each replacement ends the
+old GPU lease and text context before removing its receiver, then starts a
+fresh immutable session generation. Old queued frame/focus requests and native
+commits to retained retired receivers cannot reach the new attachment. Native
+composition cancellation, explicit focus restoration, host focus handoff,
+ordered sibling preservation, actual child resize, native control/receiver/
+outside hit tests and repeated detach run against real AppKit objects. A
+nonattached target is rejected before creating a session. A second fixture-owned
+window, created after presentation attempts, verifies wrong-window rejection
+without repeating application launch setup. The host retains
+its targets after detach and destroys them only after all attachments end.
+
+`--host-smoke` needs no GPU. With surface disabled its normal/build dependency
+tree contains only this package. `--host-surface` uses the same scoped surface
+adapter as the owned probe, targeting the attachment's nested rendering view.
+Its borrow prevents detach while a surface exists; current observed native
+bounds/backing metrics configure Metal. Real zero-size bounds skip GPU work;
+revoking an existing surface session rejects another frame before acquisition.
+Successful acquisition must be followed
+by submission, presentation and GPU completion before resize/detach. An
+unavailable drawable is logged with native window occlusion; cleanup and the
+remaining native lifetimes continue, and exit 2 reports incomplete presentation.
+There is no retry or successful-present substitution for an occluded result.
+
+The host supplies a main-thread lifetime lease and coordinates target geometry
+and destruction. The bounded existing event pump is a diagnostic host driver,
+not an arbitrary external loop integration or scheduler. Native selector/hit
+checks do not establish physical input, IME delivery, Retina transitions or
+visual composition. See the [attachment record](../../docs/reports/appkit-attachment-676/README.md)
+for SDK/architecture evidence, validation and remaining acceptance work.
+
 ## Controlled chrome and materials proof
 
 ```sh

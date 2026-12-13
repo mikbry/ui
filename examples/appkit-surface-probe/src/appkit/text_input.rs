@@ -30,10 +30,10 @@ extern "C" {
 }
 
 #[derive(Default)]
-struct Evidence {
+pub(super) struct Evidence {
     calls: Cell<usize>,
     drops: Cell<usize>,
-    failed: Cell<bool>,
+    pub(super) failed: Cell<bool>,
     commands: Cell<usize>,
 }
 struct Receiver {
@@ -114,7 +114,7 @@ unsafe fn read_string(mut string: Id) -> Result<String, Reject> {
     }
     Ok(result)
 }
-unsafe fn string(text: &str) -> Id {
+pub(super) unsafe fn string(text: &str) -> Id {
     let units: Vec<u16> = text.encode_utf16().collect();
     let make: unsafe extern "C" fn(Id, Sel, *const u16, usize) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
@@ -458,8 +458,8 @@ unsafe fn receiver_class() -> Id {
     }) as Id
 }
 
-struct ReceiverLease<'host, 'main> {
-    view: Id,
+pub(super) struct ReceiverLease<'host, 'main> {
+    pub(super) view: Id,
     context: Id,
     receiver: Box<Receiver>,
     host: &'host Host<'main>,
@@ -471,6 +471,28 @@ impl<'host, 'main> ReceiverLease<'host, 'main> {
         evidence: &Rc<Evidence>,
         session: Session,
     ) -> Self {
+        // SAFETY: Host owns its content view for this complete lease.
+        unsafe {
+            Self::new_in(
+                host,
+                send0(host.window, c"contentView"),
+                editor,
+                evidence,
+                session,
+            )
+        }
+    }
+    // SAFETY: parent must belong to host.window and outlive the returned lease.
+    // The attachment wrapper borrows its host-owned target for that lifetime.
+    pub(super) unsafe fn new_in(
+        host: &'host Host<'main>,
+        parent: Id,
+        editor: &Rc<RefCell<Editor>>,
+        evidence: &Rc<Evidence>,
+        session: Session,
+    ) -> Self {
+        assert!(!parent.is_null());
+        assert_eq!(send0::<Id>(parent, c"window"), host.window);
         let mut receiver = Box::new(Receiver {
             editor: editor.clone(),
             evidence: evidence.clone(),
@@ -485,7 +507,6 @@ impl<'host, 'main> ReceiverLease<'host, 'main> {
             }),
         });
         unsafe {
-            let parent: Id = send0(host.window, c"contentView");
             let view: Id = send1(
                 send0::<Id>(receiver_class(), c"alloc"),
                 c"initWithFrame:",
@@ -514,7 +535,7 @@ impl<'host, 'main> ReceiverLease<'host, 'main> {
             }
         }
     }
-    fn focus(&self) {
+    pub(super) fn focus(&self) {
         unsafe {
             assert!(
                 send1::<_, Bool>(self.host.window, c"makeFirstResponder:", self.view)
@@ -524,7 +545,7 @@ impl<'host, 'main> ReceiverLease<'host, 'main> {
             send0::<()>(self.context, c"activate");
         }
     }
-    fn finish(&self, commit: bool) {
+    pub(super) fn finish(&self, commit: bool) {
         self.receiver.apply(|e, s| e.finish(s, commit));
         unsafe {
             // The token is already revoked before any synchronous native reentry.
@@ -542,7 +563,7 @@ impl<'host, 'main> ReceiverLease<'host, 'main> {
         }
         Ok(())
     }
-    unsafe fn mark(&self, value: Id, selected: NsRange, replacement: NsRange) {
+    pub(super) unsafe fn mark(&self, value: Id, selected: NsRange, replacement: NsRange) {
         let call: unsafe extern "C" fn(Id, Sel, Id, NsRange, NsRange) =
             std::mem::transmute(objc_msgSend as *const ());
         call(
@@ -553,7 +574,7 @@ impl<'host, 'main> ReceiverLease<'host, 'main> {
             replacement,
         );
     }
-    unsafe fn insert(&self, value: Id, replacement: NsRange) {
+    pub(super) unsafe fn insert(&self, value: Id, replacement: NsRange) {
         let call: unsafe extern "C" fn(Id, Sel, Id, NsRange) =
             std::mem::transmute(objc_msgSend as *const ());
         call(

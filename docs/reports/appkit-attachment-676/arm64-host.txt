@@ -1,0 +1,23 @@
+arch=aarch64-apple-darwin
+surface_probe screen 0: scale=1 visible=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe screen 1: scale=1 visible=Rect { origin: Point { x: 1920.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe host windowNumber=29907
+host attachment round=0 replacement=0 session=Session { attachment: 1, generation: 1, owner: 1 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=0 replacement=1 session=Session { attachment: 1, generation: 2, owner: 2 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=0 replacement=2 session=Session { attachment: 1, generation: 3, owner: 3 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=0: host views removed by host only; editor released
+host attachment round=1 replacement=0 session=Session { attachment: 2, generation: 1, owner: 1 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=1 replacement=1 session=Session { attachment: 2, generation: 2, owner: 2 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=1 replacement=2 session=Session { attachment: 2, generation: 3, owner: 3 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=1: host views removed by host only; editor released
+host attachment round=2 replacement=0 session=Session { attachment: 3, generation: 1, owner: 1 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=2 replacement=1 session=Session { attachment: 3, generation: 2, owner: 2 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=2 replacement=2 session=Session { attachment: 3, generation: 3, owner: 3 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=2: host views removed by host only; editor released
+surface_probe screen 0: scale=1 visible=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe screen 1: scale=1 visible=Rect { origin: Point { x: 1920.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe host windowNumber=29918
+surface_probe host: window closed/released last
+host attachment: real foreign-window target rejected before native attachment
+surface_probe host: window closed/released last
+host attachment: 3 host-view lifetimes / 9 attachments passed; presented=0 blocked=0; bounded host pump, no physical-input/Retina/production-loop claim

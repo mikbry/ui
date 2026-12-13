@@ -1,4 +1,4 @@
-//! Standalone #676 surface/resize, text-session and chrome proofs. No shared renderer integration.
+//! Standalone #676 surface, host attachment, text and chrome proofs.
 #[cfg(target_os = "macos")]
 mod appkit;
 mod chrome;
@@ -6,30 +6,29 @@ mod text;
 
 #[cfg(all(target_os = "macos", feature = "surface"))]
 mod gpu {
-    use super::appkit::{Child, MainThread, Metrics, Size};
+    use super::appkit::{Metrics, Size, SurfaceTarget};
     use raw_window_handle::{
         AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
     };
-    use std::marker::PhantomData;
 
     // Field order releases the surface before queue/device. The child borrow
     // and main-thread marker also constrain destruction, including unwinding.
-    pub struct SurfaceLease<'child, 'host, 'main> {
+    pub struct SurfaceLease<'child> {
         surface: wgpu::Surface<'child>,
         queue: wgpu::Queue,
         device: wgpu::Device,
-        child: &'child Child<'host, 'main>,
+        child: SurfaceTarget<'child>,
         config: wgpu::SurfaceConfiguration,
         configured: Option<(u32, u32, f64)>,
         pub frames: usize,
         pub configurations: usize,
-        _main: PhantomData<&'main MainThread>,
     }
-    impl<'child, 'host, 'main> SurfaceLease<'child, 'host, 'main> {
-        pub fn attach(instance: &wgpu::Instance, child: &'child Child<'host, 'main>) -> Self {
-            // SAFETY: Child owns a +1 NSView attached to a borrowed Host.
+    impl<'child> SurfaceLease<'child> {
+        pub fn attach(instance: &wgpu::Instance, child: SurfaceTarget<'child>) -> Self {
+            child.check().expect("current surface target");
+            // SAFETY: The target borrows a +1 NSView attached to its host.
             // This return lifetime prevents child/host teardown while the
-            // surface exists. PhantomData keeps all surface use/drop on the
+            // surface exists. The target keeps all surface use/drop on the
             // process main thread. The adapter never replaces host content.
             let surface = unsafe {
                 instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
@@ -71,7 +70,6 @@ mod gpu {
                 configured: None,
                 frames: 0,
                 configurations: 0,
-                _main: PhantomData,
             }
         }
 
@@ -81,6 +79,18 @@ mod gpu {
             round: usize,
             require_retina: bool,
         ) -> Option<Metrics> {
+            self.try_frame(stage, round, require_retina)
+                .expect("drawable unavailable")
+        }
+        pub fn try_frame(
+            &mut self,
+            stage: &str,
+            round: usize,
+            require_retina: bool,
+        ) -> Result<Option<Metrics>, String> {
+            // A lease can survive a host's session revocation through interior
+            // state. Check its immutable provenance before configure/acquire.
+            self.child.check()?;
             // The main-thread observation is authoritative. A resize request
             // never reaches this method; no stale request can size the GPU.
             let metrics = self.child.metrics();
@@ -101,7 +111,7 @@ mod gpu {
             let height = metrics.backing.height.round() as u32;
             if width == 0 || height == 0 {
                 println!("surface_probe round {round} stage={stage}: zero backing; configure/acquire/present skipped");
-                return None;
+                return Ok(None);
             }
             assert!(width <= self.device.limits().max_texture_dimension_2d);
             assert!(height <= self.device.limits().max_texture_dimension_2d);
@@ -122,7 +132,7 @@ mod gpu {
             println!("surface_probe round {round} stage={stage}: observed={metrics:?} configured={width}x{height} layer={:?}; acquiring drawable", self.child.layer_metrics());
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => frame,
-                other => panic!("resized drawable unavailable at {stage}: {other:?}"),
+                other => return Err(format!("drawable unavailable at {stage}: {other:?}")),
             };
             let texture_extent = frame.texture.size();
             assert_eq!(
@@ -187,7 +197,7 @@ mod gpu {
             assert_eq!(self.child.layer_metrics(), (expected, metrics.scale));
             self.frames += 1;
             println!("surface_probe round {round} stage={stage} frame={} configurations={}: metrics={metrics:?} configured={}x{} layer={:?} texture={texture_extent:?} submitted=1 presented=1 GPU-complete", self.frames, self.configurations, self.config.width, self.config.height, self.child.layer_metrics());
-            Some(metrics)
+            Ok(Some(metrics))
         }
     }
 }
@@ -200,6 +210,13 @@ fn main() {
         appkit::chrome::run(args[0] == "--chrome-interactive");
         return;
     }
+    if args == ["--host-smoke"] || args == ["--host-surface"] {
+        let complete = appkit::attachment::run(args == ["--host-surface"]);
+        if !complete {
+            std::process::exit(2);
+        }
+        return;
+    }
     if args == ["--text-smoke"] {
         appkit::text_input::run();
         return;
@@ -208,7 +225,7 @@ fn main() {
     surface(args);
     #[cfg(not(feature = "surface"))]
     {
-        eprintln!("use --text-smoke or --chrome-smoke/--chrome-interactive; surface mode requires the surface feature");
+        eprintln!("use --host-smoke, --text-smoke or --chrome-smoke/--chrome-interactive; GPU modes require the surface feature");
         std::process::exit(1);
     }
 }
@@ -249,7 +266,7 @@ fn surface(args: Vec<String>) {
         let child = Child::attach(&host);
         host.pump(Duration::from_millis(100));
         child.assert_attached(&original);
-        let mut surface = gpu::SurfaceLease::attach(&instance, &child);
+        let mut surface = gpu::SurfaceLease::attach(&instance, child.surface_target());
         let mut draw = |stage: &str| {
             child.assert_attached(&original);
             let metrics = surface
@@ -357,6 +374,6 @@ fn surface(args: Vec<String>) {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("appkit-surface-probe requires macOS; no surface checks ran");
+    eprintln!("appkit-surface-probe requires macOS; no native checks ran");
     std::process::exit(1);
 }

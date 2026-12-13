@@ -12,6 +12,12 @@ Proposed 2026-12-12, based on `d5da9e85`; accompanies
 Names below describe a contract to review, not implemented Rust APIs.
 This document uses public upstream sources and this checkout only.
 
+The [host-owned view attachment follow-up after #802](../reports/appkit-attachment-676/README.md)
+reuses that probe's owned host, text receiver and scoped Metal adapter. It
+adds typed borrowed target lifetimes, A → B → A replacement, immutable session
+generations and reversible nested-view teardown. This is diagnostic evidence;
+arbitrary external host-loop and production adoption gates remain open.
+
 ## Local evidence and boundaries
 
 | Evidence in this checkout | Design implication |
