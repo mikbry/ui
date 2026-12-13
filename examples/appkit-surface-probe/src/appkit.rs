@@ -1,6 +1,8 @@
 //! Private main-thread host and scoped child lease. Public SDK signatures;
 //! no GPU dependency or production window/input API.
 
+#[path = "appkit/attachment.rs"]
+pub(super) mod attachment;
 #[path = "appkit/chrome.rs"]
 pub(super) mod chrome;
 #[path = "appkit/text_input.rs"]
@@ -150,6 +152,17 @@ impl<'a> Host<'a> {
             assert!(!app.is_null());
             assert!(send1::<_, Bool>(app, c"setActivationPolicy:", 0_isize) != boolean(false));
             send0::<()>(app, c"finishLaunching");
+            Self::new_window(main, app, require_retina)
+        }
+    }
+    // A second fixture-owned window reuses process setup; it must not repeat
+    // activation-policy selection or finishLaunching in a running application.
+    pub fn additional_window(&self) -> Host<'a> {
+        Self::new_window(self.main, self.app, false)
+    }
+    // Private callers supply the checked singleton or a live Host's app.
+    fn new_window(main: &'a MainThread, app: Id, require_retina: bool) -> Self {
+        unsafe {
             // Select a real Retina screen when requested; never force a
             // synthetic scale onto a window on a scale-1 display.
             let screens: Id = send0(class(c"NSScreen"), c"screens");
@@ -313,16 +326,7 @@ impl<'host, 'main> Child<'host, 'main> {
             send1::<_, ()>(parent, c"addSubview:", view);
             // Supply a root CAMetalLayer so the surface adapter uses this
             // layer directly. The view retains it; release our allocation.
-            let layer: Id = send0(class(c"CAMetalLayer"), c"new");
-            assert!(!layer.is_null());
-            send1::<_, ()>(
-                layer,
-                c"setContentsScale:",
-                send0::<f64>(host.window, c"backingScaleFactor"),
-            );
-            send1::<_, ()>(view, c"setLayer:", layer);
-            send1::<_, ()>(view, c"setWantsLayer:", boolean(true));
-            send0::<()>(layer, c"release");
+            let layer = metal_layer(view, host.window);
             assert_eq!(send0::<Id>(view, c"window"), host.window);
             Self {
                 view,
@@ -363,20 +367,73 @@ impl<'host, 'main> Child<'host, 'main> {
     pub fn raw_view(&self) -> NonNull<c_void> {
         NonNull::new(self.view).unwrap()
     }
+    pub fn surface_target(&self) -> SurfaceTarget<'_> {
+        SurfaceTarget {
+            view: self.raw_view(),
+            window: self.host.window,
+            parent: self.attached_state.content,
+            layer: self.layer,
+            session: None,
+            _lease: PhantomData,
+        }
+    }
+    pub fn metrics(&self) -> Metrics {
+        self.surface_target().metrics()
+    }
+}
+
+// Scoped raw adapter shared by the owned and borrowed-host diagnostics. Only
+// lease methods construct it; its lifetime prevents removal of its NSView.
+#[cfg(feature = "surface")]
+pub(super) struct SurfaceTarget<'lease> {
+    view: NonNull<c_void>,
+    window: Id,
+    parent: Id,
+    layer: Id,
+    session: Option<(
+        &'lease std::cell::RefCell<crate::text::Editor>,
+        crate::text::Session,
+    )>,
+    _lease: PhantomData<&'lease MainThread>,
+}
+#[cfg(feature = "surface")]
+impl SurfaceTarget<'_> {
+    pub fn check(&self) -> Result<(), String> {
+        if let Some((editor, session)) = self.session {
+            editor
+                .borrow()
+                .check(session)
+                .map_err(|error| format!("stale surface session: {error:?}"))?;
+        }
+        unsafe {
+            let view = self.view.as_ptr();
+            if send0::<Id>(view, c"window") != self.window
+                || send0::<Id>(view, c"superview") != self.parent
+                || send0::<Id>(view, c"layer") != self.layer
+            {
+                return Err("surface native ownership changed".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn raw_view(&self) -> NonNull<c_void> {
+        self.view
+    }
     pub fn metrics(&self) -> Metrics {
         unsafe {
-            let bounds = rect(self.view, c"bounds");
+            let bounds = rect(self.view.as_ptr(), c"bounds");
             Metrics {
                 logical: bounds.size,
-                backing: backing_rect(self.view, bounds).size,
-                scale: send0(self.host.window, c"backingScaleFactor"),
-                in_live_resize: send0::<Bool>(self.view, c"inLiveResize") != boolean(false),
+                backing: backing_rect(self.view.as_ptr(), bounds).size,
+                scale: send0(self.window, c"backingScaleFactor"),
+                in_live_resize: send0::<Bool>(self.view.as_ptr(), c"inLiveResize")
+                    != boolean(false),
             }
         }
     }
     pub fn layer_metrics(&self) -> (Size, f64) {
         unsafe {
-            let layer: Id = send0(self.view, c"layer");
+            let layer: Id = send0(self.view.as_ptr(), c"layer");
             assert!(!layer.is_null());
             assert!(
                 send1::<_, Bool>(layer, c"isKindOfClass:", class(c"CAMetalLayer"))
@@ -388,6 +445,20 @@ impl<'host, 'main> Child<'host, 'main> {
             )
         }
     }
+}
+#[cfg(feature = "surface")]
+unsafe fn metal_layer(view: Id, window: Id) -> Id {
+    let layer: Id = send0(class(c"CAMetalLayer"), c"new");
+    assert!(!layer.is_null());
+    send1::<_, ()>(
+        layer,
+        c"setContentsScale:",
+        send0::<f64>(window, c"backingScaleFactor"),
+    );
+    send1::<_, ()>(view, c"setLayer:", layer);
+    send1::<_, ()>(view, c"setWantsLayer:", boolean(true));
+    send0::<()>(layer, c"release");
+    layer
 }
 #[cfg(feature = "surface")]
 impl Drop for Child<'_, '_> {

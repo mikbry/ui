@@ -1,0 +1,78 @@
+arch=x86_64-apple-darwin translated=1
+surface_probe screen 0: scale=1 visible=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe screen 1: scale=1 visible=Rect { origin: Point { x: 1920.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe host windowNumber=30052
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 0 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=0 replacement=0 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 0 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=0 replacement=0 session=Session { attachment: 1, generation: 1, owner: 1 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 0 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=0 replacement=1 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 0 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=0 replacement=1 session=Session { attachment: 1, generation: 2, owner: 2 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 0 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=0 replacement=2 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 0 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=0 replacement=2 session=Session { attachment: 1, generation: 3, owner: 3 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=0: host views removed by host only; editor released
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 1 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=1 replacement=0 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 1 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=1 replacement=0 session=Session { attachment: 2, generation: 1, owner: 1 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 1 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=1 replacement=1 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 1 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=1 replacement=1 session=Session { attachment: 2, generation: 2, owner: 2 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 1 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=1 replacement=2 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 1 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=1 replacement=2 session=Session { attachment: 2, generation: 3, owner: 3 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=1: host views removed by host only; editor released
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 2 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=2 replacement=0 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 2 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=2 replacement=0 session=Session { attachment: 3, generation: 1, owner: 1 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 2 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=2 replacement=1 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 2 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=2 replacement=1 session=Session { attachment: 3, generation: 2, owner: 2 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+surface_probe attach: arch=x86_64 adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None } format=Bgra8UnormSrgb present_mode=Fifo
+surface_probe round 2 stage=host-initial: observed=Metrics { logical: Size { width: 231.0, height: 251.0 }, backing: Size { width: 231.0, height: 251.0 }, scale: 1.0, in_live_resize: false } configured=231x251 layer=(Size { width: 231.0, height: 251.0 }, 1.0); acquiring drawable
+host attachment round=2 replacement=2 stage=host-initial window_occlusion=0x2000: drawable unavailable at host-initial: Occluded; presentation BLOCKED
+surface_probe round 2 stage=host-zero: zero backing; configure/acquire/present skipped
+host attachment: zero-size skip and revoked live-surface rejection passed; frame/configuration counters unchanged
+host attachment GPU lease ended before receiver; unavailable=true
+host attachment round=2 replacement=2 session=Session { attachment: 3, generation: 3, owner: 3 }: host child/chrome/menu identities, native hit/input, cancellation, stale render/input and idempotent detach passed
+host attachment round=2: host views removed by host only; editor released
+surface_probe screen 0: scale=1 visible=Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe screen 1: scale=1 visible=Rect { origin: Point { x: 1920.0, y: 0.0 }, size: Size { width: 1920.0, height: 1055.0 } }
+surface_probe host windowNumber=30063
+surface_probe host: window closed/released last
+host attachment: real foreign-window target rejected before native attachment
+surface_probe host: window closed/released last
+host attachment: 3 host-view lifetimes / 9 attachments passed; presented=0 blocked=9; bounded host pump, no physical-input/Retina/production-loop claim
+exit=2; presentation incomplete
