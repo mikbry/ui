@@ -1,17 +1,19 @@
-//! Opt-in, CPU-only Latin OpenType adapter. No legacy `TextSystem` calls it.
+//! Opt-in, CPU-only OpenType adapters. No legacy `TextSystem` calls them.
 //!
-//! One call shapes an entire independent, unwrapped LTR span with default
+//! `shape_latin_span` shapes an entire independent, unwrapped LTR span with default
 //! features, `latn`/`und`, static fonts and no synthesis. Candidates are explicit
 //! registered faces, tried in order for the WHOLE span. A failed candidate is
 //! discarded, including its metrics. Exhaustion returns an error, never a
 //! scalar split or a partly shaped line. The caller retains the original input
 //! and may explicitly choose the existing bitmap/legacy layout as degradation.
 //!
-//! Repertoire: printable ASCII, U+00A0..U+024F and U+0300..U+036F (except
+//! Its repertoire: printable ASCII, U+00A0..U+024F and U+0300..U+036F (except
 //! U+034F and U+00AD). Combining marks must follow an alphabetic base. No controls, bidi,
 //! contextual scripts, variation selectors, wrapping, or editing segmentation.
 //! Caps reject a whole call; they never cut context. Output clusters are NOT
 //! proof of safe line breaks, even when `uniform_runs` can group them.
+//! [`bidi`] adds a separate bounded Latin/Arabic paragraph planner with UAX #9
+//! ordering. It does not widen `shape_latin_span` or its retained renderer seam.
 
 use super::{ClusterGlyph, ClusterLine, Direction, SourceCluster};
 use crate::{CompositeTextSystem, FontId, TextSystem};
@@ -19,6 +21,7 @@ use harfrust::{Buffer, BufferFlags, ClusterLevel, Font, Script, ShapeOptions, Sh
 
 mod layout;
 pub use layout::{layout_latin_span, LatinLayout, LatinLayoutError};
+pub mod bidi;
 
 /// Hard operational caps, not shaping or wrapping boundaries.
 pub const MAX_SOURCE_BYTES: usize = 4096;
@@ -28,9 +31,9 @@ pub const MAX_OUTPUT_GLYPHS: usize = 16384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ShapeError {
-    #[error("span or candidate count exceeds the adapter limits")]
+    #[error("source, bracket or candidate count exceeds the selected adapter's limits")]
     Limit,
-    #[error("expected an independent LTR Latin span without controls or orphan marks")]
+    #[error("source is outside the selected adapter's supported repertoire or mark context")]
     UnsupportedSource,
     #[error("expected finite size in (0, 4096] pixels")]
     Size,
@@ -87,6 +90,25 @@ fn try_face(
     size_px: f32,
     font_id: FontId,
 ) -> Option<ClusterLine> {
+    shape_face(
+        system,
+        source,
+        size_px,
+        font_id,
+        Direction::Ltr,
+        Script::LATIN,
+    )
+}
+
+// Shared source-cluster/outline contract for independent directional spans.
+fn shape_face(
+    system: &CompositeTextSystem,
+    source: &str,
+    size_px: f32,
+    font_id: FontId,
+    direction: Direction,
+    script: Script,
+) -> Option<ClusterLine> {
     let face = system.sfnt_face(font_id)?;
     let (data, index) = face.shaping_source();
     if data.len() > MAX_FONT_BYTES {
@@ -103,8 +125,11 @@ fn try_face(
     let shaper = ShaperFont::new(&font);
     let mut buffer = Buffer::new();
     buffer.push_str(source); // HarfRust assigns original UTF-8 byte offsets.
-    buffer.set_direction(harfrust::Direction::LeftToRight);
-    buffer.set_script(Some(Script::LATIN));
+    buffer.set_direction(match direction {
+        Direction::Ltr => harfrust::Direction::LeftToRight,
+        Direction::Rtl => harfrust::Direction::RightToLeft,
+    });
+    buffer.set_script(Some(script));
     buffer.set_language(Some("und".parse().ok()?));
     buffer.set_cluster_level(ClusterLevel::MonotoneGraphemes);
     buffer.set_flags(BufferFlags::BEGINNING_OF_TEXT | BufferFlags::END_OF_TEXT);
@@ -134,17 +159,17 @@ fn try_face(
         }
         face.glyph_outline(id).ok()?;
         if clusters.last().is_none_or(|c| c.bytes.start != start) {
-            if let Some(last) = clusters.last_mut() {
-                if start <= last.bytes.start {
+            if let Some(last) = clusters.last() {
+                if match direction {
+                    Direction::Ltr => start <= last.bytes.start,
+                    Direction::Rtl => start >= last.bytes.start,
+                } {
                     return None;
                 }
-                last.bytes.end = start;
-            } else if start != 0 {
-                return None;
             }
             clusters.push(SourceCluster {
                 bytes: start..source.len(),
-                direction: Direction::Ltr,
+                direction,
                 font_id,
                 render_class: system.render_class(font_id)?,
                 glyphs: Vec::new(),
@@ -157,6 +182,20 @@ fn try_face(
             offset_y_px: -(pos.y_offset as f32) * scale,
         });
     }
-    let order = (0..clusters.len()).collect();
+    if direction == Direction::Rtl {
+        // Reverse cluster groups only. Glyphs inside a grapheme retain the
+        // engine's physical pen order, including mark attachment offsets.
+        clusters.reverse();
+    }
+    if clusters.first()?.bytes.start != 0 {
+        return None;
+    }
+    for i in 0..clusters.len() - 1 {
+        clusters[i].bytes.end = clusters[i + 1].bytes.start;
+    }
+    let mut order: Vec<_> = (0..clusters.len()).collect();
+    if direction == Direction::Rtl {
+        order.reverse();
+    }
     ClusterLine::new(source.to_owned(), clusters, order).ok()
 }

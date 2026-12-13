@@ -61,8 +61,15 @@ adapter. `layout_latin_span` and the explicitly forwarded
 seam for that same selected-face span. It rejects wrapping, clipping and
 per-scalar paint repair, and does not install a global provider. See the
 [bridge boundary and evidence](../reports/302-latin-textsystem-bridge.md).
-Script/language, variations, features, bidi, break safety and general widget
-integration need separate contracts before expanding its scope.
+The same opt-in feature additionally permits **unicode-bidi 0.3.18** for UAX #9
+resolution in the standalone CPU-only Latin/Arabic `plan_bidi_text` planner.
+It reuses the same font/source-cluster contract, retries a face for the whole
+input, and preserves global logical bytes with per-paragraph visual ordering.
+Its bounded repertoire and bracket budget are documented in the
+[planner policy and evidence](../reports/302-bidi-shaped-line-planner.md).
+It does not widen the Latin renderer seam. Broader script/language support,
+variations, features, break safety and general widget integration still need
+separate contracts before expanding scope.
 See the [dependency/target audit and evidence](../reports/302-opentype-shaping.md).
 
 ## Consequences

@@ -8,6 +8,11 @@ contracts plus a bounded opt-in CPU Latin shaping adapter. Keep
 HarfRust 0.16.2 under the scoped ADR 0002 amendment. It does not alter
 `CompositeTextSystem`'s scalar resolver, `TextSystem`, or backend behavior.
 See the [exact scope, dependency audit and validation evidence](../reports/302-opentype-shaping.md).
+After #804, the separate bounded CPU Latin/Arabic planner adds per-paragraph
+UAX #9 ordering with unicode-bidi 0.3.18, actual RTL shaping and original global
+UTF-8 clusters. See the [planner's repertoire, refusal policy and evidence](../reports/302-bidi-shaped-line-planner.md).
+This does not expand the guarded Latin renderer seam or complete production
+mixed-direction rendering.
 
 ## Motivation
 
@@ -235,3 +240,5 @@ The fixtures supply glyph IDs and visual order directly to exercise the
 proposed cluster contract. Run the independent engine fixtures with
 `cargo test --locked -p mikui-text --features opentype-shaping --test opentype_shaping`.
 End-to-end production shaping remains a completion gate.
+The independent mixed-direction fixtures run with
+`cargo test --locked -p mikui-text --features opentype-shaping --test bidi_shaping`.

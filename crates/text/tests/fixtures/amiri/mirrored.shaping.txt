@@ -1,0 +1,12 @@
+# HarfBuzz 11.2.1; font units; y up; sha256=ab391c4147d054c48976e98322ad0eefe1427aa0e0502a12a4c75d80a70cfcd7
+# source="\u0633(\u0628) 12 z"
+# glyph_id original_cluster_byte x_advance y_advance x_offset y_offset
+6281 10 436 0 0 0
+1 9 292 0 0 0
+6211 7 532 0 0 0
+6212 8 532 0 0 0
+1 6 292 0 0 0
+3 5 458 0 0 0
+56 3 926 0 0 0
+4 2 458 0 0 0
+67 0 992 0 0 0

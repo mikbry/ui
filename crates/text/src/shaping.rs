@@ -3,10 +3,11 @@
 //! The line contract consumes supplied geometry; [`ligature`] implements one
 //! explicitly selected GSUB operation; [`runs`] plans bounded uniform-face
 //! logical spans without splitting clusters. This is not a complete OpenType shaper
-//! or a bidi algorithm. No production `TextSystem` path calls this module.
+//! or a bidi algorithm by itself. No production `TextSystem` path calls this module.
 //! Source ranges are UTF-8 bytes, unlike the existing scalar-index clusters.
 //! The optional `opentype-shaping` feature adds a bounded font-driven Latin
-//! adapter under `shaping::opentype`; it does not activate legacy layout paths.
+//! adapter and a bounded Latin/Arabic UAX #9 paragraph planner under
+//! `shaping::opentype`; neither activates legacy layout paths.
 //! See `docs/proposals/0002-text-shaping.md` for the integration contract.
 
 use std::ops::Range;
@@ -83,7 +84,7 @@ pub struct PlacedCluster {
 
 impl ClusterLine {
     /// Validate supplied shaping output. Clusters partition the source in
-    /// logical order; visual order is supplied by a future line bidi stage.
+    /// logical order; visual order is supplied by the caller's line bidi stage.
     pub fn new(
         source: String,
         clusters: Vec<SourceCluster>,
@@ -156,8 +157,14 @@ impl ClusterLine {
     /// Shared positioning pass. Width is the final right edge, independent of
     /// ink offsets. Consumers retain logical_index to recover face and source.
     pub fn place(&self) -> Vec<PlacedCluster> {
+        self.place_indices(&self.visual_order)
+    }
+
+    // The bidi planner supplies one validated paragraph's permutation here.
+    // Every paragraph starts a fresh horizontal pen, retaining global indices.
+    fn place_indices(&self, order: &[usize]) -> Vec<PlacedCluster> {
         let mut pen = 0.0;
-        self.visual_order
+        order
             .iter()
             .map(|&logical_index| {
                 let cluster = &self.clusters[logical_index];

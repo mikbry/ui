@@ -1,5 +1,12 @@
 # Experimental run planning and mark fixtures after #712
 
+After #804, `opentype::bidi::plan_bidi_text` adds an opt-in CPU-only
+Latin/Arabic paragraph planner with real RTL shaping, UAX #9 levels/order and
+global original UTF-8 byte clusters. See the
+[bounded repertoire, whole-input fallback and evidence](../../../../docs/reports/302-bidi-shaped-line-planner.md).
+The earlier contracts and historical validation below retain their own scope;
+the new planner does not widen the Latin renderer seam or enable defaults.
+
 `ClusterLine::uniform_runs` advances [#302](https://github.com/mikbry/ui/issues/302)
 after [#712](https://github.com/mikbry/ui/pull/712). It partitions validated,
 already resolved clusters into borrowed logical runs. A run ends on a change

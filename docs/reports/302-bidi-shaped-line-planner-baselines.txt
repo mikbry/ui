@@ -1,0 +1,100 @@
+# #302 supplemental failure baselines against untouched #804 (1871af39)
+# Sorted primary diagnostics: exact error header | first source location.
+# Repeated entries preserve multiplicities. Compile-summary lines excluded.
+# Changed and baseline collections are identical; no lint allowances added.
+
+# native GPU all-feature strict Clippy
+# count=29
+# sha256=3360c252130267209af4c98a345d68a86cc77ca75b82400d7db56afcde57f1d2
+error: function `build_image_pipeline` is never used | crates/wgpu/src/render/image.rs:211:15
+error: function `build_shadow_pipeline` is never used | crates/wgpu/src/render/shadow.rs:286:15
+error: function `build_ui_pipeline` is never used | crates/wgpu/src/render/mod.rs:3458:15
+error: using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/app_contrast_tests.rs:185:34
+error: using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:341:29
+error: using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/render/capture.rs:375:23
+error: using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/render/capture.rs:375:23
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_contrast_tests.rs:273:14
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_contrast_tests.rs:274:27
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:397:18
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:398:38
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:423:16
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:1732:24
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3547:26
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3548:43
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3549:44
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3550:37
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:504:26
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:532:26
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:642:19
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:669:26
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/sfnt_slug_gpu.rs:242:18
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/sfnt_slug_gpu.rs:246:18
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_gpu.rs:324:7
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_gpu.rs:325:16
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:208:10
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:209:16
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:241:10
+error: using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:245:10
+
+# WGPU broad Wasm test compilation
+# count=59
+# sha256=df299206116ddf5fc97573c7ba5cbf83570f5ab4df632dbc1493b3e7b5836f50
+error[E0405]: cannot find trait `TextSystem` in this scope | crates/wgpu/src/render/mod.rs:4130:23
+error[E0422]: cannot find struct, variant or union type `Backdrop` in this scope | crates/wgpu/src/render/mod.rs:4740:23
+error[E0422]: cannot find struct, variant or union type `Backdrop` in this scope | crates/wgpu/src/render/mod.rs:5181:24
+error[E0425]: cannot find function `clamp_resize` in this scope | crates/wgpu/src/render/mod.rs:5764:20
+error[E0425]: cannot find function `clamp_resize` in this scope | crates/wgpu/src/render/mod.rs:5769:20
+error[E0425]: cannot find function `clamp_resize` in this scope | crates/wgpu/src/render/mod.rs:5774:20
+error[E0425]: cannot find function `clear_color` in this scope | crates/wgpu/src/render/mod.rs:5663:21
+error[E0425]: cannot find function `cull_offscreen_layers_and_backdrops` in this scope | crates/wgpu/src/render/mod.rs:4777:22
+error[E0425]: cannot find function `cull_offscreen_layers_and_backdrops` in this scope | crates/wgpu/src/render/mod.rs:4793:22
+error[E0425]: cannot find function `cull_offscreen_layers_and_backdrops` in this scope | crates/wgpu/src/render/mod.rs:4809:22
+error[E0425]: cannot find function `cull_offscreen_layers_and_backdrops` in this scope | crates/wgpu/src/render/mod.rs:4831:22
+error[E0425]: cannot find function `device_descriptor` in module `crate::render` | crates/wgpu/src/app.rs:7692:48
+error[E0425]: cannot find function `native_clear_color` in module `crate::render` | crates/wgpu/src/walker.rs:14236:44
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4721:13
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4729:13
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4880:20
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4886:20
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4892:20
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4893:20
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4899:20
+error[E0425]: cannot find function `pick_sample_count` in this scope | crates/wgpu/src/render/mod.rs:4911:20
+error[E0425]: cannot find function `present_flags_bytes` in this scope | crates/wgpu/src/render/mod.rs:5742:47
+error[E0425]: cannot find function `root_backdrop_for_window_state` in this scope | crates/wgpu/src/app.rs:7446:13
+error[E0425]: cannot find function `root_backdrop_for_window_state` in this scope | crates/wgpu/src/app.rs:7452:13
+error[E0425]: cannot find function `root_backdrop_for_window_state` in this scope | crates/wgpu/src/app.rs:7474:13
+error[E0425]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4738:55
+error[E0425]: cannot find type `NodeId` in this scope | crates/wgpu/src/app.rs:17517:50
+error[E0425]: cannot find type `NodeId` in this scope | crates/wgpu/src/app.rs:17528:43
+error[E0425]: cannot find type `Scene` in this scope | crates/wgpu/src/render/mod.rs:4129:13
+error[E0425]: cannot find value `MSAA_SAMPLE_COUNT_PREF` in this scope | crates/wgpu/src/render/mod.rs:4719:20
+error[E0425]: cannot find value `MSAA_SAMPLE_COUNT_PREF` in this scope | crates/wgpu/src/render/mod.rs:4723:17
+error[E0425]: cannot find value `MSAA_SAMPLE_COUNT_PREF` in this scope | crates/wgpu/src/render/mod.rs:4731:17
+error[E0432]: unresolved import `wgpu::naga` | crates/wgpu/src/render/backdrop.rs:698:13
+error[E0432]: unresolved import `wgpu::naga` | crates/wgpu/src/render/embedded.rs:1642:13
+error[E0432]: unresolved import `wgpu::naga` | crates/wgpu/src/render/image.rs:556:13
+error[E0432]: unresolved import `wgpu::naga` | crates/wgpu/src/render/mod.rs:5675:13
+error[E0432]: unresolved import `wgpu::naga` | crates/wgpu/src/render/mod.rs:5694:13
+error[E0432]: unresolved import `wgpu::naga` | crates/wgpu/src/render/mod.rs:5725:13
+error[E0432]: unresolved import `wgpu::naga` | crates/wgpu/src/render/shadow.rs:427:13
+error[E0433]: cannot find module or crate `pollster` in this scope | crates/wgpu/src/app.rs:7695:13
+error[E0433]: cannot find module or crate `pollster` in this scope | crates/wgpu/src/app.rs:7700:36
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4739:9
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4758:17
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4759:17
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4773:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4775:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4788:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4790:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4825:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4826:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4827:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4828:13
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4837:37
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4838:37
+error[E0433]: cannot find type `LaneDraw` in this scope | crates/wgpu/src/render/mod.rs:4839:37
+error[E0433]: cannot find type `NodeKind` in this scope | crates/wgpu/src/app.rs:17522:41
+error[E0433]: cannot find type `Scene` in this scope | crates/wgpu/src/render/mod.rs:4847:25
+error[E0433]: cannot find type `Scene` in this scope | crates/wgpu/src/render/mod.rs:4865:21
+error[E0433]: cannot find type `Scene` in this scope | crates/wgpu/src/render/mod.rs:5902:33
