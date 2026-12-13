@@ -2,6 +2,11 @@
 //! `cargo run -p mikui-wgpu --example generic_dialog --locked`.
 //! Click **Notify** for a timed toast, or **Save** for a persistent toast.
 //! Pass `--toast-smoke` to exercise expiry while a modal owns focus.
+//! Pass `--drawer` for the four-edge Drawer preview.
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "generic_dialog/drawer_preview.rs"]
+mod drawer_preview;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "generic_dialog/toast_preview.rs"]
@@ -35,7 +40,10 @@ mod native {
         window::WindowId,
     };
 
-    use super::toast_preview::ToastPreview;
+    use super::{
+        drawer_preview::{self, DrawerPreview},
+        toast_preview::ToastPreview,
+    };
 
     const PANEL: u32 = 1;
     const OPEN: u32 = 2;
@@ -64,6 +72,7 @@ mod native {
         toast: ToastPreview,
         toast_smoke: bool,
         deadline_wait_observed: bool,
+        drawer: Option<DrawerPreview>,
     }
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -130,6 +139,7 @@ mod native {
                 toast: ToastPreview::new(),
                 toast_smoke: false,
                 deadline_wait_observed: false,
+                drawer: None,
             }
         }
 
@@ -190,6 +200,10 @@ mod native {
         }
 
         fn rebuild(&mut self) {
+            if let Some(drawer) = &mut self.drawer {
+                drawer.rebuild(&mut self.router, &mut self.app);
+                return;
+            }
             let viewport = self.app.scene().viewport;
             let open = self.router.dialog_generation(node(PANEL)).is_some();
             self.hits = hits(viewport, open);
@@ -309,6 +323,26 @@ mod native {
                 return;
             };
             assert!(self.app.renderer().is_some(), "native renderer initialized");
+            let scale = self.input_scale();
+            if let Some(drawer) = &mut self.drawer {
+                if stage == 8 {
+                    println!(
+                        "Drawer: native redraws before, during and after all four edges passed"
+                    );
+                    event_loop.exit();
+                    return;
+                }
+                let edge = usize::from(stage / 2);
+                let viewport = drawer_preview::viewport(&self.app);
+                if stage & 1 == 0 {
+                    drawer.open_in_smoke(&mut self.router, viewport, scale, edge);
+                } else {
+                    drawer.close_in_smoke(&mut self.router, viewport, scale, edge);
+                }
+                self.smoke_stage = Some(stage + 1);
+                self.rebuild();
+                return;
+            }
             match stage {
                 0 => {
                     self.activate(node(OPEN));
@@ -406,10 +440,18 @@ mod native {
         }
 
         fn route_event(&mut self, event: &WindowEvent, now: Instant) -> RouteOutcome {
+            let scale = self.input_scale();
+            if let Some(drawer) = &mut self.drawer {
+                return drawer.route(
+                    event,
+                    &mut self.router,
+                    drawer_preview::viewport(&self.app),
+                    scale,
+                );
+            }
             // A window event can reach us after a deadline but before about_to_wait.
             self.expire_toasts(now);
             let modal = self.router.top_modal().is_some();
-            let scale = self.input_scale();
             let (routed, toast_target) =
                 self.router
                     .route_with_toast(event, &self.hits, scale, &self.toast.stack);
@@ -471,7 +513,14 @@ mod native {
                 event,
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
             );
-            let repaint = resize
+            let repaint = (self.drawer.as_ref().is_some_and(DrawerPreview::is_open)
+                && matches!(
+                    event,
+                    WindowEvent::CursorMoved { .. }
+                        | WindowEvent::CursorLeft { .. }
+                        | WindowEvent::Focused(false)
+                ))
+                || resize
                 || matches!(
                     event,
                     WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. }
@@ -486,6 +535,12 @@ mod native {
                 self.smoke(event_loop);
             } else if repaint {
                 self.rebuild();
+            }
+        }
+
+        fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+            if let Some(drawer) = &mut self.drawer {
+                drawer.unmount(&mut self.router);
             }
         }
 
@@ -508,22 +563,47 @@ mod native {
         use mikui_wgpu::{capture_scene_rgba, input_router::RouterKey, OffscreenRenderer};
 
         let gpu = OffscreenRenderer::with_backends(wgpu::Backends::PRIMARY, 640, 360)?;
-        let backdrop_pixel = |host: &Host| -> Result<[u8; 4], Box<dyn std::error::Error>> {
-            let rgba = capture_scene_rgba(
-                &gpu,
-                host.app.scene(),
-                host.app.text_system().as_ref(),
-                None,
-            )?;
+        let capture = |app: &WgpuApp| {
+            #[cfg(feature = "slug")]
+            let font = app.slug_font_id();
+            #[cfg(not(feature = "slug"))]
+            let font = None;
+            capture_scene_rgba(&gpu, app.scene(), app.text_system().as_ref(), font)
+        };
+        let backdrop_pixel = |app: &WgpuApp| -> Result<[u8; 4], Box<dyn std::error::Error>> {
+            let rgba = capture(app)?;
             Ok(rgba[rgba.len() - 4..].try_into()?)
         };
         host.rebuild();
-        let closed = backdrop_pixel(&host)?;
+        if let Some(drawer) = &mut host.drawer {
+            let viewport = drawer_preview::viewport(&host.app);
+            let closed = capture(&host.app)?;
+            for edge in 0..4 {
+                let offset = 4 * DrawerPreview::backdrop_sample(edge, 640, 360);
+                let pixel = offset..offset + 4;
+                drawer.open_in_smoke(&mut host.router, viewport, 1.0, edge);
+                drawer.rebuild(&mut host.router, &mut host.app);
+                assert_ne!(
+                    capture(&host.app)?[pixel.clone()],
+                    closed[pixel.clone()],
+                    "Drawer scrim changes background pixels"
+                );
+                drawer.close_in_smoke(&mut host.router, viewport, 1.0, edge);
+                drawer.rebuild(&mut host.router, &mut host.app);
+                assert_eq!(capture(&host.app)?[pixel.clone()], closed[pixel]);
+            }
+            println!(
+                "Drawer: {:?} readback passed for all four edges",
+                gpu.adapter_info().backend
+            );
+            return Ok(());
+        }
+        let closed = backdrop_pixel(&host.app)?;
         host.activate(node(OPEN));
         host.rebuild();
         assert_eq!(host.router.dialog_focus(&host.hits), Some(node(PREVIEW)));
         assert_ne!(
-            backdrop_pixel(&host)?,
+            backdrop_pixel(&host.app)?,
             closed,
             "modal scrim changes background pixels"
         );
@@ -534,7 +614,7 @@ mod native {
         host.closed(dismissed);
         host.rebuild();
         assert_eq!(host.page_focus, Some(node(OPEN)));
-        assert_eq!(backdrop_pixel(&host)?, closed);
+        assert_eq!(backdrop_pixel(&host.app)?, closed);
         println!(
             "Generic Dialog: {:?} readback passed before, during and after modal",
             gpu.adapter_info().backend
@@ -544,7 +624,28 @@ mod native {
 
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut host = Host::new(Size::new(640.0, 360.0));
-        host.toast_smoke = std::env::args().any(|arg| arg == "--toast-smoke");
+        if std::env::args().any(|arg| arg == "--drawer") {
+            host.drawer = Some(DrawerPreview::new());
+            host.app = host.app.with_window_title("Drawer");
+            #[cfg(feature = "slug")]
+            {
+                use mikui_wgpu::CompositeTextSystem;
+                use std::sync::Arc;
+
+                let mut fonts = CompositeTextSystem::new();
+                let regular = fonts.register_sfnt_face(
+                    Arc::from(
+                        include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf")
+                            .as_slice(),
+                    ),
+                    0,
+                )?;
+                host.app.set_text_system(Arc::new(fonts));
+                host.app.set_slug_font_id(Some(regular));
+            }
+        }
+        host.toast_smoke =
+            host.drawer.is_none() && std::env::args().any(|arg| arg == "--toast-smoke");
         host.smoke_stage =
             (host.toast_smoke || std::env::args().any(|arg| arg == "--window-smoke")).then_some(0);
         #[cfg(feature = "offscreen")]
