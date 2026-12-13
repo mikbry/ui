@@ -138,6 +138,10 @@ use crate::pointer::{hit_entry, ClickHit, PointerState};
 use crate::types::Rect;
 use crate::walker::HitTestEntry;
 
+/// Adapter for an owned AppKit window and host event loop.
+#[cfg(target_os = "macos")]
+pub mod appkit;
+
 /// Backend-neutral physical-key identity (#385): just enough for
 /// [`InputRouter::route_keyboard`]'s own decisions — telling Escape and
 /// Tab apart from everything else — plus a stable identity for
@@ -832,10 +836,11 @@ impl InputRouter {
     /// Takes (clearing) the node and its *final* focus destination from
     /// the oldest not-yet-claimed internal dismissal — see
     /// `last_dismissed`'s doc. `None` when nothing was dismissed since
-    /// the last call. A host calls this right after `route` reports an
-    /// Escape/outside-press/Tab key as `Consumed`, to restore focus or
-    /// cursor there (#271's cross-backend conformance fixture's "focus
-    /// return to the trigger"). "Final" because it's already been
+    /// the last call. A host claims queued dismissals after routing each
+    /// accepted event and before routing the next one. This includes
+    /// ignored events such as a Tab that closes a popover and leaves
+    /// native traversal active. The recorded destination can guide focus
+    /// restoration. "Final" because it's already been
     /// rewritten, by this type's own private
     /// `canonicalize_cascade_dismissal_triggers` method,
     /// away from whatever this one entry's own trigger happened to be

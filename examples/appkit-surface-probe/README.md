@@ -5,6 +5,57 @@ for its window lifetime, content metrics and coalesced redraw notifications.
 The probe drives application launch and event dispatch, attaches its own
 rendering child, and drops the WGPU surface before the child and window.
 
+## Owned-window input
+
+```sh
+cargo run --locked -p appkit-surface-probe --no-default-features -- --input-interactive
+```
+
+Move the pointer, click, scroll, or press keys and modifiers in the window
+to see the owned snapshots. The host captures each event in its AppKit pump
+and dispatches the original through `NSApplication`.
+
+Create an attachment with `AppKitWindow::input_session()`. Offer the live
+`NSEvent` to `snapshot` on the main thread, before dispatch or queueing, and
+use `accepts` when delivering a queued snapshot. Notify the attachment when
+the host's input target loses or gains focus. On focus loss or attachment
+replacement, queued snapshots from the previous session become stale.
+
+WGPU hosts can use `mikui_wgpu::input_router::appkit::AppKitInputRouter`
+to check the session and route into the existing pointer/key handling in
+one call. Pass the current hit entries and the host UI scale used for their
+layout (1.0 at default zoom). The router combines it with the backing scale
+captured by AppKit. Scroll snapshots carry both axes and distinguish line
+units from logical points. Apply the host's scroll policy using the captured
+top-left position and original AppKit scroll signs.
+
+For each accepted snapshot, synchronize all overlay bindings and claim any
+typed Dialog dismissal before handling the routing verdict or delivering
+another snapshot. An ignored Tab can close a popover and still fall through
+to host handling. Apply the same dismissal synchronization after focus loss.
+In a synchronous pump, this delivery runs before native dispatch.
+
+```rust,ignore
+if let Some(snapshot) = unsafe { bridge.session().snapshot(event) } {
+    if let Some(outcome) = bridge.route(&snapshot, host.hit_entries(), host.ui_scale()) {
+        let dialog_dismissal = bridge.router_mut().take_dialog_dismissed();
+        // Call each OverlayBinding::sync_after_route and claim unbound
+        // dismissals, then apply their closes and focus destinations.
+        host.sync_overlay_dismissals(bridge.router_mut());
+        if let Some((node, closed)) = dialog_dismissal {
+            host.apply_dialog_dismissal(node, closed);
+        }
+        host.handle_routed_input(&snapshot, outcome);
+    }
+}
+// The pump sends the original non-null event through NSApplication once,
+// regardless of snapshot acceptance or routing verdict.
+```
+
+Keep the hit entries current as the host applies dismissals. The
+[WGPU input probe](../../crates/wgpu/examples/appkit_input_probe/README.md)
+exercises this delivery order with native Tab and Escape snapshots.
+
 ## Host-owned view attachment proof
 
 ```sh

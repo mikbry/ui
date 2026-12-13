@@ -1,10 +1,8 @@
-//! Bounded owned-AppKit input/host-router proof for #676 after #755.
-//! No event posting, GPU, physical-input injection or production integration.
+//! Owned AppKit input regression for the production window and router adapters.
 
 #[cfg(target_os = "macos")]
-#[allow(dead_code)] // Shared fixture also contains the standalone interactive pump.
-#[path = "../../native/examples/window_probe/appkit.rs"]
-mod appkit;
+#[path = "appkit_input_probe/events.rs"]
+mod events;
 
 #[cfg(target_os = "macos")]
 #[path = "appkit_input_probe/proof.rs"]

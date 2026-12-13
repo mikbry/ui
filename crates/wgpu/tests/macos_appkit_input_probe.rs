@@ -1,8 +1,7 @@
-//! Same bounded proof as the example, executed on the process main thread.
+//! Run the owned AppKit input regression on the process main thread.
 #[cfg(target_os = "macos")]
-#[allow(dead_code)] // Shared fixture also contains the interactive window pump.
-#[path = "../../native/examples/window_probe/appkit.rs"]
-mod appkit;
+#[path = "../examples/appkit_input_probe/events.rs"]
+mod events;
 
 #[cfg(target_os = "macos")]
 #[path = "../examples/appkit_input_probe/proof.rs"]
