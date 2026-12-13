@@ -2,13 +2,16 @@
 
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
 };
 
 use mikui_core::headless::{Resizable, ResizableOrientation};
 use mikui_core::layout::FlexDirection;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Document, Element, Event, HtmlElement, KeyboardEvent, PointerEvent};
+use web_sys::{
+    Document, Element, Event, EventTarget, HtmlElement, KeyboardEvent, MutationObserver,
+    MutationObserverInit, MutationRecord, PointerEvent,
+};
 
 struct DragRequest {
     pointer_id: i32,
@@ -17,7 +20,7 @@ struct DragRequest {
 }
 
 struct Drag {
-    request: Rc<DragRequest>,
+    request: DragRequest,
     start_primary: f64,
 }
 
@@ -26,7 +29,7 @@ struct Projection {
     root: HtmlElement,
     panels: [HtmlElement; 2],
     separator: HtmlElement,
-    pending: Option<Rc<DragRequest>>,
+    pending: Option<DragRequest>,
     drag: Option<Drag>,
 }
 
@@ -86,9 +89,11 @@ impl Projection {
         self.model.sizes() != before
     }
 
-    fn request_drag(&mut self, event: &PointerEvent, projection: &Weak<RefCell<Self>>) {
+    fn request_drag(&mut self, event: &PointerEvent) {
         if self.drag.is_some()
+            || !self.separator.is_connected()
             || event.target() != event.current_target()
+            || !event.is_trusted()
             || !event.is_primary()
             || event.button() != 0
             || self.pending.as_ref().is_some_and(|request| {
@@ -118,43 +123,26 @@ impl Projection {
             return;
         }
         let direction = if self.reversed() { -1.0 } else { 1.0 };
-        let request = Rc::new(DragRequest {
+        self.pending = Some(DragRequest {
             pointer_id,
             start_coordinate: self.coordinate(event),
             percent_per_pixel: direction * 100.0 / span,
         });
-        self.pending = Some(Rc::clone(&request));
+    }
 
-        // An ancestor can replace pending capture during this same pointerdown.
-        // Check in a new task, after bubbling, since a microtask can run between
-        // trusted event listeners. A superseded request receives no lost event.
-        if let Some(window) = self
-            .root
-            .owner_document()
-            .and_then(|doc| doc.default_view())
+    fn end_pending_sequence(&mut self, event: &PointerEvent) {
+        if event.is_trusted()
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|request| request.pointer_id == event.pointer_id())
         {
-            let request = Rc::downgrade(&request);
-            let projection = projection.clone();
-            let check = Closure::once_into_js(move || {
-                if let (Some(projection), Some(request)) = (projection.upgrade(), request.upgrade())
-                {
-                    let mut projection = projection.borrow_mut();
-                    if projection
-                        .pending
-                        .as_ref()
-                        .is_some_and(|pending| Rc::ptr_eq(pending, &request))
-                        && !projection.separator.has_pointer_capture(pointer_id)
-                    {
-                        projection.pending = None;
-                    }
-                }
-            });
-            let _ = window.set_timeout_with_callback(check.unchecked_ref());
+            self.pending = None;
         }
     }
 
     fn pointer(&mut self, event: &PointerEvent) -> bool {
-        if event.target() != event.current_target() {
+        if !event.is_trusted() || event.target() != event.current_target() {
             return false;
         }
         let name = event.type_();
@@ -164,16 +152,13 @@ impl Projection {
             .is_some_and(|request| request.pointer_id == event.pointer_id())
         {
             match name.as_str() {
-                "gotpointercapture"
-                    if event.is_trusted()
-                        && self.separator.has_pointer_capture(event.pointer_id()) =>
-                {
+                "gotpointercapture" if self.separator.has_pointer_capture(event.pointer_id()) => {
                     self.drag = self.pending.take().map(|request| Drag {
                         request,
                         start_primary: self.model.sizes()[0],
                     });
                 }
-                "pointerup" | "pointercancel" | "lostpointercapture" => self.pending = None,
+                "lostpointercapture" => self.pending = None,
                 _ => {}
             }
         }
@@ -189,13 +174,38 @@ impl Projection {
                 self.model
                     .set_primary(drag.start_primary + delta * drag.request.percent_per_pixel)
             }
-            "pointercancel" | "lostpointercapture" => self.model.set_primary(drag.start_primary),
+            "pointercancel" | "lostpointercapture" => return self.cancel_drag(),
             _ => return false,
         };
-        if name != "pointermove" {
+        if name == "pointerup" {
             self.release_drag();
         }
         changed
+    }
+
+    fn cancel_drag(&mut self) -> bool {
+        let changed = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| self.model.set_primary(drag.start_primary));
+        self.release_drag();
+        changed
+    }
+
+    fn detached(&self, records: &js_sys::Array) -> bool {
+        if self.pending.is_none() && self.drag.is_none() {
+            return false;
+        }
+        // A split can be removed and reinserted before observer delivery.
+        !self.separator.is_connected()
+            || records.iter().any(|record| {
+                let removed = record.unchecked_into::<MutationRecord>().removed_nodes();
+                (0..removed.length()).any(|i| {
+                    removed
+                        .item(i)
+                        .is_some_and(|node| node.contains(Some(&self.separator)))
+                })
+            })
     }
 
     fn release_drag(&mut self) {
@@ -212,7 +222,8 @@ impl Projection {
     }
 }
 
-type Listener = (&'static str, Closure<dyn FnMut(Event)>);
+type Listener = (EventTarget, &'static str, Closure<dyn FnMut(Event)>, bool);
+type Observer = (MutationObserver, Closure<dyn Fn(js_sys::Array)>);
 
 /// Two persistent content slots and a focusable separator. Keep the owner
 /// alive while the root is mounted. Dropping it releases any pointer capture,
@@ -220,6 +231,7 @@ type Listener = (&'static str, Closure<dyn FnMut(Event)>);
 pub struct WebResizable {
     projection: Rc<RefCell<Projection>>,
     listeners: Vec<Listener>,
+    disconnect_observer: Option<Observer>,
 }
 
 impl WebResizable {
@@ -311,19 +323,20 @@ impl WebResizable {
         projection.panels[0].append_child(&primary)?;
         projection.panels[1].append_child(&secondary)?;
 
+        let separator: EventTarget = projection.separator.clone().into();
         let mut owner = Self {
             projection: Rc::new(RefCell::new(projection)),
             listeners: Vec::new(),
+            disconnect_observer: None,
         };
-        owner.listen("keydown", |p, event| {
+        owner.listen(&separator, "keydown", false, |p, event| {
             event
                 .dyn_ref::<KeyboardEvent>()
                 .is_some_and(|key| p.keydown(key))
         })?;
-        let projection = Rc::downgrade(&owner.projection);
-        owner.listen("pointerdown", move |p, event| {
+        owner.listen(&separator, "pointerdown", false, |p, event| {
             if let Some(pointer) = event.dyn_ref::<PointerEvent>() {
-                p.request_drag(pointer, &projection);
+                p.request_drag(pointer);
             }
             false
         })?;
@@ -334,18 +347,61 @@ impl WebResizable {
             "pointercancel",
             "lostpointercapture",
         ] {
-            owner.listen(name, |p, event| {
+            owner.listen(&separator, name, false, |p, event| {
                 event
                     .dyn_ref::<PointerEvent>()
                     .is_some_and(|pointer| p.pointer(pointer))
             })?;
         }
+
+        let scope: EventTarget = if let Some(window) = document.default_view() {
+            let window = window.into();
+            owner.listen(&window, "blur", false, |p, _| p.cancel_drag())?;
+            window
+        } else {
+            document.clone().into()
+        };
+        // A superseded capture request may never get a local terminal event.
+        // Clear it on sequence end or reuse of the ID. Capture phase sees the
+        // original down before the separator installs its new request.
+        for name in ["pointerdown", "pointerup", "pointercancel"] {
+            owner.listen(&scope, name, true, |p, event| {
+                if let Some(pointer) = event.dyn_ref::<PointerEvent>() {
+                    p.end_pending_sequence(pointer);
+                }
+                false
+            })?;
+        }
+        owner.observe_disconnect(document)?;
         Ok(owner)
+    }
+
+    fn observe_disconnect(&mut self, document: &Document) -> Result<(), JsValue> {
+        let weak = Rc::downgrade(&self.projection);
+        let callback = Closure::wrap(Box::new(move |records: js_sys::Array| {
+            if let Some(projection) = weak.upgrade() {
+                let mut projection = projection.borrow_mut();
+                if projection.detached(&records) && projection.cancel_drag() {
+                    if let Err(error) = projection.sync() {
+                        web_sys::console::error_1(&error);
+                    }
+                }
+            }
+        }) as Box<dyn Fn(js_sys::Array)>);
+        let observer = MutationObserver::new(callback.as_ref().unchecked_ref())?;
+        let options = MutationObserverInit::new();
+        options.set_child_list(true);
+        options.set_subtree(true);
+        observer.observe_with_options(document, &options)?;
+        self.disconnect_observer = Some((observer, callback));
+        Ok(())
     }
 
     fn listen(
         &mut self,
+        target: &EventTarget,
         name: &'static str,
+        capture: bool,
         action: impl Fn(&mut Projection, &Event) -> bool + 'static,
     ) -> Result<(), JsValue> {
         let weak = Rc::downgrade(&self.projection);
@@ -359,11 +415,13 @@ impl WebResizable {
                 }
             }
         }) as Box<dyn FnMut(Event)>);
-        self.projection
-            .borrow()
-            .separator
-            .add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())?;
-        self.listeners.push((name, callback));
+        target.add_event_listener_with_callback_and_bool(
+            name,
+            callback.as_ref().unchecked_ref(),
+            capture,
+        )?;
+        self.listeners
+            .push((target.clone(), name, callback, capture));
         Ok(())
     }
 
@@ -378,12 +436,17 @@ impl WebResizable {
 
 impl Drop for WebResizable {
     fn drop(&mut self) {
-        let mut projection = self.projection.borrow_mut();
-        for (name, callback) in &self.listeners {
-            let _ = projection
-                .separator
-                .remove_event_listener_with_callback(name, callback.as_ref().unchecked_ref());
+        for (target, name, callback, capture) in &self.listeners {
+            let _ = target.remove_event_listener_with_callback_and_bool(
+                name,
+                callback.as_ref().unchecked_ref(),
+                *capture,
+            );
         }
+        if let Some((observer, _)) = &self.disconnect_observer {
+            observer.disconnect();
+        }
+        let mut projection = self.projection.borrow_mut();
         projection.release_drag();
         projection.root.remove();
     }
