@@ -32,7 +32,6 @@ export async function checkProductionCanvas({url, send, evaluate, output, verify
     if (!linear8) {
       assert.deepEqual(result.errors, [], `${name} WebGPU errors`);
       assert.equal(result.readable, !['direct', 'translucent', 'layer'].includes(name));
-      assert.equal(result.slugBytes > 0, name === 'slug');
     }
     const shot = await send('Page.captureScreenshot', {format:'png', clip:{x:0,y:0,width,height,scale:1}});
     await writeFile(new URL(`${name}.png`, output), Buffer.from(shot.data, 'base64'));
@@ -60,7 +59,11 @@ export async function checkProductionCanvas({url, send, evaluate, output, verify
     rows.push({name, ...result, adapter, probes});
   }
 
-  const probes = name => rows.find(row => row.name === name).probes;
+  const row = name => rows.find(candidate => candidate.name === name);
+  // Bitmap text can still use Slug component chrome in the same scene.
+  assert.ok(row('slug').slugBytes > row('readable').slugBytes,
+    'Slug text adds uploads beyond component chrome');
+  const probes = name => row(name).probes;
   const dark = probes('readable');
   close(dark.surface[0], byte(0.0394));
   close(dark.fill[0], byte(0.0905), 2);
