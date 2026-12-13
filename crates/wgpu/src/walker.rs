@@ -1943,6 +1943,7 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
         supports_disabled_layers,
         preedit,
         snapshot,
+        None,
     )
 }
 
