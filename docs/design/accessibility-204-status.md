@@ -1,5 +1,11 @@
 # Accessibility acceptance audit (#204)
 
+The [bounded default-DOM AX coverage report](../reports/dom-a11y-204/README.md)
+builds on #606 and adds trusted keyboard checks for the existing contrast recipe.
+Full Chrome 158 passed at both tested zoom levels. The report includes the
+reproducible host bundle and compressed measurements. Physical screen-reader
+announcements, the remaining P0 screens and #605's native work remain open.
+
 Later implementation: the [selectable DOM contrast palette report](../reports/contrast-204/README.md)
 advances the palette row after #707/#729 using `WebApp` and an opt-in CSS recipe.
 The audit below is the historical #707 baseline, not the current implementation
