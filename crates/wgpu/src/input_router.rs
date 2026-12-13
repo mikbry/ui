@@ -113,6 +113,8 @@
 //! `CanvasApp::apply_tab_press` does today for its no-modal case.
 
 mod generic_dialog;
+#[cfg(not(target_arch = "wasm32"))]
+mod toast;
 pub use generic_dialog::{WgpuDialogCloseRequest, WgpuDialogGeneration};
 
 use std::collections::HashMap;
@@ -356,6 +358,8 @@ pub struct InputRouter {
     /// (review P2#1). `CursorMoved`/`CursorLeft`/the eventual release all
     /// consult this flag instead of `armed()`.
     gesture_owned: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    toast_press: Option<toast::ToastPress>,
     /// The nodes popped by *internal* dismissals this event and not yet
     /// claimed, each paired with its own *final* focus destination —
     /// not necessarily the trigger it was popped with, see this type's
@@ -496,6 +500,7 @@ impl InputRouter {
             // Cancel the arm while retaining ownership of the matching release.
             self.pointer.cancel();
         }
+        self.cancel_toast_press();
         self.reconcile_overlay_push(node, was_already_topmost, &dropped);
     }
 
@@ -1230,7 +1235,19 @@ impl InputRouter {
         RouteOutcome::from_consumed(self.gesture_owned)
     }
 
+    fn cancel_toast_press(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.toast_press.take().is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
     pub fn route_cursor_left(&mut self) -> RouteOutcome {
+        self.cancel_toast_press();
         // Same event-granularity staleness bound as `route_cursor_moved`'s
         // own clear, just above (review, this round).
         self.clear_dismissed();
@@ -1266,6 +1283,7 @@ impl InputRouter {
     /// `sync_after_route` — already called after every `route`/
     /// `route_key_with_hits` — picks it up with no further wiring.
     pub fn route_focus_lost(&mut self) -> RouteOutcome {
+        self.cancel_toast_press();
         // Same event-granularity staleness bound as `route_pointer_input`'s
         // own clear — a `wasm32` DOM host calls this directly, bypassing
         // `route`'s own clear.
@@ -1310,6 +1328,7 @@ impl InputRouter {
         // clear — this is the real neutral entry point an outside-press
         // dismissal (`dismiss_top`, below) goes through, and a `wasm32` DOM
         // host calls it directly, bypassing `route`'s own clear.
+        self.cancel_toast_press();
         self.clear_dismissed();
         if pressed && self.top_dialog().is_some() && !self.pointer.is_cursor_present() {
             self.pointer.cancel();
@@ -1838,6 +1857,9 @@ impl InputRouter {
             // Escape claimed here too.
             true
         } else {
+            if self.cancel_toast_press() {
+                return true;
+            }
             let had_armed = self.pointer.armed().is_some();
             // Clears `armed` (stops the click from firing) but not
             // `gesture_owned` — a still-held mouse button's remaining

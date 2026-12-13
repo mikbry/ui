@@ -75,6 +75,7 @@ impl InputRouter {
         );
         self.last_dismissed.retain(|(id, _)| *id != node);
         self.dialog_dismissed = None;
+        self.cancel_toast_press();
         self.pointer.cancel();
         self.blur_text();
         self.trap_focus = (opened.focus != node).then_some(opened.focus);

@@ -207,6 +207,8 @@ pub use textarea::{
     byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
     scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use toast::toast_rows;
 pub use toast::{toast_history, toast_stack};
 pub(crate) use toggle::measure_label_width;
 pub use toggle::{toggle, toggle_with_label, ToggleRegions, TOGGLE_LABEL_GAP_PX};
