@@ -63,7 +63,10 @@ retains phase on that source and that the reduced response averages it.
 Matching RGBA and BGRA sRGB textures also average black and red to an
 sRGB byte near 188. The corresponding BGRA UNORM value is near 128.
 A mixed linear RGBA to sRGB BGRA pair matches the full-resolution output
-byte for byte.
+byte for byte. A half-coverage BGRA sRGB fixture checks that the new format
+preserves the premultiplied-alpha contract used by AppKit vibrancy (#558).
+The host snapshot tier operates on host GPU textures. AppKit's
+`NSVisualEffectView` continues to supply behind-window vibrancy.
 
 ```sh
 cargo test --locked -p mikui-wgpu --features gpu-tests --lib embedded_half_resolution -- --nocapture --test-threads=1

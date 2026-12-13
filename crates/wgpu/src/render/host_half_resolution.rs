@@ -265,6 +265,37 @@ fn embedded_half_resolution_averages_matching_rgba_and_bgra_in_linear_light() {
 }
 
 #[test]
+fn embedded_half_resolution_preserves_premultiplied_alpha_in_bgra_srgb() {
+    let host = OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
+    let device = host.device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let (snapshot, target) = targets(device, SIZE, format);
+    // 188 sRGB encodes about 0.5 linear red. The alternating texels
+    // have equal half coverage, so reducing them yields 0.25 red and
+    // retains 0.5 alpha. sRGB applies to RGB only.
+    upload(&host, &snapshot, |x, _| {
+        [0, 0, if x % 2 == 0 { 188 } else { 0 }, 128]
+    });
+
+    let mut scene = Scene::new(Size::new(SIZE.0 as f32, SIZE.1 as f32));
+    scene.push(Primitive::Backdrop(Backdrop {
+        rect: rect(240.0, 100.0, 960.0, 720.0),
+        corner_radii: CornerRadii::all(0.0),
+        blur_radius: 128.0,
+        tint: Color::TRANSPARENT,
+    }));
+    let mut renderer = EmbeddedRenderer::new(device, format, EmbeddedColorSpace::Linear);
+    let reduced = render(&host, &mut renderer, &snapshot, &target, &scene, HALF);
+    assert_eq!(renderer.backdrop_scratch_bytes(), FULL_BYTES / 2);
+    for x in [900, 901] {
+        let pane = pixel(&reduced, SIZE.0, x, 400);
+        assert!(pane[2].abs_diff(137) <= 1, "premultiplied red: {pane:?}");
+        assert_eq!([pane[0], pane[1], pane[3]], [0, 0, 128]);
+    }
+    assert_eq!(pixel(&reduced, SIZE.0, 100, 400), [255, 0, 0, 255]);
+}
+
+#[test]
 fn embedded_half_resolution_shares_only_the_first_eligible_radius_per_call() {
     let host = OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
     let device = host.device();
