@@ -8,6 +8,12 @@ hook and the existing renderer counters. The only Rust addition is the host's
 The live host, renderer, gameplay, field-guide #203, and #253 walker caching
 are unchanged. This host builds immediate scenes without an AppTree/WalkCache.
 
+A [disposable CPU preparation follow-up](cpu-preparation/README.md) retains
+five uninstrumented anchor/probe pairs per text lane on actual Metal at a later
+revision. Its disjoint sidecars, full validation and host-load visibility
+limitation are separate from this preserved capture; production hooks are
+unchanged.
+
 **Local result:** preparation / encode dominates the measured CPU time. In
 this short Slug capture, warm CPU p95 was 0.505 / 0.479 ms before / after the
 mutation, and the 0.367 ms mutation frame caused no Slug geometry upload.
