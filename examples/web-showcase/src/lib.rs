@@ -1,3 +1,6 @@
+#[cfg(target_arch = "wasm32")]
+mod resizable;
+
 use showcase_common::create_showcase_ui;
 use wasm_bindgen::prelude::*;
 
