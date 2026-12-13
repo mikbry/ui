@@ -34,6 +34,10 @@ pub struct GuardedBidiText {
 }
 
 impl GuardedBidiText {
+    pub(crate) fn paint_runs(&self) -> &[mikui_text::LayoutRun] {
+        &self.paint_runs
+    }
+
     pub fn layout(&self) -> &BidiLayout {
         &self.layout
     }

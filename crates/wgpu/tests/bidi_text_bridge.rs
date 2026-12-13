@@ -49,6 +49,223 @@ fn setup(size: f32) -> (Arc<CompositeTextSystem>, LayoutSpec, mikui_text::FontId
     )
 }
 
+fn label_options(system: &dyn TextSystem) -> mikui_wgpu::WalkOptions<'_> {
+    static EMPTY: std::sync::LazyLock<std::collections::HashMap<mikui_runtime::NodeId, f32>> =
+        std::sync::LazyLock::new(std::collections::HashMap::new);
+    mikui_wgpu::WalkOptions {
+        viewport: Size::new(512.0, 192.0),
+        theme: mikui_wgpu::theme::WgpuTheme::light(),
+        text_system: system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &EMPTY,
+        hovered_node: None,
+        armed_node: None,
+        focused_node: None,
+        root_backdrop: None,
+        blend_space: mikui_wgpu::components::BlendSpace::SrgbDirect,
+    }
+}
+
+fn assert_label_fallback(
+    tree: &mikui_runtime::AppTree,
+    options: &mikui_wgpu::WalkOptions<'_>,
+    system: Arc<CompositeTextSystem>,
+    candidates: &[mikui_text::FontId],
+    scope: mikui_wgpu::retained_label::RootLabelScope,
+) {
+    use mikui_wgpu::retained_label::walk_root_label;
+    let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+    let epoch = tree.epoch();
+    let revision = system.font_registry_revision();
+    let ordinary =
+        mikui_wgpu::walker::walk_app_tree_with_snapshot(tree, &registry, options).unwrap();
+    let result = walk_root_label(
+        tree,
+        &registry,
+        options,
+        system.clone(),
+        candidates,
+        ParagraphDirection::Auto,
+        scope,
+    )
+    .unwrap();
+    assert!(result.shaped.is_none());
+    assert_eq!(
+        result.walk, ordinary.0,
+        "complete measurement AND paint fallback"
+    );
+    for node in ordinary.0.layouts {
+        assert_eq!(
+            result.snapshot.layout.get(node.node),
+            ordinary.1.layout.get(node.node)
+        );
+    }
+    assert_eq!(tree.epoch(), epoch);
+    assert_eq!(system.font_registry_revision(), revision);
+}
+
+#[test]
+fn ordinary_label_negative_controls_select_complete_original_walk() {
+    use mikui_core::components::{Label, Mikui, Text, View};
+    use mikui_text::HintingMode;
+    use mikui_wgpu::retained_label::RootLabelScope;
+    let (system, spec, lato) = setup(23.0);
+    for source in [
+        MIXED,
+        "aאבz",
+        "a🦀z",
+        "a\nz",
+        "",
+        " ",
+        "a\u{a0}",
+        "a\tb",
+        "ب\u{200d}ت",
+        "a\u{064e}",
+        "ب\u{301}",
+        "\u{2067}\u{2069}",
+    ] {
+        for class in [
+            "p-4 text-center",
+            "p-4 font-bold",
+            "p-4 tracking-tight",
+            "p-4 border",
+            "p-4 h-4",
+            "p-4 w-4",
+            "p-4 sm:hidden",
+            "p-4 unknown",
+        ] {
+            let app = Mikui::new().child(Label::new(source).class(class));
+            assert_label_fallback(
+                app.tree(),
+                &label_options(&*system),
+                system.clone(),
+                &[spec.font_id],
+                RootLabelScope::default(),
+            );
+        }
+        if source != MIXED || !cfg!(feature = "slug") {
+            let app = Mikui::new().child(Label::new(source).class("p-4"));
+            assert_label_fallback(
+                app.tree(),
+                &label_options(&*system),
+                system.clone(),
+                &[spec.font_id],
+                RootLabelScope::default(),
+            );
+        }
+    }
+    let app = Mikui::new().child(Label::new(MIXED).class("p-4"));
+    for scope in [
+        RootLabelScope {
+            device_pixel_ratio: 2.0,
+            ..Default::default()
+        },
+        RootLabelScope {
+            device_pixel_ratio: f32::NAN,
+            ..Default::default()
+        },
+        RootLabelScope {
+            hinting: HintingMode::Light,
+            ..Default::default()
+        },
+        RootLabelScope {
+            clip: Some(Rect::new(Point::new(0.0, 0.0), Size::new(9999.0, 9999.0))),
+            ..Default::default()
+        },
+    ] {
+        assert_label_fallback(
+            app.tree(),
+            &label_options(&*system),
+            system.clone(),
+            &[spec.font_id],
+            scope,
+        );
+    }
+    for candidates in [&[][..], &[lato][..], &[mikui_text::FontId::BITMAP][..]] {
+        assert_label_fallback(
+            app.tree(),
+            &label_options(&*system),
+            system.clone(),
+            candidates,
+            RootLabelScope::default(),
+        );
+    }
+    let (other, _, _) = setup(23.0);
+    assert_label_fallback(
+        app.tree(),
+        &label_options(&*other),
+        system.clone(),
+        &[spec.font_id],
+        RootLabelScope::default(),
+    );
+    for viewport in [Size::new(50.0, 192.0), Size::new(512.0, 20.0)] {
+        let options = mikui_wgpu::WalkOptions {
+            viewport,
+            ..label_options(&*system)
+        };
+        assert_label_fallback(
+            app.tree(),
+            &options,
+            system.clone(),
+            &[spec.font_id],
+            RootLabelScope::default(),
+        );
+    }
+    // Root and child scopes each independently force complete fallback.
+    for root_scope in [true, false] {
+        let (mut tree, _) = Mikui::new()
+            .child(Label::new(MIXED).class("p-4"))
+            .into_parts();
+        let node = if root_scope {
+            tree.root()
+        } else {
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        for transform in [
+            mikui_runtime::Transform {
+                rotation: 0.1,
+                ..Default::default()
+            },
+            mikui_runtime::Transform {
+                scale: 2.0,
+                ..Default::default()
+            },
+            mikui_runtime::Transform {
+                opacity: 0.5,
+                ..Default::default()
+            },
+        ] {
+            tree.get_mut(node).unwrap().transform = transform;
+            assert_label_fallback(
+                &tree,
+                &label_options(&*system),
+                system.clone(),
+                &[spec.font_id],
+                RootLabelScope::default(),
+            );
+        }
+    }
+    for app in [
+        Mikui::new().child(View::new().class("p-4").child(Label::new(MIXED))),
+        Mikui::new()
+            .child(Label::new(MIXED))
+            .child(Text::new("sibling")),
+        Mikui::new().child(Text::from_markup("<b>rich</b>").class("p-4")),
+    ] {
+        assert_label_fallback(
+            app.tree(),
+            &label_options(&*system),
+            system.clone(),
+            &[spec.font_id],
+            RootLabelScope::default(),
+        );
+    }
+}
+
 #[test]
 fn guarded_refusal_preserves_original_source_registry_and_bitmap_degradation() {
     let (system, spec, lato) = setup(23.0);
@@ -188,7 +405,7 @@ mod shaped {
             .collect()
     }
     // Raw pinned SFNT table metrics, independent of the provider/template.
-    fn metrics(size: f32) -> (f32, f32, f32) {
+    fn metrics(size: f32, leading: f32) -> (f32, f32, f32) {
         let u16be = |p| u16::from_be_bytes(FONT[p..p + 2].try_into().unwrap());
         let mut hhea = 0;
         let mut head = 0;
@@ -206,10 +423,10 @@ mod shaped {
         let scale = size / 1000.0;
         let a = i16::from_be_bytes(FONT[hhea + 4..hhea + 6].try_into().unwrap()) as f32 * scale;
         let d = -(i16::from_be_bytes(FONT[hhea + 6..hhea + 8].try_into().unwrap()) as f32) * scale;
-        (a, d, a + (80.0 - a - d) / 2.0)
+        (a, d, a + (leading - a - d) / 2.0)
     }
     fn reference(source: &str, spec: &LayoutSpec, oracle: &str) -> Vec<LayoutRun> {
-        let (a, d, baseline) = metrics(spec.font_size_px);
+        let (a, d, baseline) = metrics(spec.font_size_px, spec.line_height_px);
         let scale = spec.font_size_px / 1000.0;
         let mut pen = 0;
         rows(oracle)
@@ -258,7 +475,10 @@ mod shaped {
             expected.iter().map(|r| r[2]).sum::<i32>() as f32 * scale,
         );
         assert_eq!(layout.lines.len(), 1);
-        near(layout.lines[0].baseline_px, metrics(spec.font_size_px).2);
+        near(
+            layout.lines[0].baseline_px,
+            metrics(spec.font_size_px, spec.line_height_px).2,
+        );
         let glyphs: Vec<_> = layout
             .runs
             .iter()
@@ -285,6 +505,42 @@ mod shaped {
                 origin,
                 color: Color::rgb(0.0, 0.0, 0.0),
             });
+        }
+        scene
+    }
+    // Independent fixture rows, placed with the retained contract's f32 order:
+    // accumulate scaled advances, then add box origin, pen and offset. Folding
+    // integer font-unit sums/offsets before scaling changes low bits at ordinary
+    // sizes and can cross an RGBA quantization boundary on Lavapipe. Keep the
+    // reference glyphs zero-offset and absolute, avoiding a second reassociation
+    // through their per-glyph run origins. No bridge output supplies positions.
+    fn reference_at_origin(
+        source: &str,
+        spec: &LayoutSpec,
+        oracle: &str,
+        origin: Point,
+        color: Color,
+    ) -> Scene {
+        let mut runs = reference(source, spec, oracle);
+        let mut visible = runs.iter_mut();
+        let scale = spec.font_size_px / 1000.0;
+        let baseline = metrics(spec.font_size_px, spec.line_height_px).2;
+        let mut pen = 0.0;
+        for r in rows(oracle) {
+            let x = origin.x + pen + r[4] as f32 * scale;
+            let y = origin.y + baseline - r[5] as f32 * scale;
+            pen += r[2] as f32 * scale;
+            if r[0] != 1 {
+                let run = visible.next().unwrap();
+                run.origin_x_px = x;
+                run.line_y_baseline_px = y;
+            }
+        }
+        let mut scene = retained(&runs, Point::new(0.0, 0.0));
+        for primitive in &mut scene.primitives {
+            if let Primitive::PositionedText { color: c, .. } = primitive {
+                *c = color;
+            }
         }
         scene
     }
@@ -372,6 +628,275 @@ mod shaped {
                     .filter(|g| g.glyph_id != 1)
                     .collect();
                 assert_eq!(painted, measured);
+            }
+        }
+    }
+    #[test]
+    fn normal_label_entry_shares_measured_runs_and_accessible_source_identity() {
+        use mikui_core::components::{Label, Mikui, Text};
+        use mikui_wgpu::retained_label::{walk_root_label, RootLabelScope};
+        for class in ["p-4", "p-4 text-2xl", "p-4 text-4xl"] {
+            let size = if class.ends_with("2xl") {
+                24.0
+            } else if class.ends_with("4xl") {
+                36.0
+            } else {
+                14.0
+            };
+            let (system, mut spec, lato) = setup(size);
+            let options = label_options(&*system);
+            spec.line_height_px = if size == 14.0 { 21.0 } else { size * 1.25 };
+            for &(source, oracle) in CASES {
+                for app in [
+                    Mikui::new().child(Label::new(source).for_id("source-control").class(class)),
+                    Mikui::new().child(
+                        Text::new(source)
+                            .variant(mikui_runtime::TextVariant::Label)
+                            .class(class),
+                    ),
+                ] {
+                    let tree = app.tree();
+                    let node = tree.get(tree.root()).unwrap().children[0];
+                    let result = walk_root_label(
+                        tree,
+                        &mikui_wgpu::WgpuRendererRegistry::with_defaults(),
+                        &options,
+                        system.clone(),
+                        &[lato, spec.font_id],
+                        ParagraphDirection::Auto,
+                        RootLabelScope::default(),
+                    )
+                    .unwrap();
+                    let shaped = result
+                        .shaped
+                        .as_ref()
+                        .expect("ordinary Label/Text must enter shaping");
+                    let measured = shaped.layout().measured();
+                    geometry(measured, source, &spec, oracle);
+                    let painted: Vec<_> = result
+                        .walk
+                        .scene
+                        .primitives
+                        .iter()
+                        .flat_map(|p| match p {
+                            Primitive::PositionedText { run, .. } => run.glyphs.iter(),
+                            _ => panic!("isolated plain root run"),
+                        })
+                        .collect();
+                    assert_eq!(
+                        painted,
+                        measured
+                            .runs
+                            .iter()
+                            .flat_map(|r| &r.glyphs)
+                            .filter(|g| g.glyph_id != 1)
+                            .collect::<Vec<_>>()
+                    );
+                    let rect = result.snapshot.layout.get(node).unwrap();
+                    near(rect.origin.x, 0.0);
+                    near(rect.origin.y, 0.0);
+                    near(
+                        rect.size.width,
+                        options.viewport.width + mikui_layout::WIDTH_RECOVERY_EPSILON_PX,
+                    );
+                    near(rect.size.height, measured.block_height_px + 32.0);
+                    let Primitive::PositionedText { origin, color, .. } =
+                        result.walk.scene.primitives[0]
+                    else {
+                        panic!("root run")
+                    };
+                    assert_eq!(origin, Point::new(16.0, 16.0));
+                    assert_eq!(
+                        origins(&direct(&result.walk.scene, &*system)),
+                        origins(&direct(
+                            &reference_at_origin(source, &spec, oracle, origin, color),
+                            &*system
+                        )),
+                        "exact f32 origins from independent fixture rows"
+                    );
+                    assert_eq!(
+                        result.walk.scene,
+                        shaped.scene(origin, options.viewport, color).unwrap()
+                    );
+                    let access =
+                        mikui_a11y::compute_accessibility_tree(tree, &result.snapshot.layout);
+                    let accessible = access.get(node).unwrap();
+                    assert_eq!(accessible.name.as_deref(), Some(source));
+                    assert_eq!(accessible.id, node);
+                    assert_eq!(accessible.bounds, rect);
+                    assert!(!accessible.focusable);
+                    assert_eq!(shaped.layout().source(), source);
+                    let ordinary = mikui_wgpu::walk_app_tree(
+                        tree,
+                        &mikui_wgpu::WgpuRendererRegistry::with_defaults(),
+                        &options,
+                    )
+                    .unwrap();
+                    assert!(ordinary
+                        .scene
+                        .primitives
+                        .iter()
+                        .all(|p| matches!(p, Primitive::Text(_))));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn normal_body_text_preserves_latin_ligatures_and_invisible_source_controls() {
+        use mikui_core::components::{Mikui, Text};
+        use mikui_wgpu::retained_label::{walk_root_label, RootLabelScope};
+        let (system, spec, lato) = setup(16.0);
+        for source in ["éffi", "a\u{2067}ب\u{2069} z"] {
+            let app = Mikui::new()
+                .child(Text::new(source).class("px-4 py-8 leading-none text-muted-foreground"));
+            let options = label_options(&*system);
+            let result = walk_root_label(
+                app.tree(),
+                &mikui_wgpu::WgpuRendererRegistry::with_defaults(),
+                &options,
+                system.clone(),
+                &[lato, spec.font_id],
+                ParagraphDirection::Auto,
+                RootLabelScope::default(),
+            )
+            .unwrap();
+            let shaped = result
+                .shaped
+                .as_ref()
+                .expect("ordinary body Text must enter shaping");
+            let measured = shaped.layout().measured();
+            assert_eq!(measured.line_height_px, 16.0);
+            assert!(measured.runs.iter().all(|r| r.font_size_px == 16.0));
+            assert_eq!(shaped.layout().source(), source);
+            let ranges = shaped.layout().source_ranges();
+            assert_eq!(ranges.first().unwrap().0.start, 0);
+            assert_eq!(ranges.last().unwrap().0.end, source.len());
+            assert_eq!(ranges.last().unwrap().1.end, source.chars().count());
+            assert!(ranges
+                .windows(2)
+                .all(|r| r[0].0.end == r[1].0.start && r[0].1.end == r[1].1.start));
+            if source == "éffi" {
+                assert!(ranges
+                    .iter()
+                    .any(|(bytes, scalars)| &source[bytes.clone()] == "ffi" && scalars.len() == 3));
+            } else {
+                for control in ['\u{2067}', '\u{2069}'] {
+                    let (byte, _) = source.char_indices().find(|(_, c)| *c == control).unwrap();
+                    let scalar = source[..byte].chars().count() as u32;
+                    assert!(measured
+                        .runs
+                        .iter()
+                        .flat_map(|r| &r.glyphs)
+                        .all(|g| g.cluster != scalar));
+                }
+            }
+            let node = app.tree().get(app.tree().root()).unwrap().children[0];
+            let access =
+                mikui_a11y::compute_accessibility_tree(app.tree(), &result.snapshot.layout);
+            assert_eq!(access.get(node).unwrap().name.as_deref(), Some(source));
+            let Primitive::PositionedText { origin, color, .. } = result.walk.scene.primitives[0]
+            else {
+                panic!("root run")
+            };
+            assert_eq!(origin, Point::new(16.0, 32.0));
+            assert_eq!(
+                result.walk.scene,
+                shaped.scene(origin, options.viewport, color).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn normal_label_cannot_use_legacy_width_recovery_slack_to_avoid_fallback() {
+        use mikui_core::components::{Label, Mikui};
+        use mikui_wgpu::retained_label::RootLabelScope;
+        let (system, mut spec, _) = setup(14.0);
+        spec.line_height_px = 21.0;
+        let bridge = prepare_bidi_text(
+            system.clone(),
+            MIXED,
+            &spec,
+            None,
+            None,
+            &[spec.font_id],
+            ParagraphDirection::Auto,
+        )
+        .unwrap();
+        let app = Mikui::new().child(Label::new(MIXED).class("p-4"));
+        let options = mikui_wgpu::WalkOptions {
+            viewport: Size::new(
+                bridge.layout().measured().logical_width_px + 32.0
+                    - mikui_layout::WIDTH_RECOVERY_EPSILON_PX / 2.0,
+                192.0,
+            ),
+            ..label_options(&*system)
+        };
+        assert_label_fallback(
+            app.tree(),
+            &options,
+            system.clone(),
+            &[spec.font_id],
+            RootLabelScope::default(),
+        );
+    }
+
+    #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+    #[test]
+    fn actual_normal_label_root_readbacks_and_negative_offsets() {
+        use mikui_core::components::{Label, Mikui};
+        use mikui_wgpu::retained_label::{walk_root_label, RootLabelScope};
+        let (host, mut renderer) = super::gpu::host();
+        for (class, size) in [
+            ("p-4", 14.0),
+            ("p-4 text-2xl", 24.0),
+            ("p-4 text-4xl", 36.0),
+        ] {
+            let (system, mut spec, lato) = setup(size);
+            let options = label_options(&*system);
+            spec.line_height_px = if size == 14.0 { 21.0 } else { size * 1.25 };
+            for &(source, oracle) in CASES {
+                let app = Mikui::new().child(Label::new(source).class(class));
+                let result = walk_root_label(
+                    app.tree(),
+                    &mikui_wgpu::WgpuRendererRegistry::with_defaults(),
+                    &options,
+                    system.clone(),
+                    &[lato, spec.font_id],
+                    ParagraphDirection::Auto,
+                    RootLabelScope::default(),
+                )
+                .unwrap();
+                assert!(result.shaped.is_some());
+                let Primitive::PositionedText { origin, color, .. } =
+                    result.walk.scene.primitives[0]
+                else {
+                    panic!("root run")
+                };
+                let reference = reference_at_origin(source, &spec, oracle, origin, color);
+                let expected = super::gpu::draw(&host, &mut renderer, &reference, &*system);
+                assert!(expected.iter().step_by(4).filter(|&&c| c < 240).count() > 30);
+                super::shaped_frame::assert_same_frame(
+                    &expected,
+                    &super::gpu::draw(&host, &mut renderer, &result.walk.scene, &*system),
+                );
+                if source == MIXED {
+                    for factor in [0.0, -1.0, 2.0] {
+                        let mut wrong = result.walk.scene.clone();
+                        for p in &mut wrong.primitives {
+                            if let Primitive::PositionedText { run, .. } = p {
+                                for g in &mut Arc::make_mut(run).glyphs {
+                                    g.x_offset_px *= factor;
+                                    g.y_offset_px *= factor;
+                                }
+                            }
+                        }
+                        assert_ne!(
+                            expected,
+                            super::gpu::draw(&host, &mut renderer, &wrong, &*system)
+                        );
+                    }
+                }
             }
         }
     }
@@ -544,6 +1069,34 @@ mod gpu {
             });
         }
         let pixels = draw(&host, &mut renderer, &scene, &*system);
+        assert!(pixels.iter().step_by(4).filter(|&&c| c < 240).count() > 40);
+
+        // The ordinary-label entry must also paint the complete original
+        // source through the normal widget path when shaping refuses it.
+        use mikui_core::components::{Label, Mikui};
+        use mikui_wgpu::retained_label::{walk_root_label, RootLabelScope};
+        let app = Mikui::new().child(Label::new(source).class("p-4"));
+        let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+        let options = label_options(&*system);
+        let result = walk_root_label(
+            app.tree(),
+            &registry,
+            &options,
+            system.clone(),
+            &[spec.font_id],
+            ParagraphDirection::Auto,
+            RootLabelScope::default(),
+        )
+        .unwrap();
+        assert!(result.shaped.is_none());
+        assert_eq!(
+            result.walk,
+            mikui_wgpu::walk_app_tree(app.tree(), &registry, &options).unwrap()
+        );
+        assert!(
+            matches!(&result.walk.scene.primitives[..], [Primitive::Text(text)] if text.content == source)
+        );
+        let pixels = draw(&host, &mut renderer, &result.walk.scene, &*system);
         assert!(pixels.iter().step_by(4).filter(|&&c| c < 240).count() > 40);
     }
 }

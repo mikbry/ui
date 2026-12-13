@@ -1622,6 +1622,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
 struct RegisteredLayoutMeasure<'a> {
     leaf: &'a WgpuLeafMeasure<'a>,
     registry: &'a WgpuRendererRegistry,
+    label: Option<&'a PreparedLabel<'a>>,
 }
 
 impl LeafMeasure for RegisteredLayoutMeasure<'_> {
@@ -1632,6 +1633,15 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
+        if let Some(label) = self.label {
+            // Preserve the ordinary Text box policy (offered width when
+            // bounded), using only the prepared run for intrinsic width and
+            // line height. The root-label caller rejects any non-fitting line.
+            return Measured::new(
+                max_width_px.unwrap_or(label.measured.logical_width_px),
+                label.measured.block_height_px,
+            );
+        }
         self.leaf
             .measure_text(content, variant, style, max_width_px)
     }
@@ -1801,6 +1811,7 @@ pub fn walk_app_tree_with_snapshot(
         false,
         None,
         Some(&mut snapshot),
+        None,
     )?;
     Ok((
         output,
@@ -1932,6 +1943,7 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
         supports_disabled_layers,
         preedit,
         snapshot,
+        None,
     )
 }
 
@@ -2367,9 +2379,42 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<No
     out
 }
 
+pub(crate) struct PreparedLabel<'a> {
+    pub node: NodeId,
+    pub measured: &'a mikui_text::TextLayout,
+    pub paint_runs: &'a [mikui_text::LayoutRun],
+}
+
+// Only the checked single-root-label projection supplies this state. Default
+// walks, caches, snapshot ingress and all editable nodes always pass None.
+#[cfg(feature = "opentype-shaping")]
+pub(crate) fn walk_prepared_label(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    label: &PreparedLabel<'_>,
+) -> Result<(WalkOutput, WalkSnapshot), MikuiError> {
+    let mut snapshot = None;
+    let (output, _) = walk_app_tree_inner_with_snapshot(
+        WalkTree::Read(tree),
+        registry,
+        options,
+        None,
+        false,
+        None,
+        Some(&mut snapshot),
+        Some(label),
+    )?;
+    Ok((
+        output,
+        snapshot.expect("successful label walk captures layout"),
+    ))
+}
+
 struct WalkLayout<'a> {
     geometry: &'a mikui_layout::LayoutResult,
     text_measure: &'a WgpuLeafMeasure<'a>,
+    label: Option<&'a PreparedLabel<'a>>,
 }
 
 fn walk_app_tree_inner(
@@ -2388,9 +2433,11 @@ fn walk_app_tree_inner(
         supports_disabled_layers,
         preedit,
         None,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)] // Private per-walk prepared geometry; public options stay compatible.
 fn walk_app_tree_inner_with_snapshot(
     source: WalkTree<'_>,
     registry: &WgpuRendererRegistry,
@@ -2399,6 +2446,7 @@ fn walk_app_tree_inner_with_snapshot(
     supports_disabled_layers: bool,
     preedit: Option<PreeditPaint<'_>>,
     snapshot: Option<&mut Option<WalkSnapshot>>,
+    label: Option<&PreparedLabel<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
@@ -2429,6 +2477,7 @@ fn walk_app_tree_inner_with_snapshot(
     let registered_measure = RegisteredLayoutMeasure {
         leaf: &measure,
         registry,
+        label,
     };
     let (tree, mut layout_result) = match source {
         WalkTree::Read(tree) => (
@@ -2551,6 +2600,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &WalkLayout {
                     geometry: &layout_result,
                     text_measure: &measure,
+                    label,
                 },
                 0.0,
                 &mut layouts,
@@ -4266,7 +4316,18 @@ fn render_text(
     // `tessellate_text` derives its own `max_lines` from that height later
     // — same text system, same spec, same width, so the two can never
     // disagree.
-    if let Some(rich) = ctx.tree.rich_text(node.id) {
+    if let Some(label) = layout.label.filter(|label| label.node == node.id) {
+        ctx.scene.primitives.extend(
+            label
+                .paint_runs
+                .iter()
+                .map(|run| Primitive::PositionedText {
+                    run: Arc::new(run.clone()),
+                    origin: content_rect.origin,
+                    color,
+                }),
+        );
+    } else if let Some(rich) = ctx.tree.rich_text(node.id) {
         let rich_layout = layout
             .text_measure
             .prepare_rich_text(rich, text.variant, style)
@@ -5422,7 +5483,7 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
 /// ratio call (its own 14px special-case included) — folded in here as the
 /// `else` branch rather than duplicated, per that function's own doc for
 /// why it isn't just `font_size * 1.25` outright.
-fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle) -> f32 {
+pub(crate) fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle) -> f32 {
     if style.leading_none {
         font_size
     } else {
