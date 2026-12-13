@@ -17,6 +17,9 @@ const canvasGeometry = process.env.CHECKBOX_GEOMETRY ?? 'measured';
 assert(['measured', 'legacy'].includes(canvasGeometry), 'known canvas geometry');
 const canvasPaint = process.env.CHECKBOX_PAINT ?? 'legacy';
 assert(['measured', 'legacy'].includes(canvasPaint), 'known canvas paint');
+const canvasIndicator = process.env.CHECKBOX_INDICATOR ?? 'legacy';
+assert(['reference', 'legacy'].includes(canvasIndicator), 'known canvas indicator');
+assert(canvasIndicator === 'legacy' || canvasPaint === 'measured', 'indicator requires measured paint');
 const hash = data => createHash('sha256').update(data).digest('hex');
 const report = {
   status: 'incomplete', revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -24,8 +27,9 @@ const report = {
   canvasLane,
   canvasGeometry,
   canvasPaint,
+  canvasIndicator,
   environment: { platform: process.platform, arch: process.arch, chromeExtraArgs: process.env.CHROME_EXTRA_ARGS ?? '',
-    vulkanIcd: process.env.VK_ICD_FILENAMES ?? null },
+    vulkanIcd: process.env.VK_ICD_FILENAMES ?? null, origin: `http://127.0.0.1:${port}` },
   geometryMethod: 'compositor midlines, exact RGB byte differences from uniform background; centered extent and four screenshot negative controls',
   geometryRequired: process.env.CHECKBOX_REQUIRE_GEOMETRY === '1',
   canvasVisualParity: 'not-established',
@@ -88,7 +92,7 @@ try {
   await save();
   for (const theme of ['light', 'dark']) for (const pane of ['shadcn', 'mikui', 'webgpu']) {
     console.log(`Measuring Checkbox ${pane}-${theme}`);
-    const record = await withPage(`http://127.0.0.1:${port}/${pane}.html?theme=${theme}&checkboxText=${canvasLane}&checkboxGeometry=${canvasGeometry}&checkboxPaint=${canvasPaint}&checkboxEvidence=1`, async cdp => {
+    const record = await withPage(`http://127.0.0.1:${port}/${pane}.html?theme=${theme}&checkboxText=${canvasLane}&checkboxGeometry=${canvasGeometry}&checkboxPaint=${canvasPaint}&checkboxIndicator=${canvasIndicator}&checkboxEvidence=1`, async cdp => {
       report.browser ??= await cdp.send('Browser.getVersion');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 2400, deviceScaleFactor: 1, mobile: false });
       const lane = pane === 'webgpu' ? await evaluate(cdp, `({
@@ -178,7 +182,14 @@ try {
           states: s.els?.map(e => ({ checked: e.checked ?? e.getAttribute('aria-checked') === 'true',
             mixed: e.indeterminate ?? e.getAttribute('aria-checked') === 'mixed', disabled: e.disabled,
             focusVisible: e.matches(':focus-visible'), width: e.getBoundingClientRect().width,
-            height: e.getBoundingClientRect().height, appearance: getComputedStyle(e).appearance })),
+            height: e.getBoundingClientRect().height, appearance: getComputedStyle(e).appearance,
+            indicator: e.querySelector('svg') ? (() => {
+              const svg = e.querySelector('svg'), css = getComputedStyle(svg);
+              return { path: svg.querySelector('path')?.getAttribute('d'), viewBox: svg.getAttribute('viewBox'),
+                width: svg.getBoundingClientRect().width, height: svg.getBoundingClientRect().height,
+                color: css.color, strokeWidth: css.strokeWidth, cap: css.strokeLinecap, join: css.strokeLinejoin,
+                fill: getComputedStyle(e).backgroundColor, border: getComputedStyle(e).borderColor };
+            })() : null })),
           changes: s.changes, submissions: s.submissions, events: s.events.slice() };
       })()`);
       const frames = [];
