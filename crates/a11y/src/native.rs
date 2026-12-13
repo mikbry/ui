@@ -120,7 +120,7 @@ impl std::error::Error for IdExhausted {}
 /// runtime `NodeId`. IDs survive consecutive included snapshots; omitted nodes
 /// are retired, so even hide/show cannot revive a queued native request ID.
 /// Storage is bounded by the current tree; the monotonic counter never resets.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct NativeProjection {
     ids: HashMap<NodeId, NativeNodeId>,
     next_id: u64,
@@ -138,6 +138,13 @@ impl Default for NativeProjection {
 }
 
 impl NativeProjection {
+    /// Retire the current tree and its IDs before replacing its incarnation.
+    /// Future allocations continue from the same monotonic counter.
+    pub fn retire(&mut self) {
+        self.ids.clear();
+        self.snapshot = None;
+    }
+
     /// Replace the projection from a coherent source snapshot. `host_actions`
     /// queries route availability only; it must not execute a handler. Default
     /// [`HostActions`] is suitable before any host route is installed.

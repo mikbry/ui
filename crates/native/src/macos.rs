@@ -871,7 +871,7 @@ const NS_LAYOUT_RELATION_EQUAL: NSInteger = 0;
 
 /// `NSRect` (`CGRect`'s AppKit alias): four `CGFloat`s.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct NSRect {
     x: CGFloat,
     y: CGFloat,

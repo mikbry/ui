@@ -9,9 +9,17 @@ publish = false
 [features]
 default = ["surface"]
 surface = ["dep:wgpu", "dep:pollster", "dep:raw-window-handle"]
+accessibility = ["surface", "dep:mikui-core", "dep:mikui-runtime", "dep:mikui-wgpu"]
+
+[[example]]
+name = "accessibility"
+required-features = ["accessibility"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-native = { path = "../../crates/native" }
+mikui-core = { path = "../../crates/core", optional = true }
+mikui-runtime = { path = "../../crates/runtime", optional = true }
+mikui-wgpu = { path = "../../crates/wgpu", optional = true, features = ["appkit-accessibility"] }
 wgpu = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 raw-window-handle = { version = "0.6.2", optional = true }

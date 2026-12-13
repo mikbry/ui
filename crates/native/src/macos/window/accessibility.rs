@@ -1,0 +1,723 @@
+//! Main-thread child lease for the standard content view owned by AppKitWindow.
+use super::{AppKitWindow, Events};
+use crate::macos::{
+    class, class_addMethod, from_objc_bool, ns_string, objc_allocateClassPair,
+    objc_registerClassPair, sel, sel_registerName, send0, send0_rect, send1, to_objc_bool,
+    AutoreleasePool, Id, NSRect, ObjcBool, Sel,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ptr;
+use std::rc::{Rc, Weak};
+use std::sync::OnceLock;
+
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {
+    static NSAccessibilityButtonRole: Id;
+    static NSAccessibilityGroupRole: Id;
+    static NSAccessibilityStaticTextRole: Id;
+    static NSAccessibilityLayoutChangedNotification: Id;
+    static NSAccessibilityFocusedUIElementChangedNotification: Id;
+    fn NSAccessibilityFrameInView(view: Id, frame: NSRect) -> NSRect;
+    fn NSAccessibilityPostNotification(target: Id, notification: Id);
+}
+
+extern "C" {
+    fn objc_disposeClassPair(class: Id);
+    fn pthread_main_np() -> i32;
+}
+
+/// Native requests supported by the owned view adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccessibilityAction {
+    Focus,
+    Press,
+}
+
+/// Roles supported by the owned view adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccessibilityRole {
+    Group,
+    StaticText,
+    Button,
+}
+
+/// One projected element. IDs are nonzero and local to the attachment.
+/// Bounds are `[x, y, width, height]` in top-left content-view points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessibilityNode {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub role: AccessibilityRole,
+    pub name: Option<String>,
+    pub help: Option<String>,
+    pub bounds: [f64; 4],
+    pub enabled: bool,
+    pub focusable: bool,
+    pub pressable: bool,
+}
+
+struct Element(Id);
+impl Drop for Element {
+    fn drop(&mut self) {
+        unsafe { send0::<()>(self.0, sel("release")) };
+    }
+}
+
+type Request = (u64, AccessibilityAction);
+type Registration = (Weak<Publication>, u64, u64);
+thread_local! {
+    static ELEMENTS: RefCell<HashMap<Id, Registration>> = RefCell::default();
+}
+
+#[derive(Default)]
+struct State {
+    generation: u64,
+    live: bool,
+    pending: Option<Request>,
+    elements: HashMap<u64, Element>,
+    nodes: Vec<AccessibilityNode>,
+    announced: Vec<AccessibilityNode>,
+    geometry: Option<Geometry>,
+    announced_geometry: Option<Geometry>,
+    focus: Option<u64>,
+    announced_focus: Option<u64>,
+    needs_restoration: bool,
+}
+
+impl State {
+    fn note_unpublished_frame(&mut self) {
+        self.needs_restoration |=
+            !self.live && (!self.announced.is_empty() || self.announced_focus.is_some());
+    }
+
+    fn announce_layout(&mut self) -> bool {
+        let changed = self.needs_restoration
+            || self.announced != self.nodes
+            || self.announced_geometry != self.geometry;
+        if changed {
+            self.announced.clone_from(&self.nodes);
+            self.announced_geometry = self.geometry;
+        }
+        changed
+    }
+
+    fn announce_focus(&mut self) -> bool {
+        let changed =
+            self.announced_focus != self.focus || (self.needs_restoration && self.focus.is_some());
+        self.announced_focus = self.focus;
+        changed
+    }
+
+    fn finish_publication(&mut self, published: bool) {
+        if published {
+            self.needs_restoration = false;
+        } else {
+            self.note_unpublished_frame();
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Geometry {
+    view_bounds: NSRect,
+    screen_bounds: NSRect,
+    backing_scale: f64,
+    flipped: bool,
+}
+
+impl Geometry {
+    fn read(window: &AppKitWindow, view: Id) -> Option<Self> {
+        let _pool = AutoreleasePool::new();
+        let native_window = window.as_raw().as_ptr();
+        unsafe {
+            if send0::<Id>(view, sel("window")) != native_window {
+                return None;
+            }
+            let view_bounds = send0_rect(view, sel("bounds"));
+            Some(Self {
+                view_bounds,
+                screen_bounds: NSAccessibilityFrameInView(view, view_bounds),
+                backing_scale: send0(native_window, sel("backingScaleFactor")),
+                flipped: from_objc_bool(send0(view, sel("isFlipped"))),
+            })
+        }
+    }
+
+    fn screen_frame(self, view: Id, [x, y, width, height]: [f64; 4]) -> NSRect {
+        let bounds = self.view_bounds;
+        let local = NSRect {
+            x: bounds.x + x,
+            y: bounds.y
+                + if self.flipped {
+                    y
+                } else {
+                    bounds.height - y - height
+                },
+            width,
+            height,
+        };
+        unsafe { NSAccessibilityFrameInView(view, local) }
+    }
+}
+
+/// A publication ticket scoped to one attachment and its observed geometry.
+pub struct AccessibilityGeneration {
+    owner: Weak<Publication>,
+    number: u64,
+    geometry: Geometry,
+}
+
+pub(super) struct Publication {
+    view: Id,
+    events: Weak<Events>,
+    state: RefCell<State>,
+    publishing: RefCell<()>,
+    original_role: Element,
+    original_is_element: ObjcBool,
+    detached: std::cell::Cell<bool>,
+}
+
+impl Publication {
+    pub(super) fn invalidate_between_frames(&self) {
+        // A native event may arrive during a frame turn that already cleared
+        // the graph. That turn records any gap if it ends without publishing.
+        let was_live = self.state.borrow().live;
+        self.invalidate();
+        if was_live {
+            self.state.borrow_mut().note_unpublished_frame();
+        }
+    }
+
+    fn invalidate(&self) {
+        let _pool = AutoreleasePool::new();
+        let mut state = self.state.borrow_mut();
+        state.generation = state.generation.saturating_add(1);
+        state.pending = None;
+        if !std::mem::take(&mut state.live) {
+            return;
+        }
+        // Fence the registrations before changing any native query values.
+        ELEMENTS.with(|entries| {
+            let mut entries = entries.borrow_mut();
+            for object in state.elements.values() {
+                entries.remove(&object.0);
+            }
+        });
+        unsafe {
+            send1::<_, ()>(
+                self.view,
+                sel("setAccessibilityChildren:"),
+                ptr::null_mut::<()>(),
+            )
+        };
+        for element in state.elements.values() {
+            unsafe { clear(element.0) };
+        }
+    }
+
+    pub(super) fn detach(&self) {
+        if self.detached.replace(true) {
+            return;
+        }
+        let _pool = AutoreleasePool::new();
+        self.invalidate();
+        self.state.take();
+        unsafe {
+            send1::<_, ()>(
+                self.view,
+                sel("setAccessibilityRole:"),
+                self.original_role.0,
+            );
+            send1::<_, ()>(
+                self.view,
+                sel("setAccessibilityElement:"),
+                self.original_is_element,
+            );
+        }
+    }
+}
+
+fn with_element(object: Id, f: impl FnOnce(&Publication, &mut State, u64) -> bool) -> bool {
+    if unsafe { pthread_main_np() } == 0 {
+        return false;
+    }
+    ELEMENTS
+        .try_with(|entries| {
+            let Some((weak, id, generation)) = entries
+                .try_borrow()
+                .ok()
+                .and_then(|entries| entries.get(&object).cloned())
+            else {
+                return false;
+            };
+            let Some(owner) = weak.upgrade() else {
+                return false;
+            };
+            let Ok(mut state) = owner.state.try_borrow_mut() else {
+                return false;
+            };
+            state.live && state.generation == generation && f(&owner, &mut state, id)
+        })
+        .unwrap_or(false)
+}
+
+fn supports(state: &State, id: u64, action: AccessibilityAction) -> bool {
+    state
+        .nodes
+        .iter()
+        .find(|node| node.id == id)
+        .is_some_and(|node| {
+            node.enabled
+                && match action {
+                    AccessibilityAction::Focus => node.focusable,
+                    AccessibilityAction::Press => node.pressable,
+                }
+        })
+}
+
+fn enqueue(object: Id, action: AccessibilityAction) -> bool {
+    with_element(object, |owner, state, id| {
+        let Some(events) = owner.events.upgrade() else {
+            return false;
+        };
+        if events.closed.get() || state.pending.is_some() || !supports(state, id, action) {
+            return false;
+        }
+        state.pending = Some((id, action));
+        events.redraw.set(true);
+        true
+    })
+}
+
+unsafe extern "C" fn press(object: Id, _: Sel) -> ObjcBool {
+    to_objc_bool(enqueue(object, AccessibilityAction::Press))
+}
+unsafe extern "C" fn set_focused(object: Id, _: Sel, focused: ObjcBool) {
+    if from_objc_bool(focused) {
+        enqueue(object, AccessibilityAction::Focus);
+    }
+}
+unsafe extern "C" fn is_focused(object: Id, _: Sel) -> ObjcBool {
+    to_objc_bool(with_element(object, |_, state, id| state.focus == Some(id)))
+}
+unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
+    let action = if selector == sel_registerName(c"setAccessibilityFocused:".as_ptr()) {
+        AccessibilityAction::Focus
+    } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
+        AccessibilityAction::Press
+    } else {
+        return to_objc_bool(true);
+    };
+    to_objc_bool(with_element(object, |_, state, id| {
+        supports(state, id, action)
+    }))
+}
+
+fn element_class() -> Id {
+    static CLASS: OnceLock<usize> = OnceLock::new();
+    *CLASS.get_or_init(|| unsafe {
+        let cls = objc_allocateClassPair(
+            class("NSAccessibilityElement"),
+            c"MikuiOwnedAccessibilityElement".as_ptr(),
+            0,
+        );
+        if cls.is_null() {
+            return 0;
+        }
+        // Exact BOOL and setter encodings match the AppKit host pilot.
+        #[cfg(target_arch = "aarch64")]
+        let (get, set, allow) = (c"B16@0:8", c"v20@0:8B16", c"B24@0:8:16");
+        #[cfg(target_arch = "x86_64")]
+        let (get, set, allow) = (c"c16@0:8", c"v20@0:8c16", c"c24@0:8:16");
+        for (selector, imp, encoding) in [
+            ("accessibilityPerformPress", press as *const _, get),
+            ("setAccessibilityFocused:", set_focused as *const _, set),
+            ("isAccessibilityFocused", is_focused as *const _, get),
+            (
+                "isAccessibilitySelectorAllowed:",
+                allowed as *const _,
+                allow,
+            ),
+        ] {
+            if !from_objc_bool(class_addMethod(cls, sel(selector), imp, encoding.as_ptr())) {
+                objc_disposeClassPair(cls);
+                return 0;
+            }
+        }
+        objc_registerClassPair(cls);
+        cls as usize
+    }) as Id
+}
+
+unsafe fn set_children(parent: Id, children: impl Iterator<Item = Id>) {
+    let array: Id = send0(class("NSMutableArray"), sel("array"));
+    for object in children {
+        send1::<_, ()>(array, sel("addObject:"), object);
+    }
+    send1::<_, ()>(parent, sel("setAccessibilityChildren:"), array);
+}
+
+unsafe fn clear(object: Id) {
+    for selector in [
+        "setAccessibilityChildren:",
+        "setAccessibilityParent:",
+        "setAccessibilityLabel:",
+        "setAccessibilityValue:",
+        "setAccessibilityHelp:",
+        "setAccessibilityRole:",
+    ] {
+        send1::<_, ()>(object, sel(selector), ptr::null_mut::<()>());
+    }
+    send1::<_, ()>(object, sel("setAccessibilityElement:"), to_objc_bool(false));
+    send1::<_, ()>(object, sel("setAccessibilityEnabled:"), to_objc_bool(false));
+    send1::<_, ()>(
+        object,
+        sel("setAccessibilityFrame:"),
+        NSRect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        },
+    );
+}
+
+/// Exclusive, main-thread accessibility lease for an owned window's content
+/// view. Dropping it clears children and retires retained native elements.
+pub struct AccessibilityAttachment<'window> {
+    window: &'window AppKitWindow,
+    publication: Rc<Publication>,
+}
+
+impl<'window> AccessibilityAttachment<'window> {
+    /// Lease the view if the window is open and its accessibility children
+    /// are unclaimed. The host must leave this view's AX properties to the
+    /// lease while it is active.
+    pub fn attach(window: &'window AppKitWindow) -> Option<Self> {
+        if window.is_closed() || window.events.accessibility.borrow().upgrade().is_some() {
+            return None;
+        }
+        let _pool = AutoreleasePool::new();
+        let view = window.content_view().as_raw().as_ptr();
+        unsafe {
+            let children: Id = send0(view, sel("accessibilityChildren"));
+            if send0::<usize>(children, sel("count")) != 0 || element_class().is_null() {
+                return None;
+            }
+            let role: Id = send0(view, sel("accessibilityRole"));
+            let original_role = Element(send0(role, sel("retain")));
+            let original_is_element = send0(view, sel("isAccessibilityElement"));
+            let publication = Rc::new(Publication {
+                view,
+                events: Rc::downgrade(&window.events),
+                state: RefCell::default(),
+                publishing: RefCell::default(),
+                original_role,
+                original_is_element,
+                detached: std::cell::Cell::new(false),
+            });
+            *window.events.accessibility.borrow_mut() = Rc::downgrade(&publication);
+            send1::<_, ()>(view, sel("setAccessibilityRole:"), NSAccessibilityGroupRole);
+            send1::<_, ()>(view, sel("setAccessibilityElement:"), to_objc_bool(true));
+            Some(Self {
+                window,
+                publication,
+            })
+        }
+    }
+
+    /// Clear cached native values and queued actions at the start of a frame.
+    /// If this frame cannot publish, call [Self::note_unpublished_frame].
+    pub fn invalidate(&self) {
+        self.publication.invalidate();
+    }
+
+    /// Clear the publication for a host change outside a frame turn.
+    pub fn invalidate_between_frames(&self) {
+        self.publication.invalidate_between_frames();
+    }
+
+    /// Record a frame turn that ended with the attachment empty. The next
+    /// publication must announce any restored children and focus, even when
+    /// they match the values announced before the gap.
+    pub fn note_unpublished_frame(&self) {
+        self.publication.state.borrow_mut().note_unpublished_frame();
+    }
+
+    /// Ticket for the current unclosed window and geometry generation.
+    pub fn generation(&self) -> Option<AccessibilityGeneration> {
+        let number = self.publication.state.borrow().generation;
+        if self.window.is_closed() || number == u64::MAX {
+            return None;
+        }
+        Some(AccessibilityGeneration {
+            owner: Rc::downgrade(&self.publication),
+            number,
+            geometry: Geometry::read(self.window, self.publication.view)?,
+        })
+    }
+
+    fn is_current(&self, ticket: &AccessibilityGeneration) -> bool {
+        !self.window.is_closed()
+            && ticket.owner.ptr_eq(&Rc::downgrade(&self.publication))
+            && Some(ticket.geometry) == Geometry::read(self.window, self.publication.view)
+            && self.publication.state.borrow().generation == ticket.number
+    }
+
+    fn review(&self, ticket: &AccessibilityGeneration) -> bool {
+        let current = self.is_current(ticket);
+        if !current && self.publication.state.borrow().generation == ticket.number {
+            self.invalidate_between_frames();
+            self.window.request_redraw();
+        }
+        current
+    }
+
+    /// Take one queued action on the owner thread. Revalidate it against
+    /// current application routes before invalidating and executing it.
+    pub fn take_action(&self) -> Option<(u64, AccessibilityAction)> {
+        let (pending, published_geometry, number) = {
+            let mut state = self.publication.state.borrow_mut();
+            (state.pending.take()?, state.geometry, state.generation)
+        };
+        let ticket = AccessibilityGeneration {
+            owner: Rc::downgrade(&self.publication),
+            number,
+            geometry: published_geometry?,
+        };
+        self.review(&ticket).then_some(pending)
+    }
+
+    /// Publish a complete preorder tree after the host presents its frame.
+    /// A changed generation, invalid tree, or failed allocation leaves
+    /// an invalidated attachment empty.
+    pub fn publish(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+    ) -> bool {
+        // Notification callbacks can invalidate or detach this candidate.
+        // Keep its element transaction exclusive until that reentry is reviewed.
+        let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
+            return false;
+        };
+        let published = self.publish_candidate(ticket, nodes, focus);
+        self.publication
+            .state
+            .borrow_mut()
+            .finish_publication(published);
+        published
+    }
+
+    fn publish_candidate(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+    ) -> bool {
+        if !self.is_current(&ticket) {
+            return false;
+        }
+        let _pool = AutoreleasePool::new();
+        let view = self.publication.view;
+        let mut state = self.publication.state.borrow_mut();
+        if state.live {
+            return false;
+        }
+        let mut children = HashMap::<Option<u64>, Vec<u64>>::new();
+        let mut roles = HashMap::new();
+        for node in &nodes {
+            let [_, _, width, height] = node.bounds;
+            if node.id == 0
+                || !node.bounds.iter().all(|v| v.is_finite())
+                || width <= 0.0
+                || height <= 0.0
+                || node
+                    .parent
+                    .is_some_and(|id| roles.get(&id) != Some(&AccessibilityRole::Group))
+                || roles.insert(node.id, node.role).is_some()
+            {
+                return false;
+            }
+            children.entry(node.parent).or_default().push(node.id);
+        }
+        // Stage new objects before touching the native child lists.
+        let mut new_elements = HashMap::new();
+        for node in nodes
+            .iter()
+            .filter(|node| !state.elements.contains_key(&node.id))
+        {
+            let object: Id = unsafe { send0(element_class(), sel("new")) };
+            if object.is_null() {
+                return false;
+            }
+            new_elements.insert(node.id, Element(object));
+        }
+        let new_ids: Vec<_> = new_elements.keys().copied().collect();
+        state.elements.extend(new_elements);
+        let focus = focus.filter(|id| {
+            nodes
+                .iter()
+                .any(|node| node.id == *id && node.enabled && node.focusable)
+        });
+        for node in &nodes {
+            let object = state.elements[&node.id].0;
+            unsafe {
+                let role = match node.role {
+                    AccessibilityRole::Group => NSAccessibilityGroupRole,
+                    AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
+                    AccessibilityRole::Button => NSAccessibilityButtonRole,
+                };
+                send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
+                if let Some(name) = &node.name {
+                    let selector = if node.role == AccessibilityRole::StaticText {
+                        "setAccessibilityValue:"
+                    } else {
+                        "setAccessibilityLabel:"
+                    };
+                    send1::<_, ()>(object, sel(selector), ns_string(name));
+                }
+                if let Some(help) = &node.help {
+                    send1::<_, ()>(object, sel("setAccessibilityHelp:"), ns_string(help));
+                }
+                let parent = node.parent.map_or(view, |id| state.elements[&id].0);
+                send1::<_, ()>(object, sel("setAccessibilityParent:"), parent);
+                send1::<_, ()>(
+                    object,
+                    sel("setAccessibilityFrame:"),
+                    ticket.geometry.screen_frame(view, node.bounds),
+                );
+                send1::<_, ()>(
+                    object,
+                    sel("setAccessibilityEnabled:"),
+                    to_objc_bool(node.enabled),
+                );
+                send1::<_, ()>(object, sel("setAccessibilityElement:"), to_objc_bool(true));
+                set_children(
+                    object,
+                    children
+                        .get(&Some(node.id))
+                        .iter()
+                        .flat_map(|ids| ids.iter())
+                        .map(|id| state.elements[id].0),
+                );
+            }
+        }
+        unsafe {
+            set_children(
+                view,
+                children
+                    .get(&None)
+                    .iter()
+                    .flat_map(|ids| ids.iter())
+                    .map(|id| state.elements[id].0),
+            );
+        }
+        ELEMENTS.with(|entries| {
+            let mut entries = entries.borrow_mut();
+            let owner = Rc::downgrade(&self.publication);
+            for &id in roles.keys() {
+                let element = &state.elements[&id];
+                entries.insert(element.0, (owner.clone(), id, ticket.number));
+            }
+        });
+        state.live = true;
+        state.nodes = nodes;
+        state.focus = focus;
+        state.geometry = Some(ticket.geometry);
+        let layout_changed = state.announce_layout();
+        drop(state);
+        if layout_changed {
+            unsafe {
+                NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification)
+            };
+        }
+        let current = self.review(&ticket);
+        if current {
+            let focus_notification = {
+                let mut state = self.publication.state.borrow_mut();
+                state.announce_focus().then(|| {
+                    let target = focus.map_or(view, |id| state.elements[&id].0);
+                    Element(unsafe { send0(target, sel("retain")) })
+                })
+            };
+            if let Some(target) = focus_notification {
+                unsafe {
+                    NSAccessibilityPostNotification(
+                        target.0,
+                        NSAccessibilityFocusedUIElementChangedNotification,
+                    )
+                };
+            }
+        }
+        let published = current && self.review(&ticket);
+        {
+            let mut state = self.publication.state.borrow_mut();
+            if published {
+                state.elements.retain(|id, _| roles.contains_key(id));
+            } else {
+                // Preserve the last successful objects so an aborted omission
+                // cannot retire them. Candidate-only objects stay detached.
+                for id in new_ids {
+                    state.elements.remove(&id);
+                }
+            }
+        }
+        published
+    }
+}
+
+impl Drop for AccessibilityAttachment<'_> {
+    fn drop(&mut self) {
+        self.publication.detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_layout_and_focus_are_announced_once_after_an_empty_turn() {
+        let mut state = State {
+            nodes: vec![AccessibilityNode {
+                id: 1,
+                parent: None,
+                role: AccessibilityRole::Button,
+                name: Some("Button".to_owned()),
+                help: None,
+                bounds: [20.0, 30.0, 100.0, 40.0],
+                enabled: true,
+                focusable: true,
+                pressable: true,
+            }],
+            live: true,
+            focus: Some(1),
+            ..State::default()
+        };
+        assert!(state.announce_layout());
+        assert!(state.announce_focus());
+        state.finish_publication(true);
+
+        // A temporary invalidation within a successful turn still deduplicates.
+        state.live = false;
+        state.live = true;
+        assert!(!state.announce_layout());
+        assert!(!state.announce_focus());
+        state.finish_publication(true);
+
+        // A failed native publish and a skipped presentation can both leave
+        // the attachment empty until a later turn.
+        state.live = false;
+        state.finish_publication(false);
+        state.note_unpublished_frame();
+        state.live = true;
+        assert!(state.announce_layout());
+        assert!(state.announce_focus());
+        state.finish_publication(true);
+        assert!(!state.announce_layout());
+        assert!(!state.announce_focus());
+    }
+}

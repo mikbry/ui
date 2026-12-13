@@ -49,6 +49,8 @@ slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
 default = ["slug"]
 # Explicit guarded integration seam; does not enable a renderer or provider.
 opentype-shaping = ["mikui-text/opentype-shaping"]
+# Owned AppKit content-view lease and same-frame native accessibility.
+appkit-accessibility = ["dep:mikui-a11y"]
 
 [dependencies]
 mikui-core = { path = "../core" }
@@ -109,13 +111,16 @@ optional = true
 winit = { workspace = true }
 pollster = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+mikui-a11y = { path = "../a11y", optional = true }
+
 # `mikui-vector2d` is no longer a dev-dependency: since #67 it is an optional
 # normal dependency enabled by the `slug` feature (above), which already covers
 # every `slug`-gated test (the #66 hand-authored-record acceptance tests and
 # #67's font-backed ones).
 
 [dev-dependencies]
-# Isolated native host snapshot/action fixture; no production adapter dependency.
+# The native host fixture also runs with appkit-accessibility disabled.
 mikui-a11y = { path = "../a11y" }
 # PNG decoding for the `gpu-tests,slug` reference-parity self-check (#157
 # Phase 1): reads the ratified reference-harness's committed known-good
