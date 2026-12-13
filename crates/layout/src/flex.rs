@@ -721,7 +721,7 @@ fn measure_node_text(
 ) -> crate::Measured {
     match tree.rich_text(id) {
         Some(rich) => measure.measure_rich_text(rich, text.variant, style, width),
-        None => measure.measure_text(&text.content, text.variant, style, width),
+        None => measure.measure_text_node(id, text, style, width),
     }
 }
 

@@ -6,6 +6,8 @@ It preserves #823's isolated root, identity transform, DPR=1, no-hinting and
 no-clip drawing contract. Ordinary walks and default widgets are unchanged.
 There is no AppKit ingress, editable text, Panel or provider installation change.
 
+The later native host entry is documented in [Retained WGPU text inside one View](302-retained-view-label.md).
+
 ## Measurement and paint
 
 The root must have its default resolved style and exactly one plain Text leaf.

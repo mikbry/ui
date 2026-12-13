@@ -384,6 +384,217 @@ fn guarded_refusal_preserves_original_source_registry_and_bitmap_degradation() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod view_host {
+    use super::*;
+    use mikui_core::components::{Label, Mikui, Text, View};
+    use mikui_text::HintingMode;
+    use mikui_wgpu::retained_label::{RetainedViewLabel, RootLabelScope};
+    use mikui_wgpu::{WgpuApp, WgpuRendererRegistry};
+    use std::{cell::RefCell, rc::Rc};
+
+    pub(super) fn tree() -> Mikui {
+        Mikui::new().child(
+            View::new()
+                .class("flex flex-col p-4 gap-2 text-muted-foreground")
+                .child(Text::new("ordinary sibling"))
+                .child(Label::new(MIXED).class("p-4")),
+        )
+    }
+
+    pub(super) fn setup_app(
+        core: Mikui,
+        system: &Arc<CompositeTextSystem>,
+    ) -> Rc<RefCell<WgpuApp>> {
+        let mut app = WgpuApp::with_app_tree_and_text_system(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+            system.clone(),
+        );
+        app.set_surface_size(512, 192, 1.0);
+        Rc::new(RefCell::new(app))
+    }
+
+    pub(super) fn children(app: &WgpuApp) -> Vec<mikui_runtime::NodeId> {
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        tree.get(view).unwrap().children.clone()
+    }
+
+    pub(super) fn request(
+        app: &WgpuApp,
+        system: &Arc<CompositeTextSystem>,
+        faces: [mikui_text::FontId; 2],
+    ) -> RetainedViewLabel {
+        RetainedViewLabel {
+            node: children(app)[1],
+            system: system.clone(),
+            candidates: faces.to_vec(),
+            direction: ParagraphDirection::Auto,
+            scope: RootLabelScope::default(),
+        }
+    }
+
+    fn assert_fallback(app: &Rc<RefCell<WgpuApp>>, request: RetainedViewLabel) {
+        let (_, baseline) = WgpuApp::update_owner_frame(
+            app,
+            || {},
+            || {
+                app.borrow_mut().set_retained_view_label(None);
+            },
+        );
+        let (ordinary, hits) = {
+            let app = app.borrow();
+            (app.scene().clone(), app.hit_test_entries().to_vec())
+        };
+        let (_, fallback) = WgpuApp::update_owner_frame(
+            app,
+            || {},
+            || {
+                app.borrow_mut().set_retained_view_label(Some(request));
+            },
+        );
+        let app = app.borrow();
+        assert!(app.shaped_view_label().is_none());
+        assert_eq!(app.scene(), &ordinary);
+        assert_eq!(app.hit_test_entries(), hits);
+        let baseline = baseline.unwrap();
+        let fallback = fallback.unwrap();
+        assert_eq!(baseline.focused_node, fallback.focused_node);
+        for id in app
+            .core()
+            .unwrap()
+            .borrow()
+            .tree()
+            .nodes()
+            .map(|node| node.id)
+        {
+            assert_eq!(baseline.layout.get(id), fallback.layout.get(id));
+            assert_eq!(
+                baseline.layout.text_content_width_px(id),
+                fallback.layout.text_content_width_px(id)
+            );
+        }
+    }
+
+    #[test]
+    fn host_view_refusals_return_the_complete_ordinary_frame() {
+        let (system, spec, lato) = setup(14.0);
+        let app = setup_app(tree(), &system);
+        let accept = request(&app.borrow(), &system, [lato, spec.font_id]);
+
+        for scope in [
+            RootLabelScope {
+                device_pixel_ratio: 2.0,
+                ..Default::default()
+            },
+            RootLabelScope {
+                hinting: HintingMode::Light,
+                ..Default::default()
+            },
+            RootLabelScope {
+                clip: Some(Rect::new(Point::new(0.0, 0.0), Size::new(512.0, 192.0))),
+                ..Default::default()
+            },
+        ] {
+            assert_fallback(
+                &app,
+                RetainedViewLabel {
+                    scope,
+                    ..accept.clone()
+                },
+            );
+        }
+        let (other, _, _) = setup(14.0);
+        assert_fallback(
+            &app,
+            RetainedViewLabel {
+                system: other,
+                ..accept.clone()
+            },
+        );
+        assert_fallback(
+            &app,
+            RetainedViewLabel {
+                candidates: vec![lato],
+                ..accept.clone()
+            },
+        );
+        for (width, height, scale) in [(68, 192, 1.0), (512, 52, 1.0), (1024, 384, 2.0)] {
+            app.borrow_mut().set_surface_size(width, height, scale);
+            assert_fallback(&app, accept.clone());
+        }
+        app.borrow_mut().set_surface_size(512, 192, 1.0);
+        let core = app.borrow().core().unwrap().clone();
+        let view = {
+            let core = core.borrow();
+            let tree = core.tree();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        let sibling = children(&app.borrow())[0];
+        for node in [view, sibling, accept.node] {
+            for transform in [
+                mikui_runtime::Transform {
+                    rotation: 0.1,
+                    ..Default::default()
+                },
+                mikui_runtime::Transform {
+                    opacity: 0.5,
+                    ..Default::default()
+                },
+            ] {
+                core.borrow_mut()
+                    .tree_mut()
+                    .get_mut(node)
+                    .unwrap()
+                    .transform = transform;
+                assert_fallback(&app, accept.clone());
+            }
+            core.borrow_mut()
+                .tree_mut()
+                .get_mut(node)
+                .unwrap()
+                .transform = Default::default();
+        }
+        assert!(core.borrow_mut().tree_mut().set_text(accept.node, "aאבz"));
+        assert_fallback(&app, accept);
+
+        for core in [
+            Mikui::new().child(
+                View::new()
+                    .class("p-4 sm:p-8")
+                    .child(Text::new("sibling"))
+                    .child(Label::new(MIXED)),
+            ),
+            Mikui::new().child(
+                View::new()
+                    .child(Text::new("sibling"))
+                    .child(View::new().class("p-4").child(Label::new(MIXED))),
+            ),
+            Mikui::new().child(
+                View::new()
+                    .class("p-4")
+                    .child(Text::from_markup("<b>rich sibling</b>"))
+                    .child(Label::new(MIXED)),
+            ),
+        ] {
+            let app = setup_app(core, &system);
+            let request = request(&app.borrow(), &system, [lato, spec.font_id]);
+            assert_fallback(&app, request);
+        }
+    }
+
+    #[cfg(not(feature = "slug"))]
+    #[test]
+    fn bitmap_only_host_view_uses_ordinary_measurement_and_paint() {
+        let (system, spec, lato) = setup(14.0);
+        let app = setup_app(tree(), &system);
+        let request = request(&app.borrow(), &system, [lato, spec.font_id]);
+        assert_fallback(&app, request);
+    }
+}
+
 #[cfg(feature = "slug")]
 mod shaped {
     use super::*;
@@ -740,6 +951,144 @@ mod shaped {
                 }
             }
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn host_view_shapes_only_the_selected_label_in_the_committed_frame() {
+        use mikui_wgpu::WgpuApp;
+        let (system, mut spec, lato) = setup(14.0);
+        spec.line_height_px = 21.0;
+        let app = view_host::setup_app(view_host::tree(), &system);
+        let (_, baseline) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let baseline = baseline.unwrap();
+        let ordinary = app.borrow().scene().clone();
+        let children = view_host::children(&app.borrow());
+        let request = view_host::request(&app.borrow(), &system, [lato, spec.font_id]);
+        let (_, snapshot) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                app.borrow_mut()
+                    .set_retained_view_label(Some(request.clone()));
+            },
+        );
+        let snapshot = snapshot.unwrap();
+        {
+            let app = app.borrow();
+            let (node, shaped) = app.shaped_view_label().expect("selected label shaped");
+            assert_eq!(node, children[1]);
+            assert_eq!(shaped.layout().source(), MIXED);
+            let measured = shaped.layout().measured();
+            geometry(measured, MIXED, &spec, CASES[0].1);
+            let ranges = shaped.layout().source_ranges();
+            let mut boundaries: Vec<_> =
+                rows(CASES[0].1).iter().map(|row| row[1] as usize).collect();
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            boundaries.push(MIXED.len());
+            let expected: Vec<_> = boundaries
+                .windows(2)
+                .map(|pair| {
+                    let [start, end] = [pair[0], pair[1]];
+                    (
+                        start..end,
+                        MIXED[..start].chars().count()..MIXED[..end].chars().count(),
+                    )
+                })
+                .collect();
+            assert_eq!(ranges, expected);
+
+            let core = app.core().unwrap().borrow();
+            let accessibility =
+                mikui_a11y::compute_accessibility_tree(core.tree(), &snapshot.layout);
+            let rect = snapshot.layout.get(node).unwrap();
+            near(rect.size.height, measured.block_height_px + 32.0);
+            let accessible = accessibility.get(node).unwrap();
+            assert_eq!(accessible.name.as_deref(), Some(MIXED));
+            assert_eq!(accessible.bounds, rect);
+            assert!(!accessible.focusable);
+            assert_eq!(
+                snapshot.layout.get(children[0]),
+                baseline.layout.get(children[0])
+            );
+            assert_eq!(app.scene().primitives[0], ordinary.primitives[0]);
+            let Primitive::PositionedText { origin, color, .. } = app.scene().primitives[1] else {
+                panic!("nested positioned run");
+            };
+            assert_eq!(
+                origin,
+                Point::new(rect.origin.x + 16.0, rect.origin.y + 16.0)
+            );
+            let mut selected = app.scene().clone();
+            selected.primitives.remove(0);
+            assert_eq!(
+                selected,
+                shaped.scene(origin, app.scene().viewport, color).unwrap()
+            );
+            assert_eq!(
+                origins(&direct(&selected, &*system)),
+                origins(&direct(
+                    &reference_at_origin(MIXED, &spec, CASES[0].1, origin, color),
+                    &*system
+                ))
+            );
+        }
+        let mut app = app.borrow_mut();
+        assert!(!app.update_frame(), "clean frame keeps the same projection");
+        app.set_surface_size(1024, 384, 2.0);
+        assert!(app.update_frame());
+        assert!(app.shaped_view_label().is_none());
+        assert_eq!(app.scene(), &ordinary);
+        app.set_surface_size(512, 192, 1.0);
+        assert!(app.update_frame());
+        assert!(app.shaped_view_label().is_some());
+        let (other, _, _) = setup(14.0);
+        app.set_text_system(other);
+        assert!(app.update_frame());
+        assert!(app.shaped_view_label().is_none());
+        app.set_text_system(system);
+        assert!(app.update_frame());
+        assert!(app.shaped_view_label().is_some());
+        app.set_retained_view_label(None);
+        assert!(app.update_frame());
+        assert!(app.shaped_view_label().is_none());
+        assert_eq!(app.scene(), &ordinary);
+    }
+
+    #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+    #[test]
+    fn host_view_gpu_readback_matches_independent_positions_and_ordinary_sibling() {
+        let (system, mut spec, lato) = setup(14.0);
+        spec.line_height_px = 21.0;
+        let app = view_host::setup_app(view_host::tree(), &system);
+        let request = view_host::request(&app.borrow(), &system, [lato, spec.font_id]);
+        let mut app = app.borrow_mut();
+        assert!(app.update_frame());
+        let ordinary = app.scene().clone();
+        app.set_retained_view_label(Some(request));
+        assert!(app.update_frame());
+        let Primitive::PositionedText { origin, color, .. } = app.scene().primitives[1] else {
+            panic!("nested positioned run");
+        };
+        let mut reference = reference_at_origin(MIXED, &spec, CASES[0].1, origin, color);
+        reference
+            .primitives
+            .insert(0, ordinary.primitives[0].clone());
+        let (host, mut renderer) = super::gpu::host();
+        let expected = super::gpu::draw(&host, &mut renderer, &reference, &*system);
+        let actual = super::gpu::draw(&host, &mut renderer, app.scene(), &*system);
+        super::shaped_frame::assert_same_frame(&expected, &actual);
+        let fallback = super::gpu::draw(&host, &mut renderer, &ordinary, &*system);
+        let Primitive::Text(sibling) = &ordinary.primitives[0] else {
+            panic!("ordinary sibling");
+        };
+        let sibling_rows = (sibling.rect.origin.y + sibling.rect.size.height) as usize * 512 * 4;
+        assert!(actual[..sibling_rows]
+            .chunks_exact(4)
+            .any(|pixel| pixel[0] < 240));
+        super::shaped_frame::assert_same_frame(&actual[..sibling_rows], &fallback[..sibling_rows]);
+        assert!(actual[sibling_rows..] != fallback[sibling_rows..]);
     }
 
     #[test]
