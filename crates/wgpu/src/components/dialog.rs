@@ -91,7 +91,14 @@ mod tests {
         let panel_index = scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::Quad(q) if q.fill == theme.dialog().panel.fill))
+            .position(|p| match p {
+                Primitive::Quad(q) => q.fill == theme.dialog().panel.fill,
+                #[cfg(feature = "slug")]
+                Primitive::VectorPathWithBorder { fill, .. } => {
+                    fill.fill_color == Some(theme.dialog().panel.fill)
+                }
+                _ => false,
+            })
             .unwrap();
         assert!(backdrop_index < panel_index);
     }
