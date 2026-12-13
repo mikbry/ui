@@ -56,8 +56,8 @@ use crate::pointer::{left_button_state, KeyboardActivation, PointerCursor, Point
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::walker::{
-    walk_app_tree_windowed_with_preedit, HitTestEntry, NodeLayout, PreeditPaint, WalkCache,
-    WalkOptions,
+    walk_app_tree_windowed_with_snapshot, HitTestEntry, NodeLayout, PreeditPaint, WalkCache,
+    WalkOptions, WalkSnapshot,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
@@ -65,6 +65,10 @@ use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
 use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::MouseButton;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_owner_frame_tests.rs"]
+mod owner_frame_tests;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
@@ -1605,6 +1609,17 @@ impl WgpuApp {
     /// stale scene every frame on a false "changed" signal.
     #[cfg(not(target_arch = "wasm32"))]
     fn try_rebuild_scene_from_tree(&mut self) -> bool {
+        self.try_rebuild_scene_with_snapshot(None)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_rebuild_scene_with_snapshot(
+        &mut self,
+        mut snapshot: Option<&mut Option<WalkSnapshot>>,
+    ) -> bool {
+        if let Some(snapshot) = snapshot.as_deref_mut() {
+            *snapshot = None;
+        }
         #[cfg(feature = "slug")]
         self.apply_font_preference();
         self.apply_contrast_preference();
@@ -1815,6 +1830,7 @@ impl WgpuApp {
                 // unconditional here, unlike `root_backdrop` above.
                 blend_space: BlendSpace::Linear,
             };
+            let mut pass_snapshot = None;
             let (output, scroll_areas) = {
                 let mut core_ref = core.borrow_mut();
                 // Only a live windowed Renderer can composite layer markers.
@@ -1827,7 +1843,7 @@ impl WgpuApp {
                             state: &preedit.state,
                             show_caret: preedit.show_caret,
                         });
-                let (out, _stats) = match walk_app_tree_windowed_with_preedit(
+                let (out, _stats) = match walk_app_tree_windowed_with_snapshot(
                     core_ref.tree_mut(),
                     registry,
                     &options,
@@ -1843,6 +1859,7 @@ impl WgpuApp {
                         }
                     },
                     preedit,
+                    snapshot.as_ref().map(|_| &mut pass_snapshot),
                 ) {
                     Ok(pair) => pair,
                     Err(err) => {
@@ -1873,6 +1890,11 @@ impl WgpuApp {
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
+            // Replace the capture with precisely the pass that replaced the
+            // scene, including hover reconciliation and cached render replay.
+            if let Some(snapshot) = snapshot.as_deref_mut() {
+                *snapshot = pass_snapshot;
+            }
             self.hit_tests = output.hit_tests;
             self.layouts = output.layouts;
             self.scroll_areas = scroll_areas;
@@ -1948,6 +1970,56 @@ impl WgpuApp {
             return false;
         }
         self.try_rebuild_scene_from_tree()
+    }
+
+    /// Explicit update/flush boundary for a host-owned frame and an externally
+    /// leased accessibility publication. Calls `invalidate` BEFORE `change`,
+    /// with no app/core/tree borrow held by this function across either call.
+    /// The host must clear native children, cached queries and pending requests
+    /// in `invalidate`, and release its adapter/mailbox borrows before returning.
+    /// `change` may run an already validated action after releasing all host
+    /// borrows, or change tree, focus, scroll, viewport or native geometry.
+    ///
+    /// Then forces one normal rebuild and returns its final same-frame capture,
+    /// including collection reconciliation, scroll, cached replay and hover
+    /// reconciliation. Project it against the current core tree immediately,
+    /// before another mutation. `None` means no publication: scene-only mode or
+    /// a failed walk; a failed walk remains dirty for retry. The ordinary
+    /// [`Self::update_frame`] clean-frame gate and capture-free behavior remain.
+    ///
+    /// This opt-in boundary installs no platform dispatch or native child lease.
+    /// The caller owns main-thread admission, generation/tree identity checks,
+    /// fresh action validation, redraw/presentation and notification ordering.
+    /// Every mutation, including through shared `core()` aliases, must enter
+    /// this boundary or invalidate separately BEFORE changing anything. It does
+    /// not intercept winit events or make arbitrary native query reentry safe.
+    /// Use only with a host-owned surface, before calling `run`/`resumed`.
+    ///
+    /// # Panics
+    /// Panics if the app is already borrowed, or owns a live winit window.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn update_owner_frame<R>(
+        app: &Rc<RefCell<Self>>,
+        invalidate: impl FnOnce(),
+        change: impl FnOnce() -> R,
+    ) -> (R, Option<WalkSnapshot>) {
+        assert!(
+            app.borrow().state.is_none(),
+            "owner frame requires a host-owned surface"
+        );
+        invalidate();
+        let result = change();
+        let mut app = app.borrow_mut();
+        let mut snapshot = None;
+        // Even a clean tree needs a capture after an owner-only change or an
+        // eager rebuilding setter. Keep its revision/epoch for cached replay.
+        let rebuilt = app.try_rebuild_scene_with_snapshot(Some(&mut snapshot));
+        if !rebuilt {
+            if let Some(core) = &app.core {
+                core.borrow_mut().tree_mut().mark_dirty();
+            }
+        }
+        (result, if rebuilt { snapshot } else { None })
     }
 
     /// Schedule a repaint from an owner-thread event handler, including a
