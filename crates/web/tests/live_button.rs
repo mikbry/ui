@@ -310,6 +310,117 @@ fn synchronous_blur_dispatch_respects_each_mounts_borrow() {
 }
 
 #[wasm_bindgen_test]
+fn callback_can_disable_its_focused_button_during_recursive_click_dispatch() {
+    let (host, app) = host_app();
+    let mount = Rc::new(app.mount().unwrap());
+    let root = mount.tree().root();
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    let weak = Rc::downgrade(&mount);
+    let id = mount
+        .insert_child(
+            root,
+            None,
+            Button::new("Disable").on_press(move || {
+                count.set(count.get() + 1);
+                if count.get() == 1 {
+                    let mount = weak.upgrade().unwrap();
+                    let native = button(&mount);
+                    // The button is still enabled, but its action is already running.
+                    dispatch_click(&native);
+                    let sibling: HtmlButtonElement =
+                        native.next_element_sibling().unwrap().dyn_into().unwrap();
+                    sibling.click();
+                    assert!(mount
+                        .set_button_state(button_id(&mount), "Disabled", true)
+                        .unwrap());
+                }
+            }),
+        )
+        .unwrap();
+    let sibling_calls = Rc::new(Cell::new(0));
+    let count = sibling_calls.clone();
+    mount
+        .insert_child(
+            root,
+            None,
+            Button::new("Sibling").on_press(move || count.set(count.get() + 1)),
+        )
+        .unwrap();
+    let native = button(&mount);
+    let (other_host, other_app) = host_app();
+    let other_calls = Rc::new(Cell::new(0));
+    let count = other_calls.clone();
+    let other = other_app
+        .child(Button::new("Independent").on_press(move || count.set(count.get() + 1)))
+        .mount()
+        .unwrap();
+    assert_eq!(
+        props(&mount, id).on_press,
+        props(&other, button_id(&other)).on_press
+    );
+    let independent = button(&other);
+    let blurs = Rc::new(Cell::new(0));
+    let count = blurs.clone();
+    let target = native.clone();
+    let on_blur = Closure::<dyn FnMut()>::new(move || {
+        count.set(count.get() + 1);
+        // A fresh MouseEvent reaches the same listener while the first is active.
+        dispatch_click(&target);
+        independent.click();
+    });
+    native
+        .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+    let window = web_sys::window().unwrap();
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    let captured = errors.clone();
+    let on_error = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+        captured
+            .borrow_mut()
+            .push(js_sys::Reflect::get(&event, &"message".into()));
+        event.prevent_default();
+    });
+    window
+        .add_event_listener_with_callback("error", on_error.as_ref().unchecked_ref())
+        .unwrap();
+
+    native.focus().unwrap();
+    assert_eq!(document().active_element().as_ref(), Some(native.as_ref()));
+    // Force a real blur inside the write even if native disabling defers it.
+    let blur_on_disable = js_sys::Function::new_with_args(
+        "name, value",
+        "if (name === 'disabled') this.blur();
+         Element.prototype.setAttribute.call(this, name, value);",
+    );
+    js_sys::Reflect::set(&native, &"setAttribute".into(), blur_on_disable.as_ref()).unwrap();
+    native.click();
+    js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap();
+    window
+        .remove_event_listener_with_callback("error", on_error.as_ref().unchecked_ref())
+        .unwrap();
+    native
+        .remove_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+
+    assert!(errors.borrow().is_empty(), "{:?}", errors.borrow());
+    assert_eq!(blurs.get(), 1);
+    assert_ne!(document().active_element().as_ref(), Some(native.as_ref()));
+    assert_eq!(calls.get(), 1);
+    assert_eq!(sibling_calls.get(), 1);
+    assert_eq!(other_calls.get(), 1);
+    assert_eq!(button(&mount), native);
+    assert!(native.disabled());
+    assert!(props(&mount, id).disabled);
+    assert_eq!(native.text_content().as_deref(), Some("Disabled"));
+    assert!(mount.set_button_state(id, "Ready", false).unwrap());
+    native.click();
+    assert_eq!(calls.get(), 2);
+    host.remove();
+    other_host.remove();
+}
+
+#[wasm_bindgen_test]
 fn custom_projection_scope_and_generic_disabled_rendering_stay_unchanged() {
     let (host, app) = host_app();
     let mount = app

@@ -6004,21 +6004,15 @@ fn render_button(
     // Ordinary rendering continues to skip listeners on disabled Buttons.
     if retained || !b.disabled {
         if let Some(action_id) = b.on_press {
-            // Capture the action id *and* a clone of this button's own
-            // mount's tree. wasm_bindgen closures must be `'static +
-            // FnMut(JsValue)`, so a borrowed `&AppTree` can't cross into
-            // the closure — but a thread-local pointer (the pre-#305
-            // design) is scoped to the *process*, not the mount: a second
-            // `Mikui::run()` in the same document overwrites it, so a stale
-            // closure from the first mount resolves its action against the
-            // second mount's registry whenever the two reuse the same raw
-            // `ActionId`. Cloning `owner` here ties resolution to the exact
-            // tree this button was rendered from, regardless of how many
-            // other trees are mounted in the document.
+            // Capture the action ID with an owned reference to its tree.
+            // Different mounts can reuse the same raw ActionId (#305).
             let action_idx = action_id.index();
             let action_gen = action_id.generation();
             let owner = Rc::clone(owner);
             let id = node.id;
+            // A callback can synchronously blur this button, and a blur
+            // handler can dispatch another click to the same listener.
+            // An immutable closure lets that click reach the guards below.
             let onclick = Closure::wrap(Box::new(move |event: web_sys::Event| {
                 if retained {
                     // Explicit event dispatch can bypass native disabled
@@ -6038,7 +6032,7 @@ fn render_button(
                     }
                 }
                 fire_action(&owner, action_idx, action_gen);
-            }) as Box<dyn FnMut(_)>);
+            }) as Box<dyn Fn(_)>);
             button.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
             windowed::keep_event_listener(&button, "click", onclick);
         }
@@ -6079,11 +6073,18 @@ fn fire_action(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> boo
     let Ok(tree) = owner.try_borrow() else {
         return false;
     };
-    let action = tree.actions().get(id).cloned();
+    let Some(action) = tree.actions().get(id).cloned() else {
+        return false;
+    };
     drop(tree);
     let mut ctx = mikui_runtime::RuntimeCtx::default();
-    if let Some(action) = action {
-        (action.borrow_mut())(&mut ctx);
+    {
+        // A nested click can reach the same action while its callback runs.
+        // Guard the action itself so other actions and mounts can still fire.
+        let Ok(mut handler) = action.try_borrow_mut() else {
+            return false;
+        };
+        handler(&mut ctx);
     }
     if ctx.is_dirty() {
         owner.borrow_mut().mark_dirty();
