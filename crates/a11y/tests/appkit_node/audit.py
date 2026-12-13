@@ -63,6 +63,8 @@ METHODS = [
     ("ArrayObject", "NSArray", "arrayWithObject:", "Id", ["Id"], "+"),
     ("Count", "NSArray", "count", "usize", [], "-"),
     ("Object", "NSArray", "objectAtIndex:", "Id", ["usize"], "-"),
+    ("MutableArray", "NSMutableArray", "arrayWithCapacity:", "Id", ["usize"], "+"),
+    ("AddObject", "NSMutableArray", "addObject:", "()", ["Id"], "-"),
 ]
 for name, getter, ty in [
     ("Element", "isAccessibilityElement", "BOOL"),
@@ -71,6 +73,7 @@ for name, getter, ty in [
     ("Role", "accessibilityRole", "Id"),
     ("Label", "accessibilityLabel", "Id"),
     ("Help", "accessibilityHelp", "Id"),
+    ("Value", "accessibilityValue", "Id"),
     ("Parent", "accessibilityParent", "Id"),
     ("Children", "accessibilityChildren", "Id"),
     ("Frame", "accessibilityFrame", "Rect"),

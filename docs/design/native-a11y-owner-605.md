@@ -1,0 +1,121 @@
+# Proposed opt-in AppKit accessibility owner protocol (#605)
+
+Status: **proposed**, after [#801](https://github.com/mikbry/ui/pull/801).
+The executable implementation is a reusable **test pilot**, not a production
+adapter. [Evidence and reproduction](../reports/native-a11y-605/owner-adapter.md).
+The semantic tree, native projection and same-layout frames remain authoritative.
+No new dependency, feature, platform dispatch or default accessibility policy is
+introduced. #605 remains open.
+
+## Ownership boundary
+
+The future native window/view owner leases its accessibility child list
+exclusively to one adapter, on process main. It supplies its existing tree
+incarnation, projection, mailbox, input router and actual completed render walk.
+The adapter owns only AppKit elements and publication state; it owns neither
+application semantics nor executable handlers. It must not replace another
+host's existing accessibility children. The pilot creates its own hidden view
+and window, so this exclusive lease is established by construction.
+
+`Owner` and `drain` in the existing host fixture retain the mailbox allocation,
+tree `Weak` identity, complete runtime/action IDs, revision, owner-thread,
+session/generation, fresh semantics and executable-action fences. Native IDs
+remain local to their projection. A new window gets a new owner/mailbox and
+projection; a replaced tree retires IDs through the existing replacement path.
+Session numbers alone never authorize a request. Native callbacks hold only a
+weak mailbox and the attached generation, with a main-thread registry lookup.
+They cannot access an application tree or invoke user code.
+
+## Required transitions
+
+| State/event | Required operation and resulting state |
+| --- | --- |
+| Construct | Disabled, empty child lease, no callbacks or publication |
+| Explicit enable | Remain empty until a complete current publication succeeds |
+| Before any tree/focus/style/scroll/UI-scale/viewport/view/window mutation | Invalidate: increment mailbox generation, reject pending requests, cancel notification tokens, remove callback registrations, clear native children/parents/frames/metadata/enabled state; retain eligible allocations only for identity reconciliation |
+| Publish | Use one completed eager render walk, `AccessTree`, `NativeSnapshot` and `WalkSnapshot::frames`; stage all supported nodes, convert through the actual view/window, reconcile objects and all reciprocal child lists, then install callbacks for this generation |
+| Focus/Press ingress | Queue one request without waiting; BOOL success means queued, not executed or announced |
+| Owner drain | Review attachment generation, geometry, tree/revision and owner; run existing live route validation, then release all owner/tree/mailbox/adapter borrows before a handler |
+| Applied request | Schedule redraw, invalidate the consumed publication, rebuild and publish before notifications |
+| Reentrant publication/close | Preserve `Superseded` acknowledgement; discard the outer stale attachment/result and review the current publication; never recursively drain while `running` |
+| Disable | Invalidate and release native elements; enable requires fresh publication |
+| Close/drop | Invalidate and release elements while the view lives; close the mailbox permanently; reject retained callbacks and notification tokens |
+
+An invalidation must precede mutation, not wait for `about_to_wait`, repaint,
+native action dispatch or a later accessibility query. Native elements cache
+query values. A defensive geometry/revision review before drain/notifications
+cannot make those earlier cached queries fresh. The pilot demonstrates this
+distinction explicitly; out-of-protocol native mutations remain a promotion
+blocker. A production owner needs event coverage for movement, resize, backing
+scale, view hierarchy/visibility/rotation, UI scale, scrolling, focus, tree
+replacement, suspension and teardown. Calls from worker threads exchange only
+owned mailbox data and must wake the owner through its established event path.
+
+## Bounded node and geometry policy
+
+The pilot admits built-in Button with semantic Button, Text with StaticText,
+View with Generic and Card with Group. Static text uses `AXStaticText` and
+`accessibilityValue`; groups use `AXGroup`; buttons use `AXButton`. Names,
+descriptions, enabled state, current focus and advertised routes come from the
+native projection. Runtime kind is only an additional allowlist, preventing a
+custom semantic button hint from impersonating a reviewed renderer. Only the
+fixture's existing executable button route advertises Focus/Press.
+
+Unreviewed/custom nodes, text fields, scroll views, images, tables, collections,
+overlays and future roles are unsupported. Unsupported parents prune their
+descendants; they are never flattened into misleading relationships. Every
+included source node either gets an element or a typed unsupported reason:
+kind, ancestor, frame error, or interior-NUL string. Nodes already omitted by
+the canonical semantic/layout projection remain absent. A supported group
+with no included children is valid; the view child list is replaced even when
+the result is empty. No text-editing, scrolling or keyboard/IME route is inferred.
+
+Frames come only from the same post-scroll walk. Fully clipped, invisible,
+rotated, invalid or unreviewed geometry never falls back to raw layout bounds.
+The pilot exercises viewport-clipped groups and a scaled button; #801's
+existing scroll, child-view, flip, bounds-origin and scale proofs still run.
+The shared geometry stamp reads the actual NSView-to-window-to-screen mapping
+and backing scale. AX frames are screen points, not backing pixels. Rectangular
+envelopes do not prove rounded masks, occlusion or native hit testing.
+
+## Redraw and notifications
+
+Notification batches bind the publication generation and are single-use.
+Compare layout/metadata/hierarchy and focus against the last **posted**
+state, so an unposted batch superseded by another publication is coalesced
+without losing changes. Identical posted state is quiet. Stale tokens,
+removed geometry and closed sessions cannot post. Invalidation cancels queued
+batches; a subsequent publication recalculates them against posted state.
+
+Post layout on the owned view and focus on the current included element, with
+view fallback, only after complete native publication and current owner review,
+outside tree borrows and mailbox locks. The pilot invokes actual
+`NSAccessibilityPostNotification`; it measures invocation and suppression,
+**not** cross-process delivery or announcements. Its redraw flag and Metal
+capture prove the owner obligation locally; they do not integrate a visible
+production surface or prove presentation/notification ordering at that surface.
+
+Production should extract a take/review/post operation that also releases the
+adapter borrow across native notification calls, then revalidates between
+calls if observers reenter. The pilot currently holds its adapter borrow while
+posting and provides no arbitrary observer reentry guarantee. No production
+dispatch API should be exported until that protocol and event ownership have
+an independently reviewed lifecycle implementation.
+
+## Why the pilot is not promoted
+
+The current `WgpuApp` owns a winit window and many independent rebuild/focus,
+scroll, UI-scale and redraw paths. It does not consume this test owner or its
+exclusive native child lease, and its normal/cached walkers do not request the
+opt-in same-layout accessibility capture. The #676 owned AppKit probe has its
+own window/input/surface lifecycle. Installing an adapter in either path now
+would require an event/ownership protocol change, not just moving FFI helpers.
+
+This proposal therefore keeps production dispatch off and makes the bounded
+lifecycle reusable in test support. Promotion requires a real owner lease,
+complete pre-mutation invalidation and wake/redraw wiring, fallible attach and
+allocation/ID/generation exhaustion handling, native-query/reentrant-observer
+review, notification ordering against actual presentation, cross-process AX
+traversal, native keyboard/IME coordination and physical assistive-technology
+acceptance. The pilot does not alter #676, #250, DOM accessibility, font policy,
+Windows or Linux. Rosetta is Intel-code execution on Apple Silicon only.
