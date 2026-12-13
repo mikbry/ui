@@ -99,8 +99,15 @@ fn check_invalid_ui_scale(
     let node = hit.node;
     let hits = [hit];
     let [press, release] = events::with_backing_scale_2x(window, || {
-        [1, 2].map(|kind| events::pointer(bridge, [20.0, 297.0], kind, 0, number).unwrap())
+        [1, 2].map(|kind| events::pointer(bridge, [25.0, 287.0], kind, 0, number).unwrap())
     });
+    // At 2x backing DPR, 0.5x UI zoom deliberately produces a divisor
+    // of 1.0. That mapping must miss, so it cannot satisfy the fallback test.
+    for event in [&press, &release] {
+        let outcome = bridge.route(event, &hits, 0.5).unwrap();
+        assert_eq!(outcome.routed, Routed::Ignored);
+        assert!(outcome.click.is_none());
+    }
     for ui_scale in [
         0.0,
         -1.0,
