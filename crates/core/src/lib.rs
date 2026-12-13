@@ -88,14 +88,14 @@ pub mod prelude {
         Carousel as HeadlessCarousel, CarouselBuilder, CarouselEvent, CarouselOrientation,
         CarouselState, Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder,
         Dialog, DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason,
-        DialogOpened, Dropdown, DropdownBuilder, Focusable, InputOtp as HeadlessInputOtp,
-        KeyboardInteractable, MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
-        PaginationItem, RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
-        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select,
-        Select as HeadlessSelect, SelectBuilder, Sheet, Slider as HeadlessSlider, SliderBuilder,
-        Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign, TextBuilder,
-        TextEditState, TextVariant, TextWeight, TextareaEditState, Toggle as HeadlessToggle,
-        ToggleBuilder, TooltipState,
+        DialogOpened, Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,
+        InputOtp as HeadlessInputOtp, KeyboardInteractable, MenuList as HeadlessMenuList,
+        MenuListBuilder, MenuListItem, PaginationItem, RadioGroup as HeadlessRadioGroup,
+        RadioGroupBuilder, SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
+        Select, Select as HeadlessSelect, SelectBuilder, Sheet, Slider as HeadlessSlider,
+        SliderBuilder, Tabs as HeadlessTabs, TabsBuilder, Text as HeadlessText, TextAlign,
+        TextBuilder, TextEditState, TextVariant, TextWeight, TextareaEditState,
+        Toggle as HeadlessToggle, ToggleBuilder, TooltipState,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored
