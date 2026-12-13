@@ -220,11 +220,15 @@ fn main() {
         appkit::text_input::run();
         return;
     }
+    if args == ["--input-interactive"] {
+        appkit::input::run();
+        return;
+    }
     #[cfg(feature = "surface")]
     surface(args);
     #[cfg(not(feature = "surface"))]
     {
-        eprintln!("use --host-smoke, --text-smoke or --chrome-smoke/--chrome-interactive; GPU modes require the surface feature");
+        eprintln!("use --host-smoke, --text-smoke, --input-interactive or --chrome-smoke/--chrome-interactive; GPU modes require the surface feature");
         std::process::exit(1);
     }
 }

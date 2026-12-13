@@ -4,6 +4,8 @@
 pub(super) mod attachment;
 #[path = "appkit/chrome.rs"]
 pub(super) mod chrome;
+#[path = "appkit/input.rs"]
+pub(super) mod input;
 #[path = "appkit/text_input.rs"]
 pub(super) mod text_input;
 
@@ -264,6 +266,10 @@ impl<'a> Host<'a> {
     // Bounded diagnostic event pump, not a production scheduler or run-loop
     // acceptance claim. Dispatch native events once, never interpret text.
     pub fn pump(&self, duration: Duration) {
+        self.pump_with_events(duration, |_| {});
+    }
+
+    fn pump_with_events(&self, duration: Duration, mut before_dispatch: impl FnMut(Id)) {
         let deadline = Instant::now() + duration;
         while Instant::now() < deadline {
             let _pool = Pool::new(self.main);
@@ -279,6 +285,7 @@ impl<'a> Host<'a> {
                     NSDefaultRunLoopMode,
                     boolean(true),
                 );
+                before_dispatch(event);
                 if !event.is_null() {
                     send1::<_, ()>(self.app, c"sendEvent:", event);
                 }
