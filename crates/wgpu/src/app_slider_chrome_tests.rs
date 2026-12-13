@@ -128,6 +128,21 @@ fn slider_retains_quad_fallback_per_shape() {
     }
 }
 
+#[cfg(feature = "slug")]
+#[test]
+fn slider_drops_nonfinite_shapes_instead_of_falling_back_to_quads() {
+    let mut scene = Scene::new(Size::new(192.0, 64.0));
+    let track = Rect::new(Point::new(16.25, 28.5), Size::new(160.0, 8.0));
+    let style = WgpuTheme::light().slider();
+
+    crate::components::slider(&mut scene, track, f32::NAN, &style);
+
+    assert!(matches!(
+        scene.primitives.as_slice(),
+        [Primitive::VectorPathWithBorder { .. }]
+    ));
+}
+
 fn native_frames(theme: WgpuTheme, mut check: impl FnMut(&str, &Scene, &Scene)) {
     for disabled in [false, true] {
         let core = Mikui::new().child(

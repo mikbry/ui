@@ -126,8 +126,6 @@ fn emit_slider_chrome(scene: &mut Scene, quad: Quad) {
     {
         let rect = quad.rect;
         let radius = quad.corner_radii.top_left;
-        // Keep subpixel slivers and degenerate bounds in the legacy lane.
-        // An unbordered square fill also needs the Quad's hard edges.
         if ![
             rect.origin.x,
             rect.origin.y,
@@ -136,7 +134,12 @@ fn emit_slider_chrome(scene: &mut Scene, quad: Quad) {
         ]
         .into_iter()
         .all(f32::is_finite)
-            || rect.size.width < 1.0
+        {
+            return;
+        }
+        // Keep finite subpixel slivers and degenerate bounds in the legacy lane.
+        // An unbordered square fill also needs the Quad's hard edges.
+        if rect.size.width < 1.0
             || rect.size.height < 1.0
             || !radius.is_finite()
             || (quad.stroke.is_none() && radius <= 0.0)
