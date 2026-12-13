@@ -1,5 +1,6 @@
 use super::*;
 mod layout;
+mod removal;
 use mikui_core::components::{Button, ScrollArea, Text, TextField, Toggle};
 use std::{
     cell::Cell,

@@ -5,7 +5,7 @@ use mikui_runtime::{diff_keyed, DiffOp, TextVariant};
 
 // Keep independent output histories: compare the complete ANSI byte stream,
 // including clear commands, clipping, style resets and unchanged-frame I/O.
-fn ansi_matches(
+pub(super) fn ansi_matches(
     app: &mut Mikui,
     cached: &mut RetainedPresenter<Sink>,
     fresh: &mut RetainedPresenter<Sink>,
@@ -364,7 +364,7 @@ fn picker_scroll_fallback_preserves_area_focus_and_uses_same_area_selection() {
     uncached_matches(&mut app);
 }
 
-fn work(app: &Mikui, projected: usize, reused: usize, fallbacks: usize) {
+pub(super) fn work(app: &Mikui, projected: usize, reused: usize, fallbacks: usize) {
     assert_eq!(
         app.retained_layout.as_ref().unwrap().work,
         Work {
@@ -377,7 +377,7 @@ fn work(app: &Mikui, projected: usize, reused: usize, fallbacks: usize) {
 
 // Compare all projection fields and the actual styled frame, with the same
 // live cursor/edit/scroll state. The oracle is the unchanged two-pass route.
-fn uncached_matches(app: &mut Mikui) {
+pub(super) fn uncached_matches(app: &mut Mikui) {
     let size = app.app.last_terminal_size();
     let (layout, selectables, stats) = build_layout_for_height(
         app.core.tree_mut(),
