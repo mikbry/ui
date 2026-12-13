@@ -1943,6 +1943,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "date-picker-native"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-text",
+ "mikui-wgpu",
+ "png 0.17.16",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
