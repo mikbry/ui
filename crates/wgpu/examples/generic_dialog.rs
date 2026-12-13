@@ -63,7 +63,7 @@ mod native {
         smoke_stage: Option<u8>,
         toast: ToastPreview,
         toast_smoke: bool,
-        timer_woke: bool,
+        deadline_wait_observed: bool,
     }
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -314,7 +314,10 @@ mod native {
                     if self.toast.stack.next_deadline().is_some() {
                         return;
                     }
-                    assert!(self.timer_woke, "winit woke for the Toast deadline");
+                    assert!(
+                        self.deadline_wait_observed,
+                        "winit waited with the Toast deadline armed"
+                    );
                     assert_eq!(self.toast.stack.stack().active().len(), 1);
                     assert_eq!(self.toast.stack.stack().history().len(), 1);
                     assert_eq!(self.router.dialog_focus(&self.hits), Some(node(PREVIEW)));
@@ -326,7 +329,7 @@ mod native {
                 }
                 4 if self.toast_smoke => {
                     assert!(self.toast.stack.layout().hit_regions.is_empty());
-                    println!("Toast: native timer wake, modal focus, and typed dismissal passed");
+                    println!("Toast: scheduled expiry, modal focus, and typed dismissal passed");
                     event_loop.exit();
                     return;
                 }
@@ -381,12 +384,19 @@ mod native {
 
     impl ApplicationHandler for Host {
         fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
-            if let StartCause::ResumeTimeReached {
-                requested_resume, ..
-            } = cause
-            {
-                self.timer_woke |= self.toast.stack.next_deadline() == Some(requested_resume);
-            }
+            let requested = match cause {
+                StartCause::ResumeTimeReached {
+                    requested_resume, ..
+                } => Some(requested_resume),
+                StartCause::WaitCancelled {
+                    requested_resume, ..
+                } => requested_resume,
+                _ => None,
+            };
+            // Another OS event may return just before the deadline, then
+            // dispatch can cross it before about_to_wait processes expiry.
+            self.deadline_wait_observed |=
+                requested.is_some() && requested == self.toast.stack.next_deadline();
         }
 
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -521,7 +531,7 @@ mod native {
                 .then_some(0),
             toast: ToastPreview::new(),
             toast_smoke,
-            timer_woke: false,
+            deadline_wait_observed: false,
         };
         #[cfg(feature = "offscreen")]
         if std::env::args().any(|arg| arg == "--offscreen-smoke") {
