@@ -45,7 +45,7 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
     return { x: x + width / 2, y: y + height / 2 };
   };
   const mouse = (type, point) => send('Input.dispatchMouseEvent', {
-    type, ...point, button: type === 'mouseMoved' ? 'none' : 'left',
+    type, ...point, button: 'left',
     buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
   });
   const click = async selector => {
@@ -157,7 +157,14 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   });
   assert(await modal('bottom'), 'resize cancels captured release');
   assert.equal((await box(panel('bottom'))).y, viewport.height + 30 - 200, 'resize anchors Drawer to current viewport');
-  await send('Emulation.clearDeviceMetricsOverride');
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false,
+  });
+  await send('Runtime.evaluate', {
+    expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    awaitPromise: true,
+  });
+  assert.equal((await box(panel('bottom'))).y, viewport.height - 200);
   await key('Escape');
   await open('bottom');
   await drag('bottom', 0, 90);
