@@ -168,9 +168,10 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   await key('Tab');
   assert(await active('#input-right'), 'shared Tab routing uses the nested Drawer');
   await evaluate(`
-    window.addEventListener('keydown', event => {
+    window.addEventListener('keydown', function observeNestedEscape(event) {
+      window.removeEventListener('keydown', observeNestedEscape, true);
       window.nestedEscape = [event.isTrusted, event.target === document.body];
-    }, { capture: true, once: true });
+    }, true);
     document.activeElement.blur();
   `);
   assert(await active('body'), 'blurring the nested Drawer leaves focus on the body');
