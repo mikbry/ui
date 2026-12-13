@@ -113,3 +113,111 @@ and after resize. The fresh control emitted 2,323 bytes for the same moves
 and unchanged frame. Both runs delivered all three picker callbacks and
 restored the cursor on exit. The retained run preserved selection and
 passed the stationary-row and full-repaint controls.
+
+## Live ordinary-row removal after #805
+
+The next bounded Console slice exercises ordinary row removal through the
+existing `AppTree::remove_node` and remote action hook, passed to
+`Mikui::from_core(core)?.run_retained()`. It follows default DOM insertion
+[#805](https://github.com/mikbry/ui/pull/805); it adds no Console tree owner,
+application-key registry, or parallel mutation API. Use the existing full
+generational `NodeId` (and, when needed, `diff_keyed` and
+`AppTree::reorder_children`) to identify ordinary root children.
+
+The flat cache already discards removed entries and reuses surviving leaves.
+The missing part was edit-session cleanup: after removing the selected field,
+the positional selection fallback could leave editing enabled on another
+field, including one newly occupying the removed field's arena slot. A
+successful flat retained layout now ends editing when the selected identity
+is absent. Surviving fields keep their value, Unicode caret/anchor and runtime
+focus; surviving selected controls keep their logical selection and actions.
+Runtime removal still clears focus on the removed field and unregisters its
+actions. Stale removal returns `None`, stale setters/focus return `false`, and
+recycled slots carry a new generation. Selection uses the existing index clamp
+when the exact identity is gone; an empty selectable list keeps index zero.
+No runtime focus is assigned to the fallback control, and editing requires a
+new Enter. Fresh `run()` and unsupported-tree layout behavior are unchanged.
+
+The supported shape remains the flat leaf set above. Containers, nested
+children, scroll areas, overlays and custom unsupported leaves still clear
+the cache and use full layout. Paging, scroll focus and terminal scroll
+commands are unchanged. Output remains physical-row damage, including normal
+Text spacer rows and the content-relative footer. Removing rows may move the
+footer; its new row is written and its old row erased. This makes no claim
+that shifted suffix rows retain their old physical cells.
+
+Three targeted regressions in `high_level/retained_tests/removal.rs` cover:
+
+- A normal Enter/action-hook removal of Text and Button leaves, zero survivor
+  projections, four reused leaves, action retirement, unchanged prefix/button,
+  exact ANSI row addresses (6, 7, 9, 10, 13), old-tail erasure and quiet rebuilds.
+  Removing that selected button next reuses three leaves, ends at the existing
+  field without editing, and damages only rows 5, 6, 7, 9 and 10.
+- Neighbor removal around an editing Unicode field, preserved caret/anchor,
+  selection and focus, selected-field removal with arena-slot reuse, stale
+  targets and the empty-list case. Independent uncached layout and output
+  histories check complete styled frames, ANSI bytes and flush counts.
+- Removal of an editing field before another surviving field, without
+  transferring editing or runtime focus, plus partial-write and flush-failure
+  full retries and zero-I/O unchanged frames after successful retry.
+
+The independent host witness uses the normal input loop, rather than a
+custom presenter or input adapter:
+
+```sh
+export CARGO_TARGET_DIR=target/issue-296-validation/cargo
+export CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_INCREMENTAL=0
+cargo build --locked -p mikui-console --example retained-keyed --example retained-rows
+python3 crates/console/tests/retained_keyed_pty.py \
+  "$CARGO_TARGET_DIR/debug/examples/retained-keyed" \
+  target/issue-296-validation/keyed-pty
+python3 crates/console/tests/retained_rows_pty.py \
+  "$CARGO_TARGET_DIR/debug/examples/retained-rows" \
+  target/issue-296-validation/rows-pty
+```
+
+The removal witness checks exact damage for neighbor removal and selected
+button removal, selection fallback without automatic editing, Unicode
+selection replacement, the surviving callback, unchanged frames, two resizes,
+termios/cursor cleanup and successful exit. Full-paint and wrong-row controls
+must fail its bounded-damage predicate; a separate `--fresh` session must
+deliver the same actions while failing that predicate. It stores raw ANSI and
+JSON counts under the supplied evidence directory.
+
+Two unrestricted macOS PTY runs passed with the final binary and harness.
+Both maintained selection and Unicode editing, dispatched the surviving
+callback, handled 32- and 80-column resizes, and restored termios and the
+cursor. Neighbor removal emitted 225 bytes and selected-row removal 227
+bytes. Unchanged retained frames emitted zero bytes, including after resize.
+The fresh control emitted 2,292 and 2,256 bytes for those removals and
+repainted unchanged frames. Source and binary hashes matched before and
+after both runs.
+
+### Removal validation status
+
+Locked all-target workspace tests, build and strict Clippy passed, including a
+final rerun after restoring the negative control. Aggregate commands excluded
+only the three backend-pinned showcases and `mikui-py`; each showcase passed
+separate tests/build/strict Clippy. Workspace doctests and strict rustdoc also
+passed. Console has 229 passing unit tests. Removing only the new edit cleanup
+caused both edit-identity regressions to fail at their intended assertions;
+restoring it passed all Console targets again.
+
+The feature checks passed tests/build/strict Clippy for compatible all-features
+core/runtime/text/web/Console/vector2d/vector2d-wgpu crates, WGPU without default
+features, all five bridge configurations (web, Console, bitmap WGPU, Slug WGPU,
+no backend), C web/Console, Python embedded `parity-test,console`, and native
+showcase bitmap mode. Python default build/strict Clippy passed too. Formatting,
+Python harness syntax and whitespace checks passed. Cargo used one scoped
+target, two jobs, no dev/test debug information and no incremental compilation;
+heavy checks ran sequentially, including below 40 GiB free disk space.
+
+The optional WGPU all-features compile-only test leg passed. Its strict
+all-target Clippy leg failed on unused pipeline helpers and
+`chunks_exact_to_as_chunks` / `chunks_exact_mut_to_as_chunks` lints in untouched
+GPU/offscreen sources. The same failure reproduced from clean committed base
+source. This optional baseline is not green, and its GPU tests were compiled,
+not executed. No unrelated WGPU changes or lint allowances were added. Local
+command ledgers, per-leg logs, clean-base comparison and negative-control
+results remain under ignored `target/issue-296-validation/`.

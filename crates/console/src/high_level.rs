@@ -131,7 +131,9 @@ impl Mikui {
     /// Uses the same input, tree update and identity-preserving layout route
     /// as [`Self::run`]. Flat root-level text, button, toggle and text-field
     /// trees, also including leaf Select, RadioGroup and SegmentedSelect
-    /// pickers, reuse unchanged layouts across keyed moves and prop changes.
+    /// pickers, reuse unchanged layouts across keyed moves, removals and prop changes.
+    /// Removing the selected leaf clamps selection and ends its edit session;
+    /// surviving fields keep their caret and selection by generational identity.
     /// Other trees use full layout.
     /// Noninteractive trees keep the one-shot full repaint behavior.
     /// The session owns stdout; callbacks that print to it must use `run`
@@ -1160,6 +1162,7 @@ impl Mikui {
             .retained_layout
             .as_mut()
             .and_then(|cache| cache.build(self.core.tree(), (width, height)));
+        let retained_flat = cached.is_some();
         let (layout, selectables, stats) = cached.unwrap_or_else(|| {
             build_layout_for_height(
                 self.core.tree_mut(),
@@ -1196,6 +1199,13 @@ impl Mikui {
         // plain clamp as a last resort.
         let exact_match = selected_identity
             .and_then(|identity| selectables.iter().position(|s| s.id() == identity));
+        // A removed/hidden flat leaf must not lend its edit session to the
+        // control selected by the positional fallback, including a new field
+        // in a recycled arena slot. Surviving identities retain their state.
+        // Keep the established scroll/container fallback behavior unchanged.
+        if retained_flat && exact_match.is_none() {
+            self.stop_editing();
+        }
         let same_area_match = exact_match.or_else(|| {
             selected_area.and_then(|area| {
                 selectables

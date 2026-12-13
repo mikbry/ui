@@ -210,3 +210,9 @@ The initial render emitted 687 bytes and showed the sibling text. Pressing
 Enter on the Toggle emitted 51 bytes and skipped the unchanged sibling.
 Pressing q exited successfully. Resize and retry remain covered by
 in-memory sink tests.
+
+The [live ordinary-row removal follow-up](2026-12-12-console-keyed-pickers.md#live-ordinary-row-removal-after-805)
+uses that same flat cache and ordinary tree removal. It adds retained edit
+cleanup when the selected generational identity disappears, with specific
+row-damage, focus/Unicode selection, stale-generation and output-retry tests.
+Its `retained-rows` example and host PTY commands are documented there.
