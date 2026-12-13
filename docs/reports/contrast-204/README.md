@@ -34,25 +34,13 @@ for Button/TextField. Selected disabled segments retain an underline. Keyboard
 focus uses a solid yellow outline separate from the pink invalid border.
 Browser forced-color adjustment remains enabled.
 
-## Visible rendered proof
+## Rendered controls
 
-Real toolkit Card, Button, TextField and SegmentedSelect controls, mounted
-through the ordinary DOM backend. The visible toggle calls the Rust `WebApp`
-setter and exposes its state with `aria-pressed`. These are browser screenshots,
-not generated illustrations or hand-drawn component approximations.
-
-Standard light:
-
-![Standard light application](light-1-standard.png)
-
-Selected high contrast, with keyboard focus and text selection in the invalid field:
-
-![Selected high-contrast palette](light-1-high.png)
-
-Also retained: [standard dark](dark-1-standard.png),
-[high contrast over dark preference](dark-1-high.png),
-[2× host zoom](light-2-high.png), [hover](light-1-hover.png),
-[pressed](light-1-pressed.png) and [changed selection](light-1-selected.png).
+The standard and high-contrast runs mounted toolkit Card, Button, TextField and
+SegmentedSelect through the DOM backend. The visible toggle calls the Rust
+`WebApp` setter and exposes its state with `aria-pressed`. The browser probe
+checks actual rendered pixels, including focused and selected text in the
+invalid field, in both stored themes.
 
 ## Measured states and colors
 
@@ -135,11 +123,14 @@ application frameworks. The real browser still renders the DOM and handles
 trusted CDP input. It uses no npm dependency and sends no application data to a
 remote browser. A loopback server and temporary profile are closed on completion.
 
-The full generated measurements and all 14 screenshots are under
-`target/contrast-probe`. A compact [measurement record](measurements.json), eight
-selected captures, and [source hashes](source-sha256.json) are retained here.
-The measurement record includes computed ratios, screenshot pixel samples,
-selection pixel counts, viewport/zoom and the negative-control result.
+The probe writes the generated measurements and all 14 screenshots under
+`target/contrast-probe`. The table above summarizes the measured ratios and
+pixel assertions. The [source hashes](source-sha256.json) and validation records
+identify the inputs and commands.
+
+The earlier checked-in measurement file had SHA-256 `a9881b84ed70022397c561c3fb74b1536d7712250207ede521cfaa80d8309db4`.
+The exact measurement file and eight original screenshots are recoverable from
+the [report at commit `3ae4b6f1`](https://github.com/mikbry/ui/tree/3ae4b6f148d4b578c006a39e2ecb38efe4d6a691/docs/reports/contrast-204).
 
 ## Local validation
 

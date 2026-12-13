@@ -78,7 +78,7 @@ values, denied/absent storage, failed reads/writes, and recovery before and afte
 an explicit selection. Each persistence check uses a real document reload.
 It also checks
 computed contrast plus actual screenshot pixels and rejects a selected class
-without the palette CSS. See the [measured scope and captures](../../docs/reports/contrast-204/README.md).
+without the palette CSS. See the [measured scope and reproduction](../../docs/reports/contrast-204/README.md).
 Host CSS zoom is distinct from #179's native UI-scale setting. Live assistive
 technology and other backend palettes remain open in #204/#605.
 
