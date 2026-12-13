@@ -129,7 +129,7 @@ async function run() {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const {x, y, width, height} = separator.getBoundingClientRect();
         const point = {x:Math.round(x + width / 2), y:Math.round(y + height / 2)};
-        return {...point, visible: document.elementFromPoint(point.x, point.y) === separator};
+        return {...point, visible: separator.getRootNode().elementFromPoint(point.x, point.y) === separator};
       })()`);
       assert(point.visible, `${split} separator is hittable at ${point.x},${point.y}`);
       return {x:point.x, y:point.y};
@@ -302,6 +302,50 @@ async function run() {
     await mouse('mouseReleased', outside);
     assert.equal(await value(), 70, 'the unrelated release leaves the split unchanged');
 
+    await evaluate(`(() => {
+      const separator = handle(horizontal);
+      const ancestor = horizontal.parentElement;
+      window.retake = {};
+      window.stealPending = new Promise(resolve => {
+        ancestor.addEventListener('pointerdown', event => setTimeout(() => {
+          retake.id = event.pointerId;
+          retake.requested = separator.hasPointerCapture(event.pointerId);
+          ancestor.setPointerCapture(event.pointerId);
+          resolve(ancestor.hasPointerCapture(event.pointerId));
+        }, 50), { once: true });
+      });
+      ancestor.addEventListener('gotpointercapture', event => {
+        retake.ancestorActivated = event.isTrusted && event.target === ancestor
+          && event.pointerId === retake.id;
+        separator.setPointerCapture(event.pointerId);
+      }, { once: true });
+      separator.addEventListener('gotpointercapture', event => {
+        retake.separatorActivated = event.isTrusted && event.target === separator
+          && event.pointerId === retake.id;
+      }, { once: true });
+    })()`);
+    const retake = await center('horizontal');
+    await mouse('mousePressed', retake);
+    assert(await evaluate('stealPending'));
+    await mouse('mouseMoved', { x: retake.x - 10, y: retake.y });
+    await mouse('mouseMoved', { x: retake.x - 24, y: retake.y });
+    await mouse('mouseMoved', { x: retake.x - 40, y: retake.y });
+    assert(await evaluate('retake.requested && retake.ancestorActivated && retake.separatorActivated'));
+    assert.equal(await value(), 70, 'capture returning during the same press cannot revive the offer');
+    await evaluate('handle(horizontal).focus()');
+    await key('ArrowLeft');
+    assert.equal(await value(), 65, 'keyboard works after the return of unowned capture');
+    await mouse('mouseReleased', retake);
+    assert.equal(await value(), 65);
+
+    const fresh = await center('horizontal');
+    await mouse('mousePressed', fresh);
+    await mouse('mouseMoved', right);
+    assert.equal(await value(), 75, 'a new press on the separator starts a fresh drag');
+    await mouse('mouseReleased', right);
+    await key('ArrowLeft');
+    assert.equal(await value(), 70);
+
     const tap = await center('horizontal');
     await mouse('mousePressed', tap);
     await mouse('mouseReleased', tap);
@@ -328,6 +372,69 @@ async function run() {
     })()`);
     assert.equal(await value(), 70, 'detaching a live split rolls back the drag even after reinsertion');
     await mouse('mouseReleased', cleanupMove);
+
+    for (const mode of ['open', 'closed']) {
+      await evaluate(`(() => {
+        window.shadowHost = document.createElement('div');
+        horizontal.before(shadowHost);
+        window.splitTree = shadowHost.attachShadow({ mode: '${mode}' });
+        splitTree.append(horizontal);
+        window.shadowCapture = [];
+        window.shadowListeners = new AbortController();
+        for (const name of ['gotpointercapture', 'lostpointercapture']) {
+          window.addEventListener(name, event => {
+            if (event.isTrusted) shadowCapture.push([name, event.target === shadowHost,
+              event.target === document, event.pointerId]);
+          }, { capture: true, signal: shadowListeners.signal });
+        }
+      })()`);
+      const point = await center('horizontal');
+      const offset = { x: point.x - 35, y: point.y };
+      await mouse('mousePressed', point);
+      await mouse('mouseMoved', offset);
+      assert(await value() < 70, `the ${mode} shadow split resizes with trusted capture`);
+      assert(await evaluate(`shadowCapture.some(([name, host]) => name === 'gotpointercapture' && host)`));
+
+      if (mode === 'open') {
+        await evaluate('horizontal.remove()');
+        await mouse('mouseReleased', offset);
+        assert(await evaluate(`shadowCapture.some(([name, , doc, id]) => name === 'lostpointercapture'
+          && doc && id === shadowCapture.find(([name, host]) => name === 'gotpointercapture' && host)[3])`));
+        await evaluate('splitTree.append(horizontal)');
+      } else {
+        await evaluate('horizontal.remove(); splitTree.append(horizontal)');
+        assert.equal(await value(), 70, 'same-task reinsertion inside a closed shadow root rolls back');
+        await mouse('mouseReleased', offset);
+      }
+      assert.equal(await value(), 70, `detach rolls back the drag inside the ${mode} shadow root`);
+      await evaluate('handle(horizontal).focus()');
+      assert(await evaluate('splitTree.activeElement === handle(horizontal)'));
+      await key('ArrowLeft');
+      assert.equal(await value(), 65, 'keyboard works after shadow detach');
+      const next = await center('horizontal');
+      await mouse('mousePressed', next);
+      await mouse('mouseMoved', right);
+      await mouse('mouseReleased', right);
+      assert.equal(await value(), 75, 'the next drag works after shadow detach');
+      await key('ArrowLeft');
+      assert.equal(await value(), 70);
+      if (mode === 'closed') {
+        const point = await center('horizontal');
+        await mouse('mousePressed', point);
+        await mouse('mouseMoved', { x: point.x - 20, y: point.y });
+        assert(await value() < 70);
+        await evaluate(`(() => {
+          const [, , , id] = shadowCapture.findLast(([name]) => name === 'gotpointercapture');
+          shadowCapture.length = 0;
+          handle(horizontal).releasePointerCapture(id);
+        })()`);
+        await mouse('mouseMoved', { x: point.x - 25, y: point.y });
+        assert(await evaluate(`shadowCapture.some(([name, host]) => name === 'lostpointercapture' && host)`));
+        assert.equal(await value(), 70, 'retargeted capture loss rolls back the drag');
+        await mouse('mouseReleased', point);
+      }
+      await evaluate('shadowListeners.abort(); shadowHost.before(horizontal); shadowHost.remove()');
+    }
 
     const drag = await center('horizontal');
     const span = await evaluate(`Array.from(horizontal.querySelectorAll('.mikui-resizable-panel'))
