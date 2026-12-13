@@ -83,13 +83,17 @@ impl Mikui {
     }
 
     pub fn run(self) -> Result<(), JsValue> {
-        self.mount()?.persist();
+        self.mount_with_capture(false)?.persist();
         Ok(())
     }
 
     /// Mount with a retained owner for scoped DOM updates and disposal.
     /// Keep the returned handle alive while the UI is in use.
     pub fn mount(self) -> Result<crate::DomMount, JsValue> {
+        self.mount_with_capture(true)
+    }
+
+    fn mount_with_capture(self, retain_checkboxes: bool) -> Result<crate::DomMount, JsValue> {
         // Clear the loading message
         self.app.borrow().renderer().clear();
 
@@ -99,16 +103,17 @@ impl Mikui {
         let (tree, _registry_unused) = self.core.into_parts();
         let tree_rc = Rc::new(RefCell::new(tree));
 
-        let (wrapper, targets) = crate::live_update::capture_targets(&tree_rc, || {
-            let tree_ref = tree_rc.borrow();
-            render_tree(
-                &tree_ref,
-                &document,
-                &self.registry,
-                "min-h-screen flex flex-col bg-background text-foreground",
-                &tree_rc,
-            )
-        });
+        let (wrapper, targets) =
+            crate::live_update::capture_targets(&tree_rc, retain_checkboxes, || {
+                let tree_ref = tree_rc.borrow();
+                render_tree(
+                    &tree_ref,
+                    &document,
+                    &self.registry,
+                    "min-h-screen flex flex-col bg-background text-foreground",
+                    &tree_rc,
+                )
+            });
         let mounted = crate::DomMount::new(
             tree_rc.clone(),
             wrapper?,

@@ -1,24 +1,115 @@
 //! Narrow retained DOM updates for ordinary [`crate::Mikui::mount`] owners.
 //!
 //! This slice of #296 patches plain leaf Text content/classes, permutes
-//! mounted siblings, inserts and removes supported children explicitly. It does not
+//! mounted siblings, inserts and removes supported children, and updates native
+//! Checkbox state explicitly. It does not
 //! subscribe to arbitrary tree mutations or acknowledge the whole tree's dirty
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
-use std::cell::{Ref, RefCell};
+use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
-use web_sys::Element;
+use web_sys::{Element, HtmlInputElement};
 
 #[derive(Default)]
 pub(crate) struct DomTargets {
     text: HashMap<NodeId, Element>,
     nodes: HashMap<NodeId, Element>,
+    checkboxes: HashMap<NodeId, CheckboxTarget>,
+    checkbox_owner: Option<CheckboxOwner>,
+}
+
+// Filled when the initial render becomes a mount. Listeners hold a weak
+// reference, so they cannot keep the mount or its target map alive.
+#[derive(Clone, Default)]
+pub(crate) struct CheckboxOwner(Rc<OnceCell<Weak<DomBindings>>>);
+
+struct CheckboxTarget {
+    input: HtmlInputElement,
+    node: mikui_runtime::Node,
+}
+
+pub(crate) const CHECKBOX_STATE: [&str; 3] = ["checked", "indeterminate", "disabled"];
+
+fn same_fixed_checkbox_props(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    let (Some(left), Some(right)) = (left.as_object(), right.as_object()) else {
+        return false;
+    };
+    let fixed = |key: &str| !CHECKBOX_STATE.contains(&key);
+    left.iter()
+        .filter(|(key, _)| fixed(key))
+        .all(|(key, value)| right.get(key) == Some(value))
+        && right
+            .keys()
+            .filter(|key| fixed(key))
+            .all(|key| left.contains_key(key))
+}
+
+pub(crate) fn record_checkbox(
+    owner: &Rc<RefCell<AppTree>>,
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    input: &HtmlInputElement,
+) -> Option<CheckboxOwner> {
+    DOM_TARGETS.with_borrow_mut(|targets| {
+        let capture = targets
+            .as_mut()
+            .filter(|capture| Rc::ptr_eq(&capture.owner, owner))?;
+        let binding = capture.targets.checkbox_owner.clone()?;
+        if !node.children.is_empty()
+            || !props.is_object()
+            || mikui_runtime::custom_has_explicit_access_hint(props)
+            || check_checkbox_ancestry(tree, node.id).is_err()
+        {
+            return None;
+        }
+        capture.targets.checkboxes.insert(
+            node.id,
+            CheckboxTarget {
+                input: input.clone(),
+                node: node.clone(),
+            },
+        );
+        Some(binding)
+    })
+}
+
+fn check_checkbox_ancestry(tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
+    let mut current = tree
+        .get(target)
+        .ok_or(DomUpdateError::MissingNode(target))?
+        .parent;
+    while let Some(id) = current {
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        // Custom siblings can project into following Views. A checkbox is a
+        // leaf native input and owns no sibling projection.
+        if !matches!(
+            &node.kind,
+            NodeKind::Root | NodeKind::View(mikui_runtime::ViewProps { aspect_ratio: None })
+        ) || node.children.iter().any(|child| {
+            matches!(tree.get(*child).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if type_name != "checkbox")
+        }) {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        current = node.parent;
+    }
+    Ok(())
+}
+
+impl CheckboxOwner {
+    pub(crate) fn validates(&self, tree: &AppTree, id: NodeId, input: &HtmlInputElement) -> bool {
+        self.0.get().and_then(Weak::upgrade).is_some_and(|dom| {
+            dom.check_checkbox_binding(tree, id)
+                .is_ok_and(|bound| bound == *input)
+        })
+    }
 }
 
 struct Capture {
@@ -62,6 +153,7 @@ pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &El
 
 pub(crate) fn capture_targets<T>(
     owner: &Rc<RefCell<AppTree>>,
+    capture_checkboxes: bool,
     render: impl FnOnce() -> T,
 ) -> (T, DomTargets) {
     struct Restore(Option<Capture>);
@@ -73,7 +165,10 @@ pub(crate) fn capture_targets<T>(
     let _restore = Restore(DOM_TARGETS.with(|targets| {
         targets.replace(Some(Capture {
             owner: owner.clone(),
-            targets: DomTargets::default(),
+            targets: DomTargets {
+                checkbox_owner: capture_checkboxes.then(CheckboxOwner::default),
+                ..DomTargets::default()
+            },
         }))
     }));
     let result = render();
@@ -106,6 +201,10 @@ pub enum DomUpdateError {
     UnsupportedScope(NodeId),
     #[error("class update cannot change renderer-owned hidden visibility")]
     UnsupportedVisibility,
+    #[error(
+        "Checkbox update may change only boolean checked, indeterminate and disabled properties"
+    )]
+    UnsupportedCheckboxProps,
     #[error("invalid class: {0}")]
     InvalidClass(String),
     #[error("invalid child keys or sibling coverage")]
@@ -196,35 +295,46 @@ impl<K: Eq + Hash + Clone> DomKeyedChildren<'_, K> {
 #[must_use = "Keep the mount owner alive while its DOM is in use"]
 pub struct DomMount {
     owner: Rc<RefCell<AppTree>>,
+    dom: Rc<DomBindings>,
+    dispose_on_drop: bool,
+}
+
+struct DomBindings {
     wrapper: Element,
     surface: Element,
     document: web_sys::Document,
     targets: RefCell<DomTargets>,
-    dispose_on_drop: bool,
 }
 
 impl DomMount {
     pub(crate) fn new(
         owner: Rc<RefCell<AppTree>>,
         wrapper: Element,
-        targets: DomTargets,
+        mut targets: DomTargets,
         surface: Element,
     ) -> Self {
-        Self {
-            owner,
+        let checkbox_owner = targets.checkbox_owner.take();
+        let dom = Rc::new(DomBindings {
             document: surface
                 .owner_document()
                 .expect("mount surface has a document"),
             surface,
             wrapper,
             targets: RefCell::new(targets),
+        });
+        if let Some(binding) = checkbox_owner {
+            let _ = binding.0.set(Rc::downgrade(&dom));
+        }
+        Self {
+            owner,
+            dom,
             dispose_on_drop: true,
         }
     }
 
     /// The wrapper belonging to this mount alone.
     pub fn root(&self) -> &Element {
-        &self.wrapper
+        &self.dom.wrapper
     }
 
     /// Read the mounted tree, including generational IDs for update targets.
@@ -240,7 +350,7 @@ impl DomMount {
     /// retained. This explicit update does not clear unrelated pending dirty
     /// state or rebuild custom component projections.
     pub fn set_text(&self, id: NodeId, content: &str) -> Result<bool, JsValue> {
-        let targets = self.targets.borrow();
+        let targets = self.dom.targets.borrow();
         let mut tree = self
             .owner
             .try_borrow_mut()
@@ -259,7 +369,9 @@ impl DomMount {
         let element = targets
             .text
             .get(&id)
-            .filter(|element| self.wrapper.is_connected() && self.wrapper.contains(Some(element)))
+            .filter(|element| {
+                self.dom.wrapper.is_connected() && self.dom.wrapper.contains(Some(element))
+            })
             .ok_or_else(|| JsValue::from_str("Text update target is no longer mounted"))?;
         let changed = tree.set_text(id, content);
         if changed {
@@ -279,7 +391,7 @@ impl DomMount {
     /// A failed DOM write leaves runtime state unchanged. Pending dirtiness is
     /// never acknowledged. Release any `tree()` guard before calling.
     pub fn set_text_class(&self, id: NodeId, class: &str) -> Result<bool, DomUpdateError> {
-        let targets = self.targets.borrow();
+        let targets = self.dom.targets.borrow();
         let mut tree = self
             .owner
             .try_borrow_mut()
@@ -314,8 +426,49 @@ impl DomMount {
             .map_err(|error| DomUpdateError::InvalidClass(error.to_string()))
     }
 
+    /// Reconcile one mounted leaf Checkbox's checked, mixed and disabled state.
+    ///
+    /// Pass its complete Custom props object (e.g. cloned from `tree()`). Only
+    /// boolean `checked`, `indeterminate` and `disabled` may differ. The HTML
+    /// id, actions, extra props, class and shape retain their original contract.
+    /// This supports ordinary Root/View ancestry. Other Custom siblings are
+    /// treated as potential projections. Original bindings validate even for
+    /// equal state.
+    ///
+    /// Host updates preserve the native input and label association and do not
+    /// dispatch change callbacks. Disabling a focused input follows native
+    /// focus behavior. Runtime revisions commit after successful DOM writes.
+    /// Equal state is quiet. Pending dirtiness and epoch are never acknowledged.
+    /// Release any `tree()` read guard before calling.
+    pub fn set_checkbox_props(
+        &self,
+        id: NodeId,
+        props: &serde_json::Value,
+    ) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let input = self.dom.check_checkbox_binding(&tree, id)?;
+        let NodeKind::Custom { props: old, .. } = &tree.get(id).unwrap().kind else {
+            unreachable!()
+        };
+        if CHECKBOX_STATE
+            .iter()
+            .any(|key| !props.get(key).is_some_and(serde_json::Value::is_boolean))
+            || !same_fixed_checkbox_props(props, old)
+        {
+            return Err(DomUpdateError::UnsupportedCheckboxProps);
+        }
+        if props == old {
+            return Ok(false);
+        }
+        crate::render::apply_checkbox_props(&input, props).map_err(DomUpdateError::Dom)?;
+        Ok(tree.set_custom_props(id, props))
+    }
+
     fn check_property_path(&self, tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
-        let targets = self.targets.borrow();
+        let targets = self.dom.targets.borrow();
         let mut current = Some(target);
         while let Some(id) = current {
             let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
@@ -342,7 +495,7 @@ impl DomMount {
                 .nodes
                 .get(&id)
                 .filter(|element| {
-                    self.wrapper.is_connected() && self.wrapper.contains(Some(element))
+                    self.dom.wrapper.is_connected() && self.dom.wrapper.contains(Some(element))
                 })
                 .ok_or(DomUpdateError::StaleBinding(id))?;
             if node.parent.is_some_and(|parent| {
@@ -351,33 +504,9 @@ impl DomMount {
                 return Err(DomUpdateError::StaleBinding(id));
             }
             if id != target {
-                self.check_child_bindings(tree, id, element)?;
+                self.dom.check_child_bindings(tree, id, element)?;
             }
             current = node.parent;
-        }
-        Ok(())
-    }
-
-    fn check_child_bindings(
-        &self,
-        tree: &AppTree,
-        id: NodeId,
-        element: &Element,
-    ) -> Result<(), DomUpdateError> {
-        let targets = self.targets.borrow();
-        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
-        let children = element.child_nodes();
-        if children.length() as usize != node.children.len() {
-            return Err(DomUpdateError::StaleBinding(id));
-        }
-        for (at, child) in node.children.iter().enumerate() {
-            let bound = targets
-                .nodes
-                .get(child)
-                .ok_or(DomUpdateError::StaleBinding(*child))?;
-            if children.item(at as u32).as_ref() != Some(bound.as_ref()) {
-                return Err(DomUpdateError::StaleBinding(*child));
-            }
         }
         Ok(())
     }
@@ -439,8 +568,8 @@ impl DomMount {
                 return Err(DomUpdateError::InvalidKeys);
             }
         }
-        let parent_element = self.targets.borrow().nodes[&parent].clone();
-        let anchor = before.map(|id| self.targets.borrow().nodes[&id].clone());
+        let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
+        let anchor = before.map(|id| self.dom.targets.borrow().nodes[&id].clone());
         let selection = SelectionEndpoints::capture(&parent_element)?;
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
         let mut rendered = None;
@@ -454,8 +583,8 @@ impl DomMount {
                 order.insert(at, id);
                 draft.reorder_children(parent, &order);
             }
-            let (element, targets) = capture_targets(&self.owner, || {
-                crate::render::render_ordinary_child(draft, id, &self.document, &self.owner)
+            let (element, targets) = capture_targets(&self.owner, false, || {
+                crate::render::render_ordinary_child(draft, id, &self.dom.document, &self.owner)
             });
             let element = element.map_err(DomUpdateError::Dom)?;
             rendered = Some(element.clone());
@@ -472,7 +601,7 @@ impl DomMount {
             Ok(id)
         });
         if result.is_ok() {
-            let mut targets = self.targets.borrow_mut();
+            let mut targets = self.dom.targets.borrow_mut();
             targets.nodes.extend(new_targets.nodes);
             targets.text.extend(new_targets.text);
             field_events.commit(&mut tree);
@@ -524,7 +653,7 @@ impl DomMount {
             removed.insert(id);
             let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
             pending.extend_from_slice(&node.children);
-            let targets = self.targets.borrow();
+            let targets = self.dom.targets.borrow();
             let element = &targets.nodes[&id];
             match &node.kind {
                 NodeKind::Text(text) => check_plain_payload(element, &text.content, id)?,
@@ -551,15 +680,15 @@ impl DomMount {
             .iter()
             .filter_map(|id| tree.actions().get(*id).cloned())
             .collect();
-        let element = self.targets.borrow().nodes[&child].clone();
-        let parent_element = self.targets.borrow().nodes[&parent].clone();
+        let element = self.dom.targets.borrow().nodes[&child].clone();
+        let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
         parent_element
             .remove_child(&element)
             .map_err(DomUpdateError::Dom)?;
         tree.remove_node(child);
         field_events.commit(&mut tree);
-        let mut targets = self.targets.borrow_mut();
+        let mut targets = self.dom.targets.borrow_mut();
         for id in removed {
             targets.nodes.remove(&id);
             targets.text.remove(&id);
@@ -612,7 +741,7 @@ impl DomMount {
         parent: NodeId,
         order: &[NodeId],
     ) -> Result<bool, DomUpdateError> {
-        let targets = self.targets.borrow();
+        let targets = self.dom.targets.borrow();
         let mut tree = self
             .owner
             .try_borrow_mut()
@@ -656,13 +785,8 @@ impl DomMount {
     }
 
     fn preflight(&self, tree: &AppTree, parent: NodeId) -> Result<DomReorderLevel, DomUpdateError> {
-        if !self.surface.is_connected()
-            || self.wrapper.parent_element().as_ref() != Some(&self.surface)
-            || self.wrapper.owner_document().as_ref() != Some(&self.document)
-        {
-            return Err(DomUpdateError::StaleBinding(tree.root()));
-        }
-        let targets = self.targets.borrow();
+        self.dom.check_surface(tree.root())?;
+        let targets = self.dom.targets.borrow();
         let node = tree
             .get(parent)
             .ok_or(DomUpdateError::MissingNode(parent))?;
@@ -697,12 +821,12 @@ impl DomMount {
                 .ok_or(DomUpdateError::StaleBinding(parent))?;
             if node.parent.is_some_and(|parent| {
                 element.parent_element().as_ref() != targets.nodes.get(&parent)
-            }) || !self.wrapper.contains(Some(element))
+            }) || !self.dom.wrapper.contains(Some(element))
                 || !element.contains(Some(descendant))
             {
                 return Err(DomUpdateError::StaleBinding(id));
             }
-            self.check_child_bindings(tree, id, element)?;
+            self.dom.check_child_bindings(tree, id, element)?;
             ancestor = node.parent;
         }
         self.check_subtree(tree, parent)?;
@@ -710,7 +834,7 @@ impl DomMount {
     }
 
     fn check_subtree(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
-        let targets = self.targets.borrow();
+        let targets = self.dom.targets.borrow();
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
         let supported = match &node.kind {
             NodeKind::Root => id == tree.root(),
@@ -725,7 +849,9 @@ impl DomMount {
         let element = targets
             .nodes
             .get(&id)
-            .filter(|element| self.wrapper.is_connected() && self.wrapper.contains(Some(element)))
+            .filter(|element| {
+                self.dom.wrapper.is_connected() && self.dom.wrapper.contains(Some(element))
+            })
             .ok_or(DomUpdateError::StaleBinding(id))?;
         if let Some(parent) = node.parent {
             if element.parent_element().as_ref() != targets.nodes.get(&parent) {
@@ -735,7 +861,7 @@ impl DomMount {
         // Check full childNodes, including injected text/comments. Leaf text
         // payload is renderer-owned; containers must match bindings exactly.
         if matches!(node.kind, NodeKind::Root | NodeKind::View(_)) {
-            self.check_child_bindings(tree, id, element)?;
+            self.dom.check_child_bindings(tree, id, element)?;
             for child in &node.children {
                 self.check_subtree(tree, *child)?;
             }
@@ -762,9 +888,99 @@ impl DomMount {
 impl Drop for DomMount {
     fn drop(&mut self) {
         if self.dispose_on_drop {
-            crate::render::dispose_windowed_collections(&self.wrapper);
-            self.wrapper.remove();
+            crate::render::dispose_windowed_collections(&self.dom.wrapper);
+            self.dom.wrapper.remove();
         }
+    }
+}
+
+impl DomBindings {
+    fn check_surface(&self, root: NodeId) -> Result<(), DomUpdateError> {
+        if !self.surface.is_connected()
+            || self.wrapper.parent_element().as_ref() != Some(&self.surface)
+            || self.wrapper.owner_document().as_ref() != Some(&self.document)
+        {
+            return Err(DomUpdateError::StaleBinding(root));
+        }
+        Ok(())
+    }
+
+    fn check_checkbox_binding(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+    ) -> Result<HtmlInputElement, DomUpdateError> {
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let targets = self
+            .targets
+            .try_borrow()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let target = targets
+            .checkboxes
+            .get(&id)
+            .ok_or(DomUpdateError::UnsupportedScope(id))?;
+        if !matches!((&target.node.kind, &node.kind),
+            (NodeKind::Custom { props: original, .. }, NodeKind::Custom { type_name, props })
+            if type_name == "checkbox" && same_fixed_checkbox_props(original, props))
+            || !node.children.is_empty()
+            || node.class != target.node.class
+            || node.transform != target.node.transform
+        {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        if targets.nodes.get(&id) != Some(target.input.as_ref())
+            || target.input.type_() != "checkbox"
+            || target.input.child_nodes().length() != 0
+        {
+            return Err(DomUpdateError::StaleBinding(id));
+        }
+        self.check_surface(tree.root())?;
+        check_checkbox_ancestry(tree, id)?;
+        let mut current = id;
+        loop {
+            let element = targets
+                .nodes
+                .get(&current)
+                .ok_or(DomUpdateError::StaleBinding(current))?;
+            if current != id {
+                self.check_child_bindings(tree, current, element)?;
+            }
+            let Some(parent) = tree.get(current).unwrap().parent else {
+                if current != tree.root() || *element != self.wrapper {
+                    return Err(DomUpdateError::StaleBinding(current));
+                }
+                break;
+            };
+            if element.parent_element().as_ref() != targets.nodes.get(&parent) {
+                return Err(DomUpdateError::StaleBinding(current));
+            }
+            current = parent;
+        }
+        Ok(target.input.clone())
+    }
+
+    fn check_child_bindings(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        element: &Element,
+    ) -> Result<(), DomUpdateError> {
+        let targets = self.targets.borrow();
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let children = element.child_nodes();
+        if children.length() as usize != node.children.len() {
+            return Err(DomUpdateError::StaleBinding(id));
+        }
+        for (at, child) in node.children.iter().enumerate() {
+            let bound = targets
+                .nodes
+                .get(child)
+                .ok_or(DomUpdateError::StaleBinding(*child))?;
+            if children.item(at as u32).as_ref() != Some(bound.as_ref()) {
+                return Err(DomUpdateError::StaleBinding(*child));
+            }
+        }
+        Ok(())
     }
 }
 
