@@ -1250,6 +1250,15 @@ pub fn theme_for(value: Option<&str>) -> WgpuTheme {
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
+fn canvas_theme(value: Option<&str>) -> WgpuTheme {
+    let mut theme = theme_for(value);
+    // The parity pane owns an opaque page. Keep opacity on the Card
+    // and its children, and normalize only the page clear color.
+    theme.tokens.surface = theme.tokens.surface.with_alpha(1.0);
+    theme
+}
+
 /// WebGPU canvas pane (#277, third pane alongside `mikui.html`/`shadcn.html`
 /// in `index.html`). Separate `#[wasm_bindgen]` entry point from `web::start`
 /// above, built into its own `pkg-canvas/` artifact (`build.sh`) so the DOM
@@ -1257,11 +1266,12 @@ pub fn theme_for(value: Option<&str>) -> WgpuTheme {
 /// `card()`/`buttons()`/`inputs()`/`scroll_area()` fixture the DOM and
 /// shadcn/ui reference panes show (wrapped in `canvas_root()`'s #483 page
 /// margin — see that function's doc comment), through `mikui-wgpu`'s
-/// pipeline via `mikui_web::canvas::mount` (ADR 0012's host-owned-GPU path).
+/// pipeline via `mikui_web::canvas::mount_with_render_mode`.
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 mod canvas_demo {
-    use super::theme_for;
+    use super::canvas_theme;
     use mikui_text::CompositeTextSystem;
+    use mikui_web::canvas::{mount_with_render_mode, CanvasRenderMode};
     use mikui_wgpu::WgpuRendererRegistry;
     use std::cell::RefCell;
     use wasm_bindgen::prelude::*;
@@ -1437,7 +1447,7 @@ mod canvas_demo {
     pub fn set_canvas_theme(value: Option<String>) {
         CANVAS_HANDLE.with(|cell| {
             if let Some(handle) = cell.borrow().as_ref() {
-                handle.set_theme(theme_for(value.as_deref()));
+                handle.set_theme(canvas_theme(value.as_deref()));
             }
         });
     }
@@ -1453,6 +1463,16 @@ mod canvas_demo {
                 .as_ref()
                 .map(|h| h.debug_background_color())
                 .unwrap_or_default()
+        })
+    }
+
+    /// Reports whether the most recently presented frame used readable sRGB.
+    #[wasm_bindgen]
+    pub fn debug_uses_readable_srgb() -> bool {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|handle| handle.active_render_mode() == CanvasRenderMode::ReadableSrgb)
         })
     }
 
@@ -1651,7 +1671,7 @@ mod canvas_demo {
             )
             .expect("Lato-Medium registers");
 
-        let initial_theme = theme_for(query_param("theme").as_deref());
+        let initial_theme = canvas_theme(query_param("theme").as_deref());
         // Fixture-only lane probe for Checkbox captures. Keep the normal
         // registered-font path as the default; exercise actual bitmap GPU
         // rendering with BitmapTextSystem and no Slug font IDs.
@@ -1661,7 +1681,11 @@ mod canvas_demo {
         } else {
             Box::new(text_system)
         };
-        let handle = mikui_web::canvas::mount(
+        let render_mode = match query_param("canvasRenderMode").as_deref() {
+            Some("direct") => CanvasRenderMode::Direct,
+            _ => CanvasRenderMode::ReadableSrgb,
+        };
+        let handle = mount_with_render_mode(
             canvas,
             core,
             registry,
@@ -1670,6 +1694,7 @@ mod canvas_demo {
             (!checkbox_bitmap).then_some(lato_font_id),
             (!checkbox_bitmap).then_some(lato_bold_font_id),
             (!checkbox_bitmap).then_some(lato_medium_font_id),
+            render_mode,
         )
         .await
         .map_err(JsValue::from)?;
@@ -1688,7 +1713,7 @@ mod canvas_demo {
             let value = js_sys::Reflect::get(&data, &JsValue::from_str("value"))
                 .ok()
                 .and_then(|v| v.as_string());
-            message_handle.set_theme(theme_for(value.as_deref()));
+            message_handle.set_theme(canvas_theme(value.as_deref()));
         }) as Box<dyn FnMut(web_sys::MessageEvent)>);
         window.add_event_listener_with_callback("message", onmessage.as_ref().unchecked_ref())?;
         onmessage.forget();
@@ -1702,6 +1727,17 @@ mod tests {
     use super::*;
     use mikui_runtime::{NodeId, NodeKind};
     use mikui_wgpu::{Color, WgpuTheme};
+
+    #[test]
+    fn canvas_theme_changes_only_page_opacity() {
+        for value in [None, Some("light"), Some("dark")] {
+            let original = theme_for(value);
+            let mut canvas = canvas_theme(value);
+            assert_eq!(canvas.tokens.surface.a, 1.0);
+            canvas.tokens.surface.a = original.tokens.surface.a;
+            assert_eq!(canvas, original);
+        }
+    }
 
     #[test]
     fn browser_checkbox_geometry_changes_only_box_size_and_retains_native_defaults() {

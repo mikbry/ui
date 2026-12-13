@@ -21,9 +21,12 @@ that path does and doesn't cover yet.
   compiled with the project's locked Tailwind 4.
 - `webgpu.html` (#277) — the WebGPU canvas pane. Feature-detects
   `navigator.gpu` before importing its own wasm build at all; mounts the
-  same fixture through `mikui_web::canvas::mount` (`canvas_start`, built
+  same fixture through `mikui_web::canvas::mount_with_render_mode` (`canvas_start`, built
   with the `webgpu-canvas` Cargo feature into a separate `pkg-canvas/`
-  artifact so the DOM pane's `pkg/` stays wgpu-free).
+  artifact so the DOM pane's `pkg/` stays wgpu-free). The pane requests
+  readable sRGB for its opaque page so dark Card elevation survives
+  linear-light blending. Use `?canvasRenderMode=direct` to compare with
+  direct rendering. See the [Card compositor check](../../docs/studies/precision-464/production-canvas.md).
 - `capture.mjs` — the screenshot workflow (below). Covers the DOM/shadcn
   panes only — the canvas pane's own browser smoke test is
   `webgpu-smoke.mjs`.
