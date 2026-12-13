@@ -1,0 +1,45 @@
+{
+  "browser": "Chrome/158.0.8127.108",
+  "platform": "macOS arm64",
+  "sourceAndPackageSha256": {
+    "Cargo.toml": "c05e21710d94f4bc42023dc38a13eb5b18d8d658fb6d7668cf1246ee2e7b9689",
+    "Cargo.lock": "2bfd771e59a5568ecb0103c4b0a75fac42b738df845195fabba802407459ae74",
+    "crates/web/src/dialog.rs": "be05b273bee8bab631e8b7453385239f84140946b3fb1c80bf87fe9550b3c044",
+    "crates/web/src/modal_focus.rs": "1000dbdb926609c927f443d3b907a6aee317480326f4dcf2c4f812ef4b43b001",
+    "crates/web/src/sheet.rs": "aba13cef1195bb00d82af56d3a9f1275aed22f42946aadbfcdf6819b301fe0b8",
+    "crates/web/src/lib.rs": "e1dbd1d691b18040f8275668fb9108121d52335e57c5de3539d12ba8e52bb0fc",
+    "examples/dialog-dom/Cargo.toml": "1b7b03a630fd4f3838930ef4be7a36d61dc8142580282377b26a67d069107a96",
+    "examples/dialog-dom/check.mjs": "554e8653b44993e96e8382917dc888c5eb41c801f041e1f15865e75e6c8e86dd",
+    "examples/dialog-dom/index.html": "0ed6f1f06f1be3a276b7c0c189ee194796325df481921cb90c3f02711f61161c",
+    "examples/dialog-dom/src/lib.rs": "9373ac90eff942b7bc5ec09f56a23ede090dec3a66738840ac401c1c5875c274",
+    "target/dialog-dom-pkg/dialog_dom.js": "72d10c66dc1aa6463f44f881b1d5b64c4b12b4c04ef3bb485897a0f968e7cbe7",
+    "target/dialog-dom-pkg/dialog_dom.d.ts": "8fce5ca8f182a6d0830a09e6012cd8f6a7aea0deb492c5aca13e757e91511ba2",
+    "target/dialog-dom-pkg/dialog_dom_bg.wasm": "198f48aff845a336cebee09df5ed9a89540b534dc752b7d4a12acff4238ffa0e"
+  },
+  "checks": [
+    "trusted Enter/Space, initial focus, both Tab boundaries, ordinary action, Escape and Close reasons/restoration",
+    "actual alternate and programmatic opener, explicit Cancel/Confirm",
+    "descendant consumed, modified and composing Escape preserve editor behavior",
+    "controlled reentry, held Escape/release, queued close, stale generation/nonowned rejection and click life snapshot",
+    "nested top-only dismissal, parent control restoration and covered parent removal",
+    "foreign overlay suspension, original-top capture snapshot, covered close preserves current native top focus",
+    "trusted secondary/interior/outside pointer geometry, gesture swallowing through reentry, no click-through",
+    "removed/disabled/hidden/inert and same-id replaced openers, disabled current focus repair, empty panel Tab fallback",
+    "Chrome AX name/description/heading/Close, native inert background, narrow viewport bounds",
+    "drop/unmount ownership cleanup, retained DOM handlers removed and last-layer teardown"
+  ],
+  "runs": [
+    {
+      "checksPassed": 10,
+      "recordedEvents": 47,
+      "trustedEvents": 44,
+      "defaultPreventedTrustedEvents": 26
+    },
+    {
+      "checksPassed": 10,
+      "recordedEvents": 47,
+      "trustedEvents": 44,
+      "defaultPreventedTrustedEvents": 26
+    }
+  ]
+}

@@ -69,10 +69,12 @@ pub mod canvas;
 pub mod carousel;
 pub mod components;
 pub mod date_picker;
+pub mod dialog;
 pub mod dropdown;
 pub mod high_level;
 pub mod live_update;
 pub mod measure;
+mod modal_focus;
 // Shared overlay contract (#271) key mapping + sync glue — not one of the
 // five modules above; see this module's own doc for why. Deliberately
 // not gated on wasm32/webgpu, unlike `canvas`, so its tests run under
