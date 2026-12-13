@@ -2294,15 +2294,18 @@ impl NativeCheckbox {
             Ok(())
         })();
         if result.is_err() {
-            // Restore disabled first, as it can synchronously dispatch blur.
-            // Inspect every property, including ones we did not write.
-            for (property, previous) in self.0.iter().zip(old).rev() {
-                if property.read(input) != Ok(previous) {
-                    let _ = property.set.call1(input, &previous.into());
-                }
-            }
+            self.write_native_state(input, old);
         }
         result
+    }
+
+    fn write_native_state(&self, input: &web_sys::HtmlInputElement, state: [bool; 3]) {
+        // Disabled can dispatch blur, so apply it before the other properties.
+        for (property, value) in self.0.iter().zip(state).rev() {
+            if property.read(input) != Ok(value) {
+                let _ = property.set.call1(input, &value.into());
+            }
+        }
     }
 }
 
@@ -2332,7 +2335,8 @@ fn sync_retained_checkbox(
         let Some(native) = binding.native_binding(&tree, id, input) else {
             return;
         };
-        if input.disabled() {
+        let [_, _, disabled] = &native.0;
+        if disabled.read(input) != Ok(false) {
             return;
         }
         let action_id = mikui_core::components::checkbox::activate(&mut tree, id);
@@ -2369,7 +2373,7 @@ fn sync_checkbox_input(
         ..
     }) = tree.get(id)
     {
-        let _ = native.apply_checkbox_props(input, props);
+        native.write_native_state(input, checkbox_state(props));
     }
 }
 

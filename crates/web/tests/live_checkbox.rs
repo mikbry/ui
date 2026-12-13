@@ -225,6 +225,30 @@ fn rejected_checkbox_postconditions_preserve_native_state_and_allow_retry() {
 }
 
 #[wasm_bindgen_test]
+fn retained_change_syncs_native_state_through_a_shadowed_setter() {
+    let (host, app) = host_app();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let on_change = Rc::clone(&changes);
+    let mount = app
+        .child(Checkbox::new().on_change(move |checked| on_change.borrow_mut().push(checked)))
+        .mount()
+        .unwrap();
+    let id = checkbox_id(&mount);
+    let checkbox = input(&mount);
+    let install = js_sys::Function::new_with_args(
+        "input",
+        "const { get } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked');
+         Object.defineProperty(input, 'checked', { get, set() {} });",
+    );
+    install.call1(&JsValue::UNDEFINED, &checkbox).unwrap();
+    change(&checkbox);
+    assert!(checkbox.checked());
+    assert_eq!(props(&mount, id)["checked"], true);
+    assert_eq!(*changes.borrow(), [true]);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn disabling_a_checkbox_replays_synchronous_focus_on_a_sibling_field() {
     let (host, app) = host_app();
     let mount = app
