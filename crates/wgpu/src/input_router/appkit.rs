@@ -62,9 +62,10 @@ impl<'window> AppKitInputRouter<'window> {
     /// Pass the positive, finite host UI scale used to lay out `hits`
     /// (1.0 at default zoom).
     /// Hit testing divides the backing-pixel cursor by the snapshot's
-    /// backing scale times `ui_scale`. Cursor state stays in backing pixels.
-    /// For direct [InputRouter::hovered_node] queries, pass that same
-    /// combined scale from the snapshot that last updated the cursor.
+    /// backing scale times `ui_scale`. Invalid or overflowing UI scales
+    /// use default zoom. Cursor state stays in backing pixels. For direct
+    /// [InputRouter::hovered_node] queries, use the same effective scale
+    /// from the snapshot that last updated the cursor.
     ///
     /// After every accepted snapshot (`Some`), even when the verdict is
     /// [Ignored](mikui_core::input::Routed::Ignored), synchronize all overlay
@@ -103,8 +104,13 @@ impl<'window> AppKitInputRouter<'window> {
                 let [x, y] = position.backing();
                 self.router.route_cursor_moved(x, y);
                 if button == 0 {
-                    self.router
-                        .route_pointer_input(pressed, hits, position.scale_factor * ui_scale)
+                    let combined_scale = position.scale_factor * ui_scale;
+                    let hit_scale = if combined_scale.is_finite() && combined_scale > 0.0 {
+                        combined_scale
+                    } else {
+                        position.scale_factor
+                    };
+                    self.router.route_pointer_input(pressed, hits, hit_scale)
                 } else {
                     RouteOutcome::ignored()
                 }

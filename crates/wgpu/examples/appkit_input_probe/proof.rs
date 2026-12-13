@@ -90,6 +90,34 @@ fn check_scaled_pointer(window: &AppKitWindow, bridge: &mut AppKitInputRouter<'_
     }
 }
 
+fn check_invalid_ui_scale(
+    window: &AppKitWindow,
+    bridge: &mut AppKitInputRouter<'_>,
+    number: isize,
+) {
+    let hit = button(1, 10.0);
+    let node = hit.node;
+    let hits = [hit];
+    let [press, release] = events::with_backing_scale_2x(window, || {
+        [1, 2].map(|kind| events::pointer(bridge, [20.0, 297.0], kind, 0, number).unwrap())
+    });
+    for ui_scale in [
+        0.0,
+        -1.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::MAX,
+    ] {
+        let outcome = bridge.route(&press, &hits, ui_scale).unwrap();
+        assert_eq!(outcome.routed, Routed::Consumed, "UI scale {ui_scale}");
+        assert_eq!(bridge.router().armed(), Some(node));
+        let outcome = bridge.route(&release, &hits, ui_scale).unwrap();
+        assert_eq!(outcome.click.map(|click| click.node), Some(node));
+        assert_eq!(bridge.router().hovered_node(&hits, 2.0), Some(node));
+    }
+}
+
 fn check_dismissal_delivery(bridge: &mut AppKitInputRouter<'_>, number: isize) {
     let mut hits = vec![button(1, 10.0), button(2, 60.0)];
     let trigger = hits[0].node;
@@ -305,6 +333,7 @@ fn check_window(window: &AppKitWindow) -> AppKitInputSnapshot {
     );
 
     check_scaled_pointer(window, &mut bridge, number);
+    check_invalid_ui_scale(window, &mut bridge, number);
     check_dismissal_delivery(&mut bridge, number);
 
     // Host-owned A remains host-owned across focus gain; UI-owned W remains
