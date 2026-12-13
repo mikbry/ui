@@ -46,6 +46,8 @@ pub struct SliderRegions {
 /// `fraction` is clamped to `[0.0, 1.0]`. The caller supplies the outer
 /// `track_rect`; the widget draws everything and returns the regions to
 /// hit-test.
+/// Rounded track, fill, and thumb chrome use Slug when supported. Each
+/// shape can fall back to its authored Quad independently.
 pub fn slider(
     scene: &mut Scene,
     track_rect: Rect,
@@ -54,7 +56,7 @@ pub fn slider(
 ) -> SliderRegions {
     let fraction = fraction.clamp(0.0, 1.0);
 
-    emit_rounded_chrome(
+    emit_slider_chrome(
         scene,
         Quad {
             rect: track_rect,
@@ -70,7 +72,7 @@ pub fn slider(
         track_rect.origin,
         Size::new(track_rect.size.width * fraction, track_rect.size.height),
     );
-    emit_rounded_chrome(
+    emit_slider_chrome(
         scene,
         Quad {
             rect: filled_rect,
@@ -87,7 +89,7 @@ pub fn slider(
         ),
         Size::new(style.thumb_diameter, style.thumb_diameter),
     );
-    emit_rounded_chrome(
+    emit_slider_chrome(
         scene,
         Quad {
             rect: thumb_rect,
@@ -117,6 +119,37 @@ pub fn slider(
         hit_rect,
         thumb_rect,
     }
+}
+
+fn emit_slider_chrome(scene: &mut Scene, quad: Quad) {
+    #[cfg(feature = "slug")]
+    {
+        let rect = quad.rect;
+        let radius = quad.corner_radii.top_left;
+        if ![
+            rect.origin.x,
+            rect.origin.y,
+            rect.width_end(),
+            rect.height_end(),
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+        {
+            return;
+        }
+        // Keep finite subpixel slivers and degenerate bounds in the legacy lane.
+        // An unbordered square fill also needs the Quad's hard edges.
+        if rect.size.width < 1.0
+            || rect.size.height < 1.0
+            || !radius.is_finite()
+            || (quad.stroke.is_none() && radius <= 0.0)
+            || quad.stroke.is_some_and(|stroke| !stroke.width.is_finite())
+        {
+            scene.quad(quad);
+            return;
+        }
+    }
+    emit_rounded_chrome(scene, quad);
 }
 
 /// Invert [`slider`]'s own `fraction -> thumb_center_x` mapping
