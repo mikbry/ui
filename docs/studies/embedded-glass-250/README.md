@@ -14,6 +14,9 @@ grouped/intersecting panes and complete actual-pass timing, see the
 Its pre-integration measurements are preserved separately from the
 [PR #807 reconciled measurements](reconciliation.md) after main `241ac4a2`.
 
+The subsequent [bounded 4K qualification](4k-qualification.md) adds an explicit
+per-call opt-in on the measured Apple M4 Max / Metal adapter; defaults stay unchanged.
+
 The subsequent [public source contract](source-contract.md) implements the
 bounded snapshot entry point. This document and its timing data describe the
 earlier #716 study; the old entry points retain the behavior measured here.

@@ -42,3 +42,7 @@ test = true
 [[example]]
 name = "toast"
 test = true
+
+[[example]]
+name = "drawer_console"
+test = true

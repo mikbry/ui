@@ -115,15 +115,18 @@ pub fn toast_stack<T>(
                 offset_y: style.shadow.offset_y,
             },
         );
-        scene.quad(Quad {
-            rect,
-            fill: style.fill,
-            corner_radii: CornerRadii::all(style.corner_radius),
-            stroke: Some(Stroke {
-                color: style.stroke,
-                width: style.stroke_width,
-            }),
-        });
+        super::rounded_chrome::emit_input_toast_chrome(
+            scene,
+            Quad {
+                rect,
+                fill: style.fill,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                stroke: Some(Stroke {
+                    color: style.stroke,
+                    width: style.stroke_width,
+                }),
+            },
+        );
 
         let label_height = style.label_style.line_height_px;
         let message_width =

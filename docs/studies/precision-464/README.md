@@ -1,5 +1,10 @@
 # Near-black storage study — public #464
 
+After [#806](https://github.com/mikbry/ui/pull/806), the
+[native Card consumer qualification](card.md) measures the actual spatial
+halo, independent exterior/interior samples and consumer-only tuning limits
+through the readable host-texture seam. Defaults remain unchanged.
+
 After #744 and #778, the [actual embedded integration proof](embedded.md)
 checks sRGB storage through the unmodified dispatcher, text, transparent
 present and host blur paths. It also reproduces the linear-target layer
