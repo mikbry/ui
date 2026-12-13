@@ -204,9 +204,8 @@ imports, and `cargo -p mikui-…` commands keep their existing names.
 - `input` — `InputEvent`, `Key`, `PointerButton` (backend-neutral events).
 - `style`, `event`, `state`, `error` — supporting contracts.
 
-The [generic Dialog lifecycle](docs/dialog.md) defines headless modal transitions
-and focus restoration under #597. Its backend projections remain pending;
-the existing destructive `AlertDialog` and edge-aligned `Sheet` stay separate.
+The [generic Dialog lifecycle](docs/dialog.md) defines shared modal transitions
+and focus restoration for DOM, Console, and native WGPU hosts.
 
 ### What does **not** live in `mikui-core`
 
