@@ -51,6 +51,8 @@ web-sys = { workspace = true, features = [
     "DomTokenList",
     "CssStyleDeclaration",
     "Node",
+    # Resolve retained TextField focus through its shadow ancestry.
+    "ShadowRoot",
     # Retain document text-selection endpoints across explicit keyed moves.
     "Selection",
     # `Document::create_text_node` (#672 round 4) — `render_disclosure_
@@ -123,7 +125,7 @@ webgpu = [
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range"] }
+web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range", "ShadowRootInit", "ShadowRootMode"] }
 
 [dev-dependencies]
 # Drift test only (#550): proves `styles.css`'s baked-in `var(--token,

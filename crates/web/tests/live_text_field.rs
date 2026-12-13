@@ -8,7 +8,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_test::*;
-use web_sys::{Element, Event, HtmlButtonElement, HtmlCanvasElement, HtmlInputElement};
+use web_sys::{
+    Element, Event, HtmlButtonElement, HtmlCanvasElement, HtmlInputElement, ShadowRoot,
+    ShadowRootInit, ShadowRootMode,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -58,6 +61,10 @@ fn selection(input: &HtmlInputElement) -> (u32, u32, String) {
         input.selection_end().unwrap().unwrap(),
         input.selection_direction().unwrap().unwrap(),
     )
+}
+
+fn attach_shadow(host: &Element, mode: ShadowRootMode) -> ShadowRoot {
+    host.attach_shadow(&ShadowRootInit::new(mode)).unwrap()
 }
 
 #[wasm_bindgen_test]
@@ -358,6 +365,192 @@ fn rejected_value_write_restores_attributes_and_prior_focus() {
         assert_eq!(mount.tree().focused_text_field(), Some(id));
         host.remove();
     }
+}
+
+#[wasm_bindgen_test]
+fn rejected_retained_write_restores_focus_inside_shadow_ancestry() {
+    use ShadowRootMode::{Closed, Open};
+
+    for (mode, nested) in [(Open, None), (Closed, None), (Closed, Some(Open))] {
+        let (surface, app) = host_app();
+        let outer_host = document().create_element("div").unwrap();
+        document()
+            .body()
+            .unwrap()
+            .append_child(&outer_host)
+            .unwrap();
+        let outer = attach_shadow(&outer_host, mode);
+        let root = if let Some(mode) = nested {
+            let inner_host = document().create_element("div").unwrap();
+            outer.append_child(&inner_host).unwrap();
+            attach_shadow(&inner_host, mode)
+        } else {
+            outer
+        };
+        root.append_child(&surface).unwrap();
+        let outside: HtmlInputElement =
+            document().create_element("input").unwrap().unchecked_into();
+        root.append_child(&outside).unwrap();
+        outside.set_value("outside");
+        outside.set_selection_range(2, 5).unwrap();
+
+        let mount = app
+            .child(TextField::new("a🦀bc").placeholder("Before"))
+            .mount()
+            .unwrap();
+        let id = field_id(&mount);
+        let native = input(&mount);
+        native
+            .set_selection_range_with_direction(1, 4, "backward")
+            .unwrap();
+        dispatch_input(&native);
+
+        // Both directions report the same document active element across the
+        // throw. The other input is outside the retained mount.
+        for (prior, destination) in [(&native, &outside), (&outside, &native)] {
+            prior.focus().unwrap();
+            assert_eq!(document().active_element().as_ref(), Some(&outer_host));
+            assert_eq!(root.active_element().as_ref(), Some(prior.as_ref()));
+            let before = props(&mount, id);
+            let revision = mount.tree().subtree_revision(id);
+            let focused = mount.tree().focused_text_field();
+            let fail = js_sys::Function::new_with_args(
+                "input, destination",
+                "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+                 const documentFocus = document.activeElement;
+                 let observed;
+                 Object.defineProperty(input, 'value', {
+                   configurable: true, get,
+                   set(value) {
+                     set.call(this, value);
+                     this.placeholder = 'Injected';
+                     this.setAttribute('aria-disabled', 'true');
+                     this.tabIndex = -1;
+                     this.setSelectionRange(0, 0);
+                     this.dispatchEvent(new Event('input'));
+                     destination.focus();
+                     observed = this.getRootNode().activeElement === destination &&
+                       document.activeElement === documentFocus;
+                     if (destination !== this) this.disabled = true;
+                     throw new Error('injected shadow value failure');
+                   }
+                 });
+                 return () => observed;",
+            );
+            let observed: js_sys::Function = fail
+                .call2(&JsValue::UNDEFINED, native.as_ref(), destination.as_ref())
+                .unwrap()
+                .unchecked_into();
+            assert!(matches!(
+                mount.set_text_field_state(id, "new", "After", false),
+                Err(DomUpdateError::Dom(_))
+            ));
+            assert_eq!(observed.call0(&JsValue::UNDEFINED).unwrap(), JsValue::TRUE);
+            assert_eq!(document().active_element().as_ref(), Some(&outer_host));
+            assert_eq!(root.active_element().as_ref(), Some(prior.as_ref()));
+            assert_eq!(input(&mount), native);
+            assert_eq!(native.value(), before.value);
+            assert_eq!(native.placeholder(), before.placeholder);
+            assert!(!native.disabled());
+            assert!(!native.has_attribute("aria-disabled"));
+            assert_eq!(native.tab_index(), 0);
+            assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
+            assert_eq!((selection(&outside).0, selection(&outside).1), (2, 5));
+            assert_eq!(props(&mount, id), before);
+            assert_eq!(mount.tree().subtree_revision(id), revision);
+            assert_eq!(mount.tree().focused_text_field(), focused);
+            assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
+        }
+
+        assert!(mount
+            .set_text_field_state(id, "a🦊xy", "After", false)
+            .unwrap());
+        assert_eq!(root.active_element().as_ref(), Some(outside.as_ref()));
+        native.focus().unwrap();
+        assert_eq!(mount.tree().focused_text_field(), Some(id));
+        assert!(mount
+            .set_text_field_state(id, "a🦀bc", "After", false)
+            .unwrap());
+        assert_eq!(root.active_element().as_ref(), Some(native.as_ref()));
+        assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
+        assert!(mount
+            .set_text_field_state(id, "a🦀bc", "After", true)
+            .unwrap());
+        assert_ne!(root.active_element().as_ref(), Some(native.as_ref()));
+        assert_eq!(mount.tree().focused_text_field(), None);
+        outer_host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn rejected_retained_write_respects_focus_in_an_unrelated_shadow_root() {
+    let (surface, app) = host_app();
+    let mount = app.child(TextField::new("before")).mount().unwrap();
+    let id = field_id(&mount);
+    let native = input(&mount);
+    let fail = js_sys::Function::new_with_args(
+        "input",
+        "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+         Object.defineProperty(input, 'value', {
+           configurable: true, get,
+           set(value) {
+             set.call(this, value);
+             this.focus();
+             throw new Error('injected focus failure');
+           }
+         });",
+    );
+    fail.call1(&JsValue::UNDEFINED, native.as_ref()).unwrap();
+
+    use ShadowRootMode::{Closed, Open};
+    for (mode, delegates_focus, placeholder) in [
+        (Open, false, "Open"),
+        (Closed, false, "Closed"),
+        (Closed, true, "Delegated"),
+    ] {
+        let host = document().create_element("div").unwrap();
+        document().body().unwrap().append_child(&host).unwrap();
+        host.set_attribute("tabindex", "0").unwrap();
+        let init = ShadowRootInit::new(mode);
+        js_sys::Reflect::set(&init, &"delegatesFocus".into(), &delegates_focus.into()).unwrap();
+        let root = host.attach_shadow(&init).unwrap();
+        let first = document().create_element("input").unwrap();
+        let prior: HtmlInputElement = document().create_element("input").unwrap().unchecked_into();
+        root.append_child(&first).unwrap();
+        root.append_child(&prior).unwrap();
+        prior.focus().unwrap();
+        assert_eq!(document().active_element().as_ref(), Some(&host));
+        assert_eq!(root.active_element().as_ref(), Some(prior.as_ref()));
+        assert!(mount
+            .set_text_field_state(id, "before", placeholder, false)
+            .unwrap());
+        assert_eq!(root.active_element().as_ref(), Some(prior.as_ref()));
+
+        assert!(matches!(
+            mount.set_text_field_state(id, "new", placeholder, false),
+            Err(DomUpdateError::Dom(_))
+        ));
+        let expected = (mode == Open).then_some(prior.as_ref());
+        assert_eq!(
+            root.active_element().as_ref(),
+            expected,
+            "{mode:?} delegates_focus={delegates_focus}"
+        );
+        if mode == Closed {
+            assert_ne!(document().active_element().as_ref(), Some(&host));
+        }
+        assert_ne!(document().active_element().as_ref(), Some(native.as_ref()));
+        assert_eq!(native.value(), "before");
+        assert_eq!(mount.tree().focused_text_field(), None);
+        host.remove();
+    }
+
+    assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
+    assert!(mount
+        .set_text_field_state(id, "after", "Ready", false)
+        .unwrap());
+    assert_eq!(input(&mount), native);
+    surface.remove();
 }
 
 #[wasm_bindgen_test]

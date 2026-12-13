@@ -15,7 +15,7 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
-use web_sys::{Element, HtmlButtonElement, HtmlElement, HtmlInputElement};
+use web_sys::{Element, HtmlButtonElement, HtmlElement, HtmlInputElement, Node, ShadowRoot};
 
 #[derive(Default)]
 pub(crate) struct DomTargets {
@@ -537,6 +537,8 @@ impl DomMount {
     /// and disabled changes alone leave the native value and selection in place.
     /// Disabling releases native focus, and re-enabling keeps the original
     /// editing listeners. Only ordinary Root/View ancestry is supported.
+    /// A rejected write restores focus through the field's shadow ancestry
+    /// and other accessible roots.
     /// The browser owns active composition. Host value replacements and
     /// disabling may interrupt it.
     /// Release any `tree()` read guard before calling.
@@ -573,7 +575,11 @@ impl DomMount {
         let old_value = input.value();
         let replace_value = value_changed && old_value != value;
         let selection = InputSelection::capture(&input).map_err(DomUpdateError::Dom)?;
-        let active = self.dom.document.active_element();
+        let shadow_roots = shadow_ancestry(&input);
+        let active = active_element(&self.dom.document, &shadow_roots);
+        let focus_target = active
+            .as_ref()
+            .filter(|element| can_restore_focus(element, &shadow_roots));
         let attributes = ["placeholder", "aria-disabled", "tabindex", "disabled"]
             .map(|name| (name, input.get_attribute(name)));
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
@@ -614,7 +620,12 @@ impl DomMount {
             for (name, value) in attributes.iter().rev() {
                 restore_attribute(&input, name, value.as_deref());
             }
-            restore_active_element(&self.dom.document, active.as_ref());
+            restore_active_element(
+                &self.dom.document,
+                &shadow_roots,
+                active.as_ref(),
+                focus_target,
+            );
             if InputSelection::capture(&input).is_ok_and(|current| current != selection) {
                 let _ = selection.restore(&input);
             }
@@ -623,7 +634,7 @@ impl DomMount {
 
         if disabled_changed
             && disabled
-            && self.dom.document.active_element().as_ref() == Some(input.as_ref())
+            && active_element(&self.dom.document, &shadow_roots).as_ref() == Some(input.as_ref())
         {
             let _ = input.blur();
         }
@@ -1361,19 +1372,85 @@ fn restore_attribute(element: &Element, name: &str, value: Option<&str>) {
     }
 }
 
-fn restore_active_element(document: &web_sys::Document, previous: Option<&Element>) {
-    if document.active_element().as_ref() == previous {
+fn shadow_ancestry(element: &Element) -> Vec<ShadowRoot> {
+    let mut roots = Vec::new();
+    let mut root = element.get_root_node();
+    // The field's validated path is connected. A fragment root on that path
+    // is a ShadowRoot, including closed roots and roots from another realm.
+    while root.node_type() == Node::DOCUMENT_FRAGMENT_NODE {
+        let shadow: ShadowRoot = root.unchecked_into();
+        root = shadow.host().get_root_node();
+        roots.push(shadow);
+    }
+    roots
+}
+
+fn active_element(document: &web_sys::Document, shadow_roots: &[ShadowRoot]) -> Option<Element> {
+    let mut active = document.active_element()?;
+    while let Some(inner) =
+        accessible_shadow_root(&active, shadow_roots).and_then(|root| root.active_element())
+    {
+        active = inner;
+    }
+    Some(active)
+}
+
+fn accessible_shadow_root(host: &Element, shadow_roots: &[ShadowRoot]) -> Option<ShadowRoot> {
+    shadow_roots
+        .iter()
+        .find(|root| root.host() == *host)
+        .cloned()
+        .or_else(|| host.shadow_root())
+}
+
+fn can_restore_focus(element: &Element, shadow_roots: &[ShadowRoot]) -> bool {
+    if accessible_shadow_root(element, shadow_roots).is_some() {
+        return true;
+    }
+    // :focus also matches hosts with delegatesFocus. Without the root, a
+    // shadow-capable element may represent private focus, and focusing the
+    // host can move it to a different child. See DOM's valid shadow host names.
+    const SHADOW_HOST_NAMES: &[&str] = &[
+        "article",
+        "aside",
+        "blockquote",
+        "body",
+        "div",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "main",
+        "nav",
+        "p",
+        "section",
+        "span",
+    ];
+    let name = element.local_name();
+    !(element.namespace_uri().as_deref() == Some("http://www.w3.org/1999/xhtml")
+        && (name.contains('-') || SHADOW_HOST_NAMES.contains(&name.as_str())))
+}
+
+fn restore_active_element(
+    document: &web_sys::Document,
+    shadow_roots: &[ShadowRoot],
+    previous: Option<&Element>,
+    focus_target: Option<&Element>,
+) {
+    if active_element(document, shadow_roots).as_ref() == previous {
         return;
     }
-    if let Some(previous) = previous.filter(|element| element.is_connected()) {
-        // Use the owning document's element, including elements in another realm.
-        let _ = previous.unchecked_ref::<HtmlElement>().focus();
+    if let Some(target) = focus_target.filter(|element| element.is_connected()) {
+        let _ = target.unchecked_ref::<HtmlElement>().focus();
     }
-    // A prior body or a now-ineligible element may not take focus. Release
-    // any focus acquired during the failed write in that case.
-    if let Some(current) = document
-        .active_element()
-        .filter(|current| Some(current) != previous)
+    // Release focus acquired during the failed write when the prior target
+    // is opaque or no longer accepts focus.
+    if let Some(current) =
+        active_element(document, shadow_roots).filter(|current| Some(current) != previous)
     {
         let _ = current.unchecked_ref::<HtmlElement>().blur();
     }
