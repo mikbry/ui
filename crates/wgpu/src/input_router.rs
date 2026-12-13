@@ -112,6 +112,9 @@
 //! logic itself the way the `<canvas>` path's own hand-rolled
 //! `CanvasApp::apply_tab_press` does today for its no-modal case.
 
+mod generic_dialog;
+pub use generic_dialog::{WgpuDialogCloseRequest, WgpuDialogGeneration};
+
 use std::collections::HashMap;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -287,6 +290,8 @@ pub struct InputRouter {
     /// caller, not a restriction: it's whichever entry is topmost,
     /// modal or not.
     modal_stack: OverlayStack,
+    dialogs: HashMap<NodeId, generic_dialog::OpenDialog>,
+    dialog_dismissed: Option<(NodeId, mikui_core::headless::DialogClosed)>,
     /// Node currently claiming all keyboard input, e.g. a composing text
     /// field (#185). `Some` makes every non-Escape key event `Consumed`.
     text_focus: Option<NodeId>,
@@ -464,6 +469,9 @@ impl InputRouter {
         modal: bool,
         trigger: Option<NodeId>,
     ) {
+        if self.dialogs.contains_key(&node) {
+            return;
+        }
         // A still-queued dismissal for this exact node, from some earlier
         // life of it, must not resurface once it's pushed again — the new
         // life was never actually dismissed (see `last_dismissed`'s doc).
@@ -483,6 +491,15 @@ impl InputRouter {
             modal,
             trigger,
         });
+        self.reconcile_overlay_push(node, was_already_topmost, &dropped);
+    }
+
+    fn reconcile_overlay_push(
+        &mut self,
+        node: NodeId,
+        was_already_topmost: bool,
+        dropped: &[NodeId],
+    ) {
         // Review, this round: a push that replaces an existing entry
         // can shrink its own `owned` set — a dialog's own text field
         // removed on a refresh, say, while a popover opened from that
@@ -640,48 +657,11 @@ impl InputRouter {
     /// tracked one ([`InputRouter::push_modal`]/[`InputRouter::push_overlay`]
     /// don't; [`InputRouter::push_overlay_with_trigger`] does).
     pub fn pop_overlay_with_trigger(&mut self) -> Option<(NodeId, Option<NodeId>)> {
+        if self.top_dialog().is_some() {
+            return None;
+        }
         let popped = self.modal_stack.pop()?;
-        // Restore the Tab-trap position onto the popped entry's own
-        // trigger — e.g. the dialog button a popover was opened from —
-        // so closing a *nested* non-modal entry hands focus back to
-        // exactly where it was before the push cleared it, rather than
-        // leaving `trapped_focus_node` stranded at `None`. Only when
-        // `trigger` is still one of the now-topmost entry's own owned
-        // controls: a modal
-        // (`push_modal` never tracks a trigger) or a trigger that isn't
-        // part of whatever is newly topmost (stack now empty, or an
-        // unrelated entry) must not resurrect a stale Tab-trap position.
-        self.trap_focus = popped
-            .trigger
-            .filter(|trigger| self.modal_stack.top_owned().contains(trigger));
-        self.boundary_crossed = false;
-        if self
-            .pointer
-            .armed()
-            .is_some_and(|armed| popped.owned.contains(&armed))
-        {
-            self.pointer.cancel();
-        }
-        // A text control inside the popped entry can hold `text_focus`
-        // (composing into it claims every key — `decide_key_press`'s own
-        // final fallback) without that ever showing up in `trap_focus` or
-        // `armed`, since text composition is tracked independently of
-        // both. Nothing else clears it once this entry is gone: the host
-        // only calls `blur_text` on its own blur/click-elsewhere paths,
-        // never because the router autonomously dismissed the entry the
-        // control lived in (Escape, an outside press, a Tab boundary) —
-        // from the host's perspective, the entry closing *is* what
-        // should have released it. Left set, the stale claim keeps
-        // `decide_key_press`'s fallback reporting every subsequent key
-        // (Tab included) as consumed even once the stack is empty,
-        // silently swallowing the Tab that should have reached native
-        // traversal.
-        if self
-            .text_focus
-            .is_some_and(|node| popped.owned.contains(&node))
-        {
-            self.text_focus = None;
-        }
+        self.reconcile_overlay_removal(true, &popped.owned, popped.trigger);
         Some((popped.node, popped.trigger))
     }
 
@@ -724,45 +704,45 @@ impl InputRouter {
     /// (`was_top` false) used to leave `trap_focus` pointing at a
     /// control that no longer exists anywhere in the stack.
     pub fn remove_overlay_with_trigger(&mut self, node: NodeId) -> Option<Option<NodeId>> {
+        if self.dialogs.contains_key(&node) {
+            return None;
+        }
         let was_top = self.modal_stack.top_node() == Some(node);
         let removed = self.modal_stack.remove(node)?;
+        let refocus = removed.trigger.filter(|_| was_top);
+        self.reconcile_overlay_removal(was_top, &removed.owned, refocus);
+        Some(refocus)
+    }
+
+    fn reconcile_overlay_removal(
+        &mut self,
+        was_top: bool,
+        owned: &[NodeId],
+        refocus: Option<NodeId>,
+    ) {
         if was_top {
-            self.trap_focus = removed
-                .trigger
-                .filter(|trigger| self.modal_stack.top_owned().contains(trigger));
+            self.trap_focus =
+                refocus.filter(|trigger| self.modal_stack.top_owned().contains(trigger));
             self.boundary_crossed = false;
-        } else if self
-            .trap_focus
-            .is_some_and(|focus| removed.owned.contains(&focus))
-        {
+        } else if self.trap_focus.is_some_and(|focus| owned.contains(&focus)) {
             self.trap_focus = None;
             self.boundary_crossed = false;
         }
         if self
             .pointer
             .armed()
-            .is_some_and(|armed| removed.owned.contains(&armed))
+            .is_some_and(|armed| owned.contains(&armed))
         {
             self.pointer.cancel();
         }
-        if self
-            .text_focus
-            .is_some_and(|focus| removed.owned.contains(&focus))
-        {
+        if self.text_focus.is_some_and(|focus| owned.contains(&focus)) {
             self.text_focus = None;
         }
-        // Review, this round: the removed entry's own trigger is only
-        // a real refocus destination when it was actually the one in
-        // control of focus — topmost. Returning it regardless used to
-        // send a caller's host moving focus to a page-level control
-        // outside an *active* dialog that's still open above whatever
-        // just closed (a menu closed programmatically underneath a
-        // dialog opened on top of it, say): the dialog is what the
-        // host's real focus should stay with, not the page button that
-        // opened the now-gone menu it's covering. A covered entry's own
-        // removal leaves focus exactly where it already is, with
-        // whatever's genuinely active.
-        Some(if was_top { removed.trigger } else { None })
+    }
+
+    fn clear_dismissed(&mut self) {
+        self.last_dismissed.clear();
+        self.dialog_dismissed = None;
     }
 
     /// Pops the topmost overlay the same way [`InputRouter::pop_overlay`]
@@ -1193,7 +1173,7 @@ impl InputRouter {
         // Whatever the *previous* event's dismissals a caller never
         // claimed are gone now — see `last_dismissed`'s doc on why this
         // event-granularity bound replaces the old single-slot one.
-        self.last_dismissed.clear();
+        self.clear_dismissed();
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.route_cursor_moved(position.x, position.y)
@@ -1236,7 +1216,7 @@ impl InputRouter {
         // `route`'s own clear only covers callers going through it; a
         // `wasm32` DOM host, or any direct caller of this backend-neutral
         // method, bypasses that.
-        self.last_dismissed.clear();
+        self.clear_dismissed();
         self.pointer.update_cursor_raw(x, y);
         // The gesture-ownership flag (not `pointer.armed()`) decides this:
         // Escape/`CursorLeft` clear `armed` to stop the click from firing
@@ -1248,7 +1228,7 @@ impl InputRouter {
     pub fn route_cursor_left(&mut self) -> RouteOutcome {
         // Same event-granularity staleness bound as `route_cursor_moved`'s
         // own clear, just above (review, this round).
-        self.last_dismissed.clear();
+        self.clear_dismissed();
         let consumed = self.gesture_owned;
         // Clears `armed` so a later release can't fire the click, and
         // marks the cursor absent so a hover query (#192) stops
@@ -1284,7 +1264,7 @@ impl InputRouter {
         // Same event-granularity staleness bound as `route_pointer_input`'s
         // own clear — a `wasm32` DOM host calls this directly, bypassing
         // `route`'s own clear.
-        self.last_dismissed.clear();
+        self.clear_dismissed();
         self.pointer.cancel();
         self.gesture_owned = false;
         while self.notify_focus_moved(None).is_some() {}
@@ -1304,7 +1284,7 @@ impl InputRouter {
     pub fn route_modifiers_changed(&mut self, shift: bool) -> RouteOutcome {
         // Same event-granularity staleness bound as `route_cursor_moved`'s
         // own clear, above (review, this round).
-        self.last_dismissed.clear();
+        self.clear_dismissed();
         self.shift_held = shift;
         RouteOutcome::ignored()
     }
@@ -1325,9 +1305,16 @@ impl InputRouter {
         // clear — this is the real neutral entry point an outside-press
         // dismissal (`dismiss_top`, below) goes through, and a `wasm32` DOM
         // host calls it directly, bypassing `route`'s own clear.
-        self.last_dismissed.clear();
+        self.clear_dismissed();
+        if pressed && self.top_dialog().is_some() && !self.pointer.is_cursor_present() {
+            self.pointer.cancel();
+            self.gesture_owned = true;
+            return RouteOutcome::from_consumed(true);
+        }
         let Some(cursor) = self.pointer.cursor_logical(scale_factor) else {
-            return RouteOutcome::ignored();
+            return RouteOutcome::from_consumed(
+                !pressed && std::mem::take(&mut self.gesture_owned),
+            );
         };
         if pressed {
             if self.top_modal_panel_rect().is_some() {
@@ -1352,10 +1339,17 @@ impl InputRouter {
                 // (inside the rect), which is swallowed without
                 // closing anything.
                 let hit = hit_entry(&scoped, cursor).map(|entry| entry.node);
-                if self
-                    .modal_stack
-                    .outside_press_dismisses(to_core_point(cursor), armed.or(hit))
-                {
+                let point = to_core_point(cursor);
+                let hit = armed.or(hit);
+                if self.top_dialog().is_some() {
+                    self.dismiss_dialog(
+                        mikui_core::headless::DialogCloseRequest::OutsidePress { point, hit },
+                        hit_entries,
+                    );
+                    self.gesture_owned = true;
+                    return RouteOutcome::from_consumed(true);
+                }
+                if self.modal_stack.outside_press_dismisses(point, hit) {
                     self.dismiss_top();
                     // Adversarial self-review (#271, this round): same
                     // cascade gap `notify_focus_moved`'s own dismiss
@@ -1371,7 +1365,7 @@ impl InputRouter {
                     // further check re-derives `hit` purely from the
                     // click's own position against whatever's topmost
                     // now.
-                    loop {
+                    while self.top_dialog().is_none() {
                         let scoped = self.scope_to_topmost_modal(hit_entries).unwrap_or_default();
                         let hit = hit_entry(&scoped, cursor).map(|entry| entry.node);
                         if !self
@@ -1498,7 +1492,7 @@ impl InputRouter {
         // (winit's `route_key_with_hits` and a DOM host both funnel
         // through here), unlike `route`'s own clear, which a `wasm32` DOM
         // host never reaches.
-        self.last_dismissed.clear();
+        self.clear_dismissed();
         if pressed {
             if repeat {
                 // An OS key-repeat for a key already tracked replays
@@ -1514,7 +1508,11 @@ impl InputRouter {
                     return RouteOutcome::from_consumed(decision.is_consumed());
                 }
             }
-            let decision = self.decide_key_press(&key, hit_entries);
+            let decision = if repeat && self.top_dialog().is_some() {
+                Routed::Consumed
+            } else {
+                self.decide_key_press(&key, hit_entries)
+            };
             self.key_ownership.insert(key, decision);
             RouteOutcome::from_consumed(decision.is_consumed())
         } else {
@@ -1535,7 +1533,7 @@ impl InputRouter {
     /// `key_ownership` for repeats and the matching release to replay.
     fn decide_key_press(&mut self, key: &RouterKey, hit_entries: &[HitTestEntry]) -> Routed {
         if *key == RouterKey::Escape {
-            return Routed::from_consumed(self.decide_escape_press());
+            return Routed::from_consumed(self.decide_escape_press(hit_entries));
         }
 
         if *key == RouterKey::Tab {
@@ -1697,11 +1695,19 @@ impl InputRouter {
             } else {
                 self.top_modal_owned().to_vec()
             };
-            let focusable: Vec<NodeId> = hit_entries
-                .iter()
-                .filter(|entry| !entry.disabled && owned.contains(&entry.node))
-                .map(|entry| entry.node)
-                .collect();
+            let dialog_focus = self.dialog_focus(hit_entries);
+            let focusable: Vec<NodeId> = if dialog_focus.is_some() {
+                owned
+                    .into_iter()
+                    .filter(|node| generic_dialog::eligible(hit_entries, *node))
+                    .collect()
+            } else {
+                hit_entries
+                    .iter()
+                    .filter(|entry| !entry.disabled && owned.contains(&entry.node))
+                    .map(|entry| entry.node)
+                    .collect()
+            };
 
             if focusable.is_empty() {
                 if wraps {
@@ -1732,8 +1738,8 @@ impl InputRouter {
             }
 
             let len = focusable.len();
-            let current = self
-                .trap_focus
+            let current = dialog_focus
+                .or(self.trap_focus)
                 .and_then(|node| focusable.iter().position(|&candidate| candidate == node));
             let next = match current {
                 None => Some(if self.shift_held { len - 1 } else { 0 }),
@@ -1798,8 +1804,14 @@ impl InputRouter {
     /// in-progress state (an armed drag, a focused text field) so a stray
     /// release can't resurrect it, then fall through to the host once
     /// that's done — e.g. the host's own pause menu.
-    fn decide_escape_press(&mut self) -> bool {
-        if self.modal_stack.escape_target().is_some() {
+    fn decide_escape_press(&mut self, hit_entries: &[HitTestEntry]) -> bool {
+        if self.top_dialog().is_some() {
+            self.dismiss_dialog(
+                mikui_core::headless::DialogCloseRequest::Escape,
+                hit_entries,
+            );
+            true
+        } else if self.modal_stack.escape_target().is_some() {
             self.dismiss_top();
             true
         } else if self.modal_stack.top().is_some() && !self.tab_boundary_already_crossed() {

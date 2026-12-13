@@ -85,6 +85,7 @@ pub struct DialogClosed {
 /// when empty); actual focus, held-key/release ownership and paint remain host
 /// responsibilities. There is deliberately no callback that can reenter a
 /// half-completed transition. Returned reasons are notifications, not actions.
+#[derive(Debug)]
 pub struct Dialog {
     node: NodeId,
     opened: Option<DialogOpenReason>,

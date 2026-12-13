@@ -484,6 +484,11 @@ impl OverlayStack {
         self.entries.last()
     }
 
+    /// Looks up an entry by its exact identity, including covered entries.
+    pub fn get(&self, node: NodeId) -> Option<&OverlayEntry> {
+        self.entries.iter().find(|entry| entry.node == node)
+    }
+
     pub fn top_node(&self) -> Option<NodeId> {
         self.top().map(|entry| entry.node)
     }
