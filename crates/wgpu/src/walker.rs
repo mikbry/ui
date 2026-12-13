@@ -11269,7 +11269,7 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .filter(|p| crate::components::input_toast_chrome_tests::input_fill(p).is_some())
             .count();
         assert!(quads >= 1, "text field must paint an input box");
         let texts = text_primitives(&out.scene);
@@ -11495,11 +11495,8 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) => q.stroke,
-                _ => None,
-            })
-            .expect("valid field must paint a stroked quad");
+            .find_map(crate::components::input_toast_chrome_tests::input_stroke_color)
+            .expect("valid field must paint a stroked box");
 
         let invalid =
             CoreMikui::new().child(mikui_core::components::TextField::new("hi").invalid(true));
@@ -11508,17 +11505,11 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) => q.stroke,
-                _ => None,
-            })
+            .find_map(crate::components::input_toast_chrome_tests::input_stroke_color)
             .expect("invalid field must paint a stroked quad");
 
-        assert_ne!(valid_stroke.color, invalid_stroke.color);
-        assert_eq!(
-            invalid_stroke.color,
-            WgpuTheme::default().tokens.destructive
-        );
+        assert_ne!(valid_stroke, invalid_stroke);
+        assert_eq!(invalid_stroke, WgpuTheme::default().tokens.destructive);
     }
 
     /// The reference excludes border-color from its transition properties.
@@ -11552,12 +11543,8 @@ mod tests {
             out.scene
                 .primitives
                 .iter()
-                .find_map(|p| match p {
-                    Primitive::Quad(q) => q.stroke,
-                    _ => None,
-                })
-                .expect("focused field must paint a stroked quad")
-                .color
+                .find_map(crate::components::input_toast_chrome_tests::input_stroke_color)
+                .expect("focused field must paint a stroked box")
         };
 
         for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
@@ -11584,7 +11571,7 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .filter(|p| crate::components::input_toast_chrome_tests::input_fill(p).is_some())
             .count();
 
         core.tree_mut().focus_text_field(field);
@@ -11593,7 +11580,7 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .filter(|p| crate::components::input_toast_chrome_tests::input_fill(p).is_some())
             .count();
 
         assert_eq!(
@@ -11618,15 +11605,23 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) => Some(q.fill),
-                _ => None,
-            })
+            .find_map(crate::components::input_toast_chrome_tests::input_fill)
             .expect("field must paint a quad");
         let theme = WgpuTheme::default();
+        let expected = theme.input(false).fill;
+        // A Slug border-only path omits the invisible fill's RGB payload.
+        let expected = if expected.a == 0.0 {
+            Color::TRANSPARENT
+        } else {
+            expected
+        };
+        let fill = if fill.a == 0.0 {
+            Color::TRANSPARENT
+        } else {
+            fill
+        };
         assert_eq!(
-            fill,
-            theme.input(false).fill,
+            fill, expected,
             "an unfocused field must keep the plain idle look, ignoring the focus: override"
         );
     }
@@ -11648,10 +11643,7 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) => Some(q.fill),
-                _ => None,
-            })
+            .find_map(crate::components::input_toast_chrome_tests::input_fill)
             .expect("focused field must paint a quad");
         let theme = WgpuTheme::default();
         assert_eq!(
@@ -11779,7 +11771,7 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .filter(|p| crate::components::input_toast_chrome_tests::input_fill(p).is_some())
             .count();
         assert_eq!(
             quads, 2,
