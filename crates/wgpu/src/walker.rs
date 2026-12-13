@@ -1903,13 +1903,35 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
     supports_disabled_layers: bool,
     preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    walk_app_tree_inner(
+    walk_app_tree_windowed_with_snapshot(
+        tree,
+        registry,
+        options,
+        cache,
+        supports_disabled_layers,
+        preedit,
+        None,
+    )
+}
+
+/// Same owner walk, including collection reconciliation and cached replay.
+pub(crate) fn walk_app_tree_windowed_with_snapshot(
+    tree: &mut AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: Option<&mut WalkCache>,
+    supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
+    snapshot: Option<&mut Option<WalkSnapshot>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_inner_with_snapshot(
         WalkTree::Write(tree),
         registry,
         options,
         cache,
         supports_disabled_layers,
         preedit,
+        snapshot,
     )
 }
 
