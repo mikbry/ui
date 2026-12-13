@@ -54,6 +54,27 @@ fn usable(element: &HtmlElement) -> bool {
                 .matches("button,input,select,textarea,a[href],summary,iframe,dialog[open]")
                 .unwrap_or(false))
 }
+fn native_modal(element: &Element) -> Option<Element> {
+    element.closest("dialog:modal").ok().flatten()
+}
+
+fn modal_in_path(event: &Event) -> Option<Element> {
+    event
+        .composed_path()
+        .iter()
+        .filter_map(|node| node.dyn_into::<Element>().ok())
+        .find(|element| element.matches("dialog:modal").unwrap_or(false))
+}
+
+fn set_expanded(trigger: Option<&HtmlElement>, open: bool) {
+    if let Some(trigger) = trigger {
+        let value = if open { "true" } else { "false" };
+        if trigger.get_attribute("aria-expanded").as_deref() != Some(value) {
+            let _ = trigger.set_attribute("aria-expanded", value);
+        }
+    }
+}
+
 fn rect(dialog: &HtmlDialogElement) -> Rect {
     let r = dialog.get_bounding_client_rect();
     Rect::new(
@@ -103,6 +124,42 @@ impl Layer {
         let node = self.stack.borrow().top_node()?;
         self.mounts.borrow().get(&node)?.upgrade()
     }
+    fn foreign_native_modal(&self, event: Option<&Event>, own: Option<&Element>) -> bool {
+        let active = self.document.active_element();
+        let event_modal = event.and_then(modal_in_path);
+        let active_modal = active.as_ref().and_then(native_modal);
+        if event_modal.as_ref().is_some_and(|modal| Some(modal) != own)
+            || active_modal
+                .as_ref()
+                .is_some_and(|modal| Some(modal) != own)
+        {
+            return true;
+        }
+        // Focus may be on the document itself at a native Tab boundary.
+        // Without a modal in the path or focus, let the browser route input
+        // whenever there is another native modal.
+        (event_modal.is_none() && active_modal.is_none())
+            && self
+                .document
+                .query_selector_all("dialog:modal")
+                .is_ok_and(|modals| {
+                    (0..modals.length()).any(|i| modals.item(i).as_ref() != own.map(AsRef::as_ref))
+                })
+    }
+
+    fn foreign_native_input(&self, event: &Event) -> bool {
+        let dialog = self
+            .top()
+            .and_then(|owner| owner.try_borrow().ok().map(|p| p.dialog.clone()));
+        self.foreign_native_modal(Some(event), dialog.as_ref().map(AsRef::as_ref))
+    }
+
+    fn focus_effect(&self, effect: impl FnOnce()) {
+        let restoring = self.restoring.replace(true);
+        effect();
+        self.restoring.set(restoring);
+    }
+
     fn token(&self) -> Option<String> {
         let node = self.stack.borrow().top_node()?;
         let life = self
@@ -120,11 +177,23 @@ impl Layer {
                 .is_ok_and(|p| p.model.is_open() && !p.live());
             if detached {
                 finish(&owner, DialogCloseRequest::Unmount, None);
-            } else if let Ok(mut p) = owner.try_borrow_mut() {
-                if p.model.is_open() || p.opening.is_some() {
-                    if let Err(error) = p.refresh() {
-                        web_sys::console::error_1(&error);
-                    }
+            } else {
+                let Ok(mut p) = owner.try_borrow_mut() else {
+                    continue;
+                };
+                let was_open = p.model.is_open();
+                let result = p.refresh();
+                let expanded = (!was_open && p.model.is_open())
+                    .then(|| p.trigger.clone())
+                    .flatten();
+                drop(p);
+                set_expanded(expanded.as_ref(), true);
+                match result {
+                    Ok(Some(target)) => self.focus_effect(|| {
+                        let _ = target.focus();
+                    }),
+                    Ok(None) => {}
+                    Err(error) => web_sys::console::error_1(&error),
                 }
             }
         }
@@ -218,6 +287,12 @@ impl WebDialogLayer {
                 {
                     layer.pointer.set(None);
                 }
+                if layer.foreign_native_input(&event) {
+                    layer
+                        .dispatch_top
+                        .set(event.unchecked_ref(), &JsValue::NULL);
+                    return;
+                }
                 if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
                     if key.key() == "Escape"
                         && !key.is_composing()
@@ -248,6 +323,7 @@ impl WebDialogLayer {
                 .dyn_ref::<KeyboardEvent>()
                 .is_some_and(|k| k.key() == "Escape")
                 && layer.escape_held.replace(false)
+                && !layer.foreign_native_input(&event)
             {
                 consume(&event);
             }
@@ -288,15 +364,20 @@ impl WebDialogLayer {
                 return;
             }
             let Some(owner) = layer.top() else { return };
+            if layer.foreign_native_input(&event) {
+                return;
+            }
             if key.key() == "Escape" && !key.shift_key() {
                 consume(&event);
                 finish(&owner, DialogCloseRequest::Escape, None);
             } else if key.key() == "Tab" {
                 consume(&event);
-                if let Ok(mut p) = owner.try_borrow_mut() {
-                    if let Err(error) = p.tab(key.shift_key()) {
-                        web_sys::console::error_1(&error);
-                    }
+                let target = owner.borrow_mut().tab(key.shift_key());
+                match target {
+                    Ok(target) => layer.focus_effect(|| {
+                        let _ = target.focus();
+                    }),
+                    Err(error) => web_sys::console::error_1(&error),
                 }
             }
         })?;
@@ -313,7 +394,10 @@ impl WebDialogLayer {
                 let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
                     return;
                 };
-                if !pointer.is_primary() || pointer.button() != 0 {
+                if !pointer.is_primary()
+                    || pointer.button() != 0
+                    || layer.foreign_native_input(&event)
+                {
                     return;
                 }
                 let Some(owner) = layer.top() else { return };
@@ -342,9 +426,7 @@ impl WebDialogLayer {
             },
         )?;
         layer.listen(document.clone().into(), "focus", true, |layer, _| {
-            if !layer.restoring.get() {
-                layer.refresh();
-            }
+            layer.refresh();
         })?;
         layer.listen(window.clone().into(), "resize", false, |layer, _| {
             layer.cancel_drags();
@@ -553,28 +635,25 @@ impl Projection {
         self.controls = controls;
         Ok(())
     }
-    fn expanded(&self, open: bool) {
-        if let Some(trigger) = &self.trigger {
-            let _ = trigger.set_attribute("aria-expanded", &open.to_string());
-        }
-    }
-    fn focus(&self, element: &HtmlElement) {
-        self.layer.restoring.set(true);
-        let _ = element.focus();
-        self.layer.restoring.set(false);
-    }
-    fn refresh(&mut self) -> Result<(), JsValue> {
+    fn refresh(&mut self) -> Result<Option<HtmlElement>, JsValue> {
         if self.opening.is_some() && !self.model.is_open() && self.dialog.matches(":modal")? {
             self.commit_open()?;
-            return Ok(());
+            return Ok(None);
         }
         if !self.model.is_open() {
-            return Ok(());
+            return Ok(None);
         }
         self.controls()?;
         let bounds = self.bounds()?;
         self.refresh_model(bounds);
-        if self.opening.is_none() && self.layer.stack.borrow().top_node() == Some(self.node) {
+        if self.opening.is_none()
+            && !self.layer.restoring.get()
+            && self.dialog.matches(":modal")?
+            && self.layer.stack.borrow().top_node() == Some(self.node)
+            && !self
+                .layer
+                .foreign_native_modal(None, Some(self.dialog.as_ref()))
+        {
             let active = self.layer.document.active_element();
             if !active.as_ref().is_some_and(|e| {
                 e == self.dialog.as_ref()
@@ -589,12 +668,12 @@ impl Projection {
                     .find(|(_, e)| tabbable(e))
                     .map(|(_, e)| e.clone())
                     .unwrap_or_else(|| self.dialog.clone().unchecked_into());
-                self.focus(&first);
+                return Ok(Some(first));
             }
         }
-        Ok(())
+        Ok(None)
     }
-    fn tab(&mut self, reverse: bool) -> Result<(), JsValue> {
+    fn tab(&mut self, reverse: bool) -> Result<HtmlElement, JsValue> {
         self.refresh()?;
         let stops: Vec<_> = self
             .controls
@@ -607,17 +686,13 @@ impl Projection {
             .iter()
             .position(|e| active.as_ref().is_some_and(|a| a == e.as_ref()));
         let next = match (current, reverse) {
-            (_, _) if stops.is_empty() => {
-                self.focus(self.dialog.unchecked_ref());
-                return Ok(());
-            }
+            (_, _) if stops.is_empty() => return Ok(self.dialog.clone().unchecked_into()),
             (Some(i), true) => (i + stops.len() - 1) % stops.len(),
             (Some(i), false) => (i + 1) % stops.len(),
             (None, true) => stops.len() - 1,
             (None, false) => 0,
         };
-        self.focus(stops[next]);
-        Ok(())
+        Ok(stops[next].clone())
     }
     fn prepare_open(&mut self, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
         if self.disposed || self.model.is_open() || self.opening.is_some() {
@@ -681,27 +756,20 @@ impl Projection {
             bounds,
             self.controls.iter().map(|(id, _)| *id).collect(),
         );
-        if opened.is_none() {
-            return Ok(false);
-        }
-        self.expanded(true);
-        Ok(true)
+        Ok(opened.is_some())
     }
 
-    fn complete_open(&mut self) -> Result<bool, JsValue> {
-        if !self.live() || !self.dialog.matches(":modal")? || !self.commit_open()? {
-            return Ok(false);
-        }
-        self.opening = None;
-        if self.layer.stack.borrow().top_node() == Some(self.node) {
-            let initial = self
-                .controls
+    fn initial_focus(&self) -> Option<HtmlElement> {
+        (self.layer.stack.borrow().top_node() == Some(self.node)
+            && !self
+                .layer
+                .foreign_native_modal(None, Some(self.dialog.as_ref())))
+        .then(|| {
+            self.controls
                 .first()
                 .map(|(_, e)| e.clone())
-                .unwrap_or_else(|| self.dialog.clone().unchecked_into());
-            self.focus(&initial);
-        }
-        Ok(true)
+                .unwrap_or_else(|| self.dialog.clone().unchecked_into())
+        })
     }
 
     fn refresh_model(&self, bounds: Rect) {
@@ -712,7 +780,7 @@ impl Projection {
         );
     }
 
-    fn close(&mut self, dismissal: Dismissal) -> Option<WebDrawerClosed> {
+    fn prepare_close(&mut self, dismissal: Dismissal) -> Option<CloseEffect> {
         if !self.model.is_open() {
             return None;
         }
@@ -729,7 +797,10 @@ impl Projection {
             .document
             .active_element()
             .and_then(|e| e.dyn_into::<HtmlElement>().ok());
-        let was_top = self.layer.stack.borrow().top_node() == Some(self.node);
+        let was_top = self.layer.stack.borrow().top_node() == Some(self.node)
+            && !self
+                .layer
+                .foreign_native_modal(None, Some(self.dialog.as_ref()));
         let closed = {
             let mut stack = self.layer.stack.borrow_mut();
             let eligible = |id| {
@@ -763,53 +834,93 @@ impl Projection {
             }
         };
         self.cancel_drag();
-        self.layer.restoring.set(true);
-        self.dialog.close();
-        self.layer.restoring.set(false);
-        self.expanded(false);
         self.opening = None;
         self.opener = None;
         self.controls.clear();
-        if let Some(target) = closed
+        let restore = closed
             .refocus()
-            .and_then(|id| elements.iter().find(|(n, _)| *n == id))
-            .map(|(_, e)| e)
-            .filter(|e| usable(e))
+            .and_then(|id| elements.into_iter().find(|(n, _)| *n == id))
+            .map(|(_, element)| element);
+        Some(CloseEffect {
+            life: self.life,
+            top_revision: self.layer.stack.borrow().top_revision(),
+            disposed: self.disposed,
+            layer: self.layer.clone(),
+            dialog: self.dialog.clone(),
+            trigger: self.trigger.clone(),
+            callback: self.callback.clone(),
+            closed,
+            restore,
+            covered_focus: (!was_top).then_some(active).flatten(),
+            was_top,
+        })
+    }
+}
+
+struct CloseEffect {
+    life: u64,
+    top_revision: u64,
+    disposed: bool,
+    layer: Rc<Layer>,
+    dialog: HtmlDialogElement,
+    trigger: Option<HtmlElement>,
+    callback: Option<CloseCallback>,
+    closed: WebDrawerClosed,
+    restore: Option<HtmlElement>,
+    covered_focus: Option<HtmlElement>,
+    was_top: bool,
+}
+
+impl CloseEffect {
+    fn apply(self, owner: &Rc<RefCell<Projection>>) {
+        let current = || {
+            let p = owner.borrow();
+            p.life == self.life && p.disposed == self.disposed
+        };
+        self.layer.focus_effect(|| self.dialog.close());
+        if current() {
+            set_expanded(self.trigger.as_ref(), false);
+        }
+        if current() && self.layer.stack.borrow().top_revision() == self.top_revision {
+            self.layer.focus_effect(|| self.restore_focus());
+        }
+        if let Some(callback) = self.callback {
+            callback(self.closed);
+        }
+    }
+
+    fn restore_focus(&self) {
+        let active = self.layer.document.active_element();
+        // Native close may restore its cached opener even for covered removal.
+        // If a foreign native modal owns current focus, let it keep it.
+        if self.was_top
+            && active.as_ref().and_then(native_modal).is_some_and(|modal| {
+                self.layer
+                    .top()
+                    .is_none_or(|top| top.borrow().dialog.unchecked_ref::<Element>() != &modal)
+            })
         {
-            self.focus(target);
-        } else if !was_top {
-            // Native close may restore its cached opener even for covered
-            // removal. Preserve the active surviving overlay's actual focus.
-            if let Some(active) = active
-                .filter(usable)
-                .filter(|e| !self.dialog.contains(Some(e)))
-            {
-                self.focus(&active);
-            }
-        } else if let Some(active) = self
-            .layer
-            .document
-            .active_element()
-            .and_then(|e| e.dyn_into::<HtmlElement>().ok())
-        {
-            // Native restoration is not authoritative when the model rejected
-            // a removed/disabled/covered opener. Do not invent a return target.
-            let top = self.layer.stack.borrow().top_node();
-            let valid_survivor = usable(&active)
-                && (active.closest("dialog:modal").ok().flatten().is_some()
-                    || top.is_some_and(|node| {
-                        self.layer
-                            .mounts
-                            .borrow()
-                            .get(&node)
-                            .and_then(Weak::upgrade)
-                            .is_some_and(|p| p.borrow().dialog.contains(Some(&active)))
-                    }));
-            if !valid_survivor {
-                let _ = active.blur();
+            return;
+        }
+        let target = if self.was_top {
+            self.restore.as_ref()
+        } else {
+            self.covered_focus
+                .as_ref()
+                .filter(|e| !self.dialog.contains(Some(*e)))
+        };
+        if let Some(target) = target.filter(|e| usable(e)) {
+            let _ = target.focus();
+        } else if self.was_top {
+            // Native restoration may choose an opener the model rejected.
+            // Keep focus on valid controls in a surviving modal.
+            if let Some(active) = active.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                let valid_survivor = usable(&active) && native_modal(&active).is_some();
+                if !valid_survivor {
+                    let _ = active.blur();
+                }
             }
         }
-        Some(closed)
     }
 }
 
@@ -834,32 +945,59 @@ fn open(owner: &Rc<RefCell<Projection>>, trigger: Option<HtmlElement>) -> Result
     // open's layer refresh, can commit this entry before the nested entry.
     let shown = dialog.show_modal();
     let mut p = owner.borrow_mut();
-    if p.life != life || p.opening.is_none() {
+    if p.life != life || p.opening.is_none() || p.disposed {
         return shown.map(|()| true);
     }
-    let completed = shown.and_then(|()| p.complete_open());
-    if !matches!(completed, Ok(true)) {
-        if p.model.is_open() {
-            let reason = if p.live() {
-                DialogCloseRequest::Programmatic
+    let completed = shown.and_then(|()| {
+        if !p.live() || !dialog.matches(":modal")? {
+            return Ok(false);
+        }
+        p.commit_open()
+    });
+    if matches!(completed, Ok(true)) {
+        p.opening = None;
+        let trigger = p.trigger.clone();
+        drop(p);
+        set_expanded(trigger.as_ref(), true);
+        let initial = {
+            let p = owner.borrow();
+            if p.life == life
+                && !p.disposed
+                && p.live()
+                && p.model.is_open()
+                && dialog.matches(":modal").unwrap_or(false)
+            {
+                p.initial_focus()
             } else {
-                DialogCloseRequest::Unmount
-            };
-            drop(p);
-            finish(owner, reason, Some(life));
-        } else {
-            // Leave any preexisting nonmodal native state alone if showModal
-            // threw. A native modal that failed projection must be dismissed.
-            if dialog.matches(":modal").unwrap_or(false) {
-                dialog.close();
+                None
             }
-            p.opening = None;
-            p.opener = None;
-            p.controls.clear();
+        };
+        if let Some(initial) = initial {
+            layer.focus_effect(|| {
+                let _ = initial.focus();
+            });
+        }
+    } else if p.model.is_open() {
+        let reason = if p.live() {
+            DialogCloseRequest::Programmatic
+        } else {
+            DialogCloseRequest::Unmount
+        };
+        drop(p);
+        finish(owner, reason, Some(life));
+    } else {
+        p.opening = None;
+        p.opener = None;
+        p.controls.clear();
+        drop(p);
+        // Leave any preexisting nonmodal native state alone if showModal threw.
+        if dialog.matches(":modal").unwrap_or(false) {
+            layer.focus_effect(|| dialog.close());
         }
     }
     completed
 }
+
 // All application notifications run after committing state, applying focus,
 // and releasing RefCell borrows. Reentry gets a fresh life immediately.
 fn finish(owner: &Rc<RefCell<Projection>>, request: DialogCloseRequest, life: Option<u64>) -> bool {
@@ -878,13 +1016,10 @@ fn finish_dismissal(
         if life.is_some_and(|life| p.life != life) {
             return false;
         }
-        p.close(dismissal)
-            .map(|closed| (closed, p.callback.clone()))
+        p.prepare_close(dismissal)
     };
-    if let Some((closed, callback)) = result {
-        if let Some(callback) = callback {
-            callback(closed);
-        }
+    if let Some(effect) = result {
+        effect.apply(owner);
         true
     } else {
         false
@@ -1066,6 +1201,7 @@ impl WebDialog {
             let layer = p.borrow().layer.clone();
             if event.default_prevented()
                 || layer.dispatch_top.get(event.unchecked_ref()).as_string() != layer.token()
+                || layer.foreign_native_input(&event)
             {
                 return;
             }
@@ -1249,29 +1385,37 @@ impl WebDialog {
     pub(crate) fn on_modal_close(&self, callback: impl Fn(WebDrawerClosed) + 'static) {
         self.projection.borrow_mut().callback = Some(Rc::new(callback));
     }
+    pub(crate) fn unmount(&self) {
+        let (layer, node, dialog) = {
+            let mut p = self.projection.borrow_mut();
+            if p.disposed {
+                return;
+            }
+            p.disposed = true;
+            (p.layer.clone(), p.node, p.dialog.clone())
+        };
+        finish(&self.projection, DialogCloseRequest::Unmount, None);
+        layer.mounts.borrow_mut().remove(&node);
+        if dialog.matches(":modal").unwrap_or(false) {
+            layer.focus_effect(|| dialog.close());
+        }
+        dialog.remove();
+    }
 }
+
 impl Drop for WebDialog {
     fn drop(&mut self) {
         remove_listeners(&mut self.listeners);
-        let notification = {
-            let mut p = self.projection.borrow_mut();
-            p.disposed = true;
-            let closed = p.close(Dismissal::Request(DialogCloseRequest::Unmount));
-            p.layer.mounts.borrow_mut().remove(&p.node);
-            p.dialog.remove();
-            if let Some(trigger) = &p.trigger {
-                for (name, value) in &self.trigger_attributes {
-                    if let Some(value) = value {
-                        let _ = trigger.set_attribute(name, value);
-                    } else {
-                        let _ = trigger.remove_attribute(name);
-                    }
+        self.unmount();
+        let trigger = self.projection.borrow().trigger.clone();
+        if let Some(trigger) = trigger {
+            for (name, value) in &self.trigger_attributes {
+                if let Some(value) = value {
+                    let _ = trigger.set_attribute(name, value);
+                } else {
+                    let _ = trigger.remove_attribute(name);
                 }
             }
-            closed.map(|closed| (closed, p.callback.take()))
-        };
-        if let Some((closed, Some(callback))) = notification {
-            callback(closed);
         }
     }
 }

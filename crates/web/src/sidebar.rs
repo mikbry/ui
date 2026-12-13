@@ -62,7 +62,7 @@ const STYLE: &str = r#"
 }
 "#;
 
-type Listener = (EventTarget, &'static str, Closure<dyn FnMut(Event)>);
+type Listener = (EventTarget, &'static str, Closure<dyn Fn(Event)>);
 
 struct Projection {
     document: Document,
@@ -73,27 +73,83 @@ struct Projection {
     mobile_slot: Element,
     dialog: WebDialog,
     media: MediaQueryList,
+    state: RefCell<State>,
+}
+
+struct State {
     model: Sidebar,
+    disposed: bool,
+    mode_generation: u64,
+    revision: u64,
 }
 
 impl Projection {
-    fn is_visible(&self) -> bool {
-        match self.model.mode() {
-            SidebarMode::Desktop => self.model.is_open(),
-            SidebarMode::Mobile => self.dialog.is_open(),
-        }
+    fn live(&self) -> bool {
+        !self.state.borrow().disposed && self.scope.is_connected()
+    }
+
+    fn current(&self, revision: u64) -> bool {
+        self.live() && self.state.borrow().revision == revision
+    }
+
+    fn current_mode(&self, generation: u64) -> bool {
+        self.live() && self.state.borrow().mode_generation == generation
+    }
+
+    fn mobile_open(&self) -> bool {
+        self.dialog.element().matches(":modal").unwrap_or(false)
     }
 
     fn sync_trigger(&self) -> Result<(), JsValue> {
-        if self.model.mode() == SidebarMode::Mobile {
-            self.trigger.set_attribute("aria-haspopup", "dialog")?;
-        } else {
-            self.trigger.remove_attribute("aria-haspopup")?;
+        if !self.live() {
+            return Ok(());
         }
-        self.trigger.set_attribute(
-            "aria-expanded",
-            if self.is_visible() { "true" } else { "false" },
-        )
+        let (mode, open, revision) = {
+            let state = self.state.borrow();
+            (state.model.mode(), state.model.is_open(), state.revision)
+        };
+        let open = match mode {
+            SidebarMode::Mobile => {
+                if self.trigger.get_attribute("aria-haspopup").as_deref() != Some("dialog") {
+                    self.trigger.set_attribute("aria-haspopup", "dialog")?;
+                }
+                self.mobile_open()
+            }
+            SidebarMode::Desktop => {
+                if self.trigger.has_attribute("aria-haspopup") {
+                    self.trigger.remove_attribute("aria-haspopup")?;
+                }
+                open
+            }
+        };
+        if self.current(revision) {
+            let value = if open { "true" } else { "false" };
+            if self.trigger.get_attribute("aria-expanded").as_deref() != Some(value) {
+                self.trigger.set_attribute("aria-expanded", value)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn settle_mobile(&self, revision: u64) {
+        if self.current(revision) {
+            let open = self.mobile_open();
+            self.state.borrow_mut().model.set_open(open);
+        }
+    }
+
+    fn dialog_closed(&self) -> Result<(), JsValue> {
+        if self.live() && !self.mobile_open() {
+            {
+                let mut state = self.state.borrow_mut();
+                if state.model.mode() == SidebarMode::Mobile {
+                    state.model.set_open(false);
+                    state.revision += 1;
+                }
+            }
+            self.sync_trigger()?;
+        }
+        Ok(())
     }
 
     fn trigger_available(&self) -> bool {
@@ -132,8 +188,8 @@ impl Projection {
         Ok((0..modals.length()).all(|i| modals.item(i).as_ref() == Some(own.as_ref())))
     }
 
-    fn update_mode(&mut self) -> Result<(), JsValue> {
-        if !self.scope.is_connected() {
+    fn update_mode(&self) -> Result<(), JsValue> {
+        if !self.live() {
             return Ok(());
         }
         let mobile = self.media.matches();
@@ -142,69 +198,113 @@ impl Projection {
         } else {
             SidebarMode::Desktop
         };
+        let (generation, revision) = {
+            let mut state = self.state.borrow_mut();
+            if !state.model.set_mode(mode) {
+                drop(state);
+                return self.sync_trigger();
+            }
+            state.mode_generation += 1;
+            state.revision += 1;
+            (state.mode_generation, state.revision)
+        };
         let active = self.active();
         let nav_focus = active.as_ref().filter(|e| self.nav.contains(Some(e)));
         let modal_focus = active
             .as_ref()
             .is_some_and(|e| self.dialog.element().contains(Some(e)));
 
-        if self.model.set_mode(mode) {
-            if mobile {
-                self.mobile_slot.append_child(&self.nav)?;
-                self.show_desktop(false)?;
-                if self.model.is_open() && self.uncovered()? {
-                    if self.trigger_available() {
-                        self.dialog.open_from(&self.trigger)?;
-                    } else {
-                        self.dialog.open()?;
-                    }
-                }
-            } else {
-                self.dialog.close();
-                self.desktop_slot.append_child(&self.nav)?;
-                self.show_desktop(self.model.is_open())?;
+        // Reparenting and native dialog methods may call back into the owner.
+        // A toggle can change visibility while the current breakpoint still
+        // needs to finish arranging its DOM.
+        if mobile {
+            self.mobile_slot.append_child(&self.nav)?;
+            if !self.current_mode(generation) {
+                return Ok(());
             }
-            if self.uncovered()? {
-                if let Some(target) =
-                    nav_focus.filter(|e| self.is_visible() && focusable(e) && exposed_in_details(e))
-                {
-                    let _ = target.focus();
-                } else if nav_focus.is_some() || (!mobile && modal_focus) {
-                    self.restore_trigger();
-                }
+            self.show_desktop(false)?;
+            let open = self.state.borrow().model.is_open();
+            if self.current(revision) && open && self.uncovered()? {
+                self.open_mobile(revision)?;
             }
-        }
-        self.sync_trigger()
-    }
-
-    fn toggle(&mut self) -> Result<bool, JsValue> {
-        if !self.scope.is_connected() || !self.trigger_available() || !self.uncovered()? {
-            return Ok(false);
-        }
-        let open = !self.is_visible();
-        if self.model.mode() == SidebarMode::Mobile {
-            let changed = if open {
-                self.dialog.open_from(&self.trigger)?
-            } else {
-                self.dialog.close()
-            };
-            if !changed {
-                return Ok(false);
-            }
-            self.model.set_open(open);
         } else {
-            let restore = !open && self.active().is_some_and(|e| self.nav.contains(Some(&e)));
+            self.dialog.close();
+            if !self.current_mode(generation) {
+                return Ok(());
+            }
+            self.desktop_slot.append_child(&self.nav)?;
+            if !self.current_mode(generation) {
+                return Ok(());
+            }
+            let open = self.state.borrow().model.is_open();
             self.show_desktop(open)?;
-            self.model.set_open(open);
-            if restore {
+        }
+        self.sync_trigger()?;
+        if self.current(revision) && self.uncovered()? {
+            let visible = if mobile {
+                self.mobile_open()
+            } else {
+                self.state.borrow().model.is_open()
+            };
+            if let Some(target) =
+                nav_focus.filter(|e| visible && focusable(e) && exposed_in_details(e))
+            {
+                let _ = target.focus();
+            } else if nav_focus.is_some() || (!mobile && modal_focus) {
                 self.restore_trigger();
             }
         }
+        Ok(())
+    }
+
+    fn open_mobile(&self, revision: u64) -> Result<bool, JsValue> {
+        let result = if self.trigger_available() {
+            self.dialog.open_from(&self.trigger)
+        } else {
+            self.dialog.open()
+        };
+        self.settle_mobile(revision);
         self.sync_trigger()?;
+        result
+    }
+
+    fn toggle(&self) -> Result<bool, JsValue> {
+        if !self.live() || !self.trigger_available() || !self.uncovered()? {
+            return Ok(false);
+        }
+        let mobile_open = self.mobile_open();
+        let (mode, open, revision) = {
+            let mut state = self.state.borrow_mut();
+            let mode = state.model.mode();
+            let open = match mode {
+                SidebarMode::Desktop => !state.model.is_open(),
+                SidebarMode::Mobile => !mobile_open,
+            };
+            state.revision += 1;
+            if mode == SidebarMode::Desktop {
+                state.model.set_open(open);
+            }
+            (mode, open, state.revision)
+        };
+        if mode == SidebarMode::Mobile {
+            if open {
+                return self.open_mobile(revision);
+            }
+            let changed = self.dialog.close();
+            self.settle_mobile(revision);
+            self.sync_trigger()?;
+            return Ok(changed);
+        }
+        let restore = !open && self.active().is_some_and(|e| self.nav.contains(Some(&e)));
+        self.show_desktop(open)?;
+        self.sync_trigger()?;
+        if restore && self.current(revision) {
+            self.restore_trigger();
+        }
         Ok(true)
     }
 
-    fn shortcut(&mut self, event: Event) -> Result<(), JsValue> {
+    fn shortcut(&self, event: Event) -> Result<(), JsValue> {
         let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
             return Ok(());
         };
@@ -259,7 +359,7 @@ impl Projection {
 /// Keep the owner alive while mounted. Drop detaches the navigation, closes
 /// the modal, removes listeners and restores the trigger's original attributes.
 pub struct WebSidebar {
-    projection: Rc<RefCell<Projection>>,
+    projection: Rc<Projection>,
     listeners: Vec<Listener>,
     style: Element,
     trigger_attributes: [(&'static str, Option<String>); 4],
@@ -330,7 +430,7 @@ impl WebSidebar {
         modal.set_attribute("data-side", side)?;
         model.set_mode(SidebarMode::Desktop);
         let mut owner = Self {
-            projection: Rc::new(RefCell::new(Projection {
+            projection: Rc::new(Projection {
                 document,
                 scope: scope.clone(),
                 trigger: trigger.clone(),
@@ -339,8 +439,13 @@ impl WebSidebar {
                 mobile_slot,
                 dialog,
                 media: media.clone(),
-                model,
-            })),
+                state: RefCell::new(State {
+                    model,
+                    disposed: false,
+                    mode_generation: 0,
+                    revision: 0,
+                }),
+            }),
             listeners: Vec::new(),
             style,
             trigger_attributes: ["type", "aria-controls", "aria-expanded", "aria-haspopup"]
@@ -358,22 +463,17 @@ impl WebSidebar {
             scope.append_child(&desktop_slot)?;
         }
         scope.append_child(&modal)?;
-        {
-            let p = owner.projection.borrow();
-            p.show_desktop(p.model.is_open())?;
-            let weak = Rc::downgrade(&owner.projection);
-            p.dialog.on_close(move |_| {
-                if let Some(projection) = weak.upgrade() {
-                    // Toggle and breakpoint changes already reconcile their own state.
-                    if let Ok(mut p) = projection.try_borrow_mut() {
-                        p.model.set_open(false);
-                        if let Err(error) = p.sync_trigger() {
-                            web_sys::console::error_1(&error);
-                        }
-                    }
+        let p = &owner.projection;
+        let open = p.state.borrow().model.is_open();
+        p.show_desktop(open)?;
+        let weak = Rc::downgrade(p);
+        p.dialog.on_close(move |_| {
+            if let Some(p) = weak.upgrade() {
+                if let Err(error) = p.dialog_closed() {
+                    web_sys::console::error_1(&error);
                 }
-            });
-        }
+            }
+        });
         owner.listen(trigger.as_ref(), "click", |p, event| {
             if !event.default_prevented() {
                 p.toggle()?;
@@ -382,7 +482,7 @@ impl WebSidebar {
         })?;
         owner.listen(scope.as_ref(), "keydown", Projection::shortcut)?;
         owner.listen(media.as_ref(), "change", |p, _| p.update_mode())?;
-        owner.projection.borrow_mut().update_mode()?;
+        owner.projection.update_mode()?;
         Ok(owner)
     }
 
@@ -390,43 +490,41 @@ impl WebSidebar {
         &mut self,
         target: &EventTarget,
         kind: &'static str,
-        mut handler: impl FnMut(&mut Projection, Event) -> Result<(), JsValue> + 'static,
+        handler: impl Fn(&Projection, Event) -> Result<(), JsValue> + 'static,
     ) -> Result<(), JsValue> {
         let weak = Rc::downgrade(&self.projection);
         let closure = Closure::wrap(Box::new(move |event: Event| {
             if let Some(projection) = weak.upgrade() {
-                if let Ok(mut p) = projection.try_borrow_mut() {
-                    if let Err(error) = handler(&mut p, event) {
-                        web_sys::console::error_1(&error);
-                    }
+                if let Err(error) = handler(&projection, event) {
+                    web_sys::console::error_1(&error);
                 }
             }
-        }) as Box<dyn FnMut(Event)>);
+        }) as Box<dyn Fn(Event)>);
         target.add_event_listener_with_callback(kind, closure.as_ref().unchecked_ref())?;
         self.listeners.push((target.clone(), kind, closure));
         Ok(())
     }
 
     pub fn element(&self) -> HtmlElement {
-        self.projection.borrow().nav.clone()
+        self.projection.nav.clone()
     }
 }
 
 impl Drop for WebSidebar {
     fn drop(&mut self) {
+        let p = &self.projection;
+        p.state.borrow_mut().disposed = true;
         for (target, kind, closure) in self.listeners.drain(..) {
             let _ =
                 target.remove_event_listener_with_callback(kind, closure.as_ref().unchecked_ref());
         }
-        let p = self.projection.borrow_mut();
-        p.dialog.close();
+        p.dialog.unmount();
         if p.active().is_some_and(|e| p.nav.contains(Some(&e))) {
             p.restore_trigger();
         }
         p.nav.remove();
         p.desktop_slot.remove();
         self.style.remove();
-        let _ = p.scope.remove_attribute(SCOPE);
         for (name, value) in &self.trigger_attributes {
             if let Some(value) = value {
                 let _ = p.trigger.set_attribute(name, value);
@@ -434,5 +532,6 @@ impl Drop for WebSidebar {
                 let _ = p.trigger.remove_attribute(name);
             }
         }
+        let _ = p.scope.remove_attribute(SCOPE);
     }
 }
