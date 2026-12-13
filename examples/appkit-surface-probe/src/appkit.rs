@@ -243,8 +243,23 @@ impl<'a> Host<'a> {
         Size { width, height }
     }
     #[cfg(feature = "surface")]
-    pub fn take_redraw_request(&self) -> bool {
-        self.owner.take_redraw_request()
+    pub fn take_visible_redraw_request(&self) -> bool {
+        !self.owner.is_occluded() && self.owner.take_redraw_request()
+    }
+
+    #[cfg(feature = "surface")]
+    pub fn order_window(&self, visible: bool) {
+        let selector = if visible {
+            c"orderFront:"
+        } else {
+            c"orderOut:"
+        };
+        unsafe { send1::<_, ()>(self.window, selector, ptr::null_mut::<c_void>()) };
+    }
+
+    #[cfg(feature = "surface")]
+    pub fn is_occluded(&self) -> bool {
+        self.owner.is_occluded()
     }
     // Bounded diagnostic event pump, not a production scheduler or run-loop
     // acceptance claim. Dispatch native events once, never interpret text.

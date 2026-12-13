@@ -239,8 +239,13 @@ The scripted nonzero stages require exactly 17 configurations and 17
 completed frames per attachment; failures are explicit, without retries
 that could conceal stale sizes or unavailable drawables.
 
-In the final observation period, the probe consumes coalesced window
-redraw requests and logs actual `NSView::inLiveResize`. Scripted `setContentSize:`
+In the final observation period, the probe consumes coalesced window redraw
+requests only when AppKit reports the window visible. The first smoke cycle
+orders the window out, resizes it while occluded, and checks that presentation
+resumes at the latest observed size after the window returns. A drawable
+reported as occluded by WGPU skips the observation frame and subsequent
+AppKit notifications can schedule another draw. Frames log actual
+`NSView::inLiveResize`. Scripted `setContentSize:`
 changes do not establish mouse-driven live-resize start/end callbacks or
 tracking-mode coverage. A zero backing extent skips configure/acquire/
 present; the fixture does not force a zero-sized native window. Surface

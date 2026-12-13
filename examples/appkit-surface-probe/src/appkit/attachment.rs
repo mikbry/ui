@@ -456,20 +456,22 @@ pub(crate) fn run(surface: bool) -> bool {
                     target.resize(size);
                     host.pump(Duration::from_millis(40));
                     attached.assert_ownership();
-                    match gpu.try_frame(stage, round, false) {
-                        Ok(Some(metrics)) => {
+                    use crate::gpu::FrameOutcome;
+                    let error = match gpu.try_frame(stage, round, false) {
+                        Ok(FrameOutcome::Presented(metrics)) => {
                             assert_eq!(metrics.logical, size);
                             presented.set(presented.get() + 1);
+                            continue;
                         }
-                        Ok(None) => panic!("nonzero fixture skipped"),
-                        Err(error) => {
-                            let occlusion: usize = unsafe { send0(host.window, c"occlusionState") };
-                            println!("host attachment round={round} replacement={replacement} stage={stage} window_occlusion={occlusion:#x}: {error}; presentation BLOCKED");
-                            blocked.set(blocked.get() + 1);
-                            unavailable = true;
-                            break; // no retry masking occlusion or surface failure
-                        }
-                    }
+                        Ok(FrameOutcome::ZeroExtent) => panic!("nonzero fixture skipped"),
+                        Ok(FrameOutcome::Occluded) => "surface occluded".into(),
+                        Err(error) => error,
+                    };
+                    let occlusion: usize = unsafe { send0(host.window, c"occlusionState") };
+                    println!("host attachment round={round} replacement={replacement} stage={stage} window_occlusion={occlusion:#x}: {error}; presentation BLOCKED");
+                    blocked.set(blocked.get() + 1);
+                    unavailable = true;
+                    break; // no retry masking occlusion or surface failure
                 }
                 // Zero backing is a real NSView size, independent of drawable
                 // availability. It must not configure, acquire or present.
@@ -478,7 +480,10 @@ pub(crate) fn run(surface: bool) -> bool {
                     width: 0.,
                     height: 0.,
                 });
-                assert_eq!(gpu.try_frame("host-zero", round, false), Ok(None));
+                assert_eq!(
+                    gpu.try_frame("host-zero", round, false),
+                    Ok(crate::gpu::FrameOutcome::ZeroExtent)
+                );
                 assert_eq!((gpu.frames, gpu.configurations), counters);
                 target.resize(Size {
                     width: 217.,

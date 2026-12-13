@@ -2,17 +2,48 @@
 #[cfg(target_os = "macos")]
 mod appkit {
     use mikui_native::appkit::AppKitWindow;
+    use std::cell::Cell;
     use std::ffi::{c_char, c_void, CStr};
 
     type Id = *mut c_void;
     type Sel = *const c_void;
+    #[cfg(target_arch = "aarch64")]
+    type Bool = bool;
+    #[cfg(target_arch = "x86_64")]
+    type Bool = i8;
 
     extern "C" {
         fn objc_getClass(name: *const c_char) -> Id;
+        fn object_getClass(object: Id) -> Id;
+        fn object_setClass(object: Id, class: Id) -> Id;
+        fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra_bytes: usize) -> Id;
+        fn objc_registerClassPair(class: Id);
+        fn class_addMethod(class: Id, name: Sel, imp: *const c_void, types: *const c_char) -> Bool;
         fn sel_registerName(name: *const c_char) -> Sel;
         fn objc_msgSend();
         static NSWindowDidChangeBackingPropertiesNotification: Id;
         static NSWindowDidEndLiveResizeNotification: Id;
+        static NSWindowDidResizeNotification: Id;
+    }
+
+    const INVALID_SIZES: [[f64; 2]; 7] = [
+        [0.0, 317.0],
+        [513.0, -1.0],
+        [f64::NAN, 317.0],
+        [513.0, f64::INFINITY],
+        [1e15, 317.0],
+        [513.0, 1e15],
+        [1e15, 1e15],
+    ];
+
+    thread_local! {
+        static INVALIDATIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    extern "C" fn record_invalidation(_view: Id, _selector: Sel, invalidated: Bool) {
+        if invalidated != false as Bool {
+            INVALIDATIONS.with(|count| count.set(count.get() + 1));
+        }
     }
 
     unsafe fn post(window: &AppKitWindow, name: Id) {
@@ -35,6 +66,37 @@ mod appkit {
         send(window.as_raw().as_ptr(), sel_registerName(name.as_ptr()));
     }
 
+    unsafe fn check_pending_resize_invalidation(window: &AppKitWindow) {
+        // Observe the actual native message. AppKit can handle invalidation
+        // through a backing layer, so NSView.needsDisplay alone is ambiguous.
+        let view = window.content_view().as_raw().as_ptr();
+        let base = object_getClass(view);
+        let observer = objc_allocateClassPair(base, c"MikuiTestInvalidationView".as_ptr(), 0);
+        assert!(!observer.is_null());
+        #[cfg(target_arch = "aarch64")]
+        let encoding = c"v@:B";
+        #[cfg(target_arch = "x86_64")]
+        let encoding = c"v@:c";
+        assert!(
+            class_addMethod(
+                observer,
+                sel_registerName(c"setNeedsDisplay:".as_ptr()),
+                record_invalidation as *const c_void,
+                encoding.as_ptr(),
+            ) != false as Bool
+        );
+        objc_registerClassPair(observer);
+        object_setClass(view, observer);
+        post(window, NSWindowDidResizeNotification);
+        post(window, NSWindowDidResizeNotification);
+        let from_notifications = INVALIDATIONS.with(Cell::get);
+        window.request_redraw();
+        let after_explicit_request = INVALIDATIONS.with(Cell::get);
+        object_setClass(view, base);
+        assert_eq!(from_notifications, 0);
+        assert_eq!(after_explicit_request, 1);
+    }
+
     pub fn run() {
         assert!(std::thread::spawn(|| {
             std::panic::catch_unwind(|| AppKitWindow::new("Worker", [0.0, 0.0], [400.0, 300.0]))
@@ -43,10 +105,34 @@ mod appkit {
         .join()
         .unwrap());
 
+        for size in INVALID_SIZES.into_iter().chain([[513.0, 10_000.0]]) {
+            assert!(
+                std::panic::catch_unwind(|| AppKitWindow::new("Invalid", [0.0; 2], size)).is_err()
+            );
+        }
+        for origin in [
+            [f64::NAN, 0.0],
+            [0.0, f64::INFINITY],
+            [1e15, 0.0],
+            [0.0, -1e15],
+            // The input origin is in range but the far frame edge is not.
+            [32_700.0, 0.0],
+            // The content fits here, but the title bar extends past the limit.
+            [0.0, 32_450.0],
+        ] {
+            assert!(std::panic::catch_unwind(|| AppKitWindow::new(
+                "Invalid",
+                origin,
+                [513.0, 317.0]
+            ))
+            .is_err());
+        }
+
         let window = AppKitWindow::new("Owned window", [100.0, 100.0], [513.0, 317.0]);
         let other = AppKitWindow::new("Independent window", [200.0, 200.0], [400.0, 300.0]);
         let view = window.content_view();
         let metrics = view.metrics();
+        assert!(window.is_occluded());
         assert_eq!(metrics.logical_size, [513.0, 317.0]);
         assert!(!metrics.in_live_resize);
         assert!(metrics.scale_factor.is_finite() && metrics.scale_factor > 0.0);
@@ -54,6 +140,15 @@ mod appkit {
             assert_eq!(points * metrics.scale_factor, pixels);
         }
         assert!(!window.take_redraw_request());
+
+        for size in INVALID_SIZES.into_iter().chain([[513.0, 10_000.0]]) {
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                window.set_content_size(size);
+            }))
+            .is_err());
+            assert_eq!(view.metrics(), metrics);
+            assert!(!window.take_redraw_request());
+        }
 
         window.request_redraw();
         window.request_redraw();
@@ -73,6 +168,10 @@ mod appkit {
         assert!(!window.take_redraw_request());
         assert!(!other.take_redraw_request());
 
+        unsafe { check_pending_resize_invalidation(&window) };
+        assert!(window.take_redraw_request());
+        assert!(!window.take_redraw_request());
+
         // Exercise the real filtered AppKit notification registrations.
         // Physical display transitions and tracking are interactive checks.
         unsafe {
@@ -86,6 +185,7 @@ mod appkit {
         unsafe { send_void(&window, c"close") };
         let closed_size = view.metrics().logical_size;
         assert!(window.is_closed());
+        assert!(window.is_occluded());
         assert!(!other.is_closed());
         window.close();
         window.show();

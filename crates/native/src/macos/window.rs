@@ -25,6 +25,12 @@ struct Size {
     height: f64,
 }
 
+const WINDOW_STYLE: usize = 1 | 2 | 4 | 8; // titled, closable, miniaturizable, resizable
+                                           // AppKit documents a 10,000-point WindowServer size limit for setContentSize:.
+const MAX_FRAME_SIZE: f64 = 10_000.0;
+// Keep both frame corners in a conservative range of screen coordinates.
+const MAX_FRAME_COORDINATE: f64 = 32_767.0;
+
 #[derive(Default)]
 struct Events {
     redraw: Cell<bool>,
@@ -78,9 +84,24 @@ fn observer_class() -> Id {
 
 fn check_size([width, height]: [f64; 2]) {
     assert!(
-        width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0,
-        "AppKit content dimensions must be finite and positive"
+        [width, height]
+            .into_iter()
+            .all(|dimension| dimension > 0.0 && dimension <= MAX_FRAME_SIZE),
+        "AppKit dimensions must be positive and at most {MAX_FRAME_SIZE} points"
     );
+}
+
+fn check_coordinates([x, y]: [f64; 2]) {
+    assert!(
+        x.abs() <= MAX_FRAME_COORDINATE && y.abs() <= MAX_FRAME_COORDINATE,
+        "AppKit coordinates must be within ±{MAX_FRAME_COORDINATE} points"
+    );
+}
+
+fn check_frame(frame: NSRect) {
+    check_size([frame.width, frame.height]);
+    check_coordinates([frame.x, frame.y]);
+    check_coordinates([frame.x + frame.width, frame.y + frame.height]);
 }
 
 /// Content-view geometry observed from AppKit in a single main-thread turn.
@@ -118,7 +139,7 @@ pub struct WindowMetrics {
 /// let window = AppKitWindow::new("Preview", [120.0, 120.0], [640.0, 400.0]);
 /// window.show();
 /// // In a host render turn:
-/// if window.take_redraw_request() {
+/// if !window.is_occluded() && window.take_redraw_request() {
 ///     let view = window.content_view();
 ///     let metrics = view.metrics();
 ///     assert!(metrics.scale_factor > 0.0);
@@ -148,34 +169,35 @@ impl AppKitWindow {
     ///
     /// # Panics
     ///
-    /// Panics off the main thread, for non-finite origins or non-positive
-    /// or non-finite sizes, or if AppKit fails to create the window.
+    /// Panics off the main thread, for non-finite coordinates or non-positive
+    /// sizes, or if AppKit fails to create the window. The decorated frame
+    /// dimensions must be at most 10,000 points and both corners must be
+    /// within ±32,767 points on each axis.
     pub fn new(title: &str, [x, y]: [f64; 2], content_size: [f64; 2]) -> Self {
-        assert_main_thread();
-        assert!(
-            x.is_finite() && y.is_finite(),
-            "AppKit origin must be finite"
-        );
-        check_size(content_size);
         let [width, height] = content_size;
+        let content_rect = NSRect {
+            x,
+            y,
+            width,
+            height,
+        };
+        check_frame(content_rect);
+        assert_main_thread();
         let _pool = AutoreleasePool::new();
         unsafe {
             shared_application();
+            let window_class = class("NSWindow");
+            check_frame(initial_frame_rect(window_class, content_rect));
             let observer_class = observer_class();
-            let allocated: Id = send0(class("NSWindow"), sel("alloc"));
+            let allocated: Id = send0(window_class, sel("alloc"));
             let init: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, ObjcBool) -> Id =
                 std::mem::transmute(objc_msgSend as *const ());
             let window = init(
                 allocated,
                 sel("initWithContentRect:styleMask:backing:defer:"),
-                NSRect {
-                    x,
-                    y,
-                    width,
-                    height,
-                },
-                1 | 2 | 4 | 8, // titled, closable, miniaturizable, resizable
-                2,             // NSBackingStoreBuffered
+                content_rect,
+                WINDOW_STYLE,
+                2, // NSBackingStoreBuffered
                 to_objc_bool(false),
             );
             let window = NonNull::new(window).expect("AppKit could not create NSWindow");
@@ -261,32 +283,57 @@ impl AppKitWindow {
         self.events.closed.get()
     }
 
+    /// Whether AppKit reports no visible part of the window, including
+    /// when it is hidden or closed.
+    pub fn is_occluded(&self) -> bool {
+        const VISIBLE: usize = 1 << 1; // NSWindowOcclusionStateVisible
+        self.is_closed()
+            || unsafe { send0::<usize>(self.window.as_ptr(), sel("occlusionState")) & VISIBLE == 0 }
+    }
+
     /// Request a content size in AppKit points. Read actual geometry from
     /// the view after AppKit applies its constraints. A closed window stays
     /// at its last size.
     ///
     /// # Panics
     ///
-    /// Panics for non-positive or non-finite sizes.
+    /// Panics for non-positive or non-finite sizes or if the resulting
+    /// decorated frame exceeds the geometry limits in [Self::new].
     pub fn set_content_size(&self, size: [f64; 2]) {
         check_size(size);
         if !self.is_closed() {
             let _pool = AutoreleasePool::new();
             let [width, height] = size;
             unsafe {
-                send1::<_, ()>(
-                    self.window.as_ptr(),
-                    sel("setContentSize:"),
-                    Size { width, height },
-                )
+                let window = self.window.as_ptr();
+                let current = send0_rect(window, sel("frame"));
+                let decorated = send1_rect(
+                    window,
+                    sel("frameRectForContentRect:"),
+                    NSRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width,
+                        height,
+                    },
+                );
+                // setContentSize: preserves the top-left frame corner.
+                check_frame(NSRect {
+                    x: current.x,
+                    y: current.y + current.height - decorated.height,
+                    ..decorated
+                });
+                send1::<_, ()>(window, sel("setContentSize:"), Size { width, height })
             };
         }
     }
 
-    /// Coalesce a redraw into the next host render turn and invalidate
-    /// the native view. Call on the main thread.
+    /// Invalidate the native view and queue a redraw for the next host render
+    /// turn. Multiple requests coalesce into one host redraw. Call on the
+    /// main thread.
     pub fn request_redraw(&self) {
-        if !self.is_closed() && !self.events.redraw.replace(true) {
+        if !self.is_closed() {
+            self.events.redraw.set(true);
             let _pool = AutoreleasePool::new();
             unsafe {
                 send1::<_, ()>(
@@ -301,6 +348,8 @@ impl AppKitWindow {
     /// Take one pending redraw. Explicit invalidation, show, resize,
     /// backing changes, end of live resize and occlusion changes can
     /// each schedule work. A closed window returns false.
+    /// Check [Self::is_occluded] first to leave the request pending while
+    /// presentation is suspended.
     pub fn take_redraw_request(&self) -> bool {
         self.events.redraw.replace(false) && !self.is_closed()
     }
@@ -358,7 +407,7 @@ impl AppKitContentView<'_> {
         let view = self.as_raw().as_ptr();
         unsafe {
             let bounds = send0_rect(view, sel("bounds"));
-            let backing = convert_to_backing(view, bounds);
+            let backing = send1_rect(view, sel("convertRectToBacking:"), bounds);
             WindowMetrics {
                 logical_size: [bounds.width, bounds.height],
                 backing_size: [backing.width, backing.height],
@@ -370,11 +419,10 @@ impl AppKitContentView<'_> {
 }
 
 // A 32-byte NSRect return uses stret on Intel, as does send0_rect.
-unsafe fn convert_to_backing(view: Id, bounds: NSRect) -> NSRect {
-    let selector = sel("convertRectToBacking:");
+unsafe fn send1_rect(receiver: Id, selector: Sel, rect: NSRect) -> NSRect {
     #[cfg(target_arch = "aarch64")]
     {
-        send1(view, selector, bounds)
+        send1(receiver, selector, rect)
     }
     #[cfg(target_arch = "x86_64")]
     {
@@ -384,7 +432,34 @@ unsafe fn convert_to_backing(view: Id, bounds: NSRect) -> NSRect {
         let call: unsafe extern "C" fn(*mut NSRect, Id, Sel, NSRect) =
             std::mem::transmute(objc_msgSend_stret as *const ());
         let mut result = std::mem::MaybeUninit::uninit();
-        call(result.as_mut_ptr(), view, selector, bounds);
+        call(result.as_mut_ptr(), receiver, selector, rect);
+        result.assume_init()
+    }
+}
+
+unsafe fn initial_frame_rect(window_class: Id, content: NSRect) -> NSRect {
+    let selector = sel("frameRectForContentRect:styleMask:");
+    #[cfg(target_arch = "aarch64")]
+    {
+        let call: unsafe extern "C" fn(Id, Sel, NSRect, usize) -> NSRect =
+            std::mem::transmute(objc_msgSend as *const ());
+        call(window_class, selector, content, WINDOW_STYLE)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        extern "C" {
+            fn objc_msgSend_stret();
+        }
+        let call: unsafe extern "C" fn(*mut NSRect, Id, Sel, NSRect, usize) =
+            std::mem::transmute(objc_msgSend_stret as *const ());
+        let mut result = std::mem::MaybeUninit::uninit();
+        call(
+            result.as_mut_ptr(),
+            window_class,
+            selector,
+            content,
+            WINDOW_STYLE,
+        );
         result.assume_init()
     }
 }
