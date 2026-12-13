@@ -14,6 +14,9 @@
 //! `menu_triggers()` (#271) is the one exception to "every row here is a
 //! live, pixel-compared `NodeKind`" — see its own doc comment for why
 //! `Dropdown`/`Select`/`Combobox` are decorative-only here.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
+mod checkbox_paint;
+
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
@@ -1595,7 +1598,29 @@ mod canvas_demo {
             )
         };
         let core = mikui_core::components::Mikui::new().child(root);
-        let registry = WgpuRendererRegistry::with_defaults();
+        let mut registry = WgpuRendererRegistry::with_defaults();
+        if query_param("checkboxPaint").as_deref() == Some("measured") {
+            // Track trusted input on this fixture canvas. The renderer retains
+            // visibility on same-control pointer clicks, like Chrome's DOM
+            // Checkbox, but suppresses it on pointer focus to another control.
+            let keyboard = std::rc::Rc::new(std::cell::Cell::new(false));
+            for (event, value) in [("keydown", true), ("pointerdown", false)] {
+                let keyboard = keyboard.clone();
+                let listener = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(
+                    move |event: web_sys::Event| {
+                        if event.is_trusted() {
+                            keyboard.set(value);
+                        }
+                    },
+                );
+                canvas
+                    .add_event_listener_with_callback(event, listener.as_ref().unchecked_ref())?;
+                listener.forget();
+            }
+            registry.register(super::checkbox_paint::CheckboxPaint::new(move || {
+                keyboard.get()
+            }));
+        }
 
         // #374: real anti-aliased glyphs via the Slug lane instead of
         // `mikui-web`'s pre-#374 bare `BitmapTextSystem` default — same

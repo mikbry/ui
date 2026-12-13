@@ -1,0 +1,293 @@
+{
+  "status": "pass",
+  "evidence": "supplementary Headless Shell/SwiftShader; full Chrome blocked",
+  "canvasVisualParity": "not-established",
+  "geometry": "16px boxes; 3px keyboard halo; 28px hit regions",
+  "unchangedMixedAndDisabled": true,
+  "rows": [
+    {
+      "lane": "slug",
+      "theme": "light",
+      "beforeMeanRgbError": 8.89048611111111,
+      "afterMeanRgbError": 5.01474537037037,
+      "states": [
+        {
+          "state": "unchecked",
+          "beforeMeanRgbError": 2.0745833333333334,
+          "afterMeanRgbError": 0.24125,
+          "beforeMismatchedPixels": 202,
+          "afterMismatchedPixels": 8
+        },
+        {
+          "state": "checked",
+          "beforeMeanRgbError": 12.978958333333333,
+          "afterMeanRgbError": 6.228958333333333,
+          "beforeMismatchedPixels": 254,
+          "afterMismatchedPixels": 80
+        },
+        {
+          "state": "mixed",
+          "beforeMeanRgbError": 23.690625,
+          "afterMeanRgbError": 23.690625,
+          "beforeMismatchedPixels": 252,
+          "afterMismatchedPixels": 252
+        },
+        {
+          "state": "disabled",
+          "beforeMeanRgbError": 0.9854166666666667,
+          "afterMeanRgbError": 0.9854166666666667,
+          "beforeMismatchedPixels": 0,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "focus-unchecked",
+          "beforeMeanRgbError": 4.172291666666666,
+          "afterMeanRgbError": 0.203125,
+          "beforeMismatchedPixels": 248,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "space-checked",
+          "beforeMeanRgbError": 12.965833333333334,
+          "afterMeanRgbError": 6.365833333333334,
+          "beforeMismatchedPixels": 246,
+          "afterMismatchedPixels": 84
+        },
+        {
+          "state": "click-unchecked",
+          "beforeMeanRgbError": 4.172291666666666,
+          "afterMeanRgbError": 0.203125,
+          "beforeMismatchedPixels": 248,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "mixed-to-checked",
+          "beforeMeanRgbError": 17.988958333333333,
+          "afterMeanRgbError": 6.228958333333333,
+          "beforeMismatchedPixels": 438,
+          "afterMismatchedPixels": 80
+        },
+        {
+          "state": "disabled-click",
+          "beforeMeanRgbError": 0.9854166666666667,
+          "afterMeanRgbError": 0.9854166666666667,
+          "beforeMismatchedPixels": 0,
+          "afterMismatchedPixels": 0
+        }
+      ]
+    },
+    {
+      "lane": "slug",
+      "theme": "dark",
+      "beforeMeanRgbError": 7.483194444444444,
+      "afterMeanRgbError": 5.129166666666666,
+      "states": [
+        {
+          "state": "unchecked",
+          "beforeMeanRgbError": 4.555,
+          "afterMeanRgbError": 0.0525,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "checked",
+          "beforeMeanRgbError": 7.25,
+          "afterMeanRgbError": 5.45875,
+          "beforeMismatchedPixels": 202,
+          "afterMismatchedPixels": 68
+        },
+        {
+          "state": "mixed",
+          "beforeMeanRgbError": 24.88625,
+          "afterMeanRgbError": 24.88625,
+          "beforeMismatchedPixels": 246,
+          "afterMismatchedPixels": 246
+        },
+        {
+          "state": "disabled",
+          "beforeMeanRgbError": 2.2075,
+          "afterMeanRgbError": 2.2075,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 76
+        },
+        {
+          "state": "focus-unchecked",
+          "beforeMeanRgbError": 2.545,
+          "afterMeanRgbError": 0.1125,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "space-checked",
+          "beforeMeanRgbError": 7.4525,
+          "afterMeanRgbError": 5.66625,
+          "beforeMismatchedPixels": 214,
+          "afterMismatchedPixels": 84
+        },
+        {
+          "state": "click-unchecked",
+          "beforeMeanRgbError": 2.545,
+          "afterMeanRgbError": 0.1125,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "mixed-to-checked",
+          "beforeMeanRgbError": 13.7,
+          "afterMeanRgbError": 5.45875,
+          "beforeMismatchedPixels": 414,
+          "afterMismatchedPixels": 68
+        },
+        {
+          "state": "disabled-click",
+          "beforeMeanRgbError": 2.2075,
+          "afterMeanRgbError": 2.2075,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 76
+        }
+      ]
+    },
+    {
+      "lane": "bitmap",
+      "theme": "light",
+      "beforeMeanRgbError": 8.89048611111111,
+      "afterMeanRgbError": 5.01474537037037,
+      "states": [
+        {
+          "state": "unchecked",
+          "beforeMeanRgbError": 2.0745833333333334,
+          "afterMeanRgbError": 0.24125,
+          "beforeMismatchedPixels": 202,
+          "afterMismatchedPixels": 8
+        },
+        {
+          "state": "checked",
+          "beforeMeanRgbError": 12.978958333333333,
+          "afterMeanRgbError": 6.228958333333333,
+          "beforeMismatchedPixels": 254,
+          "afterMismatchedPixels": 80
+        },
+        {
+          "state": "mixed",
+          "beforeMeanRgbError": 23.690625,
+          "afterMeanRgbError": 23.690625,
+          "beforeMismatchedPixels": 252,
+          "afterMismatchedPixels": 252
+        },
+        {
+          "state": "disabled",
+          "beforeMeanRgbError": 0.9854166666666667,
+          "afterMeanRgbError": 0.9854166666666667,
+          "beforeMismatchedPixels": 0,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "focus-unchecked",
+          "beforeMeanRgbError": 4.172291666666666,
+          "afterMeanRgbError": 0.203125,
+          "beforeMismatchedPixels": 248,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "space-checked",
+          "beforeMeanRgbError": 12.965833333333334,
+          "afterMeanRgbError": 6.365833333333334,
+          "beforeMismatchedPixels": 246,
+          "afterMismatchedPixels": 84
+        },
+        {
+          "state": "click-unchecked",
+          "beforeMeanRgbError": 4.172291666666666,
+          "afterMeanRgbError": 0.203125,
+          "beforeMismatchedPixels": 248,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "mixed-to-checked",
+          "beforeMeanRgbError": 17.988958333333333,
+          "afterMeanRgbError": 6.228958333333333,
+          "beforeMismatchedPixels": 438,
+          "afterMismatchedPixels": 80
+        },
+        {
+          "state": "disabled-click",
+          "beforeMeanRgbError": 0.9854166666666667,
+          "afterMeanRgbError": 0.9854166666666667,
+          "beforeMismatchedPixels": 0,
+          "afterMismatchedPixels": 0
+        }
+      ]
+    },
+    {
+      "lane": "bitmap",
+      "theme": "dark",
+      "beforeMeanRgbError": 7.483194444444444,
+      "afterMeanRgbError": 5.129166666666666,
+      "states": [
+        {
+          "state": "unchecked",
+          "beforeMeanRgbError": 4.555,
+          "afterMeanRgbError": 0.0525,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "checked",
+          "beforeMeanRgbError": 7.25,
+          "afterMeanRgbError": 5.45875,
+          "beforeMismatchedPixels": 202,
+          "afterMismatchedPixels": 68
+        },
+        {
+          "state": "mixed",
+          "beforeMeanRgbError": 24.88625,
+          "afterMeanRgbError": 24.88625,
+          "beforeMismatchedPixels": 246,
+          "afterMismatchedPixels": 246
+        },
+        {
+          "state": "disabled",
+          "beforeMeanRgbError": 2.2075,
+          "afterMeanRgbError": 2.2075,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 76
+        },
+        {
+          "state": "focus-unchecked",
+          "beforeMeanRgbError": 2.545,
+          "afterMeanRgbError": 0.1125,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "space-checked",
+          "beforeMeanRgbError": 7.4525,
+          "afterMeanRgbError": 5.66625,
+          "beforeMismatchedPixels": 214,
+          "afterMismatchedPixels": 84
+        },
+        {
+          "state": "click-unchecked",
+          "beforeMeanRgbError": 2.545,
+          "afterMeanRgbError": 0.1125,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 0
+        },
+        {
+          "state": "mixed-to-checked",
+          "beforeMeanRgbError": 13.7,
+          "afterMeanRgbError": 5.45875,
+          "beforeMismatchedPixels": 414,
+          "afterMismatchedPixels": 68
+        },
+        {
+          "state": "disabled-click",
+          "beforeMeanRgbError": 2.2075,
+          "afterMeanRgbError": 2.2075,
+          "beforeMismatchedPixels": 76,
+          "afterMismatchedPixels": 76
+        }
+      ]
+    }
+  ]
+}

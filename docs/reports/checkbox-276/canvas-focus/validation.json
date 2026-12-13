@@ -1,0 +1,1125 @@
+{
+  "status": "pass-with-full-Chrome-blocked",
+  "baseRevision": "711bf5f5b9b0b9dd01794dfee7bec5aab94f78c7",
+  "guidance": "No AGENTS.md found in this worktree or readable ancestors; main-checkout scan remained denied after escalation.",
+  "cargoEnvironment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_PROFILE_RELEASE_DEBUG": "0",
+    "CARGO_TARGET_DIR": "<worktree>/target/cargo"
+  },
+  "tools": {
+    "cargo": "1.100.1",
+    "rustc": "1.100.1",
+    "node": "22.14.0",
+    "wasm-bindgen": "0.2.130"
+  },
+  "matrix": {
+    "profile": "dev/test; debug=0, incremental=0, jobs=2; worktree scoped target",
+    "status": "pass",
+    "commands": [
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "shadcn-parity",
+          "checkbox_paint"
+        ],
+        "exitCode": 0,
+        "seconds": 1.16,
+        "log": "local ignored validation log: matrix-00.log",
+        "logSha256": "f0f9f14dbde9d59504575e146383d984d6c96b98ffc012913a0f6d97a5493a1a",
+        "freeGiB": 43.88
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "--workspace",
+          "--exclude",
+          "mikui-py",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 33.94,
+        "log": "local ignored validation log: matrix-01.log",
+        "logSha256": "8ff944c8120cd22d59625607242d7da5bbd66f65a89612df9e444914102aa49b",
+        "freeGiB": 43.38
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "--workspace",
+          "--exclude",
+          "mikui-py",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 0.45,
+        "log": "local ignored validation log: matrix-02.log",
+        "logSha256": "a882733429137ceff74495a146c6249e3e6f7eeb7393f52ffe8b915ab9a65c78",
+        "freeGiB": 43.37
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--workspace",
+          "--exclude",
+          "mikui-py",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 5.77,
+        "log": "local ignored validation log: matrix-03.log",
+        "logSha256": "534f88931ad2655a5b498440da68de4effe883f5e2c423c40c6aecb7b30bc036",
+        "freeGiB": 43.34
+      },
+      {
+        "command": [
+          "cargo",
+          "doc",
+          "--workspace",
+          "--exclude",
+          "mikui-py",
+          "--exclude",
+          "console-showcase",
+          "--exclude",
+          "web-showcase",
+          "--exclude",
+          "native-showcase",
+          "--locked",
+          "--no-deps"
+        ],
+        "exitCode": 0,
+        "seconds": 6.09,
+        "log": "local ignored validation log: matrix-04.log",
+        "logSha256": "a44c7ee522646bbdd1dbf08c9da5423a52e2e83fbf813900015395949cee2aa8",
+        "freeGiB": 43.2
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "console-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 4.97,
+        "log": "local ignored validation log: matrix-05.log",
+        "logSha256": "4b0d1222aabec9d77af863932e05cd987d4d58227b60e298c10becb51b88f14e",
+        "freeGiB": 43.1
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "-p",
+          "console-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 0.27,
+        "log": "local ignored validation log: matrix-06.log",
+        "logSha256": "9fccfe5b05a58f26e74e76bd163ace0195f0626d7091e4d95a36d00a159cd8d1",
+        "freeGiB": 43.09
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "console-showcase",
+          "--locked",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 3.34,
+        "log": "local ignored validation log: matrix-07.log",
+        "logSha256": "fae6ff7523a7d6a74e1cd7552b1d4ba0e46a9f327d75c0dfc13bef2098928be7",
+        "freeGiB": 43.05
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "web-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 3.84,
+        "log": "local ignored validation log: matrix-08.log",
+        "logSha256": "ae3a47afd8d42ae083e824810f02288b56e2030de543d27108e3319d5ee034fc",
+        "freeGiB": 43.0
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "-p",
+          "web-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 0.22,
+        "log": "local ignored validation log: matrix-09.log",
+        "logSha256": "14694028aa6b0b86aedd8d123f9a2e41096018e80e4cd312a21ec9dbd690d979",
+        "freeGiB": 43.0
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "web-showcase",
+          "--locked",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 3.13,
+        "log": "local ignored validation log: matrix-10.log",
+        "logSha256": "7b93f47132040c5a21a88ecafd16f814034601068432496c4c19465eeaf0a6b6",
+        "freeGiB": 42.98
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "native-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 8.35,
+        "log": "local ignored validation log: matrix-11.log",
+        "logSha256": "e29d3845867f6991ab72a1f34c5da539f4f6693db6352730f193cab522eafc00",
+        "freeGiB": 42.81
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "-p",
+          "native-showcase",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 0.59,
+        "log": "local ignored validation log: matrix-12.log",
+        "logSha256": "2befe0fb3d0faff89be9948a2433ac46d459eec6691e91bf907ffadd446826cb",
+        "freeGiB": 42.76
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "native-showcase",
+          "--locked",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 8.13,
+        "log": "local ignored validation log: matrix-13.log",
+        "logSha256": "9496ba1cffc3e1a488d500bf504081b0c044c7c4b86ab94913360bf1a4d3f428",
+        "freeGiB": 42.54
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "-p",
+          "native-showcase",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 1.96,
+        "log": "local ignored validation log: matrix-14.log",
+        "logSha256": "a29579217a448f229d68d47ffba873cf25b2788d506caf577af0749b77649abf",
+        "freeGiB": 42.43
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "native-showcase",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 0.56,
+        "log": "local ignored validation log: matrix-15.log",
+        "logSha256": "5b1e680e423193e3bb41e7d9d0e4417ba34018f9b7f58da452bba4abd3e36b6f",
+        "freeGiB": 42.42
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-core",
+          "--all-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 3.62,
+        "log": "local ignored validation log: matrix-16.log",
+        "logSha256": "58179c6705b34fa399d660aca15adab8e519b31d92913edd85fa5295bed1034c",
+        "freeGiB": 42.31
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-runtime",
+          "--all-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 4.06,
+        "log": "local ignored validation log: matrix-17.log",
+        "logSha256": "4dbb005379a4c366cbf0a89c48cf36fb091f7684b06c68cc800f9329149f038f",
+        "freeGiB": 42.19
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-text",
+          "--all-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 16.46,
+        "log": "local ignored validation log: matrix-18.log",
+        "logSha256": "7b7fa7deefaaa3c9e7f757570b246284166aa2168555bfe287f458abbc561f7c",
+        "freeGiB": 41.45
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-web",
+          "--all-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 12.38,
+        "log": "local ignored validation log: matrix-19.log",
+        "logSha256": "f6d7e08f9d509e315b7aec0878ecac14ebdced7e813cf23344d55b2b1bb80e93",
+        "freeGiB": 41.03
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-console",
+          "--all-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 5.81,
+        "log": "local ignored validation log: matrix-20.log",
+        "logSha256": "1c6dfbd1b4b60ef2ce4d05e2bb127ea5a08b6d7fb27cf46507b286bdcb75c36d",
+        "freeGiB": 40.91
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-vector2d",
+          "--all-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 1.61,
+        "log": "local ignored validation log: matrix-21.log",
+        "logSha256": "10107f3bc48022ce74767d0693b583117a7126261818250bf6853cc8076889a9",
+        "freeGiB": 40.88
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-vector2d-wgpu",
+          "--all-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 0.91,
+        "log": "local ignored validation log: matrix-22.log",
+        "logSha256": "0dcca49face514a972be6b25b997a4b68965bc1f1b2d40635ce55c5f36402f11",
+        "freeGiB": 40.85
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-wgpu",
+          "--all-features",
+          "--no-run",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 7.86,
+        "log": "local ignored validation log: matrix-23.log",
+        "logSha256": "356237954ac8c81d7a6b7ebd76f977f3edea52918bbc78c6354074b333a55819",
+        "freeGiB": 40.45
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 32.8,
+        "log": "local ignored validation log: matrix-24.log",
+        "logSha256": "5bada2648bda6400cfd863ae2a0dd78e16c7be786847ea78a756ce0c8c60226d",
+        "freeGiB": 40.15
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "mikui-wgpu",
+          "--no-default-features",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 5.15,
+        "log": "local ignored validation log: matrix-25.log",
+        "logSha256": "b6247efcfe7076dbc1a81552ba3ddfa7545c12a7c81d014e9c05ed4188f46a3c",
+        "freeGiB": 40.1
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 5.48,
+        "log": "local ignored validation log: matrix-26.log",
+        "logSha256": "5e189b8b38446ec6818c372a53900d088a4364f29aa0376173cf62725c9ac206",
+        "freeGiB": 39.67
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-c",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 2.02,
+        "log": "local ignored validation log: matrix-27.log",
+        "logSha256": "9f3325d673a11a541f62008251dab765833047b5b6d78c13d39d1afa92f8ee3b",
+        "freeGiB": 39.51
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "web",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 2.36,
+        "log": "local ignored validation log: matrix-28.log",
+        "logSha256": "94ba3eebb00b81f200c03bc4572738e2fe5162eb2b38d274784b17e0281b820c",
+        "freeGiB": 39.33
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "console",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 1.28,
+        "log": "local ignored validation log: matrix-29.log",
+        "logSha256": "8b392844627b1149fa1896a14a03e3913f1cf46cae22a7faf1ebbb935558de11",
+        "freeGiB": 39.31
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 1.66,
+        "log": "local ignored validation log: matrix-30.log",
+        "logSha256": "9b948d0fd9c990229412172e4304ed6fa9ad03153a6c7fb174f8eb813a965181",
+        "freeGiB": 39.3
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--features",
+          "wgpu,slug",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 2.88,
+        "log": "local ignored validation log: matrix-31.log",
+        "logSha256": "28429715c6b5e253650c4afb7aae15ba374304ab4abc712f0e5356b49171b8e9",
+        "freeGiB": 39.25
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui",
+          "--no-default-features",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 1.42,
+        "log": "local ignored validation log: matrix-32.log",
+        "logSha256": "a8a6b54a2603c74e63a5f08503a24f5e308e118c5e3a74ca92815329e43b5a77",
+        "freeGiB": 39.23
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-py",
+          "--no-default-features",
+          "--features",
+          "parity-test,console",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 12.53,
+        "log": "local ignored validation log: matrix-33.log",
+        "logSha256": "f669657f5989f1972ae998e43a31d682cd6efa466459ed69e9e9abd0de3239ef",
+        "freeGiB": 38.95
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "mikui-wgpu",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--no-default-features",
+          "--lib",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 9.06,
+        "log": "local ignored validation log: matrix-34.log",
+        "logSha256": "74c083a546af2e093ab46351f30b1df65cac62c0be4160b5fb0a022d89ce2c18",
+        "freeGiB": 38.74
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "mikui-web",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--features",
+          "webgpu",
+          "--lib",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 8.95,
+        "log": "local ignored validation log: matrix-35.log",
+        "logSha256": "658a3e5d241296e8b00478639337bea1c0ad23b423bf8bab0515794045a9ff3c",
+        "freeGiB": 38.63
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "-p",
+          "web-showcase",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 3.99,
+        "log": "local ignored validation log: matrix-36.log",
+        "logSha256": "c7679794c1cd79aaf8bf3ca0e79674f43fb8d22366b5a407733acca59a12b7bc",
+        "freeGiB": 38.5
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "mikui-web",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--features",
+          "webgpu",
+          "--no-run",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 14.68,
+        "log": "local ignored validation log: matrix-37.log",
+        "logSha256": "ec94f4af2349ceeb756a2d2be38520d80a96e2b40e6f8afc746ed2c9d547b5a8",
+        "freeGiB": 37.76
+      },
+      {
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "exitCode": 0,
+        "seconds": 1.99,
+        "log": "local ignored validation log: matrix-38.log",
+        "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "freeGiB": 37.72
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "gamepad-scroll",
+          "--features",
+          "game",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 5.98,
+        "log": "local ignored validation log: matrix-39.log",
+        "logSha256": "498d3bdb2c5775280d70e50705c59b1f2aae50d56056443e18c9a8ee1a401ded",
+        "freeGiB": 37.51
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "gamepad-scroll",
+          "--features",
+          "game",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 8.94,
+        "log": "local ignored validation log: matrix-40.log",
+        "logSha256": "95e9a6c75d86e9b282ee4438d943036c633367550f2dce7862a832f045e50d70",
+        "freeGiB": 37.05
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "host-embed-bevy",
+          "--features",
+          "bevy",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 45.91,
+        "log": "local ignored validation log: matrix-41.log",
+        "logSha256": "8abba629b4c0671d5675cba80813adcd7c703906dfc22962e6bdc62e7eee3209",
+        "freeGiB": 44.9
+      },
+      {
+        "command": [
+          "cargo",
+          "build",
+          "-p",
+          "host-embed-bevy",
+          "--features",
+          "bevy",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 69.38,
+        "log": "local ignored validation log: matrix-42.log",
+        "logSha256": "a4fa9c8028194a6d824fdb873cac704b01e1c09538102060b5c6356720a023fe",
+        "freeGiB": 41.5
+      },
+      {
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "host-embed-bevy",
+          "--features",
+          "bevy",
+          "--locked"
+        ],
+        "exitCode": 0,
+        "seconds": 3.81,
+        "log": "local ignored validation log: matrix-43.log",
+        "logSha256": "4af43db784b5b75152af288e2c6c31c6b63ff290fc4a7bd63ce00be9850d6263",
+        "freeGiB": 41.84
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "-p",
+          "mikui-web",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 6.34,
+        "log": "local ignored validation log: matrix-44.log",
+        "logSha256": "4dec07460530cd263d24f3e2551bdc025ff03318fb3bce522842b3c364cc1b68",
+        "freeGiB": 40.99
+      },
+      {
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "-p",
+          "shadcn-parity",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--features",
+          "webgpu-canvas",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exitCode": 0,
+        "seconds": 7.34,
+        "log": "local ignored validation log: matrix-45.log",
+        "logSha256": "c4ef3c6b933db688d6c461616bd223a7691f7ea1c8ef543f5e852e8da5b780d5",
+        "freeGiB": 41.2
+      }
+    ],
+    "workspace": {
+      "passed": 3433,
+      "ignored": 13
+    }
+  },
+  "finalChecks": [
+    {
+      "name": "dom-final-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "shadcn-parity",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "exitCode": 0,
+      "seconds": 6.09,
+      "log": "local ignored validation log: dom-final-build.log",
+      "logSha256": "8d3d5ca7de6e19274eaf863a0b0ff2e7ac9b4d83473fe0ac6940b0b160343881"
+    },
+    {
+      "name": "dom-bindgen",
+      "command": [
+        "wasm-bindgen",
+        "--target",
+        "web",
+        "--out-dir",
+        "examples/shadcn-parity/pkg",
+        "target/cargo/wasm32-unknown-unknown/debug/shadcn_parity.wasm"
+      ],
+      "exitCode": 0,
+      "seconds": 0.21,
+      "log": "local ignored validation log: dom-bindgen.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "canvas-final-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "shadcn-parity",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--features",
+        "webgpu-canvas"
+      ],
+      "exitCode": 0,
+      "seconds": 2.37,
+      "log": "local ignored validation log: canvas-final-build.log",
+      "logSha256": "d519c52ba6eea60d97006759db1b065e43de476a51a72e9b8f713796eb211fe8"
+    },
+    {
+      "name": "canvas-bindgen",
+      "command": [
+        "wasm-bindgen",
+        "--target",
+        "web",
+        "--out-dir",
+        "examples/shadcn-parity/pkg-canvas",
+        "target/cargo/wasm32-unknown-unknown/debug/shadcn_parity.wasm"
+      ],
+      "exitCode": 0,
+      "seconds": 0.27,
+      "log": "local ignored validation log: canvas-bindgen.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "full-chrome-final",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "exitCode": 1,
+      "seconds": 0.75,
+      "log": "local ignored validation log: full-chrome-final.log",
+      "logSha256": "ff25b567bbedc089c5e54ad388158eb85eff34ddbbf1e0e7808a740260101bde"
+    },
+    {
+      "name": "legacy-slug",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 48.29,
+      "log": "local ignored validation log: legacy-slug.log",
+      "logSha256": "a79aa6e0c9366aacaad29292090d47c50cfbd0215b5cb614c0bfb3369d1ae382"
+    },
+    {
+      "name": "measured-slug",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 41.08,
+      "log": "local ignored validation log: measured-slug.log",
+      "logSha256": "2e51ffc58859f18bca428c7e0a9bed705b098c6d1bda35a2c4e6af39eee5faa0"
+    },
+    {
+      "name": "legacy-bitmap",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 42.91,
+      "log": "local ignored validation log: legacy-bitmap.log",
+      "logSha256": "a79aa6e0c9366aacaad29292090d47c50cfbd0215b5cb614c0bfb3369d1ae382"
+    },
+    {
+      "name": "measured-bitmap",
+      "command": [
+        "node",
+        "examples/shadcn-parity/measure-checkbox.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 42.91,
+      "log": "local ignored validation log: measured-bitmap.log",
+      "logSha256": "53e9b96e9af9392fcf1bc0ef07def618eec0281fce2866da5f82b6943287b0d7"
+    },
+    {
+      "name": "independent-focus-verifier",
+      "command": [
+        "node",
+        "examples/shadcn-parity/verify-checkbox-focus.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 0.84,
+      "log": "local ignored validation log: independent-focus-verifier.log",
+      "logSha256": "5e87f4183bfb5ad75c2dca13da6dab3ad9eef4282d3091ce00152f97cdd3439a"
+    },
+    {
+      "name": "independent-archive-verifier",
+      "command": [
+        "node",
+        "examples/shadcn-parity/verify-checkbox-canvas.mjs",
+        "--retained"
+      ],
+      "exitCode": 0,
+      "seconds": 0.15,
+      "log": "local ignored validation log: independent-archive-verifier.log",
+      "logSha256": "c84bb42852a0986df82c57311338c113e13a241f69e91030d5c470a67356ff97"
+    },
+    {
+      "name": "webgpu-node-tests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "mikui-web",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--features",
+        "webgpu",
+        "--lib"
+      ],
+      "exitCode": 0,
+      "seconds": 0.77,
+      "log": "local ignored validation log: webgpu-node-tests.log",
+      "logSha256": "25811607ad9fd9f6f36b1666bf354d2186109a1678d352095c219ad82228dc00"
+    }
+  ],
+  "fullChromeGate": "blocked; no full Chrome adapter/input/pixel claim",
+  "browserEvidence": "Headless Shell 159.0.8154.59, SwiftShader fallback; observed actual canvas bgra8unorm, opaque, same recorded device",
+  "captures": {
+    "legacy-bitmap": {
+      "manifest": "legacy-bitmap/measurements.json",
+      "sha256": "004e1e43a09f9d2faf9b3cc5f7cac34257ce0dd8a11eb9e199216bd5de059d06",
+      "browserExecutable": {
+        "name": "chrome-headless-shell",
+        "sha256": "8f4ca23ae2ecdc1b4ca5880ce5dde0bdcd2320cc1176c00f2be2ee5006387f58"
+      },
+      "domWasmSha256": "d5b2312859a3dbc3813a49573953a900cf01e16b378055ddfe423ae14ac27902",
+      "canvasWasmSha256": "d59e72fac06e752ee34298a4febc5b746d3a81bdb43a30a2cb568a0a4a79dee5",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    },
+    "measured-bitmap": {
+      "manifest": "measured-bitmap/measurements.json",
+      "sha256": "1ef11e910e59eaf2dc8bd8417eacb38874ad59daf4397d217aa191c9b4315f20",
+      "browserExecutable": {
+        "name": "chrome-headless-shell",
+        "sha256": "8f4ca23ae2ecdc1b4ca5880ce5dde0bdcd2320cc1176c00f2be2ee5006387f58"
+      },
+      "domWasmSha256": "d5b2312859a3dbc3813a49573953a900cf01e16b378055ddfe423ae14ac27902",
+      "canvasWasmSha256": "d59e72fac06e752ee34298a4febc5b746d3a81bdb43a30a2cb568a0a4a79dee5",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    },
+    "legacy-slug": {
+      "manifest": "legacy-slug/measurements.json",
+      "sha256": "f2f2164a587f4d492377a4498e5fd5f99e1db271880b95180fb3ebeb09d7b649",
+      "browserExecutable": {
+        "name": "chrome-headless-shell",
+        "sha256": "8f4ca23ae2ecdc1b4ca5880ce5dde0bdcd2320cc1176c00f2be2ee5006387f58"
+      },
+      "domWasmSha256": "d5b2312859a3dbc3813a49573953a900cf01e16b378055ddfe423ae14ac27902",
+      "canvasWasmSha256": "d59e72fac06e752ee34298a4febc5b746d3a81bdb43a30a2cb568a0a4a79dee5",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    },
+    "measured-slug": {
+      "manifest": "measured-slug/measurements.json",
+      "sha256": "fc01b56241b2eb0f8bf7914862649a8f3ce43f1840f966ba73c03f09baf1755c",
+      "browserExecutable": {
+        "name": "chrome-headless-shell",
+        "sha256": "8f4ca23ae2ecdc1b4ca5880ce5dde0bdcd2320cc1176c00f2be2ee5006387f58"
+      },
+      "domWasmSha256": "d5b2312859a3dbc3813a49573953a900cf01e16b378055ddfe423ae14ac27902",
+      "canvasWasmSha256": "d59e72fac06e752ee34298a4febc5b746d3a81bdb43a30a2cb568a0a4a79dee5",
+      "domVisualGate": "pass",
+      "canvasGeometryGate": "pass"
+    }
+  },
+  "attempts": [
+    {
+      "name": "full-chrome-baseline",
+      "status": "blocked",
+      "logSha256": "97389b943d16db1f8f080d76fc37af6f3d51359918fb6e2249bc2fa7f2850221",
+      "reason": "Chrome singleton socket directory unavailable; Crashpad permission errors"
+    },
+    {
+      "name": "full-chrome-baseline-retry",
+      "status": "blocked",
+      "logSha256": "bcd021155787b71652b63ee08dcc00224afc383f58f49b53713d18f6d0d4af8b",
+      "reason": "Same startup failure after escalation and shorter profile path"
+    },
+    {
+      "name": "full-chrome-swiftshader",
+      "status": "blocked",
+      "logSha256": "4b2a0a6f645c3eb75afa42c436a19346a683ca931c3ab53beeaa6b43d86e0b8a",
+      "reason": "Same startup failure with documented software-WebGPU flags"
+    },
+    {
+      "name": "full-system-chrome",
+      "status": "blocked",
+      "logSha256": "e7f0e65544c637637efc3e9ccff701642c31e72e090b6d4608fc1af3126eb051",
+      "reason": "Installed Chrome executable unreadable after escalation"
+    }
+  ],
+  "limits": [
+    "Full Chrome and connected computer-use browser unavailable in this session",
+    "Native hardware GPU/linear8 precision not measured; GPU-feature integrations compiled only",
+    "Browser-configured DOM Wasm suites compiled; full Chrome runtime execution blocked",
+    "No transition-frame, DPR >1 or custom theme parity claim"
+  ],
+  "publicWrites": false,
+  "fullChromeBinary": {
+    "download": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-arm64/chrome-mac-arm64.zip",
+    "executable": {
+      "name": "Google Chrome for Testing",
+      "sha256": "5cece4d8ec2b7cbd8234951dfb3cc15010a31b51e24dd2710db11e22d4e9e315"
+    },
+    "status": "startup blocked"
+  },
+  "webgpuNodeTests": {
+    "passed": 148,
+    "ignored": 0
+  },
+  "independentFocusNegativeControls": 128,
+  "independentArchivedNegativeControls": 128,
+  "additionalChecks": [
+    {
+      "name": "readiness",
+      "command": [
+        "node",
+        "examples/shadcn-parity/verify-checkbox-readiness.mjs"
+      ],
+      "status": "pass",
+      "logSha256": "352eda253584c204a7133566e923c7e2ad014842d2786cdfe7fd3255b9a24492"
+    },
+    {
+      "name": "computed-styles",
+      "command": [
+        "node",
+        "examples/shadcn-parity/compare-computed-styles.mjs"
+      ],
+      "status": "pass",
+      "logSha256": "231aad4daa0de4acffb006228c61ad79a9ed5ec9dba60de2139aff08a05d48e2"
+    },
+    {
+      "name": "js-tests",
+      "command": [
+        "node",
+        "--test",
+        "examples/shadcn-parity/compare-lib.test.mjs"
+      ],
+      "status": "pass",
+      "logSha256": "3e0d18caad2df0d76208af73d78601d289c78aa8dd02b7290775bcd8cf47e5c4"
+    },
+    {
+      "name": "webgpu-smoke",
+      "command": [
+        "node",
+        "examples/shadcn-parity/webgpu-smoke.mjs"
+      ],
+      "status": "pass",
+      "passChecks": 44,
+      "logSha256": "24d614e2d68ef3ea79817aac9b77433f7b3d6af1ebee761ae51312257a3bcdac"
+    }
+  ],
+  "hygiene": {
+    "format": "pass in locked matrix",
+    "javascriptSyntax": "pass; both modified mjs and HTML module",
+    "diffWhitespace": "pass",
+    "privatePathScan": "no private paths in new tracked report",
+    "archivedVerifierAndCaptures": "unchanged"
+  }
+}

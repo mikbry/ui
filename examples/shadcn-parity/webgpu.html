@@ -142,6 +142,38 @@
     const result = document.querySelector('#result');
     const params = new URLSearchParams(location.search);
 
+    // Opt-in observation of the adapter/device/surface actually used by Wasm.
+    // No extra adapter request or replacement rendering path.
+    if (params.get('checkboxEvidence') === '1' && navigator.gpu) {
+      const evidence = window.__checkboxGpu = { adapters: [], configurations: [] };
+      const devices = new WeakMap();
+      const requestAdapter = navigator.gpu.requestAdapter.bind(navigator.gpu);
+      navigator.gpu.requestAdapter = async options => {
+        const adapter = await requestAdapter(options);
+        if (adapter) {
+          const info = adapter.info;
+          const record = { index: evidence.adapters.length, options, info: { vendor: info.vendor, architecture: info.architecture,
+            device: info.device, description: info.description, isFallbackAdapter: info.isFallbackAdapter }, deviceRequested: false };
+          evidence.adapters.push(record);
+          const requestDevice = adapter.requestDevice.bind(adapter);
+          adapter.requestDevice = async descriptor => {
+            const device = await requestDevice(descriptor);
+            record.deviceRequested = true;
+            devices.set(device, record.index);
+            return device;
+          };
+        }
+        return adapter;
+      };
+      const configure = GPUCanvasContext.prototype.configure;
+      GPUCanvasContext.prototype.configure = function(configuration) {
+        evidence.configurations.push({ canvasId: this.canvas.id, adapterIndex: devices.get(configuration.device) ?? null, format: configuration.format, alphaMode: configuration.alphaMode,
+          usage: configuration.usage, viewFormats: configuration.viewFormats,
+          colorSpace: configuration.colorSpace, toneMapping: configuration.toneMapping });
+        return configure.call(this, configuration);
+      };
+    }
+
     // #518: `#result` is out of flow (`position: absolute`, see the
     // `#429`/`#518` comments above) so it has no normal in-flow way to
     // land at the mounted content's own bottom edge the way shadcn.html's
