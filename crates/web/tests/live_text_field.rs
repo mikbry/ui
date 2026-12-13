@@ -151,6 +151,109 @@ fn retained_update_keeps_native_selection_and_never_dispatches_input() {
 }
 
 #[wasm_bindgen_test]
+fn replacement_aligns_native_and_runtime_selection_at_surrogate_boundaries() {
+    let (host, app) = host_app();
+    let mount = app.child(TextField::new("abcd")).mount().unwrap();
+    let id = field_id(&mount);
+    let native = input(&mount);
+    native.focus().unwrap();
+    native
+        .set_selection_range_with_direction(1, 3, "backward")
+        .unwrap();
+    dispatch_input(&native);
+
+    assert!(mount.set_text_field_state(id, "🦀🦊x", "", false).unwrap());
+    assert_eq!(native, input(&mount));
+    assert_eq!(native.value(), "🦀🦊x");
+    assert_eq!(selection(&native), (2, 4, "backward".to_owned()));
+    let state = props(&mount, id);
+    assert_eq!(
+        (state.value.as_str(), state.caret, state.anchor),
+        ("🦀🦊x", 4, Some(8))
+    );
+    assert_eq!(document().active_element().as_ref(), Some(native.as_ref()));
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn value_setter_that_writes_then_throws_rolls_back_on_the_original_mount() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(TextField::new("a🦀bc").placeholder("Before"))
+        .mount()
+        .unwrap();
+    let id = field_id(&mount);
+    let native = input(&mount);
+    native.focus().unwrap();
+    native
+        .set_selection_range_with_direction(1, 4, "backward")
+        .unwrap();
+    dispatch_input(&native);
+    let before = props(&mount, id);
+    let revision = mount.tree().subtree_revision(id);
+    let epoch = mount.tree().epoch();
+
+    let install_failure = js_sys::Function::new_with_args(
+        "input",
+        "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+         let written;
+         Object.defineProperty(input, 'value', {
+           configurable: true, get,
+           set(value) {
+             if (written !== undefined) throw new Error('setter rejects rollback');
+             set.call(this, value);
+             written = get.call(this);
+             this.setSelectionRange(0, 0);
+             this.dispatchEvent(new Event('input'));
+             this.blur();
+             throw new Error('injected value failure');
+           }
+         });
+         return () => written;",
+    );
+    let observed: js_sys::Function = install_failure
+        .call1(&JsValue::UNDEFINED, native.as_ref())
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    assert!(matches!(
+        mount.set_text_field_state(id, "new", "After", true),
+        Err(DomUpdateError::Dom(_))
+    ));
+    assert_eq!(
+        observed
+            .call0(&JsValue::UNDEFINED)
+            .unwrap()
+            .as_string()
+            .as_deref(),
+        Some("new"),
+    );
+    assert_eq!(input(&mount), native);
+    assert_eq!(native.value(), before.value);
+    assert_eq!(native.placeholder(), before.placeholder);
+    assert!(!native.disabled());
+    assert!(!native.has_attribute("aria-disabled"));
+    assert_eq!(native.tab_index(), 0);
+    assert_eq!(document().active_element().as_ref(), Some(native.as_ref()));
+    assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
+    assert_eq!(props(&mount, id), before);
+    assert_eq!(mount.tree().focused_text_field(), Some(id));
+    assert_eq!(mount.tree().subtree_revision(id), revision);
+    assert_eq!(mount.tree().epoch(), epoch);
+
+    assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
+    assert!(mount
+        .set_text_field_state(id, "new", "After", true)
+        .unwrap());
+    assert_eq!(input(&mount), native);
+    assert_eq!(native.value(), "new");
+    assert_eq!(props(&mount, id).value, "new");
+    assert!(native.disabled());
+    assert_eq!(mount.tree().focused_text_field(), None);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn disabled_field_reenables_in_place_through_the_original_mount_owner() {
     let (host, app) = host_app();
     let mount = app

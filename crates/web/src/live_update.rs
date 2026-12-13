@@ -531,10 +531,13 @@ impl DomMount {
     ///
     /// Newlines are removed from the value. Value changes keep the native
     /// selection offsets and direction, clamped to the replacement text.
+    /// An offset inside a surrogate pair advances to the end of that pair.
     /// Equal state validates the original binding without writing. Placeholder
     /// and disabled changes alone leave the native value and selection in place.
     /// Disabling releases native focus, and re-enabling keeps the original
     /// editing listeners. Only ordinary Root/View ancestry is supported.
+    /// The browser owns active composition. Host value replacements and
+    /// disabling may interrupt it.
     /// Release any `tree()` read guard before calling.
     pub fn set_text_field_state(
         &self,
@@ -568,9 +571,7 @@ impl DomMount {
 
         let old_value = input.value();
         let replace_value = value_changed && old_value != value;
-        let selection = replace_value
-            .then(|| InputSelection::capture(&input))
-            .transpose()?;
+        let selection = InputSelection::capture(&input)?;
         let was_focused = self.dom.document.active_element().as_ref() == Some(input.as_ref());
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
 
@@ -586,21 +587,31 @@ impl DomMount {
             ]);
         }
         let result = (|| {
-            if let Some(selection) = &selection {
-                input.set_value(value);
-                selection.restore(&input)?;
+            if replace_value {
+                let written = js_sys::Reflect::set(&input, &"value".into(), &value.into())
+                    .map_err(DomUpdateError::Dom)?;
+                if !written || input.value() != value {
+                    return Err(DomUpdateError::Dom(JsValue::from_str(
+                        "TextField value write rejected",
+                    )));
+                }
+                selection.clamped_to(value).restore(&input)?;
             }
             write_attributes(&input, &writes)
         })();
         if let Err(error) = result {
-            if selection.is_some() {
-                input.set_value(&old_value);
+            if input.value() != old_value {
+                // Replace the full native value through a caught DOM method.
+                // An overridden value setter can also reject the rollback.
+                input
+                    .set_range_text_with_start_and_end(&old_value, 0, u32::MAX)
+                    .map_err(DomUpdateError::Dom)?;
             }
             if was_focused && self.dom.document.active_element().as_ref() != Some(input.as_ref()) {
-                let _ = input.focus();
+                input.focus().map_err(DomUpdateError::Dom)?;
             }
-            if let Some(selection) = selection {
-                let _ = selection.restore(&input);
+            if InputSelection::capture(&input)? != selection {
+                selection.restore(&input)?;
             }
             return Err(error);
         }
@@ -1341,6 +1352,7 @@ fn write_attributes(
     Ok(())
 }
 
+#[derive(PartialEq)]
 struct InputSelection {
     start: u32,
     end: u32,
@@ -1363,6 +1375,18 @@ impl InputSelection {
                 .map_err(DomUpdateError::Dom)?
                 .unwrap_or_default(),
         })
+    }
+
+    fn clamped_to(&self, value: &str) -> Self {
+        let normalize = |offset| {
+            let byte = crate::render::utf16_offset_to_byte_offset(value, offset as usize);
+            crate::render::byte_offset_to_utf16_offset(value, byte) as u32
+        };
+        Self {
+            start: normalize(self.start),
+            end: normalize(self.end),
+            direction: self.direction.clone(),
+        }
     }
 
     fn restore(&self, input: &HtmlInputElement) -> Result<(), DomUpdateError> {

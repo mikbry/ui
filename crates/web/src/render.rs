@@ -6100,7 +6100,7 @@ fn fire_action(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> boo
 /// outside the Basic Latin range (accents, CJK, emoji): treating a
 /// `selectionStart` value as a byte offset directly would misplace the
 /// caret, or — worse — land mid-character and panic a later byte slice.
-fn utf16_offset_to_byte_offset(s: &str, utf16_offset: usize) -> usize {
+pub(crate) fn utf16_offset_to_byte_offset(s: &str, utf16_offset: usize) -> usize {
     let mut utf16_count = 0usize;
     for (byte_idx, ch) in s.char_indices() {
         if utf16_count >= utf16_offset {
@@ -6116,7 +6116,7 @@ fn utf16_offset_to_byte_offset(s: &str, utf16_offset: usize) -> usize {
 /// carry — into the UTF-16 code-unit offset `setSelectionRange` expects.
 /// Needed to restore a field's supplied `caret`/`anchor` on render, the
 /// mirror image of [`sync_text_field`] reading them back out.
-fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize {
+pub(crate) fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize {
     let mut utf16_count = 0usize;
     for (byte_idx, ch) in s.char_indices() {
         if byte_idx >= byte_offset {

@@ -103,9 +103,16 @@ ordinary leaf TextField under the Root or an ordinary View. It preserves the
 input element, its HTML id and label association, class, validation state,
 and editing listeners. A value replacement removes line breaks and keeps the
 live selection's UTF-16 offsets and direction, clamped to the new value.
+An offset inside a surrogate pair advances to the end of that pair in both
+the native selection and the runtime edit state.
 Placeholder-only changes keep the current focus and selection. Disabling
 releases focus and removes the field from the tab order. An initially
 disabled field can be enabled in place.
+
+Browser editing, including composition, stays on the native input. Host value
+replacements and disabling can interrupt an active IME composition. The
+retained update API tracks value, selection and focus. Composition text and
+session state remain browser-owned and are outside the rollback contract.
 
 `DomMount::set_checkbox_props(id, props)` accepts the complete existing
 Checkbox props object with changes to the boolean `checked`,
