@@ -82,7 +82,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chip_group_pushes_one_hit_region_per_option() {
+    fn chip_group_delegates_selected_and_idle_chrome_to_button() {
         let mut scene = Scene::new(Size::new(400.0, 200.0));
         let theme = WgpuTheme::default();
         let mut layout: PanelLayout<usize> = PanelLayout::default();
@@ -100,6 +100,50 @@ mod tests {
         );
         assert_eq!(rects.len(), 3);
         assert_eq!(layout.hit_regions.len(), 3);
-        assert_eq!(layout.hit_regions[1].target, 1);
+        let style = theme.button_style(ButtonVariant::Outline, ButtonSize::Sm);
+        let mut buttons = Scene::new(scene.viewport);
+        for (index, ((rect, title), hit)) in rects
+            .into_iter()
+            .zip(["A", "B", "C"])
+            .zip(&layout.hit_regions)
+            .enumerate()
+        {
+            assert_eq!(hit.rect, rect);
+            assert_eq!(hit.target, index);
+            let state = if index == 1 {
+                ButtonState::Active
+            } else {
+                ButtonState::Idle
+            };
+            button_with(
+                &mut buttons,
+                rect,
+                title,
+                state,
+                false,
+                false,
+                &style,
+                false,
+            );
+        }
+        assert_eq!(scene.primitives, buttons.primitives);
+        #[cfg(feature = "slug")]
+        assert_eq!(
+            scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, crate::types::Primitive::VectorPath(_)))
+                .count(),
+            6
+        );
+        #[cfg(not(feature = "slug"))]
+        assert_eq!(
+            scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+                .count(),
+            3
+        );
     }
 }

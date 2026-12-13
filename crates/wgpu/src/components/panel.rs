@@ -31,45 +31,15 @@ pub fn panel(scene: &mut Scene, rect: Rect, style: PanelStyle) -> Rect {
             offset_y: style.shadow.offset_y,
         },
     );
-    let chrome = Quad {
-        rect,
-        fill: style.fill,
-        corner_radii: CornerRadii::all(style.corner_radius),
-        stroke: Some(style.stroke),
-    };
-    // Fractional bounds retain the authored Quad: the existing Slug adapter's
-    // fractional-edge coverage is not yet qualified across Metal and Vulkan.
-    #[cfg(feature = "slug")]
-    if rect.origin.x.is_finite()
-        && rect.origin.y.is_finite()
-        && rect.size.width.is_finite()
-        && rect.size.height.is_finite()
-        && rect.size.width > 0.0
-        && rect.size.height > 0.0
-        && [
-            rect.origin.x,
-            rect.origin.y,
-            rect.size.width,
-            rect.size.height,
-        ]
-        .into_iter()
-        .all(|value| value.fract() == 0.0)
-        && style.corner_radius.is_finite()
-        && style.stroke.width.is_finite()
-        && [style.fill, style.stroke.color].into_iter().all(|color| {
-            [color.r, color.g, color.b, color.a]
-                .into_iter()
-                .all(f32::is_finite)
-                && (0.0..=1.0).contains(&color.a)
-        })
-        && (style.fill.a > 0.0 || style.stroke.color.a > 0.0)
-    {
-        super::rounded_chrome::emit_rounded_chrome(scene, chrome);
-    } else {
-        scene.quad(chrome);
-    }
-    #[cfg(not(feature = "slug"))]
-    scene.quad(chrome);
+    super::rounded_chrome::emit_whole_pixel_chrome(
+        scene,
+        Quad {
+            rect,
+            fill: style.fill,
+            corner_radii: CornerRadii::all(style.corner_radius),
+            stroke: Some(style.stroke),
+        },
+    );
     rect.inset(style.padding)
 }
 
@@ -107,9 +77,10 @@ pub fn titled_panel(
 /// notion of accessibility or quality settings, only of what to paint.
 /// The shadow is drawn before the backdrop is sampled.
 ///
-/// [`GlassMode::Solid`] retains a `Shadow` plus one filled-and-stroked `Quad`
-/// in both feature lanes — no `Primitive::Backdrop` and no backdrop blur cost
-/// (#187 acceptance: "no blur cost" in the fallback).
+/// [`GlassMode::Solid`] uses ordinary [`panel`] paint, with zero backdrop
+/// blur cost (#187). Blur keeps its Quad border beside the tessellated
+/// backdrop silhouette. A curve-coverage border could expose a fringe
+/// where the backdrop pass replaces pixels only inside its polygon.
 pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: GlassMode) -> Rect {
     draw_glass_panel(scene, rect, style, mode, false)
 }
@@ -134,6 +105,20 @@ fn draw_glass_panel(
     mode: GlassMode,
     exterior_halo: bool,
 ) -> Rect {
+    if mode == GlassMode::Solid {
+        return panel(
+            scene,
+            rect,
+            PanelStyle {
+                fill: style.solid_fill,
+                stroke: style.stroke,
+                shadow: style.shadow,
+                corner_radius: style.corner_radius,
+                padding: style.padding,
+            },
+        );
+    }
+
     let corner_radii = CornerRadii::all(style.corner_radius);
     let shadow = Shadow {
         rect,
@@ -144,37 +129,24 @@ fn draw_glass_panel(
         offset_x: style.shadow.offset_x,
         offset_y: style.shadow.offset_y,
     };
-    match mode {
-        GlassMode::Blur => {
-            let backdrop = Backdrop {
-                rect,
-                corner_radii,
-                blur_radius: style.blur_radius,
-                tint: style.tint,
-            };
-            if exterior_halo {
-                scene.push(Primitive::BackdropWithShadow { backdrop, shadow });
-            } else {
-                emit_shadow(scene, shadow);
-                scene.backdrop(backdrop);
-            }
-            scene.quad(Quad {
-                rect,
-                fill: Color::TRANSPARENT,
-                corner_radii,
-                stroke: Some(style.stroke),
-            });
-        }
-        GlassMode::Solid => {
-            emit_shadow(scene, shadow);
-            scene.quad(Quad {
-                rect,
-                fill: style.solid_fill,
-                corner_radii,
-                stroke: Some(style.stroke),
-            });
-        }
+    let backdrop = Backdrop {
+        rect,
+        corner_radii,
+        blur_radius: style.blur_radius,
+        tint: style.tint,
+    };
+    if exterior_halo {
+        scene.push(Primitive::BackdropWithShadow { backdrop, shadow });
+    } else {
+        emit_shadow(scene, shadow);
+        scene.backdrop(backdrop);
     }
+    scene.quad(Quad {
+        rect,
+        fill: Color::TRANSPARENT,
+        corner_radii,
+        stroke: Some(style.stroke),
+    });
     rect.inset(style.padding)
 }
 
@@ -256,22 +228,14 @@ mod tests {
         let style = theme.glass_panel_style();
         glass_panel(&mut scene, rect, style, GlassMode::Solid);
 
-        assert!(scene
-            .primitives
-            .iter()
-            .all(|p| !matches!(p, Primitive::Backdrop(_))));
-        assert!(scene.primitives.iter().any(|p| matches!(
+        assert!(scene.primitives.iter().all(|p| !matches!(
             p,
-            Primitive::Quad(q) if q.fill == style.solid_fill && q.stroke.is_some()
+            Primitive::Backdrop(_) | Primitive::BackdropWithShadow { .. }
         )));
     }
 
-    #[cfg(not(feature = "slug"))]
     #[test]
     fn glass_panel_solid_mode_matches_plain_panel_shape() {
-        // Same primitive shape (Shadow, then one filled+stroked Quad) as
-        // `panel()` — the fallback is not a cosmetically distinct "glass but
-        // opaque" look, it's the existing panel chrome, unchanged.
         let mut scene_glass = Scene::new(Size::new(400.0, 400.0));
         let mut scene_panel = Scene::new(Size::new(400.0, 400.0));
         let theme = WgpuTheme::default();

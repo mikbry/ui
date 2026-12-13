@@ -85,10 +85,10 @@ fn title_style() -> TextStyle {
     }
 }
 
-// kind: panel, titled_panel, dialog, titled_dialog. No production paint or
+// kind: panel, titled_panel, dialog, titled_dialog, solid glass. No production paint or
 // rounded geometry helper is used to construct the old scene or layout.
 fn legacy(scene: &mut Scene, bounds: Rect, style: PanelStyle, kind: usize) -> Rect {
-    if kind >= 2 {
+    if matches!(kind, 2 | 3) {
         scene.quad(Quad {
             rect: rect(0.0, 0.0, 64.0, 64.0),
             fill: Color::rgba(0.4, 0.1, 0.7, 0.25),
@@ -117,7 +117,7 @@ fn legacy(scene: &mut Scene, bounds: Rect, style: PanelStyle, kind: usize) -> Re
         (bounds.size.width - style.padding.left - style.padding.right).max(0.0),
         (bounds.size.height - style.padding.top - style.padding.bottom).max(0.0),
     );
-    if matches!(kind, 0 | 2) {
+    if matches!(kind, 0 | 2 | 4) {
         return content;
     }
     let ts = title_style();
@@ -149,6 +149,20 @@ fn paint(scene: &mut Scene, bounds: Rect, style: PanelStyle, kind: usize) -> Rec
         1 => titled_panel(scene, bounds, "Mode", style, title_style()),
         2 => super::super::dialog(scene, bounds, dialog),
         3 => super::super::titled_dialog(scene, bounds, "Mode", dialog, title_style()),
+        4 => glass_panel(
+            scene,
+            bounds,
+            GlassStyle {
+                solid_fill: style.fill,
+                stroke: style.stroke,
+                shadow: style.shadow,
+                corner_radius: style.corner_radius,
+                padding: style.padding,
+                tint: Color::TRANSPARENT,
+                blur_radius: 8.0,
+            },
+            GlassMode::Solid,
+        ),
         _ => unreachable!(),
     }
 }
@@ -205,9 +219,9 @@ fn quad_bits(p: &Primitive) -> Vec<u32> {
 fn panel_chrome_retains_authored_shadow_title_layout_and_exact_bitmap_triangles() {
     for style in styles() {
         for (name, bounds) in geometries() {
-            for kind in 0..4 {
+            for kind in 0..5 {
                 let (mut actual, mut old) = pair(bounds, style, kind);
-                let chrome = 1 + usize::from(kind >= 2);
+                let chrome = 1 + usize::from(matches!(kind, 2 | 3));
                 assert_eq!(
                     actual.primitives.len(),
                     old.primitives.len(),
@@ -495,32 +509,36 @@ fn panel_chrome_invalid_and_invisible_fallback_is_bit_exact() {
 }
 
 #[test]
-fn panel_chrome_glass_modes_remain_shadow_backdrop_and_quad() {
+fn panel_chrome_blur_keeps_analytic_border_over_backdrop() {
     for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
-        for mode in [GlassMode::Blur, GlassMode::Solid] {
-            let mut s = scene();
-            let bounds = rect(8.0, 8.0, 48.0, 40.0);
-            let style = theme.glass_panel_style();
-            glass_panel(&mut s, bounds, style, mode);
-            assert!(matches!(s.primitives[0], Primitive::Shadow(_)));
-            let Primitive::Quad(q) = s.primitives.last().unwrap() else {
-                panic!("glass Quad unchanged")
-            };
-            assert_eq!(
-                q.fill,
-                if mode == GlassMode::Blur {
-                    Color::TRANSPARENT
-                } else {
-                    style.solid_fill
-                }
-            );
-            assert_eq!(q.stroke, Some(style.stroke));
-            assert_eq!(q.corner_radii, CornerRadii::all(style.corner_radius));
-            assert_eq!(
-                s.primitives.len(),
-                if mode == GlassMode::Blur { 3 } else { 2 }
-            );
-        }
+        let bounds = rect(8.0, 8.0, 48.0, 40.0);
+        let style = theme.glass_panel_style();
+        let border = Primitive::Quad(Quad {
+            rect: bounds,
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(style.corner_radius),
+            stroke: Some(style.stroke),
+        });
+        let mut regular = scene();
+        let mut halo = scene();
+        glass_panel(&mut regular, bounds, style, GlassMode::Blur);
+        glass_panel_with_exterior_halo(&mut halo, bounds, style, GlassMode::Blur);
+        let [Primitive::Shadow(shadow), Primitive::Backdrop(backdrop), _] =
+            regular.primitives.as_slice()
+        else {
+            panic!("expected shadow, backdrop and border");
+        };
+        assert_eq!(regular.primitives[2], border);
+        assert_eq!(
+            halo.primitives,
+            [
+                Primitive::BackdropWithShadow {
+                    backdrop: *backdrop,
+                    shadow: *shadow
+                },
+                border
+            ]
+        );
     }
 }
 

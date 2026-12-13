@@ -3459,13 +3459,17 @@ mod tests {
         assert_eq!(hits[0].node, node_id);
         assert_eq!(hits[0].action, None);
         assert!(!hits[0].disabled);
-        assert!(
-            scene
-                .primitives
-                .iter()
-                .any(|p| matches!(p, crate::types::Primitive::Quad(_))),
-            "toggle must paint at least the track and thumb quads"
-        );
+        assert_eq!(scene.primitives.len(), 2, "toggle paints track and thumb");
+        #[cfg(not(feature = "slug"))]
+        assert!(scene
+            .primitives
+            .iter()
+            .all(|p| matches!(p, crate::types::Primitive::Quad(_))));
+        #[cfg(feature = "slug")]
+        assert!(scene
+            .primitives
+            .iter()
+            .all(|p| matches!(p, crate::types::Primitive::VectorPathWithBorder { .. })));
         assert_eq!(
             cursor_y, 34.0,
             "toggle must advance the cursor past itself (y + default height 24)"
