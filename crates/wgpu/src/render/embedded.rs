@@ -128,6 +128,30 @@ pub use embedded_backdrop::{EmbeddedBackdropError, EmbeddedBackdropTarget};
 mod embedded_layers;
 pub use embedded_layers::EmbeddedLayerError;
 
+/// Test-only timestamps on every actual pass; min(begin)..max(end) also
+/// covers independent passes that a backend can overlap or reorder.
+#[cfg(all(test, feature = "gpu-tests"))]
+#[derive(Debug)]
+pub(super) struct StudyPassTiming {
+    pub(super) queries: wgpu::QuerySet,
+    pub(super) count: std::sync::atomic::AtomicU32,
+}
+
+#[cfg(all(test, feature = "gpu-tests"))]
+impl StudyPassTiming {
+    pub(super) fn writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
+        let index = self
+            .count
+            .fetch_add(2, std::sync::atomic::Ordering::Relaxed);
+        assert!(index + 2 <= self.queries.count());
+        wgpu::RenderPassTimestampWrites {
+            query_set: &self.queries,
+            beginning_of_pass_write_index: Some(index),
+            end_of_pass_write_index: Some(index + 1),
+        }
+    }
+}
+
 /// How [`EmbeddedRenderer`] should treat the host's target format for color
 /// output. See the module docs' "Color space" section for why this must be
 /// declared explicitly rather than inferred from `wgpu::TextureFormat`.
@@ -289,6 +313,11 @@ pub struct EmbeddedRenderer {
     /// One lazy full-resolution scratch texture, separate from #722's
     /// per-frame analytic shadow allocation counter.
     backdrop: Option<super::backdrop::BackdropBlur>,
+    // #250 production-seam feasibility only; absent from non-GPU-test builds.
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) study_host_regions: bool,
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) study_host_timing: Option<std::sync::Arc<StudyPassTiming>>,
     /// Native Slug glyph + vector-path lane adapter (#234), present only
     /// under the `slug` feature. Built once against the host's borrowed
     /// device, target format, and the Slug-lane fragment entry point
@@ -428,6 +457,10 @@ impl EmbeddedRenderer {
             image_textures,
             target_format,
             backdrop: None,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_host_regions: false,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_host_timing: None,
             #[cfg(feature = "slug")]
             slug_adapter,
             #[cfg(feature = "slug")]
@@ -1280,6 +1313,12 @@ impl EmbeddedRenderer {
              load,
              timestamp_writes,
              composite: Option<(&DisabledLayer, ClipBox, wgpu::BindGroup)>| {
+                #[cfg(all(test, feature = "gpu-tests"))]
+                let timestamp_writes = self
+                    .study_host_timing
+                    .as_ref()
+                    .map(|timing| timing.writes())
+                    .or(timestamp_writes);
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("mikui-wgpu Embedded UI Pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
