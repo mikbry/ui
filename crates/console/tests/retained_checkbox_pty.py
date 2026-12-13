@@ -2,7 +2,8 @@
 """Actual Crossterm PTY acceptance; reuses the established capture helper.
 
 Usage: retained_checkbox_pty.py EXECUTABLE EVIDENCE_DIRECTORY
-The fresh loop is an independent negative control for retained row damage.
+Checks flat and nested rows. The fresh loop is an independent negative
+control for retained row damage.
 """
 import hashlib
 import json
@@ -22,9 +23,10 @@ def bounded(data, row, mark):
             and b"Stationary" not in data and b"Quit" not in data)
 
 
-def run(binary, destination, fresh=False):
+def run(binary, destination, fresh=False, nested=False):
     destination.mkdir(parents=True, exist_ok=True)
-    s = Session(binary, *(["--fresh"] if fresh else []))
+    args = (["--fresh"] if fresh else []) + (["--nested"] if nested else [])
+    s = Session(binary, *args)
     captures = {}
 
     def capture(name, key=None):
@@ -110,7 +112,8 @@ def run(binary, destination, fresh=False):
         report["focus_reporting_unchanged"] = True
         report["executable_sha256"] = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
         (destination / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-        print("PASS", "fresh negative control" if fresh else "retained Checkbox", report)
+        print("PASS", "nested" if nested else "flat",
+              "fresh negative control" if fresh else "retained Checkbox", report)
         return report
     finally:
         for name, data in captures.items():
@@ -123,10 +126,14 @@ if __name__ == "__main__":
         raise SystemExit("usage: retained_checkbox_pty.py EXECUTABLE EVIDENCE_DIRECTORY")
     binary = str(Path(sys.argv[1]).resolve())
     destination = Path(sys.argv[2])
-    fresh = run(binary, destination / "fresh", fresh=True)
-    retained = run(binary, destination / "retained")
-    for name in ["mixed-to-checked", "checked-to-unchecked", "disable",
-                 "enable-mixed-checked", "mixed-checked-to-unchecked",
-                 "sibling-without-callback"]:
-        assert 0 < retained[name] < fresh[name], (name, retained[name], fresh[name])
-    assert retained["executable_sha256"] == fresh["executable_sha256"]
+    for nested, path in [(False, destination), (True, destination / "nested")]:
+        fresh = run(binary, path / "fresh", fresh=True, nested=nested)
+        retained = run(binary, path / "retained", nested=nested)
+        for name in ["mixed-to-checked", "checked-to-unchecked", "disable",
+                     "enable-mixed-checked", "mixed-checked-to-unchecked",
+                     "sibling-without-callback"]:
+            assert 0 < retained[name] < fresh[name], (name, retained[name], fresh[name])
+        assert retained["executable_sha256"] == fresh["executable_sha256"]
+    for mode in ["fresh", "retained"]:
+        assert (destination / mode / "initial.ansi").read_bytes() == (
+            destination / "nested" / mode / "initial.ansi").read_bytes()

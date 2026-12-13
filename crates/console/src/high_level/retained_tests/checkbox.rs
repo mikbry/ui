@@ -208,13 +208,12 @@ fn checkbox_hidden_nested_and_unsupported_scopes_fall_back_and_recover() {
         uncached_matches(&mut app);
         ansi_matches(&mut app, &mut cached, &mut fresh);
     }
-    for shape in ["nested", "view", "scroll", "custom"] {
+    for shape in ["nested", "scroll", "custom"] {
         let tree = app.core.tree_mut();
         let unsupported = match shape {
             "nested" => tree
                 .push_text(checkbox, "nested", TextVariant::Body, "hidden")
                 .unwrap(),
-            "view" => tree.push_view(root, "hidden").unwrap(),
             "scroll" => tree.push_scroll_area(root, "hidden").unwrap(),
             _ => tree
                 .push_custom(root, "unsupported", serde_json::json!({}), "hidden")
