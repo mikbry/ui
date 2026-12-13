@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Summarize local #605 owner-pilot runs without copying machine paths.
+
+Run after host-validate.py and validate.py. Logs/commands stay under target/;
+the output contains relative source names, hashes, counts and measured results.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[3]
+BASE = "9df2a51e"  # #801
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--focused", required=True, type=Path)
+    parser.add_argument("--workspace", required=True, type=Path)
+    parser.add_argument("--review", type=Path, help="Additional final checks with results.json")
+    parser.add_argument("--comparison", type=Path, help="Normalized exact-base Clippy comparison")
+    parser.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args()
+    evidence = {"base": subprocess.check_output(
+        ["git", "rev-parse", BASE], cwd=ROOT, text=True).strip(),
+        "scope": {"production_dispatch": False, "physical_at": False,
+                  "physical_intel": False, "windows_linux_acceptance": False},
+        "runs": {}}
+    runs = [("focused", args.focused), ("workspace", args.workspace)]
+    if args.review:
+        runs.append(("review", args.review))
+    for label, directory in runs:
+        results = json.loads((directory / "results.json").read_text())
+        rows = []
+        for result in results:
+            log = directory / (result["label"] + ".log")
+            text = log.read_text()
+            row = {k: result[k] for k in ("label", "exit", "seconds")}
+            row["log_sha256"] = sha(log)
+            totals = re.findall(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored", text)
+            if totals:
+                row["libtest_totals"] = dict(zip(("passed", "failed", "ignored"),
+                    [sum(int(t[i]) for t in totals) for i in range(3)]))
+            measurements = re.findall(r"macos_a11y_owner_pilot: all protocol checks passed; created=(\d+), deallocated=(\d+), elapsed_us=(\d+)", text)
+            if measurements:
+                row["pilot"] = [dict(zip(("created", "deallocated", "elapsed_us"), map(int, m))) for m in measurements]
+            rows.append(row)
+        evidence["runs"][label] = rows
+    if args.comparison:
+        evidence["optional_gpu_clippy_comparison"] = json.loads(args.comparison.read_text())
+    evidence["pixels_sha256"] = {str(p.relative_to(args.focused)): sha(p)
+        for p in sorted((args.focused / "pixels").rglob("*.png"))}
+    changed = subprocess.check_output(["git", "diff", "--name-only", BASE], cwd=ROOT, text=True).splitlines()
+    added = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, text=True).splitlines()
+    sources = set(changed + added) - {str(args.out), "docs/reports/native-a11y-605/owner-evidence.json"}
+    sources.update(["Cargo.lock", "crates/wgpu/tests/a11y_host/geometry.rs", "crates/a11y/src/native.rs",
+                    "crates/a11y/tests/appkit_node/ffi.rs", "crates/wgpu/src/walker/frames.rs"])
+    evidence["sources_sha256"] = {p: sha(ROOT / p) for p in sorted(sources)}
+    protected = ["Cargo.toml", "Cargo.lock", "crates/native/src", "examples/appkit-surface-probe",
+                 "crates/wgpu/src", "docs/design/native-windowing-676.md"]
+    evidence["protected_diff"] = subprocess.check_output(
+        ["git", "diff", "--name-only", BASE, "--", *protected], cwd=ROOT, text=True).splitlines()
+    assert not evidence["protected_diff"], evidence["protected_diff"]
+    output = json.dumps(evidence, indent=2) + "\n"
+    assert "/Users/" not in output and "/private/" not in output
+    args.out.write_text(output)
+    print("Recorded source/pixel/log hashes, actual pilot measurements and matrix results")
+
+
+if __name__ == "__main__":
+    main()

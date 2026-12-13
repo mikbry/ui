@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "target/605-host/focused")
     parser.add_argument("--target-dir", type=Path, default=ROOT / "target")
+    parser.add_argument("--only", action="append", help="Run only the named step (repeatable)")
     args = parser.parse_args()
     out = args.out.resolve()
     (out / "tmp").mkdir(parents=True, exist_ok=True)
@@ -75,6 +76,11 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
             "--all-targets", "--", "-D", "warnings"]),
         ("fmt", ["cargo", "fmt", "--all", "--check"]), ("diff", ["git", "diff", "--check"]),
     ]
+    if args.only:
+        known = {label for label, _ in steps}
+        if set(args.only) - known:
+            parser.error("unknown step: " + ", ".join(sorted(set(args.only) - known)))
+        steps = [(label, cmd) for label, cmd in steps if label in args.only]
     (out / "commands.json").write_text(json.dumps({"env": overrides, "intel_env": intel_env, "steps": steps}, indent=2) + "\n")
     results = []
     for label, command in steps:
@@ -96,6 +102,7 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
                "crates/wgpu/tests/a11y_host/proof.rs", "crates/wgpu/tests/walker_snapshot.rs",
                "crates/wgpu/tests/walker_frames.rs", "crates/wgpu/src/walker/frames.rs",
                "crates/wgpu/tests/a11y_host/geometry.rs", "crates/wgpu/tests/a11y_host/frames.rs",
+               "crates/wgpu/tests/a11y_host/owner_adapter.rs", "crates/wgpu/tests/a11y_host/owner_adapter_cases.rs",
                "crates/a11y/tests/appkit_node/ffi.rs", "crates/a11y/tests/appkit_node/proof.rs",
                "crates/a11y/tests/appkit_node/audit.py",
                "docs/reports/native-a11y-605/host-validate.py", "Cargo.lock"]

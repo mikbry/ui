@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 mod frames;
 #[path = "geometry.rs"]
 mod geometry;
+#[path = "owner_adapter.rs"]
+mod owner_adapter;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Request {
@@ -650,6 +652,7 @@ fn set_disabled(tree: &mut AppTree, source: NodeId, disabled: bool) {
 
 pub fn run() {
     let main = Main::acquire();
+    owner_adapter::exercise(&main);
     frames::run(&main);
     owner_binding_regressions();
     replacement_regressions(&main);
