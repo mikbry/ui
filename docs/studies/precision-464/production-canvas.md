@@ -63,9 +63,17 @@ change and the explicit direct override. The production fixture above covers
 translucent and opacity-layer fallback and checks the transfer function with
 independent swatches.
 
-The original native acceptance still requires migrating the ordinary windowed
-renderer off linear RGBA8 storage. Its Card halo can still quantize to the
-surface byte. The [native opaque study](opaque-msaa.md) qualifies representative
-1× and 4× captures. A default change also needs complete windowed-frame
-coverage for MSAA with nested clips and disabled groups, present with
-transparency, and native golden-image and performance comparisons.
+## Native window frame
+
+Ordinary opaque SDR windows use sRGB storage when the adapter supports the
+frame's texture operations and existing sample count. On Apple M4 Max Metal,
+the production frame's dark surface, halo and fill measured 10/12/23 with
+sRGB storage and 13/13/22 with the linear fallback. The probe covers the
+shader and attachment present transfers at 1× and 4×, bitmap and Slug text,
+nested clips, backdrop blur, disabled groups and resize without a window.
+
+```sh
+cargo test --locked -p mikui-wgpu --features gpu-tests --lib precision_opaque_gpu -- --nocapture
+cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests \
+  --lib precision_opaque_gpu -- --nocapture
+```

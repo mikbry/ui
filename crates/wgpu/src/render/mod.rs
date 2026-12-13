@@ -713,38 +713,19 @@ mod card_shadow_vector_gpu;
 #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
 mod vector_path_fill_rule_gpu;
 
-/// Preferred MSAA sample count for the UI pass.
-///
-/// **Re-enabled at `4` (#156, closes #95, supersedes #147).** Sprint 6 (#93)
-/// pinned this to `1` on the theory that the MSAA-resolve-into-sRGB step was
-/// double-applying sRGB encoding on macOS Metal. That diagnosis was wrong —
-/// the actual #93 cause was the presentation-layer resize race, independently
-/// closed by #101 (`CAMetalLayer presentsWithTransaction`) — but the fix
-/// stayed deferred until the render pass had a linear intermediate to resolve
-/// into. #135/#155 built that intermediate; #156 flips this constant back on
-/// now that the resolve target is linear (`INTERMEDIATE_FORMAT`), not sRGB, so
-/// a multisample resolve is a plain linear→linear average with no encode step
-/// to double-apply — the double-encode bug is structurally impossible here,
-/// not merely avoided.
-///
-/// `pick_sample_count` still probes the adapter and degrades to `1` on
-/// hardware that doesn't advertise 4× MSAA on [`INTERMEDIATE_FORMAT`]; the
-/// effective count is logged at [`Renderer::new`] and exposed via
-/// [`Renderer::sample_count`].
+/// Preferred MSAA sample count for the UI pass. Storage selection preserves
+/// the count supported by the legacy format and the disabled-layer shaders.
 #[cfg(not(target_arch = "wasm32"))]
 const MSAA_SAMPLE_COUNT_PREF: u32 = 4;
 
-/// Linear-space intermediate color format. Every lane (UI triangles, bitmap
-/// text, Slug curves) renders into a texture of this format, so alpha blending
-/// composites in physically-correct linear light; a final [present pass](present.wgsl)
-/// encodes it to the (usually sRGB) surface. `Rgba8Unorm` is a plain linear
-/// UNORM — no hardware sRGB encode on write — and matches the offscreen
-/// harness `offscreen::TARGET_FORMAT` so windowed and headless paths blend
-/// identically. See ADR 0006 §"Color space + blending". MSAA (#156) resolves
-/// into this same linear target; the sRGB encode stays isolated in the
-/// present pass.
+/// Storage for transparent windows and the opaque compatibility fallback.
 #[cfg(not(target_arch = "wasm32"))]
 const INTERMEDIATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// sRGB storage preserves near-black precision while attachment blending and
+/// shader sampling still operate in linear light.
+#[cfg(not(target_arch = "wasm32"))]
+const OPAQUE_INTERMEDIATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// Outcome of a single `Renderer::render` call. Mirrors the upstream
 /// reference's contract so the event-loop shell knows when to reconfigure
@@ -777,11 +758,19 @@ pub struct Renderer {
     /// internally.
     _window: Arc<Window>,
     surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    frame: NativeFrame,
+}
+
+/// GPU state and draw dispatcher for a native window frame. The caller owns
+/// acquisition and presentation, so GPU tests can use an ordinary texture.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct NativeFrame {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
     /// Effective MSAA sample count for the UI pass. `1` on adapters that
-    /// don't support 4× MSAA on the chosen swapchain color format.
+    /// don't support 4× MSAA for the intermediate and disabled-layer passes.
     sample_count: u32,
     ui_pipeline: wgpu::RenderPipeline,
     /// Shared layout for every #511 clip-masked pipeline's bind group
@@ -804,9 +793,8 @@ pub struct Renderer {
     /// `&wgpu::Texture`; every other reader still goes through
     /// [`Self::intermediate_view`]. Recreated alongside it on resize.
     intermediate_texture: wgpu::Texture,
-    /// Linear-space intermediate color target ([`INTERMEDIATE_FORMAT`]) every
-    /// lane composites into. Recreated on resize. The present pass samples it
-    /// and encodes to the surface.
+    /// Intermediate color target every lane composites into in linear light.
+    /// Recreated on resize. The present pass samples its linear values.
     intermediate_view: wgpu::TextureView,
     /// Full-screen pass that reads [`Self::intermediate_view`] and writes the
     /// surface, applying the linear→sRGB encode when the surface is UNORM.
@@ -890,7 +878,7 @@ pub struct Renderer {
     /// [`shadow`]'s own module doc.
     shadow_pipeline: wgpu::RenderPipeline,
     /// Native Slug glyph adapter (#66), present only when the `slug` feature is
-    /// enabled. Built once against the swapchain format; invoked inside the UI
+    /// enabled. Built against the intermediate format and invoked inside the UI
     /// render pass so Slug glyphs composite in scene paint order. Off-feature
     /// builds never construct it (v0.9.3 bitmap-only behavior).
     #[cfg(feature = "slug")]
@@ -1017,6 +1005,7 @@ impl Renderer {
         // with whether the surface actually ended up transparent — see
         // `effective_transparent`'s own doc for why `self.transparent`
         // must never be the bare request.
+        let requested_transparency = transparent;
         let transparent = effective_transparent(transparent, alpha_mode, backend);
 
         let config = wgpu::SurfaceConfiguration {
@@ -1039,17 +1028,11 @@ impl Renderer {
         #[cfg(target_os = "macos")]
         enable_presents_with_transaction(&surface);
 
-        // The MSAA probe runs against the linear intermediate format the UI
-        // pass actually renders into, not the swapchain format.
+        // Preserve the legacy MSAA policy, including the per-sample shading
+        // requirement for the disabled-layer compositor.
         let color_flags = adapter
             .get_texture_format_features(INTERMEDIATE_FORMAT)
             .flags;
-        // #533 review round 6: `disabled_layer_msaa.wgsl`'s two entry
-        // points both declare `@builtin(sample_index)`, which requires the
-        // adapter's own `MULTISAMPLED_SHADING` downlevel flag — see
-        // `pick_sample_count`'s own doc for why the whole renderer's
-        // `sample_count` is gated on it rather than giving the disabled-
-        // layer compositor alone a separate fallback path.
         let supports_per_sample_shading = adapter
             .get_downlevel_capabilities()
             .flags
@@ -1059,18 +1042,242 @@ impl Renderer {
             MSAA_SAMPLE_COUNT_PREF,
             supports_per_sample_shading,
         );
+        let intermediate_format = pick_intermediate_format(
+            &config,
+            requested_transparency,
+            sample_count,
+            adapter.get_texture_format_features(OPAQUE_INTERMEDIATE_FORMAT),
+        );
         eprintln!(
             "mikui-wgpu: MSAA sample_count={sample_count} (preferred={MSAA_SAMPLE_COUNT_PREF}) \
-             on {INTERMEDIATE_FORMAT:?}"
+             on {intermediate_format:?}"
         );
 
-        // UI + Slug lanes target the linear intermediate; the surface format is
-        // only seen by the present pass. The standalone path always composites
-        // into the linear intermediate (never the swapchain directly), so it
-        // always uses the pass-through fragment entry point — see
-        // `embedded::fragment_entry_point_for` for the one other caller of
-        // `build_ui_pipeline`, which picks between the two entry points based
-        // on the *host's* target format.
+        let frame = NativeFrame::new(
+            device,
+            queue,
+            format,
+            transparent,
+            intermediate_format,
+            sample_count,
+            (width, height),
+        );
+        Ok(Self {
+            _window: window,
+            surface,
+            config,
+            frame,
+        })
+    }
+
+    /// Select the registered [`FontId`] component text (every widget renders
+    /// through exactly one [`crate::Primitive::Text`] seam)
+    /// should route through the Slug lane against, or `None` to keep the
+    /// bitmap lane as the sole path (#171 Part B.2's feature-gated
+    /// selection). Per glyph/run that still can't be drawn as Slug — the
+    /// font has no outline for it, or extraction fails — falls back to the
+    /// bitmap lane automatically; the widget as a whole always renders.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font(&mut self, font_id: Option<FontId>) {
+        self.frame.slug_font_id = font_id;
+    }
+
+    /// Select the bold-weight counterpart of [`Self::set_slug_font`] — the
+    /// registered face a `font-semibold`/`font-bold`-resolving
+    /// [`crate::types::FontWeight::Bold`] run routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face (#434). `font_id`
+    /// must already be registered on whatever [`TextSystem`] this
+    /// renderer's `render` call draws against, same contract
+    /// [`Self::set_slug_font`] has for the regular face. Mirrors
+    /// [`embedded::EmbeddedRenderer::set_slug_font_bold`].
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_bold(&mut self, font_id: Option<FontId>) {
+        self.frame.slug_font_id_bold = font_id;
+    }
+
+    /// Select the medium-weight counterpart of [`Self::set_slug_font`] —
+    /// the registered face a themed `Button` label (always
+    /// [`crate::types::FontWeight::Medium`]) routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face (#434). `font_id`
+    /// must already be registered on whatever [`TextSystem`] this
+    /// renderer's `render` call draws against, same contract
+    /// [`Self::set_slug_font`] has for the regular face. Mirrors
+    /// [`embedded::EmbeddedRenderer::set_slug_font_medium`].
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
+        self.frame.slug_font_id_medium = font_id;
+    }
+
+    /// Select the grid-fitting mode component text is laid out under on the
+    /// Slug lane (#261). `HintingMode::None` (the default) keeps every
+    /// existing caller's render output byte-identical; a caller that opts
+    /// into `Light` gets grid-fit glyph outlines for every subsequent frame.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
+        self.frame.slug_hinting = hinting;
+    }
+
+    /// Effective MSAA sample count picked at adapter probe time. `1` when
+    /// the renderer fell back to no anti-aliasing on this device.
+    pub fn sample_count(&self) -> u32 {
+        self.frame.sample_count
+    }
+
+    /// Register a GPU texture a host already created on this renderer's
+    /// own [`Self::device`]/[`Self::queue`] — "already in VRAM" (#196) —
+    /// returning the [`mikui_runtime::TextureHandle`] an `Image::from_texture`
+    /// call embeds into the tree. `view` must be a `D2`, non-multisampled,
+    /// filterable-float view (`TextureSampleType::Float { filterable: true
+    /// }` — an ordinary color texture qualifies; a depth/stencil or
+    /// non-filterable-integer format does not) — the same shape the
+    /// image pipeline's bind group layout requires for every draw. Its
+    /// format should also be (or be an `*Srgb` reinterpretation of) an
+    /// sRGB format, so sampling it linearizes the same way a
+    /// decoded-bytes `Image`'s texture does — see
+    /// [`mikui_core::components::Image::from_texture`]'s own docs.
+    pub fn register_texture(&mut self, view: &wgpu::TextureView) -> mikui_runtime::TextureHandle {
+        mikui_runtime::TextureHandle(
+            self.frame
+                .image_textures
+                .register_host_texture(&self.frame.device, view),
+        )
+    }
+
+    /// Drop a previously-registered texture's bind group. A no-op if
+    /// `handle` was never registered or was already unregistered — a host
+    /// tearing down a texture it owns is not obligated to call this first,
+    /// but doing so frees the bind group promptly instead of only on the
+    /// next [`Self::register_texture`] cache churn.
+    pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
+        self.frame.image_textures.unregister_host_texture(handle.0);
+    }
+
+    /// The `wgpu::Device` this renderer owns — a host building its own GPU
+    /// texture to pass to [`Self::register_texture`] creates it against
+    /// this device (and its matching [`Self::queue`]), the same way an
+    /// embedded host's own resources must share
+    /// [`embedded::EmbeddedRenderer`]'s borrowed device.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.frame.device
+    }
+
+    /// The `wgpu::Queue` paired with [`Self::device`].
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.frame.queue
+    }
+
+    /// Current surface size in physical pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
+    /// Reconfigure the surface (and the MSAA color attachment when
+    /// applicable) for a new window size. No-op on `0×N` or `N×0` — wgpu
+    /// refuses those.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        let Some((width, height)) = clamp_resize(width, height) else {
+            return;
+        };
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.frame.device, &self.config);
+        self.frame.resize(width, height);
+    }
+
+    /// Override the color this renderer clears to every frame (#549
+    /// review — see this struct's own `clear_color` field doc). `color`'s
+    /// alpha is ignored (forced opaque) **unless** this renderer was
+    /// constructed with `transparent: true` ([`Self::new`], #558
+    /// vibrancy review Finding 2) — in which case `color`'s own alpha is
+    /// kept as given, so a caller that wants the vibrancy blur to show
+    /// through an otherwise-themed clear can pass a `color` with
+    /// `a < 1.0` (e.g. fully transparent, `a: 0.0`). An ordinary
+    /// (non-transparent) window's clear is still never translucent, same
+    /// as `native_clear_color`'s own authored literal. Public (not
+    /// crate-private) because any direct consumer of this type — not just
+    /// [`WgpuApp`](crate::app::WgpuApp)'s own windowed path — legitimately
+    /// needs to keep this in sync with whatever theme it actually renders,
+    /// the same way `WgpuApp` does on every
+    /// [`set_theme`](crate::app::WgpuApp::set_theme) call — including
+    /// after a theme change, this renderer's own `transparent` flag (not
+    /// anything the caller has to re-pass here) is what keeps the clear
+    /// alpha honest on every subsequent call, not just the first one.
+    ///
+    /// When transparent, the stored RGB is **premultiplied** by `color`'s
+    /// own alpha (see `premultiply_clear`'s own doc for why) — a caller
+    /// passing a theme's opaque surface color at `a: 0.0` gets a clear of
+    /// `(0,0,0,0)`, not `(theme_rgb, 0)`, which is what keeps every later
+    /// `wgpu::BlendState::ALPHA_BLENDING` draw into this clear from
+    /// bleeding a fraction of that theme color into otherwise-correct
+    /// translucent content (#558 vibrancy review round 2, Finding 1).
+    pub fn set_clear_color(&mut self, color: crate::types::Color) {
+        self.frame.set_clear_color(color);
+    }
+
+    /// Whether this renderer's surface is *really* transparent — the
+    /// `effective_transparent` result [`Self::new`] actually settled
+    /// on, never the raw request a caller may have asked for (#558
+    /// vibrancy review round 10, Finding 1). Public, same as
+    /// [`Self::set_clear_color`]: a direct consumer of this type (not
+    /// just [`WgpuApp`](crate::app::WgpuApp)'s own windowed path) needs
+    /// this to decide its own clear color — including a
+    /// [`WgpuApp`](crate::app::WgpuApp) window itself, whose
+    /// `clear_color_for_theme` must agree with this renderer's own
+    /// fallback, not with whatever transparency it originally requested.
+    pub fn is_transparent(&self) -> bool {
+        self.frame.transparent
+    }
+
+    /// Tessellate `scene` against the supplied text system, upload the
+    /// resulting triangles, issue the UI draw call and present.
+    ///
+    /// Returns a rendering error if the primitive stream contains an
+    /// invalid offscreen layer span.
+    pub fn render(
+        &mut self,
+        scene: &Scene,
+        text_system: &dyn TextSystem,
+    ) -> Result<RenderOutcome, MikuiError> {
+        validate_layer_primitives(&scene.primitives)?;
+
+        let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => return Ok(RenderOutcome::Skipped),
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                return Ok(RenderOutcome::NeedsReconfigure);
+            }
+        };
+
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let commands = self.frame.encode(scene, text_system, &view);
+        self.frame.queue.submit([commands]);
+        drop(view);
+        self.frame.queue.present(frame);
+        if reconfigure_after_present {
+            self.surface.configure(&self.frame.device, &self.config);
+        }
+        Ok(RenderOutcome::Drawn)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl NativeFrame {
+    fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        format: wgpu::TextureFormat,
+        transparent: bool,
+        intermediate_format: wgpu::TextureFormat,
+        sample_count: u32,
+        (width, height): (u32, u32),
+    ) -> Self {
+        // Every scene pipeline writes linear values into the intermediate.
+        // Only the present pipeline targets the surface format.
         // #511: the windowed path always draws the clip-masked entry point
         // — a `ScrollArea`'s rounded content clip (and every other active
         // clip) needs this pipeline regardless of whether any given scene
@@ -1087,29 +1294,30 @@ impl Renderer {
             build_clip_mask_bind_group(&device, &clip_mask_bind_group_layout, &[], 1.0, 1.0);
         let ui_pipeline = build_ui_pipeline_clip_masked(
             &device,
-            INTERMEDIATE_FORMAT,
+            intermediate_format,
             sample_count,
             "fs_ui_triangles_clip_masked",
             &clip_mask_bind_group_layout,
         );
         let (intermediate_texture, intermediate_view) =
-            create_intermediate_view(&device, width, height);
-        let msaa_color_view = create_msaa_color_view(&device, width, height, sample_count);
+            create_intermediate_view(&device, intermediate_format, width, height);
+        let msaa_color_view =
+            create_msaa_color_view(&device, intermediate_format, width, height, sample_count);
         let backdrop_blur = BackdropBlur::new(
             &device,
-            INTERMEDIATE_FORMAT,
+            intermediate_format,
             width,
             height,
             sample_count,
             &clip_mask_bind_group_layout,
         );
         let disabled_layer =
-            DisabledLayerCompositor::new(&device, INTERMEDIATE_FORMAT, width, height, sample_count);
+            DisabledLayerCompositor::new(&device, intermediate_format, width, height, sample_count);
 
         let image_textures = ImageTextures::new(&device);
         let image_pipeline = build_image_pipeline_clip_masked(
             &device,
-            INTERMEDIATE_FORMAT,
+            intermediate_format,
             sample_count,
             image_textures.bind_group_layout(),
             "fs_image_clip_masked",
@@ -1117,7 +1325,7 @@ impl Renderer {
         );
         let shadow_pipeline = build_shadow_pipeline_clip_masked(
             &device,
-            INTERMEDIATE_FORMAT,
+            intermediate_format,
             sample_count,
             "fs_shadow_clip_masked",
             &clip_mask_bind_group_layout,
@@ -1138,19 +1346,16 @@ impl Renderer {
         #[cfg(feature = "slug")]
         let slug_adapter = SlugAdapter::with_fragment_entry_point_clip_masked(
             &device,
-            INTERMEDIATE_FORMAT,
+            intermediate_format,
             "fs_slug",
             "fs_slug_clip_masked",
             sample_count,
             &clip_mask_bind_group_layout,
         );
 
-        Ok(Self {
-            _window: window,
-            surface,
+        Self {
             device,
             queue,
-            config,
             sample_count,
             ui_pipeline,
             clip_mask_bind_group_layout,
@@ -1182,125 +1387,17 @@ impl Renderer {
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
-        })
+        }
     }
 
-    /// Select the registered [`FontId`] component text (every widget renders
-    /// through exactly one [`crate::Primitive::Text`] seam)
-    /// should route through the Slug lane against, or `None` to keep the
-    /// bitmap lane as the sole path (#171 Part B.2's feature-gated
-    /// selection). Per glyph/run that still can't be drawn as Slug — the
-    /// font has no outline for it, or extraction fails — falls back to the
-    /// bitmap lane automatically; the widget as a whole always renders.
-    #[cfg(feature = "slug")]
-    pub fn set_slug_font(&mut self, font_id: Option<FontId>) {
-        self.slug_font_id = font_id;
-    }
-
-    /// Select the bold-weight counterpart of [`Self::set_slug_font`] — the
-    /// registered face a `font-semibold`/`font-bold`-resolving
-    /// [`crate::types::FontWeight::Bold`] run routes through, or `None` to
-    /// fall back to `slug_font_id`'s own (regular) face (#434). `font_id`
-    /// must already be registered on whatever [`TextSystem`] this
-    /// renderer's `render` call draws against, same contract
-    /// [`Self::set_slug_font`] has for the regular face. Mirrors
-    /// [`embedded::EmbeddedRenderer::set_slug_font_bold`].
-    #[cfg(feature = "slug")]
-    pub fn set_slug_font_bold(&mut self, font_id: Option<FontId>) {
-        self.slug_font_id_bold = font_id;
-    }
-
-    /// Select the medium-weight counterpart of [`Self::set_slug_font`] —
-    /// the registered face a themed `Button` label (always
-    /// [`crate::types::FontWeight::Medium`]) routes through, or `None` to
-    /// fall back to `slug_font_id`'s own (regular) face (#434). `font_id`
-    /// must already be registered on whatever [`TextSystem`] this
-    /// renderer's `render` call draws against, same contract
-    /// [`Self::set_slug_font`] has for the regular face. Mirrors
-    /// [`embedded::EmbeddedRenderer::set_slug_font_medium`].
-    #[cfg(feature = "slug")]
-    pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
-        self.slug_font_id_medium = font_id;
-    }
-
-    /// Select the grid-fitting mode component text is laid out under on the
-    /// Slug lane (#261). `HintingMode::None` (the default) keeps every
-    /// existing caller's render output byte-identical; a caller that opts
-    /// into `Light` gets grid-fit glyph outlines for every subsequent frame.
-    #[cfg(feature = "slug")]
-    pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
-        self.slug_hinting = hinting;
-    }
-
-    /// Effective MSAA sample count picked at adapter probe time. `1` when
-    /// the renderer fell back to no anti-aliasing on this device.
-    pub fn sample_count(&self) -> u32 {
-        self.sample_count
-    }
-
-    /// Register a GPU texture a host already created on this renderer's
-    /// own [`Self::device`]/[`Self::queue`] — "already in VRAM" (#196) —
-    /// returning the [`mikui_runtime::TextureHandle`] an `Image::from_texture`
-    /// call embeds into the tree. `view` must be a `D2`, non-multisampled,
-    /// filterable-float view (`TextureSampleType::Float { filterable: true
-    /// }` — an ordinary color texture qualifies; a depth/stencil or
-    /// non-filterable-integer format does not) — the same shape the
-    /// image pipeline's bind group layout requires for every draw. Its
-    /// format should also be (or be an `*Srgb` reinterpretation of) an
-    /// sRGB format, so sampling it linearizes the same way a
-    /// decoded-bytes `Image`'s texture does — see
-    /// [`mikui_core::components::Image::from_texture`]'s own docs.
-    pub fn register_texture(&mut self, view: &wgpu::TextureView) -> mikui_runtime::TextureHandle {
-        mikui_runtime::TextureHandle(
-            self.image_textures
-                .register_host_texture(&self.device, view),
-        )
-    }
-
-    /// Drop a previously-registered texture's bind group. A no-op if
-    /// `handle` was never registered or was already unregistered — a host
-    /// tearing down a texture it owns is not obligated to call this first,
-    /// but doing so frees the bind group promptly instead of only on the
-    /// next [`Self::register_texture`] cache churn.
-    pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
-        self.image_textures.unregister_host_texture(handle.0);
-    }
-
-    /// The `wgpu::Device` this renderer owns — a host building its own GPU
-    /// texture to pass to [`Self::register_texture`] creates it against
-    /// this device (and its matching [`Self::queue`]), the same way an
-    /// embedded host's own resources must share
-    /// [`embedded::EmbeddedRenderer`]'s borrowed device.
-    pub fn device(&self) -> &wgpu::Device {
-        &self.device
-    }
-
-    /// The `wgpu::Queue` paired with [`Self::device`].
-    pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
-    }
-
-    /// Current surface size in physical pixels.
-    pub fn size(&self) -> (u32, u32) {
-        (self.config.width, self.config.height)
-    }
-
-    /// Reconfigure the surface (and the MSAA color attachment when
-    /// applicable) for a new window size. No-op on `0×N` or `N×0` — wgpu
-    /// refuses those.
-    pub fn resize(&mut self, width: u32, height: u32) {
-        let Some((width, height)) = clamp_resize(width, height) else {
-            return;
-        };
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+    fn resize(&mut self, width: u32, height: u32) {
+        let format = self.intermediate_texture.format();
         let (intermediate_texture, intermediate_view) =
-            create_intermediate_view(&self.device, width, height);
+            create_intermediate_view(&self.device, format, width, height);
         self.intermediate_texture = intermediate_texture;
         self.intermediate_view = intermediate_view;
         self.msaa_color_view =
-            create_msaa_color_view(&self.device, width, height, self.sample_count);
+            create_msaa_color_view(&self.device, format, width, height, self.sample_count);
         self.backdrop_blur.resize(&self.device, width, height);
         self.disabled_layer.resize(&self.device, width, height);
         // The present bind group references the intermediate view by handle, so
@@ -1314,33 +1411,7 @@ impl Renderer {
         );
     }
 
-    /// Override the color this renderer clears to every frame (#549
-    /// review — see this struct's own `clear_color` field doc). `color`'s
-    /// alpha is ignored (forced opaque) **unless** this renderer was
-    /// constructed with `transparent: true` ([`Self::new`], #558
-    /// vibrancy review Finding 2) — in which case `color`'s own alpha is
-    /// kept as given, so a caller that wants the vibrancy blur to show
-    /// through an otherwise-themed clear can pass a `color` with
-    /// `a < 1.0` (e.g. fully transparent, `a: 0.0`). An ordinary
-    /// (non-transparent) window's clear is still never translucent, same
-    /// as `native_clear_color`'s own authored literal. Public (not
-    /// crate-private) because any direct consumer of this type — not just
-    /// [`WgpuApp`](crate::app::WgpuApp)'s own windowed path — legitimately
-    /// needs to keep this in sync with whatever theme it actually renders,
-    /// the same way `WgpuApp` does on every
-    /// [`set_theme`](crate::app::WgpuApp::set_theme) call — including
-    /// after a theme change, this renderer's own `transparent` flag (not
-    /// anything the caller has to re-pass here) is what keeps the clear
-    /// alpha honest on every subsequent call, not just the first one.
-    ///
-    /// When transparent, the stored RGB is **premultiplied** by `color`'s
-    /// own alpha (see `premultiply_clear`'s own doc for why) — a caller
-    /// passing a theme's opaque surface color at `a: 0.0` gets a clear of
-    /// `(0,0,0,0)`, not `(theme_rgb, 0)`, which is what keeps every later
-    /// `wgpu::BlendState::ALPHA_BLENDING` draw into this clear from
-    /// bleeding a fraction of that theme color into otherwise-correct
-    /// translucent content (#558 vibrancy review round 2, Finding 1).
-    pub fn set_clear_color(&mut self, color: crate::types::Color) {
+    fn set_clear_color(&mut self, color: crate::types::Color) {
         let [r, g, b, a] = color.to_linear_rgba();
         let [r, g, b, a] = premultiply_clear(r, g, b, a, self.transparent);
         self.clear_color = wgpu::Color {
@@ -1349,20 +1420,6 @@ impl Renderer {
             b: b as f64,
             a: a as f64,
         };
-    }
-
-    /// Whether this renderer's surface is *really* transparent — the
-    /// `effective_transparent` result [`Self::new`] actually settled
-    /// on, never the raw request a caller may have asked for (#558
-    /// vibrancy review round 10, Finding 1). Public, same as
-    /// [`Self::set_clear_color`]: a direct consumer of this type (not
-    /// just [`WgpuApp`](crate::app::WgpuApp)'s own windowed path) needs
-    /// this to decide its own clear color — including a
-    /// [`WgpuApp`](crate::app::WgpuApp) window itself, whose
-    /// `clear_color_for_theme` must agree with this renderer's own
-    /// fallback, not with whatever transparency it originally requested.
-    pub fn is_transparent(&self) -> bool {
-        self.transparent
     }
 
     /// The bind group a draw with `mask` active should bind at the #511
@@ -1385,37 +1442,14 @@ impl Renderer {
         }
     }
 
-    /// Tessellate `scene` against the supplied text system, upload the
-    /// resulting triangles, issue the UI draw call and present.
-    ///
-    /// Returns a rendering error if the primitive stream contains an
-    /// invalid offscreen layer span.
-    pub fn render(
+    fn encode(
         &mut self,
         scene: &Scene,
         text_system: &dyn TextSystem,
-    ) -> Result<RenderOutcome, MikuiError> {
-        validate_layer_primitives(&scene.primitives)?;
-
-        let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return Ok(RenderOutcome::Skipped),
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                return Ok(RenderOutcome::NeedsReconfigure);
-            }
-        };
-
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        // The UI pass now clears + composites into the linear intermediate, so
-        // the authored backdrop is linearized unconditionally (the target is
-        // always linear, never the sRGB surface). The present pass handles the
-        // sRGB encode. `self.clear_color` (not the fixed `clear_color()`
-        // free function) — see that field's own doc comment (#549 review).
+        view: &wgpu::TextureView,
+    ) -> wgpu::CommandBuffer {
+        let width = self.intermediate_texture.width();
+        let height = self.intermediate_texture.height();
         let clear = self.clear_color;
 
         // Derive the ordered command stream from `Scene::primitives` and build
@@ -1469,7 +1503,7 @@ impl Renderer {
         // (#261 follow-up scope item 4): that call needs this same value
         // for its own hinting key, computed fresh every frame exactly like
         // every other per-frame use below.
-        let device_pixel_ratio = self.config.width as f32 / scene.viewport.width.max(1.0);
+        let device_pixel_ratio = width as f32 / scene.viewport.width.max(1.0);
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
@@ -1505,10 +1539,10 @@ impl Renderer {
         // round 3) — computed the same way as `device_pixel_ratio` above,
         // just against the height axis, rather than reusing that one. See
         // `scissor_box_from_edges`'s doc comment for why reuse drifts from where
-        // content is actually drawn once `self.config.width`/`height` carry
+        // content is actually drawn once `width`/`height` carry
         // independent rounding (any non-square-pixel surface, worse once
         // `clamped_physical_size` is involved).
-        let device_pixel_ratio_y = self.config.height as f32 / scene.viewport.height.max(1.0);
+        let device_pixel_ratio_y = height as f32 / scene.viewport.height.max(1.0);
 
         // Tessellate a contiguous triangle-lane primitive range into one vertex
         // buffer, tagged with the clip rect (#336) active when that range was
@@ -1631,8 +1665,8 @@ impl Renderer {
                             &mut clip_logical_stack,
                             device_pixel_ratio,
                             device_pixel_ratio_y,
-                            self.config.width,
-                            self.config.height,
+                            width,
+                            height,
                             transform_stack.last(),
                         );
                         apply_clip_mask_primitive(
@@ -1954,17 +1988,14 @@ impl Renderer {
             lane_draws,
             device_pixel_ratio,
             device_pixel_ratio_y,
-            self.config.width,
-            self.config.height,
+            width,
+            height,
         );
 
         {
-            // UI/bitmap/Slug lanes composite into the linear intermediate. With
-            // MSAA active the multisampled attachment resolves into the linear
-            // intermediate (a correct linear→linear average); with MSAA off the
-            // pass writes the intermediate view directly. The sRGB encode is the
-            // separate present pass below — never here — so there is no
-            // double-encode (the Sprint 6 v0.9.1 bug, closed by construction).
+            // UI/bitmap/Slug lanes composite in linear light. With MSAA active
+            // both the attachment and the resolve target use the same format.
+            // The present pass samples linear values from either storage format.
             //
             // A `Backdrop` draw (#187) is one lane that cannot share this
             // pass: it needs to *sample* `self.intermediate_view`, which a
@@ -2002,8 +2033,8 @@ impl Renderer {
                     #[cfg(feature = "slug")]
                     &self.slug_adapter,
                     draws,
-                    self.config.width,
-                    self.config.height,
+                    width,
+                    height,
                 );
             };
             let msaa = self.msaa_color_view.as_ref();
@@ -2020,9 +2051,7 @@ impl Renderer {
                         coverage_scale_y,
                     } => {
                         draw_segment(&mut encoder, &lane_draws[segment_start..i]);
-                        if let Some(scissor) =
-                            resolved_scissor(*clip, self.config.width, self.config.height)
-                        {
+                        if let Some(scissor) = resolved_scissor(*clip, width, height) {
                             // The blur samples the single-sample intermediate before
                             // its underlay and composite write to the live attachment.
                             if let Some(msaa) = msaa {
@@ -2112,8 +2141,8 @@ impl Renderer {
                             #[cfg(feature = "slug")]
                             &self.slug_adapter,
                             &lane_draws[children_start..children_end],
-                            self.config.width,
-                            self.config.height,
+                            width,
+                            height,
                         );
                         // Composite into the live attachment using a scissored snapshot.
                         if let Some(scissor) = layer_scissor(
@@ -2121,8 +2150,8 @@ impl Renderer {
                             clip,
                             device_pixel_ratio,
                             device_pixel_ratio_y,
-                            self.config.width,
-                            self.config.height,
+                            width,
+                            height,
                         ) {
                             self.disabled_layer
                                 .ensure_backdrop_snapshot(&self.device, scissor);
@@ -2163,7 +2192,7 @@ impl Renderer {
             let mut present = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mikui-wgpu Present Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -2181,13 +2210,7 @@ impl Renderer {
             present.draw(0..3, 0..1);
         }
 
-        self.queue.submit(Some(encoder.finish()));
-        drop(view);
-        self.queue.present(frame);
-        if reconfigure_after_present {
-            self.surface.configure(&self.device, &self.config);
-        }
-        Ok(RenderOutcome::Drawn)
+        encoder.finish()
     }
 }
 
@@ -3263,7 +3286,7 @@ fn clamp_resize(width: u32, height: u32) -> Option<(u32, u32)> {
     }
 }
 
-/// MSAA capability probe. Returns `preferred` when the swapchain color
+/// MSAA capability probe. Returns `preferred` when the intermediate color
 /// format advertises support for it, otherwise falls back to `1`. The UI
 /// pass has no depth attachment so only the color format matters — the
 /// reference also probes the depth format because its scene pass binds
@@ -3303,6 +3326,47 @@ fn pick_sample_count(
         preferred
     } else {
         1
+    }
+}
+
+/// Keep linear storage for transparent or non-SDR surfaces and for adapters
+/// that can't run the complete opaque frame at its existing sample count.
+#[cfg(not(target_arch = "wasm32"))]
+fn pick_intermediate_format(
+    config: &wgpu::SurfaceConfiguration,
+    requested_transparency: bool,
+    sample_count: u32,
+    features: wgpu::TextureFormatFeatures,
+) -> wgpu::TextureFormat {
+    use wgpu::{TextureFormat, TextureFormatFeatureFlags as Flags, TextureUsages as Usage};
+
+    // Both scene pipelines and scratch resources use this format. Blur and
+    // present sample it, and the 1x disabled layer copies a backdrop into it.
+    let required_usages =
+        Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING | Usage::COPY_SRC | Usage::COPY_DST;
+    if !requested_transparency
+        && config.alpha_mode == wgpu::CompositeAlphaMode::Opaque
+        && matches!(
+            config.color_space,
+            wgpu::SurfaceColorSpace::Auto | wgpu::SurfaceColorSpace::Srgb
+        )
+        && matches!(
+            config.format,
+            TextureFormat::Rgba8Unorm
+                | TextureFormat::Rgba8UnormSrgb
+                | TextureFormat::Bgra8Unorm
+                | TextureFormat::Bgra8UnormSrgb
+        )
+        && features.allowed_usages.contains(required_usages)
+        && features
+            .flags
+            .contains(Flags::BLENDABLE | Flags::FILTERABLE)
+        && features.flags.sample_count_supported(sample_count)
+        && (sample_count == 1 || features.flags.contains(Flags::MULTISAMPLE_RESOLVE))
+    {
+        OPAQUE_INTERMEDIATE_FORMAT
+    } else {
+        INTERMEDIATE_FORMAT
     }
 }
 
@@ -3657,7 +3721,7 @@ pub(crate) fn build_ui_pipeline_clip_masked(
     })
 }
 
-/// Create the linear-space intermediate color target (`INTERMEDIATE_FORMAT`)
+/// Create the intermediate color target
 /// every lane composites into. `RENDER_ATTACHMENT` so it can be drawn into,
 /// `TEXTURE_BINDING` so the present pass can sample it, and `COPY_SRC` (#533)
 /// so [`DisabledLayerCompositor::composite`] can snapshot whatever's already
@@ -3672,6 +3736,7 @@ pub(crate) fn build_ui_pipeline_clip_masked(
 #[cfg(not(target_arch = "wasm32"))]
 fn create_intermediate_view(
     device: &wgpu::Device,
+    format: wgpu::TextureFormat,
     width: u32,
     height: u32,
 ) -> (wgpu::Texture, wgpu::TextureView) {
@@ -3685,7 +3750,7 @@ fn create_intermediate_view(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: INTERMEDIATE_FORMAT,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
@@ -3698,6 +3763,7 @@ fn create_intermediate_view(
 #[cfg(not(target_arch = "wasm32"))]
 fn create_msaa_color_view(
     device: &wgpu::Device,
+    format: wgpu::TextureFormat,
     width: u32,
     height: u32,
     sample_count: u32,
@@ -3715,9 +3781,8 @@ fn create_msaa_color_view(
         mip_level_count: 1,
         sample_count,
         dimension: wgpu::TextureDimension::D2,
-        // The multisampled attachment resolves into the linear intermediate, so
-        // it carries the same linear format.
-        format: INTERMEDIATE_FORMAT,
+        // The multisampled attachment must match the resolve target.
+        format,
         // #533 review round 5: `TEXTURE_BINDING` on top of
         // `RENDER_ATTACHMENT` — `DisabledLayerCompositor::composite`'s own
         // MSAA path binds this exact view (its `draw_target`) as the
@@ -3936,9 +4001,8 @@ impl Vertex {
 
 /// Map `Scene`'s pixel-space triangles into NDC, linearizing each authored
 /// sRGB-perceptual color to the linear space the intermediate framebuffer
-/// composites in. Linearization is now unconditional — the render target is
-/// always the linear intermediate ([`INTERMEDIATE_FORMAT`]), never the sRGB
-/// surface — so there is no longer a target-format branch. See
+/// composites in. Linearization is unconditional for either intermediate
+/// storage format. See
 /// [`Color::to_linear_rgba`](crate::types::Color::to_linear_rgba).
 ///
 /// #496: also lowers each triangle's [`QuadAA`] into the SDF attributes
@@ -4712,9 +4776,6 @@ mod tests {
 
     #[test]
     fn msaa_pref_is_four_with_graceful_degradation() {
-        // #156: MSAA is re-enabled at 4x now that the resolve target is the
-        // linear intermediate (no sRGB double-encode risk). Adapters that
-        // advertise 4x on INTERMEDIATE_FORMAT get it; others degrade to 1x.
         assert_eq!(MSAA_SAMPLE_COUNT_PREF, 4);
         assert_eq!(
             pick_sample_count(
@@ -4731,6 +4792,112 @@ mod tests {
                 true,
             ),
             1
+        );
+    }
+
+    #[test]
+    fn opaque_intermediate_preserves_samples_and_falls_back_on_missing_capabilities() {
+        use wgpu::{
+            CompositeAlphaMode, SurfaceColorSpace, TextureFormat,
+            TextureFormatFeatureFlags as Flags, TextureUsages as Usage,
+        };
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: Usage::RENDER_ATTACHMENT,
+            format: TextureFormat::Bgra8UnormSrgb,
+            color_space: SurfaceColorSpace::Auto,
+            width: 64,
+            height: 64,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        let features =
+            OPAQUE_INTERMEDIATE_FORMAT.guaranteed_format_features(wgpu::Features::empty());
+        for format in [
+            TextureFormat::Bgra8Unorm,
+            TextureFormat::Bgra8UnormSrgb,
+            TextureFormat::Rgba8Unorm,
+            TextureFormat::Rgba8UnormSrgb,
+        ] {
+            let config = wgpu::SurfaceConfiguration {
+                format,
+                ..config.clone()
+            };
+            for samples in [1, 4] {
+                assert_eq!(
+                    pick_intermediate_format(&config, false, samples, features),
+                    OPAQUE_INTERMEDIATE_FORMAT
+                );
+                // Preserve the transparent request's path even when the
+                // surface itself fell back to the opaque alpha mode.
+                assert_eq!(
+                    pick_intermediate_format(&config, true, samples, features),
+                    INTERMEDIATE_FORMAT
+                );
+            }
+        }
+        for config in [
+            wgpu::SurfaceConfiguration {
+                alpha_mode: CompositeAlphaMode::Auto,
+                ..config.clone()
+            },
+            wgpu::SurfaceConfiguration {
+                alpha_mode: CompositeAlphaMode::PreMultiplied,
+                ..config.clone()
+            },
+            wgpu::SurfaceConfiguration {
+                color_space: SurfaceColorSpace::DisplayP3,
+                ..config.clone()
+            },
+            wgpu::SurfaceConfiguration {
+                format: TextureFormat::Rgba16Float,
+                ..config.clone()
+            },
+        ] {
+            assert_eq!(
+                pick_intermediate_format(&config, false, 1, features),
+                INTERMEDIATE_FORMAT
+            );
+        }
+        for usage in [
+            Usage::RENDER_ATTACHMENT,
+            Usage::TEXTURE_BINDING,
+            Usage::COPY_SRC,
+            Usage::COPY_DST,
+        ] {
+            let incomplete = wgpu::TextureFormatFeatures {
+                allowed_usages: features.allowed_usages - usage,
+                ..features
+            };
+            assert_eq!(
+                pick_intermediate_format(&config, false, 1, incomplete),
+                INTERMEDIATE_FORMAT
+            );
+        }
+        for flag in [
+            Flags::BLENDABLE,
+            Flags::FILTERABLE,
+            Flags::MULTISAMPLE_X4,
+            Flags::MULTISAMPLE_RESOLVE,
+        ] {
+            let incomplete = wgpu::TextureFormatFeatures {
+                flags: features.flags - flag,
+                ..features
+            };
+            assert_eq!(
+                pick_intermediate_format(&config, false, 4, incomplete),
+                INTERMEDIATE_FORMAT
+            );
+        }
+        let single_sample = wgpu::TextureFormatFeatures {
+            flags: features.flags - (Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE),
+            ..features
+        };
+        assert_eq!(
+            pick_intermediate_format(&config, false, 1, single_sample),
+            OPAQUE_INTERMEDIATE_FORMAT
         );
     }
 

@@ -3311,7 +3311,13 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
                 (linear_to_srgb(f32::from(r) / f32::from(a)) * f32::from(a)).round() as u8
             };
             for samples in [1, 4] {
-                let msaa = crate::render::create_msaa_color_view(device, SIZE, SIZE, samples);
+                let msaa = crate::render::create_msaa_color_view(
+                    device,
+                    host.format(),
+                    SIZE,
+                    SIZE,
+                    samples,
+                );
                 let view = msaa.as_ref().unwrap_or_else(|| host.view());
                 let mut compositor =
                     DisabledLayerCompositor::new(device, host.format(), SIZE, SIZE, samples);
@@ -3465,7 +3471,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             let host = host(SIZE, SIZE);
             let device = host.device();
             let queue = host.queue();
-            let view = crate::render::create_msaa_color_view(device, SIZE, SIZE, SAMPLES).unwrap();
+            let view =
+                crate::render::create_msaa_color_view(device, host.format(), SIZE, SIZE, SAMPLES)
+                    .unwrap();
             let scissor = (0, 0, SIZE, SIZE);
             let mut compositor =
                 DisabledLayerCompositor::new(device, host.format(), SIZE, SIZE, SAMPLES);
@@ -3575,8 +3583,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             let host = host(SIZE, SIZE);
             let device = host.device();
             let queue = host.queue();
-            let view = crate::render::create_msaa_color_view(device, SIZE, SIZE, SAMPLES)
-                .expect("multisampled draw target");
+            let view =
+                crate::render::create_msaa_color_view(device, host.format(), SIZE, SIZE, SAMPLES)
+                    .expect("multisampled draw target");
             let scissor = (0, 0, SIZE, SIZE);
             let mut compositor =
                 DisabledLayerCompositor::new(device, host.format(), SIZE, SIZE, SAMPLES);
@@ -3636,8 +3645,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             let host = host(SIZE, SIZE);
             let device = host.device();
             let queue = host.queue();
-            let draw_view = crate::render::create_msaa_color_view(device, SIZE, SIZE, 4)
-                .expect("multisampled draw target");
+            let draw_view =
+                crate::render::create_msaa_color_view(device, host.format(), SIZE, SIZE, 4)
+                    .expect("multisampled draw target");
             let mut compositor = DisabledLayerCompositor::new(device, host.format(), SIZE, SIZE, 4);
             let scissor = (0, 0, SIZE, SIZE);
             compositor.ensure_layer_target(device);

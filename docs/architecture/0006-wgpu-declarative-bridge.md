@@ -550,15 +550,17 @@ asserted by unit tests (`drawn_decrements_resize_redraw_pending`,
 
 ### Color space + blending (linear-in / sRGB-at-boundary) (#135)
 
-**Contract: render in linear light; encode to sRGB once, at the surface
-boundary.** Every lane (UI triangles, bitmap text, Slug curves) composites into
-a **linear-space intermediate framebuffer** (`INTERMEDIATE_FORMAT =
-Rgba8Unorm`, a plain linear UNORM with no hardware sRGB encode on write). A
-final full-screen **present pass** (`render/present.wgsl`) samples that linear
-result and writes it to the swapchain, applying the linear→sRGB OETF only when
-the surface is UNORM; when the surface is sRGB (the preferred, common case) the
-present fragment returns the linear value and the swapchain view performs the
-single encode. There is exactly one encode, ever.
+**Contract.** Every native window lane composites in linear light. Eligible
+opaque SDR windows use `Rgba8UnormSrgb` intermediate storage (#464) to preserve
+near-black precision. The attachment converts RGB on writes and decodes it
+for blending and sampling. Transparent windows and opaque windows that lack
+the required format capabilities use `Rgba8Unorm` storage.
+
+The full-screen **present pass** (`render/present.wgsl`) samples the linear
+result from either format. For opaque windows, the fragment applies the
+linear→sRGB transfer for a plain UNORM surface, and an sRGB surface applies
+the transfer on write. The transparent path retains its premultiplied surface
+transfer.
 
 **Why.** Alpha blending is only physically correct in linear light. The
 pre-Sprint-8 renderer composited straight into an sRGB swapchain; the UI lane
@@ -589,32 +591,16 @@ never per-literal at construction.
 back raw bytes: an authored sRGB `0.5` gray stores as byte **~55** (linear
 0.214), *not* the byte **128** the old sRGB-space compositing produced — a
 direct numeric A/B of the two color pipelines. A second test confirms white at
-50% alpha over black is the linear midpoint (byte ~128). The perceptual
-before/after screenshot of `examples/text --features slug` (visible edge
-darkening on `M`/`g` diagonals gone) is the deferred operator visual-verify
-(the windowed present pass has no offscreen surface to assert against; its
-shader is naga-validated in the default test job).
-
-**Interaction with MSAA (#156).** MSAA lives *inside* the linear intermediate:
-the multisampled attachment resolves into the linear intermediate (a correct
-linear→linear average) and the present pass performs the sole sRGB encode
-afterward — so the resolve step can never double-encode. #156 flips this on
-(`MSAA_SAMPLE_COUNT_PREF = 4`); see §"MSAA re-enabled on the linear
-intermediate" below.
-
-**Sprint 6 double-encode, closed by construction.** The v0.9.1 CHANGELOG noted
-an MSAA-resolve-into-sRGB step double-applying encoding
-(`srgb_encode(srgb_to_linear(c))`) on macOS Metal. With a linear intermediate
-there is no sRGB texture in the compositing path to decode/re-encode, so the
-double-encode is structurally impossible — not merely patched.
+50% alpha over black is the linear midpoint (byte ~128).
 
 ### MSAA re-enabled on the linear intermediate (#156)
 
-The UI pass runs at `sample_count = 4` (`MSAA_SAMPLE_COUNT_PREF = 4` in
-`render/mod.rs`), degrading to `1` on adapters that don't advertise 4× MSAA on
-[`INTERMEDIATE_FORMAT`] (`pick_sample_count`, probed against
-`adapter.get_texture_format_features` at `Renderer::new`; the effective count
-is logged on init and exposed via `Renderer::sample_count`).
+The UI pass uses 4× when the adapter supports it on `Rgba8Unorm` and supports
+the disabled-layer pass's per-sample shading. Otherwise it uses 1×.
+`Renderer::new` keeps that sample count when selecting storage and requires
+resolve support on the sRGB candidate at 4×. The multisampled view and
+its resolve target share a format, and the renderer retains the format and
+sample count across resize.
 
 **History.** Sprint 5 added 4× MSAA with no StoneSketch upstream parent (the
 reference HUD pipeline runs at `sample_count = 1`). Sprint 6 (#93) pinned it
@@ -629,18 +615,10 @@ against the sRGB swapchain (matching-format resolve — legal under wgpu, since
 format) but was superseded before landing when #135/#155 replaced the
 compositing target with the **linear** intermediate described above.
 
-**Why it's safe now.** With every lane compositing into `Rgba8Unorm`
-(non-sRGB) and the sole sRGB encode isolated in the present pass, the MSAA
-resolve is a **plain linear→linear average** — there is no sRGB texture in the
-compositing path to decode or re-encode, so the double-encode failure mode
-Sprint 6 fixed by disabling MSAA is now structurally impossible, not merely
-avoided. `crates/wgpu/tests/msaa_no_regression.rs` (Lavapipe `gpu-tests`
-lane) proves this on a real GPU: a 4×-MSAA-resolved clear matches its
-single-sample reference byte-for-byte (MSAA changes coverage, not color), the
-#149/#155 authored-sRGB-0.5→byte-~55 linear-intermediate invariant survives
-the resolve, and running the resolved result through the real `present.wgsl`
-re-encodes it back to ~byte 128 (sRGB 0.5 round-trips to itself across the full
-MSAA-resolve-then-present chain).
+**GPU coverage.** `msaa_no_regression.rs` exercises the linear storage path.
+`render/precision_opaque_gpu.rs` exercises both formats through the production
+frame. See the [native GPU probe](../studies/precision-464/production-canvas.md#native-window-frame)
+for the measured display bytes and reproduction commands.
 
 **Slug pipeline.** `SlugAdapter::new` takes a `sample_count` parameter and
 builds its `MultisampleState` at the pass's effective count, matching the UI

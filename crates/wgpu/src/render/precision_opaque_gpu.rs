@@ -1,6 +1,6 @@
-//! #464: an isolated opaque compatibility gate, not a production format switch.
-//! Uses the native lane dispatcher, resolve helper and present pipeline. No
-//! window, live surface, timing, disabled layer or backdrop migration is claimed.
+//! #464: native opaque storage, resolve, and present regression tests.
+//! Exercises the original resolve/transfer gate and the production native frame
+//! on a GPU texture in place of a window surface.
 
 use super::image::{upload_rgba8_srgb, ImageTextures};
 use super::offscreen::OffscreenRenderer;
@@ -303,41 +303,44 @@ impl OpaqueFrame {
     }
 
     fn raw(&self, host: &OffscreenRenderer) -> Vec<u8> {
-        // Texture-to-buffer copies preserve storage bytes without a decode or
-        // encode. Keep this separate from the display-byte harness target.
-        assert_eq!(W * 4 % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT, 0);
-        let buffer = host.device().create_buffer(&wgpu::BufferDescriptor {
-            label: Some("#464 raw attachment bytes"),
-            size: (W * H * 4) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = host.device().create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            self.source.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(W * 4),
-                    rows_per_image: Some(H),
-                },
-            },
-            self.source.size(),
-        );
-        host.queue().submit([encoder.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
-        host.device()
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
-        rx.recv().unwrap().unwrap();
-        let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
-        buffer.unmap();
-        bytes
+        read_attachment(host.device(), host.queue(), &self.source)
     }
+}
+
+fn read_attachment(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
+    // Texture-to-buffer copies preserve storage bytes without a decode or
+    // encode. Keep this separate from the display-byte harness target.
+    let bytes_per_row = texture.width() * 4;
+    assert_eq!(bytes_per_row % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT, 0);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("#464 raw attachment bytes"),
+        size: u64::from(bytes_per_row) * u64::from(texture.height()),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(texture.height()),
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    rx.recv().unwrap().unwrap();
+    let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+    buffer.unmap();
+    bytes
 }
 
 fn pixel(bytes: &[u8], x: u32, y: u32) -> [u8; 4] {
@@ -506,4 +509,226 @@ fn opaque_scene_msaa_and_present_compatibility() {
             "records": records,
         })
     );
+}
+
+fn scoped_scene(theme: &crate::WgpuTheme, image: u64) -> Scene {
+    let mut scene = scene(theme, image);
+    let fill = |bounds, color| Quad {
+        rect: bounds,
+        fill: color,
+        corner_radii: CornerRadii::all(0.0),
+        stroke: None,
+    };
+    let group = rect(140.0, 52.0, 44.0, 40.0);
+    scene.push_clip_rounded(group, CornerRadii::all(12.0));
+    scene.push_clip_rounded(rect(148.0, 56.0, 32.0, 28.0), CornerRadii::all(8.0));
+    scene.push_layer_with_opacity(group, 0.5);
+    scene.quad(fill(group, Color::rgba(0.7, 0.3, 0.15, 1.0)));
+    scene.pop_layer();
+    scene.pop_clip();
+    scene.pop_clip();
+
+    let hidden = rect(144.0, 96.0, 30.0, 24.0);
+    scene.push_layer_with_opacity(hidden, 0.0);
+    scene.quad(fill(hidden, Color::rgba(1.0, 0.0, 0.0, 1.0)));
+    scene.pop_layer();
+
+    scene.quad(fill(
+        rect(112.0, 96.0, 24.0, 28.0),
+        Color::rgba(1.0, 1.0, 1.0, 1.0),
+    ));
+    scene.backdrop(Backdrop {
+        rect: rect(96.0, 100.0, 32.0, 20.0),
+        corner_radii: CornerRadii::all(0.0),
+        blur_radius: 4.0,
+        tint: Color::rgba(0.0, 0.0, 0.0, 0.0),
+    });
+    scene
+}
+
+#[test]
+fn native_frame_preserves_dark_elevation_with_clips_blur_layers_and_resize() {
+    pollster::block_on(async {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::VULKAN
+        };
+        let instance = wgpu::Instance::new(descriptor);
+        let adapter = instance
+            .request_adapter(&Default::default())
+            .await
+            .expect("#464 native adapter");
+        let (device, queue) = adapter.request_device(&device_descriptor()).await.unwrap();
+        let info = adapter.get_info();
+        let candidate_features = adapter.get_texture_format_features(CANDIDATE);
+        let preferred_samples = pick_sample_count(
+            adapter
+                .get_texture_format_features(INTERMEDIATE_FORMAT)
+                .flags,
+            MSAA_SAMPLE_COUNT_PREF,
+            adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING),
+        );
+
+        let theme = crate::WgpuTheme::dark();
+        let bitmap = BitmapTextSystem::new();
+        #[cfg(feature = "slug")]
+        let mut fonts = mikui_text::CompositeTextSystem::new();
+        #[cfg(feature = "slug")]
+        let face = fonts
+            .register_sfnt_face(
+                Arc::from(
+                    include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf").as_slice(),
+                ),
+                0,
+            )
+            .unwrap();
+
+        // Always exercise the copy-based 1x compositor, plus the production
+        // sample-indexed path when the adapter supports it.
+        for samples in
+            std::iter::once(1).chain((preferred_samples > 1).then_some(preferred_samples))
+        {
+            for use_slug in [false, true] {
+                if use_slug && !cfg!(feature = "slug") {
+                    continue;
+                }
+                let text: &dyn TextSystem = &bitmap;
+                #[cfg(feature = "slug")]
+                let text: &dyn TextSystem = if use_slug { &fonts } else { text };
+
+                let mut reference = Vec::new();
+                for output in [
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    wgpu::TextureFormat::Bgra8UnormSrgb,
+                ] {
+                    let config = wgpu::SurfaceConfiguration {
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        format: output,
+                        color_space: wgpu::SurfaceColorSpace::Auto,
+                        width: W,
+                        height: H,
+                        present_mode: wgpu::PresentMode::Fifo,
+                        alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                        view_formats: vec![],
+                        desired_maximum_frame_latency: 2,
+                    };
+                    let selected =
+                        pick_intermediate_format(&config, false, samples, candidate_features);
+                    assert_eq!(selected, CANDIDATE, "{info:?} {samples}x");
+                    for storage in [INTERMEDIATE_FORMAT, selected] {
+                        let mut frame = NativeFrame::new(
+                            device.clone(),
+                            queue.clone(),
+                            output,
+                            false,
+                            storage,
+                            samples,
+                            (W, H),
+                        );
+                        #[cfg(feature = "slug")]
+                        if use_slug {
+                            frame.slug_font_id = Some(face);
+                        }
+                        frame.set_clear_color(theme.tokens.surface);
+                        let image = upload_rgba8_srgb(&device, &queue, 1, 1, &[72, 131, 197, 255]);
+                        let handle = frame.image_textures.register_host_texture(&device, &image);
+
+                        for (width, height) in [(W, H), (W + 64, H + 16)] {
+                            if width != W {
+                                frame.resize(width, height);
+                            }
+                            let mut scene = scoped_scene(&theme, handle);
+                            scene.viewport = Size::new(width as f32, height as f32);
+                            let target = device.create_texture(&wgpu::TextureDescriptor {
+                                label: Some("#464 native frame output"),
+                                size: wgpu::Extent3d {
+                                    width,
+                                    height,
+                                    depth_or_array_layers: 1,
+                                },
+                                mip_level_count: 1,
+                                sample_count: 1,
+                                dimension: wgpu::TextureDimension::D2,
+                                format: output,
+                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                    | wgpu::TextureUsages::COPY_SRC,
+                                view_formats: &[],
+                            });
+                            validate_layer_primitives(&scene.primitives).unwrap();
+                            let view = target.create_view(&Default::default());
+                            queue.submit([frame.encode(&scene, text, &view)]);
+                            let mut bytes = read_attachment(&device, &queue, &target);
+                            if output == wgpu::TextureFormat::Bgra8UnormSrgb {
+                                for offset in (0..bytes.len()).step_by(4) {
+                                    bytes.swap(offset, offset + 2);
+                                }
+                            }
+                            let pixel = |x, y| {
+                                let offset = ((y * width + x) * 4) as usize;
+                                <[u8; 4]>::try_from(&bytes[offset..offset + 4]).unwrap()
+                            };
+                            let [surface, halo, card] =
+                                [pixel(8, 8), pixel(72, 88), pixel(72, 72)].map(|p| p[0]);
+                            eprintln!("#464 native {info:?} {storage:?} → {output:?} {samples}x slug={use_slug} {width}x{height}: surface={surface} halo={halo} card={card}");
+                            assert!(bytes.iter().skip(3).step_by(4).all(|&alpha| alpha == 255));
+                            assert_eq!(pixel(152, 108), pixel(8, 8), "zero opacity");
+                            assert_eq!(pixel(145, 68), pixel(8, 8), "inner rounded clip");
+                            assert_eq!(pixel(149, 57), pixel(8, 8), "rounded corner");
+                            assert_eq!(pixel(156, 28), [0, 255, 0, 255], "paint order");
+                            assert!(
+                                (32..210).contains(&pixel(110, 108)[0]),
+                                "blur samples across the edge"
+                            );
+                            assert!(
+                                pixel(113, 108)[0] < 250,
+                                "blur composites over the white side"
+                            );
+
+                            if storage == CANDIDATE {
+                                assert!(surface.abs_diff(10) <= 1 && surface < halo && halo < card);
+                                for (actual, expected) in
+                                    pixel(158, 68).into_iter().zip([94u8, 43, 24, 255])
+                                {
+                                    assert!(
+                                        actual.abs_diff(expected) <= 2,
+                                        "disabled group opacity: {:?}",
+                                        pixel(158, 68)
+                                    );
+                                }
+                                for (actual, expected) in
+                                    pixel(168, 40).into_iter().zip([72u8, 131, 197, 255])
+                                {
+                                    assert!(actual.abs_diff(expected) <= 1, "image transfer");
+                                }
+                                assert!(
+                                    (32..=55).any(|y| (28..=112).any(|x| pixel(x, y)[0] > 80)),
+                                    "text pixels"
+                                );
+                            } else {
+                                assert_eq!(surface, halo, "legacy control");
+                            }
+                            if output == wgpu::TextureFormat::Rgba8Unorm {
+                                reference.push(bytes);
+                            } else {
+                                let index =
+                                    2 * usize::from(storage == selected) + usize::from(width != W);
+                                assert!(
+                                    bytes
+                                        .iter()
+                                        .zip(&reference[index])
+                                        .all(|(a, b)| a.abs_diff(*b) <= 1),
+                                    "shader and attachment present transfer differ"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
 }
