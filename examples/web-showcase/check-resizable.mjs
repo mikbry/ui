@@ -480,12 +480,12 @@ async function run() {
         assert.equal(await value(), 65, 'release after the handback leaves keyboard sizing intact');
         await key('ArrowRight');
 
-        const pending = await center('horizontal');
-        await mouse('mousePressed', pending);
+        const pendingPoint = await center('horizontal');
+        await mouse('mousePressed', pendingPoint);
         assert.equal(await rootCaptureListeners(), 1);
         await evaluate('horizontal.remove(); splitTree.append(horizontal)');
         assert.equal(await rootCaptureListeners(), 0, 'detaching a pending offer removes its root listener');
-        await mouse('mouseReleased', pending);
+        await mouse('mouseReleased', pendingPoint);
 
         const point = await center('horizontal');
         await mouse('mousePressed', point);
@@ -538,19 +538,23 @@ async function run() {
     await evaluate(`(() => {
       window.horizontal = document.querySelector('.mikui-resizable[data-orientation=horizontal]');
       const host = document.createElement('div');
+      // The showcase's dimensions do not cross the new shadow boundary.
+      host.style.cssText = 'position:fixed;left:48px;top:80px;width:460px;height:190px;z-index:1000';
+      horizontal.style.width = '100%';
+      horizontal.style.height = '100%';
       horizontal.before(host);
       window.splitTree = host.attachShadow({ mode: 'closed' });
       splitTree.append(horizontal);
     })()`);
-    const pending = await center('horizontal');
-    await mouse('mousePressed', pending);
+    const pendingPoint = await center('horizontal');
+    await mouse('mousePressed', pendingPoint);
     assert.equal(await rootCaptureListeners(), 1);
     await evaluate(`document.getElementById('resizable-preview').open = false`);
     const deadlineDropped = Date.now() + 5000;
     while (await evaluate('horizontal.isConnected') && Date.now() < deadlineDropped) await delay(25);
     assert(await evaluate('!horizontal.isConnected'));
     assert.equal(await rootCaptureListeners(), 0, 'dropping a pending owner removes its root listener');
-    await mouse('mouseReleased', pending);
+    await mouse('mouseReleased', pendingPoint);
 
     const events = await evaluate('inputEvents');
     assert(events.some(e => e.trusted && e.key === 'ArrowRight' && e.prevented));
