@@ -5,7 +5,7 @@ use super::*;
 
 struct Drawers {
     owners: Vec<WebDrawer>,
-    _dialog: WebDialog,
+    dialog: WebDialog,
     stack: Rc<RefCell<OverlayStack>>,
 }
 
@@ -65,7 +65,7 @@ pub fn mount_drawers() -> Result<(), JsValue> {
     DRAWERS.with(|slot| {
         *slot.borrow_mut() = Some(Drawers {
             owners,
-            _dialog: dialog,
+            dialog,
             stack,
         });
     });
@@ -80,6 +80,20 @@ pub fn close_drawer(index: usize) -> bool {
 #[wasm_bindgen]
 pub fn open_drawer(index: usize) -> Result<bool, JsValue> {
     DRAWERS.with(|s| s.borrow().as_ref().unwrap().owners[index].open())
+}
+
+#[wasm_bindgen]
+pub fn open_covering_dialog() -> Result<bool, JsValue> {
+    DRAWERS.with(|s| {
+        let s = s.borrow();
+        let drawers = s.as_ref().unwrap();
+        let trigger = drawers.owners[0]
+            .element()
+            .query_selector("#cover-drawer")?
+            .unwrap()
+            .dyn_into()?;
+        drawers.dialog.open_from(&trigger)
+    })
 }
 
 #[wasm_bindgen]

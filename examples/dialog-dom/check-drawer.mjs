@@ -23,10 +23,13 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
     window.drawerClicks = 0;
     window.drawerPointerInputs = [];
     document.querySelector('#last-bottom').onclick = () => drawerClicks++;
-    for (const type of ['pointerdown', 'pointerup', 'gotpointercapture', 'lostpointercapture']) {
-      fixture.ownerDocument.addEventListener(type, event => {
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'gotpointercapture', 'lostpointercapture']) {
+      window.addEventListener(type, event => {
         if (event.target instanceof Element && event.target.closest('.mikui-drawer')) {
-          drawerPointerInputs.push([type, event.isTrusted]);
+          drawerPointerInputs.push({
+            type, trusted: event.isTrusted, kind: event.pointerType, id: event.pointerId,
+            button: event.button, buttons: event.buttons,
+          });
         }
       }, true);
     }
@@ -44,9 +47,8 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
     const { x, y, width, height } = await box(selector);
     return { x: x + width / 2, y: y + height / 2 };
   };
-  const mouse = (type, point) => send('Input.dispatchMouseEvent', {
-    type, ...point, button: 'left',
-    buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
+  const mouse = (type, point, button = 'left', buttons = type === 'mouseReleased' ? 0 : 1) => send('Input.dispatchMouseEvent', {
+    type, ...point, button, buttons, clickCount: 1,
   });
   const click = async selector => {
     const point = await center(selector);
@@ -107,6 +109,72 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   assert(!(await active('#trigger-bottom')), 'disabled opener cannot receive restoration');
   await evaluate(`${query('#trigger-bottom')}.disabled = false`);
 
+  const covering = '[data-covering-dialog]';
+  const coveringClose = `${covering} [data-dialog-close]`;
+  // The target's focus handler runs within native showModal, before open returns.
+  await evaluate(`
+    window.nestedOpen = false;
+    ${query(close('bottom'))}.autofocus = true;
+    ${query(close('bottom'))}.addEventListener('focus', function openNested() {
+      this.removeEventListener('focus', openNested);
+      nestedOpen = recipe.open_covering_dialog();
+    });
+  `);
+  await open('bottom');
+  assert(await evaluate('nestedOpen'), 'native focus opens Dialog from its Drawer opener');
+  assert.equal(await stack(), 2);
+  assert(await evaluate(`${query(covering)}.matches(':modal')`));
+  await focus('#cover-drawer');
+  assert(await active(coveringClose), 'native top layer keeps focus in nested Dialog');
+  await key('Tab');
+  assert(await active(coveringClose), 'shared Tab routing uses the native top modal');
+  await key('Escape');
+  assert.equal(await stack(), 1);
+  assert(!(await evaluate(`${query(covering)}.open`)));
+  assert(await active('#cover-drawer'), 'nested dismissal restores the exact Drawer opener');
+
+  // showModal throws when the host already opened this element nonmodally.
+  assert.equal(await evaluate(`(() => {
+    const dialog = ${query(covering)};
+    dialog.show();
+    try { recipe.open_covering_dialog(); }
+    catch (error) { return error.name; }
+  })()`), 'InvalidStateError');
+  assert.equal(await stack(), 1, 'failed open leaves the underlying stack intact');
+  assert(await evaluate(`${query(covering)}.open && !${query(covering)}.matches(':modal')`));
+  assert(await active('#cover-drawer'), 'failed open preserves focus');
+  await evaluate(`${query(covering)}.close();
+    ${query(covering)}.addEventListener('beforetoggle', function veto(event) {
+      this.removeEventListener('beforetoggle', veto);
+      event.preventDefault();
+    });`);
+  assert.equal(await evaluate('recipe.open_covering_dialog()'), false, 'native open veto rolls back');
+  assert.equal(await stack(), 1);
+  await evaluate(`
+    nestedOpen = false;
+    ${query(coveringClose)}.autofocus = true;
+    ${query(coveringClose)}.addEventListener('focus', function openNested() {
+      this.removeEventListener('focus', openNested);
+      nestedOpen = recipe.open_drawer(3);
+    });
+  `);
+  assert(await evaluate('recipe.open_covering_dialog()'), 'same Dialog can open after failure');
+  assert(await evaluate('nestedOpen'), 'native Dialog focus can open a Drawer programmatically');
+  assert.equal(await stack(), 3);
+  assert(await modal('right'));
+  await focus(coveringClose);
+  assert(await active(close('right')), 'native focus stays in the nested Drawer');
+  await key('Tab');
+  assert(await active('#input-right'), 'shared Tab routing uses the nested Drawer');
+  await key('Escape');
+  assert.equal(await stack(), 2);
+  assert(await active(coveringClose), 'nested Drawer restores Dialog focus');
+  await key('Escape');
+  assert(await active('#cover-drawer'));
+  await key('Escape');
+  assert.equal(await stack(), 0);
+  assert(await active('#trigger-bottom'));
+
   const viewport = await evaluate('({width:document.documentElement.clientWidth,height:document.documentElement.clientHeight})');
   for (const [index, side, expected] of [
     [0, 'bottom', [0, viewport.height - 200, viewport.width, 200]],
@@ -133,13 +201,62 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   await mouse('mouseReleased', { ...input, y: input.y + 100 });
   assert(await modal('bottom'), 'content gesture never arms Drawer drag');
   const touch = await center(handle('bottom'));
+  await evaluate('drawerPointerInputs.length = 0');
   await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch] });
   await send('Input.dispatchTouchEvent', {
     type: 'touchMove', touchPoints: [{ ...touch, y: touch.y + 90 }],
   });
+  assert(await evaluate(`drawerPointerInputs.some(event => event.type === 'gotpointercapture'
+    && event.trusted && event.kind === 'touch' && ${query(handle('bottom'))}.hasPointerCapture(event.id))`),
+  'trusted touch owns capture on the grip');
+  assert((await box(panel('bottom'))).y > viewport.height - 200, 'captured touch translates Drawer');
   await send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  assert(await evaluate(`drawerPointerInputs.some(event => event.type === 'pointercancel'
+    && event.trusted && event.kind === 'touch')`), 'Chrome delivered trusted touch cancellation');
   assert(await modal('bottom'), 'cancelled touch gesture stays open');
   assert.equal((await box(panel('bottom'))).y, viewport.height - 200);
+
+  const chordStart = await center(handle('bottom'));
+  const chordEnd = { ...chordStart, y: chordStart.y + 90 };
+  await evaluate('drawerPointerInputs.length = 0');
+  await mouse('mousePressed', chordStart);
+  await mouse('mouseMoved', chordEnd, 'none', 1);
+  const mousePointer = await evaluate(`drawerPointerInputs.find(event => event.type === 'gotpointercapture'
+    && event.trusted && event.kind === 'mouse')?.id`);
+  assert(Number.isInteger(mousePointer));
+  assert(await evaluate(`${query(handle('bottom'))}.hasPointerCapture(${mousePointer})`));
+  assert((await box(panel('bottom'))).y > viewport.height - 200, 'mouse drag is armed and translated');
+  await mouse('mousePressed', chordEnd, 'right', 3);
+  assert((await box(panel('bottom'))).y > viewport.height - 200, 'chord preserves drag while primary is held');
+  await mouse('mouseReleased', chordEnd, 'left', 2);
+  assert(await evaluate(`drawerPointerInputs.some(event => event.type === 'pointermove'
+    && event.trusted && event.kind === 'mouse' && event.buttons === 2)`),
+  'Chrome reports primary loss in the chord as a trusted move');
+  assert.equal((await box(panel('bottom'))).y, viewport.height - 200, 'primary loss clears translation immediately');
+  assert(!(await evaluate(`${query(handle('bottom'))}.hasPointerCapture(${mousePointer})`)));
+  await mouse('mouseReleased', chordEnd, 'right', 0);
+  assert(await evaluate(`drawerPointerInputs.some(event => event.type === 'pointerup'
+    && event.trusted && event.kind === 'mouse' && event.button === 2 && event.buttons === 0)`),
+  'Chrome delivered the final nonprimary pointerup');
+  assert.equal(await stack(), 1, 'final nonprimary release leaves Drawer open');
+  assert(await modal('bottom'));
+
+  // A host can consume the chord move before it reaches the Drawer.
+  await mouse('mousePressed', chordStart);
+  await mouse('mouseMoved', chordEnd, 'none', 1);
+  await mouse('mousePressed', chordEnd, 'right', 3);
+  await evaluate(`window.addEventListener('pointermove', function consumeChordMove(event) {
+    if (event.isTrusted && event.buttons === 2) {
+      window.removeEventListener('pointermove', consumeChordMove, true);
+      event.stopPropagation();
+    }
+  }, true)`);
+  await mouse('mouseReleased', chordEnd, 'left', 2);
+  assert((await box(panel('bottom'))).y > viewport.height - 200, 'consumed move leaves a translated drag');
+  await mouse('mouseReleased', chordEnd, 'right', 0);
+  assert.equal(await stack(), 1, 'nonprimary pointerup alone cancels instead of settling');
+  assert.equal((await box(panel('bottom'))).y, viewport.height - 200);
+
   await drag('bottom', 0, 90, async () => {
     assert((await box(panel('bottom'))).y > viewport.height - 200, 'captured move projects translation');
     await evaluate('recipe.transient_drawer_coverage()');
@@ -191,5 +308,5 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   assert.equal(await evaluate('observers.size'), 0);
   assert.equal(await evaluate(`registrations.slice(drawerListenerStart)
     .filter(r => r.active).length`), 0);
-  assert(await evaluate(`drawerPointerInputs.some(([type, trusted]) => type === 'gotpointercapture' && trusted)`));
+  assert(await evaluate(`drawerPointerInputs.some(event => event.type === 'gotpointercapture' && event.trusted)`));
 }

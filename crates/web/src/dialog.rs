@@ -121,7 +121,7 @@ impl Layer {
             if detached {
                 finish(&owner, DialogCloseRequest::Unmount, None);
             } else if let Ok(mut p) = owner.try_borrow_mut() {
-                if p.model.is_open() {
+                if p.model.is_open() || p.opening.is_some() {
                     if let Err(error) = p.refresh() {
                         web_sys::console::error_1(&error);
                     }
@@ -341,7 +341,7 @@ impl WebDialogLayer {
                 finish(&owner, request, None);
             },
         )?;
-        layer.listen(document.clone().into(), "focusin", true, |layer, _| {
+        layer.listen(document.clone().into(), "focus", true, |layer, _| {
             if !layer.restoring.get() {
                 layer.refresh();
             }
@@ -433,6 +433,7 @@ struct Projection {
     opener: Option<Identity>,
     trigger: Option<HtmlElement>,
     life: u64,
+    opening: Option<DialogOpenReason>,
     disposed: bool,
     callback: Option<CloseCallback>,
 }
@@ -499,6 +500,17 @@ impl Projection {
         let Modal::Drawer { side, .. } = self.model else {
             return None;
         };
+        if pointer.pointer_type() == "mouse" {
+            let primary_release = release && pointer.button() == 0 && pointer.buttons() == 0;
+            if !primary_release && pointer.buttons() & 1 == 0 {
+                // In a chord, releasing the primary button arrives as a move.
+                self.cancel_drag();
+                return None;
+            }
+            if release && !primary_release {
+                return None;
+            }
+        }
         if !self.live() || !self.dialog.open() || self.bounds().is_err() {
             self.cancel_drag();
         }
@@ -552,13 +564,17 @@ impl Projection {
         self.layer.restoring.set(false);
     }
     fn refresh(&mut self) -> Result<(), JsValue> {
+        if self.opening.is_some() && !self.model.is_open() && self.dialog.matches(":modal")? {
+            self.commit_open()?;
+            return Ok(());
+        }
         if !self.model.is_open() {
             return Ok(());
         }
         self.controls()?;
         let bounds = self.bounds()?;
         self.refresh_model(bounds);
-        if self.layer.stack.borrow().top_node() == Some(self.node) {
+        if self.opening.is_none() && self.layer.stack.borrow().top_node() == Some(self.node) {
             let active = self.layer.document.active_element();
             if !active.as_ref().is_some_and(|e| {
                 e == self.dialog.as_ref()
@@ -603,8 +619,8 @@ impl Projection {
         self.focus(stops[next]);
         Ok(())
     }
-    fn open(&mut self, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
-        if self.disposed || self.model.is_open() {
+    fn prepare_open(&mut self, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
+        if self.disposed || self.model.is_open() || self.opening.is_some() {
             return Ok(false);
         }
         if !self.live() {
@@ -641,40 +657,53 @@ impl Projection {
                 return_focus: opener.as_ref().map(|(id, _)| *id),
             }
         };
-        let before = if matches!(self.model, Modal::Drawer { .. }) {
-            Some(self.bounds()?)
-        } else {
-            None
-        };
-        self.dialog.show_modal()?;
-        if let Err(error) = self.controls() {
-            self.dialog.close();
-            return Err(error);
+        if matches!(self.model, Modal::Drawer { .. }) {
+            self.bounds()?;
         }
-        let bounds = before.unwrap_or_else(|| rect(&self.dialog));
+        self.life = self.life.checked_add(1).expect("Dialog life exhausted");
+        self.opening = Some(reason);
+        self.opener = opener;
+        Ok(true)
+    }
+
+    fn commit_open(&mut self) -> Result<bool, JsValue> {
+        if self.model.is_open() {
+            return Ok(true);
+        }
+        let Some(reason) = self.opening else {
+            return Ok(false);
+        };
+        self.controls()?;
+        let bounds = self.bounds()?;
         let opened = self.model.open(
             &mut self.layer.stack.borrow_mut(),
             reason,
             bounds,
             self.controls.iter().map(|(id, _)| *id).collect(),
         );
-        let Some(opened) = opened else {
-            self.controls.clear();
-            self.dialog.close();
+        if opened.is_none() {
             return Ok(false);
-        };
-        self.life = self.life.checked_add(1).expect("Dialog life exhausted");
-        self.opener = opener;
+        }
         self.expanded(true);
-        let initial = self
-            .controls
-            .iter()
-            .find(|(id, _)| *id == opened.focus)
-            .map(|(_, e)| e.clone())
-            .unwrap_or_else(|| self.dialog.clone().unchecked_into());
-        self.focus(&initial);
         Ok(true)
     }
+
+    fn complete_open(&mut self) -> Result<bool, JsValue> {
+        if !self.dialog.matches(":modal")? || !self.commit_open()? {
+            return Ok(false);
+        }
+        self.opening = None;
+        if self.layer.stack.borrow().top_node() == Some(self.node) {
+            let initial = self
+                .controls
+                .first()
+                .map(|(_, e)| e.clone())
+                .unwrap_or_else(|| self.dialog.clone().unchecked_into());
+            self.focus(&initial);
+        }
+        Ok(true)
+    }
+
     fn refresh_model(&self, bounds: Rect) {
         self.model.refresh(
             &mut self.layer.stack.borrow_mut(),
@@ -738,6 +767,7 @@ impl Projection {
         self.dialog.close();
         self.layer.restoring.set(false);
         self.expanded(false);
+        self.opening = None;
         self.opener = None;
         self.controls.clear();
         if let Some(target) = closed
@@ -781,6 +811,48 @@ impl Projection {
         }
         Some(closed)
     }
+}
+
+fn open(owner: &Rc<RefCell<Projection>>, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
+    let layer = owner
+        .try_borrow()
+        .map_err(|_| JsValue::from_str("Dialog transition in progress"))?
+        .layer
+        .clone();
+    layer.refresh();
+    let (dialog, life) = {
+        let mut p = owner
+            .try_borrow_mut()
+            .map_err(|_| JsValue::from_str("Dialog transition in progress"))?;
+        if !p.prepare_open(trigger)? {
+            return Ok(false);
+        }
+        (p.dialog.clone(), p.life)
+    };
+    // showModal adds this dialog to the native top layer before dispatching
+    // focus. Leave the owner available so the focus listener, or a nested
+    // open's layer refresh, can commit this entry before the nested entry.
+    let shown = dialog.show_modal();
+    let mut p = owner.borrow_mut();
+    if p.life != life || p.opening.is_none() {
+        return shown.map(|()| true);
+    }
+    let completed = shown.and_then(|()| p.complete_open());
+    if !matches!(completed, Ok(true)) {
+        if p.model.is_open() {
+            p.close(Dismissal::Request(DialogCloseRequest::Programmatic));
+        } else {
+            // Leave any preexisting nonmodal native state alone if showModal
+            // threw. A native modal that failed projection must be dismissed.
+            if dialog.matches(":modal").unwrap_or(false) {
+                dialog.close();
+            }
+            p.opening = None;
+            p.opener = None;
+            p.controls.clear();
+        }
+    }
+    completed
 }
 // All application notifications run after committing state, applying focus,
 // and releasing RefCell borrows. Reentry gets a fresh life immediately.
@@ -952,6 +1024,7 @@ impl WebDialog {
             opener: None,
             trigger: trigger.clone(),
             life: 0,
+            opening: None,
             disposed: false,
             callback: None,
         }));
@@ -977,11 +1050,8 @@ impl WebDialog {
                 if !event.default_prevented()
                     && layer.dispatch_top.get(event.unchecked_ref()).as_string() == layer.token()
                 {
-                    layer.refresh();
-                    if let Ok(mut p) = p.try_borrow_mut() {
-                        if let Err(error) = p.open(Some(trigger.clone())) {
-                            web_sys::console::error_1(&error);
-                        }
+                    if let Err(error) = open(p, Some(trigger.clone())) {
+                        web_sys::console::error_1(&error);
                     }
                 }
             })?;
@@ -1116,12 +1186,7 @@ impl WebDialog {
         self.open_with(Some(trigger.clone()))
     }
     fn open_with(&self, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
-        let layer = self.projection.borrow().layer.clone();
-        layer.refresh();
-        self.projection
-            .try_borrow_mut()
-            .map_err(|_| JsValue::from_str("Dialog transition in progress"))?
-            .open(trigger)
+        open(&self.projection, trigger)
     }
     /// Explicitly refresh after host content/eligibility changes. An observer
     /// also refreshes on DOM mutations; focus is repaired only at the top.
