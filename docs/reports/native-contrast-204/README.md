@@ -131,16 +131,10 @@ for those labels, 7:1 for its other text pairs, and 3:1 for borders/focus.
 Disabled SFNT ink peaks differ from bitmap peaks because of actual coverage.
 The report does not turn these fixture thresholds into an all-widget promise.
 
-[Standard at scale 1](sfnt-true-1-standard.png),
-[High at scale 1](sfnt-true-1-high.png), and
-[High at scale 2](sfnt-true-2-high.png) are direct Metal readbacks.
-The scale-2 invalid focus and selection capture is shown below:
-
-![Real Metal scale-2 invalid focus and selection](sfnt-true-2-selected-high.png)
-
-Exact readings are in [measurements.json](measurements.json). Final command
-results are in [validation.json](validation.json), and changed-source input
-hashes are in [source-sha256.json](source-sha256.json).
+The Metal reproduction command writes the standard and high contrast captures,
+including the scale-2 invalid focus and selection state, to its local
+validation directory. Command results remain in [validation.json](validation.json)
+and source input hashes in [source-sha256.json](source-sha256.json).
 The tests assert actual selected colors and ratios, exact pixel restoration
 for default and custom themes, input-state preservation, unchanged hit
 rectangles and keyboard focus, and geometry equality after removing only

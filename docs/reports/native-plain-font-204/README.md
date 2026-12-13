@@ -133,9 +133,8 @@ the same GPU harness; attempting to configure the bitmap ID as a plain SFNT
 face fails and leaves its readback bytes unchanged. The crab's visible boxed
 placeholder remains present in the mixed positioned text.
 
-Retained idle-focus readbacks: [authored 1×](1-authored.png),
-[plain 1×](1-plain.png), [authored 2×](2-authored.png),
-[plain 2×](2-plain.png). The table above measures the keyboard-focused CPU
+The capture command below generates authored and plain idle-focus readbacks at
+both scales. The table above measures the keyboard-focused CPU
 integration route; these independent GPU captures start without keyboard
 focus. They are offscreen GPU output, not owned-window screenshots or a
 physical keyboard/VoiceOver session. Focus and scaled pointer dispatch are
@@ -183,10 +182,10 @@ boundary, and the existing bitmap renderer/fonts remain unchanged.
 ## Validation and scope
 
 All **51 distinct commands passed**. Exact commands/results are recorded in
-[`validation.json`](validation.json), focused output in
-[`measurements.json`](measurements.json), and input hashes in
-[`source-sha256.json`](source-sha256.json); logs and
-optional readback captures live under `target/native-plain-font-validation`.
+[`validation.json`](validation.json), with input hashes in
+[`source-sha256.json`](source-sha256.json). Focused output comes from the test
+commands above. Keep logs and optional readback captures under
+`target/native-plain-font-validation`.
 The isolated Cargo target uses two build jobs, no incremental compilation and
 no dev/test debug information. No shared cache, private ref, commit, push or
 public state write is needed.
