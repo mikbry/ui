@@ -63,7 +63,9 @@ impl RetainedLayout {
             return None;
         }
         let mut context = root.clone();
-        // Root order is assembly state, not an input to a leaf's projection.
+        // Root membership/order is assembly state, not an input to a leaf's
+        // projection. Insertions project new generational IDs while keeping
+        // unaffected leaves, including their selectable/action identities.
         context.children.clear();
         let context = (context, size);
         if self.context.as_ref() != Some(&context) {
