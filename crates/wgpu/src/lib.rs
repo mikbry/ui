@@ -128,6 +128,8 @@ pub mod latin_text;
 
 #[cfg(feature = "opentype-shaping")]
 pub mod bidi_text;
+#[cfg(feature = "opentype-shaping")]
+pub mod retained_label;
 
 mod rich_text;
 mod tessellation;
