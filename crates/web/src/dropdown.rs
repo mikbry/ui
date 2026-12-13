@@ -72,7 +72,13 @@ impl WebDropdownLayer {
                     if name == "resize" || name == "scroll" {
                         return p.place();
                     }
-                    let target = event.target().and_then(|t| t.dyn_into::<Node>().ok());
+                    // A capture listener may have opened a peer since this
+                    // focus event was dispatched.
+                    let target = if name == "focusin" {
+                        layer.document.active_element().map(Into::into)
+                    } else {
+                        event.target().and_then(|t| t.dyn_into::<Node>().ok())
+                    };
                     let inside = target.as_ref().is_some_and(|t| p.root.contains(Some(t)));
                     let hit = inside.then_some(p.node);
                     let dismiss = if name == "pointerdown" {

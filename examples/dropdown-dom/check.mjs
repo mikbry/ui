@@ -190,8 +190,26 @@ async function run() {
         assert(!await open(11) && !await open(12) && await active('#nested-peer button'),
           'Escape restores the live peer trigger without resurfacing the displaced owner');
       }
+      await focus('#nested button'); await key('ArrowDown');
+      await evaluate(`(() => {
+        const first = document.querySelector(${JSON.stringify(childRow(branch, 1))});
+        window.peerCapture = null;
+        const openPeer = event => {
+          if (event.target !== first) return;
+          window.removeEventListener('focusin', openPeer, true);
+          peerCapture = {trusted: event.isTrusted, active: document.activeElement === first};
+          document.querySelector('#nested-peer button').click();
+        };
+        window.addEventListener('focusin', openPeer, true);
+      })()`);
+      await key('ArrowRight');
+      assert.deepEqual(await evaluate('peerCapture'), {trusted:true, active:true});
+      assert(!await open(11) && await open(12) && await active(row('nested-peer', 0)),
+        'the displaced focus event cannot close the peer that took focus during capture');
+      await key('Escape');
+      assert(!await open(12) && await active('#nested-peer button'));
       assert.equal(await actions(), '');
-      console.log('PASS peer takes ownership during root and child focus transfers');
+      console.log('PASS peer takes ownership during root, child and capture-phase focus transfers');
     }
     if (runs('focus-redirect')) {
       const peerBranch = row('nested-peer', 0);
