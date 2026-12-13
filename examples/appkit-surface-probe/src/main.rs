@@ -340,17 +340,15 @@ fn surface(args: Vec<String>) {
         assert_eq!(draw("restore").logical, first.logical);
         assert_eq!(surface.frames, 17);
         assert_eq!(surface.configurations, 17);
-        // Bounded observation also redraws a changed actual size while the
-        // operator examines the window. No scheduler or tracking-mode claim.
+        // The scripted frames already consumed the latest size. Subsequent
+        // frames follow the owner's coalesced AppKit notifications.
+        host.take_redraw_request();
         let deadline = Instant::now() + Duration::from_millis(if interactive { 5000 } else { 100 });
-        let mut last = child.metrics();
         while Instant::now() < deadline {
             host.pump(Duration::from_millis(20));
             child.assert_attached(&original);
-            if child.metrics() != last {
-                if let Some(metrics) = surface.frame("observed-change", round, require_retina) {
-                    last = metrics;
-                }
+            if host.take_redraw_request() {
+                surface.frame("observed-change", round, require_retina);
             }
         }
         println!("surface_probe round {round}: frames={} configurations={}; attached host ownership preserved", surface.frames, surface.configurations);

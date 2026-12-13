@@ -1,0 +1,390 @@
+use super::{
+    assert_main_thread, class, class_addMethod, from_objc_bool, ns_string, objc_allocateClassPair,
+    objc_msgSend, objc_registerClassPair, sel, send0, send0_rect, send1, shared_application,
+    to_objc_bool, AutoreleasePool, Id, NSRect, ObjcBool, Sel,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::{self, NonNull};
+use std::rc::Rc;
+use std::sync::Once;
+
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {
+    static NSWindowDidResizeNotification: Id;
+    static NSWindowDidChangeBackingPropertiesNotification: Id;
+    static NSWindowDidEndLiveResizeNotification: Id;
+    static NSWindowDidChangeOcclusionStateNotification: Id;
+    static NSWindowWillCloseNotification: Id;
+}
+
+#[repr(C)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+
+#[derive(Default)]
+struct Events {
+    redraw: Cell<bool>,
+    closed: Cell<bool>,
+}
+
+thread_local! {
+    static WINDOW_EVENTS: RefCell<HashMap<Id, Rc<Events>>> = RefCell::default();
+}
+
+extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
+    with_window_events(notification, |events| events.redraw.set(true));
+}
+
+extern "C" fn will_close(_observer: Id, _selector: Sel, notification: Id) {
+    with_window_events(notification, |events| events.closed.set(true));
+}
+
+fn with_window_events(notification: Id, update: impl FnOnce(&Events)) {
+    let window: Id = unsafe { send0(notification, sel("object")) };
+    let _ = WINDOW_EVENTS.try_with(|windows| {
+        if let Some(events) = windows.borrow().get(&window) {
+            update(events);
+        }
+    });
+}
+
+fn observer_class() -> Id {
+    static REGISTER: Once = Once::new();
+    const NAME: &str = "MikuiNativeWindowObserver";
+    REGISTER.call_once(|| unsafe {
+        let observer =
+            objc_allocateClassPair(class("NSObject"), c"MikuiNativeWindowObserver".as_ptr(), 0);
+        assert!(!observer.is_null(), "could not allocate {NAME}");
+        assert!(from_objc_bool(class_addMethod(
+            observer,
+            sel("mikuiWindowNeedsRedraw:"),
+            needs_redraw as *const c_void,
+            c"v@:@".as_ptr(),
+        )));
+        assert!(from_objc_bool(class_addMethod(
+            observer,
+            sel("mikuiWindowWillClose:"),
+            will_close as *const c_void,
+            c"v@:@".as_ptr(),
+        )));
+        objc_registerClassPair(observer);
+    });
+    class(NAME)
+}
+
+fn check_size([width, height]: [f64; 2]) {
+    assert!(
+        width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0,
+        "AppKit content dimensions must be finite and positive"
+    );
+}
+
+/// Content-view geometry observed from AppKit in a single main-thread turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowMetrics {
+    /// Width and height in AppKit points.
+    pub logical_size: [f64; 2],
+    /// Width and height in backing pixels, before rounding to a surface extent.
+    pub backing_size: [f64; 2],
+    /// The window's current ratio of backing pixels to AppKit points.
+    pub scale_factor: f64,
+    /// Whether AppKit is tracking a live resize of the view.
+    pub in_live_resize: bool,
+}
+
+/// An owned, initially hidden AppKit window with a stable content view.
+///
+/// Create and use the window on the macOS main thread. The host controls
+/// application launch, activation, menus and native event dispatch. AppKit
+/// notifications coalesce into redraw requests without calling host Rust
+/// code. From a host render turn, call [`Self::take_redraw_request`] and
+/// read [`AppKitContentView::metrics`] before configuring a surface. Hosts
+/// that render during native tracking must schedule their render turn in
+/// the relevant run-loop modes.
+///
+/// An unsafe surface adapter must preserve the window borrow until the GPU
+/// surface is destroyed. Dropping the owner closes the window and releases
+/// its native objects on the main thread.
+///
+/// ```no_run
+/// use mikui_native::appkit::AppKitWindow;
+///
+/// // Run on the main thread, with application setup and event dispatch
+/// // supplied by the host.
+/// let window = AppKitWindow::new("Preview", [120.0, 120.0], [640.0, 400.0]);
+/// window.show();
+/// // In a host render turn:
+/// if window.take_redraw_request() {
+///     let view = window.content_view();
+///     let metrics = view.metrics();
+///     assert!(metrics.scale_factor > 0.0);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use mikui_native::appkit::AppKitWindow;
+///
+/// let window = AppKitWindow::new("Preview", [0.0, 0.0], [640.0, 400.0]);
+/// std::thread::spawn(move || drop(window));
+/// ```
+pub struct AppKitWindow {
+    window: NonNull<c_void>,
+    content: NonNull<c_void>,
+    observer: Id,
+    center: Id,
+    events: Rc<Events>,
+}
+
+impl AppKitWindow {
+    /// Create a titled, closable, miniaturizable, resizable window.
+    ///
+    /// The origin and content size are in AppKit points. The shared
+    /// application is initialized if needed. The host handles launch and
+    /// activation policy.
+    ///
+    /// # Panics
+    ///
+    /// Panics off the main thread, for non-finite origins or non-positive
+    /// or non-finite sizes, or if AppKit fails to create the window.
+    pub fn new(title: &str, [x, y]: [f64; 2], content_size: [f64; 2]) -> Self {
+        assert_main_thread();
+        assert!(
+            x.is_finite() && y.is_finite(),
+            "AppKit origin must be finite"
+        );
+        check_size(content_size);
+        let [width, height] = content_size;
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            shared_application();
+            let observer_class = observer_class();
+            let allocated: Id = send0(class("NSWindow"), sel("alloc"));
+            let init: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, ObjcBool) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let window = init(
+                allocated,
+                sel("initWithContentRect:styleMask:backing:defer:"),
+                NSRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+                1 | 2 | 4 | 8, // titled, closable, miniaturizable, resizable
+                2,             // NSBackingStoreBuffered
+                to_objc_bool(false),
+            );
+            let window = NonNull::new(window).expect("AppKit could not create NSWindow");
+            // Close orders the window out. This owner balances the +1 from init.
+            send1::<_, ()>(
+                window.as_ptr(),
+                sel("setReleasedWhenClosed:"),
+                to_objc_bool(false),
+            );
+            let content: Id = send0(window.as_ptr(), sel("contentView"));
+            let Some(content) = NonNull::new(content) else {
+                send0::<()>(window.as_ptr(), sel("release"));
+                panic!("AppKit window has no content view");
+            };
+            send0::<Id>(content.as_ptr(), sel("retain"));
+            send1::<_, ()>(window.as_ptr(), sel("setTitle:"), ns_string(title));
+
+            let events = Rc::new(Events::default());
+            WINDOW_EVENTS
+                .with(|windows| windows.borrow_mut().insert(window.as_ptr(), events.clone()));
+            let observer: Id = send0(observer_class, sel("new"));
+            let center: Id = send0(class("NSNotificationCenter"), sel("defaultCenter"));
+            for name in [
+                NSWindowDidResizeNotification,
+                NSWindowDidChangeBackingPropertiesNotification,
+                NSWindowDidEndLiveResizeNotification,
+                NSWindowDidChangeOcclusionStateNotification,
+                NSWindowWillCloseNotification,
+            ] {
+                let action = if name == NSWindowWillCloseNotification {
+                    sel("mikuiWindowWillClose:")
+                } else {
+                    sel("mikuiWindowNeedsRedraw:")
+                };
+                let add: unsafe extern "C" fn(Id, Sel, Id, Sel, Id, Id) =
+                    std::mem::transmute(objc_msgSend as *const ());
+                add(
+                    center,
+                    sel("addObserver:selector:name:object:"),
+                    observer,
+                    action,
+                    name,
+                    window.as_ptr(),
+                );
+            }
+            Self {
+                window,
+                content,
+                observer,
+                center,
+                events,
+            }
+        }
+    }
+
+    /// Show the window and make it key when the application is active.
+    ///
+    /// A closed window stays closed.
+    pub fn show(&self) {
+        if !self.is_closed() {
+            let _pool = AutoreleasePool::new();
+            unsafe {
+                send1::<_, ()>(
+                    self.window.as_ptr(),
+                    sel("makeKeyAndOrderFront:"),
+                    ptr::null_mut::<c_void>(),
+                );
+            }
+            self.request_redraw();
+        }
+    }
+
+    /// Close the window. The owner keeps its native references until drop.
+    pub fn close(&self) {
+        if !self.events.closed.replace(true) {
+            let _pool = AutoreleasePool::new();
+            unsafe { send0::<()>(self.window.as_ptr(), sel("close")) };
+        }
+    }
+
+    /// Whether the window has closed, including through AppKit's close button.
+    pub fn is_closed(&self) -> bool {
+        self.events.closed.get()
+    }
+
+    /// Request a content size in AppKit points. Read actual geometry from
+    /// the view after AppKit applies its constraints. A closed window stays
+    /// at its last size.
+    ///
+    /// # Panics
+    ///
+    /// Panics for non-positive or non-finite sizes.
+    pub fn set_content_size(&self, size: [f64; 2]) {
+        check_size(size);
+        if !self.is_closed() {
+            let _pool = AutoreleasePool::new();
+            let [width, height] = size;
+            unsafe {
+                send1::<_, ()>(
+                    self.window.as_ptr(),
+                    sel("setContentSize:"),
+                    Size { width, height },
+                )
+            };
+        }
+    }
+
+    /// Coalesce a redraw into the next host render turn and invalidate
+    /// the native view. Call on the main thread.
+    pub fn request_redraw(&self) {
+        if !self.is_closed() && !self.events.redraw.replace(true) {
+            let _pool = AutoreleasePool::new();
+            unsafe {
+                send1::<_, ()>(
+                    self.content.as_ptr(),
+                    sel("setNeedsDisplay:"),
+                    to_objc_bool(true),
+                )
+            };
+        }
+    }
+
+    /// Take one pending redraw. Explicit invalidation, show, resize,
+    /// backing changes, end of live resize and occlusion changes can
+    /// each schedule work. A closed window returns false.
+    pub fn take_redraw_request(&self) -> bool {
+        self.events.redraw.replace(false) && !self.is_closed()
+    }
+
+    /// Borrow the native content view for surface creation and measurement.
+    pub fn content_view(&self) -> AppKitContentView<'_> {
+        AppKitContentView(self)
+    }
+
+    /// Raw `NSWindow` pointer, valid on the main thread while this owner
+    /// lives. Native interop must preserve the owner's close/release policy
+    /// and leave the installed content view in place.
+    pub fn as_raw(&self) -> NonNull<c_void> {
+        self.window
+    }
+}
+
+impl Drop for AppKitWindow {
+    fn drop(&mut self) {
+        let _pool = AutoreleasePool::new();
+        self.close();
+        unsafe {
+            send1::<_, ()>(self.center, sel("removeObserver:"), self.observer);
+            let _ = WINDOW_EVENTS
+                .try_with(|windows| windows.borrow_mut().remove(&self.window.as_ptr()));
+            send0::<()>(self.observer, sel("release"));
+            send0::<()>(self.content.as_ptr(), sel("release"));
+            send0::<()>(self.window.as_ptr(), sel("release"));
+        }
+    }
+}
+
+/// A main-thread borrow of an owned AppKit window's content view.
+///
+/// ```compile_fail
+/// use mikui_native::appkit::AppKitWindow;
+///
+/// let window = AppKitWindow::new("Preview", [0.0, 0.0], [640.0, 400.0]);
+/// let view = window.content_view();
+/// drop(window);
+/// let _ = view.as_raw();
+/// ```
+pub struct AppKitContentView<'window>(&'window AppKitWindow);
+
+impl AppKitContentView<'_> {
+    /// Raw `NSView` pointer for an AppKit surface adapter. Any use of the
+    /// pointer must stay on the main thread within this borrow.
+    pub fn as_raw(&self) -> NonNull<c_void> {
+        self.0.content
+    }
+
+    /// Read content bounds, backing bounds and scale directly from AppKit.
+    pub fn metrics(&self) -> WindowMetrics {
+        let _pool = AutoreleasePool::new();
+        let view = self.as_raw().as_ptr();
+        unsafe {
+            let bounds = send0_rect(view, sel("bounds"));
+            let backing = convert_to_backing(view, bounds);
+            WindowMetrics {
+                logical_size: [bounds.width, bounds.height],
+                backing_size: [backing.width, backing.height],
+                scale_factor: send0(self.0.window.as_ptr(), sel("backingScaleFactor")),
+                in_live_resize: from_objc_bool(send0(view, sel("inLiveResize"))),
+            }
+        }
+    }
+}
+
+// A 32-byte NSRect return uses stret on Intel, as does send0_rect.
+unsafe fn convert_to_backing(view: Id, bounds: NSRect) -> NSRect {
+    let selector = sel("convertRectToBacking:");
+    #[cfg(target_arch = "aarch64")]
+    {
+        send1(view, selector, bounds)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        extern "C" {
+            fn objc_msgSend_stret();
+        }
+        let call: unsafe extern "C" fn(*mut NSRect, Id, Sel, NSRect) =
+            std::mem::transmute(objc_msgSend_stret as *const ());
+        let mut result = std::mem::MaybeUninit::uninit();
+        call(result.as_mut_ptr(), view, selector, bounds);
+        result.assume_init()
+    }
+}

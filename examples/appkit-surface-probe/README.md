@@ -1,5 +1,10 @@
 # AppKit surface attachment and resize probe (#676)
 
+The fixture uses [`mikui_native::appkit::AppKitWindow`](../../crates/native/src/macos/window.rs)
+for its window lifetime, content metrics and coalesced redraw notifications.
+The probe drives application launch and event dispatch, attaches its own
+rendering child, and drops the WGPU surface before the child and window.
+
 ## Host-owned view attachment proof
 
 ```sh
@@ -30,7 +35,7 @@ without repeating application launch setup. The host retains
 its targets after detach and destroys them only after all attachments end.
 
 `--host-smoke` needs no GPU. With surface disabled its normal/build dependency
-tree contains only this package. `--host-surface` uses the same scoped surface
+tree contains this package and the dependency-free `mikui-native` crate. `--host-surface` uses the same scoped surface
 adapter as the owned probe, targeting the attachment's nested rendering view.
 Its borrow prevents detach while a surface exists; current observed native
 bounds/backing metrics configure Metal. Real zero-size bounds skip GPU work;
@@ -94,7 +99,7 @@ owned lease restores its window snapshot and rejects commands after disposal;
 materials/foreground/container end before the host window. Only this fixture's
 window changes, apart from the existing standalone process launch policy.
 
-The handwritten proof has no normal/build dependencies with surface disabled.
+With surface disabled, the handwritten proof links only the local native crate.
 The installed-SDK audit checks both arm64 and Intel rectangle-return ABIs.
 Runtime transcripts, the window-only capture, regression results and actual
 host limitations are in the [chrome proof record](../../docs/reports/appkit-chrome-676/README.md).
@@ -116,8 +121,8 @@ python3 examples/appkit-surface-probe/tools/validate_text_input.py --mode matrix
 ```
 
 The default `surface` feature preserves the existing WGPU fixture. Building
-with `--no-default-features` gives the text proof a standard-library-only
-normal/build dependency tree, with neither winit nor `objc2`. The default
+with `--no-default-features` gives the text proof only the dependency-free
+`mikui-native` crate, with neither winit nor `objc2`. The default
 surface feature still uses WGPU's existing Metal dependencies.
 
 The proof uses a registered `NSView<NSTextInputClient>` subclass, with one
@@ -171,7 +176,7 @@ All 17 callbacks contain Rust panics and report a failure flag checked by the
 fixture. The installed SDK audit verifies 43 exact signatures, all installed
 callback encodings, range layout, runtime entry points and the arm64/Intel
 BOOL and rectangle-return differences. The validator also compiles/runs the
-same handwritten native modules with the standard library alone.
+same handwritten native modules, linking the local `mikui-native` crate.
 
 These are synthetic selector/responder checks against real native objects,
 independent of #605 accessibility projection and production winit integration.
@@ -234,8 +239,8 @@ The scripted nonzero stages require exactly 17 configurations and 17
 completed frames per attachment; failures are explicit, without retries
 that could conceal stale sizes or unavailable drawables.
 
-The bounded final observation period also draws when measured metrics
-change, and logs actual `NSView::inLiveResize`. Scripted `setContentSize:`
+In the final observation period, the probe consumes coalesced window
+redraw requests and logs actual `NSView::inLiveResize`. Scripted `setContentSize:`
 changes do not establish mouse-driven live-resize start/end callbacks or
 tracking-mode coverage. A zero backing extent skips configure/acquire/
 present; the fixture does not force a zero-sized native window. Surface
@@ -255,13 +260,10 @@ after detach and after another native event turn. They verify the original
 content/delegate/menu/policy identities, exact ordered child pointers, child
 parent/window/layer identity, and child-frame/host-bounds equality.
 
-`src/appkit.rs` is a private, standard-library-only FFI module. The raw
-handle adapter and WGPU calls live in `src/main.rs`. The executable does
-not depend on the shared renderer. Its complete Metal dependency graph
-still includes renderer-side Objective-C bindings; this is not a claim
-that WGPU's Metal implementation has no such dependencies. The native
-window/input library's dependency graph is unchanged and contains no
-`objc2` dependency.
+`src/appkit.rs` holds the probe's AppKit fixture and rendering-child lease.
+The raw handle adapter and WGPU calls live in `src/main.rs`. The
+dependency-free window owner lives in `mikui-native`. The surface build
+also includes the Objective-C bindings used by WGPU's Metal implementation.
 
 The selector inventory follows the installed public NSApplication,
 NSWindow, NSScreen, NSView, NSDate, NSArray, NSObject, CALayer and CAMetalLayer
@@ -271,8 +273,9 @@ NSSize argument), `setAutoresizingMask:` (void, NSUInteger), `frame`
 `bool` on arm64 and `i8` on Intel; NSInteger/NSUInteger are `isize`/`usize`,
 CGFloat is `f64`. NSRect returns use `objc_msgSend_stret` on x86_64; NSSize
 arguments and the 16-byte CGSize return (`drawableSize`) use ordinary
-message dispatch. Surface mode adds no custom callbacks. The separate text
-mode's callbacks and ABI audit are described above.
+message dispatch. The window owner observes AppKit notifications for
+redraw and close. The separate text mode's callbacks and ABI audit are
+described above.
 
 This is bounded standalone resize/reconfiguration evidence, with no
 wake/idle scheduler, arbitrary external host-loop, input/text or production

@@ -11,6 +11,7 @@ default = ["surface"]
 surface = ["dep:wgpu", "dep:pollster", "dep:raw-window-handle"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+mikui-native = { path = "../../crates/native" }
 wgpu = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 raw-window-handle = { version = "0.6.2", optional = true }
