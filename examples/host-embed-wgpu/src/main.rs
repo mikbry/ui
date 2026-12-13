@@ -3920,9 +3920,27 @@ mod tests {
             .iter()
             .find_map(|p| match p {
                 Primitive::Quad(q) if (q.rect.size.width - 220.0).abs() < 0.5 => Some(q.rect),
+                #[cfg(feature = "slug")]
+                Primitive::VectorPathWithBorder { fill, .. }
+                    if ((fill.path.bounds.max.x - fill.path.bounds.min.x)
+                        * fill.scale_px_per_unit
+                        - 220.0)
+                        .abs()
+                        < 0.5 =>
+                {
+                    Some(Rect::new(
+                        Point::new(fill.origin_px[0], fill.origin_px[1]),
+                        Size::new(
+                            (fill.path.bounds.max.x - fill.path.bounds.min.x)
+                                * fill.scale_px_per_unit,
+                            (fill.path.bounds.max.y - fill.path.bounds.min.y)
+                                * fill.scale_px_per_unit,
+                        ),
+                    ))
+                }
                 _ => None,
             })
-            .expect("the composed-menu panel's own background quad");
+            .expect("the composed-menu panel's own background paint");
         assert!(
             (panel_rect.origin.x - 24.0).abs() < 0.5,
             "the panel must align with the hint label's own left edge \

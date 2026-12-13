@@ -115,10 +115,19 @@ mod tests {
         let rect = Rect::new(Point::new(50.0, 50.0), Size::new(120.0, 80.0));
         let content = popover(&mut scene, rect, theme.panel_style());
 
+        #[cfg(not(feature = "slug"))]
         assert!(scene
             .primitives
             .iter()
             .any(|p| matches!(p, Primitive::Quad(_))));
+        #[cfg(feature = "slug")]
+        assert!(matches!(
+            &scene.primitives[1],
+            Primitive::VectorPathWithBorder { fill, border_color, .. }
+                if fill.origin_px == [rect.origin.x, rect.origin.y]
+                    && fill.fill_color == Some(theme.panel_style().fill)
+                    && *border_color == theme.panel_style().stroke.color
+        ));
         assert_eq!(content, rect.inset(theme.panel_style().padding));
     }
 
