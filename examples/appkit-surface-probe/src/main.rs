@@ -1,8 +1,10 @@
-//! Standalone #676 surface lifetime and resize proof. No shared renderer integration.
+//! Standalone #676 surface/resize, text-session and chrome proofs. No shared renderer integration.
 #[cfg(target_os = "macos")]
 mod appkit;
+mod chrome;
+mod text;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "surface"))]
 mod gpu {
     use super::appkit::{Child, MainThread, Metrics, Size};
     use raw_window_handle::{
@@ -192,15 +194,35 @@ mod gpu {
 
 #[cfg(target_os = "macos")]
 fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [mode] if mode == "--chrome-smoke" || mode == "--chrome-interactive")
+    {
+        appkit::chrome::run(args[0] == "--chrome-interactive");
+        return;
+    }
+    if args == ["--text-smoke"] {
+        appkit::text_input::run();
+        return;
+    }
+    #[cfg(feature = "surface")]
+    surface(args);
+    #[cfg(not(feature = "surface"))]
+    {
+        eprintln!("use --text-smoke or --chrome-smoke/--chrome-interactive; surface mode requires the surface feature");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "surface"))]
+fn surface(args: Vec<String>) {
     use appkit::{Child, Host, MainThread, Pool, Size};
     use std::time::{Duration, Instant};
-    let args: Vec<_> = std::env::args().skip(1).collect();
     assert!(
         args.iter().all(|arg| matches!(
             arg.as_str(),
             "--interactive" | "--smoke" | "--require-retina"
         )),
-        "use --interactive or --smoke, optionally --require-retina"
+        "use --text-smoke, or --interactive/--smoke optionally with --require-retina"
     );
     let interactive = args.iter().any(|arg| arg == "--interactive");
     assert!(

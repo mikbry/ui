@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import statistics
+from collections import Counter
 from pathlib import Path
 
 ID = "host-local-exact-region-feasibility-v1"
@@ -75,8 +76,12 @@ def check_memory(record, timing=False):
 
 
 def validate(raw):
-    require(raw["schema"] == "host-region-250/1" and raw["candidate"] == ID, "identity")
-    require(len(raw["quality_runs"]) == 4 and len(raw["timing_runs"]) == 3, "complete runs")
+    reconciled = raw["schema"] == "host-region-250/2"
+    require(raw["schema"] in ("host-region-250/1", "host-region-250/2") and raw["candidate"] == ID, "identity")
+    expected_timings = Counter({("Metal", True): 3})
+    if reconciled:
+        expected_timings[("Metal", False)] = 3
+    require(len(raw["quality_runs"]) == 4 and len(raw["timing_runs"]) == sum(expected_timings.values()), "complete runs")
     lanes = []
     for run in raw["quality_runs"]:
         header, records = run["header"], run["records"]
@@ -92,10 +97,13 @@ def validate(raw):
             require(record["selected_draws"] == selected(key[0], key[4], key[2], key[5], key[6], key[1]), "quality dispatch")
             check_memory(record)
     require(set(lanes) == {(b, s) for b in ("Metal", "Vulkan") for s in (False, True)}, "adapter/feature lanes")
+    timing_lanes = []
     for run in raw["timing_runs"]:
         header, records = run["header"], run["records"]
         require(header["type"] == "timing_header" and header["candidate"] == ID, "timing identity")
-        require("Metal" in header["adapter"] and header["slug"] is True, "hardware timing lane")
+        backend = "Metal" if "Metal" in header["adapter"] else "Vulkan"
+        require(backend in header["adapter"] and type(header["slug"]) is bool, "timing adapter/feature")
+        timing_lanes.append((backend, header["slug"]))
         require(header["interval"] == "min actual pass beginning to max actual pass end; empty uses markers", "actual-pass interval required")
         require(header["cold"] == 1 and header["warm"] == 100, "sample count")
         require(finite_number(header["period_ns"]) and header["period_ns"] > 0, "timestamp period")
@@ -123,6 +131,7 @@ def validate(raw):
                     require(record["selected_draws"] == (selected(key[0], key[5], key[2]) if algorithm == "region" else 0), "timing dispatch")
                     check_memory(record, timing=True)
                 require(pair[0]["memory"] == pair[1]["memory"], "no memory savings claimed")
+    require(Counter(timing_lanes) == expected_timings, "complete timing adapter/feature lanes")
 
 
 def stats(values):
@@ -136,6 +145,8 @@ def summarize(raw):
         for case, axes in enumerate(timing_cases()):
             row = dict(zip(("width", "height", "dpr", "radius", "content", "layout"), axes))
             row.update(run=index, case=case, eligible=bool(selected(axes[0], axes[5], axes[2])))
+            if raw["schema"] == "host-region-250/2":
+                row.update(backend="Metal" if "Metal" in run["header"]["adapter"] else "Vulkan", slug=run["header"]["slug"])
             for algorithm in ("full", "region"):
                 records = [r for r in run["records"] if r["case"] == case and r["algorithm"] == algorithm]
                 warm = records[1:]
@@ -156,9 +167,12 @@ def summarize(raw):
             row["gpu_ratio"] = {s: row["region"]["gpu_ms"][s] / row["full"]["gpu_ms"][s] for s in ("median", "p95")}
             row["passes_20_percent_gate"] = all(r <= .8 for r in row["gpu_ratio"].values())
             rows.append(row)
-    eligible = [r for r in rows if r["eligible"]]
-    failures = [{k: row[k] for k in ("run", "case", "width", "height", "dpr", "radius", "content", "layout", "gpu_ratio")} for row in eligible if not row["passes_20_percent_gate"]]
-    return {"schema": "host-region-summary-250/1", "candidate": ID,
+    eligible = [r for r in rows if r["eligible"] and r.get("backend", "Metal") == "Metal"]
+    failure_keys = ("run", "case", "width", "height", "dpr", "radius", "content", "layout", "gpu_ratio")
+    if raw["schema"] == "host-region-250/2":
+        failure_keys += ("backend", "slug")
+    failures = [{k: row[k] for k in failure_keys} for row in eligible if not row["passes_20_percent_gate"]]
+    return {"schema": "host-region-summary-250/2" if raw["schema"] == "host-region-250/2" else "host-region-summary-250/1", "candidate": ID,
             "quality_cases": sum(len(r["records"]) for r in raw["quality_runs"]),
             "timing_intervals": sum(len(r["records"]) for r in raw["timing_runs"]),
             "gate": {"required_gpu_median_and_p95_ratio_max": .8, "eligible_comparisons": len(eligible), "passing": len(eligible) - len(failures), "failures": failures, "promote": not failures}, "timings": rows}
@@ -225,9 +239,12 @@ def main():
     parser.add_argument("--from-raw", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--reconciled", action="store_true", help="Require three Metal timing runs per text lane and both quality lanes on each backend")
     args = parser.parse_args()
     require(bool(args.logs) != bool(args.from_raw), "choose logs or raw")
     raw = json.loads(gzip.decompress(args.from_raw.read_bytes())) if args.from_raw else read_logs(args.logs)
+    if args.reconciled:
+        raw["schema"] = "host-region-250/2"
     validate(raw)
     if args.self_test:
         self_test(raw)

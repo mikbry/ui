@@ -11,6 +11,8 @@ with an exact full-resolution pane footprint, see the
 For bounded host-local routing through the actual embedded renderer, mixed UI,
 grouped/intersecting panes and complete actual-pass timing, see the
 [host region feasibility study](host-region-study.md).
+Its pre-integration measurements are preserved separately from the
+[PR #807 reconciled measurements](reconciliation.md) after main `241ac4a2`.
 
 The subsequent [public source contract](source-contract.md) implements the
 bounded snapshot entry point. This document and its timing data describe the

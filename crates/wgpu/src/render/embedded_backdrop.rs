@@ -219,6 +219,7 @@ impl EmbeddedRenderer {
             text_system,
             None,
             Some(&source),
+            None,
         );
         Ok(())
     }

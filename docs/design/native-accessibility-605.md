@@ -1,5 +1,34 @@
 # Native accessibility evidence and adapter scope (#605)
 
+## Bounded macOS frame projection after #791
+
+The [same-layout frame projection and native geometry proof](../reports/native-a11y-605/frame-projection.md)
+extends the owned-element/host-ingress fixture with frozen render-space frames,
+scroll viewport clipping, bounded zero-rotation scale composition, actual
+NSView-to-window-to-screen conversion and explicit UI/backing-scale ownership.
+Typed unsupported/absent geometry retires native attachment. The native probe
+retains owner/tree/session/generation fencing and rejects stale geometry after
+window movement, resize, detachment or owner-only publication. It adds no
+production adapter and makes no physical AT claim. The earlier reports below
+retain their historical scope; #676 text input and #250 blur are unchanged.
+
+## Bounded WGPU host ingress after #782
+
+The [native host focus/Press proof](../reports/native-a11y-605/host-ingress.md)
+connects #782's owned AppKit object pattern to the existing WGPU walk,
+`mikui_a11y::native::NativeSnapshot`, `InputRouter` and local
+runtime action registry. An opt-in walker entry point moves out the actual
+post-scroll layout and supplied current focus used for that same scene; it
+adds no production dependency. The isolated main-thread test attaches one
+button, queues generation-bound requests with separate acknowledgement,
+revalidates on the owner and releases locks/borrows before user callbacks.
+Explicit Metal readback renders that very scene before and after focus.
+
+This supersedes the earlier missing-snapshot/host-route substeps below only
+for the bounded fixture. It does not install a production shell adapter,
+change #676's probe, #597 Dropdown or #204's font policy, or establish native
+keyboard/IME focus and physical AT acceptance. Those gates remain open.
+
 ## Isolated AppKit node proof after #774
 
 The [owned AppKit node lifecycle/query proof](../reports/native-a11y-605/appkit-node.md)

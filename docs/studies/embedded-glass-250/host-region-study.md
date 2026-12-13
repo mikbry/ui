@@ -1,5 +1,15 @@
 # Host-local exact region feasibility (#250 after #783)
 
+**Integration provenance:** the measurements and completed-validation totals
+below belong to pre-integration PR #807 head `22d95593`, not the resolved
+merge with main `241ac4a2` (including #806). Byte-preserved originals are in
+[historical-22d95593](historical-22d95593/README.md).
+[Reconciliation status](reconciliation.md) and its
+[source/evidence manifest](reconciliation-validation.json) record the current
+tree separately. Heavy integration gates are pending the documented shared
+gate; no reconciled timing or opacity result is claimed yet. Available reviewer
+evidence also covers only `22d95593`; the reconciled tree needs a fresh Miky round.
+
 This experiment drives `EmbeddedRenderer::render_into_with_backdrop`, including
 its command planner, shadow lane, text preparation, clips and UI pass splits.
 It reuses the shipped `BackdropBlur`, shaders, composite polygon, clip masks

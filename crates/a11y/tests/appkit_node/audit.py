@@ -42,6 +42,21 @@ METHODS = [
     ("Close", "NSWindow", "close", "()", [], "-"),
     ("ScreenRect", "NSWindow", "convertRectToScreen:", "Rect", ["Rect"], "-"),
     ("ViewInit", "NSView", "initWithFrame:", "Id", ["Rect"], "-"),
+    ("Bounds", "NSView", "bounds", "Rect", [], "-"),
+    ("SetBounds", "NSView", "setBounds:", "()", ["Rect"], "-"),
+    ("ViewWindow", "NSView", "window", "Id", [], "-"),
+    ("Superview", "NSView", "superview", "Id", [], "-"),
+    ("ViewRect", "NSView", "convertRect:toView:", "Rect", ["Rect", "Id"], "-"),
+    ("Flipped", "NSView", "isFlipped", "BOOL", [], "-"),
+    ("HiddenAncestor", "NSView", "isHiddenOrHasHiddenAncestor", "BOOL", [], "-"),
+    ("SetHidden", "NSView", "setHidden:", "()", ["BOOL"], "-"),
+    ("FrameRotation", "NSView", "frameRotation", "f64", [], "-"),
+    ("BoundsRotation", "NSView", "boundsRotation", "f64", [], "-"),
+    ("SetFrameRotation", "NSView", "setFrameRotation:", "()", ["f64"], "-"),
+    ("AddSubview", "NSView", "addSubview:", "()", ["Id"], "-"),
+    ("RemoveSuperview", "NSView", "removeFromSuperview", "()", [], "-"),
+    ("BackingScale", "NSWindow", "backingScaleFactor", "f64", [], "-"),
+    ("FrameOrigin", "NSWindow", "setFrameOrigin:", "()", ["Point"], "-"),
     ("String", "NSString", "stringWithUTF8String:", "Id", ["*const std::ffi::c_char"], "+"),
     ("Utf8", "NSString", "UTF8String", "*const std::ffi::c_char", [], "-"),
     ("Array", "NSArray", "array", "Id", [], "+"),
@@ -91,6 +106,7 @@ def main():
         prefix = "B" if arch == "aarch64" else "c"
         assert by_name["Press"]["encoding"] == prefix + "16@0:8"
         assert by_name["Allowed"]["encoding"] == prefix + "24@0:8:16"
+        assert by_name["Flipped"]["encoding"] == prefix + "16@0:8"
         assert by_name["Dealloc"]["encoding"] == "v16@0:8"
         # Audit C entry points and data constants too, including objc BOOL (not
         # Rust bool on Intel) for class_addMethod. No invocation of AppKit here.

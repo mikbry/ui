@@ -123,6 +123,9 @@ pub mod walker;
 #[cfg(feature = "slug")]
 pub mod slug_text;
 
+#[cfg(feature = "opentype-shaping")]
+pub mod latin_text;
+
 mod rich_text;
 mod tessellation;
 
@@ -142,7 +145,8 @@ pub use pointer::{
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::capture::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};
 pub use render::embedded::{
-    EmbeddedBackdropError, EmbeddedBackdropTarget, EmbeddedColorSpace, EmbeddedRenderer,
+    EmbeddedBackdropError, EmbeddedBackdropTarget, EmbeddedColorSpace, EmbeddedLayerError,
+    EmbeddedRenderer,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};

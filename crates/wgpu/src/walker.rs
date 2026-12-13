@@ -142,6 +142,8 @@ use crate::types::{
     NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+pub mod frames;
+
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
 mod cache_probe;
@@ -1767,6 +1769,45 @@ pub fn walk_app_tree(
         .map(|(output, _stats)| output)
 }
 
+/// Owned geometry and host focus from a single render walk.
+///
+/// `layout` is the exact post-scroll layout used to paint this walk, before
+/// render transforms and clipping. It is not screen/DPI-correct geometry.
+/// `focused_node` is the caller's current focus supplied in `WalkOptions`,
+/// never a focus-order guess. The host must keep this paired with the same
+/// tree/window and fence retained requests when publishing another generation.
+#[derive(Debug)]
+pub struct WalkSnapshot {
+    pub layout: mikui_layout::LayoutResult,
+    pub focused_node: Option<NodeId>,
+    /// Frozen, bounded render-space geometry from this same layout and walk.
+    pub frames: frames::FrameSnapshot,
+}
+
+/// Opt-in snapshot sibling of [`walk_app_tree`]. Moves out the existing
+/// post-layout result; performs no second layout pass and adds no adapter.
+/// Consume it with the same `tree` before allowing tree/focus mutations.
+pub fn walk_app_tree_with_snapshot(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+) -> Result<(WalkOutput, WalkSnapshot), MikuiError> {
+    let mut snapshot = None;
+    let (output, _) = walk_app_tree_inner_with_snapshot(
+        WalkTree::Read(tree),
+        registry,
+        options,
+        None,
+        false,
+        None,
+        Some(&mut snapshot),
+    )?;
+    Ok((
+        output,
+        snapshot.expect("successful walk captures its layout"),
+    ))
+}
+
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
 /// built-in (`View`/`Text`/`Button`) subtree whose
 /// [`AppTree::subtree_revision`] hasn't moved since `cache` last captured
@@ -2317,6 +2358,26 @@ fn walk_app_tree_inner(
     supports_disabled_layers: bool,
     preedit: Option<PreeditPaint<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_inner_with_snapshot(
+        source,
+        registry,
+        options,
+        cache,
+        supports_disabled_layers,
+        preedit,
+        None,
+    )
+}
+
+fn walk_app_tree_inner_with_snapshot(
+    source: WalkTree<'_>,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: Option<&mut WalkCache>,
+    supports_disabled_layers: bool,
+    preedit: Option<PreeditPaint<'_>>,
+    snapshot: Option<&mut Option<WalkSnapshot>>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     let mut scene = Scene::new(options.viewport);
     let mut hit_tests: Vec<HitTestEntry> = Vec::new();
     let mut layouts: Vec<NodeLayout> = Vec::new();
@@ -2479,6 +2540,19 @@ fn walk_app_tree_inner(
             }
             result?;
         }
+    }
+
+    if let Some(snapshot) = snapshot {
+        *snapshot = Some(WalkSnapshot {
+            frames: frames::FrameSnapshot::capture(
+                tree,
+                &layout_result,
+                &scroll_viewports,
+                options.viewport,
+            ),
+            layout: layout_result,
+            focused_node: options.focused_node,
+        });
     }
 
     Ok((
@@ -8792,18 +8866,16 @@ mod tests {
             .count();
         // #505: every `ScrollArea` now also paints its own rounded
         // border/background container chrome before the clip/children —
-        // a `Quad` under the triangulated (non-`slug`) lane `card()` uses,
-        // same as the track + thumb below; under the default `slug`
-        // feature it paints as a `VectorPath` pair instead (see
-        // `components::card`'s own lane split), so this count only grows
-        // off `slug`.
+        // a Quad without Slug, and a VectorPath pair with Slug. The
+        // transparent track stays a Quad in both lanes; the visible thumb
+        // follows the same feature gate as the container.
         #[cfg(feature = "slug")]
-        let expected_quads = 2;
+        let expected_quads = 1;
         #[cfg(not(feature = "slug"))]
         let expected_quads = 3;
         assert_eq!(
             quads, expected_quads,
-            "scroll area must paint its #505 container chrome (off `slug`) plus a track + thumb quad"
+            "scroll area retains its transparent track Quad; thumb and container follow the feature lane"
         );
 
         let texts = text_primitives(&out.scene);
@@ -8872,9 +8944,24 @@ mod tests {
                     {
                         Some(*q)
                     }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) if path.fill_color == Some(theme.tokens.border) => {
+                        Some(Quad {
+                            rect: Rect::new(
+                                Point::new(path.origin_px[0], path.origin_px[1]),
+                                Size::new(path.path.bounds.width(), path.path.bounds.height()),
+                            ),
+                            fill: theme.tokens.border,
+                            corner_radii: CornerRadii::all(match path.path.commands[0] {
+                                mikui_vector2d::PathCommand::MoveTo(point) => point.x,
+                                _ => panic!("thumb starts at its rounded tangent"),
+                            }),
+                            stroke: None,
+                        })
+                    }
                     _ => None,
                 })
-                .expect("a scrollable ScrollArea must paint a thumb quad")
+                .expect("a scrollable ScrollArea must paint a thumb")
         }
 
         fn assert_corner_circle_contained(
@@ -9012,9 +9099,24 @@ mod tests {
                     {
                         Some(*q)
                     }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) if path.fill_color == Some(theme.tokens.border) => {
+                        Some(Quad {
+                            rect: Rect::new(
+                                Point::new(path.origin_px[0], path.origin_px[1]),
+                                Size::new(path.path.bounds.width(), path.path.bounds.height()),
+                            ),
+                            fill: theme.tokens.border,
+                            corner_radii: CornerRadii::all(match path.path.commands[0] {
+                                mikui_vector2d::PathCommand::MoveTo(point) => point.x,
+                                _ => panic!("thumb starts at its rounded tangent"),
+                            }),
+                            stroke: None,
+                        })
+                    }
                     _ => None,
                 })
-                .expect("a scrollable ScrollArea must paint a thumb quad")
+                .expect("a scrollable ScrollArea must paint a thumb")
         }
 
         fn assert_thumb_corner_clears_inner_boundary(

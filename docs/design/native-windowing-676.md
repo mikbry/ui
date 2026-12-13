@@ -1,5 +1,12 @@
 # Native windowing/input design and verification gates (#676)
 
+The controlled [chrome/materials follow-up after #797](../reports/appkit-chrome-676/README.md)
+adds normal/full-size geometry, native control hit tests, explicit drag
+boundaries, checked native effects/fallback and owned/borrowed teardown
+evidence in the existing standalone probe. Its scale-1 and translated Intel
+checks do not complete the hardware/visual gates below. It does not change
+production routing, accessibility frame projection or renderer backdrop work.
+
 Proposed 2026-12-12, based on `d5da9e85`; accompanies
 [ADR 0017](../architecture/0017-macos-native-windowing-and-input.md).
 Names below describe a contract to review, not implemented Rust APIs.
@@ -17,6 +24,7 @@ This document uses public upstream sources and this checkout only.
 | [`wgpu/src/input_router.rs`](../../crates/wgpu/src/input_router.rs), [ADR 0011](../architecture/0011-input-routing-contract.md) | Preserve `Routed`, press/repeat/release ownership, gesture capture, modal priority and focus-loss cancellation when adapting native events |
 | [`core/src/headless/text_edit.rs`](../../crates/core/src/headless/text_edit.rs), [`textarea.rs`](../../crates/core/src/headless/textarea.rs) | Existing UTF-8 edit/preedit models are reusable; they do not establish native session provenance |
 | [`macos_embedded_titlebar.rs`](../../crates/wgpu/tests/macos_embedded_titlebar.rs) | Existing structural test verifies native buttons/content layout on arm64; Intel takes a no-op path, so its successful exit is not Intel evidence |
+| [`appkit-surface-probe --text-smoke`](../../examples/appkit-surface-probe/README.md) | Bounded handwritten NSTextInputClient callbacks, immutable native session receivers, UTF-16/UTF-8 conversion, synthetic responder/commit/cancel/teardown and single-caret screen geometry; does not establish physical IME or production integration |
 
 At this revision the standalone shell has no `WindowEvent::Ime` dispatch;
 the headless edit model must not be mistaken for completed native IME wiring.
