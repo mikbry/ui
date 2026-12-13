@@ -613,23 +613,33 @@ fn submit(shared: &Shared, target: NativeNodeId, action: NativeAction) -> Reques
 // exercise ingress. This draws exactly output.scene from the captured walk.
 #[cfg(feature = "offscreen")]
 fn capture(owner: &Owner, session: u64, phase: &str) -> Vec<u8> {
+    capture_scene(
+        &owner.output.as_ref().unwrap().scene,
+        &owner.text,
+        owner
+            .walk
+            .as_ref()
+            .unwrap()
+            .layout
+            .get(owner.source)
+            .unwrap(),
+        session,
+        phase,
+    )
+}
+
+#[cfg(feature = "offscreen")]
+fn capture_scene(
+    scene: &mikui_wgpu::Scene,
+    text: &dyn mikui_text::TextSystem,
+    bounds: mikui_layout::Rect,
+    session: u64,
+    phase: &str,
+) -> Vec<u8> {
     use mikui_wgpu::render::{capture::capture_scene_rgba, offscreen::OffscreenRenderer};
     let gpu = OffscreenRenderer::with_backends(wgpu::Backends::METAL, 400, 240).unwrap();
     assert_eq!(gpu.adapter_info().backend, wgpu::Backend::Metal);
-    let pixels = capture_scene_rgba(
-        &gpu,
-        &owner.output.as_ref().unwrap().scene,
-        &owner.text,
-        None,
-    )
-    .unwrap();
-    let bounds = owner
-        .walk
-        .as_ref()
-        .unwrap()
-        .layout
-        .get(owner.source)
-        .unwrap();
+    let pixels = capture_scene_rgba(&gpu, scene, text, None).unwrap();
     let x = (bounds.origin.x + bounds.size.width / 2.0) as usize;
     let y = (bounds.origin.y + bounds.size.height - 5.0) as usize;
     let index = (y * 400 + x) * 4;

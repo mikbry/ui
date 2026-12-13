@@ -20,6 +20,8 @@ mod cases;
 mod notifications;
 #[path = "owner_observer.rs"]
 mod observer;
+#[path = "owner_frame_cases.rs"]
+mod owner_frame;
 #[path = "owner_reentry_cases.rs"]
 mod reentry;
 use notifications::{flush, post};
@@ -27,6 +29,7 @@ use notifications::{flush, post};
 pub(super) fn exercise(main: &Main) {
     cases::exercise(main);
     reentry::exercise(main);
+    owner_frame::exercise(main);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +55,9 @@ impl Plan {
     fn build(owner: &Owner, snapshot: &NativeSnapshot) -> Self {
         let tree = owner.tree.borrow();
         let walk = owner.walk.as_ref().unwrap();
+        Self::from_walk(&tree, walk, snapshot)
+    }
+    fn from_walk(tree: &AppTree, walk: &WalkSnapshot, snapshot: &NativeSnapshot) -> Self {
         let mut items: Vec<Item> = Vec::new();
         let mut unsupported = Vec::new();
         for node in snapshot.iter().filter(|n| n.source.is_some()) {
@@ -329,7 +335,7 @@ impl<'a> Pilot<'a> {
             return None;
         }
         self.invalidate();
-        let (mut plan, viewport) = {
+        let (plan, viewport) = {
             let mut owner = owner.try_borrow_mut().ok()?;
             assert!(Arc::ptr_eq(&self.shared, &owner.shared));
             let snapshot = owner.publish();
@@ -338,6 +344,14 @@ impl<'a> Pilot<'a> {
                 owner.walk.as_ref()?.frames.viewport(),
             )
         };
+        self.attach_plan(plan, viewport)
+    }
+    /// Install a plan from an already completed owner flush. No second walk.
+    /// Caller has invalidated before mutation and established the mailbox.
+    fn attach_plan(&mut self, mut plan: Plan, viewport: UiSize) -> Option<Plan> {
+        if !self.enabled || self.closed {
+            return None;
+        }
         // Even geometry getters stay outside owner/tree borrows: a future
         // host may subclass its native view and reenter from those selectors.
         let stamp = geometry::Stamp::read(&self.host).ok()?;

@@ -1,14 +1,17 @@
 # Proposed opt-in AppKit accessibility owner protocol (#605)
 
-Status: **proposed**, with a bounded notification-reentry proof after
-[#810](https://github.com/mikbry/ui/pull/810).
-The executable implementation is a reusable **test pilot**, not a production
+Status: **proposed**, with a bounded notification-reentry proof in
+[#818](https://github.com/mikbry/ui/pull/818) and an
+[explicit WGPU owner update/flush slice](../reports/native-a11y-605/owner-ingress.md).
+The native attachment remains a reusable **test pilot**, not a production
 adapter. [Evidence and reproduction](../reports/native-a11y-605/owner-adapter.md).
 The [notification follow-up](../reports/native-a11y-605/notification-reentry.md)
 documents the controlled native observer boundary and current validation.
 The semantic tree, native projection and same-layout frames remain authoritative.
-No new dependency, feature, platform dispatch or default accessibility policy is
-introduced. #605 remains open.
+The opt-in `WgpuApp::update_owner_frame` API supplies pre-change invalidation
+and a capture from its normal final rebuild; native attachment remains a test
+pilot. No new dependency, feature, platform dispatch or default accessibility
+policy is introduced. #605 remains open.
 
 ## Ownership boundary
 
@@ -126,9 +129,12 @@ query reentry still need an independently reviewed lifecycle implementation.
 
 The current `WgpuApp` owns a winit window and many independent rebuild/focus,
 scroll, UI-scale and redraw paths. It does not consume this test owner or its
-exclusive native child lease, and its normal/cached walkers do not request the
-opt-in same-layout accessibility capture. The #676 owned AppKit probe has its
-own window/input/surface lifecycle. Installing an adapter in either path now
+exclusive native child lease, and its automatic rebuild paths do not request the
+opt-in same-layout accessibility capture. Explicit host-owned frames can now
+invalidate before a change and capture the final normal/cached rebuild through
+`update_owner_frame`; aliases and unwrapped events still bypass that contract.
+The #676 owned AppKit probe has its own window/input/surface lifecycle.
+Installing an adapter in either path now
 would require an event/ownership protocol change, not just moving FFI helpers.
 
 This proposal therefore keeps production dispatch off and makes the bounded

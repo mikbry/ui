@@ -1,5 +1,16 @@
 # Native accessibility evidence and adapter scope (#605)
 
+## Explicit owner update/flush after #818
+
+The [bounded owner integration](../reports/native-a11y-605/owner-ingress.md) adds
+an opt-in `WgpuApp::update_owner_frame` boundary: clear native publication before
+the change, release borrows across the owner closure, then capture the final
+normal rebuild, including cached/windowed and hover reconciliation. Its native
+test reuses the existing projection and AppKit pilot. Automatic platform dispatch
+remains off; native Focus admission, complete event coverage, visible presentation
+and physical AT are still gates. #676 and its independent platform proofs stay
+unchanged. No dependency, feature or default policy changes; #605 remains open.
+
 ## Proposed AppKit owner protocol after #801
 
 The [owner protocol](native-a11y-owner-605.md) and

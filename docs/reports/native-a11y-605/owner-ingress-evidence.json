@@ -1,0 +1,249 @@
+{
+  "base": "cf6a2f6d07d312ee6584d7b25705b6e4be779f45",
+  "date": "2026-12-13",
+  "host": {
+    "os": "macOS 15.7.3 (24G419)",
+    "gpu": "Apple M4 Max Metal",
+    "sdk": "26.2",
+    "rust": "1.100.1",
+    "rosetta_translated": true,
+    "python_embedded": "Homebrew 3.14.3"
+  },
+  "scope": {
+    "explicit_public_owner_frame": true,
+    "same_frame_appkit_press": true,
+    "native_focus_selector_disallowed_and_setter_inert": true,
+    "production_dispatch": false,
+    "physical_acceptance": "open",
+    "physical_at": false,
+    "ax_delivery": false,
+    "visible_presentation": false,
+    "physical_intel": false,
+    "windows_linux_acceptance": false
+  },
+  "cargo": {
+    "offline": true,
+    "locked": true,
+    "jobs": 2,
+    "debug_info": false,
+    "incremental": false,
+    "scoped_output": true
+  },
+  "focused": {
+    "checks": 21,
+    "passed": 21,
+    "nonzero_exits": {},
+    "results_sha256": "ef26f55f8c5ff04c86fb822bde1d1c3bade564a01a224bb1e3f61ae0094b2a64",
+    "log_manifest_sha256": "b86a5587f2eb48eecd1d7c928cb6be8740351958113e73f941c7c22831e965c5",
+    "all_recorded_source_and_pixel_digests_verified": true
+  },
+  "lanes": {
+    "arm64-debug": {
+      "native_created": 4,
+      "native_deallocated": 4,
+      "owner_api_tests_passed": 5,
+      "controlled_observer_cases": 14,
+      "pixels": 20,
+      "pixels_manifest_sha256": "bdc994d201064f32ed1d30e6bd0557dacb320936ce05f4d3c974f9b16a5b9034",
+      "native_executable": {
+        "architecture": "arm64",
+        "sha256": "13b4b29f97f94d44e78d4b7b654f6a191783e478df9e9c4a5b1c9e3e085ae5e0"
+      }
+    },
+    "arm64-release": {
+      "native_created": 4,
+      "native_deallocated": 4,
+      "owner_api_tests_passed": 5,
+      "controlled_observer_cases": 14,
+      "pixels": 20,
+      "pixels_manifest_sha256": "bdc994d201064f32ed1d30e6bd0557dacb320936ce05f4d3c974f9b16a5b9034",
+      "native_executable": {
+        "architecture": "arm64",
+        "sha256": "988b83d629dd0b69adb53a179fd4ca58aab2110f7e270950efe385cbd4c0d1dc"
+      }
+    },
+    "x86_64-debug": {
+      "native_created": 4,
+      "native_deallocated": 4,
+      "owner_api_tests_passed": 5,
+      "controlled_observer_cases": 14,
+      "pixels": 20,
+      "pixels_manifest_sha256": "bdc994d201064f32ed1d30e6bd0557dacb320936ce05f4d3c974f9b16a5b9034",
+      "native_executable": {
+        "architecture": "x86_64",
+        "sha256": "4b263bde766dcbcb9868f888537cd51caa91bf716856acb1582a79b85248be33"
+      }
+    },
+    "x86_64-release": {
+      "native_created": 4,
+      "native_deallocated": 4,
+      "owner_api_tests_passed": 5,
+      "controlled_observer_cases": 14,
+      "pixels": 20,
+      "pixels_manifest_sha256": "bdc994d201064f32ed1d30e6bd0557dacb320936ce05f4d3c974f9b16a5b9034",
+      "native_executable": {
+        "architecture": "x86_64",
+        "sha256": "ac9cb784df1a9a0f808d190fa22e8f74737a4e75a76e6501ee1f990b9074f393"
+      }
+    },
+    "bitmap": {
+      "native_created": 4,
+      "native_deallocated": 4,
+      "owner_api_tests_passed": 5,
+      "controlled_observer_cases": 14,
+      "pixels": 20,
+      "pixels_manifest_sha256": "6ae1810a2085a8101896202bd941c5380b94749f64d41e338d2b7902397a2a15",
+      "native_executable": {
+        "architecture": "arm64",
+        "sha256": "7161620a93ba2c6a5f16620cfe0a79e421269c9d4090c4788abe5a5568cde7bd"
+      }
+    }
+  },
+  "sdk_methods_per_abi": {
+    "aarch64": 63,
+    "x86_64": 63
+  },
+  "sdk_signatures_sha256": "d2c314b556ea09f1eddd9c421e646039b9860ceef1041fc188fada22a23397eb",
+  "pixels": {
+    "count": 100,
+    "manifest_sha256": "dfafdc6ace51efda7f02bc2186be1ca2474d14fe477a6a899771486f9abd5757",
+    "slug_architecture_profile_hashes_equal": true,
+    "public_owner_flush_sha256_all_lanes": "de1cf9a62e9c020b8333cc22bba225ed8382ecef21a10aa661c85913c884678c"
+  },
+  "workspace": {
+    "checks": 76,
+    "passed": 74,
+    "nonzero_exits": {
+      "wgpu-all-clippy": 101,
+      "python-parity": 101
+    },
+    "results_sha256": "bc75b6d2c9bf8447bc85dc31b5b4fcac31158459d2f3ea9bd669b39a857b6ae8",
+    "log_manifest_sha256": "44c737009c947ad2a6dd47da46118ddf814085cb357fa9f0343c023cecb52402",
+    "reused_initial_successful_records": 70,
+    "completed_missing_records": 6,
+    "python_parity_recovered_in_separate_run": true,
+    "remaining_inherited_failure": "wgpu-all-clippy"
+  },
+  "workspace_test_totals": {
+    "workspace-test": {
+      "passed": 3493,
+      "failed": 0,
+      "ignored": 5
+    },
+    "workspace-final-test": {
+      "passed": 3493,
+      "failed": 0,
+      "ignored": 5
+    },
+    "workspace-doc-test": {
+      "passed": 11,
+      "failed": 0,
+      "ignored": 8
+    }
+  },
+  "python_recovery": {
+    "checks": 3,
+    "passed": 3,
+    "nonzero_exits": {},
+    "results_sha256": "608cc4a8bb5b1ea8fd378fa5ad2f4b4135e87bb9f336162f2bedf3e6640d7dc5",
+    "log_manifest_sha256": "b12b36e3a315b003c39c25ac8abd6208a58f11ea3c509340168013e962644092",
+    "tests": {
+      "passed": 27,
+      "failed": 0,
+      "ignored": 0
+    },
+    "initial_and_permission_retry_failure": "Xcode Python 3.9 libpython could not be opened; explicit installed linkable Python selected with PYO3_PYTHON"
+  },
+  "final_review": {
+    "checks": 4,
+    "passed": 4,
+    "nonzero_exits": {},
+    "results_sha256": "247e6c7c554dad2eee8e7aa7332a6d82185af85d56358d9f74962bb073832e23",
+    "log_manifest_sha256": "e614ca421f01ddd8d883ea7929d57d6486cfccf1f8fb6be2fd297dd1a85b6b2d"
+  },
+  "optional_gpu_clippy_baseline": {
+    "base": "cf6a2f6d07d312ee6584d7b25705b6e4be779f45",
+    "command": [
+      "cargo",
+      "clippy",
+      "--offline",
+      "--locked",
+      "-p",
+      "mikui-wgpu",
+      "--all-features",
+      "--all-targets",
+      "--message-format",
+      "json",
+      "--",
+      "-D",
+      "warnings"
+    ],
+    "exits": {
+      "current": 101,
+      "base": 101
+    },
+    "diagnostics_equal": true,
+    "affected_sources_equal": true,
+    "diagnostic_count": 29,
+    "by_code": {
+      "clippy::chunks_exact_to_as_chunks": 26,
+      "dead_code": 3
+    },
+    "diagnostics_sha256": "60b8692922af4e3b621bae0aaffe110579f29cd4ae05e1441af1d803d1a04512",
+    "affected_sources_sha256": {
+      "crates/wgpu/src/app_contrast_tests.rs": "4389d764a04718c84a873858e9dabafda729677708070e72dedcec992fc381f8",
+      "crates/wgpu/src/app_plain_font_tests.rs": "ed38fbc8a409e6d7cbdfed1079fec94be46d8af079f5c55bec5ccafdc024ee82",
+      "crates/wgpu/src/render/capture.rs": "cf9bd6337bcbfa8fe1abcff9d927364327cf1756df8ab99bc5752dd4a2d96af9",
+      "crates/wgpu/src/render/embedded.rs": "f81beaa74669c144883b27d2279c3218094d556384097e80c455d24a680c0fbc",
+      "crates/wgpu/src/render/image.rs": "77078ecb62400752497d371eea4ac18ccdadee479d6ca73f3d7e45b6956c212a",
+      "crates/wgpu/src/render/mod.rs": "74ad20ea0fb33b406086b23f0776e144fa868f38faa90625c176d7776ea6e2dc",
+      "crates/wgpu/src/render/offscreen.rs": "10f0f539e5f8144156688b080252fe8311b3d6eaef6079eb655974a1187c6fe8",
+      "crates/wgpu/src/render/sfnt_slug_gpu.rs": "8d1bac889723f1b69de0f1e47e13c6f2ed0e2977b327f757c543abc2980fece8",
+      "crates/wgpu/src/render/shadow.rs": "137249a9d8e58e86365905e59884c6b511f60afdbe343207beaac866e1e55813",
+      "crates/wgpu/src/render/slug_gpu.rs": "e6cbc1fcc39fd664aed4b2e53c03aacd214647c75e176a46df859496ac0909c8",
+      "crates/wgpu/src/render/slug_reference_parity.rs": "5f3189ee61bd58e55912b9b90541f90eea05d0c9e484047438857d2221c6ea63"
+    },
+    "source_integrity": {
+      "base": "cf6a2f6d07d312ee6584d7b25705b6e4be779f45",
+      "tracked_files": 1765,
+      "all_archived_files_match": true,
+      "manifest_sha256": "da97eb724359e8a12385ffd1789d962173a09c38897c40f3342705bdd850a308"
+    },
+    "comparison_logs_sha256": {
+      "current.jsonl": "61985b65f7d6525a06d4b99667bffbbeacc43b7ac789cc10f7afab06126bafa1",
+      "current.stderr": "34e9b2e68635aea81084f6f658c90c0d848e2135e78a0efccff9c93955264cfd",
+      "base.jsonl": "cb5ee508c6a0627fe8175891ad51c06b11b20dcfb014a122058b266b6365eba3",
+      "base.stderr": "069eb21f523900f0b61135f17cfbd163202c2495b5421a10a2603eb5909a2fa0"
+    }
+  },
+  "protected_676_manifest_diff": [],
+  "sources_sha256": {
+    "Cargo.lock": "c3af52535d871429bed48779c2fb02ba40bfd6db11d50cf80e1061c0af7b98ae",
+    "crates/a11y/src/native.rs": "bd13a4620550833663f6f022fcd70004478984b14729da0b0979a2319874ffb0",
+    "crates/a11y/tests/appkit_node/audit.py": "17f17a3ae60f8cb0bc91e134c9becadb89982fa29133db08258b1fe694a51dbe",
+    "crates/a11y/tests/appkit_node/ffi.rs": "994d92523edf9a30c3a0bc5518b625e2a486333834dacc2df425542113ed08b2",
+    "crates/a11y/tests/appkit_node/observer_audit.h": "10e258bd02b67e736c45bb708a6235ba1cdccb0a18f2493ca321059c6fbbfd3c",
+    "crates/a11y/tests/appkit_node/proof.rs": "98c3cbb06668bde71a41a1377270e013315bea0a86ff7e124dd6c748015d99ea",
+    "crates/wgpu/src/app.rs": "475e1bd7736e34e54f367ff07d4d18273d0f521b8cdee650cf414da5e49c919c",
+    "crates/wgpu/src/app_owner_frame_tests.rs": "93e5b03e5d0389cb2f85d182f69625d097a3d581843c7aa692f9268b1d91d8d0",
+    "crates/wgpu/src/walker.rs": "f0f798155b9c8f8558826f34eacce66476acf8682ff7cc61b0275c89ceb1290b",
+    "crates/wgpu/src/walker/frames.rs": "82faea7a1866d154972bcce7f4bee2c491de958c963993a6dcb1a1a7d38d4814",
+    "crates/wgpu/tests/a11y_host/frames.rs": "d49170bee0cdd315a5820a411fe49ae4dfe9282ce240c3be60c8f2b24b7594bc",
+    "crates/wgpu/tests/a11y_host/geometry.rs": "e65c37206eefe1e1cf2643bc125e8861a3d6f6a78c8e32b6d30d7ec745ef25e6",
+    "crates/wgpu/tests/a11y_host/owner_adapter.rs": "bb1dc803fd300c12206735835ee0aab34a41f0bb418828e9bed448ab3598ea01",
+    "crates/wgpu/tests/a11y_host/owner_adapter_cases.rs": "309f8bad5790c80869f3a0f8fccb48d2b912ec43bb8a4b992d58aa08b3557719",
+    "crates/wgpu/tests/a11y_host/owner_frame_cases.rs": "65d9cea38708207175d7478fd5e103d25b4ae08e244f267fd46ee7659f6529fc",
+    "crates/wgpu/tests/a11y_host/owner_notifications.rs": "8dca67704c42192b452fd8ff860cf99b0102a5f3590ab0b51ea8dc96fe184ac1",
+    "crates/wgpu/tests/a11y_host/owner_observer.rs": "e4c6d0b5beedc02599cd9ec2752a75652a2d2cdb89e1577becce592e97c3afb4",
+    "crates/wgpu/tests/a11y_host/owner_reentry_cases.rs": "0ed89c2c540b29a9f1f4d19bbabb05749c56372f392519c229f9c0d1a5511ea9",
+    "crates/wgpu/tests/a11y_host/proof.rs": "92371bdbab889128beb52d5ffc0371d4c60579ddb5169100a1a39596b7ef8110",
+    "crates/wgpu/tests/macos_a11y_host.rs": "1bd8458c551725a10f5eb9dca58d8da4885599badda086d8cc1c74e959d1ec13",
+    "crates/wgpu/tests/walker_frames.rs": "a1b96cff3efd67e9cfcc22825549f00df1fcea980b2efd91b13de37b073a0085",
+    "crates/wgpu/tests/walker_snapshot.rs": "39e96994ee653b4f7fd850cee950dd1cb4d82d5447944c2fca7256a7bfecd545",
+    "docs/design/native-a11y-owner-605.md": "9b7ccda568f89ad30cffe802422ea85ca67b25317873f40e4d28270e1666dc41",
+    "docs/design/native-accessibility-605.md": "35e825d9bbc9d4eed4988a7c1b37582e8147ba661d43b52ce565c9f306310985",
+    "docs/reports/native-a11y-605/host-validate.py": "87d45e55ea01905ffb69cbbcced6a79ac93b1d4e3f1f10393da2f3adcc4b1ad8",
+    "docs/reports/native-a11y-605/owner-ingress.md": "49f19575e1d6dd2b008830f28463dd96bef288309430b83e6ca45c4fb5c16578",
+    "docs/reports/native-a11y-605/validate.py": "22a68b8a37fc6be404954dc6db44bb448993133d8e4bc07ea37479d29542a770"
+  }
+}
