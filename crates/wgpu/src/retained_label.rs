@@ -1,15 +1,16 @@
-//! Opt-in ordinary retained Label/Text projection within #823's root bounds.
+//! Opt-in retained Label/Text projections within #823's paint bounds.
 //!
-//! The synthetic root must contain exactly one plain Text leaf. Render the
-//! returned scene as an isolated root with the supplied system, DPR=1 and no
-//! hinting, clip, transform or opacity scopes. Never splice it into a scene.
-//! Every refusal returns the complete ordinary walk, including its legacy
-//! measurement; no prepared glyphs escape from a rejected attempt.
+//! The root entry admits one plain Text leaf. The native app host also
+//! admits one ordinary View with plain Text children. Both use a complete
+//! surface scene with the same system, DPR=1, and no hinting or clip.
+//! On refusal, the host uses its full ordinary measurement and paint path.
 
 use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
-use mikui_runtime::{AppTree, NodeKind};
+#[cfg(not(target_arch = "wasm32"))]
+use mikui_runtime::NodeId;
+use mikui_runtime::{AppTree, Node, NodeKind, ResolvedStyle, TextProps};
 use mikui_text::shaping::opentype::bidi::ParagraphDirection;
 use mikui_text::{CompositeTextSystem, FontId, HintingMode, LayoutSpec, TextSystem};
 
@@ -20,7 +21,7 @@ use crate::walker::{
 };
 use crate::{Primitive, Rect, WgpuRendererRegistry};
 
-/// Actual host paint policy. Any non-default policy selects complete fallback.
+/// Actual surface paint policy. Any non-default policy selects complete fallback.
 #[derive(Clone, Copy, Debug)]
 pub struct RootLabelScope {
     pub device_pixel_ratio: f32,
@@ -68,14 +69,7 @@ pub fn walk_root_label(
             shaped: None,
         })
     };
-    // Identity includes the registry instance, not merely matching FontIds.
-    // Compare data addresses: coercions to dyn TextSystem in different codegen
-    // units need not share a vtable even for the exact same concrete object.
-    if scope.device_pixel_ratio != 1.0
-        || scope.hinting != HintingMode::None
-        || scope.clip.is_some()
-        || !std::ptr::addr_eq(options.text_system, system.as_ref() as &dyn TextSystem)
-    {
+    if !scope.admits(options, &system) {
         return fallback();
     }
     let Some(root) = tree.get(tree.root()) else {
@@ -91,44 +85,10 @@ pub fn walk_root_label(
     let Some(node) = tree.get(root.children[0]) else {
         return fallback();
     };
-    let NodeKind::Text(text) = &node.kind else {
+    let Some(text) = plain_text(tree, node) else {
         return fallback();
     };
-    if !node.children.is_empty()
-        || !node.transform.is_identity()
-        || tree.rich_text(node.id).is_some()
-    {
-        return fallback();
-    }
-    // Deliberately admit only normal typography, color and padding. Geometry
-    // classes, unknown/responsive state, borders and tracking require fallback.
-    let supported = mikui_runtime::ResolvedStyle {
-        text_size: node.resolved.text_size,
-        leading_none: node.resolved.leading_none,
-        foreground: node.resolved.foreground,
-        padding: node.resolved.padding,
-        padding_x: node.resolved.padding_x,
-        padding_y: node.resolved.padding_y,
-        ..Default::default()
-    };
-    if supported != node.resolved {
-        return fallback();
-    }
-    let size = text_font_size_px(text.variant, &node.resolved);
-    let spec = LayoutSpec {
-        font_size_px: size,
-        line_height_px: leading_none_line_height_px(size, &node.resolved),
-        ..Default::default()
-    };
-    let Ok(shaped) = prepare_bidi_text(
-        system,
-        &text.content,
-        &spec,
-        None,
-        None,
-        candidates,
-        direction,
-    ) else {
+    let Some(shaped) = prepare_label(node, text, system, candidates, direction) else {
         return fallback();
     };
     let prepared = PreparedLabel {
@@ -137,19 +97,11 @@ pub fn walk_root_label(
         paint_runs: shaped.paint_runs(),
     };
     let (walk, snapshot) = walk_prepared_label(tree, registry, options, &prepared)?;
-    let width = snapshot
-        .layout
-        .text_content_width_px(node.id)
-        .unwrap_or(0.0);
     let Some(Primitive::PositionedText { origin, color, .. }) = walk.scene.primitives.first()
     else {
         return fallback();
     };
-    // The ordinary layout's width includes recovery slack for legacy wrapping.
-    // That slack cannot authorize overflow in this unwrapped projection.
-    if !width.is_finite()
-        || width - mikui_layout::WIDTH_RECOVERY_EPSILON_PX < prepared.measured.logical_width_px
-    {
+    if !line_fits(&snapshot, node, &shaped) {
         return fallback();
     }
     let Ok(isolated) = shaped.scene(*origin, options.viewport, *color) else {
@@ -165,4 +117,187 @@ pub fn walk_root_label(
         snapshot,
         shaped: Some(shaped),
     })
+}
+
+impl RootLabelScope {
+    fn admits(self, options: &WalkOptions<'_>, system: &CompositeTextSystem) -> bool {
+        // Compare data addresses because the same concrete object can have
+        // different trait-object vtables in different codegen units.
+        self.device_pixel_ratio == 1.0
+            && self.hinting == HintingMode::None
+            && self.clip.is_none()
+            && std::ptr::addr_eq(options.text_system, system as &dyn TextSystem)
+    }
+}
+
+fn plain_text<'a>(tree: &AppTree, node: &'a Node) -> Option<&'a TextProps> {
+    let NodeKind::Text(text) = &node.kind else {
+        return None;
+    };
+    let style = &node.resolved;
+    let supported = ResolvedStyle {
+        text_size: style.text_size,
+        leading_none: style.leading_none,
+        foreground: style.foreground,
+        padding: style.padding,
+        padding_x: style.padding_x,
+        padding_y: style.padding_y,
+        ..Default::default()
+    };
+    (node.children.is_empty()
+        && node.transform.is_identity()
+        && tree.rich_text(node.id).is_none()
+        && supported == *style)
+        .then_some(text)
+}
+
+fn prepare_label(
+    node: &Node,
+    text: &TextProps,
+    system: Arc<CompositeTextSystem>,
+    candidates: &[FontId],
+    direction: ParagraphDirection,
+) -> Option<GuardedBidiText> {
+    let size = text_font_size_px(text.variant, &node.resolved);
+    let spec = LayoutSpec {
+        font_size_px: size,
+        line_height_px: leading_none_line_height_px(size, &node.resolved),
+        ..Default::default()
+    };
+    prepare_bidi_text(
+        system,
+        &text.content,
+        &spec,
+        None,
+        None,
+        candidates,
+        direction,
+    )
+    .ok()
+}
+
+fn line_fits(snapshot: &WalkSnapshot, node: &Node, shaped: &GuardedBidiText) -> bool {
+    // Recovery slack for legacy wrapping cannot authorize actual overflow.
+    snapshot
+        .layout
+        .text_content_width_px(node.id)
+        .is_some_and(|width| {
+            width.is_finite()
+                && width - mikui_layout::WIDTH_RECOVERY_EPSILON_PX
+                    >= shaped.layout().measured().logical_width_px
+        })
+}
+
+/// Opt in one ordinary Label/Text under one View through
+/// [`crate::WgpuApp::set_retained_view_label`]. The host draws the complete
+/// scene at DPR=1 with the same text system and without hinting, external
+/// clipping, transforms, or opacity. Changing the scope requires a new
+/// request before the next host frame.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct RetainedViewLabel {
+    pub node: NodeId,
+    pub system: Arc<CompositeTextSystem>,
+    pub candidates: Vec<FontId>,
+    pub direction: ParagraphDirection,
+    pub scope: RootLabelScope,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ViewLabelFrame {
+    pub walk: WalkOutput,
+    pub snapshot: WalkSnapshot,
+    pub shaped: GuardedBidiText,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RetainedViewLabel {
+    pub(crate) fn try_walk(
+        &self,
+        tree: &AppTree,
+        registry: &WgpuRendererRegistry,
+        options: &WalkOptions<'_>,
+    ) -> Option<ViewLabelFrame> {
+        if !self.scope.admits(options, &self.system) || tree.has_windowed_rows() {
+            return None;
+        }
+        let root = tree.get(tree.root())?;
+        let &[view_id] = root.children.as_slice() else {
+            return None;
+        };
+        if !matches!(root.kind, NodeKind::Root)
+            || !root.transform.is_identity()
+            || root.resolved != ResolvedStyle::default()
+        {
+            return None;
+        }
+        let view = tree.get(view_id)?;
+        let NodeKind::View(props) = &view.kind else {
+            return None;
+        };
+        let style = &view.resolved;
+        let supported = ResolvedStyle {
+            flex: style.flex,
+            flex_column: style.flex_column,
+            gap: style.gap,
+            foreground: style.foreground,
+            padding: style.padding,
+            padding_x: style.padding_x,
+            padding_y: style.padding_y,
+            ..Default::default()
+        };
+        if props.aspect_ratio.is_some()
+            || !view.transform.is_identity()
+            || (style.flex && !style.flex_column)
+            || supported != *style
+        {
+            return None;
+        }
+        let index = view.children.iter().position(|&id| id == self.node)?;
+        for &id in view.children.iter().filter(|&&id| id != self.node) {
+            plain_text(tree, tree.get(id)?)?;
+        }
+        let node = tree.get(self.node)?;
+        let text = plain_text(tree, node)?;
+        let shaped = prepare_label(
+            node,
+            text,
+            self.system.clone(),
+            &self.candidates,
+            self.direction,
+        )?;
+        let prepared = PreparedLabel {
+            node: self.node,
+            measured: shaped.layout().measured(),
+            paint_runs: shaped.paint_runs(),
+        };
+        let (walk, snapshot) = walk_prepared_label(tree, registry, options, &prepared).ok()?;
+        if !line_fits(&snapshot, node, &shaped) {
+            return None;
+        }
+
+        // Each plain sibling contributes exactly one ordinary Text primitive.
+        // Require the whole paint stream to have that order and only the
+        // checked positioned span at the selected child's slot.
+        let Primitive::PositionedText { origin, color, .. } = walk.scene.primitives.get(index)?
+        else {
+            return None;
+        };
+        let isolated = shaped.scene(*origin, options.viewport, *color).ok()?;
+        let end = index + isolated.primitives.len();
+        if walk.scene.primitives.get(index..end)? != isolated.primitives
+            || walk.scene.primitives.len() != view.children.len() - 1 + isolated.primitives.len()
+            || !walk.scene.primitives[..index]
+                .iter()
+                .chain(&walk.scene.primitives[end..])
+                .all(|primitive| matches!(primitive, Primitive::Text(_)))
+        {
+            return None;
+        }
+        Some(ViewLabelFrame {
+            walk,
+            snapshot,
+            shaped,
+        })
+    }
 }
