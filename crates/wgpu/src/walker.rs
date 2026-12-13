@@ -1633,17 +1633,26 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        if let Some(label) = self.label {
-            // Preserve the ordinary Text box policy (offered width when
-            // bounded), using only the prepared run for intrinsic width and
-            // line height. The root-label caller rejects any non-fitting line.
+        self.leaf
+            .measure_text(content, variant, style, max_width_px)
+    }
+
+    fn measure_text_node(
+        &self,
+        id: NodeId,
+        text: &mikui_runtime::TextProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        if let Some(label) = self.label.filter(|label| label.node == id) {
+            // Keep the ordinary offered width. Intrinsic width and line
+            // height come from the same prepared run used by paint.
             return Measured::new(
                 max_width_px.unwrap_or(label.measured.logical_width_px),
                 label.measured.block_height_px,
             );
         }
-        self.leaf
-            .measure_text(content, variant, style, max_width_px)
+        self.leaf.measure_text_node(id, text, style, max_width_px)
     }
 
     fn measure_rich_text(
@@ -2385,7 +2394,7 @@ pub(crate) struct PreparedLabel<'a> {
     pub paint_runs: &'a [mikui_text::LayoutRun],
 }
 
-// Only the checked single-root-label projection supplies this state. Default
+// Only the checked retained-label projections supply this state. Default
 // walks, caches, snapshot ingress and all editable nodes always pass None.
 #[cfg(feature = "opentype-shaping")]
 pub(crate) fn walk_prepared_label(

@@ -14,7 +14,7 @@
 //! callback rather than a hardcoded constant — button height/padding are
 //! theme data, not a layout-engine concern.
 
-use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
+use mikui_runtime::{ButtonVariant, NodeId, ResolvedStyle, TextProps, TextVariant};
 
 use crate::geometry::{Insets, Size};
 
@@ -49,6 +49,18 @@ pub trait LeafMeasure {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured;
+
+    /// Measure a specific plain Text node. Backends with prepared geometry
+    /// can match its node ID. Other backends use their normal text metrics.
+    fn measure_text_node(
+        &self,
+        _id: NodeId,
+        text: &TextProps,
+        style: &ResolvedStyle,
+        max_width_px: Option<f32>,
+    ) -> Measured {
+        self.measure_text(&text.content, text.variant, style, max_width_px)
+    }
 
     /// Measure parsed inline text. Backends can use the plain projection.
     fn measure_rich_text(
