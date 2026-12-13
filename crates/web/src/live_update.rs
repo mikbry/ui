@@ -791,6 +791,16 @@ impl DomMount {
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
         native
             .apply_checkbox_props(&input, props)
+            .inspect_err(|_| {
+                if field_events.has_events() {
+                    // A disabled setter can move focus before rejecting the
+                    // write. Keep final native focus without replaying edits.
+                    let roots = shadow_ancestry(&input);
+                    let active = active_element(&self.dom.document, &roots);
+                    self.dom
+                        .reconcile_text_field_focus(&mut tree, active.as_ref());
+                }
+            })
             .map_err(DomUpdateError::Dom)?;
         let changed = tree.set_custom_props(id, props);
         field_events.commit(&mut tree);

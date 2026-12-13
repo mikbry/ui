@@ -249,7 +249,7 @@ fn retained_change_syncs_native_state_through_a_shadowed_setter() {
 }
 
 #[wasm_bindgen_test]
-fn disabling_a_checkbox_replays_synchronous_focus_on_a_sibling_field() {
+fn disabling_a_checkbox_tracks_synchronous_focus_even_if_the_write_is_rejected() {
     let (host, app) = host_app();
     let mount = app
         .child(Checkbox::new())
@@ -272,19 +272,38 @@ fn disabling_a_checkbox_replays_synchronous_focus_on_a_sibling_field() {
 
     // Force blur within the setter on browsers that defer native blur.
     let install = js_sys::Function::new_with_args(
-        "input",
+        "input, reject",
         "const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'disabled');
          Object.defineProperty(input, 'disabled', {
            configurable: true, get: native.get,
            set(value) {
              if (value) this.blur();
-             native.set.call(this, value);
+             if (!reject) native.set.call(this, value);
            }
          });",
     );
-    install.call1(&JsValue::UNDEFINED, &checkbox).unwrap();
+    let id = checkbox_id(&mount);
+    let initial = props(&mount, id);
+    let revision = mount.tree().subtree_revision(id);
+    install
+        .call2(&JsValue::UNDEFINED, &checkbox, &JsValue::TRUE)
+        .unwrap();
     checkbox.focus().unwrap();
-    assert!(patch(&mount, checkbox_id(&mount), false, false, true).unwrap());
+    assert!(matches!(
+        patch(&mount, id, true, true, true),
+        Err(DomUpdateError::Dom(_))
+    ));
+    assert!(!checkbox.checked() && !checkbox.indeterminate() && !checkbox.disabled());
+    assert_eq!(props(&mount, id), initial);
+    assert_eq!(mount.tree().subtree_revision(id), revision);
+    assert_eq!(document().active_element().as_ref(), Some(field.as_ref()));
+    assert_eq!(mount.tree().focused_text_field(), Some(field_id));
+
+    install
+        .call2(&JsValue::UNDEFINED, &checkbox, &JsValue::FALSE)
+        .unwrap();
+    checkbox.focus().unwrap();
+    assert!(patch(&mount, id, true, true, true).unwrap());
     assert_eq!(document().active_element().as_ref(), Some(field.as_ref()));
     assert_eq!(mount.tree().focused_text_field(), Some(field_id));
     checkbox
