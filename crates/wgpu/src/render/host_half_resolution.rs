@@ -196,6 +196,75 @@ fn embedded_half_resolution_matches_smooth_premultiplied_content_and_coverage() 
 }
 
 #[test]
+fn embedded_half_resolution_averages_matching_rgba_and_bgra_in_linear_light() {
+    let host = OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
+    let device = host.device();
+    let mut scene = Scene::new(Size::new(SIZE.0 as f32, SIZE.1 as f32));
+    scene.push(Primitive::Backdrop(Backdrop {
+        rect: rect(240.0, 100.0, 960.0, 720.0),
+        corner_radii: CornerRadii::all(0.0),
+        blur_radius: 128.0,
+        tint: Color::TRANSPARENT,
+    }));
+    quad(
+        &mut scene,
+        rect(800.0, 400.0, 1.0, 1.0),
+        Color::rgba(0.0, 1.0, 0.0, 1.0),
+    );
+
+    use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba8UnormSrgb};
+    for (format, red, blue) in [
+        (Rgba8UnormSrgb, 0, 2),
+        (Bgra8Unorm, 2, 0),
+        (Bgra8UnormSrgb, 2, 0),
+    ] {
+        let (snapshot, target) = targets(device, SIZE, format);
+        upload(&host, &snapshot, |x, _| {
+            let mut texel = [0, 0, 0, 255];
+            texel[red] = if x % 2 == 0 { 255 } else { 0 };
+            texel
+        });
+        let mut renderer = EmbeddedRenderer::new(device, format, EmbeddedColorSpace::Linear);
+        let reduced = render(&host, &mut renderer, &snapshot, &target, &scene, HALF);
+        assert_eq!(renderer.backdrop_scratch_bytes(), FULL_BYTES / 2);
+
+        // Equal shares of linear 0 and 1 store as 128 in UNORM and 188 in sRGB.
+        // Test both stripe phases and the destination's raw channel order.
+        let expected = if format.is_srgb() { 188 } else { 128 };
+        for x in [900, 901] {
+            let pane = pixel(&reduced, SIZE.0, x, 400);
+            assert!(pane[red].abs_diff(expected) <= 1, "{format:?}: {pane:?}");
+            assert_eq!([pane[blue], pane[1], pane[3]], [0, 0, 255]);
+        }
+        let outside = pixel(&reduced, SIZE.0, 100, 400);
+        assert_eq!(
+            [outside[red], outside[1], outside[blue], outside[3]],
+            [0, 0, 255, 255]
+        );
+        assert_eq!(pixel(&reduced, SIZE.0, 800, 400), [0, 255, 0, 255]);
+
+        let full = render(&host, &mut renderer, &snapshot, &target, &scene, FULL);
+        assert_eq!(pixel(&full, SIZE.0, 900, 400)[red], 255);
+        assert_eq!(pixel(&full, SIZE.0, 901, 400)[red], 0);
+    }
+
+    let (snapshot, _) = targets(device, SIZE, FORMAT);
+    upload(&host, &snapshot, |x, _| {
+        [if x % 2 == 0 { 255 } else { 0 }, 0, 0, 255]
+    });
+    let format = Bgra8UnormSrgb;
+    let (_, target) = targets(device, SIZE, format);
+    let mut renderer = EmbeddedRenderer::new(device, format, EmbeddedColorSpace::Linear);
+    let fallback = render(&host, &mut renderer, &snapshot, &target, &scene, HALF);
+    assert_eq!(renderer.backdrop_scratch_bytes(), FULL_BYTES);
+    let full = render(&host, &mut renderer, &snapshot, &target, &scene, FULL);
+    assert!(
+        fallback == full,
+        "mixed formats must retain the full-frame output"
+    );
+}
+
+#[test]
 fn embedded_half_resolution_shares_only_the_first_eligible_radius_per_call() {
     let host = OffscreenRenderer::with_backends(backends(), 1, 1).unwrap();
     let device = host.device();
@@ -323,6 +392,12 @@ fn embedded_half_resolution_ignores_panes_outside_the_scissor_for_radius_selecti
 #[test]
 #[ignore = "explicit GPU timing and actual-pass count for the production policy"]
 fn profile_embedded_half_resolution() {
+    for format in [FORMAT, wgpu::TextureFormat::Bgra8UnormSrgb] {
+        profile_embedded_half_resolution_format(format);
+    }
+}
+
+fn profile_embedded_half_resolution_format(format: wgpu::TextureFormat) {
     use crate::render::embedded::StudyPassTiming;
     use std::sync::{atomic::Ordering, Arc};
 
@@ -362,13 +437,13 @@ fn profile_embedded_half_resolution() {
     let target = texture(
         &device,
         size,
-        FORMAT,
+        format,
         wgpu::TextureUsages::RENDER_ATTACHMENT,
     );
     let source = texture(
         &device,
         size,
-        FORMAT,
+        format,
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
     );
     let mut init = device.create_command_encoder(&Default::default());
@@ -390,7 +465,10 @@ fn profile_embedded_half_resolution() {
         tint: Color::rgba(0.12, 0.2, 0.3, 0.2),
     };
     let text = BitmapTextSystem::new();
-    eprintln!("#250 production timing adapter={:?}", adapter.get_info());
+    eprintln!(
+        "#250 production timing {format:?} adapter={:?}",
+        adapter.get_info()
+    );
     for panels in [1, 3] {
         let mut scene = Scene::new(Size::new(3840.0, 2160.0));
         for n in 0..panels {
@@ -404,7 +482,7 @@ fn profile_embedded_half_resolution() {
             }));
         }
         let mut renderers = std::array::from_fn::<_, 2, _>(|_| {
-            let mut renderer = EmbeddedRenderer::new(&device, FORMAT, EmbeddedColorSpace::Linear);
+            let mut renderer = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
             renderer.study_host_timing = Some(timing.clone());
             renderer
         });
