@@ -47,7 +47,11 @@
 //! host's target format is whatever the host already uses for its own frame
 //! — so it blends UI directly into that target. An encoded-UNORM disabled
 //! layer first paints its own contents into transparent scratch, then
-//! blends those contents once over the host target.
+//! blends those contents once over the host target. Native linear RGBA8/sRGB
+//! hosts can explicitly opt into `render_into_with_layers` with a copyable
+//! texture; it snapshots the live backdrop for the native CSS group policy.
+//! Legacy view entry points ignore linear layer markers. Use
+//! [`try_render_into`](crate::EmbeddedRenderer::try_render_into) to receive a typed refusal instead.
 //!
 //! `target_format.is_srgb()` alone cannot decide how to draw into it: it only
 //! tells us whether the GPU applies a hardware sRGB encode on write. Formats
@@ -119,6 +123,10 @@ use wgpu::util::DeviceExt;
 #[path = "embedded_backdrop.rs"]
 mod embedded_backdrop;
 pub use embedded_backdrop::{EmbeddedBackdropError, EmbeddedBackdropTarget};
+
+#[path = "embedded_layers.rs"]
+mod embedded_layers;
+pub use embedded_layers::EmbeddedLayerError;
 
 /// How [`EmbeddedRenderer`] should treat the host's target format for color
 /// output. See the module docs' "Color space" section for why this must be
@@ -250,6 +258,8 @@ pub struct EmbeddedRenderer {
     /// which space the disabled-dim bake must match.
     color_space: EmbeddedColorSpace,
     disabled_layer: Option<DisabledLayer>,
+    #[cfg(not(target_arch = "wasm32"))]
+    linear_layer: Option<super::disabled_layer::DisabledLayerCompositor>,
     ui_pipeline: wgpu::RenderPipeline,
     /// #511: shared bind-group layout for every clip-masked pipeline's
     /// single fragment-visible uniform buffer — mirrors
@@ -408,6 +418,8 @@ impl EmbeddedRenderer {
         Self {
             color_space,
             disabled_layer: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            linear_layer: None,
             ui_pipeline,
             clip_mask_bind_group_layout,
             noop_clip_mask_bind_group,
@@ -600,6 +612,10 @@ impl EmbeddedRenderer {
     /// device-pixel snapping. The host, not this renderer, owns resize — it
     /// already knows its own target's size every frame.
     ///
+    /// Linear layer markers are ignored by this legacy view entry point.
+    /// Use [`Self::try_render_into`] for a typed refusal, or (on native)
+    /// `render_into_with_layers` with an explicitly copyable host texture.
+    ///
     /// A thin wrapper over [`render_into_timed`](Self::render_into_timed)
     /// with no timestamp writes — see that method if the host wants
     /// `wgpu` GPU-timestamp queries bracketing the UI work (#264).
@@ -661,6 +677,7 @@ impl EmbeddedRenderer {
             text_system,
             timestamp_writes,
             None,
+            None,
         );
     }
 
@@ -676,7 +693,10 @@ impl EmbeddedRenderer {
         text_system: &dyn TextSystem,
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
         backdrop_source: Option<&wgpu::TextureView>,
+        layer_target: Option<&wgpu::Texture>,
     ) {
+        #[cfg(target_arch = "wasm32")]
+        let _ = layer_target;
         // Only the `slug`-gated `SlugAdapter::prepare`/`prepare_path_paints`
         // calls below touch `queue`; an off-feature build never reaches
         // them, so the parameter would otherwise go unused.
@@ -804,7 +824,8 @@ impl EmbeddedRenderer {
         // supplied snapshot enables them in both feature lanes.
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
-        let composite_layers = self.color_space == EmbeddedColorSpace::EncodedUnorm
+        let composite_layers = (self.color_space == EmbeddedColorSpace::EncodedUnorm
+            || layer_target.is_some())
             && commands
                 .iter()
                 .any(|command| matches!(command, RenderCommand::Layer(_)))
@@ -1228,13 +1249,29 @@ impl EmbeddedRenderer {
             return;
         }
 
-        if layers.iter().any(|(_, scissor, _)| scissor.is_some())
+        if layer_target.is_none()
+            && layers.iter().any(|(_, scissor, _)| scissor.is_some())
             && self
                 .disabled_layer
                 .as_ref()
                 .is_none_or(|layer| layer.size != target_size)
         {
             self.disabled_layer = Some(DisabledLayer::new(device, self.target_format, target_size));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if layer_target.is_some() && layers.iter().any(|(_, scissor, _)| scissor.is_some()) {
+            let layer = self.linear_layer.get_or_insert_with(|| {
+                super::disabled_layer::DisabledLayerCompositor::new(
+                    device,
+                    self.target_format,
+                    target_width,
+                    target_height,
+                    1,
+                )
+            });
+            layer.resize(device, target_width, target_height);
+            layer.ensure_layer_target(device);
+            layer.ensure_backdrop_snapshot(device, (0, 0, target_width, target_height));
         }
         let draw_pass =
             |encoder: &mut wgpu::CommandEncoder,
@@ -1380,6 +1417,46 @@ impl EmbeddedRenderer {
                     None,
                 );
             }
+            return;
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(target) = layer_target {
+            // Every snapshot sees all preceding UI, including earlier layers.
+            // The public texture seam validates the native flat-layer policy
+            // before any draw preparation or encoder mutation.
+            let mut start = 0;
+            for (range, scissor, opacity) in layers {
+                draw_pass(
+                    encoder,
+                    view,
+                    &lane_draws[start..range.start],
+                    wgpu::LoadOp::Load,
+                    None,
+                    None,
+                );
+                if let Some(scissor) = scissor {
+                    let layer = self.linear_layer.as_ref().expect("visible layer storage");
+                    draw_pass(
+                        encoder,
+                        layer.layer_view().expect("1x layer target"),
+                        &lane_draws[range.clone()],
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        None,
+                        None,
+                    );
+                    layer.composite(device, encoder, target, view, scissor, opacity);
+                }
+                start = range.end;
+            }
+            draw_pass(
+                encoder,
+                view,
+                &lane_draws[start..],
+                wgpu::LoadOp::Load,
+                None,
+                None,
+            );
             return;
         }
 

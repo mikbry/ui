@@ -16,14 +16,22 @@ import time
 root = Path.cwd()
 host_features = '--host-features' in sys.argv
 retry_failed = '--retry-failed' in sys.argv
-out = root / ('target/precision-464/embedded/host-feature-validation' if host_features else
-              'target/precision-464/embedded/validation-rechecks' if retry_failed else
-              'target/precision-464/embedded/validation')
+opacity = '--opacity' in sys.argv
+gpu_only = '--gpu-only' in sys.argv
+study = 'opacity' if opacity else 'embedded'
+base = Path('target/precision-464') / study
+out = root / base / ('gpu-validation' if gpu_only else
+                     'host-feature-validation' if host_features else
+                     'validation-rechecks' if retry_failed else 'validation')
+target_cache = 'target/opacity-native' if opacity else 'target/embedded-native'
 out.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, CARGO_BUILD_JOBS='2', CARGO_INCREMENTAL='0',
            CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_TEST_DEBUG='0',
-           CARGO_TARGET_DIR=str(root / 'target/embedded-native'),
+           CARGO_TARGET_DIR=str(root / target_cache),
            TMPDIR=str(out))
+if opacity:
+    env.update(CARGO_PROFILE_DEV_STRIP='none', CARGO_PROFILE_TEST_STRIP='none',
+               RUST_TEST_THREADS='2')
 stable_cargo = Path(subprocess.check_output(
     ['rustup', 'which', '--toolchain', 'stable', 'cargo'], text=True).strip())
 env['PATH'] = str(stable_cargo.parent) + os.pathsep + env['PATH']
@@ -87,13 +95,25 @@ if host_features:
     commands.append(['cargo', 'doc', '--locked', '-p', 'host-embed-bevy',
                      '--features', 'bevy', '--no-deps'])
 
+if gpu_only:
+    commands = []
+    for bitmap in [False, True]:
+        args = ['-p', 'mikui-wgpu', *(['--no-default-features'] if bitmap else []),
+                '--features', 'gpu-tests']
+        commands.append(['cargo', 'test', '--locked', *args, '--lib',
+                         'precision_embedded_gpu', '--', '--nocapture'])
+        if os.uname().sysname != 'Darwin':
+            commands.append(['cargo', 'test', '--locked', *args])
+        commands.append(['cargo', 'build', '--locked', *args, '--all-targets'])
+        commands.append(['cargo', 'clippy', '--locked', *args, '--all-targets', '--', '-D', 'warnings'])
+
 if retry_failed:
-    previous = json.loads((root / 'target/precision-464/embedded/validation/manifest.json').read_text())
+    previous = json.loads((root / base / 'validation/manifest.json').read_text())
     commands = [c['command'] for c in previous['checks'] if c['status'] != 0]
 
 manifest = {'environment': {k: env[k] for k in ['CARGO_BUILD_JOBS', 'CARGO_INCREMENTAL',
             'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG']},
-            'target': 'target/embedded-native', 'checks': []}
+            'target': target_cache, 'checks': []}
 for i, command in enumerate(commands):
     log = out / f'{i:03}.log'
     step_env = dict(env)

@@ -1,5 +1,9 @@
 # Embedded sRGB integration gate for #464
 
+Historical #795 findings are retained below. The subsequent
+[bounded native opacity implementation](opacity.md) adds an explicit readable
+texture seam and checked direct-view refusal; default formats remain unchanged.
+
 **Keep adoption internal.** `Rgba8UnormSrgb` with
 `EmbeddedColorSpace::Linear` improves near-black storage through the actual
 `EmbeddedRenderer` dispatcher, but its linear path currently ignores public

@@ -970,3 +970,6 @@ fn actual_embedded_blur_snapshot_and_host_resolve() {
         serde_json::json!(records)
     );
 }
+
+#[path = "precision_embedded_layers_gpu.rs"]
+mod layers;

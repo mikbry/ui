@@ -154,6 +154,8 @@ pub struct Backdrop {
 /// pipeline's own pass target is redirected for that span. The standalone
 /// renderer supports layers in its linear pipeline. The encoded-UNORM
 /// embedded pipeline blends the premultiplied layer over the live target.
+/// Native linear embedded targets opt into `EmbeddedRenderer::render_into_with_layers`
+/// with a copyable host texture; checked direct-view calls refuse these scopes.
 ///
 /// **Flat and backdrop-free, by contract** (#533 review round 3): a
 /// `PushLayer`/`PopLayer` span must never contain another `PushLayer`
