@@ -13,7 +13,8 @@
 //! Caps reject a whole call; they never cut context. Output clusters are NOT
 //! proof of safe line breaks, even when `uniform_runs` can group them.
 //! [`bidi`] adds a separate bounded Latin/Arabic paragraph planner with UAX #9
-//! ordering. It does not widen `shape_latin_span` or its retained renderer seam.
+//! ordering. [`layout_bidi_line`] converts one bounded paragraph to retained
+//! measurement without widening `shape_latin_span` or installing a provider.
 
 use super::{ClusterGlyph, ClusterLine, Direction, SourceCluster};
 use crate::{CompositeTextSystem, FontId, TextSystem};
@@ -22,6 +23,8 @@ use harfrust::{Buffer, BufferFlags, ClusterLevel, Font, Script, ShapeOptions, Sh
 mod layout;
 pub use layout::{layout_latin_span, LatinLayout, LatinLayoutError};
 pub mod bidi;
+mod bidi_layout;
+pub use bidi_layout::{layout_bidi_line, BidiLayout, BidiLayoutError};
 
 /// Hard operational caps, not shaping or wrapping boundaries.
 pub const MAX_SOURCE_BYTES: usize = 4096;

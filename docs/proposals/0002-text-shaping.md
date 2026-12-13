@@ -11,8 +11,11 @@ See the [exact scope, dependency audit and validation evidence](../reports/302-o
 After #804, the separate bounded CPU Latin/Arabic planner adds per-paragraph
 UAX #9 ordering with unicode-bidi 0.3.18, actual RTL shaping and original global
 UTF-8 clusters. See the [planner's repertoire, refusal policy and evidence](../reports/302-bidi-shaped-line-planner.md).
-This does not expand the guarded Latin renderer seam or complete production
-mixed-direction rendering.
+After #812, an explicit single-paragraph bridge connects that plan to retained
+measurement and guarded WGPU root-scene paint. It shares the Latin guards,
+keeps logical UTF-8 ranges, and refuses wrapping/clipping. See the
+[bridge scope and executed evidence](../reports/302-bidi-retained-text-bridge.md).
+General provider/widget mixed-direction integration remains open.
 
 ## Motivation
 

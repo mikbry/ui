@@ -1,7 +1,7 @@
 //! Bounded CPU-only Latin/Arabic paragraph planning. See
 //! `docs/reports/302-bidi-shaped-line-planner.md` for repertoire and refusals.
-//! Each paragraph is one unwrapped line; no renderer or default provider uses
-//! this API. UAX #9 levels/order come from unicode-bidi, shaping/L3/L4 from
+//! Each paragraph is one unwrapped line. The opt-in `layout_bidi_line` bridge
+//! consumes one paragraph; no default provider uses this API. UAX #9 levels/order come from unicode-bidi, shaping/L3/L4 from
 //! HarfRust. Source is never reordered, normalized or stripped before shaping.
 
 use std::ops::Range;

@@ -126,6 +126,9 @@ pub mod slug_text;
 #[cfg(feature = "opentype-shaping")]
 pub mod latin_text;
 
+#[cfg(feature = "opentype-shaping")]
+pub mod bidi_text;
+
 mod rich_text;
 mod tessellation;
 

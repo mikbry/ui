@@ -1,0 +1,40 @@
+#302 retained bidi bridge: exact optional GPU Clippy baseline
+
+Public base: 0090bae3 (#812). Changed/base diagnostic collections are identical.
+Command: cargo clippy -p mikui-wgpu --all-features --all-targets --message-format=json --locked -- -D warnings
+Native Rust/Cargo/Clippy 1.100.1; same task-scoped build environment.
+
+Rows 88 (changed) and 89 (public base): 29 diagnostics each, preserving duplicates.
+Compared: message, diagnostic code, every primary relative filename/line/column.
+Canonical pretty JSON SHA-256 (both): 2b89137af0577d3c76d5f0272a5d570f1fe354aecb861e06a97dd8e827338c16
+No warning suppression, allow attribute or unrelated source repair.
+
+01. clippy::chunks_exact_to_as_chunks | using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/app_contrast_tests.rs:185:34
+02. clippy::chunks_exact_to_as_chunks | using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:341:29
+03. clippy::chunks_exact_to_as_chunks | using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/render/capture.rs:375:23
+04. clippy::chunks_exact_to_as_chunks | using `chunks_exact_mut` with a constant chunk size | crates/wgpu/src/render/capture.rs:375:23
+05. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_contrast_tests.rs:273:14
+06. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_contrast_tests.rs:274:27
+07. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:397:18
+08. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:398:38
+09. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/app_plain_font_tests.rs:423:16
+10. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:1809:24
+11. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3624:26
+12. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3625:43
+13. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3626:44
+14. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/embedded.rs:3627:37
+15. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:504:26
+16. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:532:26
+17. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:642:19
+18. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/offscreen.rs:669:26
+19. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/sfnt_slug_gpu.rs:242:18
+20. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/sfnt_slug_gpu.rs:246:18
+21. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_gpu.rs:324:7
+22. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_gpu.rs:325:16
+23. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:208:10
+24. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:209:16
+25. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:241:10
+26. clippy::chunks_exact_to_as_chunks | using `chunks_exact` with a constant chunk size | crates/wgpu/src/render/slug_reference_parity.rs:245:10
+27. dead_code | function `build_image_pipeline` is never used | crates/wgpu/src/render/image.rs:211:15
+28. dead_code | function `build_shadow_pipeline` is never used | crates/wgpu/src/render/shadow.rs:286:15
+29. dead_code | function `build_ui_pipeline` is never used | crates/wgpu/src/render/mod.rs:3458:15

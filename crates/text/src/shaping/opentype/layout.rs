@@ -58,46 +58,14 @@ pub fn layout_latin_span(
     max_width_px: Option<f32>,
     max_clusters: NonZeroUsize,
 ) -> Result<LatinLayout, LatinLayoutError> {
-    if max_width_px.is_some() || spec.max_lines.is_some() {
-        return Err(LatinLayoutError::Wrapping);
-    }
-    if spec.align != TextAlign::Start
-        || spec.hinting != HintingMode::None
-        || spec.font_generation != 0
-        || !spec.variations.is_empty()
-        || spec.synthesis_flags != 0
-        || !spec.line_height_px.is_finite()
-        || !(1.0..=16384.0).contains(&spec.line_height_px)
-    {
-        return Err(LatinLayoutError::Spec);
-    }
+    validate_spec(spec, max_width_px)?;
     let line = shape_latin_span(system, source, spec.font_size_px, &[spec.font_id])?;
     if line.clusters().is_empty() {
         return Err(LatinLayoutError::Geometry);
     }
     // Reuse the selected provider's baseline/leading policy, never its source
     // geometry or fallback metrics. A single verified U+0020 supplies metrics.
-    let templates = system.layout(" ", spec, None);
-    let [template] = templates.as_slice() else {
-        return Err(LatinLayoutError::Geometry);
-    };
-    if template.font_id != spec.font_id
-        || template.render_class != TextRenderClass::Slug
-        || template.origin_x_px != 0.0
-        || template.line_ascent_px < 0.0
-        || template.line_descent_px < 0.0
-        || template.line_ascent_px + template.line_descent_px <= 0.0
-        || ![
-            template.origin_y_px,
-            template.line_y_baseline_px,
-            template.line_ascent_px,
-            template.line_descent_px,
-        ]
-        .iter()
-        .all(|v| v.is_finite())
-    {
-        return Err(LatinLayoutError::Geometry);
-    }
+    let template = metrics_template(system, spec)?;
     // One explicit original-UTF-8 -> legacy-scalar mapping per cluster.
     // Every glyph in a merged cluster carries its original scalar START;
     // ranges retain its full extent. Never use a glyph ordinal as a source ID.
@@ -154,4 +122,53 @@ pub fn layout_latin_span(
         ranges,
         measured: TextLayout::from_runs(runs, spec),
     })
+}
+
+// The bidi bridge deliberately shares the Latin seam's refusal and metric policy.
+pub(super) fn validate_spec(
+    spec: &LayoutSpec,
+    max_width_px: Option<f32>,
+) -> Result<(), LatinLayoutError> {
+    if max_width_px.is_some() || spec.max_lines.is_some() {
+        return Err(LatinLayoutError::Wrapping);
+    }
+    if spec.align != TextAlign::Start
+        || spec.hinting != HintingMode::None
+        || spec.font_generation != 0
+        || !spec.variations.is_empty()
+        || spec.synthesis_flags != 0
+        || !spec.line_height_px.is_finite()
+        || !(1.0..=16384.0).contains(&spec.line_height_px)
+    {
+        return Err(LatinLayoutError::Spec);
+    }
+    Ok(())
+}
+
+pub(super) fn metrics_template(
+    system: &CompositeTextSystem,
+    spec: &LayoutSpec,
+) -> Result<crate::LayoutRun, LatinLayoutError> {
+    let templates = system.layout(" ", spec, None);
+    let [template] = templates.as_slice() else {
+        return Err(LatinLayoutError::Geometry);
+    };
+    if template.font_id != spec.font_id
+        || template.render_class != TextRenderClass::Slug
+        || template.origin_x_px != 0.0
+        || template.line_ascent_px < 0.0
+        || template.line_descent_px < 0.0
+        || template.line_ascent_px + template.line_descent_px <= 0.0
+        || ![
+            template.origin_y_px,
+            template.line_y_baseline_px,
+            template.line_ascent_px,
+            template.line_descent_px,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return Err(LatinLayoutError::Geometry);
+    }
+    Ok(template.clone())
 }
