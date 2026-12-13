@@ -1,4 +1,6 @@
 //! Standalone host demonstrating explicit application actions and reentry.
+mod drawer;
+
 use mikui_core::{
     geometry::{Point, Rect, Size},
     headless::DialogCloseReason,

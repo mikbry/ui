@@ -1,11 +1,15 @@
 //! Owned default-DOM Generic Dialog using the shared headless lifecycle.
 //! Native `showModal` supplies top-layer modality; this layer supplies local
 //! Tab traversal, exact DOM identity, topmost routing and gesture ownership.
+use crate::drawer::{drawer_handle, layout_panel, Drag, WebDrawerClosed};
 use crate::modal_focus::{editing_host, exposed_in_details, focusable, tabbable};
 use mikui_core::{
     geometry::{Point, Rect, Size},
-    headless::{Dialog, DialogCloseRequest, DialogClosed, DialogOpenReason},
-    overlay::OverlayStack,
+    headless::{
+        Dialog, DialogCloseRequest, DialogClosed, DialogOpenReason, DialogOpened, Drawer,
+        DrawerDrag, DrawerDragSettled,
+    },
+    overlay::{OverlayStack, Side},
 };
 use mikui_runtime::NodeId;
 use std::{
@@ -22,7 +26,7 @@ use web_sys::{
 type Listener = (EventTarget, &'static str, Closure<dyn Fn(Event)>, bool);
 type Observer = (MutationObserver, Closure<dyn Fn()>);
 type Identity = (NodeId, HtmlElement);
-type CloseCallback = Rc<dyn Fn(DialogClosed)>;
+type CloseCallback = Rc<dyn Fn(WebDrawerClosed)>;
 type Identify = Box<dyn FnMut(&HtmlElement) -> NodeId>;
 fn remove_listeners(listeners: &mut Vec<Listener>) {
     for (target, name, callback, capture) in listeners.drain(..) {
@@ -117,7 +121,7 @@ impl Layer {
             if detached {
                 finish(&owner, DialogCloseRequest::Unmount, None);
             } else if let Ok(mut p) = owner.try_borrow_mut() {
-                if p.model.is_open() {
+                if p.model.is_open() || p.opening.is_some() {
                     if let Err(error) = p.refresh() {
                         web_sys::console::error_1(&error);
                     }
@@ -125,6 +129,14 @@ impl Layer {
             }
         }
     }
+    fn cancel_drags(&self) {
+        for owner in self.owners() {
+            if let Ok(mut p) = owner.try_borrow_mut() {
+                p.cancel_drag();
+            }
+        }
+    }
+
     fn listen(
         self: &Rc<Self>,
         target: EventTarget,
@@ -177,7 +189,7 @@ impl WebDialogLayer {
             .default_view()
             .ok_or_else(|| JsValue::from_str("Dialog requires a window"))?;
         let style = document.create_element("style")?;
-        style.set_text_content(Some(".mikui-dialog::backdrop{background:rgb(0 0 0 / .5)}.mikui-dialog > [data-dialog-close]:focus-visible{outline:2px solid var(--ring,#2463eb);outline-offset:2px}"));
+        style.set_text_content(Some(".mikui-dialog::backdrop,.mikui-drawer::backdrop{background:rgb(0 0 0 / .5)}.mikui-dialog > [data-dialog-close]:focus-visible,.mikui-drawer [data-drawer-close]:focus-visible{outline:2px solid var(--ring,#2463eb);outline-offset:2px}"));
         document
             .head()
             .ok_or_else(|| JsValue::from_str("Dialog requires document.head"))?
@@ -199,7 +211,11 @@ impl WebDialogLayer {
         // current top. Include its life so same-node reentry cannot inherit input.
         for name in ["keydown", "pointerdown", "click"] {
             layer.listen(window.clone().into(), name, true, move |layer, event| {
-                if name == "pointerdown" {
+                if name == "pointerdown"
+                    && event
+                        .dyn_ref::<PointerEvent>()
+                        .is_some_and(PointerEvent::is_primary)
+                {
                     layer.pointer.set(None);
                 }
                 if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
@@ -325,15 +341,17 @@ impl WebDialogLayer {
                 finish(&owner, request, None);
             },
         )?;
-        layer.listen(document.clone().into(), "focusin", true, |layer, _| {
+        layer.listen(document.clone().into(), "focus", true, |layer, _| {
             if !layer.restoring.get() {
                 layer.refresh();
             }
         })?;
         layer.listen(window.clone().into(), "resize", false, |layer, _| {
-            layer.refresh()
+            layer.cancel_drags();
+            layer.refresh();
         })?;
         layer.listen(window.into(), "blur", false, |layer, _| {
+            layer.cancel_drags();
             layer.escape_held.set(false);
             layer.pointer.set(None);
         })?;
@@ -353,16 +371,69 @@ impl WebDialogLayer {
         Ok(Self(layer))
     }
 }
+enum Modal {
+    Dialog(Dialog),
+    Drawer { model: Drawer, side: Side },
+}
+
+impl Modal {
+    fn is_open(&self) -> bool {
+        match self {
+            Self::Dialog(model) => model.is_open(),
+            Self::Drawer { model, .. } => model.is_open(),
+        }
+    }
+
+    fn open(
+        &mut self,
+        stack: &mut OverlayStack,
+        reason: DialogOpenReason,
+        bounds: Rect,
+        owned: Vec<NodeId>,
+    ) -> Option<DialogOpened> {
+        match self {
+            Self::Dialog(model) => model.open(stack, reason, bounds, owned, |_| true),
+            Self::Drawer { model, .. } => model.open(stack, reason, bounds, owned, |_| true),
+        }
+    }
+
+    fn refresh(&self, stack: &mut OverlayStack, bounds: Rect, owned: Vec<NodeId>) {
+        match self {
+            Self::Dialog(model) => model.refresh(stack, bounds, owned, |_| true),
+            Self::Drawer { model, .. } => model.refresh(stack, bounds, owned, |_| true),
+        };
+    }
+
+    fn close(
+        &mut self,
+        stack: &mut OverlayStack,
+        request: DialogCloseRequest,
+        eligible: impl Fn(NodeId) -> bool,
+    ) -> Option<DialogClosed> {
+        match self {
+            Self::Dialog(model) => model.close(stack, request, eligible),
+            Self::Drawer { model, .. } => model.close(stack, request, eligible),
+        }
+    }
+}
+
+enum Dismissal {
+    Request(DialogCloseRequest),
+    Drag(DrawerDrag),
+}
+
 struct Projection {
     layer: Rc<Layer>,
     node: NodeId,
-    model: Dialog,
+    model: Modal,
     dialog: HtmlDialogElement,
+    drag: Option<Drag>,
     close: HtmlElement,
     controls: Vec<Identity>,
     opener: Option<Identity>,
     trigger: Option<HtmlElement>,
     life: u64,
+    opening: Option<DialogOpenReason>,
     disposed: bool,
     callback: Option<CloseCallback>,
 }
@@ -371,6 +442,98 @@ impl Projection {
         self.dialog.is_connected()
             && self.dialog.owner_document().as_ref() == Some(&self.layer.document)
     }
+    fn viewport(&self) -> Rect {
+        let size = self
+            .layer
+            .document
+            .document_element()
+            .map_or(Size::ZERO, |root| {
+                Size::new(root.client_width() as f32, root.client_height() as f32)
+            });
+        Rect::new(Point::ZERO, size)
+    }
+
+    fn bounds(&mut self) -> Result<Rect, JsValue> {
+        let viewport = self.viewport();
+        if self.drag.as_ref().is_some_and(|drag| {
+            drag.viewport != viewport
+                || drag.top_revision != self.layer.stack.borrow().top_revision()
+                || !self.dialog.contains(Some(&drag.handle))
+                || !drag.handle.has_pointer_capture(drag.pointer)
+        }) {
+            self.cancel_drag();
+        }
+        let Modal::Drawer { model, .. } = &self.model else {
+            return Ok(rect(&self.dialog));
+        };
+        if let Some(panel) = model.panel_rect(viewport) {
+            layout_panel(&self.dialog, panel)?;
+        }
+        Ok(viewport)
+    }
+
+    fn start_drag(&mut self, handle: &Element, pointer: &PointerEvent) -> bool {
+        let stack = self.layer.stack.borrow();
+        if !self.live()
+            || !self.dialog.open()
+            || !self.model.is_open()
+            || stack.top_node() != Some(self.node)
+            || self.drag.is_some()
+            || !pointer.is_primary()
+            || pointer.button() != 0
+            || !pointer.is_trusted()
+            || !self.dialog.contains(Some(handle))
+            || handle.set_pointer_capture(pointer.pointer_id()).is_err()
+        {
+            return false;
+        }
+        self.drag = Some(Drag::new(
+            handle,
+            pointer,
+            self.viewport(),
+            stack.top_revision(),
+        ));
+        true
+    }
+
+    fn update_drag(&mut self, pointer: &PointerEvent, release: bool) -> Option<DrawerDrag> {
+        let Modal::Drawer { side, .. } = self.model else {
+            return None;
+        };
+        if pointer.pointer_type() == "mouse" {
+            let primary_release = release && pointer.button() == 0 && pointer.buttons() == 0;
+            if !primary_release && pointer.buttons() & 1 == 0 {
+                // In a chord, releasing the primary button arrives as a move.
+                self.cancel_drag();
+                return None;
+            }
+            if release && !primary_release {
+                return None;
+            }
+        }
+        if !self.live() || !self.dialog.open() || self.bounds().is_err() {
+            self.cancel_drag();
+        }
+        let drag = self.drag.as_mut()?;
+        let outward = drag.sample(side, pointer);
+        if release {
+            let release = outward.map(|outward_distance| drag.release(outward_distance, pointer));
+            self.cancel_drag();
+            release
+        } else {
+            drag.translate(&self.dialog, side, outward);
+            None
+        }
+    }
+
+    fn cancel_drag(&mut self) {
+        if let Some(drag) = self.drag.take() {
+            let _ = self.dialog.style().remove_property("translate");
+            let _ = drag.handle.release_pointer_capture(drag.pointer);
+            self.layer.pointer.set(Some(drag.pointer));
+        }
+    }
+
     fn controls(&mut self) -> Result<(), JsValue> {
         let nodes = self.dialog.query_selector_all("*")?;
         let mut known = self.layer.elements();
@@ -401,17 +564,17 @@ impl Projection {
         self.layer.restoring.set(false);
     }
     fn refresh(&mut self) -> Result<(), JsValue> {
+        if self.opening.is_some() && !self.model.is_open() && self.dialog.matches(":modal")? {
+            self.commit_open()?;
+            return Ok(());
+        }
         if !self.model.is_open() {
             return Ok(());
         }
         self.controls()?;
-        self.model.refresh(
-            &mut self.layer.stack.borrow_mut(),
-            rect(&self.dialog),
-            self.controls.iter().map(|(id, _)| *id).collect(),
-            |_| true,
-        );
-        if self.layer.stack.borrow().top_node() == Some(self.node) {
+        let bounds = self.bounds()?;
+        self.refresh_model(bounds);
+        if self.opening.is_none() && self.layer.stack.borrow().top_node() == Some(self.node) {
             let active = self.layer.document.active_element();
             if !active.as_ref().is_some_and(|e| {
                 e == self.dialog.as_ref()
@@ -456,8 +619,8 @@ impl Projection {
         self.focus(stops[next]);
         Ok(())
     }
-    fn open(&mut self, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
-        if self.disposed || self.model.is_open() {
+    fn prepare_open(&mut self, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
+        if self.disposed || self.model.is_open() || self.opening.is_some() {
             return Ok(false);
         }
         if !self.live() {
@@ -494,43 +657,70 @@ impl Projection {
                 return_focus: opener.as_ref().map(|(id, _)| *id),
             }
         };
-        self.dialog.show_modal()?;
+        if matches!(self.model, Modal::Drawer { .. }) {
+            self.bounds()?;
+        }
+        self.life = self.life.checked_add(1).expect("Dialog life exhausted");
+        self.opening = Some(reason);
+        self.opener = opener;
+        Ok(true)
+    }
+
+    fn commit_open(&mut self) -> Result<bool, JsValue> {
+        if self.model.is_open() {
+            return Ok(true);
+        }
+        let Some(reason) = self.opening else {
+            return Ok(false);
+        };
         self.controls()?;
+        let bounds = self.bounds()?;
         let opened = self.model.open(
             &mut self.layer.stack.borrow_mut(),
             reason,
-            rect(&self.dialog),
+            bounds,
             self.controls.iter().map(|(id, _)| *id).collect(),
-            |_| true,
         );
-        let Some(opened) = opened else {
-            self.dialog.close();
+        if opened.is_none() {
             return Ok(false);
-        };
-        self.life = self.life.checked_add(1).expect("Dialog life exhausted");
-        self.opener = opener;
+        }
         self.expanded(true);
-        let initial = self
-            .controls
-            .iter()
-            .find(|(id, _)| *id == opened.focus)
-            .map(|(_, e)| e.clone())
-            .unwrap_or_else(|| self.dialog.clone().unchecked_into());
-        self.focus(&initial);
         Ok(true)
     }
-    fn close(&mut self, request: DialogCloseRequest) -> Option<DialogClosed> {
+
+    fn complete_open(&mut self) -> Result<bool, JsValue> {
+        if !self.live() || !self.dialog.matches(":modal")? || !self.commit_open()? {
+            return Ok(false);
+        }
+        self.opening = None;
+        if self.layer.stack.borrow().top_node() == Some(self.node) {
+            let initial = self
+                .controls
+                .first()
+                .map(|(_, e)| e.clone())
+                .unwrap_or_else(|| self.dialog.clone().unchecked_into());
+            self.focus(&initial);
+        }
+        Ok(true)
+    }
+
+    fn refresh_model(&self, bounds: Rect) {
+        self.model.refresh(
+            &mut self.layer.stack.borrow_mut(),
+            bounds,
+            self.controls.iter().map(|(id, _)| *id).collect(),
+        );
+    }
+
+    fn close(&mut self, dismissal: Dismissal) -> Option<WebDrawerClosed> {
         if !self.model.is_open() {
             return None;
         }
         // Refresh parent ownership first via Layer::refresh before reaching here.
         let _ = self.controls();
-        self.model.refresh(
-            &mut self.layer.stack.borrow_mut(),
-            rect(&self.dialog),
-            self.controls.iter().map(|(id, _)| *id).collect(),
-            |_| true,
-        );
+        if let Ok(bounds) = self.bounds() {
+            self.refresh_model(bounds);
+        }
         let mut elements = self.layer.elements();
         elements.extend(self.opener.clone());
         elements.extend(self.controls.clone());
@@ -540,24 +730,48 @@ impl Projection {
             .active_element()
             .and_then(|e| e.dyn_into::<HtmlElement>().ok());
         let was_top = self.layer.stack.borrow().top_node() == Some(self.node);
-        let closed = self
-            .model
-            .close(&mut self.layer.stack.borrow_mut(), request, |id| {
+        let closed = {
+            let mut stack = self.layer.stack.borrow_mut();
+            let eligible = |id| {
                 elements.iter().any(|(node, e)| {
                     *node == id
                         && usable(e)
                         && (self.controls.iter().any(|(n, _)| *n == id)
                             || !self.dialog.contains(Some(e)))
                 })
-            })?;
+            };
+            match dismissal {
+                Dismissal::Request(request) => {
+                    WebDrawerClosed::Dialog(self.model.close(&mut stack, request, eligible)?)
+                }
+                Dismissal::Drag(drag) => {
+                    let Modal::Drawer { model, .. } = &mut self.model else {
+                        return None;
+                    };
+                    let panel = self.dialog.unchecked_ref();
+                    match model.settle_drag(&mut stack, self.node, drag, |id| {
+                        if id == self.node {
+                            usable(panel)
+                        } else {
+                            eligible(id)
+                        }
+                    })? {
+                        DrawerDragSettled::Closed { refocus } => WebDrawerClosed::Drag { refocus },
+                        DrawerDragSettled::Open => return None,
+                    }
+                }
+            }
+        };
+        self.cancel_drag();
         self.layer.restoring.set(true);
         self.dialog.close();
         self.layer.restoring.set(false);
         self.expanded(false);
+        self.opening = None;
         self.opener = None;
         self.controls.clear();
         if let Some(target) = closed
-            .refocus
+            .refocus()
             .and_then(|id| elements.iter().find(|(n, _)| *n == id))
             .map(|(_, e)| e)
             .filter(|e| usable(e))
@@ -598,9 +812,65 @@ impl Projection {
         Some(closed)
     }
 }
+
+fn open(owner: &Rc<RefCell<Projection>>, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
+    let layer = owner
+        .try_borrow()
+        .map_err(|_| JsValue::from_str("Dialog transition in progress"))?
+        .layer
+        .clone();
+    layer.refresh();
+    let (dialog, life) = {
+        let mut p = owner
+            .try_borrow_mut()
+            .map_err(|_| JsValue::from_str("Dialog transition in progress"))?;
+        if !p.prepare_open(trigger)? {
+            return Ok(false);
+        }
+        (p.dialog.clone(), p.life)
+    };
+    // showModal adds this dialog to the native top layer before dispatching
+    // focus. Leave the owner available so the focus listener, or a nested
+    // open's layer refresh, can commit this entry before the nested entry.
+    let shown = dialog.show_modal();
+    let mut p = owner.borrow_mut();
+    if p.life != life || p.opening.is_none() {
+        return shown.map(|()| true);
+    }
+    let completed = shown.and_then(|()| p.complete_open());
+    if !matches!(completed, Ok(true)) {
+        if p.model.is_open() {
+            let reason = if p.live() {
+                DialogCloseRequest::Programmatic
+            } else {
+                DialogCloseRequest::Unmount
+            };
+            drop(p);
+            finish(owner, reason, Some(life));
+        } else {
+            // Leave any preexisting nonmodal native state alone if showModal
+            // threw. A native modal that failed projection must be dismissed.
+            if dialog.matches(":modal").unwrap_or(false) {
+                dialog.close();
+            }
+            p.opening = None;
+            p.opener = None;
+            p.controls.clear();
+        }
+    }
+    completed
+}
 // All application notifications run after committing state, applying focus,
 // and releasing RefCell borrows. Reentry gets a fresh life immediately.
 fn finish(owner: &Rc<RefCell<Projection>>, request: DialogCloseRequest, life: Option<u64>) -> bool {
+    finish_dismissal(owner, Dismissal::Request(request), life)
+}
+
+fn finish_dismissal(
+    owner: &Rc<RefCell<Projection>>,
+    dismissal: Dismissal,
+    life: Option<u64>,
+) -> bool {
     let result = {
         let Ok(mut p) = owner.try_borrow_mut() else {
             return false;
@@ -608,7 +878,8 @@ fn finish(owner: &Rc<RefCell<Projection>>, request: DialogCloseRequest, life: Op
         if life.is_some_and(|life| p.life != life) {
             return false;
         }
-        p.close(request).map(|closed| (closed, p.callback.clone()))
+        p.close(dismissal)
+            .map(|closed| (closed, p.callback.clone()))
     };
     if let Some((closed, callback)) = result {
         if let Some(callback) = callback {
@@ -646,6 +917,36 @@ impl WebDialog {
         content: Element,
         trigger: Option<HtmlElement>,
     ) -> Result<Self, JsValue> {
+        Self::mount(layer, title, description, content, trigger, None)
+    }
+
+    pub(crate) fn new_drawer(
+        layer: &WebDialogLayer,
+        title: &str,
+        description: Option<&str>,
+        content: Element,
+        trigger: Option<HtmlElement>,
+        side: Side,
+        extent: f32,
+    ) -> Result<Self, JsValue> {
+        Self::mount(
+            layer,
+            title,
+            description,
+            content,
+            trigger,
+            Some((side, extent)),
+        )
+    }
+
+    fn mount(
+        layer: &WebDialogLayer,
+        title: &str,
+        description: Option<&str>,
+        content: Element,
+        trigger: Option<HtmlElement>,
+        drawer: Option<(Side, f32)>,
+    ) -> Result<Self, JsValue> {
         if title.trim().is_empty() {
             return Err(JsValue::from_str("Dialog requires a nonempty heading"));
         }
@@ -667,40 +968,69 @@ impl WebDialog {
             n.set(next);
             next
         });
-        let id = format!("mikui-dialog-{serial}");
+        let class = if drawer.is_some() {
+            "mikui-drawer"
+        } else {
+            "mikui-dialog"
+        };
+        let id = format!("{class}-{serial}");
         dialog.set_id(&id);
-        dialog.set_class_name("mikui-dialog");
+        dialog.set_class_name(class);
         dialog.set_attribute("aria-modal", "true")?;
         dialog.set_attribute("tabindex", "-1")?;
-        dialog.set_attribute("style", "box-sizing:border-box;width:min(512px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;padding:24px;border:1px solid var(--border,#ddd);border-radius:8px;background:var(--background,white);color:var(--foreground,#111)")?;
+        let (handle, body) = if let Some((side, _)) = drawer {
+            let handle = drawer_handle(document, &dialog, side)?;
+            let body = document.create_element("div")?;
+            body.set_attribute("style", "padding:24px")?;
+            dialog.append_child(&body)?;
+            (Some(handle), body)
+        } else {
+            dialog.set_attribute("style", "box-sizing:border-box;width:min(512px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;padding:24px;border:1px solid var(--border,#ddd);border-radius:8px;background:var(--background,white);color:var(--foreground,#111)")?;
+            (None, dialog.clone().unchecked_into())
+        };
         let heading = document.create_element("h2")?;
         heading.set_id(&format!("{id}-title"));
         heading.set_text_content(Some(title));
         dialog.set_attribute("aria-labelledby", &heading.id())?;
-        dialog.append_child(&heading)?;
+        body.append_child(&heading)?;
         if let Some(description) = description.filter(|s| !s.trim().is_empty()) {
             let text = document.create_element("p")?;
             text.set_id(&format!("{id}-description"));
             text.set_text_content(Some(description));
             dialog.set_attribute("aria-describedby", &text.id())?;
-            dialog.append_child(&text)?;
+            body.append_child(&text)?;
         }
         let close: HtmlElement = document.create_element("button")?.dyn_into()?;
         close.set_attribute("type", "button")?;
-        close.set_attribute("data-dialog-close", "")?;
+        close.set_attribute(
+            if drawer.is_some() {
+                "data-drawer-close"
+            } else {
+                "data-dialog-close"
+            },
+            "",
+        )?;
         close.set_text_content(Some("Close"));
-        dialog.append_child(&close)?;
-        dialog.append_child(&content)?;
+        body.append_child(&close)?;
+        body.append_child(&content)?;
         let projection = Rc::new(RefCell::new(Projection {
             layer: layer.0.clone(),
             node,
-            model: Dialog::new(node),
+            model: drawer.map_or_else(
+                || Modal::Dialog(Dialog::new(node)),
+                |(side, extent)| Modal::Drawer {
+                    model: Drawer::new(node).side(side).extent(extent),
+                    side,
+                },
+            ),
+            drag: None,
             dialog: dialog.clone(),
             close: close.clone(),
             controls: Vec::new(),
             opener: None,
             trigger: trigger.clone(),
             life: 0,
+            opening: None,
             disposed: false,
             callback: None,
         }));
@@ -726,11 +1056,8 @@ impl WebDialog {
                 if !event.default_prevented()
                     && layer.dispatch_top.get(event.unchecked_ref()).as_string() == layer.token()
                 {
-                    layer.refresh();
-                    if let Ok(mut p) = p.try_borrow_mut() {
-                        if let Err(error) = p.open(Some(trigger.clone())) {
-                            web_sys::console::error_1(&error);
-                        }
+                    if let Err(error) = open(p, Some(trigger.clone())) {
+                        web_sys::console::error_1(&error);
                     }
                 }
             })?;
@@ -754,6 +1081,56 @@ impl WebDialog {
                 finish(p, DialogCloseRequest::CloseControl(node), None);
             }
         })?;
+        if let Some(handle) = handle {
+            owner.listen(handle.clone().into(), "pointerdown", move |p, event| {
+                let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
+                    return;
+                };
+                let layer = p.borrow().layer.clone();
+                if !event.default_prevented()
+                    && layer.dispatch_top.get(event.unchecked_ref()).as_string() == layer.token()
+                    && event.target().as_ref() == Some(handle.as_ref())
+                    && p.borrow_mut().start_drag(&handle, pointer)
+                {
+                    consume(&event);
+                }
+            })?;
+        }
+        if drawer.is_some() {
+            for name in [
+                "pointermove",
+                "pointerup",
+                "pointercancel",
+                "lostpointercapture",
+            ] {
+                owner.listen(dialog.clone().into(), name, move |p, event| {
+                    let Some(pointer) = event.dyn_ref::<PointerEvent>().filter(|p| p.is_trusted())
+                    else {
+                        return;
+                    };
+                    let mut projection = p.borrow_mut();
+                    if !projection
+                        .drag
+                        .as_ref()
+                        .is_some_and(|drag| drag.pointer == pointer.pointer_id())
+                    {
+                        return;
+                    }
+                    consume(&event);
+                    if matches!(name, "pointercancel" | "lostpointercapture") {
+                        projection.cancel_drag();
+                        if name == "pointercancel" {
+                            projection.layer.pointer.set(None);
+                        }
+                    } else if let Some(drag) = projection.update_drag(pointer, name == "pointerup")
+                    {
+                        let life = projection.life;
+                        drop(projection);
+                        finish_dismissal(p, Dismissal::Drag(drag), Some(life));
+                    }
+                })?;
+            }
+        }
         owner.listen(dialog.clone().into(), "cancel", |_, event| {
             // Native cancel must never bypass held-key, composition, consumed
             // Escape or the event's original topmost identity. Keyboard close
@@ -815,12 +1192,7 @@ impl WebDialog {
         self.open_with(Some(trigger.clone()))
     }
     fn open_with(&self, trigger: Option<HtmlElement>) -> Result<bool, JsValue> {
-        let layer = self.projection.borrow().layer.clone();
-        layer.refresh();
-        self.projection
-            .try_borrow_mut()
-            .map_err(|_| JsValue::from_str("Dialog transition in progress"))?
-            .open(trigger)
+        open(&self.projection, trigger)
     }
     /// Explicitly refresh after host content/eligibility changes. An observer
     /// also refreshes on DOM mutations; focus is repaired only at the top.
@@ -861,6 +1233,14 @@ impl WebDialog {
         finish(&self.projection, request, Some(generation))
     }
     pub fn on_close(&self, callback: impl Fn(DialogClosed) + 'static) {
+        self.on_modal_close(move |closed| {
+            if let WebDrawerClosed::Dialog(closed) = closed {
+                callback(closed);
+            }
+        });
+    }
+
+    pub(crate) fn on_modal_close(&self, callback: impl Fn(WebDrawerClosed) + 'static) {
         self.projection.borrow_mut().callback = Some(Rc::new(callback));
     }
 }
@@ -870,7 +1250,7 @@ impl Drop for WebDialog {
         let notification = {
             let mut p = self.projection.borrow_mut();
             p.disposed = true;
-            let closed = p.close(DialogCloseRequest::Unmount);
+            let closed = p.close(Dismissal::Request(DialogCloseRequest::Unmount));
             p.layer.mounts.borrow_mut().remove(&p.node);
             p.dialog.remove();
             if let Some(trigger) = &p.trigger {

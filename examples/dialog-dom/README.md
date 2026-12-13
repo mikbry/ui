@@ -1,4 +1,4 @@
-# Owned DOM Generic Dialog (#597)
+# Owned DOM Dialog and Drawer (#597, #583)
 
 `mikui_web::dialog::WebDialog` projects the shared headless Dialog policy shipped
 in #816 into a native modal `<dialog>`. This focused host shows arbitrary content,
@@ -45,3 +45,10 @@ stale generations, live focus repair, empty fallback, viewport bounds and teardo
 Fixture-only listener and observer accounting verifies registration removal,
 including retained old DOM. Local report, failure details and screenshot live in
 `target/dialog-dom-browser/`. [Validation evidence](../../docs/reports/dialog-dom-597/README.md).
+
+The same Chrome runner covers `mikui_web::drawer::WebDrawer` with the owned
+Dialog in one layer. It checks accessible naming, focus entry and wraparound,
+explicit and Escape dismissal, mixed-modal stacking and focus restoration,
+all four edges, resize, grip-only pointer capture, inward and outward release,
+transient coverage and reopen cancellation, and owned teardown. See the
+[Drawer API and gesture contract](../../docs/drawer.md#dom-projection).

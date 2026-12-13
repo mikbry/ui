@@ -618,3 +618,37 @@ fn invalid_geometry_is_atomic_and_invalid_extents_retain_sheet_configuration() {
         .is_some());
     assert!(stack.is_empty());
 }
+
+#[test]
+fn top_revision_invalidates_gestures_after_transient_coverage() {
+    let mut stack = OverlayStack::new();
+    let mut drawer = Drawer::new(n(1));
+    open(&mut drawer, &mut stack);
+    let initial = stack.top_revision();
+    assert!(drawer.refresh(&mut stack, viewport(), vec![n(2)], |_| true));
+    assert_eq!(stack.top_revision(), initial);
+
+    let mut covering = Drawer::new(n(3));
+    covering
+        .open(&mut stack, host(), viewport(), vec![], |_| true)
+        .unwrap();
+    assert_ne!(stack.top_revision(), initial);
+    let covered = stack.top_revision();
+    covering
+        .close(&mut stack, DialogCloseRequest::Programmatic, |_| true)
+        .unwrap();
+    assert_ne!(stack.top_revision(), covered);
+    assert_eq!(stack.top_node(), Some(n(1)));
+
+    let mut covering = Drawer::new(n(4));
+    covering
+        .open(&mut stack, host(), viewport(), vec![], |_| true)
+        .unwrap();
+    let covered = stack.top_revision();
+    drawer
+        .close(&mut stack, DialogCloseRequest::Unmount, |_| true)
+        .unwrap();
+    assert_eq!(stack.top_revision(), covered);
+    assert_eq!(stack.pop().unwrap().node, n(4));
+    assert_ne!(stack.top_revision(), covered);
+}
