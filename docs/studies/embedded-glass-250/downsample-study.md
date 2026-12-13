@@ -126,7 +126,7 @@ uses four passes per pane:
    apply the same premultiplied tint-over equation and rounded clip test,
    and replace covered destination pixels with blending disabled.
 
-The [additional WGSL](../../../crates/wgpu/src/render/downsample_study.wgsl)
+The [additional WGSL](../../../crates/wgpu/src/render/backdrop_reduced.wgsl)
 is appended to the shipped shader, sharing its weights, UV conventions and
 clip functions. Normalized tap offsets still derive from the original
 physical extent and physical blur radius. In particular, halving sigma would

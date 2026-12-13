@@ -27,7 +27,10 @@ This is a bounded coverage and performance study of the shipped renderer at
 `EmbeddedRenderer`, expose a new public API, change attachment formats, or
 implement a downsample tier. #250 remains open.
 
-## What ships today
+The [half-resolution policy](half-resolution-policy.md) documents the opt-in
+large-radius tier and its public host fixture.
+
+## What shipped in the original study
 
 - Placement: `components::glass_panel` emits shadow, backdrop, then a
   transparent fill quad carrying the stroke. The exterior-halo variant emits

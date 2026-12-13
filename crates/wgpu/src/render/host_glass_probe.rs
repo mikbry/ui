@@ -2,6 +2,8 @@
 
 #[path = "downsample_study.rs"]
 mod downsample_study;
+#[path = "host_half_resolution.rs"]
+mod host_half_resolution;
 
 use super::{BackdropBlur, BackdropCompositeTarget};
 use crate::render::{build_clip_mask_bind_group, build_clip_mask_bind_group_layout};

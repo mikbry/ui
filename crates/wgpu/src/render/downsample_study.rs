@@ -26,7 +26,7 @@ impl HalfResolution {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("backdrop.wgsl"),
-                    include_str!("downsample_study.wgsl")
+                    include_str!("backdrop_reduced.wgsl")
                 )
                 .into(),
             ),
@@ -203,7 +203,7 @@ const SELECTIVE_ID: &str = "selective-full-resolution-halo-v1";
 
 enum Candidate {
     Half(Box<HalfResolution>),
-    Selective(BackdropBlur),
+    Selective(Box<BackdropBlur>),
 }
 
 impl Candidate {
@@ -390,7 +390,7 @@ impl Fixture {
         let candidate = if candidate_id == SELECTIVE_ID {
             let mut exact = BackdropBlur::new(device, format, size.0, size.1, 1, &layout);
             exact.study_selective_horizontal = true;
-            Candidate::Selective(exact)
+            Candidate::Selective(Box::new(exact))
         } else {
             assert_eq!(candidate_id, HALF_ID);
             Candidate::Half(Box::new(HalfResolution::new(device, size, format)))

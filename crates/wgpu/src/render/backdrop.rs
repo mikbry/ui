@@ -51,14 +51,10 @@
 //! over the sharp backdrop still sitting there from before this primitive
 //! ran.
 //!
-//! ## Scope decision (#187)
-//!
-//! This always blurs at the target's full resolution — no downsample/
-//! upsample (dual Kawase) tier for large radii on a big viewport. UI blur
-//! radii are modest (tens of logical px), so a fixed 9-tap kernel at full
-//! res is cheap enough for a first cut; a downsampled path is a real but
-//! separable perf follow-up, not a correctness gap, so it is deferred
-//! rather than blocking this issue.
+//! Embedded hosts may explicitly choose the half-resolution snapshot tier.
+//! It shares the physical tap spacing and full-resolution composite geometry.
+
+use std::sync::OnceLock;
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -69,6 +65,11 @@ use crate::types::{Affine2, Backdrop, CornerRadii, Point, Rect, Size};
 /// Half-width of the discrete Gaussian kernel on each axis — must match
 /// `backdrop.wgsl`'s `TAPS` constant exactly (`2*TAPS+1` taps per axis).
 const TAPS: f32 = 4.0;
+
+#[path = "backdrop_reduced.rs"]
+mod reduced;
+use reduced::ReducedBackdrop;
+pub(super) use reduced::ReducedBackdropFrame;
 
 #[cfg(all(test, feature = "gpu-tests"))]
 #[path = "host_glass_probe.rs"]
@@ -135,6 +136,7 @@ pub struct BackdropCompositeTarget<'a> {
 pub struct BackdropBlur {
     // Per-call embedded opt-in; standalone and other entry points leave it off.
     pub(super) host_region_4k: bool,
+    pub(super) host_half_resolution: bool,
     // Test-only pass timestamps: no production API or dispatch change.
     #[cfg(all(test, feature = "gpu-tests"))]
     timing_queries: Option<wgpu::QuerySet>,
@@ -157,7 +159,8 @@ pub struct BackdropBlur {
     composite_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    scratch_view: wgpu::TextureView,
+    scratch_view: OnceLock<wgpu::TextureView>,
+    reduced: OnceLock<Box<ReducedBackdrop>>,
     width: u32,
     height: u32,
 }
@@ -178,7 +181,28 @@ impl BackdropBlur {
     /// `composite_pipeline` (pass 2) adds it, at `@group(1)`; `blur_pipeline`
     /// (pass 1, which blurs the *unclipped* frame — see `backdrop.wgsl`'s
     /// own doc on `clip_mask`) keeps its original single-bind-group layout.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        sample_count: u32,
+        clip_mask_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let blur = Self::new_lazy(
+            device,
+            format,
+            width,
+            height,
+            sample_count,
+            clip_mask_layout,
+        );
+        blur.full_scratch(device);
+        blur
+    }
+
+    pub(super) fn new_lazy(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         width: u32,
@@ -310,10 +334,10 @@ impl BackdropBlur {
         });
 
         let (width, height) = (width.max(1), height.max(1));
-        let scratch_view = create_scratch_view(device, format, width, height);
 
         Self {
             host_region_4k: false,
+            host_half_resolution: false,
             #[cfg(all(test, feature = "gpu-tests"))]
             timing_queries: None,
             #[cfg(all(test, feature = "gpu-tests"))]
@@ -333,7 +357,8 @@ impl BackdropBlur {
             composite_pipeline,
             bind_group_layout,
             sampler,
-            scratch_view,
+            scratch_view: OnceLock::new(),
+            reduced: OnceLock::new(),
             width,
             height,
         }
@@ -341,20 +366,39 @@ impl BackdropBlur {
 
     /// Recreate the scratch texture for a new target size. No-op if the
     /// (clamped) size is unchanged.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        self.resize_lazy(width, height);
+        self.full_scratch(device);
+    }
+
+    pub(super) fn resize_lazy(&mut self, width: u32, height: u32) {
         let (width, height) = (width.max(1), height.max(1));
         if width == self.width && height == self.height {
             return;
         }
-        self.scratch_view = create_scratch_view(device, self.format, width, height);
+        self.scratch_view.take();
+        if let Some(reduced) = self.reduced.get_mut() {
+            reduced.release_scratch();
+        }
         self.width = width;
         self.height = height;
+    }
+
+    pub(super) fn full_scratch(&self, device: &wgpu::Device) -> &wgpu::TextureView {
+        self.scratch_view
+            .get_or_init(|| create_scratch_view(device, self.format, self.width, self.height))
     }
 
     /// Logical scratch storage, excluding driver allocation overhead.
     /// The embedded entry point restricts this resource to four-byte formats.
     pub(super) fn scratch_bytes(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height) * 4
+        let full = u64::from(self.width) * u64::from(self.height) * 4;
+        u64::from(self.scratch_view.get().is_some()) * full
+            + self
+                .reduced
+                .get()
+                .map_or(0, |reduced| reduced.scratch_bytes())
     }
 
     /// Blur whatever `target.source` already holds behind `backdrop.rect`
@@ -407,17 +451,11 @@ impl BackdropBlur {
         clip_mask_bind_group: &wgpu::BindGroup,
         draw_underlay: impl FnOnce(&mut wgpu::CommandEncoder),
     ) {
-        let BackdropCompositeTarget {
-            source,
-            draw_target,
-            resolve_target,
-        } = target;
-        let texel = [1.0 / self.width as f32, 1.0 / self.height as f32];
-        let sigma = (backdrop.blur_radius.max(0.0) * device_pixel_ratio * 0.5).max(0.0001);
-        let step = (sigma / TAPS).max(1.0);
+        let source = target.source;
+        let scratch = self.full_scratch(device);
+        let blur_params = self.blur_params(backdrop.blur_radius.max(0.0) * device_pixel_ratio);
 
-        // Pass 1: horizontal blur, `source` -> `self.scratch_view`.
-        let blur_params = BlurParams { texel, sigma, step };
+        // Pass 1: horizontal blur from the source into full-resolution scratch.
         #[cfg(all(test, feature = "gpu-tests"))]
         self.study_transient_bytes
             .set(self.study_transient_bytes.get() + std::mem::size_of::<BlurParams>() as u64);
@@ -448,7 +486,7 @@ impl BackdropBlur {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mikui-wgpu Backdrop Blur Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.scratch_view,
+                    view: scratch,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -513,10 +551,48 @@ impl BackdropBlur {
 
         draw_underlay(encoder);
 
-        // Pass 2: vertical blur + tint composite, `self.scratch_view` ->
-        // `draw_target`, clipped to the rounded-rect polygon. An empty vertex
-        // list (a degenerate zero-size rect) draws nothing — pass 1's cost
-        // above is the only one a degenerate rect still pays.
+        self.composite_panel(
+            device,
+            encoder,
+            target,
+            scratch,
+            &self.composite_pipeline,
+            backdrop,
+            transform,
+            device_pixel_ratio,
+            coverage_scale_y,
+            scissor,
+            clip_mask_bind_group,
+            blur_params,
+        );
+    }
+
+    fn blur_params(&self, physical_radius: f32) -> BlurParams {
+        let sigma = (physical_radius * 0.5).max(0.0001);
+        BlurParams {
+            texel: [1.0 / self.width as f32, 1.0 / self.height as f32],
+            sigma,
+            step: (sigma / TAPS).max(1.0),
+        }
+    }
+
+    // Final panel draw shared by vertical blur and reduced reconstruction.
+    #[allow(clippy::too_many_arguments)]
+    fn composite_panel(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: BackdropCompositeTarget<'_>,
+        scratch: &wgpu::TextureView,
+        pipeline: &wgpu::RenderPipeline,
+        backdrop: &Backdrop,
+        transform: Option<Affine2>,
+        device_pixel_ratio: f32,
+        coverage_scale_y: Option<f32>,
+        scissor: (u32, u32, u32, u32),
+        clip_mask_bind_group: &wgpu::BindGroup,
+        BlurParams { texel, sigma, step }: BlurParams,
+    ) {
         let vertices = composite_vertices(
             backdrop,
             transform,
@@ -557,7 +633,7 @@ impl BackdropBlur {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.scratch_view),
+                    resource: wgpu::BindingResource::TextureView(scratch),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -573,9 +649,9 @@ impl BackdropBlur {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mikui-wgpu Backdrop Composite Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: draw_target,
+                    view: target.draw_target,
                     depth_slice: None,
-                    resolve_target,
+                    resolve_target: target.resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
@@ -602,7 +678,7 @@ impl BackdropBlur {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.composite_pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &composite_bind_group, &[]);
             pass.set_bind_group(1, clip_mask_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex_buffer.slice(..));
@@ -620,8 +696,21 @@ fn host_region_bounds(
     dpr: f32,
     size: (u32, u32),
 ) -> Option<(u32, u32, u32, u32)> {
+    if !screen_panel_overlaps(panel, dpr, (0, 0, size.0, size.1))
+        || !(16.0..=128.0).contains(&(panel.blur_radius * dpr))
+    {
+        return None;
+    }
+    let bounds = selective_horizontal_bounds(panel, dpr, size);
+    // Full coverage and large sampling footprints keep the full-resolution route.
+    (u64::from(bounds.2) * u64::from(bounds.3) * 2 < u64::from(size.0) * u64::from(size.1))
+        .then_some(bounds)
+}
+
+fn screen_panel_overlaps(panel: &Backdrop, dpr: f32, scissor: (u32, u32, u32, u32)) -> bool {
     let rect = panel.rect;
-    if ![
+    let (x, y, width, height) = scissor;
+    [
         rect.origin.x,
         rect.origin.y,
         rect.size.width,
@@ -641,23 +730,15 @@ fn host_region_bounds(
     ]
     .into_iter()
     .all(f32::is_finite)
-        || rect.size.width <= 0.0
-        || rect.size.height <= 0.0
-        || !(16.0..=128.0).contains(&(panel.blur_radius * dpr))
-        || dpr <= 0.0
-        || size.0 == 0
-        || size.1 == 0
-        || rect.origin.x * dpr >= size.0 as f32
-        || rect.origin.y * dpr >= size.1 as f32
-        || (rect.origin.x + rect.size.width) * dpr <= 0.0
-        || (rect.origin.y + rect.size.height) * dpr <= 0.0
-    {
-        return None;
-    }
-    let bounds = selective_horizontal_bounds(panel, dpr, size);
-    // Full coverage and large sampling footprints keep the full-resolution route.
-    (u64::from(bounds.2) * u64::from(bounds.3) * 2 < u64::from(size.0) * u64::from(size.1))
-        .then_some(bounds)
+        && rect.size.width > 0.0
+        && rect.size.height > 0.0
+        && dpr > 0.0
+        && width > 0
+        && height > 0
+        && rect.origin.x * dpr < (x + width) as f32
+        && rect.origin.y * dpr < (y + height) as f32
+        && (rect.origin.x + rect.size.width) * dpr > x as f32
+        && (rect.origin.y + rect.size.height) * dpr > y as f32
 }
 
 fn selective_horizontal_bounds(
@@ -794,15 +875,22 @@ mod tests {
     #[test]
     fn backdrop_wgsl_parses_and_validates() {
         use wgpu::naga;
-        let module = naga::front::wgsl::parse_str(include_str!("backdrop.wgsl"))
-            .expect("backdrop.wgsl must parse");
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        );
-        validator
-            .validate(&module)
-            .expect("backdrop.wgsl must pass naga validation");
+        for source in [
+            include_str!("backdrop.wgsl"),
+            concat!(
+                include_str!("backdrop.wgsl"),
+                include_str!("backdrop_reduced.wgsl")
+            ),
+        ] {
+            let module = naga::front::wgsl::parse_str(source).expect("backdrop shader must parse");
+            let mut validator = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            );
+            validator
+                .validate(&module)
+                .expect("backdrop shader must pass naga validation");
+        }
     }
 
     #[test]
