@@ -122,7 +122,9 @@ use wgpu::util::DeviceExt;
 
 #[path = "embedded_backdrop.rs"]
 mod embedded_backdrop;
-pub use embedded_backdrop::{EmbeddedBackdropError, EmbeddedBackdropTarget};
+pub use embedded_backdrop::{
+    EmbeddedBackdropError, EmbeddedBackdropPolicy, EmbeddedBackdropTarget,
+};
 
 #[path = "embedded_layers.rs"]
 mod embedded_layers;
@@ -316,6 +318,9 @@ pub struct EmbeddedRenderer {
     // #250 production-seam feasibility only; absent from non-GPU-test builds.
     #[cfg(all(test, feature = "gpu-tests"))]
     pub(super) study_host_regions: bool,
+    /// Software correctness replay of the bounded policy; never a public override.
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(super) study_host_4k_replay: bool,
     #[cfg(all(test, feature = "gpu-tests"))]
     pub(super) study_host_timing: Option<std::sync::Arc<StudyPassTiming>>,
     /// Native Slug glyph + vector-path lane adapter (#234), present only
@@ -459,6 +464,8 @@ impl EmbeddedRenderer {
             backdrop: None,
             #[cfg(all(test, feature = "gpu-tests"))]
             study_host_regions: false,
+            #[cfg(all(test, feature = "gpu-tests"))]
+            study_host_4k_replay: false,
             #[cfg(all(test, feature = "gpu-tests"))]
             study_host_timing: None,
             #[cfg(feature = "slug")]
