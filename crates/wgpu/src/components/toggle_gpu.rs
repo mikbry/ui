@@ -267,3 +267,47 @@ fn toggle_gpu_scissor_rounded_mask_and_opacity_match_legacy() {
         assert_eq!(actual, legacy);
     }
 }
+
+#[test]
+fn toggle_gpu_whole_pixel_track_preserves_alpha_and_thumb_order() {
+    let host = harness();
+    for checked in [false, true] {
+        let mut style = style();
+        style.on_fill = style.on_fill.with_alpha(0.9);
+        for bounds in [
+            Rect::new(Point::new(8.0, 20.0), Size::new(48.0, 24.0)),
+            rect(),
+        ] {
+            let mut actual = scene();
+            toggle(&mut actual, bounds, checked, &style);
+            let legacy = legacy_at(bounds, checked, &style);
+            let image = embedded(&host, &actual);
+            let expected = embedded(&host, &legacy);
+
+            if !cfg!(feature = "slug") {
+                assert_eq!(image, expected, "bitmap frame vs legacy");
+            } else if bounds == rect() {
+                let mut legacy_track = legacy;
+                legacy_track.primitives[1] = actual.primitives[1].clone();
+                assert_eq!(
+                    image,
+                    embedded(&host, &legacy_track),
+                    "fractional track fallback"
+                );
+            }
+            let thumb_x = if checked { 44 } else { 20 };
+            let track_x = if checked { 20 } else { 44 };
+            assert_eq!(pixel(&image, thumb_x, 32), [255; 4], "thumb is above track");
+            assert_eq!(pixel(&image, track_x, 32), pixel(&expected, track_x, 32));
+            assert_eq!(pixel(&image, 8, 20), [0; 4], "outside the pill");
+            for (a, b) in pixel(&image, 32, 20)
+                .into_iter()
+                .zip(pixel(&expected, 32, 20))
+            {
+                assert!(a.abs_diff(b) <= 2, "translucent border over track fill");
+            }
+            let coverage = |frame: &[u8]| frame.chunks(4).map(|p| f64::from(p[3])).sum::<f64>();
+            assert!((coverage(&image) / coverage(&expected) - 1.0).abs() <= 0.05);
+        }
+    }
+}

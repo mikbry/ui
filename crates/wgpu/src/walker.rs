@@ -7535,28 +7535,25 @@ mod tests {
         // meant to interlock a little, so comparing those would report an
         // overlap even for two perfectly-placed toggles. Read the actual
         // painted geometry instead: the first toggle's label text (it has
-        // the only one in this tree) versus the second toggle's own track
-        // quad — the first toggle's own track+thumb quads both sit inside
-        // its explicit 44px width, so filtering for quads starting at or
-        // past that isolates the second toggle's.
+        // the only one in this tree) versus the second toggle's track.
         let label_right_edge = text_primitives(&out.scene)
             .iter()
             .find(|t| t.content == "Airplane mode")
             .expect("first toggle's label text primitive")
             .rect
             .width_end();
+        let track_fill = WgpuTheme::default().toggle().off_fill;
         let second_toggle_left_edge = out
             .scene
             .primitives
             .iter()
-            .filter_map(|p| match p {
-                Primitive::Quad(q) if q.rect.origin.x >= 44.0 - 0.01 => Some(q.rect.origin.x),
-                _ => None,
-            })
-            .fold(f32::MAX, f32::min);
+            .filter_map(|p| toggle_track_x(p, track_fill))
+            .filter(|&x| x >= 44.0 - 0.01)
+            .reduce(f32::min)
+            .expect("second toggle track");
         assert!(
             second_toggle_left_edge >= label_right_edge - 0.01,
-            "the second toggle's track quad (left edge {second_toggle_left_edge}) \
+            "the second toggle's track (left edge {second_toggle_left_edge}) \
              must not start before the first toggle's label text ends \
              (right edge {label_right_edge}) — starting earlier means the \
              first toggle's reserved width (track + label) didn't actually \
@@ -7599,33 +7596,23 @@ mod tests {
             "a `w-80` class must resolve to the real 320px-wide allocated \
              track, not the hardcoded 200px SLIDER_WIDTH_PX default"
         );
-        // Read the toggle's own painted track quad rather than its
-        // hit-test `rect` — like the labeled-toggle test above, hit-test
-        // rects are `render`'s own `hit_padding`-expanded silhouettes,
-        // not the plain measured/laid-out box, so comparing those would
-        // report a false overlap even for two perfectly-placed controls.
+        // Read the painted track position because the hit box overhangs it.
+        let track_fill = WgpuTheme::default().toggle().off_fill;
         let toggle_track_left_edge = out
             .scene
             .primitives
             .iter()
-            .filter_map(|p| match p {
-                Primitive::Quad(q) if q.rect.origin.x >= slider_track_right_edge - 10.0 => {
-                    Some(q.rect.origin.x)
-                }
-                _ => None,
-            })
-            .fold(f32::MAX, f32::min);
+            .filter_map(|p| toggle_track_x(p, track_fill))
+            .filter(|&x| x >= slider_track_right_edge - 10.0)
+            .reduce(f32::min)
+            .expect("toggle track at slider edge");
 
         // Tight equality, not `>=`: with `gap-0` and no padding, the
         // toggle's own track must start *exactly* at the slider's right
-        // edge — a `>=` here would also pass if the filter above found no
-        // qualifying quad at all (an empty iterator's `fold` returns
-        // `f32::MAX`, which is `>=` anything), silently accepting a
-        // paint-only fix that never actually widened the row's own
-        // layout reservation.
+        // edge.
         assert!(
             (toggle_track_left_edge - slider_track_right_edge).abs() < 0.5,
-            "the toggle sibling's track quad (left edge {toggle_track_left_edge}) \
+            "the toggle sibling's track (left edge {toggle_track_left_edge}) \
              must start exactly at the slider's own `w-80`-resolved track \
              right edge ({slider_track_right_edge}) — a mismatch means the \
              row's layout reservation for the slider was never actually \
@@ -10942,6 +10929,17 @@ mod tests {
         }
     }
 
+    fn toggle_track_x(primitive: &Primitive, color: Color) -> Option<f32> {
+        match primitive {
+            Primitive::Quad(q) if q.fill == color => Some(q.rect.origin.x),
+            #[cfg(feature = "slug")]
+            Primitive::VectorPathWithBorder { fill, .. } if fill.fill_color == Some(color) => {
+                Some(fill.origin_px[0])
+            }
+            _ => None,
+        }
+    }
+
     /// #580's own cache-poisoning requirement, exercised end to end
     /// through the *cached* walk entry point `WgpuApp` actually calls
     /// (not just `bridge.rs`'s isolated-ctx tests, nor `pointer.rs`'s
@@ -10983,7 +10981,7 @@ mod tests {
             out.scene
                 .primitives
                 .iter()
-                .any(|p| matches!(p, Primitive::Quad(q) if q.fill == style.on_fill))
+                .any(|p| toggle_track_x(p, style.on_fill).is_some())
         };
 
         let (out_off, _) =

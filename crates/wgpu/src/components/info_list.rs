@@ -55,25 +55,42 @@ mod tests {
     use crate::types::Primitive;
 
     #[test]
-    fn info_list_builds_panel_and_text() {
-        let mut scene = Scene::new(Size::new(800.0, 600.0));
-        let theme = WgpuTheme::default();
-        info_list(
-            &mut scene,
-            Rect::new(Point::new(20.0, 20.0), Size::new(260.0, 140.0)),
-            "Status",
-            &["Plan view", "Undo Ctrl+Z"],
-            &theme,
-        );
+    fn info_list_delegates_chrome_and_shadow_to_panel_before_text() {
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            for x in [20.0, 20.25] {
+                let mut scene = Scene::new(Size::new(800.0, 600.0));
+                let mut panel_scene = Scene::new(scene.viewport);
+                let bounds = Rect::new(Point::new(x, 20.0), Size::new(260.0, 140.0));
+                let content = panel(&mut panel_scene, bounds, theme.panel_compact());
+                info_list(
+                    &mut scene,
+                    bounds,
+                    "Status",
+                    &["Plan view", "Undo Ctrl+Z"],
+                    &theme,
+                );
 
-        assert!(scene.primitives.len() >= 4);
-        // The panel's shadow is the first primitive pushed — always a
-        // `Primitive::Shadow` (#481 round 8 made the shadow lane
-        // feature-independent).
-        assert!(matches!(scene.primitives[0], Primitive::Shadow(_)));
-        assert!(scene
-            .primitives
-            .iter()
-            .any(|primitive| matches!(primitive, Primitive::Text(_))));
+                let (chrome, text) = scene.primitives.split_at(panel_scene.primitives.len());
+                assert_eq!(chrome, panel_scene.primitives);
+                assert!(matches!(chrome[0], Primitive::Shadow(_)));
+                if cfg!(feature = "slug") && x == 20.0 {
+                    #[cfg(feature = "slug")]
+                    assert!(matches!(chrome[1], Primitive::VectorPathWithBorder { .. }));
+                } else {
+                    assert!(matches!(chrome[1], Primitive::Quad(_)));
+                }
+                let [Primitive::Text(title), Primitive::Text(first), Primitive::Text(second)] =
+                    text
+                else {
+                    panic!("expected title and two body lines after panel chrome");
+                };
+                assert_eq!(title.content, "Status");
+                assert_eq!(title.rect.origin, content.origin);
+                assert_eq!(first.content, "Plan view");
+                assert_eq!(first.rect.origin.y, title.rect.height_end() + 6.0);
+                assert_eq!(second.content, "Undo Ctrl+Z");
+                assert_eq!(second.rect.origin.y, first.rect.height_end() + 2.0);
+            }
+        }
     }
 }

@@ -13,37 +13,39 @@ fn scene() -> Scene {
 
 // Keep this independent of emit_rounded_chrome and toggle's thumb calculation.
 fn legacy(checked: bool, style: &ToggleStyle) -> Scene {
+    legacy_at(rect(), checked, style)
+}
+
+fn legacy_at(rect: Rect, checked: bool, style: &ToggleStyle) -> Scene {
     let mut scene = scene();
     scene.quad(Quad {
-        rect: rect(),
+        rect,
         fill: if checked {
             style.on_fill
         } else {
             style.off_fill
         },
-        corner_radii: CornerRadii::all(12.0),
+        corner_radii: CornerRadii::all(rect.size.height * 0.5),
         stroke: Some(Stroke {
             color: style.track_stroke,
             width: style.track_stroke_width,
         }),
     });
+    let diameter = (rect.size.height - 2.0 * style.thumb_inset).max(0.0);
     scene.quad(Quad {
         rect: Rect::new(
             Point::new(
                 if checked {
-                    32.0 + style.thumb_inset
+                    rect.width_end() - diameter - style.thumb_inset
                 } else {
-                    8.0 + style.thumb_inset
+                    rect.origin.x + style.thumb_inset
                 },
-                20.25 + style.thumb_inset,
+                rect.origin.y + style.thumb_inset,
             ),
-            Size::new(
-                24.0 - 2.0 * style.thumb_inset,
-                24.0 - 2.0 * style.thumb_inset,
-            ),
+            Size::new(diameter, diameter),
         ),
         fill: style.thumb_fill,
-        corner_radii: CornerRadii::all((24.0 - 2.0 * style.thumb_inset) * 0.5),
+        corner_radii: CornerRadii::all(diameter * 0.5),
         stroke: Some(Stroke {
             color: style.thumb_stroke,
             width: 1.0,
@@ -200,6 +202,57 @@ fn toggle_chrome_handles_transparent_track_and_collapsed_thumb() {
     );
     #[cfg(not(feature = "slug"))]
     assert_eq!(actual.primitives, legacy(true, &style).primitives);
+}
+
+#[test]
+fn toggle_whole_pixel_track_preserves_authored_paint_and_fallbacks() {
+    for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+        for checked in [false, true] {
+            let style = theme.toggle();
+            let whole = Rect::new(Point::new(8.0, 20.0), Size::new(48.0, 24.0));
+            let mut invisible = style;
+            invisible.on_fill = Color::TRANSPARENT;
+            invisible.off_fill = Color::TRANSPARENT;
+            invisible.track_stroke = Color::TRANSPARENT;
+            for (bounds, style, eligible) in [
+                (whole, style, true),
+                (rect(), style, false),
+                (whole, invisible, false),
+                (Rect::new(whole.origin, Size::new(0.5, 24.0)), style, false),
+            ] {
+                let mut actual = scene();
+                let regions = toggle(&mut actual, bounds, checked, &style);
+                let old = legacy_at(bounds, checked, &style);
+                assert_eq!(regions.track_rect, bounds);
+                assert_eq!(regions.hit_rect, bounds.expand(style.hit_padding));
+                let Primitive::Quad(thumb) = old.primitives[1] else {
+                    unreachable!()
+                };
+                assert_eq!(regions.thumb_rect, thumb.rect);
+                if cfg!(feature = "slug") && eligible {
+                    #[cfg(feature = "slug")]
+                    {
+                        let Primitive::VectorPathWithBorder {
+                            fill, border_color, ..
+                        } = &actual.primitives[0]
+                        else {
+                            panic!("expected combined track paint before the thumb");
+                        };
+                        let Primitive::Quad(track) = old.primitives[0] else {
+                            unreachable!()
+                        };
+                        assert_eq!(fill.origin_px, [bounds.origin.x, bounds.origin.y]);
+                        assert_eq!(fill.fill_color, Some(track.fill));
+                        assert_eq!(*border_color, style.track_stroke);
+                    }
+                } else {
+                    assert_eq!(actual.primitives[0], old.primitives[0]);
+                }
+                #[cfg(not(feature = "slug"))]
+                assert_eq!(actual.primitives, old.primitives);
+            }
+        }
+    }
 }
 
 #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]

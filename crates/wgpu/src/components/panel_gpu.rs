@@ -173,7 +173,7 @@ fn panel_gpu_full_rgba_legacy_matrix_including_titles_tight_geometry_and_clips()
         EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);
     for (si, style) in styles().into_iter().enumerate() {
         for (name, bounds) in geometries() {
-            for kind in 0..4 {
+            for kind in 0..5 {
                 for clip in ["none", "rect", "rounded", "empty"] {
                     let (mut actual, mut old) = pair(bounds, style, kind);
                     for s in [&mut actual, &mut old] {

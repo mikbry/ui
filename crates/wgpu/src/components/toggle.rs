@@ -14,15 +14,19 @@
 //! in this module, it owns no keyboard logic itself (the renderer is
 //! immediate-mode and keeps no component tree between frames).
 //!
-//! With `slug`, the thumb uses Card's rounded fill and inset border geometry.
-//! Without it, the original thumb quad and paint order are retained.
+//! With `slug`, the thumb and eligible whole-pixel track use Card's rounded
+//! fill and inset border geometry. The track still paints before the thumb.
+//! Bitmap builds keep both authored quads.
 
 use crate::tessellation::map_align;
 use crate::theme::ToggleStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign};
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
-use super::{label, rounded_chrome::emit_rounded_chrome};
+use super::{
+    label,
+    rounded_chrome::{emit_rounded_chrome, emit_whole_pixel_chrome},
+};
 
 #[cfg(test)]
 #[path = "toggle_chrome_tests.rs"]
@@ -102,15 +106,18 @@ pub fn toggle(scene: &mut Scene, rect: Rect, checked: bool, style: &ToggleStyle)
     } else {
         style.off_fill
     };
-    scene.quad(Quad {
-        rect,
-        fill: track_fill,
-        corner_radii: CornerRadii::all(rect.size.height * 0.5),
-        stroke: Some(Stroke {
-            color: style.track_stroke,
-            width: style.track_stroke_width,
-        }),
-    });
+    emit_whole_pixel_chrome(
+        scene,
+        Quad {
+            rect,
+            fill: track_fill,
+            corner_radii: CornerRadii::all(rect.size.height * 0.5),
+            stroke: Some(Stroke {
+                color: style.track_stroke,
+                width: style.track_stroke_width,
+            }),
+        },
+    );
 
     let thumb_diameter = (rect.size.height - style.thumb_inset * 2.0).max(0.0);
     let thumb_y = rect.origin.y + style.thumb_inset;
@@ -268,12 +275,14 @@ mod tests {
         toggle(&mut scene, rect(), true, &style);
         let on_fill = scene
             .primitives
-            .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) if q.rect == rect() => Some(q.fill),
+            .first()
+            .and_then(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                #[cfg(feature = "slug")]
+                Primitive::VectorPathWithBorder { fill, .. } => fill.fill_color,
                 _ => None,
             })
-            .expect("track quad present");
+            .expect("track fill present");
         assert_eq!(on_fill, style.on_fill);
     }
 

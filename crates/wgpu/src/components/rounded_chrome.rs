@@ -83,6 +83,41 @@ fn input_toast_supported(scene: &Scene, quad: Quad) -> bool {
     true
 }
 
+/// Use the rounded path for visible, finite bordered chrome at whole-pixel
+/// bounds. The analytic Quad preserves its original edge coverage at
+/// fractional bounds, where the Slug adapter has shown backend differences.
+pub(super) fn emit_whole_pixel_chrome(scene: &mut Scene, quad: Quad) {
+    #[cfg(feature = "slug")]
+    if let Some(stroke) = quad.stroke {
+        let rect = quad.rect;
+        if rect.size.width > 0.0
+            && rect.size.height > 0.0
+            && [
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+            ]
+            .into_iter()
+            .all(|v| v.is_finite() && v.fract() == 0.0)
+            && quad.corner_radii.top_left.is_finite()
+            && stroke.width.is_finite()
+            && [quad.fill, stroke.color].into_iter().all(|color| {
+                [color.r, color.g, color.b, color.a]
+                    .into_iter()
+                    .all(f32::is_finite)
+                    && (0.0..=1.0).contains(&color.a)
+            })
+            && (quad.fill.a > 0.0 || stroke.color.a > 0.0)
+        {
+            emit_rounded_chrome(scene, quad);
+            return;
+        }
+    }
+
+    scene.quad(quad);
+}
+
 /// Paint chrome with uniform corner radii using the component's legacy quad
 /// or the same Slug rounded rectangle and inset border used by Card.
 pub(super) fn emit_rounded_chrome(scene: &mut Scene, quad: Quad) {

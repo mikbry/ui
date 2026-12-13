@@ -250,23 +250,44 @@ mod tests {
     }
 
     #[test]
-    fn scroll_area_emits_track_and_thumb_chrome() {
-        let mut scene = Scene::new(TypesSize::new(300.0, 400.0));
-        let theme = WgpuTheme::default();
-        let state = ScrollState::new(1200.0, 400.0);
-        scroll_area(&mut scene, viewport(), 8.0, 0.0, &state, &theme.scrollbar());
+    fn scroll_area_delegates_visible_and_transparent_chrome_to_scrollbar() {
+        use crate::types::Color;
 
-        let quads = scene
-            .primitives
-            .iter()
-            .filter(|p| matches!(p, Primitive::Quad(_)))
-            .count();
-        #[cfg(not(feature = "slug"))]
-        assert_eq!(quads, 2);
-        #[cfg(feature = "slug")]
-        {
-            assert_eq!(quads, 1, "authored transparent track remains a Quad");
-            assert!(matches!(scene.primitives[1], Primitive::VectorPath(_)));
+        let mut state = ScrollState::new(1200.0, 400.0);
+        state.scroll_to(300.0);
+        for visible in [false, true] {
+            let mut scene = Scene::new(TypesSize::new(300.0, 400.0));
+            let mut delegated = Scene::new(scene.viewport);
+            let mut style = WgpuTheme::default().scrollbar();
+            if visible {
+                style.track_fill = Color::rgb(0.5, 0.25, 0.0);
+            }
+            let regions = scroll_area(&mut scene, viewport(), 8.0, 12.0, &state, &style);
+            assert_eq!(regions.viewport_rect, viewport());
+            assert!(regions.track_rect.origin.y > viewport().origin.y);
+            assert!(regions.thumb_rect.origin.y > regions.track_rect.origin.y);
+            assert!(regions.thumb_rect.height_end() < regions.track_rect.height_end());
+            scrollbar(
+                &mut delegated,
+                regions.track_rect,
+                regions.thumb_rect,
+                &style,
+            );
+            assert_eq!(scene.primitives, delegated.primitives);
+
+            #[cfg(feature = "slug")]
+            {
+                assert_eq!(
+                    matches!(scene.primitives[0], Primitive::VectorPath(_)),
+                    visible
+                );
+                assert!(matches!(scene.primitives[1], Primitive::VectorPath(_)));
+            }
+            #[cfg(not(feature = "slug"))]
+            assert!(scene
+                .primitives
+                .iter()
+                .all(|p| matches!(p, Primitive::Quad(_))));
         }
     }
 
