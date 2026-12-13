@@ -124,7 +124,7 @@ class Session:
             self.process.send_signal(signal.SIGWINCH)
         self.expect(*contains, absent=absent, after=before)
 
-    def finish(self, failure=False):
+    def finish(self, failure=False, *, focus_reporting=True):
         os.write(self.master, b"q")
         deadline = time.monotonic() + 5
         while self.process.poll() is None and time.monotonic() < deadline:
@@ -136,7 +136,11 @@ class Session:
         assert termios.tcgetattr(self.slave) == self.original, "termios was not restored"
         run_output = self.transcript[self.start_offset:]
         assert b"\x1b[?25h" in run_output, "cursor was not restored"
-        assert b"\x1b[?1004l" in run_output, "focus reporting was not restored"
+        if focus_reporting:
+            assert b"\x1b[?1004l" in run_output, "focus reporting was not restored"
+        else:
+            assert (b"\x1b[?1004h" not in run_output
+                    and b"\x1b[?1004l" not in run_output), "focus reporting was changed"
         if failure:
             assert b"Carousel PTY failure control" in run_output
 

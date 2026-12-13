@@ -50,7 +50,7 @@ impl RetainedLayout {
                         ) || matches!(&node.kind,
                             NodeKind::Custom { type_name, .. }
                                 if matches!(type_name.as_str(),
-                                    "toggle" | "select" | "radio_group" | "segmented_select")))
+                                    "toggle" | "checkbox" | "select" | "radio_group" | "segmented_select")))
                 })
             })
         {
@@ -120,6 +120,7 @@ impl RetainedLayout {
                 Line::Button(i) => Line::Button(base + i),
                 Line::TextField(i) => Line::TextField(base + i),
                 Line::Toggle(i) => Line::Toggle(base + i),
+                Line::Checkbox(i) => Line::Checkbox(base + i),
                 Line::Select(i) => Line::Select(base + i),
                 Line::RadioGroup(i) => Line::RadioGroup(base + i),
                 Line::SegmentedSelect(i) => Line::SegmentedSelect(base + i),
