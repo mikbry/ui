@@ -363,6 +363,17 @@ Experience Mik/ui across different platforms and languages:
 
 ### Rust Showcases
 
+**Component catalogue** — browse grouped native previews or open one directly.
+
+```bash
+cargo run -p components -- button
+cargo run -p components -- --list
+cargo run -p components -- --check button
+```
+
+The left sidebar switches the preview. Use `--check` to validate a selection
+without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+
 **Console Showcase** - Terminal UI with crossterm
 ```bash
 cargo run --bin console-showcase

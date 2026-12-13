@@ -20,6 +20,7 @@ members = [
     "crates/py",               # Python bindings
     "crates/mikui",            # Bridge crate
     "examples/showcase-common", # Common showcase components
+    "examples/components",     # Selectable native component catalogue
     "examples/headless-showcase", # Headless components demo
     "examples/console-showcase", # Console/Terminal UI demo
     "examples/web-showcase",   # Web/WASM showcase
