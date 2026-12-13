@@ -31,6 +31,8 @@ struct Projection {
     separator: HtmlElement,
     pending: Option<DragRequest>,
     drag: Option<Drag>,
+    capture_offer_callback: Option<Closure<dyn FnMut(Event)>>,
+    capture_offer_root: Option<ShadowRoot>,
     disconnect_observer: Option<Observer>,
     ancestors: Vec<Node>,
     closed_hosts: Vec<Element>,
@@ -124,6 +126,7 @@ impl Projection {
         let pointer_id = event.pointer_id();
         self.pending = None;
         if self.watch_ancestors().is_err()
+            || self.watch_capture_offer().is_err()
             || self.separator.set_pointer_capture(pointer_id).is_err()
         {
             self.stop_watching();
@@ -157,9 +160,8 @@ impl Projection {
             .any(|host| origin == *host.unchecked_ref::<JsValue>());
         match event.type_().as_str() {
             "gotpointercapture" => {
-                // Outside a closed tree the path starts at its host. The
-                // pending capture override distinguishes that case at capture
-                // phase, before the competing target can hand capture back.
+                // A closed root can hide the actual capture target. The
+                // offer listener in that root checks it after window capture.
                 if own || (hidden && self.separator.has_pointer_capture(event.pointer_id())) {
                     return false;
                 }
@@ -205,6 +207,7 @@ impl Projection {
                         self.stop_watching();
                         return false;
                     }
+                    self.stop_watching_capture_offer();
                     self.drag = self.pending.take().map(|request| Drag {
                         request,
                         start_primary: self.model.sizes()[0],
@@ -244,6 +247,30 @@ impl Projection {
         changed
     }
 
+    fn watch_capture_offer(&mut self) -> Result<(), JsValue> {
+        if let Ok(root) = self.separator.get_root_node().dyn_into::<ShadowRoot>() {
+            let callback = self.capture_offer_callback.as_ref().unwrap();
+            root.add_event_listener_with_callback_and_bool(
+                "gotpointercapture",
+                callback.as_ref().unchecked_ref(),
+                true,
+            )?;
+            self.capture_offer_root = Some(root);
+        }
+        Ok(())
+    }
+
+    fn stop_watching_capture_offer(&mut self) {
+        if let Some(root) = self.capture_offer_root.take() {
+            let callback = self.capture_offer_callback.as_ref().unwrap();
+            let _ = root.remove_event_listener_with_callback_and_bool(
+                "gotpointercapture",
+                callback.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+    }
+
     fn watch_ancestors(&mut self) -> Result<(), JsValue> {
         self.stop_watching();
         let (observer, _) = self.disconnect_observer.as_ref().unwrap();
@@ -270,6 +297,7 @@ impl Projection {
     }
 
     fn stop_watching(&mut self) {
+        self.stop_watching_capture_offer();
         if let Some((observer, _)) = &self.disconnect_observer {
             observer.disconnect();
         }
@@ -402,6 +430,8 @@ impl WebResizable {
             separator,
             pending: None,
             drag: None,
+            capture_offer_callback: None,
+            capture_offer_root: None,
             disconnect_observer: None,
             ancestors: Vec::new(),
             closed_hosts: Vec::new(),
@@ -419,6 +449,22 @@ impl WebResizable {
             listeners: Vec::new(),
         };
         owner.observe_disconnect()?;
+        let callback = owner.listener_callback(|p, event| {
+            if event.dyn_ref::<PointerEvent>().is_some_and(|pointer| {
+                pointer.is_trusted()
+                    && p.pending
+                        .as_ref()
+                        .is_some_and(|request| request.pointer_id == pointer.pointer_id())
+                    && pointer.composed_path().get(0) != *p.separator.unchecked_ref::<JsValue>()
+            }) {
+                // The event records a competing acquisition even when an
+                // earlier listener has already handed pending capture back.
+                p.pending = None;
+                p.stop_watching();
+            }
+            false
+        });
+        owner.projection.borrow_mut().capture_offer_callback = Some(callback);
         owner.listen(&separator, "keydown", false, |p, event| {
             event
                 .dyn_ref::<KeyboardEvent>()
@@ -494,8 +540,23 @@ impl WebResizable {
         capture: bool,
         action: impl Fn(&mut Projection, &Event) -> bool + 'static,
     ) -> Result<(), JsValue> {
+        let callback = self.listener_callback(action);
+        target.add_event_listener_with_callback_and_bool(
+            name,
+            callback.as_ref().unchecked_ref(),
+            capture,
+        )?;
+        self.listeners
+            .push((target.clone(), name, callback, capture));
+        Ok(())
+    }
+
+    fn listener_callback(
+        &self,
+        action: impl Fn(&mut Projection, &Event) -> bool + 'static,
+    ) -> Closure<dyn FnMut(Event)> {
         let weak = Rc::downgrade(&self.projection);
-        let callback = Closure::wrap(Box::new(move |event: Event| {
+        Closure::wrap(Box::new(move |event: Event| {
             if let Some(projection) = weak.upgrade() {
                 let mut projection = projection.borrow_mut();
                 // An earlier event listener may have detached and reinserted
@@ -512,15 +573,7 @@ impl WebResizable {
                     }
                 }
             }
-        }) as Box<dyn FnMut(Event)>);
-        target.add_event_listener_with_callback_and_bool(
-            name,
-            callback.as_ref().unchecked_ref(),
-            capture,
-        )?;
-        self.listeners
-            .push((target.clone(), name, callback, capture));
-        Ok(())
+        }) as Box<dyn FnMut(Event)>)
     }
 
     pub fn element(&self) -> HtmlElement {

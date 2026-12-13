@@ -89,6 +89,17 @@ async function run() {
     await send('Emulation.setDeviceMetricsOverride', {
       width: 1200, height: 900, deviceScaleFactor: 1, mobile: false,
     });
+    // Register before the showcase constructs its own window capture listeners.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      window.addEventListener('gotpointercapture', event => {
+        const race = window.closedHandoff;
+        if (!event.isTrusted || !race || race.returned || event.pointerId !== race.id) return;
+        race.hidden = event.target === race.host && event.composedPath()[0] === race.host;
+        race.competitorWasPending = race.competitor.hasPointerCapture(event.pointerId);
+        race.separator.setPointerCapture(event.pointerId);
+        race.returned = race.separator.hasPointerCapture(event.pointerId);
+      }, true);
+    ` });
     await send('Page.navigate', { url: origin });
     const deadlineReady = Date.now() + 30000;
     while (!await evaluate('document.querySelectorAll(".mikui-resizable").length === 2')
@@ -140,6 +151,15 @@ async function run() {
       return 100 * a / (a + b);
     })()`);
     const near = (actual, expected) => assert(Math.abs(actual - expected) < 0.1, `${actual} ≈ ${expected}`);
+    const rootCaptureListeners = async () => {
+      const { result: { objectId } } = await send('Runtime.evaluate', { expression: 'splitTree' });
+      try {
+        const { listeners } = await send('DOMDebugger.getEventListeners', { objectId });
+        return listeners.filter(event => event.type === 'gotpointercapture' && event.useCapture).length;
+      } finally {
+        await send('Runtime.releaseObject', { objectId });
+      }
+    };
 
     assert.deepEqual(await evaluate(`[horizontal, vertical].map(root => {
       const separator = handle(root);
@@ -419,10 +439,59 @@ async function run() {
       await key('ArrowLeft');
       assert.equal(await value(), 70);
       if (mode === 'closed') {
+        await evaluate(`(() => {
+          const separator = handle(horizontal);
+          const competitor = document.createElement('div');
+          splitTree.append(competitor);
+          const race = window.closedHandoff = { host: shadowHost, separator, competitor };
+          window.closedTakeover = new Promise(resolve => {
+            separator.addEventListener('pointerdown', event => setTimeout(() => {
+              race.id = event.pointerId;
+              race.originalPress = event.isTrusted;
+              race.separatorWasPending = separator.hasPointerCapture(race.id);
+              competitor.setPointerCapture(race.id);
+              resolve(competitor.hasPointerCapture(race.id));
+            }, 50), { once: true });
+          });
+          competitor.addEventListener('gotpointercapture', event => {
+            race.competitorActivated = event.isTrusted && event.target === competitor
+              && event.pointerId === race.id && race.returned;
+          }, { once: true });
+          separator.addEventListener('gotpointercapture', event => {
+            race.separatorActivated = event.isTrusted && event.target === separator
+              && event.pointerId === race.id;
+          }, { once: true });
+        })()`);
+        const contested = await center('horizontal');
+        await mouse('mousePressed', contested);
+        assert(await evaluate('closedTakeover'), 'the closed-root competitor took capture in a later task');
+        await mouse('mouseMoved', { x: contested.x - 10, y: contested.y });
+        await mouse('mouseMoved', { x: contested.x - 24, y: contested.y });
+        await mouse('mouseMoved', { x: contested.x - 40, y: contested.y });
+        assert(await evaluate(`closedHandoff.originalPress && closedHandoff.separatorWasPending
+          && closedHandoff.hidden && closedHandoff.competitorWasPending
+          && closedHandoff.competitorActivated && closedHandoff.separatorActivated`));
+        assert.equal(await value(), 70, 'an early window handback inside a closed root cannot revive the offer');
+        assert.equal(await rootCaptureListeners(), 0, 'a superseded offer removes its root listener');
+        await evaluate('handle(horizontal).focus(); closedHandoff.competitor.remove(); closedHandoff = null');
+        await key('ArrowLeft');
+        assert.equal(await value(), 65, 'keyboard works during the returned capture');
+        await mouse('mouseReleased', contested);
+        assert.equal(await value(), 65, 'release after the handback leaves keyboard sizing intact');
+        await key('ArrowRight');
+
+        const pending = await center('horizontal');
+        await mouse('mousePressed', pending);
+        assert.equal(await rootCaptureListeners(), 1);
+        await evaluate('horizontal.remove(); splitTree.append(horizontal)');
+        assert.equal(await rootCaptureListeners(), 0, 'detaching a pending offer removes its root listener');
+        await mouse('mouseReleased', pending);
+
         const point = await center('horizontal');
         await mouse('mousePressed', point);
         await mouse('mouseMoved', { x: point.x - 20, y: point.y });
-        assert(await value() < 70);
+        assert(await value() < 70, 'a fresh press can start a drag in the closed root');
+        assert.equal(await rootCaptureListeners(), 0, 'first capture removes the offer listener');
         await evaluate(`(() => {
           const [, , , id] = shadowCapture.findLast(([name]) => name === 'gotpointercapture');
           shadowCapture.length = 0;
@@ -466,6 +535,22 @@ async function run() {
       && Date.now() < deadlineReopened) await delay(25);
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#resizable-examples [role=separator]'),
       node => node.getAttribute('aria-valuenow'))`), ['50', '50']);
+    await evaluate(`(() => {
+      window.horizontal = document.querySelector('.mikui-resizable[data-orientation=horizontal]');
+      const host = document.createElement('div');
+      horizontal.before(host);
+      window.splitTree = host.attachShadow({ mode: 'closed' });
+      splitTree.append(horizontal);
+    })()`);
+    const pending = await center('horizontal');
+    await mouse('mousePressed', pending);
+    assert.equal(await rootCaptureListeners(), 1);
+    await evaluate(`document.getElementById('resizable-preview').open = false`);
+    const deadlineDropped = Date.now() + 5000;
+    while (await evaluate('horizontal.isConnected') && Date.now() < deadlineDropped) await delay(25);
+    assert(await evaluate('!horizontal.isConnected'));
+    assert.equal(await rootCaptureListeners(), 0, 'dropping a pending owner removes its root listener');
+    await mouse('mouseReleased', pending);
 
     const events = await evaluate('inputEvents');
     assert(events.some(e => e.trusted && e.key === 'ArrowRight' && e.prevented));
