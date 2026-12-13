@@ -254,6 +254,146 @@ fn value_setter_that_writes_then_throws_rolls_back_on_the_original_mount() {
 }
 
 #[wasm_bindgen_test]
+fn rejected_value_write_restores_attributes_and_prior_focus() {
+    for focus_sibling in [false, true] {
+        let (host, app) = host_app();
+        let mount = app
+            .child(TextField::new("a🦀bc").placeholder("Before"))
+            .child(TextField::new("sibling").id("sibling"))
+            .mount()
+            .unwrap();
+        let (root, id, sibling_id) = {
+            let tree = mount.tree();
+            let children = &tree.get(tree.root()).unwrap().children;
+            (tree.root(), children[0], children[1])
+        };
+        let native = input(&mount);
+        let sibling: HtmlInputElement = native.next_element_sibling().unwrap().unchecked_into();
+        native
+            .set_selection_range_with_direction(1, 4, "backward")
+            .unwrap();
+        dispatch_input(&native);
+        if focus_sibling {
+            sibling.focus().unwrap();
+            sibling.set_selection_range(2, 4).unwrap();
+            dispatch_input(&sibling);
+        }
+        let active = document().active_element();
+        assert_ne!(active.as_ref(), Some(native.as_ref()));
+        let before = props(&mount, id);
+        let sibling_before = props(&mount, sibling_id);
+        let sibling_selection = selection(&sibling);
+        let revision = mount.tree().subtree_revision(root);
+
+        let install_failure = js_sys::Function::new_with_args(
+            "input, focusSibling",
+            "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+             let written;
+             const focused = [];
+             Object.defineProperty(input, 'value', {
+               configurable: true, get,
+               set(value) {
+                 set.call(this, value);
+                 written = get.call(this);
+                 this.placeholder = 'Injected';
+                 this.setAttribute('aria-disabled', 'true');
+                 this.tabIndex = -1;
+                 this.setSelectionRange(0, 0);
+                 this.dispatchEvent(new Event('input'));
+                 this.focus();
+                 focused.push(document.activeElement === this);
+                 if (focusSibling) this.disabled = true;
+                 throw new Error('injected value failure');
+               }
+             });
+             return () => JSON.stringify([written, ...focused]);",
+        );
+        let observed: js_sys::Function = install_failure
+            .call2(
+                &JsValue::UNDEFINED,
+                native.as_ref(),
+                &JsValue::from_bool(focus_sibling),
+            )
+            .unwrap()
+            .unchecked_into();
+
+        assert!(matches!(
+            mount.set_text_field_state(id, "new", "Before", false),
+            Err(DomUpdateError::Dom(_))
+        ));
+        assert_eq!(
+            observed
+                .call0(&JsValue::UNDEFINED)
+                .unwrap()
+                .as_string()
+                .as_deref(),
+            Some(r#"["new",true]"#)
+        );
+        assert_eq!(input(&mount), native);
+        assert_eq!(native.value(), before.value);
+        assert_eq!(native.placeholder(), before.placeholder);
+        assert!(!native.disabled());
+        assert!(!native.has_attribute("aria-disabled"));
+        assert_eq!(native.tab_index(), 0);
+        assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
+        assert_eq!(document().active_element(), active);
+        assert_eq!(selection(&sibling), sibling_selection);
+        assert_eq!(props(&mount, id), before);
+        assert_eq!(props(&mount, sibling_id), sibling_before);
+        assert_eq!(
+            mount.tree().focused_text_field(),
+            focus_sibling.then_some(sibling_id)
+        );
+        assert_eq!(mount.tree().subtree_revision(root), revision);
+
+        assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
+        assert!(mount
+            .set_text_field_state(id, "new", "After", false)
+            .unwrap());
+        assert_eq!(input(&mount), native);
+        native.focus().unwrap();
+        native.set_value("edited");
+        dispatch_input(&native);
+        assert_eq!(props(&mount, id).value, "edited");
+        assert_eq!(mount.tree().focused_text_field(), Some(id));
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn native_selection_normalization_waits_for_composition_to_end() {
+    let (host, app) = host_app();
+    let mount = app.child(TextField::new("")).mount().unwrap();
+    let id = field_id(&mount);
+    let native = input(&mount);
+    native.focus().unwrap();
+    native
+        .dispatch_event(&Event::new("compositionstart").unwrap())
+        .unwrap();
+    native.set_value("a🦀bc");
+    native
+        .set_selection_range_with_direction(2, 4, "forward")
+        .unwrap();
+    dispatch_input(&native);
+    native
+        .dispatch_event(&Event::new("selectionchange").unwrap())
+        .unwrap();
+    assert_eq!(selection(&native), (2, 4, "forward".to_owned()));
+    native
+        .dispatch_event(&Event::new("compositionend").unwrap())
+        .unwrap();
+    assert_eq!(selection(&native), (3, 4, "forward".to_owned()));
+    let state = props(&mount, id);
+    assert_eq!(
+        (state.value.as_str(), state.caret, state.anchor),
+        ("a🦀bc", 6, Some(5))
+    );
+    assert!(!mount.set_text_field_state(id, "a🦀bc", "", false).unwrap());
+    assert_eq!(selection(&native), (3, 4, "forward".to_owned()));
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn disabled_field_reenables_in_place_through_the_original_mount_owner() {
     let (host, app) = host_app();
     let mount = app

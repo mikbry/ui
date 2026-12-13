@@ -7,6 +7,7 @@
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
+use crate::render::InputSelection;
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -14,7 +15,7 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
-use web_sys::{Element, HtmlButtonElement, HtmlInputElement};
+use web_sys::{Element, HtmlButtonElement, HtmlElement, HtmlInputElement};
 
 #[derive(Default)]
 pub(crate) struct DomTargets {
@@ -571,8 +572,10 @@ impl DomMount {
 
         let old_value = input.value();
         let replace_value = value_changed && old_value != value;
-        let selection = InputSelection::capture(&input)?;
-        let was_focused = self.dom.document.active_element().as_ref() == Some(input.as_ref());
+        let selection = InputSelection::capture(&input).map_err(DomUpdateError::Dom)?;
+        let active = self.dom.document.active_element();
+        let attributes = ["placeholder", "aria-disabled", "tabindex", "disabled"]
+            .map(|name| (name, input.get_attribute(name)));
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
 
         let mut writes = Vec::new();
@@ -595,23 +598,25 @@ impl DomMount {
                         "TextField value write rejected",
                     )));
                 }
-                selection.clamped_to(value).restore(&input)?;
+                selection
+                    .clamped_to(value)
+                    .restore(&input)
+                    .map_err(DomUpdateError::Dom)?;
             }
             write_attributes(&input, &writes)
         })();
         if let Err(error) = result {
+            // Roll back while the event guard is still active. The value
+            // setter may have changed attributes or focus before throwing.
             if input.value() != old_value {
-                // Replace the full native value through a caught DOM method.
-                // An overridden value setter can also reject the rollback.
-                input
-                    .set_range_text_with_start_and_end(&old_value, 0, u32::MAX)
-                    .map_err(DomUpdateError::Dom)?;
+                let _ = input.set_range_text_with_start_and_end(&old_value, 0, u32::MAX);
             }
-            if was_focused && self.dom.document.active_element().as_ref() != Some(input.as_ref()) {
-                input.focus().map_err(DomUpdateError::Dom)?;
+            for (name, value) in attributes.iter().rev() {
+                restore_attribute(&input, name, value.as_deref());
             }
-            if InputSelection::capture(&input)? != selection {
-                selection.restore(&input)?;
+            restore_active_element(&self.dom.document, active.as_ref());
+            if InputSelection::capture(&input).is_ok_and(|current| current != selection) {
+                let _ = selection.restore(&input);
             }
             return Err(error);
         }
@@ -1339,12 +1344,7 @@ fn write_attributes(
             // A host override can throw after a write. Use the namespaced
             // browser methods to restore the previous attributes.
             for ((name, _), previous) in writes[..=index].iter().zip(&old).rev() {
-                if element.get_attribute(name) != *previous {
-                    let _ = match previous {
-                        Some(value) => element.set_attribute_ns(None, name, value),
-                        None => element.remove_attribute_ns(None, name),
-                    };
-                }
+                restore_attribute(element, name, previous.as_deref());
             }
             return Err(DomUpdateError::Dom(error));
         }
@@ -1352,47 +1352,30 @@ fn write_attributes(
     Ok(())
 }
 
-#[derive(PartialEq)]
-struct InputSelection {
-    start: u32,
-    end: u32,
-    direction: String,
+fn restore_attribute(element: &Element, name: &str, value: Option<&str>) {
+    if element.get_attribute(name).as_deref() != value {
+        let _ = match value {
+            Some(value) => element.set_attribute_ns(None, name, value),
+            None => element.remove_attribute_ns(None, name),
+        };
+    }
 }
 
-impl InputSelection {
-    fn capture(input: &HtmlInputElement) -> Result<Self, DomUpdateError> {
-        Ok(Self {
-            start: input
-                .selection_start()
-                .map_err(DomUpdateError::Dom)?
-                .unwrap_or_default(),
-            end: input
-                .selection_end()
-                .map_err(DomUpdateError::Dom)?
-                .unwrap_or_default(),
-            direction: input
-                .selection_direction()
-                .map_err(DomUpdateError::Dom)?
-                .unwrap_or_default(),
-        })
+fn restore_active_element(document: &web_sys::Document, previous: Option<&Element>) {
+    if document.active_element().as_ref() == previous {
+        return;
     }
-
-    fn clamped_to(&self, value: &str) -> Self {
-        let normalize = |offset| {
-            let byte = crate::render::utf16_offset_to_byte_offset(value, offset as usize);
-            crate::render::byte_offset_to_utf16_offset(value, byte) as u32
-        };
-        Self {
-            start: normalize(self.start),
-            end: normalize(self.end),
-            direction: self.direction.clone(),
-        }
+    if let Some(previous) = previous.filter(|element| element.is_connected()) {
+        // Use the owning document's element, including elements in another realm.
+        let _ = previous.unchecked_ref::<HtmlElement>().focus();
     }
-
-    fn restore(&self, input: &HtmlInputElement) -> Result<(), DomUpdateError> {
-        input
-            .set_selection_range_with_direction(self.start, self.end, &self.direction)
-            .map_err(DomUpdateError::Dom)
+    // A prior body or a now-ineligible element may not take focus. Release
+    // any focus acquired during the failed write in that case.
+    if let Some(current) = document
+        .active_element()
+        .filter(|current| Some(current) != previous)
+    {
+        let _ = current.unchecked_ref::<HtmlElement>().blur();
     }
 }
 

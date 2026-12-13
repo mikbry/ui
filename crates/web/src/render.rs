@@ -34,7 +34,7 @@
 //! }
 //! ```
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -6115,7 +6115,7 @@ pub(crate) fn utf16_offset_to_byte_offset(s: &str, utf16_offset: usize) -> usize
 /// byte offset — the unit `mikui_runtime::TextFieldProps::caret`/`anchor`
 /// carry — into the UTF-16 code-unit offset `setSelectionRange` expects.
 /// Needed to restore a field's supplied `caret`/`anchor` on render, the
-/// mirror image of [`sync_text_field`] reading them back out.
+/// mirror image of [`InputSelection::byte_offsets`] reading them back out.
 pub(crate) fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize {
     let mut utf16_count = 0usize;
     for (byte_idx, ch) in s.char_indices() {
@@ -6215,72 +6215,89 @@ fn update_text_field(owner: &Rc<RefCell<AppTree>>, id: NodeId, change: TextField
     false
 }
 
-/// Read `input`'s current value and selection and write them into
-/// `owner`'s `TextField` node at `(index, generation)` (#312). Called from
-/// a `TextField`'s `oninput`/`onblur` closures installed in
-/// [`render_text_field`] — same per-mount `owner` clone [`fire_action`]
-/// uses, for the same `'static` closure-capture reason (#305). #329 adds
-/// `selectionchange`/`keyup`/`mouseup` to that same closure set so a
-/// selection-only change (no value edit) also round-trips, not just the
-/// value-changing `input`/`blur` pair.
-///
-/// `selectionStart`/`selectionEnd` are always reported in UTF-16 order
-/// (`start <= end`) regardless of which end the user is actually dragging
-/// from; `selectionDirection` says which end is the live caret, so this
-/// re-derives the directional `(caret, anchor)` pair
-/// `mikui_runtime::TextFieldProps` carries, then converts both from UTF-16
-/// code units to UTF-8 bytes via `utf16_offset_to_byte_offset`. Returns
-/// `true` if anything in the tree actually changed.
-fn sync_text_field(
-    owner: &Rc<RefCell<AppTree>>,
-    index: u32,
-    generation: u32,
-    input: &web_sys::HtmlInputElement,
-) -> bool {
-    let id = NodeId::from_raw(index, generation);
-    let value = input.value();
-    let (caret, anchor) = read_text_field_selection(input, &value);
-    update_text_field(owner, id, TextFieldChange::Value(value, caret, anchor))
+#[derive(Default, PartialEq)]
+pub(crate) struct InputSelection {
+    start: u32,
+    end: u32,
+    direction: String,
+}
+
+impl InputSelection {
+    pub(crate) fn capture(input: &web_sys::HtmlInputElement) -> Result<Self, JsValue> {
+        let start = input.selection_start()?.unwrap_or_default();
+        Ok(Self {
+            start,
+            end: input.selection_end()?.unwrap_or(start),
+            direction: input.selection_direction()?.unwrap_or_default(),
+        })
+    }
+
+    pub(crate) fn clamped_to(&self, value: &str) -> Self {
+        let normalize = |offset| {
+            let byte = utf16_offset_to_byte_offset(value, offset as usize);
+            byte_offset_to_utf16_offset(value, byte) as u32
+        };
+        Self {
+            start: normalize(self.start),
+            end: normalize(self.end),
+            direction: self.direction.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&self, input: &web_sys::HtmlInputElement) -> Result<(), JsValue> {
+        input.set_selection_range_with_direction(self.start, self.end, &self.direction)
+    }
+
+    fn byte_offsets(&self, value: &str) -> (usize, Option<usize>) {
+        let start = utf16_offset_to_byte_offset(value, self.start as usize);
+        let end = utf16_offset_to_byte_offset(value, self.end as usize);
+        match self.direction.as_str() {
+            _ if start == end => (start, None),
+            "backward" => (start, Some(end)),
+            _ => (end, Some(start)),
+        }
+    }
 }
 
 pub(crate) fn read_text_field_selection(
     input: &web_sys::HtmlInputElement,
     value: &str,
 ) -> (usize, Option<usize>) {
-    let start = input.selection_start().ok().flatten().unwrap_or(0) as usize;
-    let end = input
-        .selection_end()
-        .ok()
-        .flatten()
-        .map(|v| v as usize)
-        .unwrap_or(start);
-    let backward = input.selection_direction().ok().flatten().as_deref() == Some("backward");
-    let (caret_utf16, anchor_utf16) = if start == end {
-        (start, None)
-    } else if backward {
-        (start, Some(end))
-    } else {
-        (end, Some(start))
-    };
-    let caret = utf16_offset_to_byte_offset(value, caret_utf16);
-    let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(value, a));
-    (caret, anchor)
+    InputSelection::capture(input)
+        .unwrap_or_default()
+        .byte_offsets(value)
 }
 
+/// Sync the native value and directional selection into the owning tree.
+/// Browsers may accept a UTF-16 offset inside a surrogate pair. Move those
+/// endpoints to the same character boundary used for the tree's byte offsets.
 fn sync_text_field_event(
     owner: &Rc<RefCell<AppTree>>,
-    index: u32,
-    generation: u32,
+    id: NodeId,
     event: &web_sys::Event,
+    composing: bool,
 ) {
-    if let Some(target) = event.current_target() {
-        // These listeners run on the input they were installed on, including
-        // inputs from another realm where an instanceof check would fail.
-        let input: &web_sys::HtmlInputElement = target.unchecked_ref();
-        if !input.disabled() {
-            sync_text_field(owner, index, generation, input);
+    let Some(target) = event.current_target() else {
+        return;
+    };
+    // These listeners run on the input they were installed on, including
+    // inputs from another realm where an instanceof check would fail.
+    let input: &web_sys::HtmlInputElement = target.unchecked_ref();
+    if input.disabled() {
+        return;
+    }
+    let value = input.value();
+    let selection = InputSelection::capture(input).unwrap_or_default();
+    // A retained transaction owns the native state until it commits or rolls
+    // back. Its synchronous events can queue model changes without DOM writes.
+    if !composing && owner.try_borrow().is_ok() {
+        let normalized = selection.clamped_to(&value);
+        if normalized != selection {
+            let _ = normalized.restore(input);
         }
     }
+    let (caret, anchor) = selection.byte_offsets(&value);
+    update_text_field(owner, id, TextFieldChange::Value(value, caret, anchor));
 }
 
 /// Focus the `TextField` node at `(index, generation)` as `owner`'s one
@@ -6337,7 +6354,7 @@ fn render_text_field(
 
     // #329: restore the supplied `caret`/`anchor`, not just `value` —
     // `set_value` alone always leaves the native caret at the end.
-    // `caret`/`anchor` mirror `sync_text_field`'s read-back: equal (or no
+    // `caret`/`anchor` mirror `InputSelection::byte_offsets`: equal (or no
     // `anchor`) is a collapsed caret; otherwise the smaller of the two is
     // `selectionStart` and `selectionDirection` says which end `caret`
     // actually is.
@@ -6375,12 +6392,22 @@ fn render_text_field(
         let node_idx = node.id.index();
         let node_gen = node.id.generation();
 
-        let owner_for_input = Rc::clone(owner);
-        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            sync_text_field_event(&owner_for_input, node_idx, node_gen, &event);
-        }) as Box<dyn FnMut(_)>);
-        input.add_event_listener_with_callback("input", oninput.as_ref().unchecked_ref())?;
-        windowed::keep_event_listener(&input, "input", oninput);
+        let composing = Rc::new(Cell::new(false));
+        // Track the composition across selection and keyboard events, which
+        // may arrive while the browser is still editing the composition range.
+        for (name, active) in [("compositionstart", true), ("compositionend", false)] {
+            let owner = Rc::clone(owner);
+            let composing = Rc::clone(&composing);
+            let id = node.id;
+            let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
+                composing.set(active);
+                if !active {
+                    sync_text_field_event(&owner, id, &event, false);
+                }
+            }) as Box<dyn FnMut(_)>);
+            input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
+            windowed::keep_event_listener(&input, name, listener);
+        }
 
         let owner_for_focus = Rc::clone(owner);
         let onfocus = Closure::wrap(Box::new(move |event: web_sys::Event| {
@@ -6396,8 +6423,10 @@ fn render_text_field(
         windowed::keep_event_listener(&input, "focus", onfocus);
 
         let owner_for_blur = Rc::clone(owner);
+        let composing_on_blur = Rc::clone(&composing);
+        let id = node.id;
         let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            sync_text_field_event(&owner_for_blur, node_idx, node_gen, &event);
+            sync_text_field_event(&owner_for_blur, id, &event, composing_on_blur.get());
             blur_text_field(&owner_for_blur, node_idx, node_gen);
         }) as Box<dyn FnMut(_)>);
         input.add_event_listener_with_callback("blur", onblur.as_ref().unchecked_ref())?;
@@ -6416,29 +6445,15 @@ fn render_text_field(
         // keyboard caret move and a mouse click/drag. `keyup`/`mouseup`
         // ride along as a fallback for engines that don't dispatch
         // `selectionchange` on the element itself.
-        let owner_for_selection = Rc::clone(owner);
-        let onselectionchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            sync_text_field_event(&owner_for_selection, node_idx, node_gen, &event);
-        }) as Box<dyn FnMut(_)>);
-        input.add_event_listener_with_callback(
-            "selectionchange",
-            onselectionchange.as_ref().unchecked_ref(),
-        )?;
-        windowed::keep_event_listener(&input, "selectionchange", onselectionchange);
-
-        let owner_for_keyup = Rc::clone(owner);
-        let onkeyup = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            sync_text_field_event(&owner_for_keyup, node_idx, node_gen, &event);
-        }) as Box<dyn FnMut(_)>);
-        input.add_event_listener_with_callback("keyup", onkeyup.as_ref().unchecked_ref())?;
-        windowed::keep_event_listener(&input, "keyup", onkeyup);
-
-        let owner_for_mouseup = Rc::clone(owner);
-        let onmouseup = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            sync_text_field_event(&owner_for_mouseup, node_idx, node_gen, &event);
-        }) as Box<dyn FnMut(_)>);
-        input.add_event_listener_with_callback("mouseup", onmouseup.as_ref().unchecked_ref())?;
-        windowed::keep_event_listener(&input, "mouseup", onmouseup);
+        for name in ["input", "selectionchange", "keyup", "mouseup"] {
+            let owner = Rc::clone(owner);
+            let composing = Rc::clone(&composing);
+            let listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
+                sync_text_field_event(&owner, id, &event, composing.get());
+            }) as Box<dyn FnMut(_)>);
+            input.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
+            windowed::keep_event_listener(&input, name, listener);
+        }
     }
 
     Ok(input.into())

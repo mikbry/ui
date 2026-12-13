@@ -61,5 +61,24 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
   await press('z');
   await check('aqzy', 'Ready', false, 1);
   assert.deepEqual(await run('return inputEvents'), [true, true]);
+  assert.equal(await patch('a🦀bc', 'Ready', false), true);
+  await run(`
+    original.setSelectionRange(5, 5);
+    original.addEventListener('input', event => {
+      if (event.isTrusted) original.setSelectionRange(2, 4, 'backward');
+    }, { capture: true, once: true });
+    original.addEventListener('input', () => {
+      window.selectionDuringInput = JSON.parse(fixture.issue_296_text_field_state());
+    }, { once: true });
+  `);
+  await press('z');
+  const duringInput = await run('return selectionDuringInput');
+  assert.deepEqual(duringInput.edit, [5, 6]);
+  assert.deepEqual(duringInput.selection, [3, 4, 'backward']);
+  const normalized = await check('a🦀bcz', 'Ready', false, 1);
+  assert.deepEqual(normalized, duringInput);
+  assert.equal(await patch('a🦀bcz', 'Ready', false), false);
+  assert.deepEqual(await state(), normalized);
+  assert.deepEqual(await run('return inputEvents'), [true, true, true]);
   console.log(`PASS retained TextField identity, selection, and trusted editing (Chrome ${info.capabilities.browserVersion})`);
 }, { mount: 'issue_296_text_field_mount', snapshot: 'issue_296_text_field_state' });
