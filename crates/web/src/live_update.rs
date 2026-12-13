@@ -2,7 +2,7 @@
 //!
 //! This slice of #296 patches plain leaf Text content/classes, permutes
 //! mounted siblings, inserts and removes supported children, and updates native
-//! Checkbox state explicitly. It does not
+//! Button and Checkbox state explicitly. It does not
 //! subscribe to arbitrary tree mutations or acknowledge the whole tree's dirty
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
@@ -14,12 +14,13 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
-use web_sys::{Element, HtmlInputElement};
+use web_sys::{Element, HtmlButtonElement, HtmlInputElement};
 
 #[derive(Default)]
 pub(crate) struct DomTargets {
     text: HashMap<NodeId, Element>,
     nodes: HashMap<NodeId, Element>,
+    buttons: HashSet<NodeId>,
     checkboxes: HashMap<NodeId, CheckboxTarget>,
     checkbox_owner: Option<CheckboxOwner>,
 }
@@ -65,7 +66,7 @@ pub(crate) fn record_checkbox(
         if !node.children.is_empty()
             || !props.is_object()
             || mikui_runtime::custom_has_explicit_access_hint(props)
-            || check_checkbox_ancestry(tree, node.id).is_err()
+            || check_native_control_ancestry(tree, node.id).is_err()
         {
             return None;
         }
@@ -80,7 +81,7 @@ pub(crate) fn record_checkbox(
     })
 }
 
-fn check_checkbox_ancestry(tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
+fn check_native_control_ancestry(tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
     let mut current = tree
         .get(target)
         .ok_or(DomUpdateError::MissingNode(target))?
@@ -114,6 +115,7 @@ impl CheckboxOwner {
 
 struct Capture {
     owner: Rc<RefCell<AppTree>>,
+    retain_controls: bool,
     targets: DomTargets,
 }
 
@@ -151,9 +153,25 @@ pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &El
     });
 }
 
+pub(crate) fn record_button(
+    owner: &Rc<RefCell<AppTree>>,
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+) -> bool {
+    DOM_TARGETS.with_borrow_mut(|capture| {
+        capture.as_mut().is_some_and(|capture| {
+            capture.retain_controls
+                && Rc::ptr_eq(&capture.owner, owner)
+                && node.children.is_empty()
+                && check_native_control_ancestry(tree, node.id).is_ok()
+                && capture.targets.buttons.insert(node.id)
+        })
+    })
+}
+
 pub(crate) fn capture_targets<T>(
     owner: &Rc<RefCell<AppTree>>,
-    capture_checkboxes: bool,
+    retain_controls: bool,
     render: impl FnOnce() -> T,
 ) -> (T, DomTargets) {
     struct Restore(Option<Capture>);
@@ -165,8 +183,9 @@ pub(crate) fn capture_targets<T>(
     let _restore = Restore(DOM_TARGETS.with(|targets| {
         targets.replace(Some(Capture {
             owner: owner.clone(),
+            retain_controls,
             targets: DomTargets {
-                checkbox_owner: capture_checkboxes.then(CheckboxOwner::default),
+                checkbox_owner: retain_controls.then(CheckboxOwner::default),
                 ..DomTargets::default()
             },
         }))
@@ -426,6 +445,54 @@ impl DomMount {
             .map_err(|error| DomUpdateError::InvalidClass(error.to_string()))
     }
 
+    /// Change the label and disabled state of a mounted leaf Button in place.
+    ///
+    /// Supports the original native binding under ordinary Root/View ancestry.
+    /// Equal state still validates the binding and returns `false` without
+    /// writing the DOM or advancing revisions. The Button keeps its variant,
+    /// class, and action. Focus stays on an enabled Button across label changes.
+    /// Disabling follows native focus behavior. Release any `tree()` read guard
+    /// before calling.
+    pub fn set_button_state(
+        &self,
+        id: NodeId,
+        label: &str,
+        disabled: bool,
+    ) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let NodeKind::Button(props) = &node.kind else {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        };
+        let button = self.dom.check_button_binding(&tree, id, props)?;
+        let label_changed = props.label != label;
+        let disabled_changed = props.disabled != disabled;
+        if !label_changed && !disabled_changed {
+            return Ok(false);
+        }
+
+        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
+        // Change the native boolean attribute before the infallible label
+        // write. Disabling may synchronously blur the Button.
+        if disabled_changed {
+            if disabled {
+                button.set_attribute("disabled", "")
+            } else {
+                button.remove_attribute("disabled")
+            }
+            .map_err(DomUpdateError::Dom)?;
+        }
+        if label_changed {
+            button.set_text_content(Some(label));
+        }
+        let changed = tree.set_button_state(id, label, disabled);
+        field_events.commit(&mut tree);
+        Ok(changed)
+    }
+
     /// Reconcile one mounted leaf Checkbox's checked, mixed and disabled state.
     ///
     /// Pass its complete Custom props object (e.g. cloned from `tree()`). Only
@@ -583,7 +650,7 @@ impl DomMount {
                 order.insert(at, id);
                 draft.reorder_children(parent, &order);
             }
-            let (element, targets) = capture_targets(&self.owner, false, || {
+            let (element, targets) = capture_targets(&self.owner, true, || {
                 crate::render::render_ordinary_child(draft, id, &self.dom.document, &self.owner)
             });
             let element = element.map_err(DomUpdateError::Dom)?;
@@ -604,6 +671,7 @@ impl DomMount {
             let mut targets = self.dom.targets.borrow_mut();
             targets.nodes.extend(new_targets.nodes);
             targets.text.extend(new_targets.text);
+            targets.buttons.extend(new_targets.buttons);
             field_events.commit(&mut tree);
         } else {
             // End the event queue before releasing the mutation guard, so
@@ -692,6 +760,7 @@ impl DomMount {
         for id in removed {
             targets.nodes.remove(&id);
             targets.text.remove(&id);
+            targets.buttons.remove(&id);
         }
         drop(targets);
         drop(tree);
@@ -905,6 +974,27 @@ impl DomBindings {
         Ok(())
     }
 
+    fn check_button_binding(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        props: &mikui_runtime::ButtonProps,
+    ) -> Result<HtmlButtonElement, DomUpdateError> {
+        let targets = self.targets.borrow();
+        if !targets.buttons.contains(&id) || !tree.get(id).unwrap().children.is_empty() {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        let button = targets
+            .nodes
+            .get(&id)
+            .and_then(|element| element.dyn_ref::<HtmlButtonElement>())
+            .filter(|button| button.type_() == "button" && button.disabled() == props.disabled)
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        check_plain_payload(button, &props.label, id)?;
+        self.check_native_control_path(tree, id)?;
+        Ok(button.clone())
+    }
+
     fn check_checkbox_binding(
         &self,
         tree: &AppTree,
@@ -934,8 +1024,14 @@ impl DomBindings {
         {
             return Err(DomUpdateError::StaleBinding(id));
         }
+        self.check_native_control_path(tree, id)?;
+        Ok(target.input.clone())
+    }
+
+    fn check_native_control_path(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
         self.check_surface(tree.root())?;
-        check_checkbox_ancestry(tree, id)?;
+        check_native_control_ancestry(tree, id)?;
+        let targets = self.targets.borrow();
         let mut current = id;
         loop {
             let element = targets
@@ -956,7 +1052,7 @@ impl DomBindings {
             }
             current = parent;
         }
-        Ok(target.input.clone())
+        Ok(())
     }
 
     fn check_child_bindings(

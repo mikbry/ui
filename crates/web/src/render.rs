@@ -5995,12 +5995,14 @@ fn render_button(
     };
     button.set_class_name(&class);
 
-    // Native disabled semantics suppress activation. The public recipe keeps
-    // pointer-events enabled so the painted button blocks controls beneath it;
-    // no onclick handler is installed on disabled buttons.
+    // Native disabled semantics suppress user activation. The public recipe
+    // keeps pointer-events enabled so the button blocks controls beneath it.
     button.set_disabled(b.disabled);
 
-    if !b.disabled {
+    let retained = crate::live_update::record_button(owner, tree, node);
+    // An owned Button can be enabled later, so install its listener once.
+    // Ordinary rendering continues to skip listeners on disabled Buttons.
+    if retained || !b.disabled {
         if let Some(action_id) = b.on_press {
             // Capture the action id *and* a clone of this button's own
             // mount's tree. wasm_bindgen closures must be `'static +
@@ -6016,7 +6018,25 @@ fn render_button(
             let action_idx = action_id.index();
             let action_gen = action_id.generation();
             let owner = Rc::clone(owner);
-            let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            let id = node.id;
+            let onclick = Closure::wrap(Box::new(move |event: web_sys::Event| {
+                if retained {
+                    // Explicit event dispatch can bypass native disabled
+                    // activation. A click during a host update is also inert.
+                    let enabled = owner.try_borrow().is_ok_and(|tree| {
+                        matches!(tree.get(id).map(|node| &node.kind),
+                            Some(NodeKind::Button(props)) if !props.disabled)
+                    });
+                    if !enabled
+                        || event.current_target().is_none_or(|target| {
+                            target
+                                .unchecked_ref::<web_sys::HtmlButtonElement>()
+                                .disabled()
+                        })
+                    {
+                        return;
+                    }
+                }
                 fire_action(&owner, action_idx, action_gen);
             }) as Box<dyn FnMut(_)>);
             button.add_event_listener_with_callback("click", onclick.as_ref().unchecked_ref())?;
@@ -6024,7 +6044,6 @@ fn render_button(
         }
     }
 
-    let _ = tree; // children currently unused on Button
     Ok(button.into())
 }
 
