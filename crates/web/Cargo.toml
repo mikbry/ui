@@ -126,7 +126,7 @@ webgpu = [
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range"] }
+web-sys = { workspace = true, features = ["HtmlIFrameElement", "Range", "ShadowRootInit"] }
 
 [dev-dependencies]
 # Drift test only (#550): proves `styles.css`'s baked-in `var(--token,
