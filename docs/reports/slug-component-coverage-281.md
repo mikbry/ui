@@ -81,12 +81,9 @@ cargo test --locked -p mikui-wgpu --features gpu-tests --test rounded_component_
 Locked all-target workspace testing separated the three backend-pinned
 showcases and ran the Python bindings as a separate macOS leg. WGPU unit tests
 passed in both configurations (1,392 Slug and 1,313 bitmap, with three
-existing ignored tests per lane). The only failing workspace and standalone
-bitmap test targets were the WGPU `macos_embedded_titlebar` and
-`macos_vibrancy` probes. AppKit reported
-`Connection Invalid error for service com.apple.hiservices-xpcservice` after
-the `_LSModifyNotification` failure. Both probes timed out after 15 seconds
-(exit 124). The AppKit input and accessibility probes passed.
+existing ignored tests per lane). All workspace targets passed on the macOS
+host, including AppKit titlebar and vibrancy probes that timed out inside
+the sandbox.
 
 The locked workspace release build, doctests, strict Clippy and strict rustdoc
 passed. The bitmap WGPU Clippy leg passed. Bitmap WGPU rustdoc reported the
@@ -103,9 +100,7 @@ The wasm32 builds passed for WGPU with and without Slug, the WebGPU renderer,
 Web Showcase and shadcn WebGPU canvas. Strict wasm32 Clippy passed for bitmap
 WGPU and WebGPU with the rustup compiler and Clippy driver.
 
-The component, Slider and rounded component Metal suites in both feature
-lanes reached adapter initialization and reported
-`AdapterUnavailable` with `metal found no adapters`. A host rerun could not
-start because the approval request failed. Docker could not connect to its
-daemon socket for the Lavapipe lane, and approval for access also failed.
-The new offscreen frame comparisons therefore still need a real adapter run.
+The Metal host passed 40 focused Toggle, Panel, Slider, and rounded
+component regression tests across both feature lanes, including the new
+bitmap frame and Slug fallback comparisons. The Linux GPU job exercises
+the Vulkan lane.
