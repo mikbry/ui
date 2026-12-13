@@ -40,6 +40,11 @@ impl Sheet {
         self
     }
 
+    /// Configured physical panel edge, independent of text direction.
+    pub fn panel_side(&self) -> Side {
+        self.side
+    }
+
     /// Non-finite/non-positive values fall back to 320. The panel always fits
     /// the supplied viewport. There is no drag, snap point or motion API.
     pub fn extent(mut self, extent: f32) -> Self {

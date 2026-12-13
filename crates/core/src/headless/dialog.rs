@@ -103,6 +103,10 @@ impl Dialog {
         self.opened
     }
 
+    pub(super) fn is_topmost(&self, stack: &OverlayStack) -> bool {
+        stack.top_node() == Some(self.node)
+    }
+
     /// Idempotent: reopening an open Dialog does not replace its opener, reorder
     /// the stack or reset focus. A user trigger must be eligible and belong to
     /// the current top overlay when one exists. Programmatic opening bypasses
@@ -166,7 +170,7 @@ impl Dialog {
         if !self.is_open() {
             return None;
         }
-        let topmost = stack.top_node() == Some(self.node);
+        let topmost = self.is_topmost(stack);
         let reason = match request {
             DialogCloseRequest::Programmatic => DialogCloseReason::Programmatic,
             DialogCloseRequest::Unmount => DialogCloseReason::Unmount,
