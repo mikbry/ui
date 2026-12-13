@@ -1,5 +1,9 @@
 # Bounded AppKit owner protocol and reusable pilot after #801
 
+Historical #810 evidence follows. The subsequent
+[controlled notification-reentry proof](notification-reentry.md) extracts
+borrow-free posting and adds pre-action invalidation; its evidence is separate.
+
 This advances [#605](https://github.com/mikbry/ui/issues/605) with a
 [proposed owner protocol](../../design/native-a11y-owner-605.md) and an
 explicitly enabled reusable test pilot. Production dispatch stays off because

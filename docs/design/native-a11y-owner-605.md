@@ -1,8 +1,11 @@
 # Proposed opt-in AppKit accessibility owner protocol (#605)
 
-Status: **proposed**, after [#801](https://github.com/mikbry/ui/pull/801).
+Status: **proposed**, with a bounded notification-reentry proof after
+[#810](https://github.com/mikbry/ui/pull/810).
 The executable implementation is a reusable **test pilot**, not a production
 adapter. [Evidence and reproduction](../reports/native-a11y-605/owner-adapter.md).
+The [notification follow-up](../reports/native-a11y-605/notification-reentry.md)
+documents the controlled native observer boundary and current validation.
 The semantic tree, native projection and same-layout frames remain authoritative.
 No new dependency, feature, platform dispatch or default accessibility policy is
 introduced. #605 remains open.
@@ -35,8 +38,8 @@ They cannot access an application tree or invoke user code.
 | Before any tree/focus/style/scroll/UI-scale/viewport/view/window mutation | Invalidate: increment mailbox generation, reject pending requests, cancel notification tokens, remove callback registrations, clear native children/parents/frames/metadata/enabled state; retain eligible allocations only for identity reconciliation |
 | Publish | Use one completed eager render walk, `AccessTree`, `NativeSnapshot` and `WalkSnapshot::frames`; stage all supported nodes, convert through the actual view/window, reconcile objects and all reciprocal child lists, then install callbacks for this generation |
 | Focus/Press ingress | Queue one request without waiting; BOOL success means queued, not executed or announced |
-| Owner drain | Review attachment generation, geometry, tree/revision and owner; run existing live route validation, then release all owner/tree/mailbox/adapter borrows before a handler |
-| Applied request | Schedule redraw, invalidate the consumed publication, rebuild and publish before notifications |
+| Owner drain | Review attachment generation, geometry, tree/revision and owner; run existing live route validation; invalidate the consumed native publication before focus/handler execution, releasing all owner/tree/mailbox/adapter borrows before a handler |
+| Applied request | Schedule redraw, rebuild and publish before notifications; acknowledge the original request against only the deliberate dispatch fence; later reentrant fences still produce Superseded |
 | Reentrant publication/close | Preserve `Superseded` acknowledgement; discard the outer stale attachment/result and review the current publication; never recursively drain while `running` |
 | Disable | Invalidate and release native elements; enable requires fresh publication |
 | Close/drop | Invalidate and release elements while the view lives; close the mailbox permanently; reject retained callbacks and notification tokens |
@@ -80,8 +83,10 @@ envelopes do not prove rounded masks, occlusion or native hit testing.
 
 ## Redraw and notifications
 
-Notification batches bind the publication generation and are single-use.
-Compare layout/metadata/hierarchy and focus against the last **posted**
+Notification batches bind the exact weak mailbox allocation and publication
+generation and are single-use. Equal session/generation numbers in another
+owner do not authorize a batch; the weak identity prevents allocation reuse.
+Compare layout/metadata/hierarchy and focus against the last **invoked**
 state, so an unposted batch superseded by another publication is coalesced
 without losing changes. Identical posted state is quiet. Stale tokens,
 removed geometry and closed sessions cannot post. Invalidation cancels queued
@@ -95,12 +100,27 @@ outside tree borrows and mailbox locks. The pilot invokes actual
 capture prove the owner obligation locally; they do not integrate a visible
 production surface or prove presentation/notification ordering at that surface.
 
-Production should extract a take/review/post operation that also releases the
-adapter borrow across native notification calls, then revalidates between
-calls if observers reenter. The pilot currently holds its adapter borrow while
-posting and provides no arbitrary observer reentry guarantee. No production
-dispatch API should be exported until that protocol and event ownership have
-an independently reviewed lifecycle implementation.
+The pilot now extracts take/review/post. It consumes a token before native
+entry, prevents recursive posting without taking a newer pending batch, retains
+only the next call's native target, and releases every adapter/owner/tree/registry
+borrow and mailbox lock across the notification call and target release. Each
+call records only its own layout or focus state immediately before entry; an
+observer's publication compares against that invoked prefix. Review after each
+call rejects superseded generations and geometry, so an old batch cannot post
+its remaining focus call or overwrite new publication bookkeeping. Close and
+disable clear retained elements while the per-call native pin remains valid.
+
+A private synchronous NSNotificationCenter mirrors each actual AX invocation
+at this same boundary. Its native selector reenters queries, action dispatch,
+publication, host movement, tree replacement, disable and close. This is a
+controlled native seam, **not AXObserver delivery**. Callback assertions are
+caught before returning across Objective-C and resumed on the Rust side; scoped
+registration is removed before unregister/release. Retained selectors after
+unregister cannot recover a Rust callback. The owned standard NSView and pilot
+elements do not override setters, retain/release or geometry getters; arbitrary
+subclass reentry during native graph staging/invalidation is outside this proof.
+No production dispatch API is exported. Event ownership and general native
+query reentry still need an independently reviewed lifecycle implementation.
 
 ## Why the pilot is not promoted
 

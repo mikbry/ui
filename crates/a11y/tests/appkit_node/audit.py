@@ -65,6 +65,12 @@ METHODS = [
     ("Object", "NSArray", "objectAtIndex:", "Id", ["usize"], "-"),
     ("MutableArray", "NSMutableArray", "arrayWithCapacity:", "Id", ["usize"], "+"),
     ("AddObject", "NSMutableArray", "addObject:", "()", ["Id"], "-"),
+    ("AddObserver", "NSNotificationCenter", "addObserver:selector:name:object:",
+     "()", ["Id", "Sel", "Id", "Id"], "-"),
+    ("RemoveObserver", "NSNotificationCenter", "removeObserver:", "()", ["Id"], "-"),
+    ("PostLocal", "NSNotificationCenter", "postNotificationName:object:", "()", ["Id", "Id"], "-"),
+    ("NotificationName", "NSNotification", "name", "Id", [], "-"),
+    ("NotificationObject", "NSNotification", "object", "Id", [], "-"),
 ]
 for name, getter, ty in [
     ("Element", "isAccessibilityElement", "BOOL"),
@@ -97,6 +103,14 @@ def main():
     selection = [dict(name=n, **{"class": c}, selector=s, kind=k) for n, c, s, _, _, k in METHODS]
     metadata = {arch: clang.extract(ROOT / "crates/native/tools/ffi/appkit.h", args.sdk, arch, selection)
                 for arch in g.TARGETS}
+    observer = {arch: clang.extract(Path(__file__).with_name("observer_audit.h"), args.sdk, arch,
+                [dict(name="Observe", **{"class": "Mikui605NotificationObserverAudit"},
+                      selector="observeNotification:", kind="-")]) for arch in g.TARGETS}
+    for data in observer.values():
+        method = data[0]
+        assert method["result"]["rust"] == "()", method
+        assert [a["rust"] for a in method["arguments"]] == ["Id"], method
+        assert method["encoding"] == "v24@0:8@16", method
     for arch, data in metadata.items():
         def lower(value):
             return ("bool" if arch == "aarch64" else "i8") if value == "BOOL" else value
@@ -122,11 +136,12 @@ def main():
     headers += ["System/Library/Frameworks/AppKit.framework/Headers/" + name for name in
                 ["NSAccessibilityElement.h", "NSAccessibilityProtocols.h", "NSAccessibility.h",
                  "NSAccessibilityConstants.h", "NSWindow.h", "NSView.h"]]
+    headers += ["System/Library/Frameworks/Foundation.framework/Headers/NSNotification.h"]
     evidence = {"sdk": str(args.sdk.resolve()), "sdk_settings": json.loads(
         (args.sdk / "SDKSettings.json").read_text())["Version"],
         "clang": subprocess.check_output([str(args.toolchain / "bin/clang"), "--version"], text=True),
         "headers_sha256": {h: hashlib.sha256((args.sdk / h).read_bytes()).hexdigest() for h in headers},
-        "methods": metadata}
+        "methods": metadata, "observer": observer}
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "abi.json").write_text(json.dumps(evidence, indent=2) + "\n")
     (args.out / "bindings.rs").write_text(g.render(metadata))

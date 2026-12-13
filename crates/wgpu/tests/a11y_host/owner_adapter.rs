@@ -16,7 +16,18 @@ extern "C" {
 
 #[path = "owner_adapter_cases.rs"]
 mod cases;
-pub(super) use cases::exercise;
+#[path = "owner_notifications.rs"]
+mod notifications;
+#[path = "owner_observer.rs"]
+mod observer;
+#[path = "owner_reentry_cases.rs"]
+mod reentry;
+use notifications::{flush, post};
+
+pub(super) fn exercise(main: &Main) {
+    cases::exercise(main);
+    reentry::exercise(main);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unsupported {
@@ -225,8 +236,9 @@ unsafe fn clear(object: Id) {
     send1::<_, ()>(object, c"setAccessibilityFrame:", Rect::default());
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Notifications {
+    mailbox: Weak<Mutex<Mailbox>>,
     generation: u64,
     layout: bool,
     focus: bool,
@@ -251,6 +263,7 @@ struct Pilot<'a> {
     redraw: bool,
     posted: usize,
     posted_generation: Option<u64>,
+    posting: bool,
 }
 impl<'a> Pilot<'a> {
     fn new(main: &'a Main, shared: Shared) -> Self {
@@ -271,6 +284,7 @@ impl<'a> Pilot<'a> {
             redraw: false,
             posted: 0,
             posted_generation: None,
+            posting: false,
         }
     }
     /// BEFORE mutation/geometry/scale/close: fence callbacks, clear the native
@@ -398,6 +412,7 @@ impl<'a> Pilot<'a> {
         self.stamp = Some(stamp);
         self.attached = Some(generation);
         self.pending = Some(Notifications {
+            mailbox: Arc::downgrade(&self.shared),
             generation,
             layout: self.announced != plan.items,
             focus: self.announced_focus != plan.focus,
@@ -428,39 +443,6 @@ impl<'a> Pilot<'a> {
         }
         valid
     }
-    fn post(&mut self, owner: &Rc<RefCell<Owner>>, token: Notifications) -> bool {
-        if !self.review(owner)
-            || self.attached != Some(token.generation)
-            || self.posted_generation == Some(token.generation)
-        {
-            return false;
-        }
-        // Main-thread native call, with neither a tree borrow nor a mailbox lock.
-        unsafe {
-            if token.layout {
-                NSAccessibilityPostNotification(
-                    self.host.view.0,
-                    NSAccessibilityLayoutChangedNotification,
-                );
-                self.posted += 1;
-            }
-            if token.focus {
-                let object = self
-                    .objects
-                    .get(&self.focus)
-                    .map_or(self.host.view.0, |o| o.0);
-                NSAccessibilityPostNotification(
-                    object,
-                    NSAccessibilityFocusedUIElementChangedNotification,
-                );
-                self.posted += 1;
-            }
-        }
-        self.announced = self.last.clone();
-        self.announced_focus = self.focus;
-        self.posted_generation = Some(token.generation);
-        true
-    }
 }
 impl Drop for Pilot<'_> {
     fn drop(&mut self) {
@@ -475,15 +457,27 @@ fn dispatch(owner: &Rc<RefCell<Owner>>, pilot: &Rc<RefCell<Pilot<'_>>>) -> Optio
         return None;
     }
     let shared = pilot.borrow().shared.clone();
-    let result = drain(owner, &shared);
+    let result = drain_prepared(owner, &shared, |request| {
+        let mut pilot = pilot.borrow_mut();
+        pilot.invalidate();
+        let mailbox = shared.lock().unwrap();
+        // This is the one fence owned by dispatch, not a reentrant publication.
+        (!mailbox.closed && request.generation.checked_add(1) == Some(mailbox.generation))
+            .then_some(mailbox.generation)
+    });
     if matches!(result, Some(Verdict::Applied | Verdict::Superseded)) {
         let mut pilot = pilot.borrow_mut();
         pilot.redraw = true;
-        if result == Some(Verdict::Applied) {
-            pilot.invalidate();
-        } else {
+        if result == Some(Verdict::Superseded) {
             pilot.review(owner);
         }
     }
     result
+}
+
+/// Controlled owner event seam: native queries are cleared and all borrows
+/// released before a tree/focus/geometry/lifecycle mutation can call native code.
+fn mutate<R>(pilot: &Rc<RefCell<Pilot<'_>>>, change: impl FnOnce() -> R) -> R {
+    pilot.borrow_mut().invalidate();
+    change()
 }
