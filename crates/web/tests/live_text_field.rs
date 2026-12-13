@@ -33,7 +33,7 @@ fn field_id(mount: &DomMount) -> NodeId {
 fn input(mount: &DomMount) -> HtmlInputElement {
     mount
         .root()
-        .query_selector("input")
+        .query_selector("input[type=text]")
         .unwrap()
         .unwrap()
         .dyn_into()
