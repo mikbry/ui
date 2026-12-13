@@ -165,6 +165,49 @@ The [DOM browser fixture](../examples/dialog-dom/README.md) includes the Drawer
 and Dialog in a shared layer and exercises trusted keyboard and pointer input
 in Chrome.
 
+## Native WGPU projection
+
+Configure the physical edge and logical-pixel extent with
+`mikui_wgpu::drawer::WgpuDrawer`. Use `panel_rect` and `body_rect` to lay
+out the panel and build the current control hits. Open through
+`InputRouter::open_drawer` with a unique panel identity, the actual opener,
+and the ordered owned controls. Use the same router for Dialogs, Sheets and
+popovers in the window. Apply the returned initial focus, including the panel
+fallback when the Drawer has no eligible controls.
+
+Route native window events through `InputRouter::route` with the current
+hits and DPI × UI scale. Tab and Shift+Tab traverse the Drawer controls.
+`take_drawer_dismissed` reports Escape, backdrop and grip dismissals after
+the router has removed the Drawer. Apply the returned focus destination before
+callbacks or further input. For an explicit Close button or host unmount,
+capture `dialog_generation` and call `close_dialog`. A modal close uses the
+same typed reasons as Dialog.
+
+Paint the Drawer in stack order with `mikui_wgpu::drawer::paint_drawer`. Clip
+descendant paint to the returned body bounds intersected with the viewport.
+Keep the hit regions at rest while the primary pointer owns the grip. Outward
+motion follows the physical edge and is bounded by the visible extent. The
+shared Drawer policy decides the release. A cross-axis start stays rejected
+for that gesture. Resize, cursor exit, focus loss and overlay coverage cancel
+the drag. Refresh the viewport and live controls with `refresh_drawer`,
+including when the Drawer is covered.
+
+The existing native overlay example groups all four edges in a selectable
+preview. Use Tab to move between controls and Enter or Space to activate them.
+Inside a Drawer, drag the grip outward, press Escape, click the backdrop, or
+activate Close.
+
+```sh
+cargo run --locked -p mikui-wgpu --example generic_dialog -- --drawer
+cargo run --locked -p mikui-wgpu --example generic_dialog -- --drawer --window-smoke
+cargo run --locked -p mikui-wgpu --features offscreen --example generic_dialog -- --drawer --offscreen-smoke
+```
+
+Pass `--no-default-features` before the argument separator for the bitmap
+lane. The smoke modes use scripted winit events. The window mode checks
+redraws and focus restoration across all four edges. The offscreen mode adds
+scrim readback. The normal preview accepts input from the native window.
+
 ## Evidence and remaining projections
 
 `crates/core/tests/drawer_lifecycle.rs` exercises the public API against the real
@@ -179,10 +222,10 @@ These are headless tests, not trusted keyboard/pointer, GPU or terminal evidence
 
 | Projection | Remaining work |
 | --- | --- |
-| Native WGPU / browser WebGPU | Bind existing scene chrome/router to shared lifecycle results, clip/hit-test panel/content, implement approved drag/capture/cancel/settle, resize and teardown; measure rendering and input in the supported text lanes. Browser WebGPU runtime proof remains separate from compilation. |
+| Native WGPU | Router lifecycle, scene chrome, grip drag and grouped native preview are implemented. |
 | Console | Shipped in #870 with real PTY coverage. |
 
-Native WGPU Drawer, Sidebar, Resizable and Navigation Menu remain part of #583.
+Sidebar, Resizable and Navigation Menu remain part of #583.
 
 ## Validation
 
