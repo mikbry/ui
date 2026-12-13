@@ -39,6 +39,19 @@ fn selection_restores_colors_without_changing_geometry_focus_state_or_scaled_hit
                             stroke.color = crate::Color::rgba(0.0, 0.0, 0.0, 1.0);
                         }
                     }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) => {
+                        path.stroke_color = crate::Color::rgb(0.0, 0.0, 0.0);
+                        path.fill_color = path.fill_color.map(|_| crate::Color::rgb(0.0, 0.0, 0.0));
+                    }
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPathWithBorder {
+                        fill, border_color, ..
+                    } => {
+                        fill.stroke_color = crate::Color::rgb(0.0, 0.0, 0.0);
+                        fill.fill_color = fill.fill_color.map(|_| crate::Color::rgb(0.0, 0.0, 0.0));
+                        *border_color = crate::Color::rgb(0.0, 0.0, 0.0);
+                    }
                     Primitive::Text(t) => t.style.color = crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
                     _ => {}
                 }

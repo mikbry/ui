@@ -34,15 +34,18 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 use super::label;
 
 fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
-    scene.quad(Quad {
-        rect,
-        fill: style.fill,
-        corner_radii: CornerRadii::all(style.corner_radius),
-        stroke: Some(Stroke {
-            color: style.stroke,
-            width: style.stroke_width,
-        }),
-    });
+    super::rounded_chrome::emit_input_toast_chrome(
+        scene,
+        Quad {
+            rect,
+            fill: style.fill,
+            corner_radii: CornerRadii::all(style.corner_radius),
+            stroke: Some(Stroke {
+                color: style.stroke,
+                width: style.stroke_width,
+            }),
+        },
+    );
 }
 
 /// Byte offset → x-offset (from the text box's own origin) for every char
@@ -570,21 +573,20 @@ mod tests {
             theme.input(false),
         );
 
-        assert!(scene
-            .primitives
-            .iter()
-            .any(|primitive| matches!(primitive, Primitive::Quad(_))));
+        assert!(scene.primitives.iter().any(|primitive| {
+            super::super::input_toast_chrome_tests::input_fill(primitive).is_some()
+        }));
         assert!(scene.primitives.iter().any(|primitive| matches!(
             primitive,
             Primitive::Text(text) if text.content == "1.20 m"
         )));
     }
 
-    fn quad_count(scene: &Scene) -> usize {
+    fn shape_count(scene: &Scene) -> usize {
         scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .filter(|p| super::super::input_toast_chrome_tests::input_fill(p).is_some())
             .count()
     }
 
@@ -622,7 +624,7 @@ mod tests {
         );
 
         // Input box + caret bar; no selection, no composing.
-        assert_eq!(quad_count(&scene), 2);
+        assert_eq!(shape_count(&scene), 2);
         assert!(scene.primitives.iter().any(|p| matches!(
             p,
             Primitive::Text(text) if text.content == "hello"
@@ -646,7 +648,7 @@ mod tests {
         );
 
         // Input box only.
-        assert_eq!(quad_count(&scene), 1);
+        assert_eq!(shape_count(&scene), 1);
     }
 
     #[test]
@@ -670,7 +672,7 @@ mod tests {
         );
 
         // Input box + selection highlight + caret bar.
-        assert_eq!(quad_count(&scene), 3);
+        assert_eq!(shape_count(&scene), 3);
         assert!(
             scene.primitives.iter().any(
                 |p| matches!(p, Primitive::Quad(q) if q.fill == theme.input(true).selection_fill)
@@ -1389,7 +1391,7 @@ mod tests {
         );
 
         // Input box + composing underline + caret bar.
-        assert_eq!(quad_count(&scene), 3);
+        assert_eq!(shape_count(&scene), 3);
         assert!(scene.primitives.iter().any(|p| matches!(
             p,
             Primitive::Text(text) if text.content == "anb"

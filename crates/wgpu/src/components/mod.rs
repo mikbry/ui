@@ -94,6 +94,9 @@ mod popover;
 mod progress_bar;
 mod radio_group;
 mod rounded_chrome;
+
+#[cfg(test)]
+pub(crate) mod input_toast_chrome_tests;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
