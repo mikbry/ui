@@ -67,7 +67,13 @@ It reuses the same font/source-cluster contract, retries a face for the whole
 input, and preserves global logical bytes with per-paragraph visual ordering.
 Its bounded repertoire and bracket budget are documented in the
 [planner policy and evidence](../reports/302-bidi-shaped-line-planner.md).
-It does not widen the Latin renderer seam. Broader script/language support,
+The same gate permits `layout_bidi_line` and `mikui-wgpu::bidi_text` as a
+guarded single-paragraph measurement/retained-paint bridge. It reuses the
+Latin seam's spec, outline-extraction and ink/clipping guards, with the
+planner's unchanged repertoire, candidate fallback and source identity.
+No provider/default changes or general widget integration are permitted. See
+the [bounded bridge and executed evidence](../reports/302-bidi-retained-text-bridge.md).
+Broader script/language support,
 variations, features, break safety and general widget integration still need
 separate contracts before expanding scope.
 See the [dependency/target audit and evidence](../reports/302-opentype-shaping.md).

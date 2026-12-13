@@ -56,27 +56,7 @@ impl GuardedLatinText {
         viewport: Size,
         color: Color,
     ) -> Result<Scene, LatinTextError> {
-        if ![origin.x, origin.y, viewport.width, viewport.height]
-            .iter()
-            .all(|v| v.is_finite())
-            || viewport.width <= 0.0
-            || viewport.height <= 0.0
-            || origin.x + self.ink[0] < 2.0
-            || origin.y + self.ink[1] < 2.0
-            || origin.x + self.ink[2] > viewport.width - 2.0
-            || origin.y + self.ink[3] > viewport.height - 2.0
-        {
-            return Err(LatinTextError::Clipping);
-        }
-        let mut scene = Scene::new(viewport);
-        for run in &self.paint_runs {
-            scene.push(Primitive::PositionedText {
-                run: Arc::new(run.clone()),
-                origin,
-                color,
-            });
-        }
-        Ok(scene)
+        root_scene(&self.paint_runs, self.ink, origin, viewport, color)
     }
 }
 
@@ -115,11 +95,61 @@ fn preflight(
     system: Arc<CompositeTextSystem>,
     layout: LatinLayout,
 ) -> Result<GuardedLatinText, LatinTextError> {
+    let (paint_runs, ink) = preflight_runs(
+        &system,
+        layout.source(),
+        layout.source_ranges(),
+        layout.measured(),
+    )?;
+    Ok(GuardedLatinText {
+        system,
+        layout,
+        paint_runs,
+        ink,
+    })
+}
+
+pub(crate) fn root_scene(
+    paint_runs: &[mikui_text::LayoutRun],
+    ink: [f32; 4],
+    origin: Point,
+    viewport: Size,
+    color: Color,
+) -> Result<Scene, LatinTextError> {
+    if ![origin.x, origin.y, viewport.width, viewport.height]
+        .iter()
+        .all(|v| v.is_finite())
+        || viewport.width <= 0.0
+        || viewport.height <= 0.0
+        || origin.x + ink[0] < 2.0
+        || origin.y + ink[1] < 2.0
+        || origin.x + ink[2] > viewport.width - 2.0
+        || origin.y + ink[3] > viewport.height - 2.0
+    {
+        return Err(LatinTextError::Clipping);
+    }
+    let mut scene = Scene::new(viewport);
+    for run in paint_runs {
+        scene.push(Primitive::PositionedText {
+            run: Arc::new(run.clone()),
+            origin,
+            color,
+        });
+    }
+    Ok(scene)
+}
+
+#[cfg(feature = "slug")]
+pub(crate) fn preflight_runs(
+    system: &CompositeTextSystem,
+    source: &str,
+    source_ranges: &[(std::ops::Range<usize>, std::ops::Range<usize>)],
+    measured: &mikui_text::TextLayout,
+) -> Result<(Vec<mikui_text::LayoutRun>, [f32; 4]), LatinTextError> {
     use mikui_text::{Affine2Fixed, TextSystem};
     use mikui_vector2d::{extract_slug_glyph, SlugBlobCache, SlugConfig, SlugGlyphKey};
-
     let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-    let mut paint_runs = layout.measured().runs.clone();
+    let mut paint_runs = measured.runs.clone();
     let mut ink = [
         f32::INFINITY,
         f32::INFINITY,
@@ -136,8 +166,7 @@ fn preflight(
                 .glyph_outline(glyph.glyph_id as u16)
                 .map_err(|_| LatinTextError::Extraction)?;
             if outline.commands.is_empty() {
-                let Some((bytes, scalars)) = layout
-                    .source_ranges()
+                let Some((bytes, scalars)) = source_ranges
                     .iter()
                     .find(|(_, scalars)| scalars.start == glyph.cluster as usize)
                 else {
@@ -146,7 +175,7 @@ fn preflight(
                 // Only an actual single U+0020 may be inkless. Omit it from
                 // paint entirely: per-scalar repair must never reconstruct a
                 // shaped cluster. Its advance remains in measured runs.
-                if &layout.source()[bytes.clone()] != " "
+                if &source[bytes.clone()] != " "
                     || scalars.len() != 1
                     || face.glyph_index(' ').map(u32::from) != Some(glyph.glyph_id)
                     || glyph.x_advance_px <= 0.0
@@ -172,10 +201,5 @@ fn preflight(
     if !ink.iter().all(|v| v.is_finite()) {
         return Err(LatinTextError::Extraction);
     }
-    Ok(GuardedLatinText {
-        system,
-        layout,
-        paint_runs,
-        ink,
-    })
+    Ok((paint_runs, ink))
 }
