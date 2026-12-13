@@ -116,16 +116,7 @@ pub(crate) fn root_scene(
     viewport: Size,
     color: Color,
 ) -> Result<Scene, LatinTextError> {
-    if ![origin.x, origin.y, viewport.width, viewport.height]
-        .iter()
-        .all(|v| v.is_finite())
-        || viewport.width <= 0.0
-        || viewport.height <= 0.0
-        || origin.x + ink[0] < 2.0
-        || origin.y + ink[1] < 2.0
-        || origin.x + ink[2] > viewport.width - 2.0
-        || origin.y + ink[3] > viewport.height - 2.0
-    {
+    if !ink_fits(ink, origin, viewport) {
         return Err(LatinTextError::Clipping);
     }
     let mut scene = Scene::new(viewport);
@@ -137,6 +128,18 @@ pub(crate) fn root_scene(
         });
     }
     Ok(scene)
+}
+
+pub(crate) fn ink_fits(ink: [f32; 4], origin: Point, viewport: Size) -> bool {
+    [origin.x, origin.y, viewport.width, viewport.height]
+        .iter()
+        .all(|v| v.is_finite())
+        && viewport.width > 0.0
+        && viewport.height > 0.0
+        && origin.x + ink[0] >= 2.0
+        && origin.y + ink[1] >= 2.0
+        && origin.x + ink[2] <= viewport.width - 2.0
+        && origin.y + ink[3] <= viewport.height - 2.0
 }
 
 #[cfg(feature = "slug")]
