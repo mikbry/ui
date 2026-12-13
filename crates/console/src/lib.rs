@@ -53,6 +53,9 @@ pub use components::{ConsoleButton, Line};
 pub use high_level::Mikui;
 pub use renderer::ConsoleRenderer;
 
+// Bounded generic modal owner; independent of the legacy Sheet/alert paths.
+pub mod generic_dialog;
+
 // Mirrors `prelude::*` at the crate root (#565) so `use mikui_console::*;`
 // and `use mikui_console::prelude::*;` resolve to the same set of names.
 // `Mikui` above (explicit) shadows `mikui_core::prelude`'s own `Mikui`
