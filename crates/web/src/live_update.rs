@@ -2,7 +2,7 @@
 //!
 //! This slice of #296 patches plain leaf Text content/classes, permutes
 //! mounted siblings, inserts and removes supported children, and updates native
-//! Button and Checkbox state explicitly. It does not
+//! Button, Checkbox and TextField state explicitly. It does not
 //! subscribe to arbitrary tree mutations or acknowledge the whole tree's dirty
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
@@ -21,6 +21,7 @@ pub(crate) struct DomTargets {
     text: HashMap<NodeId, Element>,
     nodes: HashMap<NodeId, Element>,
     buttons: HashSet<NodeId>,
+    text_fields: HashSet<NodeId>,
     checkboxes: HashMap<NodeId, CheckboxTarget>,
     checkbox_owner: Option<CheckboxOwner>,
 }
@@ -153,18 +154,25 @@ pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &El
     });
 }
 
-pub(crate) fn record_button(
+pub(crate) fn record_native_leaf(
     owner: &Rc<RefCell<AppTree>>,
     tree: &AppTree,
     node: &mikui_runtime::Node,
 ) -> bool {
     DOM_TARGETS.with_borrow_mut(|capture| {
         capture.as_mut().is_some_and(|capture| {
-            capture.retain_controls
-                && Rc::ptr_eq(&capture.owner, owner)
-                && node.children.is_empty()
-                && check_native_control_ancestry(tree, node.id).is_ok()
-                && capture.targets.buttons.insert(node.id)
+            if !capture.retain_controls
+                || !Rc::ptr_eq(&capture.owner, owner)
+                || !node.children.is_empty()
+                || check_native_control_ancestry(tree, node.id).is_err()
+            {
+                return false;
+            }
+            match node.kind {
+                NodeKind::Button(_) => capture.targets.buttons.insert(node.id),
+                NodeKind::TextField(_) => capture.targets.text_fields.insert(node.id),
+                _ => false,
+            }
         })
     })
 }
@@ -377,10 +385,12 @@ impl DomMount {
         let node = tree
             .get(id)
             .ok_or_else(|| JsValue::from_str("Text update target is stale or missing"))?;
-        if !matches!(node.kind, NodeKind::Text(_))
-            || !node.children.is_empty()
-            || tree.rich_text(id).is_some()
-        {
+        let NodeKind::Text(text) = &node.kind else {
+            return Err(JsValue::from_str(
+                "Only plain leaf Text updates are supported",
+            ));
+        };
+        if !node.children.is_empty() || tree.rich_text(id).is_some() {
             return Err(JsValue::from_str(
                 "Only plain leaf Text updates are supported",
             ));
@@ -392,6 +402,8 @@ impl DomMount {
                 self.dom.wrapper.is_connected() && self.dom.wrapper.contains(Some(element))
             })
             .ok_or_else(|| JsValue::from_str("Text update target is no longer mounted"))?;
+        self.dom.check_surface(tree.root())?;
+        check_plain_payload(element, &text.content, id)?;
         let changed = tree.set_text(id, content);
         if changed {
             element.set_text_content(Some(content));
@@ -440,7 +452,10 @@ impl DomMount {
         mikui_runtime::StyleClass::from_str(class)
             .parse()
             .map_err(|error| DomUpdateError::InvalidClass(error.to_string()))?;
-        crate::render::apply_plain_class(element, class).map_err(DomUpdateError::Dom)?;
+        write_attributes(
+            element,
+            &[("class", crate::render::plain_class_attribute(class))],
+        )?;
         tree.set_class(id, class)
             .map_err(|error| DomUpdateError::InvalidClass(error.to_string()))
     }
@@ -483,50 +498,129 @@ impl DomMount {
         let semantics = mikui_runtime::access_semantics(&next);
         let projected = mikui_a11y::aria_attributes_for_semantics(&semantics).attribute_pairs();
         let attributes = ["aria-label", "aria-disabled", "tabindex", "disabled"];
-        let old_attributes = attributes.map(|name| button.get_attribute(name));
-        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
-        // Write the native disabled state last: it can synchronously blur the
-        // Button, and the rest of the DOM mutation must already be valid.
-        for (index, name) in attributes.iter().enumerate() {
-            let value = if *name == "disabled" {
+        let writes = attributes.map(|name| {
+            let value = if name == "disabled" {
                 disabled.then_some("")
             } else {
                 projected
                     .iter()
-                    .find(|(attribute, _)| attribute == name)
+                    .find(|(attribute, _)| *attribute == name)
                     .map(|(_, value)| value.as_str())
             };
-            if old_attributes[index].as_deref() == value {
-                continue;
+            (name, value)
+        });
+        let was_focused = self.dom.document.active_element().as_ref() == Some(button.as_ref());
+        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
+        // Write the native disabled state last: it can synchronously blur the
+        // Button, and the rest of the DOM mutation must already be valid.
+        if let Err(error) = write_attributes(&button, &writes) {
+            if was_focused && self.dom.document.active_element().as_ref() != Some(button.as_ref()) {
+                let _ = button.focus();
             }
-            let result = match value {
-                Some(value) => button.set_attribute(name, value),
-                None => button.remove_attribute(name),
-            };
-            if let Err(error) = result {
-                // A patched DOM method can throw after applying the write.
-                // Restore via the namespaced API to bypass that method.
-                for (name, old_value) in attributes[..=index]
-                    .iter()
-                    .zip(&old_attributes[..=index])
-                    .rev()
-                {
-                    if button.get_attribute(name) == *old_value {
-                        continue;
-                    }
-                    let _ = match old_value {
-                        Some(value) => button.set_attribute_ns(None, name, value),
-                        None => button.remove_attribute_ns(None, name),
-                    };
-                }
-                return Err(DomUpdateError::Dom(error));
-            }
+            return Err(error);
         }
         if label_changed {
             button.set_text_content(Some(label));
         }
         let changed = tree.set_button_state(id, label, disabled);
         field_events.commit(&mut tree);
+        Ok(changed)
+    }
+
+    /// Change the value, placeholder and disabled state of a mounted leaf TextField.
+    ///
+    /// Newlines are removed from the value. Value changes keep the native
+    /// selection offsets and direction, clamped to the replacement text.
+    /// Equal state validates the original binding without writing. Placeholder
+    /// and disabled changes alone leave the native value and selection in place.
+    /// Disabling releases native focus, and re-enabling keeps the original
+    /// editing listeners. Only ordinary Root/View ancestry is supported.
+    /// Release any `tree()` read guard before calling.
+    pub fn set_text_field_state(
+        &self,
+        id: NodeId,
+        value: &str,
+        placeholder: &str,
+        disabled: bool,
+    ) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let NodeKind::TextField(props) = &node.kind else {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        };
+        let input = self.dom.check_text_field_binding(&tree, id, props)?;
+        let normalized;
+        let value = if value.contains(['\r', '\n']) {
+            normalized = mikui_runtime::TextFieldProps::new(value).value;
+            normalized.as_str()
+        } else {
+            value
+        };
+        let value_changed = props.value != value;
+        let placeholder_changed = props.placeholder != placeholder;
+        let disabled_changed = props.disabled != disabled;
+        if !value_changed && !placeholder_changed && !disabled_changed {
+            return Ok(false);
+        }
+
+        let old_value = input.value();
+        let replace_value = value_changed && old_value != value;
+        let selection = replace_value
+            .then(|| InputSelection::capture(&input))
+            .transpose()?;
+        let was_focused = self.dom.document.active_element().as_ref() == Some(input.as_ref());
+        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
+
+        let mut writes = Vec::new();
+        if placeholder_changed {
+            writes.push(("placeholder", Some(placeholder)));
+        }
+        if disabled_changed {
+            writes.extend([
+                ("aria-disabled", disabled.then_some("true")),
+                ("tabindex", Some(if disabled { "-1" } else { "0" })),
+                ("disabled", disabled.then_some("")),
+            ]);
+        }
+        let result = (|| {
+            if let Some(selection) = &selection {
+                input.set_value(value);
+                selection.restore(&input)?;
+            }
+            write_attributes(&input, &writes)
+        })();
+        if let Err(error) = result {
+            if selection.is_some() {
+                input.set_value(&old_value);
+            }
+            if was_focused && self.dom.document.active_element().as_ref() != Some(input.as_ref()) {
+                let _ = input.focus();
+            }
+            if let Some(selection) = selection {
+                let _ = selection.restore(&input);
+            }
+            return Err(error);
+        }
+
+        if disabled_changed
+            && disabled
+            && self.dom.document.active_element().as_ref() == Some(input.as_ref())
+        {
+            let _ = input.blur();
+        }
+        // A synchronous blur/selection event may have queued an edit. Use
+        // the final native value and selection for this target in one touch.
+        let value = input.value();
+        let (caret, anchor) = crate::render::read_text_field_selection(&input, &value);
+        let changed = tree.set_text_field_state(id, &value, caret, anchor, placeholder, disabled);
+        field_events.discard_value(id);
+        field_events.commit(&mut tree);
+        if disabled_changed && disabled && tree.focused_text_field() == Some(id) {
+            tree.blur_text_field();
+        }
         Ok(changed)
     }
 
@@ -567,11 +661,15 @@ impl DomMount {
         if props == old {
             return Ok(false);
         }
+        let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
         crate::render::apply_checkbox_props(&input, props).map_err(DomUpdateError::Dom)?;
-        Ok(tree.set_custom_props(id, props))
+        let changed = tree.set_custom_props(id, props);
+        field_events.commit(&mut tree);
+        Ok(changed)
     }
 
     fn check_property_path(&self, tree: &AppTree, target: NodeId) -> Result<(), DomUpdateError> {
+        self.dom.check_surface(tree.root())?;
         let targets = self.dom.targets.borrow();
         let mut current = Some(target);
         while let Some(id) = current {
@@ -709,6 +807,7 @@ impl DomMount {
             targets.nodes.extend(new_targets.nodes);
             targets.text.extend(new_targets.text);
             targets.buttons.extend(new_targets.buttons);
+            targets.text_fields.extend(new_targets.text_fields);
             field_events.commit(&mut tree);
         } else {
             // End the event queue before releasing the mutation guard, so
@@ -798,6 +897,7 @@ impl DomMount {
             targets.nodes.remove(&id);
             targets.text.remove(&id);
             targets.buttons.remove(&id);
+            targets.text_fields.remove(&id);
         }
         drop(targets);
         drop(tree);
@@ -1065,6 +1165,31 @@ impl DomBindings {
         Ok(target.input.clone())
     }
 
+    fn check_text_field_binding(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        props: &mikui_runtime::TextFieldProps,
+    ) -> Result<HtmlInputElement, DomUpdateError> {
+        let targets = self.targets.borrow();
+        if !targets.text_fields.contains(&id) || !tree.get(id).unwrap().children.is_empty() {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        let input = targets
+            .nodes
+            .get(&id)
+            .map(|element| element.unchecked_ref::<HtmlInputElement>())
+            .filter(|input| {
+                input.type_() == "text"
+                    && input.disabled() == props.disabled
+                    && input.placeholder() == props.placeholder
+                    && input.child_nodes().length() == 0
+            })
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        self.check_native_control_path(tree, id)?;
+        Ok(input.clone())
+    }
+
     fn check_native_control_path(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
         self.check_surface(tree.root())?;
         check_native_control_ancestry(tree, id)?;
@@ -1181,6 +1306,70 @@ fn check_plain_payload(element: &Element, content: &str, id: NodeId) -> Result<(
         return Err(DomUpdateError::StaleBinding(id));
     }
     Ok(())
+}
+
+fn write_attributes(
+    element: &Element,
+    writes: &[(&str, Option<&str>)],
+) -> Result<(), DomUpdateError> {
+    let old: Vec<_> = writes
+        .iter()
+        .map(|(name, _)| element.get_attribute(name))
+        .collect();
+    for (index, &(name, value)) in writes.iter().enumerate() {
+        if old[index].as_deref() == value {
+            continue;
+        }
+        let result = match value {
+            Some(value) => element.set_attribute(name, value),
+            None => element.remove_attribute(name),
+        };
+        if let Err(error) = result {
+            // A host override can throw after a write. Use the namespaced
+            // browser methods to restore the previous attributes.
+            for ((name, _), previous) in writes[..=index].iter().zip(&old).rev() {
+                if element.get_attribute(name) != *previous {
+                    let _ = match previous {
+                        Some(value) => element.set_attribute_ns(None, name, value),
+                        None => element.remove_attribute_ns(None, name),
+                    };
+                }
+            }
+            return Err(DomUpdateError::Dom(error));
+        }
+    }
+    Ok(())
+}
+
+struct InputSelection {
+    start: u32,
+    end: u32,
+    direction: String,
+}
+
+impl InputSelection {
+    fn capture(input: &HtmlInputElement) -> Result<Self, DomUpdateError> {
+        Ok(Self {
+            start: input
+                .selection_start()
+                .map_err(DomUpdateError::Dom)?
+                .unwrap_or_default(),
+            end: input
+                .selection_end()
+                .map_err(DomUpdateError::Dom)?
+                .unwrap_or_default(),
+            direction: input
+                .selection_direction()
+                .map_err(DomUpdateError::Dom)?
+                .unwrap_or_default(),
+        })
+    }
+
+    fn restore(&self, input: &HtmlInputElement) -> Result<(), DomUpdateError> {
+        input
+            .set_selection_range_with_direction(self.start, self.end, &self.direction)
+            .map_err(DomUpdateError::Dom)
+    }
 }
 
 fn validate_order(tree: &AppTree, parent: NodeId, order: &[NodeId]) -> Result<(), DomUpdateError> {

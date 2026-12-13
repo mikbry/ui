@@ -1373,6 +1373,32 @@ impl AppTree {
         caret: usize,
         anchor: Option<usize>,
     ) -> bool {
+        self.update_text_field(id, value, caret, anchor, None)
+    }
+
+    /// Set a TextField's edit state, placeholder and disabled flag in one
+    /// tracked mutation. Keeps its identity, HTML id and validation state.
+    /// Text and selection use the same normalization as [Self::set_text_field_value].
+    pub fn set_text_field_state(
+        &mut self,
+        id: NodeId,
+        value: &str,
+        caret: usize,
+        anchor: Option<usize>,
+        placeholder: &str,
+        disabled: bool,
+    ) -> bool {
+        self.update_text_field(id, value, caret, anchor, Some((placeholder, disabled)))
+    }
+
+    fn update_text_field(
+        &mut self,
+        id: NodeId,
+        value: &str,
+        caret: usize,
+        anchor: Option<usize>,
+        presentation: Option<(&str, bool)>,
+    ) -> bool {
         let value = strip_line_breaks(value);
         let caret = clamp_to_char_boundary(&value, caret);
         let anchor = anchor
@@ -1385,17 +1411,24 @@ impl AppTree {
             let NodeKind::TextField(field) = &mut node.kind else {
                 return false;
             };
-            if field.value == *value && field.caret == caret && field.anchor == anchor {
-                false
-            } else {
-                if field.value != *value {
-                    field.value.clear();
-                    field.value.push_str(&value);
-                }
-                field.caret = caret;
-                field.anchor = anchor;
-                true
+            let mut changed =
+                field.value != *value || field.caret != caret || field.anchor != anchor;
+            if field.value != *value {
+                field.value.clear();
+                field.value.push_str(&value);
             }
+            field.caret = caret;
+            field.anchor = anchor;
+            if let Some((placeholder, disabled)) = presentation {
+                if field.placeholder != placeholder {
+                    field.placeholder.clear();
+                    field.placeholder.push_str(placeholder);
+                    changed = true;
+                }
+                changed |= field.disabled != disabled;
+                field.disabled = disabled;
+            }
+            changed
         };
         if changed {
             self.touch(id);
@@ -2505,6 +2538,40 @@ mod tests {
         assert_eq!(props.caret, 3);
         assert_eq!(props.anchor, Some(1));
         assert!(tree.is_dirty());
+    }
+
+    #[test]
+    fn set_text_field_state_normalizes_and_tracks_one_property_mutation() {
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(
+                tree.root(),
+                "old",
+                "Before",
+                "",
+                false,
+                true,
+                Some("field".into()),
+            )
+            .unwrap();
+        let revision = tree.subtree_revision(field).unwrap();
+        tree.clear_dirty();
+        assert!(tree.set_text_field_state(field, "a🦀\r\nb", 3, Some(99), "After", true));
+        let NodeKind::TextField(props) = &tree.get(field).unwrap().kind else {
+            panic!("expected TextField");
+        };
+        assert_eq!(
+            (props.value.as_str(), props.caret, props.anchor),
+            ("a🦀b", 1, Some(6))
+        );
+        assert_eq!(props.placeholder, "After");
+        assert!(props.disabled && props.invalid);
+        assert_eq!(props.id.as_deref(), Some("field"));
+        assert_eq!(tree.subtree_revision(field), Some(revision + 1));
+        assert!(tree.is_dirty());
+        tree.clear_dirty();
+        assert!(!tree.set_text_field_state(field, "a🦀b", 1, Some(6), "After", true));
+        assert!(!tree.is_dirty());
     }
 
     #[test]

@@ -49,7 +49,7 @@ fn mount_status() -> Result<mikui_web::DomMount, wasm_bindgen::JsValue> {
 `set_text` updates the runtime node and its existing DOM element without
 recreating siblings or their action handlers. Equal content returns `false`
 without writing the DOM. It rejects stale IDs, other node kinds, rich text,
-Text with children, and detached targets before changing the tree. Drop the
+Text with children, disturbed payloads, and detached targets before changing the tree. Drop the
 read guard from `tree()` before calling `set_text`.
 
 `set_text_class` replaces ordinary plain leaf Text's raw CSS class through the
@@ -95,6 +95,34 @@ fixture=$(mktemp -d)
 wasm-bindgen --target web --out-name fixture --out-dir "$fixture" "$wasm"
 node crates/web/tests/live_button.mjs "$fixture"
 ```
+
+## Retained TextField and Checkbox state (#296)
+
+`DomMount::set_text_field_state(id, value, placeholder, disabled)` updates an
+ordinary leaf TextField under the Root or an ordinary View. It preserves the
+input element, its HTML id and label association, class, validation state,
+and editing listeners. A value replacement removes line breaks and keeps the
+live selection's UTF-16 offsets and direction, clamped to the new value.
+Placeholder-only changes keep the current focus and selection. Disabling
+releases focus and removes the field from the tab order. An initially
+disabled field can be enabled in place.
+
+`DomMount::set_checkbox_props(id, props)` accepts the complete existing
+Checkbox props object with changes to the boolean `checked`,
+`indeterminate`, and `disabled` fields. Host updates preserve the input and
+its change handler and do not invoke the application's change callback.
+Checkboxes use this property API. The structural key APIs support ordinary
+Views and leaf Text, Button and TextField. Component-owned projections keep
+their typed scope rejection.
+
+Release the `tree()` read guard before either update. Both APIs validate the
+original mount and target even for equal state. A rejected write leaves the
+tree unchanged, and restoring a disturbed binding permits retry.
+
+The browser suite includes TextField state, binding rejection and retry, and
+key removal followed by generation reuse. For trusted Tab and typing, use
+the Button fixture commands above with `live_text_field` in place of
+`live_button`.
 
 ## Keyed sibling permutations (#296)
 

@@ -301,18 +301,9 @@ fn create_html_element<T: JsCast>(document: &Document, tag: &str) -> Result<T, J
     Ok(element.unchecked_into())
 }
 
-// Ordinary Text forwards raw utility and application classes to CSS.
-// Removing an empty class agrees with a fresh render and is fallible so a
-// retained caller can commit its runtime mutation only after the DOM write.
-pub(crate) fn apply_plain_class(element: &Element, class: &str) -> Result<(), JsValue> {
-    if class.is_empty() {
-        if element.has_attribute("class") {
-            element.remove_attribute("class")?;
-        }
-        Ok(())
-    } else {
-        element.set_attribute("class", class)
-    }
+// Share the ordinary Text class mapping between creation and retained writes.
+pub(crate) fn plain_class_attribute(class: &str) -> Option<&str> {
+    (!class.is_empty()).then_some(class)
 }
 
 /// A prevalidated ordinary insertion uses exactly the mount-time DOM builder
@@ -439,7 +430,9 @@ fn render_node(
                 "p"
             };
             let el = document.create_element(tag)?;
-            apply_plain_class(&el, node.class.raw())?;
+            if let Some(class) = plain_class_attribute(node.class.raw()) {
+                el.set_attribute("class", class)?;
+            }
             if let Some(for_id) = &t.for_id {
                 el.set_attribute("for", for_id)?;
             }
@@ -625,7 +618,7 @@ fn render_node(
             el
         }
         NodeKind::Button(b) => render_button(tree, node, b, document, owner)?,
-        NodeKind::TextField(f) => render_text_field(node, f, document, owner)?,
+        NodeKind::TextField(f) => render_text_field(tree, node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
         // `"badge"` (#580) is special-cased here, before the registry
         // dispatch below, for the same reason `render_button`/`render_image`
@@ -2238,7 +2231,7 @@ fn checkbox_state(props: &serde_json::Value) -> [bool; 3] {
 }
 
 /// Patch the native properties with the same mapping as initial render. Roll
-/// back earlier writes if a host-overridden setter rejects one; arbitrary
+/// back attempted writes if a host-overridden setter rejects one; arbitrary
 /// effects of host code (including changes to focus) are outside this contract.
 pub(crate) fn apply_checkbox_props(
     input: &web_sys::HtmlInputElement,
@@ -2258,8 +2251,11 @@ pub(crate) fn apply_checkbox_props(
         }
         let result = js_sys::Reflect::set(input, key, &desired[index].into());
         if !matches!(result, Ok(true)) {
-            for previous in (0..index).rev().filter(|&at| old[at] != desired[at]) {
-                let _ = js_sys::Reflect::set(input, &keys[previous], &old[previous].into());
+            for previous in (0..=index).rev().filter(|&at| old[at] != desired[at]) {
+                let prior = &old[previous].into();
+                if js_sys::Reflect::get(input, &keys[previous]).as_ref() != Ok(prior) {
+                    let _ = js_sys::Reflect::set(input, &keys[previous], prior);
+                }
             }
             return Err(result
                 .err()
@@ -5999,7 +5995,7 @@ fn render_button(
     // keeps pointer-events enabled so the button blocks controls beneath it.
     button.set_disabled(b.disabled);
 
-    let retained = crate::live_update::record_button(owner, tree, node);
+    let retained = crate::live_update::record_native_leaf(owner, tree, node);
     // An owned Button can be enabled later, so install its listener once.
     // Ordinary rendering continues to skip listeners on disabled Buttons.
     if retained || !b.disabled {
@@ -6144,7 +6140,7 @@ impl TextFieldChange {
                 tree.set_text_field_value(id, &value, caret, anchor)
             }
             Self::Focus => tree.focus_text_field(id),
-            Self::Blur => tree.blur_text_field(),
+            Self::Blur => tree.focused_text_field() == Some(id) && tree.blur_text_field(),
         }
     }
 }
@@ -6175,6 +6171,12 @@ impl TextFieldEventGuard {
 
     pub(crate) fn has_events(&self) -> bool {
         !self.0.events.borrow().is_empty()
+    }
+
+    pub(crate) fn discard_value(&self, id: NodeId) {
+        self.0.events.borrow_mut().retain(|(target, change)| {
+            *target != id || !matches!(change, TextFieldChange::Value(..))
+        });
     }
 
     pub(crate) fn commit(self, tree: &mut AppTree) {
@@ -6237,6 +6239,14 @@ fn sync_text_field(
 ) -> bool {
     let id = NodeId::from_raw(index, generation);
     let value = input.value();
+    let (caret, anchor) = read_text_field_selection(input, &value);
+    update_text_field(owner, id, TextFieldChange::Value(value, caret, anchor))
+}
+
+pub(crate) fn read_text_field_selection(
+    input: &web_sys::HtmlInputElement,
+    value: &str,
+) -> (usize, Option<usize>) {
     let start = input.selection_start().ok().flatten().unwrap_or(0) as usize;
     let end = input
         .selection_end()
@@ -6252,9 +6262,9 @@ fn sync_text_field(
     } else {
         (end, Some(start))
     };
-    let caret = utf16_offset_to_byte_offset(&value, caret_utf16);
-    let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(&value, a));
-    update_text_field(owner, id, TextFieldChange::Value(value, caret, anchor))
+    let caret = utf16_offset_to_byte_offset(value, caret_utf16);
+    let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(value, a));
+    (caret, anchor)
 }
 
 fn sync_text_field_event(
@@ -6266,7 +6276,10 @@ fn sync_text_field_event(
     if let Some(target) = event.current_target() {
         // These listeners run on the input they were installed on, including
         // inputs from another realm where an instanceof check would fail.
-        sync_text_field(owner, index, generation, target.unchecked_ref());
+        let input: &web_sys::HtmlInputElement = target.unchecked_ref();
+        if !input.disabled() {
+            sync_text_field(owner, index, generation, input);
+        }
     }
 }
 
@@ -6278,10 +6291,7 @@ fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -
     update_text_field(owner, id, TextFieldChange::Focus)
 }
 
-/// Blur whichever `TextField` is focused in `owner`, if any (#312). Called
-/// from a `TextField`'s `onblur` closure — a singleton clear, same as
-/// [`mikui_runtime::AppTree::blur_text_field`] itself, since only one field
-/// is ever focused at a time.
+/// Clear focus when the departing input still owns the runtime focus slot.
 fn blur_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
     update_text_field(
         owner,
@@ -6306,6 +6316,7 @@ fn blur_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) ->
 /// restores the supplied `caret`/`anchor` on the native element at render
 /// time — `set_value` alone always leaves the caret at the end.
 fn render_text_field(
+    tree: &AppTree,
     node: &mikui_runtime::Node,
     field: &mikui_runtime::TextFieldProps,
     document: &Document,
@@ -6357,10 +6368,10 @@ fn render_text_field(
         input.remove_attribute("aria-invalid")?;
     }
 
-    // Disabled native inputs never fire `input`/`focus` — no listeners to
-    // install, same as `render_button` skipping `onclick` on a disabled
-    // button.
-    if !field.disabled {
+    // Retained inputs install their listeners once, including when mounted
+    // disabled, so enabling one does not replace the input or its owner.
+    let retained = crate::live_update::record_native_leaf(owner, tree, node);
+    if retained || !field.disabled {
         let node_idx = node.id.index();
         let node_gen = node.id.generation();
 
@@ -6372,8 +6383,14 @@ fn render_text_field(
         windowed::keep_event_listener(&input, "input", oninput);
 
         let owner_for_focus = Rc::clone(owner);
-        let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            focus_text_field(&owner_for_focus, node_idx, node_gen);
+        let onfocus = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            if event.current_target().is_some_and(|target| {
+                !target
+                    .unchecked_ref::<web_sys::HtmlInputElement>()
+                    .disabled()
+            }) {
+                focus_text_field(&owner_for_focus, node_idx, node_gen);
+            }
         }) as Box<dyn FnMut(_)>);
         input.add_event_listener_with_callback("focus", onfocus.as_ref().unchecked_ref())?;
         windowed::keep_event_listener(&input, "focus", onfocus);

@@ -139,9 +139,13 @@ fn rejected_native_write_preserves_checkbox_state_and_tree_revision() {
     let revision = mount.tree().subtree_revision(id);
     let install = js_sys::Function::new_with_args(
         "input",
-        "Object.defineProperty(input, 'indeterminate', {
-           configurable: true, get: () => false,
-           set: () => { throw new Error('test setter'); }
+        "const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'indeterminate');
+         Object.defineProperty(input, 'indeterminate', {
+           configurable: true, get: native.get,
+           set(value) {
+             native.set.call(this, value);
+             if (value) throw new Error('test setter');
+           }
          });",
     );
     install.call1(&JsValue::UNDEFINED, &input).unwrap();
@@ -152,7 +156,55 @@ fn rejected_native_write_preserves_checkbox_state_and_tree_revision() {
     assert!(!input.checked() && !input.indeterminate() && !input.disabled());
     assert_eq!(props(&mount, id), initial);
     assert_eq!(mount.tree().subtree_revision(id), revision);
+    js_sys::Reflect::delete_property(input.as_ref(), &"indeterminate".into()).unwrap();
+    assert!(patch(&mount, id, true, true, false).unwrap());
+    assert!(input.checked() && input.indeterminate() && !input.disabled());
     drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn disabling_a_checkbox_replays_synchronous_focus_on_a_sibling_field() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(Checkbox::new())
+        .child(TextField::new("next"))
+        .mount()
+        .unwrap();
+    let checkbox = input(&mount);
+    let field: HtmlInputElement = checkbox.next_element_sibling().unwrap().dyn_into().unwrap();
+    let field_id = mount
+        .tree()
+        .nodes()
+        .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+        .unwrap()
+        .id;
+    let focus = field.clone();
+    let on_blur = Closure::<dyn FnMut()>::new(move || focus.focus().unwrap());
+    checkbox
+        .add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
+
+    // Force blur within the setter on browsers that defer native blur.
+    let install = js_sys::Function::new_with_args(
+        "input",
+        "const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'disabled');
+         Object.defineProperty(input, 'disabled', {
+           configurable: true, get: native.get,
+           set(value) {
+             if (value) this.blur();
+             native.set.call(this, value);
+           }
+         });",
+    );
+    install.call1(&JsValue::UNDEFINED, &checkbox).unwrap();
+    checkbox.focus().unwrap();
+    assert!(patch(&mount, checkbox_id(&mount), false, false, true).unwrap());
+    assert_eq!(document().active_element().as_ref(), Some(field.as_ref()));
+    assert_eq!(mount.tree().focused_text_field(), Some(field_id));
+    checkbox
+        .remove_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref())
+        .unwrap();
     host.remove();
 }
 

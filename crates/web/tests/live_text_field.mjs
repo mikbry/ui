@@ -1,0 +1,65 @@
+// Build the live_text_field Wasm test binary and generate fixture.js with
+// wasm-bindgen --target web --out-name fixture. Pass that output directory.
+import assert from 'node:assert/strict';
+import { withWebGpuFixture } from './webgpu_fixture_runner.mjs';
+
+await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup, info }) => {
+  await setup(false);
+  await run(`
+    window.original = document.querySelector('#after + div input');
+    window.next = original.nextElementSibling;
+    window.inputEvents = [];
+    original.addEventListener('input', event => inputEvents.push(event.isTrusted));
+  `);
+  const patch = (value, placeholder, disabled) =>
+    run(`return fixture.issue_296_text_field_patch(
+      ${JSON.stringify(value)}, ${JSON.stringify(placeholder)}, ${disabled})`);
+  const check = async (value, placeholder, disabled, calls) => {
+    const snapshot = await state();
+    assert.deepEqual(snapshot.model, [value, placeholder, disabled]);
+    assert.deepEqual(snapshot.native, snapshot.model);
+    assert.equal(snapshot.calls, calls);
+    assert.equal(snapshot.modelFocused, snapshot.fieldFocused);
+    assert.equal(await run(`return original === document.querySelector('#after + div input')
+      && original.nextElementSibling === next`), true);
+    return snapshot;
+  };
+  const tabIntoMount = async () => {
+    await run('document.querySelector("#after").focus()');
+    await tab();
+  };
+
+  await check('a🦀bc', '', true, 0);
+  await tabIntoMount();
+  assert.equal((await state()).nextFocused, true);
+  assert.equal(await patch('a🦀bc', 'Ready', false), true);
+  await tabIntoMount();
+  assert.equal((await state()).fieldFocused, true);
+  await run("original.setSelectionRange(1, 4, 'backward')");
+  assert.equal(await patch('a🦊xy', 'Updated', false), true);
+  const updated = await check('a🦊xy', 'Updated', false, 0);
+  assert.equal(updated.fieldFocused, true);
+  assert.deepEqual(updated.selection, [1, 4, 'backward']);
+  assert.deepEqual(updated.edit, [1, 6]);
+  assert.equal(await patch('a🦊xy', 'Updated', false), false);
+  assert.deepEqual(await state(), updated);
+  await press('q');
+  const edited = await check('aqy', 'Updated', false, 0);
+  assert.deepEqual(edited.edit, [2, null]);
+  assert.deepEqual(await run('return inputEvents'), [true]);
+
+  assert.equal(await patch('aqy', 'Paused', true), true);
+  assert.equal((await check('aqy', 'Paused', true, 0)).fieldFocused, false);
+  await tabIntoMount();
+  assert.equal((await state()).nextFocused, true);
+  await press(' ');
+  await check('aqy', 'Paused', true, 1);
+
+  assert.equal(await patch('aqy', 'Ready', false), true);
+  await tabIntoMount();
+  await run('original.setSelectionRange(2, 2)');
+  await press('z');
+  await check('aqzy', 'Ready', false, 1);
+  assert.deepEqual(await run('return inputEvents'), [true, true]);
+  console.log(`PASS retained TextField identity, selection, and trusted editing (Chrome ${info.capabilities.browserVersion})`);
+}, { mount: 'issue_296_text_field_mount', snapshot: 'issue_296_text_field_state' });

@@ -194,6 +194,12 @@ fn unsupported_or_detached_targets_fail_before_mutation() {
     assert_eq!(mount.root().inner_html(), html);
     assert_eq!(mount.tree().subtree_revision(mount.tree().root()), revision);
     let target = mount.root().children().item(1).unwrap();
+    let injected = document().create_element("em").unwrap();
+    target.append_child(&injected).unwrap();
+    assert!(mount.set_text(plain, "plain").is_err());
+    assert_eq!(mount.tree().subtree_revision(root), revision);
+    injected.remove();
+    assert!(!mount.set_text(plain, "plain").unwrap());
     target.remove();
     assert!(mount.set_text(plain, "detached").is_err());
     assert_eq!(text_id(&mount, "plain"), plain);
