@@ -1617,9 +1617,12 @@ mod canvas_demo {
                     .add_event_listener_with_callback(event, listener.as_ref().unchecked_ref())?;
                 listener.forget();
             }
-            registry.register(super::checkbox_paint::CheckboxPaint::new(move || {
-                keyboard.get()
-            }));
+            registry.register(
+                super::checkbox_paint::CheckboxPaint::new(move || keyboard.get())
+                    .with_reference_indicator(
+                        query_param("checkboxIndicator").as_deref() == Some("reference"),
+                    ),
+            );
         }
 
         // #374: real anti-aliased glyphs via the Slug lane instead of

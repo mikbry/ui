@@ -76,7 +76,7 @@ const server = createServer(async (req, res) => {
     res.end('not found');
   }
 });
-await new Promise((done) => server.listen(0, '127.0.0.1', done));
+await new Promise((done) => server.listen(Number(process.env.PARITY_PORT ?? 0), '127.0.0.1', done));
 export const port = server.address().port;
 export function closeServer() { server.close(); }
 

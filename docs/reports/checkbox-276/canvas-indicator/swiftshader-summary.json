@@ -1,0 +1,751 @@
+{
+  "adapter": "swiftshader",
+  "verification": "PASS: independent current-source screenshot, DOM, 16px geometry, trusted input, adapter/device and focus extent checks in both themes/text lanes; 128 negative controls. Full canvas parity is not established.",
+  "canvasVisualParity": "not-established",
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/158.0.8127.108",
+    "revision": "@5ff9b21a37fbc784561076fb23670ae4694bb605",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "jsVersion": "15.8.62.84"
+  },
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "chromeExtraArgs": "--no-sandbox --enable-unsafe-webgpu --enable-unsafe-swiftshader --use-angle=swiftshader --use-webgpu-adapter=swiftshader --enable-features=Vulkan --disable-vulkan-surface",
+    "vulkanIcd": null,
+    "origin": "http://127.0.0.1:8123"
+  },
+  "browserExecutable": {
+    "name": "Google Chrome",
+    "sha256": "ba5c0957218608175ae9a97f6641b9ba6228cda4c32145e79b07a4a511ba3065"
+  },
+  "reference": "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 new-york-v4",
+  "referenceSha256": "ba0ac64064e2d8fa7299d53e9e84b9a4772fef8dd4cf6170c56d3030a1d69941",
+  "dependencyLockSha256": "976c024f0705c12971cc014f38c735966046365c19c83cf7398f2825f90c412b",
+  "buildSourceManifestSha256": "956c108a9b1be97dc94215364c010ce116da4b0ade6b607ddd2318a5ce3645fc",
+  "domWasmSha256": "74dfdf55758b5a05a5e5804ba5c94ffe412ec4fe6fe77e93455b5396500eb3d9",
+  "canvasWasmSha256": "24bafb0c4add905087f1b9c0343d74e45b4839108b5d8d3e4539d4156ab6edfb",
+  "rawRuns": [
+    {
+      "lane": "slug",
+      "variant": "baseline",
+      "measurementsSha256": "2a39d37c7f5bcb43755860b43d64620a2c8bf78d314bb643a8942d25f9e94e1f",
+      "filmstripSha256": {
+        "shadcn-light.png": "432b2eb6f0f6b1decbe295c9a142dad1fbdb2589c32d51d7803484dfc7452a47",
+        "mikui-light.png": "6a558e239e2cf10d447caa803b80a790c24056cc914b03931b671504ef9527ab",
+        "webgpu-light.png": "15b853f5c92b0956268405fa79a86546c3d65687990280cd8e41ed5c8c0657ba",
+        "shadcn-dark.png": "2d595e834d8ad8b4ed34fc7c01a74e04abbf6872f08721aef2da4b7a91f5f207",
+        "mikui-dark.png": "3076592cd42fff09ca081e74d8e24d7b909169b0d4c0a3a34d2e85f57ef99b51",
+        "webgpu-dark.png": "3e885af252910afbf98a10f0d2fc584119045bef7c6ca04952bfc0b56d26e59a"
+      }
+    },
+    {
+      "lane": "slug",
+      "variant": "reference",
+      "measurementsSha256": "db0fc9a13ec5d8f0344cef4b7698bc25f6bc2fbf4a1fee777144c0590d82300b",
+      "filmstripSha256": {
+        "shadcn-light.png": "432b2eb6f0f6b1decbe295c9a142dad1fbdb2589c32d51d7803484dfc7452a47",
+        "mikui-light.png": "1b5c4bde961f66597fe9e3bb6b9695a8a4a0aef68e38482075837971f0988d9f",
+        "webgpu-light.png": "3f0dda46ad834d44d220b29f98da6489dca6ea80348463dbc402b4ee3742d684",
+        "shadcn-dark.png": "2d595e834d8ad8b4ed34fc7c01a74e04abbf6872f08721aef2da4b7a91f5f207",
+        "mikui-dark.png": "f301a60ffecbcccc174e3c1f51c688e2266bee08fef3dd8eda18400487b85ab6",
+        "webgpu-dark.png": "9a8cd3b260e0051acda8d05304f69150df52e0b5409a6d172d00d0a9fabb6c12"
+      }
+    },
+    {
+      "lane": "bitmap",
+      "variant": "baseline",
+      "measurementsSha256": "25aa42c8898ec3c4af5f0651597a30f3d5ee9e06f60a2ecdf9198576e6102496",
+      "filmstripSha256": {
+        "shadcn-light.png": "432b2eb6f0f6b1decbe295c9a142dad1fbdb2589c32d51d7803484dfc7452a47",
+        "mikui-light.png": "6a558e239e2cf10d447caa803b80a790c24056cc914b03931b671504ef9527ab",
+        "webgpu-light.png": "15b853f5c92b0956268405fa79a86546c3d65687990280cd8e41ed5c8c0657ba",
+        "shadcn-dark.png": "2d595e834d8ad8b4ed34fc7c01a74e04abbf6872f08721aef2da4b7a91f5f207",
+        "mikui-dark.png": "f301a60ffecbcccc174e3c1f51c688e2266bee08fef3dd8eda18400487b85ab6",
+        "webgpu-dark.png": "3e885af252910afbf98a10f0d2fc584119045bef7c6ca04952bfc0b56d26e59a"
+      }
+    },
+    {
+      "lane": "bitmap",
+      "variant": "reference",
+      "measurementsSha256": "7c4d0384b4d42ac24a58553cae090b1a7091eb4633c05e5c7ae2c1c80f60de16",
+      "filmstripSha256": {
+        "shadcn-light.png": "432b2eb6f0f6b1decbe295c9a142dad1fbdb2589c32d51d7803484dfc7452a47",
+        "mikui-light.png": "6a558e239e2cf10d447caa803b80a790c24056cc914b03931b671504ef9527ab",
+        "webgpu-light.png": "3f0dda46ad834d44d220b29f98da6489dca6ea80348463dbc402b4ee3742d684",
+        "shadcn-dark.png": "2d595e834d8ad8b4ed34fc7c01a74e04abbf6872f08721aef2da4b7a91f5f207",
+        "mikui-dark.png": "f301a60ffecbcccc174e3c1f51c688e2266bee08fef3dd8eda18400487b85ab6",
+        "webgpu-dark.png": "9a8cd3b260e0051acda8d05304f69150df52e0b5409a6d172d00d0a9fabb6c12"
+      }
+    }
+  ],
+  "themes": [
+    {
+      "theme": "light",
+      "comparisons": [
+        {
+          "lane": "slug",
+          "states": [
+            {
+              "state": "unchecked",
+              "meanRgbError": [
+                0.2425,
+                0.2425
+              ],
+              "pixelsOver8": [
+                8,
+                8
+              ]
+            },
+            {
+              "state": "checked",
+              "meanRgbError": [
+                6.228958333333333,
+                0.6802083333333333
+              ],
+              "pixelsOver8": [
+                80,
+                35
+              ]
+            },
+            {
+              "state": "mixed",
+              "meanRgbError": [
+                23.689375,
+                0.563125
+              ],
+              "pixelsOver8": [
+                250,
+                23
+              ]
+            },
+            {
+              "state": "disabled",
+              "meanRgbError": [
+                0.9841666666666666,
+                0.9841666666666666
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "focus-unchecked",
+              "meanRgbError": [
+                0.206875,
+                0.206875
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "space-checked",
+              "meanRgbError": [
+                6.365833333333334,
+                0.8170833333333334
+              ],
+              "pixelsOver8": [
+                84,
+                39
+              ]
+            },
+            {
+              "state": "click-unchecked",
+              "meanRgbError": [
+                0.206875,
+                0.206875
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "mixed-to-checked",
+              "meanRgbError": [
+                6.228958333333333,
+                0.6802083333333333
+              ],
+              "pixelsOver8": [
+                80,
+                35
+              ]
+            },
+            {
+              "state": "disabled-click",
+              "meanRgbError": [
+                0.9841666666666666,
+                0.9841666666666666
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "lane": "bitmap",
+          "states": [
+            {
+              "state": "unchecked",
+              "meanRgbError": [
+                0.2425,
+                0.2425
+              ],
+              "pixelsOver8": [
+                8,
+                8
+              ]
+            },
+            {
+              "state": "checked",
+              "meanRgbError": [
+                6.228958333333333,
+                0.6802083333333333
+              ],
+              "pixelsOver8": [
+                80,
+                35
+              ]
+            },
+            {
+              "state": "mixed",
+              "meanRgbError": [
+                23.689375,
+                0.563125
+              ],
+              "pixelsOver8": [
+                250,
+                23
+              ]
+            },
+            {
+              "state": "disabled",
+              "meanRgbError": [
+                0.9841666666666666,
+                0.9841666666666666
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "focus-unchecked",
+              "meanRgbError": [
+                0.206875,
+                0.206875
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "space-checked",
+              "meanRgbError": [
+                6.365833333333334,
+                0.8170833333333334
+              ],
+              "pixelsOver8": [
+                84,
+                39
+              ]
+            },
+            {
+              "state": "click-unchecked",
+              "meanRgbError": [
+                0.206875,
+                0.206875
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "mixed-to-checked",
+              "meanRgbError": [
+                6.228958333333333,
+                0.6802083333333333
+              ],
+              "pixelsOver8": [
+                80,
+                35
+              ]
+            },
+            {
+              "state": "disabled-click",
+              "meanRgbError": [
+                0.9841666666666666,
+                0.9841666666666666
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ],
+      "candidateSlugLeftovers": [
+        {
+          "state": "checked",
+          "regions": {
+            "interior": {
+              "pixels": 196,
+              "absoluteRgbError": 1479,
+              "pixelsOver8": 15,
+              "maxChannelDelta": 57
+            },
+            "box-edge": {
+              "pixels": 60,
+              "absoluteRgbError": 826,
+              "pixelsOver8": 12,
+              "maxChannelDelta": 19
+            },
+            "outside-box": {
+              "pixels": 1344,
+              "absoluteRgbError": 960,
+              "pixelsOver8": 8,
+              "maxChannelDelta": 9
+            }
+          }
+        },
+        {
+          "state": "mixed",
+          "regions": {
+            "interior": {
+              "pixels": 196,
+              "absoluteRgbError": 1575,
+              "pixelsOver8": 15,
+              "maxChannelDelta": 62
+            },
+            "box-edge": {
+              "pixels": 60,
+              "absoluteRgbError": 168,
+              "pixelsOver8": 0,
+              "maxChannelDelta": 6
+            },
+            "outside-box": {
+              "pixels": 1344,
+              "absoluteRgbError": 960,
+              "pixelsOver8": 8,
+              "maxChannelDelta": 9
+            }
+          }
+        }
+      ],
+      "referenceIndicators": {
+        "checked": {
+          "path": "M20 6 9 17l-5-5",
+          "viewBox": "0 0 24 24",
+          "width": 14,
+          "height": 14,
+          "color": "oklch(0.985 0 0)",
+          "strokeWidth": "2px",
+          "cap": "round",
+          "join": "round",
+          "fill": "oklch(0.205 0 0)",
+          "border": "oklch(0.205 0 0)"
+        },
+        "mixed": {
+          "path": "M20 6 9 17l-5-5",
+          "viewBox": "0 0 24 24",
+          "width": 14,
+          "height": 14,
+          "color": "oklch(0.145 0 0)",
+          "strokeWidth": "2px",
+          "cap": "round",
+          "join": "round",
+          "fill": "rgba(0, 0, 0, 0)",
+          "border": "oklch(0.922 0 0)"
+        }
+      },
+      "renderedAdapters": {
+        "adapters": [
+          {
+            "index": 0,
+            "options": {},
+            "info": {
+              "vendor": "google",
+              "architecture": "swiftshader",
+              "device": "",
+              "description": "",
+              "isFallbackAdapter": true
+            },
+            "deviceRequested": true
+          }
+        ],
+        "configurations": [
+          {
+            "adapterIndex": 0,
+            "format": "rgba16float"
+          },
+          {
+            "canvasId": "mikui-canvas",
+            "adapterIndex": 0,
+            "format": "bgra8unorm",
+            "alphaMode": "opaque",
+            "usage": 16,
+            "viewFormats": []
+          },
+          {
+            "canvasId": "mikui-canvas",
+            "adapterIndex": 0,
+            "format": "bgra8unorm",
+            "alphaMode": "opaque",
+            "usage": 16,
+            "viewFormats": []
+          },
+          {
+            "canvasId": "mikui-canvas",
+            "adapterIndex": 0,
+            "format": "bgra8unorm",
+            "alphaMode": "opaque",
+            "usage": 16,
+            "viewFormats": []
+          }
+        ]
+      }
+    },
+    {
+      "theme": "dark",
+      "comparisons": [
+        {
+          "lane": "slug",
+          "states": [
+            {
+              "state": "unchecked",
+              "meanRgbError": [
+                0.0525,
+                0.0525
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "checked",
+              "meanRgbError": [
+                5.45875,
+                0.4175
+              ],
+              "pixelsOver8": [
+                68,
+                22
+              ]
+            },
+            {
+              "state": "mixed",
+              "meanRgbError": [
+                24.88625,
+                0.355625
+              ],
+              "pixelsOver8": [
+                246,
+                15
+              ]
+            },
+            {
+              "state": "disabled",
+              "meanRgbError": [
+                2.2075,
+                2.2075
+              ],
+              "pixelsOver8": [
+                76,
+                76
+              ]
+            },
+            {
+              "state": "focus-unchecked",
+              "meanRgbError": [
+                0.085,
+                0.085
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "space-checked",
+              "meanRgbError": [
+                5.66625,
+                0.625
+              ],
+              "pixelsOver8": [
+                84,
+                38
+              ]
+            },
+            {
+              "state": "click-unchecked",
+              "meanRgbError": [
+                0.085,
+                0.085
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "mixed-to-checked",
+              "meanRgbError": [
+                5.45875,
+                0.4175
+              ],
+              "pixelsOver8": [
+                68,
+                22
+              ]
+            },
+            {
+              "state": "disabled-click",
+              "meanRgbError": [
+                2.2075,
+                2.2075
+              ],
+              "pixelsOver8": [
+                76,
+                76
+              ]
+            }
+          ]
+        },
+        {
+          "lane": "bitmap",
+          "states": [
+            {
+              "state": "unchecked",
+              "meanRgbError": [
+                0.0525,
+                0.0525
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "checked",
+              "meanRgbError": [
+                5.45875,
+                0.4175
+              ],
+              "pixelsOver8": [
+                68,
+                22
+              ]
+            },
+            {
+              "state": "mixed",
+              "meanRgbError": [
+                24.88625,
+                0.355625
+              ],
+              "pixelsOver8": [
+                246,
+                15
+              ]
+            },
+            {
+              "state": "disabled",
+              "meanRgbError": [
+                2.2075,
+                2.2075
+              ],
+              "pixelsOver8": [
+                76,
+                76
+              ]
+            },
+            {
+              "state": "focus-unchecked",
+              "meanRgbError": [
+                0.085,
+                0.085
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "space-checked",
+              "meanRgbError": [
+                5.66625,
+                0.625
+              ],
+              "pixelsOver8": [
+                84,
+                38
+              ]
+            },
+            {
+              "state": "click-unchecked",
+              "meanRgbError": [
+                0.085,
+                0.085
+              ],
+              "pixelsOver8": [
+                0,
+                0
+              ]
+            },
+            {
+              "state": "mixed-to-checked",
+              "meanRgbError": [
+                5.45875,
+                0.4175
+              ],
+              "pixelsOver8": [
+                68,
+                22
+              ]
+            },
+            {
+              "state": "disabled-click",
+              "meanRgbError": [
+                2.2075,
+                2.2075
+              ],
+              "pixelsOver8": [
+                76,
+                76
+              ]
+            }
+          ]
+        }
+      ],
+      "candidateSlugLeftovers": [
+        {
+          "state": "checked",
+          "regions": {
+            "interior": {
+              "pixels": 196,
+              "absoluteRgbError": 1356,
+              "pixelsOver8": 14,
+              "maxChannelDelta": 52
+            },
+            "box-edge": {
+              "pixels": 60,
+              "absoluteRgbError": 648,
+              "pixelsOver8": 8,
+              "maxChannelDelta": 16
+            },
+            "outside-box": {
+              "pixels": 1344,
+              "absoluteRgbError": 0,
+              "pixelsOver8": 0,
+              "maxChannelDelta": 0
+            }
+          }
+        },
+        {
+          "state": "mixed",
+          "regions": {
+            "interior": {
+              "pixels": 196,
+              "absoluteRgbError": 1587,
+              "pixelsOver8": 15,
+              "maxChannelDelta": 58
+            },
+            "box-edge": {
+              "pixels": 60,
+              "absoluteRgbError": 120,
+              "pixelsOver8": 0,
+              "maxChannelDelta": 2
+            },
+            "outside-box": {
+              "pixels": 1344,
+              "absoluteRgbError": 0,
+              "pixelsOver8": 0,
+              "maxChannelDelta": 0
+            }
+          }
+        }
+      ],
+      "referenceIndicators": {
+        "checked": {
+          "path": "M20 6 9 17l-5-5",
+          "viewBox": "0 0 24 24",
+          "width": 14,
+          "height": 14,
+          "color": "oklch(0.205 0 0)",
+          "strokeWidth": "2px",
+          "cap": "round",
+          "join": "round",
+          "fill": "oklch(0.922 0 0)",
+          "border": "oklch(0.922 0 0)"
+        },
+        "mixed": {
+          "path": "M20 6 9 17l-5-5",
+          "viewBox": "0 0 24 24",
+          "width": 14,
+          "height": 14,
+          "color": "oklch(0.985 0 0)",
+          "strokeWidth": "2px",
+          "cap": "round",
+          "join": "round",
+          "fill": "oklab(1 0 0 / 0.045)",
+          "border": "oklch(1 0 0 / 0.15)"
+        }
+      },
+      "renderedAdapters": {
+        "adapters": [
+          {
+            "index": 0,
+            "options": {},
+            "info": {
+              "vendor": "google",
+              "architecture": "swiftshader",
+              "device": "",
+              "description": "",
+              "isFallbackAdapter": true
+            },
+            "deviceRequested": true
+          }
+        ],
+        "configurations": [
+          {
+            "adapterIndex": 0,
+            "format": "rgba16float"
+          },
+          {
+            "canvasId": "mikui-canvas",
+            "adapterIndex": 0,
+            "format": "bgra8unorm",
+            "alphaMode": "opaque",
+            "usage": 16,
+            "viewFormats": []
+          },
+          {
+            "canvasId": "mikui-canvas",
+            "adapterIndex": 0,
+            "format": "bgra8unorm",
+            "alphaMode": "opaque",
+            "usage": 16,
+            "viewFormats": []
+          },
+          {
+            "canvasId": "mikui-canvas",
+            "adapterIndex": 0,
+            "format": "bgra8unorm",
+            "alphaMode": "opaque",
+            "usage": 16,
+            "viewFormats": []
+          }
+        ]
+      }
+    }
+  ]
+}

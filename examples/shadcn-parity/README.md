@@ -43,6 +43,10 @@ that path does and doesn't cover yet.
 - `verify-checkbox-focus.mjs` — independently rechecks the opt-in
   [Canvas Checkbox palette/focus candidate](../../docs/reports/checkbox-276/canvas-focus/README.md),
   including actual renderer adapter/device evidence and unchanged 16px geometry.
+  Its `--indicators` mode checks the separately opt-in
+  [checked/mixed indicator candidate](../../docs/reports/checkbox-276/canvas-indicator/README.md);
+  `summarize-checkbox-indicators.mjs` verifies an ignored raw matrix before
+  producing the compact per-state and remaining-pixel summary.
 - `verify-checkbox-canvas.mjs` — checks the retained real Chrome
   [16px canvas Checkbox candidate](../../docs/reports/checkbox-276/canvas-geometry/README.md)
   in Slug and bitmap text lanes, with explicit painted bounds, color probes,
