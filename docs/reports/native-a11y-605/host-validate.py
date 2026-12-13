@@ -103,8 +103,10 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
                "crates/wgpu/tests/walker_frames.rs", "crates/wgpu/src/walker/frames.rs",
                "crates/wgpu/tests/a11y_host/geometry.rs", "crates/wgpu/tests/a11y_host/frames.rs",
                "crates/wgpu/tests/a11y_host/owner_adapter.rs", "crates/wgpu/tests/a11y_host/owner_adapter_cases.rs",
+               "crates/wgpu/tests/a11y_host/owner_notifications.rs", "crates/wgpu/tests/a11y_host/owner_observer.rs",
+               "crates/wgpu/tests/a11y_host/owner_reentry_cases.rs",
                "crates/a11y/tests/appkit_node/ffi.rs", "crates/a11y/tests/appkit_node/proof.rs",
-               "crates/a11y/tests/appkit_node/audit.py",
+               "crates/a11y/tests/appkit_node/audit.py", "crates/a11y/tests/appkit_node/observer_audit.h",
                "docs/reports/native-a11y-605/host-validate.py", "Cargo.lock"]
     evidence = {"sources_sha256": {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sources},
                 "pixels_sha256": {str(p.relative_to(out)): hashlib.sha256(p.read_bytes()).hexdigest()

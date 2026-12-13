@@ -3,7 +3,7 @@ use super::*;
 use mikui_runtime::TextVariant;
 use std::time::Instant;
 
-unsafe fn child_ids(object: Id) -> Vec<Id> {
+pub(super) unsafe fn child_ids(object: Id) -> Vec<Id> {
     let array: Id = send0(object, c"accessibilityChildren");
     if array.is_null() {
         return Vec::new();
@@ -12,7 +12,7 @@ unsafe fn child_ids(object: Id) -> Vec<Id> {
         .map(|i| send1(array, c"objectAtIndex:", i))
         .collect()
 }
-fn object_for(pilot: &Pilot<'_>, plan: &Plan, source: NodeId) -> Id {
+pub(super) fn object_for(pilot: &Pilot<'_>, plan: &Plan, source: NodeId) -> Id {
     pilot.objects[&plan
         .items
         .iter()
@@ -22,7 +22,7 @@ fn object_for(pilot: &Pilot<'_>, plan: &Plan, source: NodeId) -> Id {
         .id]
         .0
 }
-unsafe fn inert(object: Id) {
+pub(super) unsafe fn inert(object: Id) {
     assert_eq!(frame(object), Rect::default());
     assert_eq!(send0::<Id>(object, c"accessibilityParent"), ptr::null_mut());
     assert_eq!(text(object, c"accessibilityLabel"), None);
@@ -33,11 +33,6 @@ unsafe fn inert(object: Id) {
         boolean(false)
     );
     assert!(!perform(object));
-}
-fn flush(pilot: &mut Pilot<'_>, owner: &Rc<RefCell<Owner>>) {
-    if let Some(token) = pilot.pending.take() {
-        assert!(pilot.post(owner, token));
-    }
 }
 pub fn exercise(main: &Main) {
     let start = Instant::now();
@@ -138,11 +133,11 @@ pub fn exercise(main: &Main) {
         let plan = pilot.borrow_mut().publish(&owner).unwrap();
         assert_eq!(object_for(&pilot.borrow(), &plan, source), button);
         let token = pilot.borrow_mut().pending.take().unwrap();
-        assert!(pilot.borrow_mut().post(&owner, token));
-        assert!(!pilot.borrow_mut().post(&owner, token));
+        assert!(post(&owner, &pilot, token.clone()));
+        assert!(!post(&owner, &pilot, token.clone()));
         assert_eq!(pilot.borrow().posted, 1);
         pilot.borrow_mut().publish(&owner);
-        flush(&mut pilot.borrow_mut(), &owner);
+        assert!(flush(&owner, &pilot));
         assert_eq!(pilot.borrow().posted, 1);
         // Real focus callback -> existing InputRouter -> mandatory redraw and
         // fresh publication; no focus notification on queue acceptance alone.
@@ -157,7 +152,7 @@ pub fn exercise(main: &Main) {
             inert(button);
         }
         pilot.borrow_mut().publish(&owner);
-        flush(&mut pilot.borrow_mut(), &owner);
+        assert!(flush(&owner, &pilot));
         assert_eq!(pilot.borrow().posted, 2);
         assert_eq!(
             unsafe { send0::<Bool>(button, c"isAccessibilityFocused") },
@@ -172,7 +167,7 @@ pub fn exercise(main: &Main) {
         assert_eq!(count.get(), 1);
         assert!(pilot.borrow_mut().take_redraw());
         pilot.borrow_mut().publish(&owner);
-        flush(&mut pilot.borrow_mut(), &owner);
+        assert!(flush(&owner, &pilot));
         // Pending callback is rejected BEFORE mutation; retained objects have
         // inert query values even while no replacement snapshot exists.
         assert!(unsafe { perform(button) });
@@ -193,8 +188,8 @@ pub fn exercise(main: &Main) {
         );
         let stale_notice = pilot.borrow_mut().pending.take().unwrap();
         pilot.borrow_mut().publish(&owner);
-        assert!(!pilot.borrow_mut().post(&owner, stale_notice));
-        assert!(pilot.borrow().pending.unwrap().layout);
+        assert!(!post(&owner, &pilot, stale_notice));
+        assert!(pilot.borrow().pending.as_ref().unwrap().layout);
         // Callback runs with no owner/tree/mailbox/pilot borrow. It reenters
         // drain (blocked by running), mutates and republishes the owner.
         let weak = Rc::downgrade(&owner);
@@ -249,7 +244,7 @@ pub fn exercise(main: &Main) {
                 Point { x: 180.0, y: 170.0 },
             );
         }
-        assert!(!pilot.borrow_mut().post(&owner, old_token));
+        assert!(!post(&owner, &pilot, old_token));
         unsafe {
             inert(button);
         }
@@ -337,7 +332,7 @@ pub fn exercise(main: &Main) {
         pilot.borrow_mut().publish(&owner);
         let token = pilot.borrow_mut().pending.take().unwrap();
         pilot.borrow_mut().close();
-        assert!(!pilot.borrow_mut().post(&owner, token));
+        assert!(!post(&owner, &pilot, token.clone()));
         pilot.borrow_mut().enable(true);
         assert!(pilot.borrow_mut().publish(&owner).is_none());
         assert!(REGISTRY.with(|r| r.borrow().is_empty()));

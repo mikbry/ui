@@ -368,6 +368,17 @@ impl Owner {
 // Drain never waits for a callback or locks the mailbox while entering the owner.
 // Local action clones follow ActionRegistry's existing dispatch contract.
 fn drain(owner: &Rc<RefCell<Owner>>, shared: &Shared) -> Option<Verdict> {
+    drain_prepared(owner, shared, |request| Some(request.generation))
+}
+
+/// The reusable pilot fences its native publication after live validation and
+/// before action execution. The original request identity remains in the ack;
+/// only this deliberate owner fence is accepted as the completion generation.
+fn drain_prepared(
+    owner: &Rc<RefCell<Owner>>,
+    shared: &Shared,
+    before_apply: impl FnOnce(Request) -> Option<u64>,
+) -> Option<Verdict> {
     assert_ne!(
         unsafe { pthread_main_np() },
         0,
@@ -385,7 +396,7 @@ fn drain(owner: &Rc<RefCell<Owner>>, shared: &Shared) -> Option<Verdict> {
         request
     };
     let plan = (|| {
-        let mut owner = owner.try_borrow_mut().ok()?;
+        let owner = owner.try_borrow_mut().ok()?;
         if !Arc::ptr_eq(shared, &owner.shared)
             || !shared.try_lock().ok()?.current(request)
             || !owner.published_tree.ptr_eq(&Rc::downgrade(&owner.tree))
@@ -422,30 +433,34 @@ fn drain(owner: &Rc<RefCell<Owner>>, shared: &Shared) -> Option<Verdict> {
         }
         let handler = tree.actions().get(hit.action?).cloned()?;
         match request.action {
-            NativeAction::Focus => {
-                owner.router.notify_focus_moved(Some(source));
-                assert_eq!(owner.router.trapped_focus_node(), Some(source));
-                Some(None)
-            }
-            NativeAction::Press => Some(Some(handler)),
+            NativeAction::Focus => Some((source, None)),
+            NativeAction::Press => Some((source, Some(handler))),
         }
     })();
     // All mailbox locks AND owner/tree borrows are gone before user code.
-    let applied = match plan {
-        Some(Some(handler)) => {
+    let completion_generation = plan.and_then(|(source, handler)| {
+        let generation = before_apply(request)?;
+        if let Some(handler) = handler {
             (handler.borrow_mut())(&mut RuntimeCtx::default());
-            true
+        } else {
+            let mut owner = owner.borrow_mut();
+            owner.router.notify_focus_moved(Some(source));
+            assert_eq!(owner.router.trapped_focus_node(), Some(source));
         }
-        Some(None) => true,
-        None => false,
-    };
+        Some(generation)
+    });
     let mut mailbox = shared.lock().unwrap();
-    let verdict = if !applied {
-        Verdict::Rejected
-    } else if mailbox.current(request) {
-        Verdict::Applied
-    } else {
-        Verdict::Superseded
+    let verdict = match completion_generation {
+        None => Verdict::Rejected,
+        Some(generation)
+            if mailbox.current(Request {
+                generation,
+                ..request
+            }) =>
+        {
+            Verdict::Applied
+        }
+        Some(_) => Verdict::Superseded,
     };
     mailbox.running = false;
     mailbox.ack = Some((request, verdict));

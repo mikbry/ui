@@ -26,12 +26,23 @@ def main():
     parser.add_argument("--review", type=Path, help="Additional final checks with results.json")
     parser.add_argument("--comparison", type=Path, help="Normalized exact-base Clippy comparison")
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--base", default=BASE, help="Exact comparison revision (default: #801)")
     args = parser.parse_args()
     evidence = {"base": subprocess.check_output(
-        ["git", "rev-parse", BASE], cwd=ROOT, text=True).strip(),
+        ["git", "rev-parse", args.base], cwd=ROOT, text=True).strip(),
         "scope": {"production_dispatch": False, "physical_at": False,
-                  "physical_intel": False, "windows_linux_acceptance": False},
+                  "physical_intel": False, "windows_linux_acceptance": False,
+                  "controlled_native_observer": True, "ax_delivery_proven": False},
         "runs": {}}
+    abi = json.loads((args.focused / "abi/abi.json").read_text())
+    signatures = {"methods": abi["methods"], "observer": abi.get("observer", {})}
+    evidence["sdk_audit"] = {
+        "version": abi["sdk_settings"],
+        "methods_per_abi": {arch: len(methods) for arch, methods in abi["methods"].items()},
+        "observer": signatures["observer"],
+        "headers_sha256": abi["headers_sha256"],
+        "signatures_sha256": hashlib.sha256(json.dumps(signatures, sort_keys=True).encode()).hexdigest(),
+    }
     runs = [("focused", args.focused), ("workspace", args.workspace)]
     if args.review:
         runs.append(("review", args.review))
@@ -50,13 +61,16 @@ def main():
             measurements = re.findall(r"macos_a11y_owner_pilot: all protocol checks passed; created=(\d+), deallocated=(\d+), elapsed_us=(\d+)", text)
             if measurements:
                 row["pilot"] = [dict(zip(("created", "deallocated", "elapsed_us"), map(int, m))) for m in measurements]
+            reentry = re.findall(r"macos_a11y_notification_reentry: (\d+) controlled native cases passed; created=(\d+), deallocated=(\d+)", text)
+            if reentry:
+                row["controlled_native_reentry"] = [dict(zip(("cases", "created", "deallocated"), map(int, m))) for m in reentry]
             rows.append(row)
         evidence["runs"][label] = rows
     if args.comparison:
         evidence["optional_gpu_clippy_comparison"] = json.loads(args.comparison.read_text())
     evidence["pixels_sha256"] = {str(p.relative_to(args.focused)): sha(p)
         for p in sorted((args.focused / "pixels").rglob("*.png"))}
-    changed = subprocess.check_output(["git", "diff", "--name-only", BASE], cwd=ROOT, text=True).splitlines()
+    changed = subprocess.check_output(["git", "diff", "--name-only", args.base], cwd=ROOT, text=True).splitlines()
     added = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, text=True).splitlines()
     sources = set(changed + added) - {str(args.out), "docs/reports/native-a11y-605/owner-evidence.json"}
     sources.update(["Cargo.lock", "crates/wgpu/tests/a11y_host/geometry.rs", "crates/a11y/src/native.rs",
@@ -65,7 +79,7 @@ def main():
     protected = ["Cargo.toml", "Cargo.lock", "crates/native/src", "examples/appkit-surface-probe",
                  "crates/wgpu/src", "docs/design/native-windowing-676.md"]
     evidence["protected_diff"] = subprocess.check_output(
-        ["git", "diff", "--name-only", BASE, "--", *protected], cwd=ROOT, text=True).splitlines()
+        ["git", "diff", "--name-only", args.base, "--", *protected], cwd=ROOT, text=True).splitlines()
     assert not evidence["protected_diff"], evidence["protected_diff"]
     output = json.dumps(evidence, indent=2) + "\n"
     assert "/Users/" not in output and "/private/" not in output
