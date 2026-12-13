@@ -15,6 +15,9 @@ use super::shadow::emit_shadow;
 
 /// Panel chrome (shadow + rounded fill + stroke). Returns the padded inner
 /// content rect. This is the low-level primitive `card` is built from.
+/// With `slug`, supported visible chrome at whole-pixel bounds uses the shared
+/// rounded path; unsupported or invisible paint retains its original Quad.
+/// Glass is separate.
 pub fn panel(scene: &mut Scene, rect: Rect, style: PanelStyle) -> Rect {
     emit_shadow(
         scene,
@@ -28,12 +31,45 @@ pub fn panel(scene: &mut Scene, rect: Rect, style: PanelStyle) -> Rect {
             offset_y: style.shadow.offset_y,
         },
     );
-    scene.quad(Quad {
+    let chrome = Quad {
         rect,
         fill: style.fill,
         corner_radii: CornerRadii::all(style.corner_radius),
         stroke: Some(style.stroke),
-    });
+    };
+    // Fractional bounds retain the authored Quad: the existing Slug adapter's
+    // fractional-edge coverage is not yet qualified across Metal and Vulkan.
+    #[cfg(feature = "slug")]
+    if rect.origin.x.is_finite()
+        && rect.origin.y.is_finite()
+        && rect.size.width.is_finite()
+        && rect.size.height.is_finite()
+        && rect.size.width > 0.0
+        && rect.size.height > 0.0
+        && [
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        ]
+        .into_iter()
+        .all(|value| value.fract() == 0.0)
+        && style.corner_radius.is_finite()
+        && style.stroke.width.is_finite()
+        && [style.fill, style.stroke.color].into_iter().all(|color| {
+            [color.r, color.g, color.b, color.a]
+                .into_iter()
+                .all(f32::is_finite)
+                && (0.0..=1.0).contains(&color.a)
+        })
+        && (style.fill.a > 0.0 || style.stroke.color.a > 0.0)
+    {
+        super::rounded_chrome::emit_rounded_chrome(scene, chrome);
+    } else {
+        scene.quad(chrome);
+    }
+    #[cfg(not(feature = "slug"))]
+    scene.quad(chrome);
     rect.inset(style.padding)
 }
 
@@ -71,10 +107,9 @@ pub fn titled_panel(
 /// notion of accessibility or quality settings, only of what to paint.
 /// The shadow is drawn before the backdrop is sampled.
 ///
-/// [`GlassMode::Solid`] emits exactly the primitives `panel()` would (a
-/// `Shadow` plus one filled-and-stroked `Quad`) — no `Primitive::Backdrop`
-/// at all — so the fallback costs exactly what a plain panel costs, by
-/// construction (#187 acceptance: "no blur cost" in the fallback).
+/// [`GlassMode::Solid`] retains a `Shadow` plus one filled-and-stroked `Quad`
+/// in both feature lanes — no `Primitive::Backdrop` and no backdrop blur cost
+/// (#187 acceptance: "no blur cost" in the fallback).
 pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: GlassMode) -> Rect {
     draw_glass_panel(scene, rect, style, mode, false)
 }
@@ -231,6 +266,7 @@ mod tests {
         )));
     }
 
+    #[cfg(not(feature = "slug"))]
     #[test]
     fn glass_panel_solid_mode_matches_plain_panel_shape() {
         // Same primitive shape (Shadow, then one filled+stroked Quad) as
@@ -256,3 +292,7 @@ mod tests {
         assert_eq!(scene_glass.primitives, scene_panel.primitives);
     }
 }
+
+#[cfg(test)]
+#[path = "panel_chrome_tests.rs"]
+mod chrome_tests;
