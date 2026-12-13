@@ -1,4 +1,5 @@
 use super::*;
+mod insertion;
 mod layout;
 mod removal;
 use mikui_core::components::{Button, ScrollArea, Text, TextField, Toggle};

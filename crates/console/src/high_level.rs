@@ -131,7 +131,10 @@ impl Mikui {
     /// Uses the same input, tree update and identity-preserving layout route
     /// as [`Self::run`]. Flat root-level text, button, toggle and text-field
     /// trees, also including leaf Select, RadioGroup and SegmentedSelect
-    /// pickers, reuse unchanged layouts across keyed moves, removals and prop changes.
+    /// pickers, reuse unchanged layouts across keyed insertions, moves, removals
+    /// and prop changes. Insert with the runtime's `push_*` operations, then
+    /// `AppTree::reorder_children` to place the new generational IDs; only new
+    /// or changed leaves need projection.
     /// Removing the selected leaf clamps selection and ends its edit session;
     /// surviving fields keep their caret and selection by generational identity.
     /// Other trees use full layout.
