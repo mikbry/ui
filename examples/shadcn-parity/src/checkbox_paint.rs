@@ -1,5 +1,6 @@
 //! Bounded browser-fixture palette/focus candidate for #276.
-//! Keep the built-in Checkbox's input, hit geometry and marker shapes.
+//! Keep the built-in Checkbox's input and hit geometry. Indicator changes
+//! require a second, explicit opt-in beside the measured palette.
 use mikui_core::error::MikuiError;
 use mikui_runtime::{Node, NodeId};
 use mikui_wgpu::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
@@ -11,6 +12,7 @@ pub(super) struct CheckboxPaint {
     keyboard: Box<dyn Fn() -> bool>,
     last_focus: Cell<Option<NodeId>>,
     visible: Cell<bool>,
+    reference_indicator: bool,
 }
 
 impl CheckboxPaint {
@@ -19,7 +21,13 @@ impl CheckboxPaint {
             keyboard: Box::new(keyboard),
             last_focus: Cell::new(None),
             visible: Cell::new(false),
+            reference_indicator: false,
         }
+    }
+
+    pub(super) fn with_reference_indicator(mut self, enabled: bool) -> Self {
+        self.reference_indicator = enabled;
+        self
     }
 
     fn focus_visible(&self, focused: Option<NodeId>) -> bool {
@@ -60,20 +68,42 @@ impl WgpuRenderable for CheckboxPaint {
             style.checked_fill = style.checked_fill.multiply_alpha(0.45);
             style.border = style.border.multiply_alpha(0.45);
             style.indicator_fill = style.indicator_fill.multiply_alpha(0.45);
-        } else if !mixed {
+        } else if !mixed || self.reference_indicator {
             let input =
                 ctx.theme
                     .input_and_blend_space(focused, ctx.blend_space, ctx.current_background);
             style.idle_fill = input.fill;
             style.checked_fill = ctx.theme.tokens.primary;
             // Checked's data selector wins over focus-visible:border-ring.
-            style.border = if checked {
+            style.border = if checked && !mixed {
                 ctx.theme.tokens.primary
             } else {
                 input.stroke
             };
         }
-        let regions = mikui_wgpu::components::checkbox(ctx.scene, rect, checked, mixed, &style);
+        let regions = if self.reference_indicator && !disabled {
+            // The pinned component renders the same Lucide CheckIcon in
+            // Radix's mixed state, but only data-state=checked selects the
+            // primary fill/foreground. Do not invent a reference dash.
+            if checked && !mixed {
+                style.idle_fill = style.checked_fill;
+            }
+            let regions = mikui_wgpu::components::checkbox(ctx.scene, rect, false, false, &style);
+            if checked || mixed {
+                reference_check(
+                    ctx.scene,
+                    rect,
+                    if mixed {
+                        ctx.theme.tokens.body_foreground
+                    } else {
+                        ctx.theme.tokens.primary_foreground
+                    },
+                );
+            }
+            regions
+        } else {
+            mikui_wgpu::components::checkbox(ctx.scene, rect, checked, mixed, &style)
+        };
         ctx.hits.push(HitTestEntry {
             rect: regions.hit_rect,
             node: node.id,
@@ -98,6 +128,41 @@ impl WgpuRenderable for CheckboxPaint {
         }
         Ok(WgpuRenderOutcome::ChildrenHandled)
     }
+}
+
+fn reference_check(scene: &mut mikui_wgpu::Scene, rect: Rect, color: Color) {
+    use mikui_vector2d::{Bounds, FillRule, LineCap, LineJoin, PathCommand, Vec2, VectorPath};
+    use std::sync::{Arc, OnceLock};
+    // lucide-react 0.468.0: <path d="M20 6 9 17l-5-5"/>, viewBox 0 0 24 24,
+    // stroke-width=2, round caps/joins. Y-up path, centered 14px SVG box.
+    static CHECK: OnceLock<Arc<VectorPath>> = OnceLock::new();
+    let path = CHECK.get_or_init(|| {
+        Arc::new(VectorPath::new(
+            vec![
+                PathCommand::MoveTo(Vec2::new(20.0, -6.0)),
+                PathCommand::LineTo(Vec2::new(9.0, -17.0)),
+                PathCommand::LineTo(Vec2::new(4.0, -12.0)),
+            ],
+            FillRule::NonZero,
+            Bounds::new(Vec2::new(4.0, -17.0), Vec2::new(20.0, -6.0)),
+        ))
+    });
+    scene.vector_path(mikui_wgpu::PlacedVectorPath {
+        path: path.clone(),
+        stroke: Some(mikui_vector2d::Stroke {
+            width_px: 2.0,
+            cap: LineCap::Round,
+            join: LineJoin::Round,
+            dash: None,
+        }),
+        stroke_color: color,
+        fill_color: None,
+        origin_px: [
+            rect.origin.x + (rect.size.width - 14.0) * 0.5,
+            rect.origin.y + (rect.size.height - 14.0) * 0.5,
+        ],
+        scale_px_per_unit: 14.0 / 24.0,
+    });
 }
 
 #[cfg(test)]
@@ -156,7 +221,12 @@ mod tests {
 
     #[test]
     fn candidate_preserves_hit_geometry_and_uses_state_border_precedence() {
-        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+        for (theme, reference) in [
+            (WgpuTheme::light(), false),
+            (WgpuTheme::light(), true),
+            (WgpuTheme::dark(), false),
+            (WgpuTheme::dark(), true),
+        ] {
             for checked in [false, true] {
                 for mixed in [false, true] {
                     for disabled in [false, true] {
@@ -191,7 +261,10 @@ mod tests {
                             let defaults = WgpuRendererRegistry::with_defaults();
                             let before = walk_app_tree(app.tree(), &defaults, &options).unwrap();
                             let mut registry = WgpuRendererRegistry::with_defaults();
-                            registry.register(CheckboxPaint::new(move || keyboard));
+                            registry.register(
+                                CheckboxPaint::new(move || keyboard)
+                                    .with_reference_indicator(reference),
+                            );
                             let after = walk_app_tree(app.tree(), &registry, &options).unwrap();
                             let hit = after.hit_tests.iter().find(|h| h.node == node).unwrap();
                             let original_hit =
@@ -214,10 +287,10 @@ mod tests {
                                 .collect();
                             let box_quad = quads[0];
                             assert_eq!(box_quad.rect.size, Size::new(16.0, 16.0));
-                            if !mixed && !disabled {
+                            if (!mixed || reference) && !disabled {
                                 assert_eq!(
                                     box_quad.fill,
-                                    if checked {
+                                    if checked && !mixed {
                                         theme.tokens.primary
                                     } else {
                                         theme
@@ -231,7 +304,7 @@ mod tests {
                                 );
                                 assert_eq!(
                                     box_quad.stroke.unwrap().color,
-                                    if checked {
+                                    if checked && !mixed {
                                         theme.tokens.primary
                                     } else if keyboard {
                                         theme.tokens.input_focus_stroke
@@ -251,6 +324,57 @@ mod tests {
                                     theme.tokens.primary_ring.multiply_alpha(0.5)
                                 );
                                 assert_eq!(ring.stroke.unwrap().width, 3.0);
+                            }
+                            let markers: Vec<_> = after
+                                .scene
+                                .primitives
+                                .iter()
+                                .filter_map(|p| {
+                                    if let Primitive::VectorPath(path) = p {
+                                        Some(path)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect();
+                            assert_eq!(
+                                markers.len(),
+                                usize::from(reference && !disabled && (checked || mixed))
+                            );
+                            if let Some(marker) = markers.first() {
+                                assert_eq!(
+                                    marker.stroke_color,
+                                    if mixed {
+                                        theme.tokens.body_foreground
+                                    } else {
+                                        theme.tokens.primary_foreground
+                                    }
+                                );
+                                assert_eq!(marker.fill_color, None);
+                                assert_eq!(
+                                    marker.origin_px,
+                                    [box_quad.rect.origin.x + 1.0, box_quad.rect.origin.y + 1.0]
+                                );
+                                assert_eq!(marker.scale_px_per_unit, 14.0 / 24.0);
+                                let stroke = marker.stroke.as_ref().unwrap();
+                                assert_eq!(stroke.width_px, 2.0);
+                                assert_eq!(stroke.cap, mikui_vector2d::LineCap::Round);
+                                assert_eq!(stroke.join, mikui_vector2d::LineJoin::Round);
+                                assert_eq!(
+                                    marker.path.commands,
+                                    vec![
+                                        mikui_vector2d::PathCommand::MoveTo(
+                                            mikui_vector2d::Vec2::new(20.0, -6.0)
+                                        ),
+                                        mikui_vector2d::PathCommand::LineTo(
+                                            mikui_vector2d::Vec2::new(9.0, -17.0)
+                                        ),
+                                        mikui_vector2d::PathCommand::LineTo(
+                                            mikui_vector2d::Vec2::new(4.0, -12.0)
+                                        ),
+                                    ]
+                                );
+                                assert_eq!(quads.len(), 1 + usize::from(keyboard));
                             }
                             if disabled {
                                 assert_eq!(after.scene.primitives, before.scene.primitives);
