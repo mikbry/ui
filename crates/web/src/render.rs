@@ -6432,7 +6432,6 @@ impl NativeTextField {
     }
 }
 
-#[derive(PartialEq)]
 pub(crate) struct InputSelection {
     start: u32,
     end: u32,
@@ -6440,6 +6439,13 @@ pub(crate) struct InputSelection {
 }
 
 impl InputSelection {
+    pub(crate) fn matches(&self, other: &Self) -> bool {
+        // Browsers may normalize direction when the selection is collapsed.
+        self.start == other.start
+            && self.end == other.end
+            && (self.start == self.end || self.direction == other.direction)
+    }
+
     pub(crate) fn clamped_to(&self, value: &str) -> Self {
         let normalize = |offset| {
             let byte = utf16_offset_to_byte_offset(value, offset as usize);
@@ -6490,7 +6496,7 @@ fn sync_text_field_event(
     // back. Its synchronous events can queue model changes without DOM writes.
     if !composing && owner.try_borrow().is_ok() {
         let normalized = selection.clamped_to(&value);
-        if normalized != selection {
+        if !normalized.matches(&selection) {
             let _ = native.write_selection(input, &normalized);
         }
     }

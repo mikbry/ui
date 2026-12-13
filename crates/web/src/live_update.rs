@@ -550,7 +550,8 @@ impl DomMount {
     /// Change the value, placeholder and disabled state of a mounted leaf TextField.
     ///
     /// Newlines are removed from the value. Value changes keep the native
-    /// selection offsets and direction, clamped to the replacement text.
+    /// selection offsets clamped to the replacement text, preserving direction
+    /// for noncollapsed selections.
     /// An offset inside a surrogate pair advances to the end of that pair.
     /// Equal state validates the original binding without writing. Placeholder
     /// and disabled changes alone leave the native value and selection in place.
@@ -665,7 +666,7 @@ impl DomMount {
             if final_value != expected_value {
                 return Err(JsValue::from_str("TextField value write rejected"));
             }
-            if &final_selection != replacement.as_ref().unwrap_or(&selection) {
+            if !final_selection.matches(replacement.as_ref().unwrap_or(&selection)) {
                 return Err(JsValue::from_str("TextField selection write rejected"));
             }
             Ok((final_value, final_selection))
@@ -689,7 +690,7 @@ impl DomMount {
             );
             if !native
                 .read_selection(&input)
-                .is_ok_and(|current| current == selection)
+                .is_ok_and(|current| current.matches(&selection))
             {
                 let _ = native.restore_selection(&input, &selection);
             }

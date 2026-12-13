@@ -209,6 +209,39 @@ fn retained_update_keeps_native_selection_and_never_dispatches_input() {
 }
 
 #[wasm_bindgen_test]
+fn replacement_collapses_backward_native_selection() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(TextField::new("a🦀bc").disabled(true))
+        .mount()
+        .unwrap();
+    let id = field_id(&mount);
+    let native = input(&mount);
+    assert!(mount.set_text_field_state(id, "a🦀bc", "", false).unwrap());
+    native.focus().unwrap();
+    native
+        .set_selection_range_with_direction(4, 5, "backward")
+        .unwrap();
+    assert_eq!(selection(&native), (4, 5, "backward".to_owned()));
+
+    let revision = mount.tree().subtree_revision(id).unwrap();
+    assert!(mount.set_text_field_state(id, "", "", false).unwrap());
+    assert!(!mount.set_text_field_state(id, "", "", false).unwrap());
+    assert_eq!(mount.tree().subtree_revision(id), Some(revision + 1));
+    assert_eq!(native, input(&mount));
+    assert_eq!(document().active_element().as_ref(), Some(native.as_ref()));
+    assert_eq!(native.value(), "");
+    let (start, end, _) = selection(&native);
+    assert_eq!((start, end), (0, 0));
+    let state = props(&mount, id);
+    assert_eq!(
+        (state.value.as_str(), state.caret, state.anchor),
+        ("", 0, None)
+    );
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn replacement_aligns_native_and_runtime_selection_at_surrogate_boundaries() {
     let (host, app) = host_app();
     let mount = app.child(TextField::new("abcd")).mount().unwrap();
