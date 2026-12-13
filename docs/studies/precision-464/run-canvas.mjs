@@ -3,10 +3,12 @@ import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
+import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { classifyAdapter, requireAppleMetal } from './adapter-evidence.mjs';
 import { checkProductionCanvas } from './check-production-canvas.mjs';
+import { checkParityCanvas } from './check-parity-canvas.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const files = new Map([
@@ -17,23 +19,36 @@ const files = new Map([
   ['/ui.wgsl', new URL('crates/wgpu/src/render/ui_triangles.wgsl', root)],
   ...['precision_canvas.js', 'precision_canvas_bg.wasm'].map(p => [`/pkg/${p}`, new URL(`examples/precision-canvas/pkg/${p}`, root)]),
   ['/present.wgsl', new URL('crates/wgpu/src/render/present.wgsl', root)],
+  ...['webgpu.html', 'tokens.css', 'pkg-canvas/shadcn_parity.js', 'pkg-canvas/shadcn_parity_bg.wasm',
+    ...['Regular', 'Medium', 'Bold'].map(weight => `fonts/lato/Lato-${weight}.ttf`),
+  ].map(p => [`/${p}`, new URL(`examples/shadcn-parity/${p}`, root)]),
 ]);
+const mimeTypes = {
+  '.css': 'text/css',
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
+};
 const production = process.argv.includes('--production');
-const productionWasmPath = '/pkg/precision_canvas_bg.wasm';
-const productionWasm = production ? await readFile(files.get(productionWasmPath)) : null;
-const evidence = production ? {
+const parity = process.argv.includes('--parity');
+assert.ok(!(production && parity), 'select one canvas probe');
+const wasmPath = parity ? '/pkg-canvas/shadcn_parity_bg.wasm' : '/pkg/precision_canvas_bg.wasm';
+const wasm = production || parity ? await readFile(files.get(wasmPath)) : null;
+const evidence = wasm ? {
   checkoutCommit: execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: fileURLToPath(root), encoding: 'utf8',
   }).trim(),
-  servedWasmSha256: createHash('sha256').update(productionWasm).digest('hex'),
+  servedWasmSha256: createHash('sha256').update(wasm).digest('hex'),
 } : null;
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
     const file = files.get(path);
     if (!file) { res.writeHead(404).end(); return; }
-    res.setHeader('Content-Type', /\.(mjs|js)$/.test(file.pathname) ? 'text/javascript' : file.pathname.endsWith('.wasm') ? 'application/wasm' : file.pathname.endsWith('.html') ? 'text/html' : 'text/plain');
-    res.end(path === productionWasmPath && productionWasm ? productionWasm : await readFile(file));
+    res.setHeader('Content-Type', mimeTypes[extname(file.pathname)] ?? 'text/plain');
+    res.end(path === wasmPath && wasm ? wasm : await readFile(file));
   } catch { res.writeHead(500).end(); }
 });
 
@@ -43,7 +58,8 @@ await mkdir(generated, { recursive: true });
 const profile = await mkdtemp(fileURLToPath(new URL('precision-464-chrome-', generated)));
 const chrome = process.env.CHROME_BIN ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const hardwareRequired = process.env.REQUIRE_APPLE_METAL === '1';
-const output = new URL(production ? 'target/precision-464/production-canvas/'
+const output = new URL(parity ? 'target/precision-464/parity-canvas/'
+  : production ? 'target/precision-464/production-canvas/'
   : hardwareRequired ? 'target/precision-464/hardware-canvas/' : 'target/precision-464/canvas/', root);
 await mkdir(output, { recursive:true });
 await rm(new URL('results.json',output),{force:true});
@@ -93,9 +109,10 @@ try {
     if(r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails));
     return r.result.value;
   };
-  if (production) {
-    const rows = await checkProductionCanvas({
-      url: `http://127.0.0.1:${server.address().port}/production`,
+  if (production || parity) {
+    const check = parity ? checkParityCanvas : checkProductionCanvas;
+    const rows = await check({
+      url: `http://127.0.0.1:${server.address().port}${parity ? '/webgpu.html' : '/production'}`,
       send, evaluate, output,
       verifyAdapter: adapter => (hardwareRequired ? requireAppleMetal : classifyAdapter)(adapter, gpu),
     });
