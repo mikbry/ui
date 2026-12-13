@@ -145,6 +145,8 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
       const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
       set.call(original, 'Changed during rollback focus');
       original.setSelectionRange(0, 2, 'forward');
+      original.disabled = true;
+      original.blur();
     }, { once: true });
   `);
   await assert.rejects(patch('a🦊xy', 'Rejected', true), /TextField disabled write rejected/);

@@ -140,26 +140,87 @@ fn rejected_native_write_preserves_checkbox_state_and_tree_revision() {
     let install = js_sys::Function::new_with_args(
         "input",
         "const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'indeterminate');
+         const disabled = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'disabled');
+         const checked = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked');
+         Object.defineProperty(input, 'checked', {
+           configurable: true, get: checked.get,
+           set(value) {
+             if (!value) throw new Error('test rollback setter');
+             checked.set.call(this, value);
+           }
+         });
          Object.defineProperty(input, 'indeterminate', {
            configurable: true, get: native.get,
            set(value) {
              native.set.call(this, value);
-             if (value) throw new Error('test setter');
+             disabled.set.call(this, true);
+             throw new Error('test setter');
            }
          });",
     );
     install.call1(&JsValue::UNDEFINED, &input).unwrap();
     assert!(matches!(
-        patch(&mount, id, true, true, true),
+        patch(&mount, id, true, true, false),
         Err(DomUpdateError::Dom(_))
     ));
     assert!(!input.checked() && !input.indeterminate() && !input.disabled());
     assert_eq!(props(&mount, id), initial);
     assert_eq!(mount.tree().subtree_revision(id), revision);
     js_sys::Reflect::delete_property(input.as_ref(), &"indeterminate".into()).unwrap();
+    js_sys::Reflect::delete_property(input.as_ref(), &"checked".into()).unwrap();
     assert!(patch(&mount, id, true, true, false).unwrap());
     assert!(input.checked() && input.indeterminate() && !input.disabled());
     drop(mount);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn rejected_checkbox_postconditions_preserve_native_state_and_allow_retry() {
+    let (host, app) = host_app();
+    let mount = app.child(Checkbox::new()).mount().unwrap();
+    let id = checkbox_id(&mount);
+    let input = input(&mount);
+    let initial = props(&mount, id);
+    let revision = mount.tree().subtree_revision(id).unwrap();
+    let install = js_sys::Function::new_with_args(
+        "input, mode",
+        "const prototype = HTMLInputElement.prototype;
+         const mixed = Object.getOwnPropertyDescriptor(prototype, 'indeterminate');
+         const checked = Object.getOwnPropertyDescriptor(prototype, 'checked');
+         Object.defineProperty(input, 'indeterminate', {
+           configurable: true,
+           get: mode === 'masked' ? () => true : mixed.get,
+           set(value) {
+             if (mode === 'cross-write') {
+               mixed.set.call(this, value);
+               checked.set.call(this, false);
+             }
+           }
+         });",
+    );
+    for (mode, rejected) in [
+        ("no-op", "Checkbox indeterminate write rejected"),
+        ("masked", "Checkbox indeterminate write rejected"),
+        ("cross-write", "Checkbox checked write rejected"),
+    ] {
+        install
+            .call2(&JsValue::UNDEFINED, &input, &mode.into())
+            .unwrap();
+        assert!(
+            matches!(
+                patch(&mount, id, true, true, true),
+                Err(DomUpdateError::Dom(error)) if error.as_string().as_deref() == Some(rejected)
+            ),
+            "{mode}"
+        );
+        js_sys::Reflect::delete_property(input.as_ref(), &"indeterminate".into()).unwrap();
+        assert!(!input.checked() && !input.indeterminate() && !input.disabled());
+        assert_eq!(props(&mount, id), initial);
+        assert_eq!(mount.tree().subtree_revision(id), Some(revision));
+    }
+    assert!(patch(&mount, id, true, true, true).unwrap());
+    assert!(input.checked() && input.indeterminate() && input.disabled());
+    assert_eq!(mount.tree().subtree_revision(id), Some(revision + 1));
     host.remove();
 }
 

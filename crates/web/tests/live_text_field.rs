@@ -595,6 +595,123 @@ fn rejected_attribute_write_restores_value_attributes_and_prior_focus() {
 }
 
 #[wasm_bindgen_test]
+fn rejected_disable_retries_focus_and_commits_only_the_final_focus_change() {
+    let install = js_sys::Function::new_with_args(
+        "input, sibling, outside, outcome",
+        "let focusAttempts = 0;
+         input.addEventListener('blur', () => {
+           input.removeAttribute('disabled');
+           sibling.focus();
+           const previous = sibling.value;
+           sibling.value = 'transient edit';
+           sibling.dispatchEvent(new Event('input'));
+           sibling.value = previous;
+         }, { once: true });
+         input.addEventListener('focus', event => {
+           if (event.isTrusted) focusAttempts++;
+           if (outcome === 'sibling') sibling.focus();
+           else if (outcome === 'outside') outside.focus();
+           else {
+             input.disabled = true;
+             input.blur();
+           }
+         }, { once: outcome !== 'blurred' });
+         return () => focusAttempts;",
+    );
+    for (outcome, attempts, touches) in [
+        ("restored", 1, 0),
+        ("blurred", 2, 1),
+        ("sibling", 1, 2),
+        ("outside", 1, 1),
+    ] {
+        let (host, app) = host_app();
+        let mount = app
+            .child(TextField::new("a🦀bc").placeholder("Before"))
+            .child(TextField::new("sibling"))
+            .mount()
+            .unwrap();
+        let id = field_id(&mount);
+        let root = mount.tree().root();
+        let sibling_id = mount.tree().get(root).unwrap().children[1];
+        let input = input(&mount);
+        let sibling = input.next_element_sibling().unwrap();
+        let outside_host = document().create_element("div").unwrap();
+        host.append_child(&outside_host).unwrap();
+        let outside_root = attach_shadow(&outside_host, ShadowRootMode::Closed);
+        let outside = document().create_element("input").unwrap();
+        outside_root.append_child(&outside).unwrap();
+        input.focus().unwrap();
+        input
+            .set_selection_range_with_direction(1, 4, "backward")
+            .unwrap();
+        dispatch_input(&input);
+        let before = props(&mount, id);
+        let sibling_before = props(&mount, sibling_id);
+        let revision = mount.tree().subtree_revision(root).unwrap();
+        let count: js_sys::Function = install
+            .call4(
+                &JsValue::UNDEFINED,
+                &input,
+                &sibling,
+                &outside,
+                &outcome.into(),
+            )
+            .unwrap()
+            .unchecked_into();
+
+        assert!(
+            matches!(
+                mount.set_text_field_state(id, "replacement", "After", true),
+                Err(DomUpdateError::Dom(error))
+                    if error.as_string().as_deref() == Some("TextField disabled write rejected")
+            ),
+            "{outcome}"
+        );
+        assert_eq!(
+            count.call0(&JsValue::UNDEFINED).unwrap(),
+            JsValue::from(attempts),
+            "{outcome}"
+        );
+        let active = document().active_element();
+        assert_eq!(
+            active.as_ref() == Some(input.as_ref()),
+            outcome == "restored"
+        );
+        assert_eq!(active.as_ref() == Some(&sibling), outcome == "sibling");
+        assert_eq!(
+            outside_root.active_element().as_ref() == Some(&outside),
+            outcome == "outside"
+        );
+        assert_eq!(
+            mount.tree().focused_text_field(),
+            match outcome {
+                "restored" => Some(id),
+                "sibling" => Some(sibling_id),
+                _ => None,
+            },
+            "{outcome}"
+        );
+        assert_eq!(props(&mount, id), before);
+        assert_eq!(props(&mount, sibling_id), sibling_before);
+        assert_eq!(
+            mount.tree().subtree_revision(root),
+            Some(revision + touches),
+            "{outcome}"
+        );
+        assert_eq!(input.value(), before.value);
+        assert_eq!(input.placeholder(), before.placeholder);
+        assert!(!input.disabled());
+        assert!(!input.has_attribute("aria-disabled"));
+        assert_eq!(input.tab_index(), 0);
+        assert_eq!(selection(&input), (1, 4, "backward".to_owned()));
+        assert!(mount
+            .set_text_field_state(id, "replacement", "After", true)
+            .unwrap());
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
 fn dropped_attribute_writes_reject_without_revising_the_tree() {
     for name in ["placeholder", "aria-disabled", "tabindex", "disabled"] {
         let (host, app) = host_app();

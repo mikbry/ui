@@ -2181,7 +2181,7 @@ fn render_checkbox(
     }
 
     let id = node.id;
-    if let Some(binding) = crate::live_update::record_checkbox(owner, tree, node, props, &input) {
+    if let Some(binding) = crate::live_update::record_checkbox(owner, tree, node, props, &input)? {
         // A retained update can enable an initially disabled checkbox.
         let owner = Rc::clone(owner);
         let target = input.clone();
@@ -2202,8 +2202,8 @@ fn render_checkbox(
                 // A recursive click may have changed native state even though
                 // its event was ignored. Keep the callback's final model state.
                 if let Ok(tree) = owner.try_borrow() {
-                    if binding.validates(&tree, id, &target) {
-                        sync_checkbox_input(&tree, id, &target);
+                    if let Some(native) = binding.native_binding(&tree, id, &target) {
+                        sync_checkbox_input(&tree, id, &target, &native);
                     }
                 }
                 nested_change.set(false);
@@ -2230,39 +2230,80 @@ fn checkbox_state(props: &serde_json::Value) -> [bool; 3] {
         .map(|key| props.get(key).and_then(|v| v.as_bool()).unwrap_or(false))
 }
 
-/// Patch the native properties with the same mapping as initial render. Roll
-/// back attempted writes if a host-overridden setter rejects one; arbitrary
-/// effects of host code (including changes to focus) are outside this contract.
-pub(crate) fn apply_checkbox_props(
-    input: &web_sys::HtmlInputElement,
-    props: &serde_json::Value,
-) -> Result<(), JsValue> {
-    let keys = crate::live_update::CHECKBOX_STATE.map(JsValue::from_str);
-    let mut old = [false; 3];
-    for (index, key) in keys.iter().enumerate() {
-        old[index] = js_sys::Reflect::get(input, key)?
+/// Accessors captured from the newly created input's prototype. Later host
+/// overrides remain in the write path, while verification and rollback use
+/// the same native state that the browser uses for activation.
+pub(crate) struct NativeCheckbox([CheckboxProperty; 3]);
+
+struct CheckboxProperty {
+    name: &'static str,
+    get: js_sys::Function,
+    set: js_sys::Function,
+}
+
+impl CheckboxProperty {
+    fn read(&self, input: &web_sys::HtmlInputElement) -> Result<bool, JsValue> {
+        self.get
+            .call0(input)?
             .as_bool()
-            .ok_or_else(|| JsValue::from_str("Checkbox property is not boolean"))?;
+            .ok_or_else(|| JsValue::from_str("Checkbox property is not boolean"))
     }
-    let desired = checkbox_state(props);
-    for (index, key) in keys.iter().enumerate() {
-        if old[index] == desired[index] {
-            continue;
-        }
-        let result = js_sys::Reflect::set(input, key, &desired[index].into());
-        if !matches!(result, Ok(true)) {
-            for previous in (0..=index).rev().filter(|&at| old[at] != desired[at]) {
-                let prior = &old[previous].into();
-                if js_sys::Reflect::get(input, &keys[previous]).as_ref() != Ok(prior) {
-                    let _ = js_sys::Reflect::set(input, &keys[previous], prior);
+}
+
+impl NativeCheckbox {
+    pub(crate) fn new(input: &web_sys::HtmlInputElement) -> Result<Self, JsValue> {
+        let prototype = js_sys::Reflect::get_prototype_of(input)?;
+        let [checked, indeterminate, disabled] = crate::live_update::CHECKBOX_STATE.map(|name| {
+            let descriptor =
+                js_sys::Reflect::get_own_property_descriptor(&prototype, &name.into())?;
+            Ok::<_, JsValue>(CheckboxProperty {
+                name,
+                get: js_sys::Reflect::get(&descriptor, &"get".into())?.dyn_into()?,
+                set: js_sys::Reflect::get(&descriptor, &"set".into())?.dyn_into()?,
+            })
+        });
+        Ok(Self([checked?, indeterminate?, disabled?]))
+    }
+
+    pub(crate) fn apply_checkbox_props(
+        &self,
+        input: &web_sys::HtmlInputElement,
+        props: &serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let [checked, indeterminate, disabled] =
+            self.0.each_ref().map(|property| property.read(input));
+        let old = [checked?, indeterminate?, disabled?];
+        let desired = checkbox_state(props);
+        let rejected = |property: &CheckboxProperty| {
+            JsValue::from_str(&format!("Checkbox {} write rejected", property.name))
+        };
+        let result = (|| {
+            for ((property, previous), next) in self.0.iter().zip(old).zip(desired) {
+                if previous != next
+                    && !js_sys::Reflect::set(input, &property.name.into(), &next.into())?
+                {
+                    return Err(rejected(property));
                 }
             }
-            return Err(result
-                .err()
-                .unwrap_or_else(|| JsValue::from_str("Checkbox property write rejected")));
+            // A setter can ignore the write or change a different property.
+            for (property, expected) in self.0.iter().zip(desired) {
+                if property.read(input)? != expected {
+                    return Err(rejected(property));
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            // Restore disabled first, as it can synchronously dispatch blur.
+            // Inspect every property, including ones we did not write.
+            for (property, previous) in self.0.iter().zip(old).rev() {
+                if property.read(input) != Ok(previous) {
+                    let _ = property.set.call1(input, &previous.into());
+                }
+            }
         }
+        result
     }
-    Ok(())
 }
 
 /// Ordinary renders retain their native change handler and write-back path.
@@ -2288,13 +2329,16 @@ fn sync_retained_checkbox(
         let Ok(mut tree) = owner.try_borrow_mut() else {
             return;
         };
-        if !binding.validates(&tree, id, input) || input.disabled() {
+        let Some(native) = binding.native_binding(&tree, id, input) else {
+            return;
+        };
+        if input.disabled() {
             return;
         }
         let action_id = mikui_core::components::checkbox::activate(&mut tree, id);
         // Native activation has already set these values. Also keep a manual
         // change event coherent with the shared model activation semantics.
-        sync_checkbox_input(&tree, id, input);
+        sync_checkbox_input(&tree, id, input, &native);
         action_id.and_then(|id| tree.actions().get(id).cloned())
     };
     let Some(action) = action else {
@@ -2314,13 +2358,18 @@ fn sync_retained_checkbox(
     ctx.drain_emitted();
 }
 
-fn sync_checkbox_input(tree: &AppTree, id: NodeId, input: &web_sys::HtmlInputElement) {
+fn sync_checkbox_input(
+    tree: &AppTree,
+    id: NodeId,
+    input: &web_sys::HtmlInputElement,
+    native: &NativeCheckbox,
+) {
     if let Some(mikui_runtime::Node {
         kind: NodeKind::Custom { props, .. },
         ..
     }) = tree.get(id)
     {
-        let _ = apply_checkbox_props(input, props);
+        let _ = native.apply_checkbox_props(input, props);
     }
 }
 

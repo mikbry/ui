@@ -7,7 +7,7 @@
 //! bit. Worker delivery (#272), themes (#204), and custom component projections
 //! (#597) keep their contracts.
 
-use crate::render::NativeTextField;
+use crate::render::{NativeCheckbox, NativeTextField};
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -35,6 +35,7 @@ pub(crate) struct CheckboxOwner(Rc<OnceCell<Weak<DomBindings>>>);
 struct CheckboxTarget {
     input: HtmlInputElement,
     node: mikui_runtime::Node,
+    native: Rc<NativeCheckbox>,
 }
 
 pub(crate) const CHECKBOX_STATE: [&str; 3] = ["checked", "indeterminate", "disabled"];
@@ -59,27 +60,33 @@ pub(crate) fn record_checkbox(
     node: &mikui_runtime::Node,
     props: &serde_json::Value,
     input: &HtmlInputElement,
-) -> Option<CheckboxOwner> {
+) -> Result<Option<CheckboxOwner>, JsValue> {
     DOM_TARGETS.with_borrow_mut(|targets| {
-        let capture = targets
+        let Some(capture) = targets
             .as_mut()
-            .filter(|capture| Rc::ptr_eq(&capture.owner, owner))?;
-        let binding = capture.targets.checkbox_owner.clone()?;
+            .filter(|capture| Rc::ptr_eq(&capture.owner, owner))
+        else {
+            return Ok(None);
+        };
+        let Some(binding) = capture.targets.checkbox_owner.clone() else {
+            return Ok(None);
+        };
         if !node.children.is_empty()
             || !props.is_object()
             || mikui_runtime::custom_has_explicit_access_hint(props)
             || check_native_control_ancestry(tree, node.id).is_err()
         {
-            return None;
+            return Ok(None);
         }
         capture.targets.checkboxes.insert(
             node.id,
             CheckboxTarget {
                 input: input.clone(),
                 node: node.clone(),
+                native: Rc::new(NativeCheckbox::new(input)?),
             },
         );
-        Some(binding)
+        Ok(Some(binding))
     })
 }
 
@@ -107,11 +114,19 @@ fn check_native_control_ancestry(tree: &AppTree, target: NodeId) -> Result<(), D
 }
 
 impl CheckboxOwner {
-    pub(crate) fn validates(&self, tree: &AppTree, id: NodeId, input: &HtmlInputElement) -> bool {
-        self.0.get().and_then(Weak::upgrade).is_some_and(|dom| {
-            dom.check_checkbox_binding(tree, id)
-                .is_ok_and(|bound| bound == *input)
-        })
+    pub(crate) fn native_binding(
+        &self,
+        tree: &AppTree,
+        id: NodeId,
+        input: &HtmlInputElement,
+    ) -> Option<Rc<NativeCheckbox>> {
+        let (bound, native) = self
+            .0
+            .get()?
+            .upgrade()?
+            .check_checkbox_binding(tree, id)
+            .ok()?;
+        (bound == *input).then_some(native)
     }
 }
 
@@ -560,8 +575,9 @@ impl DomMount {
     /// Disabling releases native focus, and re-enabling keeps the original
     /// editing listeners. Only ordinary Root/View ancestry is supported.
     /// Attribute writes are verified before the tree commits.
-    /// A rejected write restores identifiable focus, including through the
-    /// field's shadow ancestry and other accessible roots.
+    /// A rejected write restores identifiable focus when possible, including
+    /// through the field's shadow ancestry and other accessible roots. If
+    /// focus moves during recovery, the tree reflects the final native focus.
     /// The browser owns active composition. Host value replacements and
     /// disabling may interrupt it.
     /// Release any `tree()` read guard before calling.
@@ -683,6 +699,12 @@ impl DomMount {
                 if native.read_value(&input).as_ref() != Ok(&old_value) {
                     let _ = native.restore_value(&input, &old_value);
                 }
+                if !native
+                    .read_selection(&input)
+                    .is_ok_and(|current| current.matches(&selection))
+                {
+                    let _ = native.restore_selection(&input, &selection);
+                }
             };
             restore_properties();
             restore_active_element(
@@ -691,16 +713,30 @@ impl DomMount {
                 &shadow_roots,
                 active.as_ref(),
                 focus_target,
+                &input,
             );
-            // Focus restoration can synchronously run host focus or blur
-            // handlers. Restore their edits without dispatching focus again.
+            // A focus handler can edit the input and blur it again. Repair
+            // its edits before retrying focus, and preserve any redirect to
+            // another control (including inside an unrelated shadow root).
             restore_properties();
-            if !native
-                .read_selection(&input)
-                .is_ok_and(|current| current.matches(&selection))
-            {
-                let _ = native.restore_selection(&input, &selection);
+            let document = &self.dom.document;
+            if let Some(target) = focus_target.filter(|target| target.is_connected()) {
+                let focus_is_unclaimed =
+                    active_element(document, &shadow_roots).is_none_or(|current| {
+                        document.body().is_some_and(|body| current == *body)
+                            && !current.matches(":focus").unwrap_or(false)
+                    });
+                if focus_is_unclaimed {
+                    let _ = native.focus(target);
+                    restore_properties();
+                }
             }
+            // Drop the queued events on rejection. Only the final focus can
+            // update the tree, even if another field briefly gained focus or
+            // emitted an edit during the failed write.
+            let final_focus = active_element(document, &shadow_roots);
+            self.dom
+                .reconcile_text_field_focus(&mut tree, final_focus.as_ref());
         })?;
 
         // A synchronous blur/selection event may have queued an edit. Use
@@ -738,7 +774,7 @@ impl DomMount {
             .owner
             .try_borrow_mut()
             .map_err(|_| DomUpdateError::Busy)?;
-        let input = self.dom.check_checkbox_binding(&tree, id)?;
+        let (input, native) = self.dom.check_checkbox_binding(&tree, id)?;
         let NodeKind::Custom { props: old, .. } = &tree.get(id).unwrap().kind else {
             unreachable!()
         };
@@ -753,7 +789,9 @@ impl DomMount {
             return Ok(false);
         }
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
-        crate::render::apply_checkbox_props(&input, props).map_err(DomUpdateError::Dom)?;
+        native
+            .apply_checkbox_props(&input, props)
+            .map_err(DomUpdateError::Dom)?;
         let changed = tree.set_custom_props(id, props);
         field_events.commit(&mut tree);
         Ok(changed)
@@ -1227,7 +1265,7 @@ impl DomBindings {
         &self,
         tree: &AppTree,
         id: NodeId,
-    ) -> Result<HtmlInputElement, DomUpdateError> {
+    ) -> Result<(HtmlInputElement, Rc<NativeCheckbox>), DomUpdateError> {
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
         let targets = self
             .targets
@@ -1253,7 +1291,25 @@ impl DomBindings {
             return Err(DomUpdateError::StaleBinding(id));
         }
         self.check_native_control_path(tree, id)?;
-        Ok(target.input.clone())
+        Ok((target.input.clone(), Rc::clone(&target.native)))
+    }
+
+    fn reconcile_text_field_focus(&self, tree: &mut AppTree, active: Option<&Element>) {
+        let targets = self.targets.borrow();
+        let focused = active.and_then(|element| {
+            targets.nodes.iter().find_map(|(&id, target)| {
+                (target == element
+                    && tree
+                        .get(id)
+                        .is_some_and(|node| matches!(node.kind, NodeKind::TextField(_))))
+                .then_some(id)
+            })
+        });
+        if let Some(id) = focused {
+            tree.focus_text_field(id);
+        } else {
+            tree.blur_text_field();
+        }
     }
 
     fn check_text_field_binding(
@@ -1513,19 +1569,18 @@ fn restore_active_element(
     shadow_roots: &[ShadowRoot],
     previous: Option<&Element>,
     focus_target: Option<&Element>,
+    input: &HtmlInputElement,
 ) {
-    if active_element(document, shadow_roots).as_ref() == previous {
+    let active = active_element(document, shadow_roots);
+    if active.as_ref() == previous {
         return;
     }
     if let Some(target) = focus_target.filter(|element| element.is_connected()) {
         let _ = native.focus(target);
-    }
-    // Release focus acquired during the failed write when the prior target
-    // is opaque or no longer accepts focus.
-    if let Some(current) =
-        active_element(document, shadow_roots).filter(|current| Some(current) != previous)
-    {
-        let _ = native.blur(&current);
+    } else if active.as_ref() == Some(input.as_ref()) {
+        // The prior focus is opaque or gone. Release transient focus on the
+        // protected input without moving focus in unrelated roots.
+        let _ = native.blur(input);
     }
 }
 
