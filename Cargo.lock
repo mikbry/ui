@@ -1720,6 +1720,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "components"
+version = "0.10.0"
+dependencies = [
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-wgpu",
+ "shadcn-parity",
+ "winit",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
