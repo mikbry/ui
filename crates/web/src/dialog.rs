@@ -82,11 +82,16 @@ fn rect(dialog: &HtmlDialogElement) -> Rect {
         Size::new(r.width() as f32, r.height() as f32),
     )
 }
+struct Mount {
+    dialog: HtmlDialogElement,
+    owner: Weak<RefCell<Projection>>,
+}
+
 struct Layer {
     document: Document,
     stack: Rc<RefCell<OverlayStack>>,
     allocate: RefCell<Identify>,
-    mounts: RefCell<HashMap<NodeId, Weak<RefCell<Projection>>>>,
+    mounts: RefCell<HashMap<NodeId, Mount>>,
     listeners: RefCell<Vec<Listener>>,
     observer: RefCell<Option<Observer>>,
     style: Element,
@@ -100,7 +105,7 @@ impl Layer {
         self.mounts
             .borrow()
             .values()
-            .filter_map(Weak::upgrade)
+            .filter_map(|mount| mount.owner.upgrade())
             .collect()
     }
     fn elements(&self) -> Vec<Identity> {
@@ -122,7 +127,7 @@ impl Layer {
     }
     fn top(&self) -> Option<Rc<RefCell<Projection>>> {
         let node = self.stack.borrow().top_node()?;
-        self.mounts.borrow().get(&node)?.upgrade()
+        self.mounts.borrow().get(&node)?.owner.upgrade()
     }
     fn foreign_native_modal(&self, event: Option<&Event>, own: Option<&Element>) -> bool {
         let active = self.document.active_element();
@@ -136,14 +141,22 @@ impl Layer {
             return true;
         }
         // Focus may be on the document itself at a native Tab boundary.
-        // Without a modal in the path or focus, let the browser route input
-        // whenever there is another native modal.
+        // Without a modal in the path or focus, yield to an unmanaged native
+        // modal. The stack already orders managed modals. Keep their DOM
+        // identities available even while refreshing a borrowed projection.
         (event_modal.is_none() && active_modal.is_none())
             && self
                 .document
                 .query_selector_all("dialog:modal")
                 .is_ok_and(|modals| {
-                    (0..modals.length()).any(|i| modals.item(i).as_ref() != own.map(AsRef::as_ref))
+                    let mounts = self.mounts.borrow();
+                    (0..modals.length())
+                        .filter_map(|i| modals.item(i))
+                        .any(|modal| {
+                            !mounts
+                                .values()
+                                .any(|mount| modal.is_same_node(Some(mount.dialog.as_ref())))
+                        })
                 })
     }
 
@@ -152,6 +165,11 @@ impl Layer {
             .top()
             .and_then(|owner| owner.try_borrow().ok().map(|p| p.dialog.clone()));
         self.foreign_native_modal(Some(event), dialog.as_ref().map(AsRef::as_ref))
+    }
+
+    fn matches_input_snapshot(&self, event: &Event) -> bool {
+        let captured = self.dispatch_top.get(event.unchecked_ref());
+        !captured.is_null() && captured.as_string() == self.token()
     }
 
     fn focus_effect(&self, effect: impl FnOnce()) {
@@ -166,7 +184,7 @@ impl Layer {
             .mounts
             .borrow()
             .get(&node)
-            .and_then(Weak::upgrade)
+            .and_then(|mount| mount.owner.upgrade())
             .and_then(|p| p.try_borrow().ok().map(|p| p.life));
         Some(format!("{}/{}/{life:?}", node.index(), node.generation()))
     }
@@ -277,7 +295,8 @@ impl WebDialogLayer {
             dispatch_top: js_sys::WeakMap::new(),
         });
         // Snapshot before descendant/foreign handlers can remove or reopen the
-        // current top. Include its life so same-node reentry cannot inherit input.
+        // current top. Include its life so same-node reentry cannot inherit
+        // input. Null marks a foreign native modal; undefined means no stack top.
         for name in ["keydown", "pointerdown", "click"] {
             layer.listen(window.clone().into(), name, true, move |layer, event| {
                 if name == "pointerdown"
@@ -314,7 +333,7 @@ impl WebDialogLayer {
                     event.unchecked_ref(),
                     &layer
                         .token()
-                        .map_or(JsValue::NULL, |t| JsValue::from_str(&t)),
+                        .map_or(JsValue::UNDEFINED, |t| JsValue::from_str(&t)),
                 );
             })?;
         }
@@ -1284,11 +1303,13 @@ impl WebDialog {
             .body()
             .ok_or_else(|| JsValue::from_str("Dialog requires document.body"))?
             .append_child(&dialog)?;
-        layer
-            .0
-            .mounts
-            .borrow_mut()
-            .insert(node, Rc::downgrade(&owner.projection));
+        layer.0.mounts.borrow_mut().insert(
+            node,
+            Mount {
+                dialog,
+                owner: Rc::downgrade(&owner.projection),
+            },
+        );
         Ok(owner)
     }
     fn listen(
@@ -1321,6 +1342,10 @@ impl WebDialog {
         let p = self.projection.borrow();
         let top = p.layer.stack.borrow().top_node();
         top.is_none_or(|top| top == p.node)
+    }
+
+    pub(crate) fn matches_input_snapshot(&self, event: &Event) -> bool {
+        self.projection.borrow().layer.matches_input_snapshot(event)
     }
     /// A life token for discarding pending application completions after reopen.
     pub fn generation(&self) -> Option<u64> {

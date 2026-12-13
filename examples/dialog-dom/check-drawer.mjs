@@ -167,8 +167,17 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   assert(await active(close('right')), 'native focus stays in the nested Drawer');
   await key('Tab');
   assert(await active('#input-right'), 'shared Tab routing uses the nested Drawer');
+  await evaluate(`
+    window.addEventListener('keydown', event => {
+      window.nestedEscape = [event.isTrusted, event.target === document.body];
+    }, { capture: true, once: true });
+    document.activeElement.blur();
+  `);
+  assert(await active('body'), 'blurring the nested Drawer leaves focus on the body');
   await key('Escape');
-  assert.equal(await stack(), 2);
+  assert.deepEqual(await evaluate('nestedEscape'), [true, true]);
+  assert.equal(await stack(), 2, 'body-targeted Escape dismisses only the top managed modal');
+  assert(!await modal('right'));
   assert(await active(coveringClose), 'nested Drawer restores Dialog focus');
   await key('Escape');
   assert(await active('#cover-drawer'));

@@ -316,6 +316,7 @@ impl Projection {
             || key.shift_key()
             || key.ctrl_key() == key.meta_key()
             || !key.key().eq_ignore_ascii_case("b")
+            || !self.dialog.matches_input_snapshot(&event)
         {
             return Ok(());
         }

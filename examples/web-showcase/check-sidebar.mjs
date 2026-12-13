@@ -121,6 +121,35 @@ export async function checkSidebar({ evaluate, send, origin }) {
   `);
   await shortcut(false);
 
+  await focus(trigger('left'));
+  await evaluate(`
+    window.shortcutModal = document.createElement('dialog');
+    const control = document.createElement('button');
+    control.textContent = 'Handle Sidebar shortcut';
+    shortcutModal.append(control);
+    ${q(leftMain)}.append(shortcutModal);
+    shortcutModal.showModal();
+    window.foreignShortcutHits = [];
+    control.addEventListener('keydown', event => {
+      foreignShortcutHits.push(event.isTrusted);
+      shortcutModal.close();
+      if (foreignShortcutHits.length === 1) shortcutModal.showModal();
+    });
+  `);
+  await shortcut(false, 4);
+  assert(await evaluate('shortcutModal.matches(":modal")'), 'the native handler can reopen its modal');
+  assert(await expanded('left'), 'reopening does not toggle the Sidebar');
+  await shortcut(false);
+  assert.deepEqual(await evaluate('foreignShortcutHits'), [true, true]);
+  assert(!await evaluate('shortcutModal.open'));
+  assert(await expanded('left'), 'the key that closes a native modal cannot also toggle the Sidebar');
+  assert(await active(trigger('left')));
+  await evaluate('shortcutModal.remove()');
+  await shortcut(true);
+  assert(!await expanded('left'), 'the next shortcut is available to the Sidebar');
+  await shortcut(true);
+  assert(await expanded('left'));
+
   await focus(editor);
   await resize(767);
   await until(() => evaluate(`${q(trigger('left'))}.getAttribute('aria-haspopup') === 'dialog'`), 'mobile breakpoint');
@@ -214,6 +243,13 @@ export async function checkSidebar({ evaluate, send, origin }) {
   assert.deepEqual(await evaluate('[sidebarKey.isTrusted, sidebarKey.defaultPrevented]'), [true, false]);
   assert(await modal('left') && await expanded('left'), 'the covered Sidebar remains open');
   assert(await active(close('left')), 'native focus returns to the Sidebar');
+  await evaluate(`
+    unrelated.showModal();
+    ${q('#unrelated-control')}.addEventListener('keydown', () => unrelated.close(), { once: true });
+  `);
+  await shortcut(false);
+  assert(!await evaluate('unrelated.open'));
+  assert(await modal('left') && await expanded('left'), 'the same shortcut leaves the mobile Sidebar open');
   await evaluate('unrelated.remove()');
   await key('Tab');
   assert(await active(leftLink), 'Sidebar Tab resumes when the native modal closes');
