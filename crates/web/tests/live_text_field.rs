@@ -182,86 +182,106 @@ fn replacement_aligns_native_and_runtime_selection_at_surrogate_boundaries() {
     host.remove();
 }
 
+fn install_value_override(input: &HtmlInputElement, on_prototype: bool) -> js_sys::Function {
+    js_sys::Function::new_with_args(
+        "input, onPrototype",
+        "const accessor = {
+           get() { throw new Error('injected getter'); },
+           set() {
+             this.focus();
+             throw new Error('injected setter');
+           }
+         };
+         const original = Object.getPrototypeOf(input);
+         if (onPrototype) {
+           const prototype = Object.create(original, { value: accessor });
+           Object.setPrototypeOf(input, prototype);
+         } else {
+           Object.defineProperty(input, 'value', { ...accessor, configurable: true });
+         }
+         return () => {
+           if (onPrototype) Object.setPrototypeOf(input, original);
+           else delete input.value;
+         };",
+    )
+    .call2(&JsValue::UNDEFINED, input, &on_prototype.into())
+    .unwrap()
+    .unchecked_into::<js_sys::Function>()
+}
+
 #[wasm_bindgen_test]
-fn value_setter_that_writes_then_throws_rolls_back_on_the_original_mount() {
+fn retained_value_does_not_invoke_overrides_with_direct_div_focus() {
+    for on_prototype in [false, true] {
+        let (host, app) = host_app();
+        let mount = app.child(TextField::new("a🦀bc")).mount().unwrap();
+        let id = field_id(&mount);
+        let native = input(&mount);
+        native
+            .set_selection_range_with_direction(1, 4, "backward")
+            .unwrap();
+        let prior: web_sys::HtmlElement =
+            document().create_element("div").unwrap().unchecked_into();
+        prior.set_tab_index(0);
+        host.append_child(&prior).unwrap();
+        prior.focus().unwrap();
+        assert_eq!(document().active_element().as_ref(), Some(prior.as_ref()));
+
+        let cleanup = install_value_override(&native, on_prototype);
+        let result = mount.set_text_field_state(id, "a🦊xy", "After", false);
+        cleanup.call0(&JsValue::UNDEFINED).unwrap();
+
+        assert!(result.unwrap());
+        assert_eq!(document().active_element().as_ref(), Some(prior.as_ref()));
+        assert_eq!(input(&mount), native);
+        assert_eq!(native.value(), "a🦊xy");
+        assert_eq!(native.placeholder(), "After");
+        assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
+        assert_eq!(props(&mount, id).value, "a🦊xy");
+        assert_eq!(mount.tree().focused_text_field(), None);
+        host.remove();
+    }
+}
+
+#[wasm_bindgen_test]
+fn failed_native_value_setter_leaves_the_mount_retryable() {
     let (host, app) = host_app();
-    let mount = app
-        .child(TextField::new("a🦀bc").placeholder("Before"))
-        .mount()
-        .unwrap();
+    let mount = app.child(TextField::new("before")).mount().unwrap();
     let id = field_id(&mount);
     let native = input(&mount);
-    native.focus().unwrap();
-    native
-        .set_selection_range_with_direction(1, 4, "backward")
-        .unwrap();
-    dispatch_input(&native);
     let before = props(&mount, id);
     let revision = mount.tree().subtree_revision(id);
-    let epoch = mount.tree().epoch();
 
-    let install_failure = js_sys::Function::new_with_args(
-        "input",
-        "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-         let written;
-         Object.defineProperty(input, 'value', {
-           configurable: true, get,
-           set(value) {
-             if (written !== undefined) throw new Error('setter rejects rollback');
-             set.call(this, value);
-             written = get.call(this);
-             this.setSelectionRange(0, 0);
-             this.dispatchEvent(new Event('input'));
-             this.blur();
-             throw new Error('injected value failure');
-           }
-         });
-         return () => written;",
+    // Invoke a real browser setter with an incompatible receiver.
+    let restore: js_sys::Function = js_sys::Function::new_no_args(
+        "const prototype = HTMLInputElement.prototype;
+         const value = Object.getOwnPropertyDescriptor(prototype, 'value');
+         const { set } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+         Object.defineProperty(prototype, 'value', { ...value, set });
+         return () => Object.defineProperty(prototype, 'value', value);",
+    )
+    .call0(&JsValue::UNDEFINED)
+    .unwrap()
+    .unchecked_into();
+    let result = mount.set_text_field_state(id, "after", "Ready", false);
+    restore.call0(&JsValue::UNDEFINED).unwrap();
+
+    assert!(
+        matches!(result, Err(DomUpdateError::Dom(error)) if error.is_instance_of::<js_sys::TypeError>())
     );
-    let observed: js_sys::Function = install_failure
-        .call1(&JsValue::UNDEFINED, native.as_ref())
-        .unwrap()
-        .dyn_into()
-        .unwrap();
-    assert!(matches!(
-        mount.set_text_field_state(id, "new", "After", true),
-        Err(DomUpdateError::Dom(_))
-    ));
-    assert_eq!(
-        observed
-            .call0(&JsValue::UNDEFINED)
-            .unwrap()
-            .as_string()
-            .as_deref(),
-        Some("new"),
-    );
-    assert_eq!(input(&mount), native);
     assert_eq!(native.value(), before.value);
     assert_eq!(native.placeholder(), before.placeholder);
-    assert!(!native.disabled());
-    assert!(!native.has_attribute("aria-disabled"));
-    assert_eq!(native.tab_index(), 0);
-    assert_eq!(document().active_element().as_ref(), Some(native.as_ref()));
-    assert_eq!(selection(&native), (1, 4, "backward".to_owned()));
     assert_eq!(props(&mount, id), before);
-    assert_eq!(mount.tree().focused_text_field(), Some(id));
     assert_eq!(mount.tree().subtree_revision(id), revision);
-    assert_eq!(mount.tree().epoch(), epoch);
-
-    assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
     assert!(mount
-        .set_text_field_state(id, "new", "After", true)
+        .set_text_field_state(id, "after", "Ready", false)
         .unwrap());
     assert_eq!(input(&mount), native);
-    assert_eq!(native.value(), "new");
-    assert_eq!(props(&mount, id).value, "new");
-    assert!(native.disabled());
-    assert_eq!(mount.tree().focused_text_field(), None);
+    assert_eq!(native.value(), "after");
     host.remove();
 }
 
 #[wasm_bindgen_test]
-fn rejected_value_write_restores_attributes_and_prior_focus() {
+fn rejected_attribute_write_restores_value_attributes_and_prior_focus() {
     for focus_sibling in [false, true] {
         let (host, app) = host_app();
         let mount = app
@@ -294,26 +314,19 @@ fn rejected_value_write_restores_attributes_and_prior_focus() {
 
         let install_failure = js_sys::Function::new_with_args(
             "input, focusSibling",
-            "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-             let written;
-             const focused = [];
-             Object.defineProperty(input, 'value', {
-               configurable: true, get,
-               set(value) {
-                 set.call(this, value);
-                 written = get.call(this);
-                 this.placeholder = 'Injected';
-                 this.setAttribute('aria-disabled', 'true');
-                 this.tabIndex = -1;
-                 this.setSelectionRange(0, 0);
-                 this.dispatchEvent(new Event('input'));
-                 this.focus();
-                 focused.push(document.activeElement === this);
-                 if (focusSibling) this.disabled = true;
-                 throw new Error('injected value failure');
-               }
-             });
-             return () => JSON.stringify([written, ...focused]);",
+            "let observed;
+             input.setAttribute = function(name, value) {
+               Element.prototype.setAttribute.call(this, name, value);
+               this.setAttributeNS(null, 'aria-disabled', 'true');
+               this.tabIndex = -1;
+               this.setSelectionRange(0, 0);
+               this.dispatchEvent(new Event('input'));
+               this.focus();
+               observed = [this.value, document.activeElement === this];
+               if (focusSibling) this.disabled = true;
+               throw new Error('injected attribute failure');
+             };
+             return () => JSON.stringify(observed);",
         );
         let observed: js_sys::Function = install_failure
             .call2(
@@ -325,7 +338,7 @@ fn rejected_value_write_restores_attributes_and_prior_focus() {
             .unchecked_into();
 
         assert!(matches!(
-            mount.set_text_field_state(id, "new", "Before", false),
+            mount.set_text_field_state(id, "new", "After", false),
             Err(DomUpdateError::Dom(_))
         ));
         assert_eq!(
@@ -353,7 +366,7 @@ fn rejected_value_write_restores_attributes_and_prior_focus() {
         );
         assert_eq!(mount.tree().subtree_revision(root), revision);
 
-        assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
+        assert!(js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap());
         assert!(mount
             .set_text_field_state(id, "new", "After", false)
             .unwrap());
@@ -416,25 +429,20 @@ fn rejected_retained_write_restores_focus_inside_shadow_ancestry() {
             let focused = mount.tree().focused_text_field();
             let fail = js_sys::Function::new_with_args(
                 "input, destination",
-                "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-                 const documentFocus = document.activeElement;
+                "const documentFocus = document.activeElement;
                  let observed;
-                 Object.defineProperty(input, 'value', {
-                   configurable: true, get,
-                   set(value) {
-                     set.call(this, value);
-                     this.placeholder = 'Injected';
-                     this.setAttribute('aria-disabled', 'true');
-                     this.tabIndex = -1;
-                     this.setSelectionRange(0, 0);
-                     this.dispatchEvent(new Event('input'));
-                     destination.focus();
-                     observed = this.getRootNode().activeElement === destination &&
-                       document.activeElement === documentFocus;
-                     if (destination !== this) this.disabled = true;
-                     throw new Error('injected shadow value failure');
-                   }
-                 });
+                 input.setAttribute = function(name, value) {
+                   Element.prototype.setAttribute.call(this, name, value);
+                   this.setAttributeNS(null, 'aria-disabled', 'true');
+                   this.tabIndex = -1;
+                   this.setSelectionRange(0, 0);
+                   this.dispatchEvent(new Event('input'));
+                   destination.focus();
+                   observed = this.getRootNode().activeElement === destination &&
+                     document.activeElement === documentFocus;
+                   if (destination !== this) this.disabled = true;
+                   throw new Error('injected shadow attribute failure');
+                 };
                  return () => observed;",
             );
             let observed: js_sys::Function = fail
@@ -459,7 +467,9 @@ fn rejected_retained_write_restores_focus_inside_shadow_ancestry() {
             assert_eq!(props(&mount, id), before);
             assert_eq!(mount.tree().subtree_revision(id), revision);
             assert_eq!(mount.tree().focused_text_field(), focused);
-            assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
+            assert!(
+                js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap()
+            );
         }
 
         assert!(mount
@@ -489,18 +499,11 @@ fn rejected_retained_write_respects_focus_in_an_unrelated_shadow_root() {
     let id = field_id(&mount);
     let native = input(&mount);
     let fail = js_sys::Function::new_with_args(
-        "input",
-        "const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-         Object.defineProperty(input, 'value', {
-           configurable: true, get,
-           set(value) {
-             set.call(this, value);
-             this.focus();
-             throw new Error('injected focus failure');
-           }
-         });",
+        "name, value",
+        "Element.prototype.setAttribute.call(this, name, value);
+         this.focus();
+         throw new Error('injected attribute failure');",
     );
-    fail.call1(&JsValue::UNDEFINED, native.as_ref()).unwrap();
 
     use ShadowRootMode::{Closed, Open};
     for (mode, delegates_focus, placeholder) in [
@@ -526,8 +529,16 @@ fn rejected_retained_write_respects_focus_in_an_unrelated_shadow_root() {
             .unwrap());
         assert_eq!(root.active_element().as_ref(), Some(prior.as_ref()));
 
+        let cleanup = install_value_override(&native, false);
+        let result = mount.set_text_field_state(id, "new", placeholder, false);
+        cleanup.call0(&JsValue::UNDEFINED).unwrap();
+        assert!(result.unwrap());
+        assert_eq!(root.active_element().as_ref(), Some(prior.as_ref()));
+        assert_eq!(document().active_element().as_ref(), Some(&host));
+
+        js_sys::Reflect::set(&native, &"setAttribute".into(), fail.as_ref()).unwrap();
         assert!(matches!(
-            mount.set_text_field_state(id, "new", placeholder, false),
+            mount.set_text_field_state(id, "rejected", "Rejected", false),
             Err(DomUpdateError::Dom(_))
         ));
         let expected = (mode == Open).then_some(prior.as_ref());
@@ -540,12 +551,16 @@ fn rejected_retained_write_respects_focus_in_an_unrelated_shadow_root() {
             assert_ne!(document().active_element().as_ref(), Some(&host));
         }
         assert_ne!(document().active_element().as_ref(), Some(native.as_ref()));
-        assert_eq!(native.value(), "before");
+        assert_eq!(native.value(), "new");
+        assert_eq!(native.placeholder(), placeholder);
         assert_eq!(mount.tree().focused_text_field(), None);
+        assert!(js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap());
+        assert!(mount
+            .set_text_field_state(id, "before", placeholder, false)
+            .unwrap());
         host.remove();
     }
 
-    assert!(js_sys::Reflect::delete_property(native.as_ref(), &"value".into()).unwrap());
     assert!(mount
         .set_text_field_state(id, "after", "Ready", false)
         .unwrap());
@@ -678,13 +693,17 @@ fn rejected_text_field_updates_leave_state_intact_and_allow_retry() {
         "name, value",
         "if (name === 'disabled') this.blur();
          Element.prototype.setAttribute.call(this, name, value);
-         if (name === 'disabled') throw new Error('injected failure');",
+         if (name === 'disabled') Element.prototype.setAttribute.call(this, 'invalid name', '');",
     );
     js_sys::Reflect::set(&native, &"setAttribute".into(), fail.as_ref()).unwrap();
-    assert!(matches!(
-        mount.set_text_field_state(id, "new", "After", true),
-        Err(DomUpdateError::Dom(_))
-    ));
+    let Err(DomUpdateError::Dom(error)) = mount.set_text_field_state(id, "new", "After", true)
+    else {
+        panic!("expected the browser's attribute error");
+    };
+    assert_eq!(
+        js_sys::Reflect::get(&error, &"name".into()).unwrap(),
+        JsValue::from_str("InvalidCharacterError")
+    );
     js_sys::Reflect::delete_property(native.as_ref(), &"setAttribute".into()).unwrap();
     assert_eq!(props(&mount, id), before_fail);
     assert_eq!(mount.tree().subtree_revision(id), before_failure_revision);

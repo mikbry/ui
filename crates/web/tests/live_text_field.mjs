@@ -80,5 +80,47 @@ await withWebGpuFixture(process.argv[2], async ({ run, state, tab, press, setup,
   assert.equal(await patch('a🦀bcz', 'Ready', false), false);
   assert.deepEqual(await state(), normalized);
   assert.deepEqual(await run('return inputEvents'), [true, true, true]);
-  console.log(`PASS retained TextField identity, selection, and trusted editing (Chrome ${info.capabilities.browserVersion})`);
+
+  await run(`
+    window.direct = document.createElement('div');
+    direct.tabIndex = 0;
+    direct.textContent = 'Direct focus';
+    window.delegated = document.createElement('div');
+    delegated.tabIndex = 0;
+    window.closedRoot = delegated.attachShadow({ mode: 'closed', delegatesFocus: true });
+    closedRoot.append(document.createElement('input'), document.createElement('input'));
+    document.querySelector('#before').after(direct, delegated);
+    window.focusState = host => [
+      document.activeElement === host, host.shadowRoot === null,
+      host.matches(':focus'), host.matches(':focus-within'), host.tabIndex,
+    ];
+    const { get } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    Object.defineProperty(original, 'value', {
+      configurable: true, get,
+      set() {
+        this.focus();
+        throw new Error('injected value override');
+      },
+    });
+    document.querySelector('#before').focus();
+  `);
+  await tab();
+  const directFocus = await run('return focusState(direct)');
+  assert.deepEqual(directFocus, [true, true, true, true, 0]);
+  assert.equal(await patch('direct update', 'Ready', false), true);
+  assert.deepEqual(await run('return focusState(direct)'), directFocus);
+  await check('direct update', 'Ready', false, 1);
+
+  await tab();
+  assert.equal(await run('return closedRoot.activeElement === closedRoot.firstElementChild'), true);
+  await tab();
+  assert.equal(await run('return closedRoot.activeElement === closedRoot.lastElementChild'), true);
+  assert.deepEqual(await run('return focusState(delegated)'), directFocus);
+  assert.equal(await patch('delegated update', 'Ready', false), true);
+  assert.equal(await run('return closedRoot.activeElement === closedRoot.lastElementChild'), true);
+  await press('q');
+  assert.deepEqual(await run('return [...closedRoot.children].map(input => input.value)'), ['', 'q']);
+  await check('delegated update', 'Ready', false, 1);
+  assert.deepEqual(await run('return inputEvents'), [true, true, true]);
+  console.log(`PASS retained TextField identity, selection, trusted editing, and external focus (Chrome ${info.capabilities.browserVersion})`);
 }, { mount: 'issue_296_text_field_mount', snapshot: 'issue_296_text_field_state' });
