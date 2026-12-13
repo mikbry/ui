@@ -6,11 +6,14 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { classifyAdapter, requireAppleMetal } from './adapter-evidence.mjs';
+import { checkProductionCanvas } from './check-production-canvas.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const files = new Map([
   ['/', new URL('canvas.html', import.meta.url)],
   ['/canvas.mjs', new URL('canvas.mjs', import.meta.url)],
+  ['/production', new URL('production-canvas.html', import.meta.url)],
+  ['/production-canvas.mjs', new URL('production-canvas.mjs', import.meta.url)],
   ['/ui.wgsl', new URL('crates/wgpu/src/render/ui_triangles.wgsl', root)],
   ...['precision_canvas.js', 'precision_canvas_bg.wasm'].map(p => [`/pkg/${p}`, new URL(`examples/precision-canvas/pkg/${p}`, root)]),
   ['/present.wgsl', new URL('crates/wgpu/src/render/present.wgsl', root)],
@@ -30,7 +33,9 @@ await mkdir(generated, { recursive: true });
 const profile = await mkdtemp(fileURLToPath(new URL('precision-464-chrome-', generated)));
 const chrome = process.env.CHROME_BIN ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const hardwareRequired = process.env.REQUIRE_APPLE_METAL === '1';
-const output = new URL(hardwareRequired ? 'target/precision-464/hardware-canvas/' : 'target/precision-464/canvas/', root);
+const production = process.argv.includes('--production');
+const output = new URL(production ? 'target/precision-464/production-canvas/'
+  : hardwareRequired ? 'target/precision-464/hardware-canvas/' : 'target/precision-464/canvas/', root);
 await mkdir(output, { recursive:true });
 await rm(new URL('results.json',output),{force:true});
 const extraArgs = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
@@ -79,6 +84,30 @@ try {
     if(r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails));
     return r.result.value;
   };
+  if (production) {
+    const rows = await checkProductionCanvas({
+      url: `http://127.0.0.1:${server.address().port}/production`,
+      send, evaluate, output,
+      verifyAdapter: adapter => (hardwareRequired ? requireAppleMetal : classifyAdapter)(adapter, gpu),
+    });
+    const result = { hardwareRequired, browser: await send('Browser.getVersion'), gpu, rows };
+    await writeFile(new URL('results.json', output), JSON.stringify(result, null, 2) + '\n');
+    await rm(new URL('failure.json', output), {force:true});
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    await runStudy({send, evaluate, gpu});
+  }
+} catch(error) {
+  await writeFile(new URL('failure.json',output),JSON.stringify({status:'failed',error:String(error),stderr,chrome,chromeArgs,browser,gpu},null,2)+'\n');
+  throw error;
+} finally {
+  await Promise.race([closeBrowser().catch(()=>{}), new Promise(resolve=>setTimeout(resolve,1000))]);
+  clearTimeout(timer); ws?.close(); child.kill('SIGKILL'); server.closeAllConnections(); server.close();
+  // Only this runner's disposable Chrome profile is removed.
+  await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+}
+
+async function runStudy({send, evaluate, gpu}) {
   const hash = data => createHash('sha256').update(Buffer.from(data)).digest('hex');
   const at = (data,x,y,w) => data.slice((y*w+x)*4,(y*w+x)*4+4);
   const probes = {surface:[8,8], halo:[72,88], card:[72,72], black10:[24,112], white50:[56,112], gray50:[88,112], witness:[150,20]};
@@ -201,14 +230,6 @@ try {
   await writeFile(new URL('results.json',output),JSON.stringify(result,null,2)+'\n');
   await rm(new URL('failure.json',output),{force:true});
   console.log(JSON.stringify(result,null,2));
-} catch(error) {
-  await writeFile(new URL('failure.json',output),JSON.stringify({status:'failed',error:String(error),stderr,chrome,chromeArgs,browser,gpu},null,2)+'\n');
-  throw error;
-} finally {
-  await Promise.race([closeBrowser().catch(()=>{}), new Promise(resolve=>setTimeout(resolve,1000))]);
-  clearTimeout(timer); ws?.close(); child.kill('SIGKILL'); server.closeAllConnections(); server.close();
-  // Only this runner's disposable Chrome profile is removed.
-  await rm(profile, { recursive: true, force: true, maxRetries: 3 });
 }
 
 // SystemInfo is available only on the browser CDP target.
