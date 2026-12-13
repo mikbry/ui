@@ -1,0 +1,61 @@
+{
+  "chrome": {
+    "sdk_version": "26.2",
+    "headers_sha256": {
+      "AppKit/NSWindow.h": "50c5682f672e4056ab154c22e67ff87a88d5d75dbb821fad0cff39b1f000677f",
+      "AppKit/NSView.h": "83fc9b98554e147593c5d3540eb935e04138a3c2928423ee8a2c685e9511a8db",
+      "AppKit/NSVisualEffectView.h": "39cd1010675c5ecc9da580b00940b5ee32bf1175fa62852be2f68e67949bd84c",
+      "AppKit/NSAccessibility.h": "03a754431b25b24a2a732a3c9bba3856ddccdbaa5523c0912bd7b5da3b63ef50",
+      "Foundation/NSProcessInfo.h": "c121ba7aa9ca7e96f88447ff70e1d4a5a1ef15d3619426fa5476287239e51d22",
+      "QuartzCore/CALayer.h": "9a3691abc0483baad8927f70a5c64256c2ea9d218d19cdd692956e7cff37dba7"
+    },
+    "abi_json_sha256": "170b965b49040c692ff5c977b6a7a51a8c6367ab320b204391bb438eaa470af3",
+    "methods_per_arch": {
+      "aarch64": 69,
+      "x86_64": 69
+    }
+  },
+  "attachment": {
+    "sdk_version": "26.2",
+    "headers_sha256": {
+      "AppKit/NSApplication.h": "5c2dc8fef80f61f45ef54e8ae8a62a7fc31481d890919c87bae4045cd3effb85",
+      "AppKit/NSWindow.h": "50c5682f672e4056ab154c22e67ff87a88d5d75dbb821fad0cff39b1f000677f",
+      "AppKit/NSView.h": "83fc9b98554e147593c5d3540eb935e04138a3c2928423ee8a2c685e9511a8db",
+      "QuartzCore/CAMetalLayer.h": "7227e6a12162a8df7380b7adab43c09a80b96f81a4136633917d57abea7e40c4",
+      "QuartzCore/CALayer.h": "9a3691abc0483baad8927f70a5c64256c2ea9d218d19cdd692956e7cff37dba7"
+    },
+    "abi_json_sha256": "1e03c09c7c9cc9efd6bc717342d5d09bddb07e515aabde36b32b9801107daecc",
+    "methods_per_arch": {
+      "aarch64": 35,
+      "x86_64": 35
+    }
+  },
+  "text": {
+    "sdk_version": "26.2",
+    "headers_sha256": {
+      "usr/include/objc/runtime.h": "e34d98bb24db821fde2a06653daa66b72cbeaa8baa55a38c34a6fbdba1adef8c",
+      "usr/include/objc/message.h": "5c4fab7d5b0bc58e44a8767c0ec697f18ac45883ee552630949507a897635adc",
+      "System/Library/Frameworks/AppKit.framework/Headers/NSTextInputClient.h": "ad2a6ec159f4d26ce3c2959243af83815f73867b9d99f9c19644d815db1b3da2",
+      "System/Library/Frameworks/AppKit.framework/Headers/NSTextInputContext.h": "afb79153e9541185beea7c3ebea49b163bdda7eaa8d422b31f77af342624ae3e",
+      "System/Library/Frameworks/AppKit.framework/Headers/NSResponder.h": "179f005c0f13c422bb7654fa6de44f99d2dc1f4a6d875f535c90cbc69eef1be4",
+      "System/Library/Frameworks/AppKit.framework/Headers/NSView.h": "83fc9b98554e147593c5d3540eb935e04138a3c2928423ee8a2c685e9511a8db",
+      "System/Library/Frameworks/AppKit.framework/Headers/NSWindow.h": "50c5682f672e4056ab154c22e67ff87a88d5d75dbb821fad0cff39b1f000677f"
+    },
+    "abi_json_sha256": "923af01b376f7ee89a3d415284faa797066d0ed65e78ecc2c6bcd4bdbfed1d82",
+    "methods_per_arch": {
+      "aarch64": 43,
+      "x86_64": 43
+    },
+    "installed_callbacks": 17
+  },
+  "native_diagnostics_headers_sha256": {
+    "System/Library/Frameworks/AppKit.framework/Headers/NSRunningApplication.h": "b7fa5d5b933aef2165268305c631c2e8c617ba55234f83250b37cd9db1899f5e",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSWorkspace.h": "be46224f91d11b7d0e25a0ed80dda5c1a9e52c404038a5a7ebfc25794befff30",
+    "System/Library/Frameworks/AppKit.framework/Headers/NSApplication.h": "5c2dc8fef80f61f45ef54e8ae8a62a7fc31481d890919c87bae4045cd3effb85",
+    "System/Library/Frameworks/Foundation.framework/Headers/NSRunLoop.h": "bb16e6d214a90e98c29b8c15e48d0c93b9e4d733cd2d33e43ced27734f67eef7",
+    "usr/include/objc/runtime.h": "e34d98bb24db821fde2a06653daa66b72cbeaa8baa55a38c34a6fbdba1adef8c",
+    "usr/include/spawn.h": "e71350191a9597fc90d474b1d7baa3d81ef62282981c89e78f8055fcd10d2f48",
+    "usr/include/sys/sysctl.h": "01b62d3e26716385b805231eed2baa9ab2ca32d3c7b9b0b3b0f20a6551bd5fea",
+    "System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Headers/Processes.h": "396c3129378b9fb14976fbd07cf16d955148ade4a5e8dcb3fc395297fd458ea8"
+  }
+}
