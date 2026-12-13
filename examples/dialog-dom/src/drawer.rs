@@ -12,6 +12,7 @@ struct Drawers {
 thread_local! {
     static DRAWERS: RefCell<Option<Drawers>> = const { RefCell::new(None) };
     static LAST_CLOSE: Cell<Option<WebDrawerClosed>> = const { Cell::new(None) };
+    static CLOSE_COUNT: Cell<u32> = const { Cell::new(0) };
 }
 
 #[wasm_bindgen]
@@ -46,7 +47,10 @@ pub fn mount_drawers() -> Result<(), JsValue> {
             side,
             if side == Side::Left { 10_000.0 } else { 200.0 },
         )?;
-        owner.on_close(|closed| LAST_CLOSE.set(Some(closed)));
+        owner.on_close(|closed| {
+            CLOSE_COUNT.set(CLOSE_COUNT.get() + 1);
+            LAST_CLOSE.set(Some(closed));
+        });
         owners.push(owner);
     }
     let dialog = WebDialog::new(
@@ -122,6 +126,29 @@ pub fn transient_drawer_coverage() {
 #[wasm_bindgen]
 pub fn drawer_closed_by_drag() -> bool {
     matches!(LAST_CLOSE.get(), Some(WebDrawerClosed::Drag { .. }))
+}
+
+#[wasm_bindgen]
+pub fn drawer_close_count() -> u32 {
+    CLOSE_COUNT.get()
+}
+
+#[wasm_bindgen]
+pub fn drawer_close_kind() -> String {
+    match LAST_CLOSE.get() {
+        Some(WebDrawerClosed::Dialog(closed))
+            if closed.reason == mikui_core::headless::DialogCloseReason::Programmatic =>
+        {
+            "programmatic"
+        }
+        Some(WebDrawerClosed::Dialog(closed))
+            if closed.reason == mikui_core::headless::DialogCloseReason::Unmount =>
+        {
+            "unmount"
+        }
+        _ => "other",
+    }
+    .to_owned()
 }
 
 #[wasm_bindgen]

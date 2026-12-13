@@ -689,7 +689,7 @@ impl Projection {
     }
 
     fn complete_open(&mut self) -> Result<bool, JsValue> {
-        if !self.dialog.matches(":modal")? || !self.commit_open()? {
+        if !self.live() || !self.dialog.matches(":modal")? || !self.commit_open()? {
             return Ok(false);
         }
         self.opening = None;
@@ -840,7 +840,13 @@ fn open(owner: &Rc<RefCell<Projection>>, trigger: Option<HtmlElement>) -> Result
     let completed = shown.and_then(|()| p.complete_open());
     if !matches!(completed, Ok(true)) {
         if p.model.is_open() {
-            p.close(Dismissal::Request(DialogCloseRequest::Programmatic));
+            let reason = if p.live() {
+                DialogCloseRequest::Programmatic
+            } else {
+                DialogCloseRequest::Unmount
+            };
+            drop(p);
+            finish(owner, reason, Some(life));
         } else {
             // Leave any preexisting nonmodal native state alone if showModal
             // threw. A native modal that failed projection must be dismissed.

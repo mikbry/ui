@@ -301,6 +301,29 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   assert.equal(await stack(), 0, 'backdrop press dismisses');
   assert.equal(await evaluate('drawerBackgroundClicks'), 0, 'backdrop release cannot activate background');
   assert(await active('#trigger-bottom'));
+
+  for (const [side, index, transition, reason] of [
+    ['bottom', 0, 'close()', 'programmatic'],
+    ['right', 3, 'remove()', 'unmount'],
+  ]) {
+    const closed = await evaluate('recipe.drawer_close_count()');
+    await evaluate(`
+      ${query(close(side))}.autofocus = true;
+      ${query(close(side))}.addEventListener('focus', function closeOnFocus() {
+        this.removeEventListener('focus', closeOnFocus);
+        ${query(panel(side))}.${transition};
+      });
+      recipe.open_drawer(${index});
+    `);
+    assert.equal(await stack(), 0, `${reason} retires the opening modal`);
+    await send('Runtime.evaluate', {
+      expression: 'new Promise(resolve => setTimeout(resolve, 0))',
+      awaitPromise: true,
+    });
+    assert.equal(await evaluate('recipe.drawer_close_count()'), closed + 1);
+    assert.equal(await evaluate('recipe.drawer_close_kind()'), reason);
+  }
+
   await open('bottom');
   await evaluate(`window.retainedDrawer = ${query(panel('bottom'))}; recipe.unmount_drawers()`);
   assert(await evaluate('!retainedDrawer.isConnected && !retainedDrawer.open'));
