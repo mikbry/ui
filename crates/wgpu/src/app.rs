@@ -81,6 +81,10 @@ mod menu_list_tests;
 #[path = "app_toggle_keyboard_tests.rs"]
 mod toggle_keyboard_tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_slider_chrome_tests.rs"]
+mod slider_chrome_tests;
+
 #[cfg(target_os = "macos")]
 #[path = "macos_ime.rs"]
 mod macos_ime;

@@ -1,5 +1,5 @@
 //! Compare the public component emitters with their original quads through
-//! the same embedded renderer on Linux Vulkan, with and without Slug.
+//! the same embedded renderer with and without Slug on Vulkan or macOS Metal.
 
 #![cfg(feature = "gpu-tests")]
 
@@ -21,13 +21,21 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        let target = OffscreenRenderer::new(SIDE, SIDE).expect("Vulkan offscreen adapter");
+        let backend = if cfg!(target_os = "macos") {
+            wgpu::Backend::Metal
+        } else {
+            wgpu::Backend::Vulkan
+        };
+        let target = OffscreenRenderer::with_backends(backend.into(), SIDE, SIDE)
+            .expect("rounded chrome offscreen adapter");
         eprintln!(
             "rounded component chrome adapter: {:?}",
             target.adapter_info()
         );
-        assert_eq!(target.adapter_info().backend, wgpu::Backend::Vulkan);
-        assert_eq!(target.adapter_info().device_type, wgpu::DeviceType::Cpu);
+        assert_eq!(target.adapter_info().backend, backend);
+        if backend == wgpu::Backend::Vulkan {
+            assert_eq!(target.adapter_info().device_type, wgpu::DeviceType::Cpu);
+        }
         let renderer =
             EmbeddedRenderer::new(target.device(), target.format(), EmbeddedColorSpace::Linear);
         Self { target, renderer }
