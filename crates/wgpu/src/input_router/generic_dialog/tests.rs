@@ -53,6 +53,43 @@ fn tab(router: &mut InputRouter, shift: bool, hits: &[HitTestEntry]) {
 }
 
 #[test]
+fn temporarily_covering_a_dialog_cancels_its_held_press() {
+    let hits = [hit(1, 0.0, false), hit(2, 160.0, false)];
+    let mut router = InputRouter::new();
+    open(&mut router, 10, 1, &[2], &hits);
+    router.route_cursor_moved(165.0, 125.0);
+    assert!(router
+        .route_pointer_input(true, &hits, 1.0)
+        .routed
+        .is_consumed());
+    assert_eq!(router.armed(), Some(node(2)));
+    router.push_overlay_with_trigger(node(11), panel(), Vec::new(), DismissOn::popover(), node(2));
+    assert!(router.armed().is_none());
+    router.route_keyboard(RouterKey::Escape, true, false, &hits);
+    assert_eq!(router.top_modal(), Some(node(10)));
+    let release = router.route_pointer_input(false, &hits, 1.0);
+    assert!(release.routed.is_consumed());
+    assert!(release.click.is_none());
+}
+
+#[test]
+fn refreshed_focus_stays_on_the_repaired_control_when_the_old_one_returns() {
+    let hits = [
+        hit(1, 0.0, false),
+        hit(2, 160.0, false),
+        hit(3, 210.0, false),
+    ];
+    let mut router = InputRouter::new();
+    open(&mut router, 10, 1, &[2, 3], &hits);
+    assert_eq!(router.dialog_focus(&hits), Some(node(2)));
+    let disabled_hits = [hits[0].clone(), hit(2, 160.0, true), hits[2].clone()];
+    assert!(router.refresh_dialog(node(10), panel(), vec![node(2), node(3)], &disabled_hits));
+    assert_eq!(router.dialog_focus(&disabled_hits), Some(node(3)));
+    assert!(router.refresh_dialog(node(10), panel(), vec![node(2), node(3)], &hits));
+    assert_eq!(router.dialog_focus(&hits), Some(node(3)));
+}
+
+#[test]
 fn keyboard_entry_wraps_in_declared_order_and_content_activates_without_closing() {
     // Background identity 2 overlaps the modal. Hit order differs from Tab order.
     let hits = [

@@ -121,6 +121,9 @@ impl InputRouter {
             .filter(|id| !current.contains(id))
             .collect();
         self.reconcile_overlay_push(node, was_top, &dropped);
+        if was_top {
+            self.trap_focus = self.dialog_focus(hits).filter(|focus| *focus != node);
+        }
         true
     }
 

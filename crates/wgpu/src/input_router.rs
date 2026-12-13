@@ -483,6 +483,7 @@ impl InputRouter {
         // construction, which would otherwise be indistinguishable
         // from a genuine refresh here).
         let was_already_topmost = self.modal_stack.top_node() == Some(node);
+        let previously_top_dialog = self.top_dialog();
         let dropped = self.modal_stack.push(OverlayEntry {
             node,
             rect: to_core_rect(rect),
@@ -491,6 +492,10 @@ impl InputRouter {
             modal,
             trigger,
         });
+        if previously_top_dialog.is_some() && self.top_dialog() != previously_top_dialog {
+            // Cancel the arm while retaining ownership of the matching release.
+            self.pointer.cancel();
+        }
         self.reconcile_overlay_push(node, was_already_topmost, &dropped);
     }
 
