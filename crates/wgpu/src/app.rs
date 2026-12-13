@@ -1084,7 +1084,7 @@ impl WgpuApp {
         }));
     }
 
-    /// Select all eligible Label/Text children of the supported View on the
+    /// Select all eligible Label/Text descendants of the supported View on the
     /// next host-owned frame. Replaces any prior label request. Pass `None`
     /// to restore ordinary measurement and paint. See [`RetainedViewLabels`]
     /// and report the physical target using [`Self::set_surface_size`].
@@ -1111,7 +1111,7 @@ impl WgpuApp {
         Some((*node, text))
     }
 
-    /// Shaped labels in the last committed scene, in View child order.
+    /// Shaped labels in the last committed scene, in depth-first paint order.
     /// Each label's source ranges are relative to its own original string.
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
     pub fn shaped_view_labels(&self) -> &[(NodeId, GuardedBidiText)] {

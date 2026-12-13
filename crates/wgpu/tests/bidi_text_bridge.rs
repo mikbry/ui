@@ -15,10 +15,7 @@ use std::sync::Arc;
 
 const FONT: &[u8] = include_bytes!("../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
 const MIXED: &str = "éffi (سَلَام) 12 z";
-#[cfg(any(
-    feature = "slug",
-    all(feature = "gpu-tests", not(target_arch = "wasm32"))
-))]
+#[cfg(any(feature = "slug", not(target_arch = "wasm32")))]
 const MIRRORED: &str = "س(ب) 12 z";
 #[cfg(feature = "slug")]
 const CASES: &[(&str, &str)] = &[
@@ -407,7 +404,7 @@ mod view_host {
         )
     }
 
-    #[cfg(any(feature = "slug", feature = "gpu-tests"))]
+    #[cfg(feature = "slug")]
     pub(super) fn multiple_tree() -> Mikui {
         Mikui::new().child(
             View::new()
@@ -416,6 +413,38 @@ mod view_host {
                 .child(Text::new("unsupported aאבz"))
                 .child(Text::new(MIRRORED).class("text-xl leading-none")),
         )
+    }
+
+    pub(super) fn nested_tree() -> Mikui {
+        Mikui::new().child(
+            View::new()
+                .class("flex flex-col p-4 gap-2 text-muted-foreground")
+                .child(
+                    View::new().class("py-2").child(
+                        View::new()
+                            .class("flex flex-col gap-1 px-2")
+                            .child(Label::new(MIXED).class("px-2"))
+                            .child(Text::new("unsupported aאבz")),
+                    ),
+                )
+                .child(View::new().class("p-1"))
+                .child(
+                    View::new()
+                        .class("px-4")
+                        .child(Text::new(MIRRORED).class("text-xl leading-none")),
+                ),
+        )
+    }
+
+    pub(super) fn nested_leaves(app: &WgpuApp) -> [mikui_runtime::NodeId; 3] {
+        let [left, _, right] = children(app).try_into().unwrap();
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        let inner = tree.get(left).unwrap().children[0];
+        let &[first, middle] = tree.get(inner).unwrap().children.as_slice() else {
+            panic!("two labels in first branch");
+        };
+        [first, middle, tree.get(right).unwrap().children[0]]
     }
 
     pub(super) fn multiple_request(
@@ -597,8 +626,8 @@ mod view_host {
             ),
             Mikui::new().child(
                 View::new()
-                    .child(Text::new("sibling"))
-                    .child(View::new().class("p-4").child(Label::new(MIXED))),
+                    .child(View::new().class("p-4 bg-card").child(Text::new("sibling")))
+                    .child(Label::new(MIXED)),
             ),
             Mikui::new().child(
                 View::new()
@@ -617,9 +646,18 @@ mod view_host {
     #[test]
     fn bitmap_only_host_view_uses_ordinary_measurement_and_paint() {
         let (system, spec, lato) = setup(14.0);
-        let app = setup_app(tree(), &system);
-        let request = request(&app.borrow(), &system, [lato, spec.font_id]);
-        assert_fallback(&app, request);
+        let app = setup_app(nested_tree(), &system);
+        let [first, _, _] = nested_leaves(&app.borrow());
+        assert_fallback(
+            &app,
+            RetainedViewLabel {
+                node: first,
+                system: system.clone(),
+                candidates: vec![lato, spec.font_id],
+                direction: ParagraphDirection::Auto,
+                scope: RootLabelScope::default(),
+            },
+        );
     }
 
     #[test]
@@ -630,7 +668,7 @@ mod view_host {
                 View::new()
                     .class("p-4")
                     .child(Label::new(MIXED))
-                    .child(Text::from_markup("<b>rich sibling</b>")),
+                    .child(View::new().child(Text::from_markup("<b>rich sibling</b>"))),
             ),
             &system,
         );
@@ -1113,11 +1151,30 @@ mod shaped {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn host_view_commits_independent_shapes_and_refreshes_them_after_mutation() {
+        check_host_view_shapes(false);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn nested_view_commits_independent_shapes_and_refreshes_them_after_mutation() {
+        check_host_view_shapes(true);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_host_view_shapes(nested: bool) {
+        use mikui_text::shaping::Direction;
         use mikui_wgpu::WgpuApp;
 
         let (system, spec, lato) = setup(14.0);
-        let app = view_host::setup_app(view_host::multiple_tree(), &system);
-        let [first, middle, last] = view_host::children(&app.borrow()).try_into().unwrap();
+        let (app, [first, middle, last]) = if nested {
+            let app = view_host::setup_app(view_host::nested_tree(), &system);
+            let leaves = view_host::nested_leaves(&app.borrow());
+            (app, leaves)
+        } else {
+            let app = view_host::setup_app(view_host::multiple_tree(), &system);
+            let leaves = view_host::children(&app.borrow()).try_into().unwrap();
+            (app, leaves)
+        };
         let (_, baseline) = WgpuApp::update_owner_frame(&app, || {}, || {});
         let ordinary = app.borrow().scene().clone();
         let request = view_host::multiple_request(&system, [lato, spec.font_id]);
@@ -1145,6 +1202,17 @@ mod shaped {
                 let layout = shape.layout();
                 assert_eq!(layout.source(), *source);
                 assert_eq!(layout.source_ranges(), source_ranges(source, oracle));
+                let [paragraph] = layout.plan().paragraphs() else {
+                    panic!("one paragraph");
+                };
+                assert_eq!(
+                    paragraph.direction,
+                    if *node == first {
+                        Direction::Ltr
+                    } else {
+                        Direction::Rtl
+                    }
+                );
                 let spec = LayoutSpec {
                     font_id: spec.font_id,
                     font_size_px: size,
@@ -1165,6 +1233,21 @@ mod shaped {
                 let expected = shape.scene(origin, app.scene().viewport, color).unwrap();
                 let (span, rest) = painted.split_at(expected.primitives.len());
                 assert_eq!(span, expected.primitives);
+                for (bytes, scalars) in layout.source_ranges() {
+                    if &source[bytes.clone()] == " " {
+                        let space = scalars.start as u32;
+                        assert!(layout
+                            .measured()
+                            .runs
+                            .iter()
+                            .flat_map(|run| &run.glyphs)
+                            .any(|glyph| glyph.cluster == space && glyph.x_advance_px > 0.0));
+                        assert!(span.iter().all(|primitive| {
+                            matches!(primitive, Primitive::PositionedText { run, .. }
+                                if run.glyphs.iter().all(|glyph| glyph.cluster != space))
+                        }));
+                    }
+                }
                 painted = rest;
                 if *node == first {
                     assert_eq!(painted[0], ordinary.primitives[1]);
@@ -1214,6 +1297,20 @@ mod shaped {
             middle_shape.layout().measured().runs[0].font_id,
             spec.font_id
         );
+        app.set_retained_view_label(Some(mikui_wgpu::retained_label::RetainedViewLabel {
+            node: middle,
+            system: system.clone(),
+            candidates: vec![lato, spec.font_id],
+            direction: ParagraphDirection::Auto,
+            scope: Default::default(),
+        }));
+        assert!(app.update_frame());
+        assert_eq!(app.shaped_view_label().unwrap().0, middle);
+        assert!(matches!(
+            app.scene().primitives.first(),
+            Some(Primitive::Text(_))
+        ));
+
         app.set_retained_view_labels(None);
         assert!(app.update_frame());
         assert!(app.shaped_view_labels().is_empty());
@@ -1545,13 +1642,18 @@ mod shaped {
 #[path = "common/shaped_frame.rs"]
 mod shaped_frame;
 
-#[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "slug", feature = "gpu-tests")
+))]
 mod gpu {
     use super::*;
+    #[cfg(feature = "gpu-tests")]
     use mikui_wgpu::render::{
         embedded::{EmbeddedColorSpace, EmbeddedRenderer},
         offscreen::OffscreenRenderer,
     };
+    #[cfg(feature = "gpu-tests")]
     pub fn host() -> (OffscreenRenderer, EmbeddedRenderer) {
         #[cfg(target_os = "macos")]
         let backend = wgpu::Backends::METAL;
@@ -1574,6 +1676,7 @@ mod gpu {
         );
         (host, renderer)
     }
+    #[cfg(feature = "gpu-tests")]
     pub fn draw(
         host: &OffscreenRenderer,
         renderer: &mut EmbeddedRenderer,
@@ -1595,10 +1698,11 @@ mod gpu {
         host.read_rgba().unwrap()
     }
 
+    #[cfg(feature = "gpu-tests")]
     #[test]
-    fn multiple_host_labels_match_the_offscreen_reference() {
+    fn nested_host_labels_match_the_offscreen_reference() {
         let (system, spec, lato) = setup(14.0);
-        let app = view_host::setup_app(view_host::multiple_tree(), &system);
+        let app = view_host::setup_app(view_host::nested_tree(), &system);
         let mut app = app.borrow_mut();
         assert!(app.update_frame());
         let ordinary = app.scene().clone();
@@ -1659,8 +1763,8 @@ mod gpu {
     #[test]
     fn wrapped_fallback_moves_the_next_label_out_of_the_guarded_viewport() {
         let (system, spec, lato) = setup(14.0);
-        let app = view_host::setup_app(view_host::multiple_tree(), &system);
-        let [first, middle, last] = view_host::children(&app.borrow()).try_into().unwrap();
+        let app = view_host::setup_app(view_host::nested_tree(), &system);
+        let [first, middle, last] = view_host::nested_leaves(&app.borrow());
         let mut app = app.borrow_mut();
         app.set_retained_view_labels(Some(view_host::multiple_request(
             &system,
@@ -1700,40 +1804,44 @@ mod gpu {
             &ordinary.primitives[1..],
         );
 
-        #[cfg(feature = "slug")]
-        let reference = {
-            let spec = LayoutSpec {
-                font_id: spec.font_id,
-                font_size_px: first.style.font_size_px,
-                line_height_px: first.style.line_height_px,
-                ..Default::default()
-            };
-            let (source, oracle) = CASES[0];
-            let mut reference = super::shaped::reference_at_origin(
-                source,
-                &spec,
-                oracle,
-                first.rect.origin,
-                first.style.color,
-            );
-            reference
-                .primitives
-                .extend_from_slice(&ordinary.primitives[1..]);
-            reference
-        };
+        assert!(first.rect.origin.y < middle.rect.origin.y);
         #[cfg(not(feature = "slug"))]
-        let reference = {
-            let _ = first;
-            assert_eq!(&actual_scene, ordinary);
-            ordinary.clone()
-        };
-        let (host, mut renderer) = host();
-        let expected = draw(&host, &mut renderer, &reference, &*system);
-        let actual = draw(&host, &mut renderer, &actual_scene, &*system);
-        assert!(actual.chunks_exact(4).any(|pixel| pixel[0] < 240));
-        super::shaped_frame::assert_same_frame(&expected, &actual);
+        assert_eq!(&actual_scene, ordinary);
+
+        #[cfg(feature = "gpu-tests")]
+        {
+            #[cfg(feature = "slug")]
+            let reference = {
+                let spec = LayoutSpec {
+                    font_id: spec.font_id,
+                    font_size_px: first.style.font_size_px,
+                    line_height_px: first.style.line_height_px,
+                    ..Default::default()
+                };
+                let (source, oracle) = CASES[0];
+                let mut reference = super::shaped::reference_at_origin(
+                    source,
+                    &spec,
+                    oracle,
+                    first.rect.origin,
+                    first.style.color,
+                );
+                reference
+                    .primitives
+                    .extend_from_slice(&ordinary.primitives[1..]);
+                reference
+            };
+            #[cfg(not(feature = "slug"))]
+            let reference = ordinary.clone();
+            let (host, mut renderer) = host();
+            let expected = draw(&host, &mut renderer, &reference, &*system);
+            let actual = draw(&host, &mut renderer, &actual_scene, &*system);
+            assert!(actual.chunks_exact(4).any(|pixel| pixel[0] < 240));
+            super::shaped_frame::assert_same_frame(&expected, &actual);
+        }
     }
 
+    #[cfg(feature = "gpu-tests")]
     #[test]
     fn explicit_whole_source_bitmap_degradation_remains_visible_in_both_lanes() {
         let (host, mut renderer) = host();
