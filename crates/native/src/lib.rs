@@ -76,6 +76,10 @@ use macos as platform;
 /// Opt-in AppKit window ownership for applications with a main-thread host loop.
 #[cfg(target_os = "macos")]
 pub mod appkit {
+    pub use crate::macos::input::{
+        AppKitInput, AppKitInputSession, AppKitInputSessionId, AppKitInputSnapshot,
+        AppKitModifiers, AppKitPointerPosition, AppKitScrollDelta, AppKitWindowId,
+    };
     pub use crate::macos::window::{
         AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
         AccessibilityRole, AppKitContentView, AppKitWindow, WindowMetrics,

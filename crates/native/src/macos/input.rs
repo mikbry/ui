@@ -1,0 +1,297 @@
+use super::{
+    assert_main_thread, from_objc_bool, objc_msgSend, sel, send0, send0_rect, Id, ObjcBool, Sel,
+};
+use crate::appkit::AppKitWindow;
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::ptr::{self, NonNull};
+
+/// The AppKit window number carried by an input snapshot.
+///
+/// AppKit can reuse window numbers. Use the session identity as well when
+/// deciding whether a snapshot still belongs to an attachment.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct AppKitWindowId(isize);
+
+/// A process-unique input session, renewed after focus loss.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct AppKitInputSessionId(u64);
+
+impl AppKitInputSessionId {
+    fn next() -> Self {
+        // Only the AppKit main thread can create or use an input attachment.
+        thread_local! {
+            static NEXT: Cell<u64> = const { Cell::new(1) };
+        }
+        NEXT.with(|next| {
+            let id = next.get();
+            next.set(
+                id.checked_add(1)
+                    .expect("AppKit input session IDs exhausted"),
+            );
+            Self(id)
+        })
+    }
+}
+
+/// Modifier flags as reported by AppKit at event capture time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AppKitModifiers(usize);
+
+impl AppKitModifiers {
+    /// The original `NSEventModifierFlags`, including device-specific flags.
+    pub fn bits(self) -> usize {
+        self.0
+    }
+
+    /// Whether either Shift key was held.
+    pub fn shift(self) -> bool {
+        self.0 & (1 << 17) != 0
+    }
+
+    /// Whether either Command key was held.
+    pub fn command(self) -> bool {
+        self.0 & (1 << 20) != 0
+    }
+}
+
+/// Content-view position and backing scale captured in the same main-thread turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppKitPointerPosition {
+    /// Coordinates in AppKit points, relative to the top-left of the content
+    /// view bounds. Coordinates may lie outside those bounds during a drag.
+    pub logical: [f64; 2],
+    /// Backing pixels per AppKit point.
+    pub scale_factor: f64,
+}
+
+impl AppKitPointerPosition {
+    /// Content-relative coordinates in backing pixels.
+    pub fn backing(self) -> [f64; 2] {
+        self.logical
+            .map(|coordinate| coordinate * self.scale_factor)
+    }
+}
+
+/// Both axes of a native wheel event, with AppKit's signs preserved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AppKitScrollDelta {
+    /// Coarse wheel movement in line units.
+    Lines([f64; 2]),
+    /// Precise movement in logical AppKit points, independent of backing scale.
+    Points([f64; 2]),
+}
+
+/// The supported AppKit input event payloads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum AppKitInput {
+    PointerMoved {
+        position: AppKitPointerPosition,
+    },
+    PointerButton {
+        position: AppKitPointerPosition,
+        /// AppKit button number (0 for primary, 1 for secondary).
+        button: isize,
+        pressed: bool,
+    },
+    Scroll {
+        position: AppKitPointerPosition,
+        delta: AppKitScrollDelta,
+    },
+    Key {
+        /// Hardware virtual key code independent of keyboard layout.
+        code: u16,
+        pressed: bool,
+        repeat: bool,
+    },
+    ModifiersChanged,
+}
+
+/// Owned input data that can outlive the host's native event and autorelease pool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppKitInputSnapshot {
+    window: AppKitWindowId,
+    session: AppKitInputSessionId,
+    modifiers: AppKitModifiers,
+    input: AppKitInput,
+}
+
+impl AppKitInputSnapshot {
+    pub fn window_id(&self) -> AppKitWindowId {
+        self.window
+    }
+
+    pub fn session_id(&self) -> AppKitInputSessionId {
+        self.session
+    }
+
+    pub fn modifiers(&self) -> AppKitModifiers {
+        self.modifiers
+    }
+
+    pub fn input(&self) -> AppKitInput {
+        self.input
+    }
+}
+
+/// A main-thread input attachment to an owned window.
+///
+/// The host captures events synchronously at ingress while their native
+/// objects are alive, before queueing Rust snapshots or letting AppKit handle
+/// the event. The host chooses which events to offer and owns native dispatch.
+/// Call [Self::focus_lost] when the window resigns key or the input target is
+/// disabled, and [Self::focus_gained] when it should accept input again.
+/// Use [Self::accepts] when delivering queued snapshots.
+pub struct AppKitInputSession<'window> {
+    window: &'window AppKitWindow,
+    active: Option<AppKitInputSessionId>,
+}
+
+impl AppKitWindow {
+    /// Attach an active input session to this window. Hosts attaching before
+    /// the window is ready for input can suspend it with `focus_lost`.
+    pub fn input_session(&self) -> AppKitInputSession<'_> {
+        AppKitInputSession {
+            window: self,
+            active: Some(AppKitInputSessionId::next()),
+        }
+    }
+}
+
+impl AppKitInputSession<'_> {
+    /// Suspend input and invalidate all snapshots from this focus session.
+    /// Returns whether a session was active.
+    pub fn focus_lost(&mut self) -> bool {
+        self.active.take().is_some()
+    }
+
+    /// Resume input with a fresh identity. Repeated gain calls are idempotent.
+    pub fn focus_gained(&mut self) {
+        if !self.window.is_closed() {
+            self.active.get_or_insert_with(AppKitInputSessionId::next);
+        }
+    }
+
+    /// Whether this snapshot still belongs to the active window and session.
+    pub fn accepts(&self, snapshot: &AppKitInputSnapshot) -> bool {
+        self.active == Some(snapshot.session) && self.window_id() == Some(snapshot.window)
+    }
+
+    /// Copy a supported event targeted at this window. A null event returns
+    /// `None`, as do foreign events, unsupported types and inactive windows.
+    ///
+    /// # Safety
+    ///
+    /// Call on the AppKit main thread. A non-null pointer must refer to a live
+    /// `NSEvent` for the duration of this call. Use the event at ingress, while
+    /// the host still knows the window and focus session that received it.
+    pub unsafe fn snapshot(&self, event: *mut c_void) -> Option<AppKitInputSnapshot> {
+        assert_main_thread();
+        let event = NonNull::new(event)?.as_ptr();
+        let session = self.active?;
+        let window = self.window_id()?;
+        if unsafe { send0::<isize>(event, sel("windowNumber")) } != window.0 {
+            return None;
+        }
+        let kind: usize = unsafe { send0(event, sel("type")) };
+        let input = match kind {
+            // NSEventType mouse moved and left/right/other mouse dragged.
+            5 | 6 | 7 | 27 => AppKitInput::PointerMoved {
+                position: unsafe { self.position(event) },
+            },
+            1..=4 | 25 | 26 => AppKitInput::PointerButton {
+                position: unsafe { self.position(event) },
+                button: match kind {
+                    1 | 2 => 0,
+                    3 | 4 => 1,
+                    _ => unsafe { send0(event, sel("buttonNumber")) },
+                },
+                pressed: matches!(kind, 1 | 3 | 25),
+            },
+            22 => {
+                let position = unsafe { self.position(event) };
+                let delta = unsafe {
+                    let axes = [
+                        send0(event, sel("scrollingDeltaX")),
+                        send0(event, sel("scrollingDeltaY")),
+                    ];
+                    if from_objc_bool(send0(event, sel("hasPreciseScrollingDeltas"))) {
+                        AppKitScrollDelta::Points(axes)
+                    } else {
+                        AppKitScrollDelta::Lines(axes)
+                    }
+                };
+                AppKitInput::Scroll { position, delta }
+            }
+            10 | 11 => AppKitInput::Key {
+                code: unsafe { send0(event, sel("keyCode")) },
+                pressed: kind == 10,
+                repeat: kind == 10 && unsafe { from_objc_bool(send0(event, sel("isARepeat"))) },
+            },
+            12 => AppKitInput::ModifiersChanged,
+            _ => return None,
+        };
+        let modifiers = AppKitModifiers(unsafe { send0(event, sel("modifierFlags")) });
+        Some(AppKitInputSnapshot {
+            window,
+            session,
+            modifiers,
+            input,
+        })
+    }
+
+    /// The current native window identity, if it has a window number and is open.
+    pub fn window_id(&self) -> Option<AppKitWindowId> {
+        if self.window.is_closed() {
+            return None;
+        }
+        let number = unsafe { send0::<isize>(self.window.as_raw().as_ptr(), sel("windowNumber")) };
+        (number > 0).then_some(AppKitWindowId(number))
+    }
+
+    unsafe fn position(&self, event: Id) -> AppKitPointerPosition {
+        let view = self.window.content_view().as_raw().as_ptr();
+        unsafe {
+            let from_window: Point = send0(event, sel("locationInWindow"));
+            let convert: unsafe extern "C" fn(Id, Sel, Point, Id) -> Point =
+                std::mem::transmute(objc_msgSend as *const ());
+            let point = convert(
+                view,
+                sel("convertPoint:fromView:"),
+                from_window,
+                ptr::null_mut(),
+            );
+            let bounds = send0_rect(view, sel("bounds"));
+            let y = point.y - bounds.y;
+            let flipped = from_objc_bool(send0::<ObjcBool>(view, sel("isFlipped")));
+            AppKitPointerPosition {
+                logical: [
+                    point.x - bounds.x,
+                    if flipped { y } else { bounds.height - y },
+                ],
+                scale_factor: send0(self.window.as_raw().as_ptr(), sel("backingScaleFactor")),
+            }
+        }
+    }
+}
+
+#[repr(C)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppKitPointerPosition;
+
+    #[test]
+    fn backing_position_scales_both_logical_axes() {
+        let position = AppKitPointerPosition {
+            logical: [12.5, -31.25],
+            scale_factor: 2.0,
+        };
+        assert_eq!(position.backing(), [25.0, -62.5]);
+    }
+}

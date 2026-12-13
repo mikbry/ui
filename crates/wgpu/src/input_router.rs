@@ -138,6 +138,10 @@ use crate::pointer::{hit_entry, ClickHit, PointerState};
 use crate::types::Rect;
 use crate::walker::HitTestEntry;
 
+/// Adapter for an owned AppKit window and host event loop.
+#[cfg(target_os = "macos")]
+pub mod appkit;
+
 /// Backend-neutral physical-key identity (#385): just enough for
 /// [`InputRouter::route_keyboard`]'s own decisions — telling Escape and
 /// Tab apart from everything else — plus a stable identity for

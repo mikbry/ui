@@ -5,6 +5,29 @@ for its window lifetime, content metrics and coalesced redraw notifications.
 The probe drives application launch and event dispatch, attaches its own
 rendering child, and drops the WGPU surface before the child and window.
 
+## Owned-window input
+
+```sh
+cargo run --locked -p appkit-surface-probe --no-default-features -- --input-interactive
+```
+
+Move the pointer, click, scroll, or press keys and modifiers in the window
+to see the owned snapshots. The host captures each event in its AppKit pump
+and dispatches the original through `NSApplication`.
+
+Create an attachment with `AppKitWindow::input_session()`. Offer the live
+`NSEvent` to `snapshot` on the main thread, before dispatch or queueing, and
+use `accepts` when delivering a queued snapshot. Notify the attachment when
+the host's input target loses or gains focus. On focus loss or attachment
+replacement, queued snapshots from the previous session become stale.
+
+WGPU hosts can use `mikui_wgpu::input_router::appkit::AppKitInputRouter`
+to check the session and route into the existing pointer/key handling in
+one call. Pass the current hit entries and use the verdict to decide what
+the host handles. Scroll snapshots carry both axes and distinguish line
+units from logical points. The host applies its scroll policy using the
+captured top-left position and observes the original AppKit scroll signs.
+
 ## Host-owned view attachment proof
 
 ```sh
