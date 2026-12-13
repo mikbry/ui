@@ -1,5 +1,13 @@
 # mikui-web component recipes
 
+## Readable sRGB WebGPU canvas (#464)
+
+With the `webgpu` feature, `canvas::mount_with_render_mode` accepts
+`CanvasRenderMode::ReadableSrgb` for an opaque SDR canvas. It blends in linear
+light and preserves the near-black Card halo through presentation. The
+[canvas guide](../../docs/studies/precision-464/production-canvas.md) covers
+theme setup, fallback behavior, and the Chrome screenshot check.
+
 ## Owned Generic Dialog (#597)
 
 `dialog::WebDialog` mounts the shared headless Dialog policy as a native modal

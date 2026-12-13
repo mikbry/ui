@@ -3737,7 +3737,6 @@ fn create_msaa_color_view(
 /// (intermediate texture + sampler + `encode_srgb` uniform). The pass is always
 /// single-sampled — MSAA lives in the intermediate, already resolved by the
 /// time the present pass runs.
-#[cfg(not(target_arch = "wasm32"))]
 fn build_present_pipeline(
     device: &wgpu::Device,
     surface_format: wgpu::TextureFormat,
@@ -3812,7 +3811,6 @@ fn build_present_pipeline(
     (pipeline, bind_group_layout)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("mikui-wgpu Present Sampler"),
@@ -3829,14 +3827,12 @@ fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
 
 /// Packs present.wgsl's 16-byte uniform. The first flag selects shader-side
 /// sRGB encoding. The second enables alpha-aware encoding on sRGB attachments.
-#[cfg(not(target_arch = "wasm32"))]
 fn present_flags_bytes(surface_is_srgb: bool, transparent: bool) -> [u32; 4] {
     [u32::from(!surface_is_srgb), u32::from(transparent), 0, 0]
 }
 
 /// Fixed for the surface's lifetime. See [`present_flags_bytes`] for the
 /// uniform's layout contract.
-#[cfg(not(target_arch = "wasm32"))]
 fn create_present_flags_buffer(
     device: &wgpu::Device,
     surface_is_srgb: bool,
@@ -3850,7 +3846,6 @@ fn create_present_flags_buffer(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn create_present_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -3877,6 +3872,10 @@ fn create_present_bind_group(
         ],
     })
 }
+
+/// Single-sample, readable sRGB storage for an opaque SDR browser canvas.
+#[cfg(target_arch = "wasm32")]
+pub mod browser_present;
 
 /// #496: `local_pos`/`rect_size`/`corner_radii`/`stroke_width`/`aa_mode`
 /// feed `ui_triangles.wgsl`'s per-fragment rounded-rect SDF coverage test —

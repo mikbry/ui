@@ -1,13 +1,17 @@
-//! Isolated #464 fixture. All format/MSAA interception lives in the study JS.
-//! The production canvas host, tokens and renderer defaults are unchanged.
+//! Card fixture shared by the #464 study and the public canvas API smoke.
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use mikui_core::components::Mikui;
-    use mikui_wgpu::types::{CornerRadii, Point, Quad, Rect, Size};
-    use mikui_wgpu::{Color, WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+    use mikui_web::canvas::{CanvasHandle, CanvasRenderMode};
+    use mikui_wgpu::types::{CornerRadii, Point, Quad, Rect, Size, Text, TextStyle};
+    use mikui_wgpu::{Color, WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuTheme};
     use wasm_bindgen::prelude::*;
 
-    struct Probe;
+    struct Probe {
+        shadow: bool,
+        feature_witnesses: bool,
+        opacity_layer: bool,
+    }
 
     impl WgpuRenderable for Probe {
         fn type_name(&self) -> &str {
@@ -21,11 +25,12 @@ mod browser {
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
             let rect = |x, y, w, h| Rect::new(Point::new(x, y), Size::new(w, h));
-            mikui_wgpu::components::card(
-                ctx.scene,
-                rect(16.0, 16.0, 112.0, 72.0),
-                ctx.theme.card_elevated(),
-            );
+            let style = if self.shadow {
+                ctx.theme.card_elevated()
+            } else {
+                ctx.theme.card()
+            };
+            mikui_wgpu::components::card(ctx.scene, rect(16.0, 16.0, 112.0, 72.0), style);
             let mut quad = |rect, fill| {
                 ctx.scene.quad(Quad {
                     rect,
@@ -44,30 +49,68 @@ mod browser {
                 Color::rgba(1.0, 1.0, 1.0, 0.5),
             );
             quad(rect(80.0, 104.0, 24.0, 16.0), Color::rgb(0.5, 0.5, 0.5));
+            if self.feature_witnesses {
+                ctx.scene.text(Text {
+                    rect: rect(136.0, 24.0, 52.0, 24.0),
+                    content: "Card".into(),
+                    style: TextStyle {
+                        font_size_px: 18.0,
+                        line_height_px: 24.0,
+                        ..ctx.theme.body_style()
+                    },
+                });
+            }
+            if self.opacity_layer {
+                let area = rect(144.0, 80.0, 24.0, 24.0);
+                ctx.scene.push_layer_with_opacity(area, 0.0);
+                ctx.scene.quad(Quad {
+                    rect: area,
+                    fill: Color::rgb(1.0, 0.0, 0.0),
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                });
+                ctx.scene.pop_layer();
+            }
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
 
-    #[wasm_bindgen]
-    pub async fn mount(canvas: web_sys::HtmlCanvasElement, dark: bool) -> Result<(), JsValue> {
+    fn probe_app(probe: Probe) -> (Mikui, mikui_wgpu::WgpuRendererRegistry) {
         let mut core = Mikui::new();
         let root = core.tree().root();
         core.tree_mut()
             .push_custom(root, "precision-464", serde_json::Value::Null, "w-48 h-32")
             .unwrap();
         let mut registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
-        registry.register(Probe);
-        let theme = if dark {
-            mikui_wgpu::WgpuTheme::dark()
+        registry.register(probe);
+        (core, registry)
+    }
+
+    fn theme(dark: bool, opaque: bool) -> WgpuTheme {
+        let mut theme = if dark {
+            WgpuTheme::dark()
         } else {
-            mikui_wgpu::WgpuTheme::light()
+            WgpuTheme::light()
         };
+        if opaque {
+            theme.tokens.surface = theme.tokens.surface.with_alpha(1.0);
+        }
+        theme
+    }
+
+    #[wasm_bindgen]
+    pub async fn mount(canvas: web_sys::HtmlCanvasElement, dark: bool) -> Result<(), JsValue> {
+        let (core, registry) = probe_app(Probe {
+            shadow: true,
+            feature_witnesses: false,
+            opacity_layer: false,
+        });
         // Keep the handle alive for the lifetime of this disposable page.
         let handle = mikui_web::canvas::mount(
             canvas,
             core,
             registry,
-            theme,
+            theme(dark, false),
             Box::new(mikui_text::BitmapTextSystem::new()),
             None,
             None,
@@ -76,5 +119,76 @@ mod browser {
         .await?;
         std::mem::forget(handle);
         Ok(())
+    }
+
+    #[wasm_bindgen]
+    pub struct ProductionProbe(CanvasHandle);
+
+    #[wasm_bindgen]
+    impl ProductionProbe {
+        pub fn uses_readable_srgb(&self) -> bool {
+            self.0.active_render_mode() == CanvasRenderMode::ReadableSrgb
+        }
+
+        pub fn set_theme(&self, dark: bool, opaque: bool) {
+            self.0.set_theme(theme(dark, opaque));
+        }
+
+        pub fn slug_bytes(&self) -> usize {
+            self.0.debug_last_frame_slug_bytes()
+        }
+    }
+
+    #[wasm_bindgen]
+    pub async fn mount_production(
+        canvas: web_sys::HtmlCanvasElement,
+        readable: bool,
+        shadow: bool,
+        opacity_layer: bool,
+        slug: bool,
+    ) -> Result<ProductionProbe, JsValue> {
+        let (core, registry) = probe_app(Probe {
+            shadow,
+            feature_witnesses: true,
+            opacity_layer,
+        });
+        let (text_system, font): (Box<dyn mikui_text::TextSystem>, _) = if slug {
+            const ABEL: &[u8] =
+                include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+            let mut text = mikui_text::CompositeTextSystem::new();
+            let font = text
+                .register_sfnt_face(std::sync::Arc::from(ABEL), 0)
+                .unwrap();
+            (Box::new(text), Some(font))
+        } else {
+            (Box::new(mikui_text::BitmapTextSystem::new()), None)
+        };
+        let handle = if readable {
+            mikui_web::canvas::mount_with_render_mode(
+                canvas,
+                core,
+                registry,
+                theme(true, true),
+                text_system,
+                font,
+                None,
+                None,
+                CanvasRenderMode::ReadableSrgb,
+            )
+            .await?
+        } else {
+            mikui_web::canvas::mount(
+                canvas,
+                core,
+                registry,
+                theme(true, true),
+                text_system,
+                font,
+                None,
+                None,
+            )
+            .await?
+        };
+        Ok(ProductionProbe(handle))
     }
 }

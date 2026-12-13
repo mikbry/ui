@@ -152,12 +152,13 @@ use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
 use mikui_wgpu::confirm_dialog::ConfirmDialogController;
+use mikui_wgpu::render::browser_present::OpaqueSrgbPresent;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
     text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit, walk_app_tree_windowed,
     ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
-    PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
-    WheelDelta,
+    PointerState, Primitive, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry,
+    WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -187,6 +188,43 @@ impl From<CanvasError> for JsValue {
     }
 }
 
+/// Color storage policy requested at mount time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CanvasRenderMode {
+    /// Draw directly into the browser canvas using its existing blend policy.
+    #[default]
+    Direct,
+    /// Blend in linear light using a readable, sRGB-encoded intermediate,
+    /// then present to an opaque SDR canvas. See [`mount_with_render_mode`].
+    ReadableSrgb,
+}
+
+struct ReadableCanvas {
+    renderer: EmbeddedRenderer,
+    present: OpaqueSrgbPresent,
+}
+
+fn supports_readable_srgb(
+    config: &wgpu::SurfaceConfiguration,
+    features: wgpu::TextureFormatFeatures,
+) -> bool {
+    // The browser WebGPU backend maps Auto to an opaque canvas.
+    matches!(
+        config.alpha_mode,
+        wgpu::CompositeAlphaMode::Auto | wgpu::CompositeAlphaMode::Opaque
+    ) && matches!(
+        config.color_space,
+        wgpu::SurfaceColorSpace::Auto | wgpu::SurfaceColorSpace::Srgb
+    ) && matches!(
+        config.format,
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+    ) && features.allowed_usages.contains(OpaqueSrgbPresent::USAGE)
+        && features.flags.contains(
+            wgpu::TextureFormatFeatureFlags::BLENDABLE
+                | wgpu::TextureFormatFeatureFlags::FILTERABLE,
+        )
+}
+
 /// The self-referencing `Rc<RefCell<Option<Closure>>>` cell
 /// [`CanvasApp::arm_focus_ring_fade_frame`]/[`focus_ring_fade_frame_tick`]
 /// share to keep a recursive `requestAnimationFrame` loop's own `Closure`
@@ -205,6 +243,8 @@ struct CanvasApp {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: EmbeddedRenderer,
+    readable: Option<ReadableCanvas>,
+    active_render_mode: CanvasRenderMode,
     core: mikui_core::components::Mikui,
     registry: WgpuRendererRegistry,
     text_system: Box<dyn TextSystem>,
@@ -842,12 +882,12 @@ impl CanvasApp {
     /// definite `height` to pair it with) still hits the loop above on
     /// that very first render, so it isn't a substitute for the pairing.
     fn rebuild_and_render(&mut self) {
-        if let Some(scene) = self.rebuild_scene() {
-            self.draw(&scene);
+        if let Some((scene, mode)) = self.rebuild_scene() {
+            self.draw(&scene, mode);
         }
     }
 
-    fn rebuild_scene(&mut self) -> Option<Scene> {
+    fn rebuild_scene(&mut self) -> Option<(Scene, CanvasRenderMode)> {
         if self.logical_size.0 <= 0.0 || self.logical_size.1 <= 0.0 {
             return None;
         }
@@ -939,7 +979,12 @@ impl CanvasApp {
                 delta
             }
         };
-        let options = WalkOptions {
+        let mut mode = if self.readable.is_some() && self.theme.tokens.surface.a == 1.0 {
+            CanvasRenderMode::ReadableSrgb
+        } else {
+            CanvasRenderMode::Direct
+        };
+        let mut options = WalkOptions {
             viewport,
             theme: self.theme,
             text_system: self.text_system.as_ref(),
@@ -965,29 +1010,37 @@ impl CanvasApp {
             // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
             // comment for how `self.focused_node` gets set.
             focused_node: self.focused_node,
-            // #506 review round 6: this renderer never clears the host's
-            // canvas (`EmbeddedRenderer`, ADR 0007 "borrowed, never
-            // owned" — `wgpu::LoadOp::Load`, nothing drawn) — whatever
-            // the host page painted behind it stays there, genuinely
-            // unknowable here. `None` lets `WalkOptions::root_backdrop`'s
-            // own fallback apply instead of guessing.
+            // Keep the canvas walker's existing backdrop policy in both modes.
             root_backdrop: None,
-            // #506 review round 8: the real space this renderer's own UI
-            // pipeline blends in — whatever `EmbeddedColorSpace` `mount`
-            // actually built `self.renderer` with (`surface_format.
-            // is_srgb()`, below) — not a hardcoded assumption.
-            blend_space: self.renderer.color_space().into(),
+            blend_space: match mode {
+                CanvasRenderMode::Direct => self.renderer.color_space().into(),
+                CanvasRenderMode::ReadableSrgb => EmbeddedColorSpace::Linear.into(),
+            },
         };
-        let output =
+        let output = loop {
             match walk_app_tree_windowed(self.core.tree_mut(), &self.registry, &options, None) {
-                Ok((output, _)) => output,
+                Ok((output, _)) => {
+                    // Linear group opacity is native-only. Walk again in the
+                    // direct blend space so custom layers keep their usual paint.
+                    if mode == CanvasRenderMode::ReadableSrgb
+                        && output.scene.primitives.iter().any(|primitive| {
+                            matches!(primitive, Primitive::PushLayer(_) | Primitive::PopLayer)
+                        })
+                    {
+                        mode = CanvasRenderMode::Direct;
+                        options.blend_space = self.renderer.color_space().into();
+                        continue;
+                    }
+                    break output;
+                }
                 Err(err) => {
                     web_sys::console::error_1(
                         &format!("mikui-web canvas: walk_app_tree: {err}").into(),
                     );
                     return None;
                 }
-            };
+            }
+        };
         self.hit_tests = output.hit_tests;
         // #445 follow-up (codex review): must run against *this* walk's
         // fresh `hit_tests`, not the previous frame's — unlike the native
@@ -1114,7 +1167,7 @@ impl CanvasApp {
         // scenario — is every pre-#385 frame.
         let mut scene = output.scene;
         self.confirm_dialog.render(&mut scene, &self.theme);
-        Some(scene)
+        Some((scene, mode))
     }
 
     /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
@@ -1137,7 +1190,7 @@ impl CanvasApp {
         let _ = self.canvas.style().set_property("cursor", css);
     }
 
-    fn draw(&mut self, scene: &Scene) {
+    fn draw(&mut self, scene: &Scene, mode: CanvasRenderMode) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -1163,28 +1216,38 @@ impl CanvasApp {
                 label: Some("mikui-web canvas encoder"),
             });
 
-        // `EmbeddedRenderer::render_into` always `LoadOp::Load`s its target
-        // (it composites after a host's own 3D scene) — this path has no
-        // scene behind it, so it clears first in its own short-lived pass.
-        // A plain `<canvas>` surface stores raw (non-sRGB) bytes directly
-        // with no hardware OETF, so the clear value is the theme's authored
-        // sRGB-space color as-is, not `Color::to_linear_rgba()` (that
-        // conversion is for the *native* path's linear intermediate target,
-        // which this embedded path does not have).
-        let clear = self.theme.tokens.surface;
+        let physical = (self.config.width, self.config.height);
+        let mut readable = self
+            .readable
+            .as_mut()
+            .filter(|_| mode == CanvasRenderMode::ReadableSrgb);
+        let (renderer, target) = match &mut readable {
+            Some(readable) => (
+                &mut readable.renderer,
+                readable.present.target(&self.device, physical),
+            ),
+            None => (&mut self.renderer, &view),
+        };
+        let surface = self.theme.tokens.surface;
+        let [r, g, b, a] = match mode {
+            CanvasRenderMode::Direct => [surface.r, surface.g, surface.b, surface.a],
+            CanvasRenderMode::ReadableSrgb => surface.to_linear_rgba(),
+        };
+
+        // EmbeddedRenderer loads its target. Initialize it before drawing.
         {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mikui-web canvas clear"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: clear.r as f64,
-                            g: clear.g as f64,
-                            b: clear.b as f64,
-                            a: clear.a as f64,
+                            r: r as f64,
+                            g: g as f64,
+                            b: b as f64,
+                            a: a as f64,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -1196,19 +1259,22 @@ impl CanvasApp {
             });
         }
 
-        let physical = (self.config.width, self.config.height);
-        self.renderer.render_into(
+        renderer.render_into(
             &self.device,
             &self.queue,
             &mut encoder,
-            &view,
+            target,
             physical,
             scene,
             self.text_system.as_ref(),
         );
 
+        if let Some(readable) = readable {
+            readable.present.present(&mut encoder, &view);
+        }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
+        self.active_render_mode = mode;
     }
 
     /// `css_width`/`css_height` arrive from whatever the `<canvas>`
@@ -5543,6 +5609,11 @@ pub struct CanvasHandle {
 }
 
 impl CanvasHandle {
+    /// Storage mode used by the most recently presented frame.
+    pub fn active_render_mode(&self) -> CanvasRenderMode {
+        self.inner.borrow().active_render_mode
+    }
+
     /// Swap the active [`WgpuTheme`] and redraw. `mikui-wgpu` has no
     /// built-in light/dark pair — the caller supplies whichever
     /// [`WgpuTheme`] its own UI toggle selected.
@@ -5585,17 +5656,17 @@ impl CanvasHandle {
         self.inner.borrow().slug_font_id.is_some()
     }
 
-    /// Test/debug introspection only — the Slug-lane GPU buffer bytes the
-    /// most recent frame actually allocated (#374), via
-    /// [`mikui_wgpu::EmbeddedRenderer::last_frame_slug_bytes`]. Unlike
-    /// [`Self::debug_has_slug_font`] (which only reports whether a font
-    /// *id was selected*, true as soon as [`mount`]'s caller passes one,
-    /// before a single frame has drawn), this is `0` until a scene with at
-    /// least one real Slug glyph has actually gone through
-    /// `EmbeddedRenderer::render_into` — proof that `slug_font_id`'s
-    /// effect reached the GPU, not just that it was set.
+    /// Debug counter for Slug GPU buffer bytes allocated by the last submitted
+    /// frame, via [`mikui_wgpu::EmbeddedRenderer::last_frame_slug_bytes`].
+    /// Component paths and glyphs both contribute, so this counter can be
+    /// nonzero when [`Self::debug_has_slug_font`] is false.
     pub fn debug_last_frame_slug_bytes(&self) -> usize {
-        self.inner.borrow().renderer.last_frame_slug_bytes()
+        let app = self.inner.borrow();
+        match (&app.readable, app.active_render_mode) {
+            (Some(readable), CanvasRenderMode::ReadableSrgb) => &readable.renderer,
+            _ => &app.renderer,
+        }
+        .last_frame_slug_bytes()
     }
 
     /// Test/debug introspection only — whether the keyboard Tab-focus
@@ -5873,6 +5944,47 @@ pub async fn mount(
     slug_font_id_bold: Option<FontId>,
     slug_font_id_medium: Option<FontId>,
 ) -> Result<CanvasHandle, CanvasError> {
+    mount_with_render_mode(
+        canvas,
+        core,
+        registry,
+        theme,
+        text_system,
+        slug_font_id,
+        slug_font_id_bold,
+        slug_font_id_medium,
+        CanvasRenderMode::Direct,
+    )
+    .await
+}
+
+/// Mounts a canvas as in [`mount`] with an explicit color storage policy.
+///
+/// [`CanvasRenderMode::ReadableSrgb`] uses single-sample sRGB storage for the
+/// whole frame. Shaders output linear color and blending happens in linear
+/// light. The present shader samples the decoded texture and encodes RGB once
+/// for the canvas's plain UNORM SDR sRGB surface.
+///
+/// An unsupported surface or attachment falls back to [`CanvasRenderMode::Direct`].
+/// A non-opaque theme surface or a scene requiring explicit opacity layers
+/// also uses direct rendering for that frame. Set an opaque theme's surface
+/// with `theme.tokens.surface = theme.tokens.surface.with_alpha(1.0)` to use
+/// the built-in dark palette on this path. Theme changes can restore sRGB
+/// rendering. The canvas keeps its existing alpha configuration and backdrop
+/// policy, including skipping backdrop blur. Use
+/// [`CanvasHandle::active_render_mode`] to see which path was used.
+#[allow(clippy::too_many_arguments)] // The mount arguments plus the storage policy.
+pub async fn mount_with_render_mode(
+    canvas: HtmlCanvasElement,
+    core: mikui_core::components::Mikui,
+    registry: WgpuRendererRegistry,
+    theme: WgpuTheme,
+    text_system: Box<dyn TextSystem>,
+    slug_font_id: Option<FontId>,
+    slug_font_id_bold: Option<FontId>,
+    slug_font_id_medium: Option<FontId>,
+    render_mode: CanvasRenderMode,
+) -> Result<CanvasHandle, CanvasError> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -5945,17 +6057,23 @@ pub async fn mount(
     // a click actually focuses a `TextField`.
     canvas.set_tab_index(0);
 
-    let mut renderer = EmbeddedRenderer::new(&device, surface_format, color_space);
-    // #374: sticky renderer state, same as the native
-    // `WgpuApp::rebuild_scene_from_tree`'s own `renderer.set_slug_font` call
-    // — selects which registered face (if any) component text draws
-    // through. `None` keeps `EmbeddedRenderer`'s pre-#374 bitmap-only
-    // default.
-    renderer.set_slug_font(slug_font_id);
-    // #434: the bold/medium-weight counterparts — a no-op when the caller
-    // passes `None`, same as `slug_font_id` itself above.
-    renderer.set_slug_font_bold(slug_font_id_bold);
-    renderer.set_slug_font_medium(slug_font_id_medium);
+    let make_renderer = |format, color_space| {
+        let mut renderer = EmbeddedRenderer::new(&device, format, color_space);
+        renderer.set_slug_font(slug_font_id);
+        renderer.set_slug_font_bold(slug_font_id_bold);
+        renderer.set_slug_font_medium(slug_font_id_medium);
+        renderer
+    };
+    let renderer = make_renderer(surface_format, color_space);
+    let readable = (render_mode == CanvasRenderMode::ReadableSrgb
+        && supports_readable_srgb(
+            &config,
+            adapter.get_texture_format_features(OpaqueSrgbPresent::FORMAT),
+        ))
+    .then(|| ReadableCanvas {
+        renderer: make_renderer(OpaqueSrgbPresent::FORMAT, EmbeddedColorSpace::Linear),
+        present: OpaqueSrgbPresent::new(&device, surface_format),
+    });
 
     let app = CanvasApp {
         canvas: canvas.clone(),
@@ -5964,6 +6082,8 @@ pub async fn mount(
         queue,
         config,
         renderer,
+        readable,
+        active_render_mode: CanvasRenderMode::Direct,
         core,
         registry,
         text_system,
@@ -6721,6 +6841,52 @@ mod tests {
     // function with no real `web_sys`/DOM/GPU call, so `wasm-pack test
     // --node crates/web --features webgpu` is what actually runs them
     // (confirmed empirically, #391 review).
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn readable_srgb_requires_an_opaque_sdr_surface_and_readable_blendable_storage() {
+        use wgpu::{
+            CompositeAlphaMode, SurfaceColorSpace, TextureFormat, TextureFormatFeatureFlags,
+        };
+        let mut config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: TextureFormat::Bgra8Unorm,
+            color_space: SurfaceColorSpace::Auto,
+            width: 192,
+            height: 128,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: CompositeAlphaMode::Auto,
+            view_formats: vec![],
+        };
+        let features =
+            TextureFormat::Rgba8UnormSrgb.guaranteed_format_features(wgpu::Features::empty());
+        assert!(supports_readable_srgb(&config, features));
+        config.format = TextureFormat::Rgba8Unorm;
+        assert!(supports_readable_srgb(&config, features));
+        config.alpha_mode = CompositeAlphaMode::PreMultiplied;
+        assert!(!supports_readable_srgb(&config, features));
+        config.alpha_mode = CompositeAlphaMode::Opaque;
+        config.color_space = SurfaceColorSpace::DisplayP3;
+        assert!(!supports_readable_srgb(&config, features));
+        config.color_space = SurfaceColorSpace::Srgb;
+        config.format = TextureFormat::Rgba16Float;
+        assert!(!supports_readable_srgb(&config, features));
+        config.format = TextureFormat::Rgba8Unorm;
+        assert!(!supports_readable_srgb(
+            &config,
+            wgpu::TextureFormatFeatures {
+                allowed_usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                ..features
+            }
+        ));
+        assert!(!supports_readable_srgb(
+            &config,
+            wgpu::TextureFormatFeatures {
+                flags: TextureFormatFeatureFlags::FILTERABLE,
+                ..features
+            }
+        ));
+    }
 
     // `clamped_physical_size`/`growth_target`'s own regression coverage
     // (#374 review follow-up to round 5's content-driven canvas growth)
