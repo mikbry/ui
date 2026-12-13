@@ -1045,6 +1045,7 @@ impl Renderer {
         let intermediate_format = pick_intermediate_format(
             &config,
             requested_transparency,
+            backend,
             sample_count,
             adapter.get_texture_format_features(OPAQUE_INTERMEDIATE_FORMAT),
         );
@@ -3335,6 +3336,7 @@ fn pick_sample_count(
 fn pick_intermediate_format(
     config: &wgpu::SurfaceConfiguration,
     requested_transparency: bool,
+    backend: wgpu::Backend,
     sample_count: u32,
     features: wgpu::TextureFormatFeatures,
 ) -> wgpu::TextureFormat {
@@ -3362,7 +3364,11 @@ fn pick_intermediate_format(
             .flags
             .contains(Flags::BLENDABLE | Flags::FILTERABLE)
         && features.flags.sample_count_supported(sample_count)
-        && (sample_count == 1 || features.flags.contains(Flags::MULTISAMPLE_RESOLVE))
+        // Resolve support alone says nothing about the space used to average
+        // sRGB samples. Use the verified Metal path for multisampled sRGB.
+        && (sample_count == 1
+            || (backend == wgpu::Backend::Metal
+                && features.flags.contains(Flags::MULTISAMPLE_RESOLVE)))
     {
         OPAQUE_INTERMEDIATE_FORMAT
     } else {
@@ -4798,7 +4804,7 @@ mod tests {
     #[test]
     fn opaque_intermediate_preserves_samples_and_falls_back_on_missing_capabilities() {
         use wgpu::{
-            CompositeAlphaMode, SurfaceColorSpace, TextureFormat,
+            Backend, CompositeAlphaMode, SurfaceColorSpace, TextureFormat,
             TextureFormatFeatureFlags as Flags, TextureUsages as Usage,
         };
 
@@ -4825,15 +4831,23 @@ mod tests {
                 format,
                 ..config.clone()
             };
-            for samples in [1, 4] {
+            for (backend, samples, expected) in [
+                (Backend::Metal, 1, OPAQUE_INTERMEDIATE_FORMAT),
+                (Backend::Metal, 4, OPAQUE_INTERMEDIATE_FORMAT),
+                (Backend::Vulkan, 1, OPAQUE_INTERMEDIATE_FORMAT),
+                (Backend::Vulkan, 4, INTERMEDIATE_FORMAT),
+                (Backend::Dx12, 4, INTERMEDIATE_FORMAT),
+                (Backend::Gl, 4, INTERMEDIATE_FORMAT),
+            ] {
                 assert_eq!(
-                    pick_intermediate_format(&config, false, samples, features),
-                    OPAQUE_INTERMEDIATE_FORMAT
+                    pick_intermediate_format(&config, false, backend, samples, features),
+                    expected,
+                    "{format:?} on {backend:?} at {samples}x"
                 );
                 // Preserve the transparent request's path even when the
                 // surface itself fell back to the opaque alpha mode.
                 assert_eq!(
-                    pick_intermediate_format(&config, true, samples, features),
+                    pick_intermediate_format(&config, true, backend, samples, features),
                     INTERMEDIATE_FORMAT
                 );
             }
@@ -4857,7 +4871,7 @@ mod tests {
             },
         ] {
             assert_eq!(
-                pick_intermediate_format(&config, false, 1, features),
+                pick_intermediate_format(&config, false, Backend::Metal, 1, features),
                 INTERMEDIATE_FORMAT
             );
         }
@@ -4872,7 +4886,7 @@ mod tests {
                 ..features
             };
             assert_eq!(
-                pick_intermediate_format(&config, false, 1, incomplete),
+                pick_intermediate_format(&config, false, Backend::Metal, 1, incomplete),
                 INTERMEDIATE_FORMAT
             );
         }
@@ -4887,7 +4901,7 @@ mod tests {
                 ..features
             };
             assert_eq!(
-                pick_intermediate_format(&config, false, 4, incomplete),
+                pick_intermediate_format(&config, false, Backend::Metal, 4, incomplete),
                 INTERMEDIATE_FORMAT
             );
         }
@@ -4895,8 +4909,11 @@ mod tests {
             flags: features.flags - (Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE),
             ..features
         };
+        // A downlevel adapter without per-sample shading already runs at 1x.
+        let samples = pick_sample_count(features.flags, MSAA_SAMPLE_COUNT_PREF, false);
+        assert_eq!(samples, 1);
         assert_eq!(
-            pick_intermediate_format(&config, false, 1, single_sample),
+            pick_intermediate_format(&config, false, Backend::Vulkan, samples, single_sample),
             OPAQUE_INTERMEDIATE_FORMAT
         );
     }

@@ -552,9 +552,10 @@ asserted by unit tests (`drawn_decrements_resize_redraw_pending`,
 
 **Contract.** Every native window lane composites in linear light. Eligible
 opaque SDR windows use `Rgba8UnormSrgb` intermediate storage (#464) to preserve
-near-black precision. The attachment converts RGB on writes and decodes it
-for blending and sampling. Transparent windows and opaque windows that lack
-the required format capabilities use `Rgba8Unorm` storage.
+near-black precision at 1× and with MSAA on Metal. The attachment converts
+RGB on writes and decodes it for blending and sampling. Requested transparent
+windows (#558), non-SDR surfaces, adapters missing the required format
+capabilities, and MSAA on other backends use `Rgba8Unorm` storage.
 
 The full-screen **present pass** (`render/present.wgsl`) samples the linear
 result from either format. For opaque windows, the fragment applies the
@@ -597,27 +598,30 @@ direct numeric A/B of the two color pipelines. A second test confirms white at
 
 The UI pass uses 4× when the adapter supports it on `Rgba8Unorm` and supports
 the disabled-layer pass's per-sample shading. Otherwise it uses 1×.
-`Renderer::new` keeps that sample count when selecting storage and requires
-resolve support on the sRGB candidate at 4×. The multisampled view and
-its resolve target share a format, and the renderer retains the format and
-sample count across resize.
+`Renderer::new` keeps that sample count when selecting storage. At 4×,
+sRGB storage requires Metal and candidate support for both the sample count
+and `MULTISAMPLE_RESOLVE`. This flag reports resolve availability. Vulkan has
+historically allowed sRGB samples to be averaged in encoded space, and
+wgpu 30 exposes no guarantee or control for the resolve transfer function
+through this flag. See the [Vulkan maintenance10 proposal on sRGB resolves](https://docs.vulkan.org/features/latest/features/proposals/VK_KHR_maintenance10.html#_make_multi_sampled_srgb_format_resolves_well_defined).
+
+The multisampled view and its resolve target share a format, and the
+renderer retains the format and sample count across resize.
 
 **History.** Sprint 5 added 4× MSAA with no StoneSketch upstream parent (the
 reference HUD pipeline runs at `sample_count = 1`). Sprint 6 (#93) pinned it
 back to `1`, suspecting the MSAA-resolve-into-sRGB step of double-applying sRGB
-encoding — the resolve target was the sRGB swapchain at the time, so a
-multisampled sRGB texture resolving into it *would* decode/average/re-encode,
-a real (if not the actual #93) risk. The actual #93 cause turned out to be the
-presentation-layer resize race, independently closed by #101
-(`CAMetalLayer presentsWithTransaction`). #147 attempted the re-enable directly
-against the sRGB swapchain (matching-format resolve — legal under wgpu, since
-`wgpu-core` requires the multisampled view and its resolve target to share a
-format) but was superseded before landing when #135/#155 replaced the
+encoding when resolving a multisampled sRGB texture into the sRGB swapchain.
+The actual #93 cause was the presentation-layer resize race, independently
+closed by #101 (`CAMetalLayer presentsWithTransaction`). #147 attempted the
+re-enable directly against the sRGB swapchain, with a matching-format resolve
+as required by `wgpu-core`. #135/#155 superseded it when they replaced the
 compositing target with the **linear** intermediate described above.
 
 **GPU coverage.** `msaa_no_regression.rs` exercises the linear storage path.
-`render/precision_opaque_gpu.rs` exercises both formats through the production
-frame. See the [native GPU probe](../studies/precision-464/production-canvas.md#native-window-frame)
+`render/precision_opaque_gpu.rs` compares both formats through the production
+frame at 1× and on Metal at 4×, and exercises the selected linear MSAA path
+on Vulkan. See the [native GPU probe](../studies/precision-464/production-canvas.md#native-window-frame)
 for the measured display bytes and reproduction commands.
 
 **Slug pipeline.** `SlugAdapter::new` takes a `sample_count` parameter and

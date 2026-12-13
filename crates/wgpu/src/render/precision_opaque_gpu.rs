@@ -401,7 +401,9 @@ fn opaque_scene_msaa_and_present_compatibility() {
         let mut single = Vec::new();
         for samples in [1, 4] {
             let mut baseline = Vec::new();
-            for format in [INTERMEDIATE_FORMAT, CANDIDATE] {
+            let candidate =
+                (samples == 1 || info.backend == wgpu::Backend::Metal).then_some(CANDIDATE);
+            for format in std::iter::once(INTERMEDIATE_FORMAT).chain(candidate) {
                 let frame = OpaqueFrame::new(&host, format, samples, dark);
                 let display = frame.render(&host, wgpu::TextureFormat::Rgba8Unorm);
                 let srgb_display = frame.render(&host, CANDIDATE);
@@ -617,10 +619,26 @@ fn native_frame_preserves_dark_elevation_with_clips_blur_layers_and_resize() {
                         view_formats: vec![],
                         desired_maximum_frame_latency: 2,
                     };
-                    let selected =
-                        pick_intermediate_format(&config, false, samples, candidate_features);
-                    assert_eq!(selected, CANDIDATE, "{info:?} {samples}x");
-                    for storage in [INTERMEDIATE_FORMAT, selected] {
+                    let selected = pick_intermediate_format(
+                        &config,
+                        false,
+                        info.backend,
+                        samples,
+                        candidate_features,
+                    );
+                    let expected = if samples == 1 || info.backend == wgpu::Backend::Metal {
+                        CANDIDATE
+                    } else {
+                        INTERMEDIATE_FORMAT
+                    };
+                    assert_eq!(selected, expected, "{info:?} {samples}x");
+                    // Vulkan MSAA renders the selected linear fallback once.
+                    // At 1x and on Metal MSAA, compare the candidate to legacy.
+                    let candidate = (selected != INTERMEDIATE_FORMAT).then_some(selected);
+                    for (storage_index, storage) in std::iter::once(INTERMEDIATE_FORMAT)
+                        .chain(candidate)
+                        .enumerate()
+                    {
                         let mut frame = NativeFrame::new(
                             device.clone(),
                             queue.clone(),
@@ -715,8 +733,7 @@ fn native_frame_preserves_dark_elevation_with_clips_blur_layers_and_resize() {
                             if output == wgpu::TextureFormat::Rgba8Unorm {
                                 reference.push(bytes);
                             } else {
-                                let index =
-                                    2 * usize::from(storage == selected) + usize::from(width != W);
+                                let index = 2 * storage_index + usize::from(width != W);
                                 assert!(
                                     bytes
                                         .iter()

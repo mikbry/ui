@@ -65,12 +65,20 @@ independent swatches.
 
 ## Native window frame
 
-Ordinary opaque SDR windows use sRGB storage when the adapter supports the
-frame's texture operations and existing sample count. On Apple M4 Max Metal,
-the production frame's dark surface, halo and fill measured 10/12/23 with
-sRGB storage and 13/13/22 with the linear fallback. The probe covers the
-shader and attachment present transfers at 1× and 4×, bitmap and Slug text,
-nested clips, backdrop blur, disabled groups and resize without a window.
+Ordinary opaque SDR windows can use sRGB storage at 1× when the adapter
+supports the frame's texture operations. With MSAA, the sRGB path also
+requires Metal and support for the sample count and resolve. Other MSAA
+backends keep their sample count and resolve into linear `Rgba8Unorm`.
+Requested transparent windows (#558), non-SDR surfaces and configurations
+missing candidate format capabilities also use the linear fallback.
+
+On Apple M4 Max Metal, the production frame's dark surface, halo and fill
+measured 10/12/23 with sRGB storage and 13/13/22 with the linear fallback.
+The probe compares both storage formats at 1× on Metal and Vulkan. At 4× it
+compares both formats on Metal and exercises linear storage on Vulkan. It
+covers geometric edges, shader and attachment present transfers, bitmap and
+Slug text, nested clips, backdrop blur, disabled groups and resize without a
+window.
 
 ```sh
 cargo test --locked -p mikui-wgpu --features gpu-tests --lib precision_opaque_gpu -- --nocapture
