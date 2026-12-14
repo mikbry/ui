@@ -26,7 +26,7 @@ use crate::components::{
     ScrollWindow, Selectable,
 };
 use crate::renderer::frame::{FrameOutput, StyledFrame};
-use crate::renderer::{ConsoleRenderer, RetainedPresenter};
+use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
 
 #[cfg(test)]
 mod retained_tests;
@@ -198,21 +198,18 @@ impl Mikui {
         // any) the seeded selection lands in, rather than always area 0.
         self.sync_focused_scroll_area();
 
-        self.app.renderer().enter_alt_screen()?;
+        let mut terminal = TerminalSession::enter()?;
 
         // Each session gets its own history. Cleanup also runs after errors.
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let mut capture = toast::Capture::default();
-        let result = self.run_session(presenter, &mut capture);
-        let release = capture.set(false);
-        let cleanup = self.app.renderer().leave_alt_screen();
-        result.and(release).and(cleanup)
+        let result = self.run_session(presenter, &mut terminal);
+        result.and(terminal.finish())
     }
 
     fn run_session(
         &mut self,
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
-        capture: &mut toast::Capture,
+        terminal: &mut TerminalSession,
     ) -> std::io::Result<()> {
         loop {
             let current_size = self.app.renderer().size();
@@ -226,7 +223,8 @@ impl Mikui {
             if let Some(presenter) = presenter.as_mut() {
                 self.toast.expire();
                 self.render_retained(presenter, current_size)?;
-                capture.set(self.toast.has_controls())?;
+                terminal
+                    .set_reporting(self.toast.needs_focus_events(), self.toast.has_controls())?;
                 // Persistent rows block on read. A timeout wakes this
                 // loop for one expiry pass and retained repaint.
                 if let Some(deadline) = self.toast.next_deadline() {
@@ -252,7 +250,8 @@ impl Mikui {
                 }
             }
             match evt {
-                Event::FocusLost => self.toast.blur(),
+                Event::FocusLost => self.toast.set_focused(false),
+                Event::FocusGained => self.toast.set_focused(true),
                 Event::Mouse(mouse) => self.toast.mouse(mouse),
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
                 // on platforms that support them (Windows in particular) —
@@ -300,7 +299,7 @@ impl Mikui {
                     if matches!(
                         self.selectables.get(self.app.selected_index()),
                         Some(Selectable::ContextMenuTrigger(trigger))
-                            if trigger.open || code == KeyCode::Enter
+                            if trigger.open || (code == KeyCode::Enter && !self.toast.browsing())
                     ) =>
                 {
                     self.handle_context_menu_key(code, kind);

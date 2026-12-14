@@ -19,8 +19,10 @@ use std::io::{self, stdout, Write};
 
 pub(crate) mod frame;
 mod retained;
+mod session;
 pub(crate) use retained::visible_spans;
 pub use retained::RetainedPresenter;
+pub(crate) use session::TerminalSession;
 
 /// Console output surface.
 ///
@@ -43,7 +45,7 @@ impl ConsoleRenderer {
 
     pub fn enter_alt_screen(&self) -> io::Result<()> {
         enable_raw_mode()?;
-        let result = execute!(stdout(), Hide, Clear(ClearType::All));
+        let result = prepare_screen();
         if result.is_err() {
             // Entry can fail after raw mode has already been enabled.
             let _ = self.leave_alt_screen();
@@ -109,6 +111,10 @@ impl ConsoleRenderer {
     }
 }
 
+fn prepare_screen() -> io::Result<()> {
+    execute!(stdout(), Hide, Clear(ClearType::All))
+}
+
 // Attempt every restoration step, even if stdout is broken. In particular,
 // restoring cooked input must never depend on successfully writing output.
 // Keep the first error, matching the public methods' existing error priority.
@@ -128,11 +134,11 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct FailingOutput {
-        writes: usize,
-        flushes: usize,
-        fail_flush: Option<usize>,
-        fail_write: bool,
+    pub(super) struct FailingOutput {
+        pub(super) writes: usize,
+        pub(super) flushes: usize,
+        pub(super) fail_flush: Option<usize>,
+        pub(super) fail_write: bool,
     }
 
     impl Write for FailingOutput {

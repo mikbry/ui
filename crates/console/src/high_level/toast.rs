@@ -20,6 +20,7 @@ pub(super) struct ToastOverlay {
     visible: Vec<ToastId>,
     selected: Option<ToastId>,
     pressed: Option<ToastTarget>,
+    terminal_blurred: bool,
     controls: Vec<Control>,
 }
 
@@ -51,7 +52,7 @@ impl ToastOverlay {
     }
 
     pub fn suspend(&mut self) {
-        self.blur();
+        self.leave_browse();
         self.controls.clear();
         self.visible.clear();
     }
@@ -68,7 +69,23 @@ impl ToastOverlay {
         self.selected.is_some()
     }
 
-    pub fn blur(&mut self) {
+    pub fn set_focused(&mut self, focused: bool) {
+        // An unsolicited blur must not opt an unrelated page into reporting.
+        if !focused && !self.mounted() {
+            return;
+        }
+        self.terminal_blurred = !focused;
+        if !focused {
+            self.leave_browse();
+        }
+    }
+
+    pub fn needs_focus_events(&self) -> bool {
+        // Keep listening for gain even if the viewport unmounts while blurred.
+        self.mounted() || self.terminal_blurred
+    }
+
+    fn leave_browse(&mut self) {
         self.selected = None;
         self.pressed = None;
     }
@@ -164,9 +181,20 @@ impl ToastOverlay {
                 y += height;
             }
         }
+
+        // A release is valid only if the exact control survived every frame.
+        // The row may still exist after its Read control disappeared.
+        self.pressed = self.pressed.filter(|&target| self.has_target(target));
+    }
+
+    fn has_target(&self, target: ToastTarget) -> bool {
+        self.controls.iter().any(|control| control.target == target)
     }
 
     pub fn key(&mut self, key: KeyEvent) -> bool {
+        if self.terminal_blurred {
+            return false;
+        }
         let fresh = key.kind == KeyEventKind::Press;
         let Some(id) = self.selected else {
             if fresh && key.modifiers.is_empty() && key.code == KeyCode::Char('b') {
@@ -178,14 +206,14 @@ impl ToastOverlay {
             && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
             && matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT)
         {
-            self.blur();
+            self.leave_browse();
             return false; // Continue the host's normal Tab traversal.
         }
         if !fresh || !key.modifiers.is_empty() {
             return true;
         }
         match key.code {
-            KeyCode::Esc => self.blur(),
+            KeyCode::Esc => self.leave_browse(),
             KeyCode::Up | KeyCode::Down => {
                 let bottom = matches!(self.mount, Some((_, ToastPlacement::BottomRight)));
                 if let Some(index) = self.visible.iter().position(|item| *item == id) {
@@ -205,7 +233,7 @@ impl ToastOverlay {
                     'm' => ToastTarget::ToggleMinimise(id),
                     _ => ToastTarget::Dismiss(id),
                 };
-                if self.controls.iter().any(|control| control.target == target) {
+                if self.has_target(target) {
                     self.stack.borrow_mut().apply(target);
                 }
             }
@@ -215,6 +243,9 @@ impl ToastOverlay {
     }
 
     pub fn mouse(&mut self, event: MouseEvent) {
+        if self.terminal_blurred {
+            return;
+        }
         let hit = self
             .controls
             .iter()
@@ -245,31 +276,4 @@ fn prefix(spans: &[StyledContent<String>], width: u16) -> Vec<StyledContent<Stri
         visible.push(style(" ".repeat(usize::from(width) - used)));
     }
     visible
-}
-
-/// Only request pointer and focus events for visible controls. Remember
-/// partial entry so a failed enable also takes the cleanup path.
-#[derive(Default)]
-pub(super) struct Capture(bool);
-
-impl Capture {
-    pub fn set(&mut self, enabled: bool) -> std::io::Result<()> {
-        use crossterm::event::{
-            DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-        };
-        if self.0 == enabled {
-            return Ok(());
-        }
-        let mut output = std::io::stdout();
-        if enabled {
-            self.0 = true;
-            crossterm::execute!(output, EnableFocusChange, EnableMouseCapture)?;
-        } else {
-            let mouse = crossterm::execute!(output, DisableMouseCapture);
-            let focus = crossterm::execute!(output, DisableFocusChange);
-            mouse.and(focus)?;
-            self.0 = false;
-        }
-        Ok(())
-    }
 }

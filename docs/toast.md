@@ -146,7 +146,8 @@ announcements. Text is inserted literally and the projection adds no motion.
 ## Retained Console viewport
 
 The [Console showcase](../examples/console-showcase/src/toast.rs) mounts the
-shared `ToastViewport` Custom node with ordinary buttons and a text field.
+shared `ToastViewport` Custom node with buttons and a text field. Add
+`--context-menu` to include a **File menu** trigger.
 Run either placement from the workspace root.
 
 ```sh
@@ -160,7 +161,10 @@ Up and Down follow the on-screen order. R marks the selected notification read,
 M toggles compact mode, and X dismisses it. Esc leaves browsing and Tab or
 Shift+Tab continues normal host traversal. Q quits from the host. A left click
 on a visible control performs the same action without entering browse mode.
-Press and release must name the same live target.
+Press and release must name the same control on the same toast. If the control
+disappears even for one frame, bringing it back requires a fresh press.
+While browsing, Enter leaves the underlying **File menu** closed. Leave
+browsing with Esc before pressing Enter to open it.
 
 ```rust,no_run
 use mikui_console::{Button, Mikui, toast::{ToastPlacement, ToastVariant, ToastViewport}};
@@ -180,22 +184,35 @@ placement without adding a layout row or focus stop. Rows overlay the page at
 the right edge, leaving the last column and bottom row free. The presenter
 restores covered content when rows move or disappear. The viewport suspends
 below 28 columns or four rows and while a context menu or alert dialog is open.
-Terminal blur or loss of the selected row on resize ends browsing. Arrivals
-and expiry leave the page selection and text editing alone.
+Terminal blur or loss of the selected row on resize ends browsing. On terminals
+that report focus, blur also cancels pending presses and blocks toast keys and
+clicks until focus returns. Regaining focus leaves browsing off. Arrivals and
+expiry leave the page selection and text editing alone.
 
 The [standalone recipe](../crates/console/examples/toast/README.md) and
 retained renderer share `ConsoleToastStack`, including eight active entries,
 up to three visible cards, stable-ID dismissal, nearest-survivor selection
 and optional absolute deadlines. Pass `Some(Instant::now() + duration)` as the
 last push argument to expire a row. The session waits for input or the earliest
-deadline, including while rows are hidden. The standalone history display,
-announcement counter and replacement action remain specific to that recipe.
+deadline, including while rows are hidden.
 
-Run the real terminal checks after building the showcase.
+The retained terminal communicates notifications through visible cards only.
+Each card shows severity and as much message text as fits in a single line.
+At most three whole cards appear, newest first. A hidden notification can expire
+without ever appearing. The renderer emits no separate announcement, bell or
+scrollback entry, and the PTY checks make no claim about spoken output. The
+history display, announcement counter and replacement action belong to the
+standalone recipe.
+
+The PTY checks cover both placements, expiration, input ownership and terminal
+restoration. They enable a deliberate callback panic with `--panic-on-press`
+to check raw mode, cursor visibility, mouse capture and focus reporting during
+unwinding.
 
 ```sh
 cargo build --locked -p console-showcase --bin console-showcase
 python3 crates/console/tests/retained_toast_pty.py target/debug/console-showcase
+python3 crates/console/tests/navigation_menu_pty.py target/debug/console-showcase
 ```
 
 The native WGPU and retained Console projections now use the shared viewport

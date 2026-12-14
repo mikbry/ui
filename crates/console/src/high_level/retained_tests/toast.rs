@@ -173,7 +173,8 @@ fn a_clipped_or_blurred_press_cannot_fire_after_reentry() {
         app.toast
             .mouse(pointer(MouseEventKind::Down(MouseButton::Left)));
         if blur {
-            app.toast.blur();
+            app.toast.set_focused(false);
+            app.toast.set_focused(true);
         } else {
             app.handle_resize((27, 8));
             paint(&mut app);
@@ -233,4 +234,82 @@ fn unicode_titles_are_sanitized_and_whole_controls_fit_the_reserved_cells() {
             assert!(lines[1].trim_end().ends_with("X Dismiss"));
         }
     }
+}
+
+#[test]
+fn a_covered_control_cannot_recover_its_press_when_the_cover_expires() {
+    let mut app = retained_app().unwrap().child(ToastViewport::default());
+    app.handle_resize(SIZE);
+    let stack = app.toasts();
+    for message in ["oldest", "middle", "newest"] {
+        stack.borrow_mut().push(ToastVariant::Info, message, None);
+    }
+    let pointer = |kind| MouseEvent {
+        kind,
+        column: 56,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(paint(&mut app)[4].contains("oldest"));
+    app.toast
+        .mouse(pointer(MouseEventKind::Down(MouseButton::Left)));
+    let now = Instant::now();
+    stack
+        .borrow_mut()
+        .push(ToastVariant::Info, "cover", Some(now));
+    assert!(paint(&mut app)[4].contains("middle"));
+    assert_eq!(stack.borrow_mut().expire(now), 1);
+    assert!(paint(&mut app)[4].contains("oldest"));
+    app.toast
+        .mouse(pointer(MouseEventKind::Up(MouseButton::Left)));
+    assert_eq!(stack.borrow().stack().active().len(), 3);
+    app.toast
+        .mouse(pointer(MouseEventKind::Down(MouseButton::Left)));
+    app.toast
+        .mouse(pointer(MouseEventKind::Up(MouseButton::Left)));
+    assert_eq!(stack.borrow().stack().history()[0].message, "oldest");
+}
+
+#[test]
+fn blur_survives_suspension_and_gain_requires_fresh_input() {
+    let mut app = retained_app().unwrap().child(ToastViewport::default());
+    app.handle_resize(SIZE);
+    app.toasts()
+        .borrow_mut()
+        .push(ToastVariant::Info, "saved", None);
+    paint(&mut app);
+    assert!(press(&mut app, 'b'));
+    app.toast.set_focused(false);
+    app.toast.suspend();
+    assert!(app.toast.needs_focus_events());
+    paint(&mut app);
+    assert!(!press(&mut app, 'b'));
+    let pointer = |kind| MouseEvent {
+        kind,
+        column: 56,
+        row: 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    app.toast
+        .mouse(pointer(MouseEventKind::Down(MouseButton::Left)));
+    app.toast.set_focused(true);
+    app.toast
+        .mouse(pointer(MouseEventKind::Up(MouseButton::Left)));
+    assert_eq!(app.toasts().borrow().stack().active().len(), 1);
+    assert!(!press(&mut app, 'x'));
+    assert!(press(&mut app, 'b'));
+}
+
+#[test]
+fn only_a_mounted_viewport_starts_focus_reporting() {
+    let mut app = retained_app().unwrap().child(ToastViewport::default());
+    app.toast.set_focused(false);
+    assert!(!app.toast.needs_focus_events());
+    app.handle_resize(SIZE);
+    assert!(app.toast.needs_focus_events());
+    app.toast.set_focused(false);
+    app.toast.mount(app.core.tree(), None);
+    assert!(app.toast.needs_focus_events());
+    app.toast.set_focused(true);
+    assert!(!app.toast.needs_focus_events());
 }

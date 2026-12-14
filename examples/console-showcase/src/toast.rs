@@ -15,7 +15,8 @@ pub(super) fn run(bottom: bool) -> std::io::Result<()> {
     let timed = app.toasts();
     let burst = app.toasts();
 
-    app.child(Text::new("Toast notifications"))
+    let app = app
+        .child(Text::new("Toast notifications"))
         .child(Text::new("B browse | Arrows move | Esc back"))
         .child(Button::new("Save").on_press(move || {
             persistent
@@ -37,6 +38,19 @@ pub(super) fn run(bottom: bool) -> std::io::Result<()> {
                     .push(ToastVariant::Info, format!("Update {i}"), None);
             }
         }))
-        .child(ToastViewport::new(placement))
-        .run_retained()
+        .child(ToastViewport::new(placement));
+    // A context menu exercises the full-layout fallback. Keep the default
+    // showcase on the retained leaf path.
+    let app = if std::env::args().any(|arg| arg == "--context-menu") {
+        app.child(ContextMenu::new("File menu").item("Copy"))
+    } else {
+        app
+    };
+    // Opt-in failure control for the real terminal teardown test.
+    let app = if std::env::args().any(|arg| arg == "--panic-on-press") {
+        app.child(Button::new("Panic").on_press(|| panic!("Toast PTY panic control")))
+    } else {
+        app
+    };
+    app.run_retained()
 }
