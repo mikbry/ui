@@ -16,7 +16,7 @@ fonts, focus handlers and renderer. It omits unrelated showcase rows. The
 default full parity fixture is unchanged. This measures Input focus chrome,
 not whole-page layout or Button hover states.
 
-[`measurements.json`](measurements.json) contains all 48 screenshot samples,
+[`measurements.json`](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/measurements.json) contains all 48 screenshot samples,
 RGBA pixels, timing brackets, browser/preference/font diagnostics, and one live
 DOM rAF computed-style/WAAPI trace per condition. Each PNG shows idle followed
 by independently refocused trials at requested delays 0, 50, 100, 150 and
@@ -41,14 +41,14 @@ are not synchronized frames.
 
 | Theme / motion | Pane | First focus capture bracket (ms) | First ring | Settled ring / border | Contact sheet |
 | --- | --- | ---: | ---: | ---: | --- |
-| Light / normal | DOM | 2.4–61.0 | 247 | 207 / 161 | [PNG](shadcn-light-normal.png) |
-| Light / normal | WebGPU | 4.4–75.0 | 237 | 208 / 161 | [PNG](webgpu-light-normal.png) |
-| Dark / normal | DOM | 1.6–101.0 | 47 | 63 / 115 | [PNG](shadcn-dark-normal.png) |
-| Dark / normal | WebGPU | 4.0–86.6 | 35 | 63 / 115 | [PNG](webgpu-dark-normal.png) |
-| Light / reduced | DOM | 2.0–55.0 | 247 | 207 / 161 | [PNG](shadcn-light-reduced.png) |
-| Light / reduced | WebGPU | 4.4–40.9 | 208 | 208 / 161 | [PNG](webgpu-light-reduced.png) |
-| Dark / reduced | DOM | 2.2–56.7 | 19 | 63 / 115 | [PNG](shadcn-dark-reduced.png) |
-| Dark / reduced | WebGPU | 6.3–39.8 | 63 | 63 / 115 | [PNG](webgpu-dark-reduced.png) |
+| Light / normal | DOM | 2.4–61.0 | 247 | 207 / 161 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/shadcn-light-normal.png) |
+| Light / normal | WebGPU | 4.4–75.0 | 237 | 208 / 161 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/webgpu-light-normal.png) |
+| Dark / normal | DOM | 1.6–101.0 | 47 | 63 / 115 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/shadcn-dark-normal.png) |
+| Dark / normal | WebGPU | 4.0–86.6 | 35 | 63 / 115 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/webgpu-dark-normal.png) |
+| Light / reduced | DOM | 2.0–55.0 | 247 | 207 / 161 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/shadcn-light-reduced.png) |
+| Light / reduced | WebGPU | 4.4–40.9 | 208 | 208 / 161 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/webgpu-light-reduced.png) |
+| Dark / reduced | DOM | 2.2–56.7 | 19 | 63 / 115 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/shadcn-dark-reduced.png) |
+| Dark / reduced | WebGPU | 6.3–39.8 | 63 | 63 / 115 | [PNG](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-ring-461/webgpu-dark-reduced.png) |
 
 Idle ring/background is 255 in light and 10 in dark; idle border is 229 and
 56 respectively, on both panes. In light normal motion, later canvas captures
@@ -121,7 +121,13 @@ production `AnimationState`/`animation_ix` chain. Caret plus ring on one focused
 field does not require independent per-node concurrent storage. Both gated
 scopes in #461 remain deferred and untouched.
 
-After building `pkg-canvas/` and `dist/shadcn.css` from this checkout:
+## Reproduce
+
+Follow the [parity build instructions](../../../examples/shadcn-parity/README.md#build)
+to build the WebGPU pane, CSS and reference bundle. Run from the
+repository root. This captures the current painter. To compare it with
+the original pre-fix samples or replay the historical comparison, see
+[focused-border verification](../focus-border-461/README.md#reproduce-and-verify).
 
 ```sh
 CHROME_BIN=/path/to/chromium \
@@ -131,9 +137,11 @@ node examples/shadcn-parity/measure-focus-ring.mjs
 
 Use Node with global `WebSocket` (the existing harness requirement). The local
 container had Node 18 and an installed `ws`; its launcher supplied
-`globalThis.WebSocket` without adding a dependency. `FOCUS_CAPTURE_OUT` changes
-the output directory. `FOCUS_CAPTURE_COMMIT` supplies the source revision in
-a mount without Git metadata. The script records partial failures and exits
+`globalThis.WebSocket` without adding a dependency. The script writes
+`measurements.json` and the contact sheets to ignored `target/focus-ring-461/`.
+Set `FOCUS_CAPTURE_OUT` to change the output directory. `FOCUS_CAPTURE_COMMIT`
+supplies the source revision in a mount without Git metadata. The script
+records partial failures and exits
 nonzero rather than treating missing samples as parity.
 
 Validation passed on the final fixture change: full workspace format check,

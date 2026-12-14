@@ -136,13 +136,13 @@ select a pinned Lavapipe Vulkan ICD and a writable `XDG_RUNTIME_DIR`.
 All commands use two compilation jobs, no debug information/incremental
 build, and compatible scoped caches. Backend-pinned showcases, Python,
 bridge/C backend combinations, optional host features and WASM suites stay
-separate. Logs containing local paths stay ignored under `target/`.
+separate. Logs and manifests stay under `target/precision-464/opacity/`.
 
-[Machine-readable measurements](opacity-results.json) and
-[validation](opacity-validation.json) record executed adapters, final source
-hashes, command statuses and log hashes. The historical #795 evidence stays
-in its original files. No commit, push, public edit or external message is
-part of this work.
+[Machine-readable measurements](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/opacity-results.json) and
+[validation](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/opacity-validation.json) record executed adapters, final source
+hashes, command statuses and log hashes. See also the
+[historical #795 results](embedded.md). No commit, push, public edit or
+external message is part of this work.
 
 This bounded seam does not close #464: default native/canvas format adoption,
 complete nested composition, transparent blur, sustained presentation/loss,
