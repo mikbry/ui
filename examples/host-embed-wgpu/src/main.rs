@@ -3128,7 +3128,7 @@ mod tests {
         let period_ns = queue.get_timestamp_period();
         assert!(period_ns.is_finite() && period_ns > 0.0);
         println!(
-            "hud_profile schema=3 mode=offscreen backend={:?} text_lane={} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
+            "hud_profile schema=4 mode=offscreen backend={:?} text_lane={} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
             info.backend, profile::TEXT_LANE
         );
         let (queries, resolve, readback) = make_gpu_timing_slot(&device);
