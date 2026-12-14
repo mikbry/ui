@@ -67,7 +67,9 @@ for feature in [None, 'web', 'console', 'wgpu', 'wgpu,slug']:
     if feature:
         args += ['--features', feature]
     suite(args)
-suite(['-p', 'mikui-wgpu', '--no-default-features'])
+# The ordinary bitmap suite includes WgpuApp owner-frame tests.
+bitmap_args = ['-p', 'mikui-wgpu', '--no-default-features']
+suite([*bitmap_args, '--features', 'winit'])
 suite(['-p', 'mikui-web', '--features', 'webgpu'])
 commands.append(['cargo', 'test', '--locked', '-p', 'mikui-wgpu', '--all-features', '--no-run'])
 for bitmap in [False, True]:
@@ -113,6 +115,10 @@ if gpu_only:
 if retry_failed:
     previous = json.loads((root / base / 'validation/manifest.json').read_text())
     commands = [c['command'] for c in previous['checks'] if c['status'] != 0]
+    # Older manifests predate the winit split. Leave GPU and wasm rows alone.
+    for command in commands:
+        if command[3:6] == bitmap_args and '--features' not in command and '--target' not in command:
+            command[6:6] = ['--features', 'winit']
 
 manifest = {'environment': {k: env[k] for k in ['CARGO_BUILD_JOBS', 'CARGO_INCREMENTAL',
             'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG']},

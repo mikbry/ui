@@ -35,6 +35,20 @@ def sources():
     return {str(p): sha(p) for p in sorted(set(paths))}
 
 
+def normal_plan(study):
+    old = json.loads((study / 'historical-22d95593/host-region-validation.json').read_text())
+    plan = []
+    for row in old['checks'][10:74]:
+        command = row['commands'][0].copy()
+        # These historical bitmap gates included WgpuApp before the winit split.
+        if row['name'] in ('wgpu-bitmap-test', 'wgpu-bitmap-build', 'wgpu-bitmap-clippy'):
+            index = command.index('--no-default-features') + 1
+            command[index:index] = ['--features', 'winit']
+        plan.append((row['name'], command))
+    assert len(plan) == 64
+    return plan
+
+
 def gpu_commands(backend, lanes=('slug', 'bitmap')):
     plan = []
     for lane, flags in [('slug', []), ('bitmap', ['--no-default-features'])]:
@@ -81,10 +95,7 @@ def main():
                    CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER='/Library/Developer/CommandLineTools/usr/bin/clang')
     plan = []
     if args.phase in ('heavy', 'normal'):
-        old = json.loads((STUDY / 'historical-22d95593/host-region-validation.json').read_text())
-        # Exactly the prior 64 normal gates, including formatting and rustdoc.
-        plan = [(r['name'], r['commands'][0]) for r in old['checks'][10:74]]
-        assert len(plan) == 64
+        plan = normal_plan(STUDY)
     elif args.phase in ('metal', 'linux'):
         plan = gpu_commands('metal' if args.phase == 'metal' else 'lavapipe', (args.lane,) if args.lane else ('slug', 'bitmap'))
     elif args.phase == 'supplemental':
