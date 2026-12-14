@@ -2,7 +2,7 @@
 mod drawer;
 
 use mikui_core::{
-    components::{Menubar, MenubarMenu, Mikui},
+    components::{Combobox, Menubar, MenubarMenu, Mikui},
     geometry::{Point, Rect, Size},
     headless::DialogCloseReason,
     overlay::{DismissOn, OverlayEntry, OverlayStack},
@@ -22,21 +22,41 @@ use web_sys::Element;
 #[wasm_bindgen]
 pub fn mount_menubar(parent: &Element) -> Result<Element, JsValue> {
     let destination = parent.clone();
-    let (tree, _) = Mikui::new()
-        .child(
-            Menubar::new("Fixture commands")
-                .menu(MenubarMenu::new("File").item("Open"))
-                .on_select(move |_| {
-                    let count = destination
-                        .get_attribute("data-command-count")
-                        .and_then(|value| value.parse::<u32>().ok())
-                        .unwrap_or(0);
-                    destination
-                        .set_attribute("data-command-count", &(count + 1).to_string())
-                        .unwrap();
-                }),
-        )
-        .into_parts();
+    let app = Mikui::new().child(
+        Menubar::new("Fixture commands")
+            .menu(MenubarMenu::new("File").item("Open"))
+            .on_select(move |_| {
+                let count = destination
+                    .get_attribute("data-command-count")
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .unwrap_or(0);
+                destination
+                    .set_attribute("data-command-count", &(count + 1).to_string())
+                    .unwrap();
+            }),
+    );
+    mount_popup(parent, app)
+}
+
+#[wasm_bindgen]
+pub fn mount_combobox(parent: &Element) -> Result<Element, JsValue> {
+    let destination = parent.clone();
+    let app = Mikui::new().child(
+        Combobox::new("Fruit")
+            .item("Apple")
+            .item("Pear")
+            .value(0)
+            .on_select(move |index| {
+                destination
+                    .set_attribute("data-selection", &index.to_string())
+                    .unwrap();
+            }),
+    );
+    mount_popup(parent, app)
+}
+
+fn mount_popup(parent: &Element, app: Mikui) -> Result<Element, JsValue> {
+    let (tree, _) = app.into_parts();
     let owner = Rc::new(RefCell::new(tree));
     let root = render_tree(
         &owner.borrow(),
@@ -50,7 +70,7 @@ pub fn mount_menubar(parent: &Element) -> Result<Element, JsValue> {
 }
 
 #[wasm_bindgen]
-pub fn unmount_menubar(root: &Element) {
+pub fn unmount_popup(root: &Element) {
     dispose_windowed_collections(root);
     root.remove();
 }

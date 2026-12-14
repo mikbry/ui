@@ -1,6 +1,7 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
+import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
+  { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },
@@ -267,8 +269,110 @@ async function run() {
     await press('mouseReleased');
     assert(!await opened(0), 'a fresh backdrop press closes the Dialog');
     assert.equal(await reasons(), beforeMenubarBackdrop + ',outside');
-    await evaluate('recipe.unmount_menubar(modalBar)');
+    await evaluate('recipe.unmount_popup(modalBar)');
     checks.push('Menubar in Dialog dismisses only the popup on the first trusted backdrop gesture');
+
+    await evaluate(`window.combo=recipe.mount_combobox(document.querySelector('#content-0'));
+      window.field=combo.querySelector('[role=combobox]');
+      window.popup=combo.querySelector('.combobox-popup');
+      // Keep dismissal from recentering the Dialog under the pressed button.
+      popup.style.position='absolute';
+      window.ordinaryEvents=[];
+      for (const type of ['pointerdown','click']) {
+        document.querySelector('#ordinary').addEventListener(type, e=>{
+          ordinaryEvents.push([type,e.isTrusted,e.defaultPrevented,popup.hidden]);
+        }, {once:true});
+      }
+      recipe.open(0)`);
+    const comboInput = '#content-0 [role=combobox]';
+    await click(comboInput);
+    assert(await evaluate('!popup.hidden'));
+    await click('#ordinary');
+    assert.deepEqual(await evaluate('ordinaryEvents'), [
+      ['pointerdown', true, false, true], ['click', true, false, true],
+    ], 'ordinary target receives the trusted gesture after listbox dismissal');
+    assert(await active('#ordinary'));
+
+    const assertEditing = async () => {
+      assert.deepEqual(await evaluate(`[document.activeElement===field, field.value,
+        combo.querySelector('[data-committed]').textContent, combo.parentElement.dataset.selection ?? null]`),
+        [true, 'Pe', 'Apple', null], 'first gesture keeps focus and the query without committing Pear');
+    };
+    const checkComboBackdrop = async (x = 5, y = 5) => {
+      assert(await evaluate(`!popup.hidden && field.value==='Pe' &&
+        document.getElementById(field.getAttribute('aria-activedescendant')).textContent==='Pear'`));
+      const beforeComboBackdrop = await reasons();
+      await evaluate('gestures.length=0');
+      await press('mousePressed', x, y);
+      assert(await evaluate(`popup.hidden && field.getAttribute('aria-expanded')==='false' &&
+        !field.hasAttribute('aria-activedescendant')`), 'first press dismisses the listbox');
+      assert(await opened(0), 'Combobox backdrop press leaves its containing Dialog open');
+      await assertEditing();
+      await press('mouseReleased', x, y);
+      await until(() => evaluate(`['pointerdown','pointerup','click'].every(type=>
+        gestures.some(e=>e.type===type&&e.trusted&&e.prevented))`),
+        'Dialog retains the trusted Combobox backdrop gesture through click');
+      assert(await opened(0));
+      assert.equal(await reasons(), beforeComboBackdrop);
+      await assertEditing();
+      await press('mousePressed', x, y);
+      await press('mouseReleased', x, y);
+      assert(!await opened(0), 'second backdrop press closes the Dialog');
+      assert.equal(await reasons(), beforeComboBackdrop + ',outside');
+      assert(await evaluate(`field.value==='Apple' && !combo.parentElement.hasAttribute('data-selection')`),
+        'blur restores the committed choice without selecting Pear');
+    };
+    await click(comboInput);
+    await send('Input.insertText', {text:'Pe'});
+    await checkComboBackdrop();
+
+    // Put each measured edge between a trusted press and its truncated point.
+    for (const edge of ['right', 'bottom']) {
+      await evaluate('recipe.open(0)');
+      await click(comboInput);
+      const bounds = await evaluate(`(() => {
+        const dialog = field.closest('dialog');
+        const {right, bottom} = dialog.getBoundingClientRect();
+        dialog.style.translate = (0.125 - right % 1) + 'px ' + (0.125 - bottom % 1) + 'px';
+        window.edgePresses = [];
+        dialog.onpointerdown = e => edgePresses.push([e.isTrusted, e.target === dialog, e.clientX, e.clientY]);
+        return dialog.getBoundingClientRect().toJSON();
+      })()`);
+      const x = edge === 'right' ? bounds.right + 0.25 : bounds.left + 8;
+      const y = edge === 'bottom' ? bounds.bottom + 0.25 : bounds.top + 8;
+      const inside = (x, y) => bounds.left <= x && x <= bounds.right && bounds.top <= y && y <= bounds.bottom;
+      assert(!inside(x, y) && inside(Math.trunc(x), Math.trunc(y)), `truncation crosses the ${edge} edge`);
+      await checkComboBackdrop(x, y);
+      assert.deepEqual(await evaluate('edgePresses'), [[true, true, x, y], [true, true, x, y]],
+        'Chrome delivered both trusted fractional presses to the Dialog');
+      await evaluate(`field.closest('dialog').onpointerdown = null; field.closest('dialog').style.translate = ''`);
+      checks.push(`Combobox backdrop at (${x}, ${y}) beyond Dialog ${edge} edge ${bounds[edge]}`);
+    }
+
+    // Keep a popup open programmatically below a different topmost Dialog.
+    await evaluate(`recipe.open(0); recipe.open_from(1,'nested'); field.click()`);
+    assert(await opened(1) && await evaluate('!popup.hidden'));
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(!await opened(1) && await opened(0), 'covered Combobox cannot claim another Dialog backdrop');
+    // The popup's nearest modal is still the owner across a closed shadow root.
+    await evaluate(`window.comboHost=combo.parentElement.appendChild(document.createElement('div'));
+      comboHost.tabIndex=-1;
+      window.comboShadow=comboHost.attachShadow({mode:'closed'});
+      comboShadow.append(combo);
+      field.focus()`);
+    await key('ArrowDown');
+    assert(await evaluate("!popup.hidden && field.value==='Pe'"));
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(await opened(0) && await evaluate(`popup.hidden && comboShadow.activeElement===field &&
+      field.value==='Pe'`), 'the containing backdrop also preserves a closed-shadow editor');
+    await key('ArrowDown');
+    await escape();
+    assert(await opened(0) && await evaluate("popup.hidden && field.value==='Apple'"),
+      'reopening restores ordinary Escape dismissal');
+    await evaluate('recipe.close(0); recipe.unmount_popup(combo); comboHost.remove()');
+    checks.push('Combobox in Dialog preserves editing on first backdrop dismissal and respects other targets');
 
     const shadowPress = async (target, release = true) => {
       const {x, y, hit} = await evaluate(`(() => {
@@ -465,7 +569,7 @@ async function run() {
         await evaluate("shadowHost.removeEventListener('pointerdown',reopenOnPress,true)");
 
         // Dispose inside host capture, before the pending dismissal can run.
-        await evaluate(`window.disposeOnPress=()=>recipe.unmount_menubar(shadowBar);
+        await evaluate(`window.disposeOnPress=()=>recipe.unmount_popup(shadowBar);
           shadowHost.addEventListener('pointerdown',disposeOnPress,true)`);
         await press('mousePressed',x,y);
         await nextTask();
@@ -482,7 +586,7 @@ async function run() {
       await shadowPress('shadowTrigger');
       assert(await evaluate('!shadowMenu.hidden'));
       await evaluate(`for (const type of ['pointerdown','click']) document.removeEventListener(type,recordShadow,true);
-        recipe.unmount_menubar(shadowBar);
+        recipe.unmount_popup(shadowBar);
         shadowHost.remove()`);
       assert.equal(await evaluate('registrations.slice(firstRegistration).filter(r=>r.active).length'), 0,
         `${mode} shadow Menubar removes all listeners`);

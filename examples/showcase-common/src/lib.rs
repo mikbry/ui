@@ -1,3 +1,5 @@
+#[cfg(feature = "web")]
+mod combobox;
 #[cfg(any(feature = "web", feature = "console"))]
 mod menubar;
 
@@ -6,6 +8,21 @@ use mikui_core::components::{
     Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
 };
 use mikui_core::headless::{ButtonVariant, TextVariant};
+
+fn text_field_examples() -> View {
+    let fields = View::new()
+        .class("flex flex-col gap-4")
+        .child(TextField::new("").placeholder("Email"))
+        .child(TextField::new("disabled@example.com").disabled(true))
+        .child(
+            TextField::new("not-an-email")
+                .placeholder("Email")
+                .invalid(true),
+        );
+    #[cfg(feature = "web")]
+    let fields = fields.child(combobox::example());
+    fields
+}
 
 trait ShowcaseMenus {
     fn with_menubar(self) -> Self;
@@ -258,20 +275,7 @@ pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
                                                         .class("text-sm text-muted-foreground mt-2")
                                                 )
                                         )
-                                        .child(
-                                            View::new()
-                                                .class("flex flex-col gap-4")
-                                                .child(TextField::new("").placeholder("Email"))
-                                                .child(
-                                                    TextField::new("disabled@example.com")
-                                                        .disabled(true)
-                                                )
-                                                .child(
-                                                    TextField::new("not-an-email")
-                                                        .placeholder("Email")
-                                                        .invalid(true)
-                                                )
-                                        )
+                                        .child(text_field_examples())
                                 )
                                 .child(
                                     // Image showcase section (#196) — the second

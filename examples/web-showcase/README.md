@@ -29,6 +29,33 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Combobox
+
+The **Text Field** section includes a searchable **Project framework**
+Combobox. Click the field or press an arrow key to open it. Type to filter,
+use the arrow keys to browse enabled matches, and press Enter or click a
+match to select it. Escape, Tab, and outside clicks dismiss the list.
+Reopening restores the filter. The closed field normally shows the committed
+choice. Inside a [Dialog](../dialog-dom/README.md), the first backdrop press
+closes the list and keeps the focused field's filter intact until blur.
+A second backdrop press closes the Dialog.
+
+The DOM integration tests use a browser and the ordinary renderer.
+
+```sh
+wasm-pack test --headless --chrome crates/web --locked --test combobox_dom
+```
+
+After building the showcase, run the closed shadow root regression from the
+repository root with Node 22+ and Chrome. It checks focus and dismissal when
+an earlier host listener stops propagation. It covers toolbar siblings,
+input and option presses, fractional padding edges, nested closed roots,
+synthetic presses during host capture, and temporary listener cleanup.
+
+```sh
+node examples/dialog-dom/check.mjs --combobox
+```
+
 ## Sidebar browser check
 
 The grouped showcase includes a left workspace Sidebar and a right project
@@ -93,8 +120,13 @@ touch interactions.
 The Menubar in the grouped showcase uses the default DOM renderer. The
 Chrome check exercises roving focus, keyboard and pointer menu switching,
 disabled commands, activation, dismissal, and Tab traversal. It also checks
-that a click on a Toast control closes the menu and activates the control,
-then Escape returns focus to the Toast trigger.
+that opening the Menubar dismisses the Combobox without committing its
+highlighted option and that returning focus to the field closes the menu.
+
+Pressing Minimise on a Toast closes either popup before focus moves to
+the button. Escape then returns focus to the Toast trigger. The check
+also moves a running Toast viewport into a closed shadow root and verifies
+that expiry leaves the Combobox focused with its draft filter intact.
 
 ```sh
 node examples/dialog-dom/check.mjs --menubar

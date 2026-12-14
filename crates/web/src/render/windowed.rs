@@ -58,6 +58,14 @@ impl AttachedListener {
             _listener: Box::new(listener),
         }
     }
+
+    pub(super) fn capture<T: AsRef<JsValue> + 'static>(
+        target: &web_sys::EventTarget,
+        event: &'static str,
+        listener: T,
+    ) -> Result<Self, JsValue> {
+        Self::attach(target, event, true, listener)
+    }
 }
 
 impl Drop for AttachedListener {
