@@ -549,3 +549,57 @@ manifest warnings remain; strict Rust/Clippy diagnostics passed.
 These gaps keep #203's all-screen, always-visible-focus and text-entry acceptance
 criteria pending. The intent type is an extension seam, not a claim that those
 criteria are complete.
+
+## Embedded AppKit accessibility (#204)
+
+On macOS, enable the example's `appkit-accessibility` feature and select
+`MIKUI_APPKIT=1` before launch. The default window still uses winit.
+`HEADLESS=1` takes precedence over both. The AppKit path accepts
+`MIKUI_HIGH_CONTRAST=1` and `MIKUI_UI_SCALE` (default 1, clamped to 0.5–3).
+The overlay still fits below its minimum size.
+
+```bash
+MIKUI_APPKIT=1 MIKUI_UI_SCALE=2 MIKUI_HIGH_CONTRAST=1 \
+  cargo run --locked -p host-embed-wgpu --features appkit-accessibility
+```
+
+Escape opens Pause. Up/Down, Return, Space, M and Escape use the same host
+navigation as the winit window. The host owns the Metal surface, the cube
+and HUD submission, and the native child lease. Only a presented frame can
+publish its active menu. AX focus selects a row and AX press selects and
+activates it once. Audio exposes its checked state. Volume and Quality
+expose the current value in each button's name because each supports one
+cycle action. Muting disables Volume. Only Cancel and Quit are reachable
+during confirmation. Blur, resize and leaving a menu retire its targets.
+
+The Field guide and Call sign launch buttons belong to Pause. Their inner
+screens and the composed menu demo are outside these three routes. Opening
+one clears the underlying controls. Escape returns to the previous scope.
+This check covers native queries and actions. VoiceOver speech and the wider
+P0 audit remain open.
+
+### Foreground regression
+
+Run from the repository root in an unlocked macOS session with existing
+Accessibility permission for the terminal. The test briefly takes focus,
+resizes, hides and restores its own window, then exits through Quit. Allow
+room for a 1160×900 point window to exercise full 2× before fitting. The
+Swift client queries the child process directly, without a test mode in
+the host.
+
+```bash
+set -e
+export CARGO_BUILD_JOBS=2
+bin="${CARGO_TARGET_DIR:-target}/debug/host-embed-wgpu"
+for lane in slug bitmap; do
+  flags=()
+  if [ "$lane" = bitmap ]; then flags+=(--no-default-features); fi
+  cargo test --locked -p host-embed-wgpu --features appkit-accessibility "${flags[@]}"
+  cargo build --locked -p host-embed-wgpu --features appkit-accessibility "${flags[@]}"
+  for scale in 1 2; do
+    for contrast in 0 1; do
+      swift examples/host-embed-wgpu/tools/hud_observer.swift "$bin" "$scale" "$contrast"
+    done
+  done
+done
+```
