@@ -4,7 +4,7 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     style::{StyledContent, Stylize},
 };
-use mikui::{DataTableRow, PageSelection, TextEditState};
+use mikui::{Button, Card, DataTableRow, PageSelection, Text, TextEditState, TextVariant};
 use mikui_console::{
     components::{walk_tree_with_width, ScrollWindow, Selectable},
     renderer::RetainedPresenter,
@@ -116,7 +116,7 @@ impl Preview {
             ScrollWindow::default(),
             usize::from(width.saturating_sub(3)),
         );
-        let mut rows = vec!["Data Table  / Filter  s Sort  a Select page  q Quit"
+        let mut rows = vec!["Data Table  / Filter  s Sort  a Select page  q/Esc Close"
             .to_string()
             .bold()];
         let mut visible = self.payments.model.visible();
@@ -173,29 +173,44 @@ impl Preview {
     }
 }
 
-pub(super) fn run() -> io::Result<()> {
+pub(super) fn section() -> Card {
+    Card::new()
+        .class("p-6")
+        .child(Text::new("Data display").variant(TextVariant::Heading2))
+        .child(Button::new("Data Table").on_press(|| {
+            // The showcase already owns raw mode, mouse capture and cursor
+            // restoration. Return to its selected button on q or Escape.
+            if let Err(error) = preview() {
+                eprintln!("Could not display Data Table: {error}");
+            }
+        }))
+}
+
+fn preview() -> io::Result<()> {
     let mut preview = Preview::default();
     preview.move_cursor(false);
+    let renderer = ConsoleRenderer::new();
+    let mut output = RetainedPresenter::new(io::stdout());
+    loop {
+        let size = renderer.size();
+        output.present(size, &preview.rows(size.0))?;
+        if let Event::Key(key) = event::read()? {
+            if !preview.key(key) {
+                return Ok(());
+            }
+        }
+    }
+}
+
+pub(super) fn run() -> io::Result<()> {
     if std::env::var_os("HEADLESS").is_some() {
         let mut output = RetainedPresenter::new(Vec::new());
-        output.present((80, 24), &preview.rows(80))?;
+        output.present((80, 24), &Preview::default().rows(80))?;
         return Ok(());
     }
     let renderer = ConsoleRenderer::new();
     renderer.enter_alt_screen()?;
-    let result = (|| {
-        let mut output = RetainedPresenter::new(io::stdout());
-        loop {
-            let size = renderer.size();
-            output.present(size, &preview.rows(size.0))?;
-            if let Event::Key(key) = event::read()? {
-                if !preview.key(key) {
-                    return Ok(());
-                }
-            }
-        }
-    })();
-    result.and(renderer.leave_alt_screen())
+    preview().and(renderer.leave_alt_screen())
 }
 
 #[cfg(test)]

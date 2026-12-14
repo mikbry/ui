@@ -162,7 +162,7 @@ impl Catalogue {
 
     pub fn sync(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
         if let Some(table) = self.data_table.as_mut() {
-            if table.sync(&mut app.core().unwrap().borrow_mut())? {
+            if table.sync(app)? {
                 app.request_redraw();
             }
         }

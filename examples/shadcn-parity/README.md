@@ -234,14 +234,18 @@ recipe.
   Tab to the filter, page checkbox, Email button, row checkboxes and pager.
   Space toggles a checkbox. Enter or Space activates a button. The retained
   preview keeps row identities while updating their visibility and order.
+  Paging moves focus to the first enabled pager button. Shift+Tab returns
+  to the last enabled row on the new page.
   The shared accessibility model exposes table roles and the sort button
   label. It has no dedicated sort or checked property.
-- **DOM** — open Data Table in [web-showcase](../web-showcase/README.md).
+- **DOM** — choose Components → Data Table in [web-showcase](../web-showcase/README.md).
   The same keys operate native controls. The column header exposes
   `aria-sort` and named checkboxes expose checked, mixed and disabled states.
-- **Console** — use Up/Down to move, Space to select, `a` for this page,
+- **Console** — open Data display → Data Table with Enter in the normal
+  showcase. Use Up/Down to move, Space to select, `a` for this page,
   `s` to sort and Left/Right for pages. Press `/` to edit the filter,
-  Ctrl-U to clear it and Enter or Esc to finish editing. Press `q` to exit.
+  Ctrl-U to clear it and Enter or Esc to finish editing. Press `q` or Esc
+  to return to the showcase or exit the `--data-table` shortcut.
   The retained terminal shows `[~]` for mixed and `[-]` for disabled.
 
 Run from the repository root with the web showcase built for the Chrome check.

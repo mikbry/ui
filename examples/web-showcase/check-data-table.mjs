@@ -19,17 +19,36 @@ export async function checkDataTable({ evaluate, send, origin }) {
   const rows = () => evaluate('[...table().tBodies[0].rows].map(r => r.dataset.rowId)');
   const selected = () => evaluate('[...table().querySelectorAll("tbody input:checked")].map(e => e.id)');
   const sort = () => evaluate('table().querySelector("th[aria-sort]").ariaSort');
-  await send('Page.navigate', { url: origin });
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1024, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
+  const navigation = await send('Page.navigate', { url: origin });
+  assert(!navigation.errorText);
   const deadline = Date.now() + 10000;
-  while (!await evaluate('!!document.querySelector("#payment-sort")')) {
-    assert(Date.now() < deadline, 'Data Table mounted');
+  const entry = `document.querySelector('#navigation-menu-example a[href="#data-table-preview"]')`;
+  while (!await evaluate(`!!${entry}`)) {
+    assert(Date.now() < deadline, 'Data Table listed under Components');
     await delay(50);
   }
+  await evaluate(`window.entry = ${entry};
+    window.trigger = entry.closest('.mikui-navigation-item').querySelector('button');
+    window.trusted = false;
+    entry.addEventListener('click', event => { window.trusted = event.isTrusted; });
+    trigger.focus()`);
+  assert.equal(await evaluate('trigger.textContent.trim()'), 'Components');
+  await key('Enter');
+  await key('Tab');
+  await key('Tab');
+  assert(await evaluate('document.activeElement === entry'));
+  await key('Enter');
+  assert(await evaluate('trusted && location.hash === entry.hash && document.activeElement.id === "data-table-preview"'));
+  await key('Tab');
   await evaluate(`window.host = document.querySelector('#data-table-example');
     window.table = () => host.querySelector('table');
     window.filter = host.querySelector('#payment-filter');
-    window.all = () => host.querySelector('#payment-page');
-    filter.focus()`);
+    window.all = () => host.querySelector('#payment-page')`);
+  assert(await evaluate('document.activeElement === filter'));
+  assert.equal(await evaluate('table().querySelectorAll("thead th[scope=col]").length'), 4);
   assert.deepEqual(await rows(), ['m5gr84i9', '3u1reuv4', 'derv1ws0']);
   assert.equal(await sort(), 'none');
   await key('Tab');
@@ -62,6 +81,19 @@ export async function checkDataTable({ evaluate, send, origin }) {
   await key('Tab');
   assert.equal(await evaluate('document.activeElement.id'), 'payment-m5gr84i9', 'disabled row skipped');
   await key('Tab');
+  await key('Enter');
+  assert.deepEqual(await rows(), ['derv1ws0', '5kma53ae']);
+  assert.equal(await evaluate('document.activeElement.textContent.trim()'), '< Previous');
+  await key('Tab');
+  assert.equal(await evaluate('document.activeElement.textContent.trim()'), '1');
+  await key('Tab', 8);
+  await key('Tab', 8);
+  assert.equal(await evaluate('document.activeElement.id'), 'payment-5kma53ae');
+  await key('Tab');
+  await key('Enter');
+  assert.equal(await evaluate('document.activeElement.textContent.trim()'), '2');
+  await key('Tab');
+  assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Next >');
   await key('Enter');
   assert.deepEqual(await rows(), ['derv1ws0', '5kma53ae']);
   await evaluate('all().focus()');

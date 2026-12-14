@@ -6,7 +6,34 @@ import sys
 from carousel_pty import run
 
 
+def grouped_data_table(session):
+    session.expect("GitHub")
+    session.resize(100, 26, "[File]", "Data display", "[ Data Table ]")
+    os.write(session.master, b"\x1b[B")
+    session.expect("[> File]")
+    # Tab leaves the Menubar for the next showcase control.
+    os.write(session.master, b"\t\r")
+    exercise(session)
+    assert b"unrecognized class" not in session.transcript
+
+    session.resize(100, 26, "Data Table", "2 of 5 rows selected")
+    os.write(session.master, b"\x1b")
+    session.expect("Data display", "[ Data Table ]", absent=("Filter:",))
+    # Returning keeps the launcher selected and opens a fresh preview.
+    os.write(session.master, b"\r")
+    session.expect("ken99@example.com", "0 of 5 rows selected")
+    os.write(session.master, b"q")
+    session.expect("Data display", "[ Data Table ]", absent=("Filter:",))
+    session.finish(focus_reporting=False)
+
+
 def data_table(session):
+    exercise(session)
+    assert b"unrecognized class" not in session.transcript
+    session.finish(focus_reporting=False)
+
+
+def exercise(session):
     def step(keys, *expected):
         start = len(session.transcript)
         os.write(session.master, keys)
@@ -27,9 +54,8 @@ def data_table(session):
     step(b"\x15\r", "2 of 5 rows selected", "Up/Down Move")
     step(b"s", "Email descending", "silas22@example.com")
     session.resize(64, 12, "Data Table", "2 of 5 rows selected")
-    assert b"unrecognized class" not in session.transcript
-    session.finish(focus_reporting=False)
 
 
 if __name__ == "__main__":
+    run(sys.argv[1], (), grouped_data_table)
     run(sys.argv[1], ("--data-table",), data_table)

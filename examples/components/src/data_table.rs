@@ -3,6 +3,7 @@
 use mikui_core::components::{LowerToTree, Mikui, Text};
 use mikui_core::headless::{DataTableRow, PageSelection};
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
+use mikui_wgpu::WgpuApp;
 
 use crate::payments::{Action, Payment, Payments, Projection, PAYMENTS};
 
@@ -65,7 +66,8 @@ impl Preview {
 
     /// Checkbox and TextField activations write their values into the tree.
     /// Read them after the WGPU event handler releases its borrow.
-    pub fn sync(&mut self, core: &mut Mikui) -> Result<bool, ClassParseError> {
+    pub fn sync(&mut self, app: &mut WgpuApp) -> Result<bool, ClassParseError> {
+        let mut core = app.core().unwrap().borrow_mut();
         let tree = core.tree();
         let model = &self.payments.model;
         let old_page = (model.page(), model.pages());
@@ -88,21 +90,40 @@ impl Preview {
             self.payments.dispatch(action);
             changed = true;
         }
-        if changed {
-            self.project(core.tree_mut())?;
-            let model = &self.payments.model;
-            if old_page != (model.page(), model.pages()) {
-                let registry = core.registry().clone();
-                let tree = core.tree_mut();
-                let next =
-                    self.payments
-                        .pagination()
-                        .lower_to_tree(tree, self.parent, &registry)?;
-                tree.remove_node(self.pagination);
-                self.pagination = next;
-            }
+        if !changed {
+            return Ok(false);
         }
-        Ok(changed)
+        self.project(core.tree_mut())?;
+        let model = &self.payments.model;
+        if old_page == (model.page(), model.pages()) {
+            return Ok(true);
+        }
+
+        // Pagination binds fixed page numbers to its actions. Only transfer
+        // focus if the subtree being replaced owned it.
+        let registry = core.registry().clone();
+        let tree = core.tree_mut();
+        let next = self
+            .payments
+            .pagination()
+            .lower_to_tree(tree, self.parent, &registry)?;
+        let restore = app
+            .focused_node()
+            .is_some_and(|id| tree.get(self.pagination).unwrap().children.contains(&id));
+        tree.remove_node(self.pagination);
+        self.pagination = next;
+        if restore {
+            // The activated button may now be disabled. Match the DOM
+            // pager's first enabled stop, or the filter on a single page.
+            let buttons = &tree.get(next).unwrap().children;
+            let target = buttons.iter().copied().find(|&id| {
+                matches!(&tree.get(id).unwrap().kind, NodeKind::Button(b) if !b.disabled && b.on_press.is_some())
+            });
+            drop(core);
+            app.update_frame();
+            app.focus_node(target.unwrap_or(self.field));
+        }
+        Ok(true)
     }
 
     fn project(&self, tree: &mut AppTree) -> Result<(), ClassParseError> {
@@ -170,16 +191,17 @@ mod tests {
     use super::*;
     use mikui_core::components::checkbox;
     use mikui_runtime::{access_semantics, AccessRole};
-    use mikui_wgpu::{pointer::KeyboardActivation, WgpuApp};
+    use mikui_wgpu::pointer::KeyboardActivation;
     use std::rc::Rc;
 
-    fn press(app: &mut WgpuApp, id: NodeId, key: &str) {
+    fn press(app: &WgpuApp, key: &str) {
+        let id = app.focused_node().unwrap();
         let mut core = app.core().unwrap().borrow_mut();
         let tree = core.tree_mut();
         let width = app.scene().viewport.width;
         let press = KeyboardActivation::new(tree, id, width, key).unwrap();
         let action = press
-            .release(tree, id, Some(id), width, key)
+            .release(tree, id, app.focused_node(), width, key)
             .unwrap()
             .unwrap();
         tree.fire_action(action);
@@ -227,6 +249,87 @@ mod tests {
     }
 
     #[test]
+    fn tab_stays_in_the_live_catalogue_page_after_pager_replacement() {
+        use crate::catalogue::{find, Catalogue};
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue
+            .select(&mut app, find("data-table").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        let button = |label: &str| {
+            core.borrow()
+                .tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == label))
+                .unwrap()
+                .id
+        };
+        let row = |id: &str| {
+            core.borrow().tree().nodes().find(|node| {
+                matches!(&node.kind, NodeKind::Custom { props, .. } if props["id"] == id)
+            }).unwrap().id
+        };
+        let tab = |app: &mut WgpuApp, reverse, expected| {
+            assert!(app.apply_tab_press(reverse));
+            app.update_frame();
+            assert_eq!(app.focused_node(), Some(expected));
+        };
+
+        // Reverse Tab enters the end of the actual catalogue. Each page
+        // change retires the pressed node and disables its replacement.
+        tab(&mut app, true, button("Next >"));
+        for (label, key, first, second, last_row) in [
+            ("Next >", "Enter", "< Previous", "1", "payment-5kma53ae"),
+            ("< Previous", " ", "2", "Next >", "payment-derv1ws0"),
+            ("2", "Enter", "< Previous", "1", "payment-5kma53ae"),
+        ] {
+            let old = button(label);
+            assert_eq!(app.focused_node(), Some(old));
+            press(&app, key);
+            catalogue.sync(&mut app).unwrap();
+            assert!(app.update_frame());
+            assert!(core.borrow().tree().get(old).is_none());
+            assert!(!app.focus_node(old));
+            assert!(!app.focus_node(button(label)));
+            assert_eq!(app.focused_node(), Some(button(first)));
+            tab(&mut app, false, button(second));
+            tab(&mut app, true, button(first));
+            tab(&mut app, true, row(last_row));
+            tab(&mut app, false, button(first));
+        }
+
+        // If a filter removes every enabled pager target, resume at the
+        // field. The disabled page checkbox and hidden rows are skipped.
+        let field = core
+            .borrow()
+            .tree()
+            .nodes()
+            .find(|n| matches!(n.kind, NodeKind::TextField(_)))
+            .unwrap()
+            .id;
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_value(field, "zzz", 3, None);
+        catalogue.sync(&mut app).unwrap();
+        app.update_frame();
+        assert_eq!(app.focused_node(), Some(field));
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+        tab(&mut app, false, button("Email"));
+        tab(&mut app, true, field);
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_value(field, "", 0, None);
+        catalogue.sync(&mut app).unwrap();
+        app.update_frame();
+        assert_eq!(app.focused_node(), Some(field));
+        tab(&mut app, false, row("payment-page"));
+        tab(&mut app, true, field);
+    }
+
+    #[test]
     fn retained_rows_and_controls_track_the_model_after_keyboard_activation() {
         let mut core = Mikui::new();
         let parent = core.tree().root();
@@ -234,9 +337,9 @@ mod tests {
         let mut app = crate::desktop::renderer(core).unwrap();
         let core = Rc::clone(app.core().unwrap());
         let present = |app: &mut WgpuApp, preview: &mut Preview| {
-            assert!(preview.sync(&mut core.borrow_mut()).unwrap());
+            assert!(preview.sync(app).unwrap());
             assert!(app.update_frame());
-            assert!(!preview.sync(&mut core.borrow_mut()).unwrap());
+            assert!(!preview.sync(app).unwrap());
         };
         let hit = |app: &WgpuApp, id| app.hit_test_entries().iter().any(|entry| entry.node == id);
         let checked = |id, key: &str| matches!(&core.borrow().tree().get(id).unwrap().kind, NodeKind::Custom{props,..} if props[key] == true);
@@ -272,24 +375,27 @@ mod tests {
             .children
             .last()
             .unwrap();
-        press(&mut app, next, "Enter");
+        assert!(app.focus_node(next));
+        press(&app, "Enter");
         present(&mut app, &mut preview);
         assert!(!hit(&app, ken) && hit(&app, silas));
         assert!(checked(failed, "disabled"));
         checkbox::activate(core.borrow_mut().tree_mut(), failed);
-        assert!(!preview.sync(&mut core.borrow_mut()).unwrap());
+        assert!(!preview.sync(&mut app).unwrap());
         checkbox::activate(core.borrow_mut().tree_mut(), preview.page_box);
         present(&mut app, &mut preview);
         assert!(checked(silas, "checked") && !checked(failed, "checked"));
-        press(&mut app, preview.sort, " ");
+        assert!(app.focus_node(preview.sort));
+        press(&app, " ");
         present(&mut app, &mut preview);
+        assert_eq!(app.focused_node(), Some(preview.sort));
         assert_eq!(
             core.borrow().tree().get(preview.body).unwrap().children[2],
             ken_row
         );
         assert!(checked(ken, "checked"));
         let field = preview.field;
-        core.borrow_mut().tree_mut().focus_text_field(field);
+        assert!(app.focus_node(field));
         for query in ["z", "Silas", ""] {
             core.borrow_mut()
                 .tree_mut()
