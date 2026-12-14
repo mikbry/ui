@@ -60,21 +60,38 @@ frames 1–60 for each case.
 | `gpu_hud_ms` | Direct HUD pass duration, using the two Metal-backed wgpu timestamp writes. Multiply the raw end-minus-begin tick count by the header's period in ns and divide by 1,000,000. The test requires ordered, advancing ticks. |
 | `triangle_vertex_bytes` | Triangle-lane vertex buffer allocations for the frame. The same buffers are initialized with freshly packed vertex payload each frame. |
 | `shadow_vertex_bytes` | Actual analytic shadow vertex buffer sizes, freshly allocated per frame. Includes glass-panel shadows; no blur resources. |
+| `image_vertex_bytes` | Fresh vertex buffers for successfully resolved image draws, including host images. |
+| `image_texture_allocated_bytes` | New decoded textures this frame, measured as allocated RGBA8 width × height × 4. A cache hit contributes zero. |
+| `image_texture_referenced_bytes` | Distinct renderer-owned texture allocations used by prepared draws, including any evicted later in the frame. |
+| `image_cache_bytes` | Decoded texture capacity retained after preparation, including idle entries. Excludes registered host views and failed decodes. |
+| `clip_mask_bytes` | Fresh rounded clip storage buffers, counted at creation before bind group cloning. |
+| `noop_clip_mask_bytes`, `used_noop_clip_mask` | Capacity of the shared empty mask allocated at construction and whether any prepared draw used it this frame. |
+| `transient_buffer_allocation_bytes` | Triangle, shadow and image vertices, transient Slug draw buffers and fresh clip masks. |
 | `slug_draw_buffer_bytes` | Transient Slug draw buffer allocation. |
 | `slug_geometry_upload_bytes` | Curve, band and index payload written for Slug geometry this frame. |
 | `slug_geometry_resident_bytes` | Allocated capacity of the Slug arenas referenced by the frame. |
 | `slug_cache_allocated_bytes`, `slug_cache_used_bytes` | Active Slug cache allocation and used payload, for comparison with the referenced arenas. |
-| `ui_gpu_mem_bytes` | Sum of triangle-lane buffers, analytic shadow vertex buffers, transient Slug draw buffers, and referenced Slug arena capacity. Use the maximum across the cold and warm rows as the measured frame-accounted ceiling. |
+| `ui_gpu_mem_bytes` | Transient buffers plus referenced decoded textures, referenced Slug arena capacity and the shared empty mask once if used. The maximum is a frame estimate for this scene. |
 
 The GPU readback uses a separate submission after the render submission
 completes. Polling, query resolution and readback occur outside the recorded CPU
 intervals. Each offscreen row pairs same-frame CPU, memory and GPU samples.
 `cpu_acquire_ms=0` represents the absence of a drawable acquisition and
 `host_gpu_mem_bytes` covers the offscreen color target. The UI allocation
-estimate covers the buffers listed above. Image vertices/textures, clip-mask
-storage buffers, disabled-layer resources, device-wide residency, pipeline and
-driver allocations, and overlapping resources from multiple in-flight frames
-require a separate capture.
+estimate covers the resources listed above. Never add cache capacity or
+upload counters to that sum. An empty render resets frame references and
+allocations to zero while cached textures, the shared mask and the active
+Slug arena can remain allocated. A registered host view contributes only
+its draw buffers to the UI. The host counter covers the known host allocations
+in this fixture, not arbitrary registered textures.
+
+Stage schema 2 includes image vertex initialization in `geometry_upload_bytes`.
+Mask storage, texture writes, Slug draw buffers and spare arena capacity are
+outside this geometry payload. The historical captures predate image and mask
+accounting. Neither version measures texture tiling or allocator padding,
+disabled-layer or blur intermediates, pipelines, staging, swapchain resources,
+overlapping in-flight frames or device-wide residency. A separate GPU trace
+is still needed to evaluate the 64 MB ceiling.
 
 For unchanged inputs, the embedded triangle path still calls
 `tessellate_primitives_with_scale`, packs the output and initializes fresh
@@ -173,6 +190,47 @@ above predates shadow-buffer accounting.
 Full workspace tests, build, strict Clippy and rustdoc passed with the
 backend-specific showcases validated separately and the macOS Python
 exclusion used by CI. Representative Windows and windowed tests remain open.
+
+## Image and clip-mask checks
+
+Run the focused offscreen tests in both configurations on Metal or Vulkan.
+
+```sh
+export CARGO_BUILD_JOBS=2
+cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests \
+  --lib render::embedded::budget_tests -- --test-threads=1
+cargo test --locked -p mikui-wgpu --features gpu-tests,slug \
+  --lib render::embedded::budget_tests -- --test-threads=1
+```
+
+The 64×64 fixture draws the same 3×2 PNG twice under nested rounded clips.
+Both draws allocate vertex buffers. The texture contributes 24 bytes on each
+frame but allocates only on the cold frame. The two masks occupy 48 and 80
+bytes (16-byte header plus 32 bytes per entry). An empty frame retains the
+24-byte texture and the 48-byte empty mask, with zero frame bytes. Separate
+cases cover host handles, failed decodes, cache overflow within a frame and
+a clipped Slug path.
+
+### Development-host check on 2026-12-14
+
+On an Apple M4 Max with 36 GiB of unified memory, macOS 15.7.3, Metal and
+Rust 1.97.1, the locked release fixtures used 1920×1080 at 1×. Three Slug
+runs of 61 frames per overlay gave the same totals on cold and warm frames.
+
+| Overlay | Transient buffers (bytes) | Referenced Slug arenas (bytes) | Shared mask (bytes) | Frame total (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| Open | 111,840 | 458,752 | 48 | 570,640 |
+| Settings | 115,856 | 458,752 | 48 | 574,656 |
+| QuitConfirm | 113,912 | 458,752 | 48 | 572,712 |
+
+The 122-frame stage run in each lane peaked at 572,728 bytes for Slug and
+3,851,448 for bitmap. Slug uploaded 113,292 geometry bytes on the cold frame
+and zero thereafter. These HUD scenes use the shared empty mask and no
+images. The focused tests above exercise the additional allocations.
+
+Other builds were running during these checks. Warm CPU p95 exceeded 1 ms
+in both stage runs and the cold bitmap GPU pass took 0.526 ms. Treat these
+as accounting checks only. They do not establish timing or residency limits.
 
 ## Acceptance still pending
 

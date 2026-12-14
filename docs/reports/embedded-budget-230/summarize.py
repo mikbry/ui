@@ -56,6 +56,13 @@ def load_run(path):
             allocation = sum(int(row[k]) for k in
                              ("triangle_vertex_bytes", "shadow_vertex_bytes",
                               "slug_draw_buffer_bytes", "slug_geometry_resident_bytes"))
+            # Historical runs predate image and mask accounting.
+            if "image_vertex_bytes" in row:
+                allocation += sum(int(row[k]) for k in (
+                    "image_vertex_bytes", "clip_mask_bytes", "image_texture_referenced_bytes"))
+                require(row["used_noop_clip_mask"] in ("true", "false"), "invalid empty mask flag")
+                if row["used_noop_clip_mask"] == "true":
+                    allocation += int(row["noop_clip_mask_bytes"])
             require(allocation == int(row["ui_gpu_mem_bytes"]), "UI byte sum mismatch")
             require((int(row["slug_geometry_upload_bytes"]) > 0) == (frame == 0),
                     "unexpected unchanged-scene Slug geometry upload")

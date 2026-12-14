@@ -148,9 +148,12 @@
 //!   (`u64::checked_sub`) for a stale/out-of-order pair slipping through
 //!   despite the double-buffered resolve above; treat it as a dropped
 //!   sample for that one frame, not a real negative-duration pass.
-//! - `ui_gpu_mem_bytes` — triangle and analytic shadow vertex buffers, transient Slug draw
-//!   buffers, and each Slug geometry arena referenced by the frame counted once.
-//!   Resources retained by other in-flight frames can increase peak use.
+//! - `ui_gpu_mem_bytes` sums fresh draw and clip-mask buffers plus each
+//!   referenced decoded image, shared empty mask and Slug arena once.
+//!   `image_texture_allocated_bytes` records cache misses that uploaded a
+//!   texture. `image_cache_bytes` and `noop_clip_mask_bytes` report retained
+//!   capacity even on idle frames. These fields overlap the frame total.
+//!   See PROFILING.md for exclusions and the full breakdown.
 //! - `slug_prepare_ms` — CPU time inside the Slug adapter, including
 //!   path cache lookups, encoding on misses, uploads, and bind-group creation.
 //! - `slug_geometry_upload_bytes` — actual curve, band, and index payload
@@ -210,8 +213,9 @@ use mikui_wgpu::components::{
 };
 use mikui_wgpu::{
     BadgeSize, BadgeVariant, Color, CornerRadii, DotAnimation, DotSize, DotVariant,
-    EmbeddedColorSpace, EmbeddedRenderer, GlassMode, IconId, PanelLayout, Point, Quad, Rect, Scene,
-    Size, TextVariant, ToastStack, ToastVariant, TooltipPlacement, TooltipState, WgpuTheme,
+    EmbeddedColorSpace, EmbeddedFrameMemory, EmbeddedRenderer, GlassMode, IconId, PanelLayout,
+    Point, Quad, Rect, Scene, Size, TextVariant, ToastStack, ToastVariant, TooltipPlacement,
+    TooltipState, WgpuTheme,
 };
 
 /// Lato Medium (SIL Open Font License 1.1), embedded in this example's
@@ -514,15 +518,11 @@ enum GpuTimingStatus {
 struct FrameStats {
     #[cfg(feature = "slug")]
     slug_prepare_ms: f64,
-    #[cfg(feature = "slug")]
-    slug_geometry_upload_bytes: u64,
-    #[cfg(feature = "slug")]
-    slug_geometry_resident_bytes: u64,
     cpu_acquire_ms: f64,
     cpu_render_ms: f64,
     cpu_ui_ms: f64,
     gpu: GpuTimingStatus,
-    ui_gpu_mem_bytes: u64,
+    memory: EmbeddedFrameMemory,
     host_gpu_mem_bytes: u64,
 }
 
@@ -535,29 +535,14 @@ impl FrameStats {
         gpu: GpuTimingStatus,
         host_gpu_mem_bytes: u64,
     ) -> Self {
-        let ui_vertex_bytes = embedded.last_frame_ui_vertex_bytes() as u64;
-        let shadow_vertex_bytes = embedded.last_frame_shadow_vertex_bytes();
-        #[cfg(feature = "slug")]
-        let slug_geometry_resident_bytes = embedded.last_frame_slug_geometry_resident_bytes();
-        #[cfg(feature = "slug")]
-        let ui_gpu_mem_bytes = ui_vertex_bytes
-            + shadow_vertex_bytes
-            + embedded.last_frame_slug_bytes() as u64
-            + slug_geometry_resident_bytes;
-        #[cfg(not(feature = "slug"))]
-        let ui_gpu_mem_bytes = ui_vertex_bytes + shadow_vertex_bytes;
         Self {
             #[cfg(feature = "slug")]
             slug_prepare_ms: embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0,
-            #[cfg(feature = "slug")]
-            slug_geometry_upload_bytes: embedded.last_frame_slug_geometry_uploaded_bytes(),
-            #[cfg(feature = "slug")]
-            slug_geometry_resident_bytes,
+            memory: embedded.last_frame_memory(),
             cpu_acquire_ms,
             cpu_render_ms,
             cpu_ui_ms,
             gpu,
-            ui_gpu_mem_bytes,
             host_gpu_mem_bytes,
         }
     }
@@ -584,8 +569,7 @@ struct Gpu {
     /// Sum of this host's own *static* GPU allocations (cube vertex buffer +
     /// uniform buffer + depth texture) — recomputed on resize, since the
     /// depth texture is the only one of the three whose size depends on the
-    /// window. Added to `EmbeddedRenderer::last_frame_ui_vertex_bytes` each
-    /// frame for the `gpu_mem_bytes` figure `FrameStats` carries.
+    /// window. Reported separately from the UI resources in `FrameStats`.
     static_gpu_memory_bytes: u64,
 }
 
@@ -1058,6 +1042,24 @@ fn fmt_gpu_ms(value: Option<f64>) -> String {
     }
 }
 
+/// Keep the live host and both offscreen fixtures on the same accounting.
+fn format_memory(stats: &FrameStats) -> String {
+    let m = stats.memory;
+    format!(
+        "ui_gpu_mem_bytes={} host_gpu_mem_bytes={} transient_buffer_allocation_bytes={} image_vertex_bytes={} image_texture_allocated_bytes={} image_texture_referenced_bytes={} image_cache_bytes={} clip_mask_bytes={} noop_clip_mask_bytes={} used_noop_clip_mask={}",
+        m.ui_gpu_mem_bytes(),
+        stats.host_gpu_mem_bytes,
+        m.transient_buffer_bytes(),
+        m.image_vertex_bytes,
+        m.image_texture_allocated_bytes,
+        m.image_texture_referenced_bytes,
+        m.image_cache_bytes,
+        m.clip_mask_bytes,
+        m.noop_clip_mask_bytes,
+        m.used_noop_clip_mask,
+    )
+}
+
 /// Build one `frame_stats` line (#263) — see the module doc's "Reading the
 /// profiling output" section for the format and what each field means. Pure
 /// (no I/O), so the `key=value` contract is testable without a GPU or a
@@ -1076,17 +1078,16 @@ fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
         GpuTimingStatus::HudOnly(ms) => format!("gpu_hud_ms={ms:.3}"),
     };
     let line = format!(
-        "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} {gpu} ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
+        "frame_stats cpu_update_ms={cpu_update_ms:.3} cpu_acquire_ms={:.3} cpu_render_ms={:.3} cpu_ui_ms={:.3} {gpu} {}",
         stats.cpu_acquire_ms,
         stats.cpu_render_ms,
         stats.cpu_ui_ms,
-        stats.ui_gpu_mem_bytes,
-        stats.host_gpu_mem_bytes
+        format_memory(stats),
     );
     #[cfg(feature = "slug")]
     let line = format!(
         "{line} slug_prepare_ms={:.3} slug_geometry_upload_bytes={} slug_geometry_resident_bytes={}",
-        stats.slug_prepare_ms, stats.slug_geometry_upload_bytes, stats.slug_geometry_resident_bytes,
+        stats.slug_prepare_ms, stats.memory.slug_geometry_uploaded_bytes, stats.memory.slug_geometry_resident_bytes,
     );
     line
 }
@@ -3159,7 +3160,7 @@ mod tests {
                     GpuTimingStatus::HudOnly(gpu_hud_ms),
                     u64::from(width * height) * 4,
                 );
-                assert_eq!(stats.slug_geometry_upload_bytes > 0, frame == 0);
+                assert_eq!(stats.memory.slug_geometry_uploaded_bytes > 0, frame == 0);
                 let cache = embedded.slug_geometry_cache_stats();
                 println!(
                     "{} overlay={overlay:?} frame={frame} phase={} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} ui_cpu_ms={:.3} triangle_vertex_bytes={} shadow_vertex_bytes={} slug_draw_buffer_bytes={} slug_cache_allocated_bytes={} slug_cache_used_bytes={} slug_cpu_path_bytes={}",
@@ -3278,15 +3279,21 @@ mod tests {
         FrameStats {
             #[cfg(feature = "slug")]
             slug_prepare_ms: 0.025,
-            #[cfg(feature = "slug")]
-            slug_geometry_upload_bytes: 2048,
-            #[cfg(feature = "slug")]
-            slug_geometry_resident_bytes: 458752,
             cpu_acquire_ms: 0.001,
             cpu_render_ms: 0.412,
             cpu_ui_ms: 0.183,
             gpu,
-            ui_gpu_mem_bytes: 61_440,
+            memory: EmbeddedFrameMemory {
+                triangle_vertex_bytes: 100,
+                image_vertex_bytes: 264,
+                image_texture_allocated_bytes: 8,
+                image_texture_referenced_bytes: 24,
+                image_cache_bytes: 80,
+                clip_mask_bytes: 128,
+                noop_clip_mask_bytes: 48,
+                used_noop_clip_mask: true,
+                ..Default::default()
+            },
             host_gpu_mem_bytes: 2_764_864,
         }
     }
@@ -3309,8 +3316,16 @@ mod tests {
             "gpu_cube_ms=",
             "gpu_hud_ms=",
             "gpu_frame_ms=",
-            "ui_gpu_mem_bytes=",
-            "host_gpu_mem_bytes=",
+            "ui_gpu_mem_bytes=564",
+            "host_gpu_mem_bytes=2764864",
+            "transient_buffer_allocation_bytes=492",
+            "image_vertex_bytes=264",
+            "image_texture_allocated_bytes=8",
+            "image_texture_referenced_bytes=24",
+            "image_cache_bytes=80",
+            "clip_mask_bytes=128",
+            "noop_clip_mask_bytes=48",
+            "used_noop_clip_mask=true",
         ] {
             assert!(line.contains(key), "{line} must contain {key}");
         }

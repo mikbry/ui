@@ -154,7 +154,7 @@ pub use pointer::{
 pub use render::capture::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};
 pub use render::embedded::{
     EmbeddedBackdropError, EmbeddedBackdropPolicy, EmbeddedBackdropTarget, EmbeddedColorSpace,
-    EmbeddedLayerError, EmbeddedRenderer,
+    EmbeddedFrameMemory, EmbeddedLayerError, EmbeddedRenderer,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};

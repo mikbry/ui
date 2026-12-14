@@ -60,7 +60,7 @@ fn profile_embedded_hud_stages() {
         "bitmap"
     };
     println!(
-        "hud_stage_profile schema=1 mode=offscreen backend={:?} adapter={:?} text_lane={text_lane} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_before_frames={WARM_FRAMES} mutation_frames=1 warm_after_frames={WARM_FRAMES} mutation=quit_selection_cancel_to_quit cpu_tessellate_ms=unavailable cpu_pack_ms=unavailable cpu_buffer_create_ms=unavailable cpu_pass_encode_ms=unavailable gpu_cube_ms=unavailable gpu_frame_ms=unavailable",
+        "hud_stage_profile schema=2 mode=offscreen backend={:?} adapter={:?} text_lane={text_lane} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_before_frames={WARM_FRAMES} mutation_frames=1 warm_after_frames={WARM_FRAMES} mutation=quit_selection_cancel_to_quit cpu_tessellate_ms=unavailable cpu_pack_ms=unavailable cpu_buffer_create_ms=unavailable cpu_pass_encode_ms=unavailable gpu_cube_ms=unavailable gpu_frame_ms=unavailable",
         info.backend, info.name
     );
 
@@ -177,17 +177,25 @@ fn profile_embedded_hud_stages() {
         previous_end_tick = end_tick;
         let gpu_hud_ms = (end_tick - begin_tick) as f64 * f64::from(period_ns) / 1e6;
 
-        let triangle_bytes = embedded.last_frame_ui_vertex_bytes() as u64;
-        let shadow_bytes = embedded.last_frame_shadow_vertex_bytes();
-        #[cfg(feature = "slug")]
-        let (draw_bytes, geometry_upload, resident_bytes, slug_ms) = (
-            embedded.last_frame_slug_bytes() as u64,
-            embedded.last_frame_slug_geometry_uploaded_bytes(),
-            embedded.last_frame_slug_geometry_resident_bytes(),
-            embedded.last_frame_slug_prepare_time().as_secs_f64() * 1000.0,
+        let stats = FrameStats::new(
+            &embedded,
+            0.0,
+            cpu_render_ms,
+            cpu_encode_ms,
+            GpuTimingStatus::Pending,
+            u64::from(width * height) * 4,
         );
+        let memory = stats.memory;
+        let triangle_bytes = memory.triangle_vertex_bytes;
+        let shadow_bytes = memory.shadow_vertex_bytes;
+        let image_bytes = memory.image_vertex_bytes;
+        let draw_bytes = memory.slug_draw_bytes;
+        let geometry_upload = memory.slug_geometry_uploaded_bytes;
+        let resident_bytes = memory.slug_geometry_resident_bytes;
+        #[cfg(feature = "slug")]
+        let slug_ms = stats.slug_prepare_ms;
         #[cfg(not(feature = "slug"))]
-        let (draw_bytes, geometry_upload, resident_bytes, slug_ms) = (0, 0, 0, 0.0);
+        let slug_ms = 0.0;
         #[cfg(feature = "slug")]
         let slug_fields = {
             let cache = embedded.slug_geometry_cache_stats();
@@ -202,32 +210,24 @@ fn profile_embedded_hud_stages() {
         #[cfg(feature = "slug")]
         assert_eq!(geometry_upload > 0, frame == 0);
 
-        // #745's counters describe freshly initialized triangle/shadow/draw
-        // buffers. Arena capacity is resident accounting, NOT per-frame
-        // allocation or upload traffic. Init payloads are source-derived;
-        // they do not measure driver transfers or total device residency.
-        let transient_allocation = triangle_bytes + shadow_bytes + draw_bytes;
-        let geometry_payload = triangle_bytes + shadow_bytes + geometry_upload;
-        let stats = FrameStats::new(
-            &embedded,
-            0.0,
-            cpu_render_ms,
-            cpu_encode_ms,
-            GpuTimingStatus::Pending,
-            u64::from(width * height) * 4,
-        );
+        // Geometry initialization excludes mask storage, texture uploads
+        // and reserved capacities. The fixed HUD only uses the shared mask.
+        let geometry_payload = triangle_bytes + shadow_bytes + image_bytes + geometry_upload;
         assert_eq!(
-            stats.ui_gpu_mem_bytes,
-            transient_allocation + resident_bytes
+            memory.ui_gpu_mem_bytes(),
+            triangle_bytes
+                + shadow_bytes
+                + draw_bytes
+                + resident_bytes
+                + memory.noop_clip_mask_bytes
         );
         assert!(cpu_encode_ms >= slug_ms);
         println!(
-            "hud_stage_frame frame={frame} phase={} cpu_update_ms={cpu_update_ms:.6} cpu_build_ms={cpu_build_ms:.6} cpu_encode_ms={cpu_encode_ms:.6} ui_cpu_ms={:.6} cpu_render_ms={cpu_render_ms:.6} {slug_fields} cpu_encode_other_ms={:.6} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} gpu_hud_ms={gpu_hud_ms:.6} triangle_buffer_allocation_bytes={triangle_bytes} shadow_buffer_allocation_bytes={shadow_bytes} slug_draw_buffer_allocation_bytes={draw_bytes} transient_buffer_allocation_bytes={transient_allocation} triangle_geometry_init_bytes={triangle_bytes} shadow_geometry_init_bytes={shadow_bytes} slug_geometry_upload_bytes={geometry_upload} geometry_upload_bytes={geometry_payload} slug_geometry_resident_bytes={resident_bytes} ui_gpu_mem_bytes={} host_gpu_mem_bytes={}",
+            "hud_stage_frame frame={frame} phase={} cpu_update_ms={cpu_update_ms:.6} cpu_build_ms={cpu_build_ms:.6} cpu_encode_ms={cpu_encode_ms:.6} ui_cpu_ms={:.6} cpu_render_ms={cpu_render_ms:.6} {slug_fields} cpu_encode_other_ms={:.6} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} gpu_hud_ms={gpu_hud_ms:.6} triangle_buffer_allocation_bytes={triangle_bytes} shadow_buffer_allocation_bytes={shadow_bytes} slug_draw_buffer_allocation_bytes={draw_bytes} triangle_geometry_init_bytes={triangle_bytes} shadow_geometry_init_bytes={shadow_bytes} image_geometry_init_bytes={image_bytes} slug_geometry_upload_bytes={geometry_upload} geometry_upload_bytes={geometry_payload} slug_geometry_resident_bytes={resident_bytes} {}",
             phase(frame),
             cpu_update_ms + cpu_build_ms + cpu_encode_ms,
             cpu_encode_ms - slug_ms,
-            stats.ui_gpu_mem_bytes,
-            stats.host_gpu_mem_bytes,
+            format_memory(&stats),
         );
         previous_scene = Some(scene);
     }
