@@ -17,6 +17,17 @@
 #[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
 mod checkbox_paint;
 
+// The grouped showcases share the recipe without linking their mutually
+// exclusive backend features into this fixture.
+#[cfg(feature = "native-screenshot")]
+#[path = "../../showcase-common/src/progress.rs"]
+mod progress_recipe;
+
+#[cfg(feature = "native-screenshot")]
+pub fn progress(_harness: bool) -> View {
+    progress_recipe::rows(false)
+}
+
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 

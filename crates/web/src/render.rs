@@ -48,6 +48,7 @@ use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
 mod menubar;
+mod progress;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -652,6 +653,9 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "alert" => {
             render_alert(node, props, document)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "progress" => {
+            progress::render(node, props, document)?
+        }
         NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
             render_skeleton(node, props, document)?
         }
@@ -814,6 +818,8 @@ fn render_node(
     // real role/attributes the renderer already set. Built-in nodes use
     // the shared semantics, except Aspect Ratio's plain layout Views.
     let apply_generic_aria = match &node.kind {
+        // Keep native progress semantics, including no tabindex even on click.
+        NodeKind::Custom { type_name, .. } if type_name == "progress" => false,
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
         // Aspect Ratio's outer frame and inner content are plain layout
         // divs, like Radix's wrappers. Do not add a generic role (or

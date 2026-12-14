@@ -1288,6 +1288,7 @@ pub(crate) fn materialize_windowed_areas(
     result
 }
 
+mod progress;
 pub(crate) mod resizable;
 pub(crate) mod retained_layout;
 
@@ -1875,6 +1876,9 @@ fn walk_children(
             }
             NodeKind::Custom { type_name, props } if type_name == "alert" => {
                 push_alert_lines(props, layout, opacity);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "progress" => {
+                layout.push(progress::line(node, props, stats.term_width, opacity));
             }
             NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
                 push_skeleton_line(props, layout, opacity);
@@ -2787,6 +2791,7 @@ pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value)
                 .and_then(|v| v.as_str())
                 .unwrap_or_default(),
         )),
+        "progress" => Some(progress::plain_text(props, usize::MAX)),
         "slider" => Some(crate::high_level::slider_plain_text(
             props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
             props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
@@ -5202,6 +5207,10 @@ mod tests {
                     .cell(TableCell::new().child(Slider::new().min(0.0).max(100.0).value(42.0)))
                     .cell(
                         TableCell::new()
+                            .child(mikui_core::components::Progress::new("Copy").value(25.0)),
+                    )
+                    .cell(
+                        TableCell::new()
                             .child(SegmentedSelect::new().option("A").option("B").selected(1)),
                     )
                     .cell(TableCell::new().child(Image::from_texture(
@@ -5230,6 +5239,7 @@ mod tests {
             })
             .expect("the table must emit exactly one body row");
 
+        assert!(row.contains("Copy [") && row.contains("25%"), "{row}");
         assert!(
             row.contains("[x] Enabled"),
             "the toggle's checked state and label must appear, got {row:?}"

@@ -9394,9 +9394,12 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn apply_tab_press_is_a_no_op_with_nothing_focusable() {
-        use mikui_core::components::{Mikui as CoreMikui, Text as CoreText};
+        use mikui_core::components::{Mikui as CoreMikui, Progress, Text as CoreText};
 
-        let core = CoreMikui::new().child(CoreText::new("hi"));
+        let core = CoreMikui::new()
+            .child(CoreText::new("hi"))
+            .child(Progress::new("Working"))
+            .child(Progress::new("Paused").value(25.0).disabled(true));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());

@@ -10,6 +10,7 @@
 //! out render correctly: at `0.0` only the empty track is emitted, and at
 //! `1.0` the fill is flush with the track's own rect and corner radius.
 
+use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
 use crate::theme::ProgressBarStyle;
 use crate::types::{CornerRadii, Quad, Rect, Scene, Size, Stroke};
 
@@ -41,15 +42,68 @@ pub fn progress_bar(scene: &mut Scene, track_rect: Rect, fraction: f32, style: &
             track_rect.origin,
             Size::new(track_rect.size.width * fraction, track_rect.size.height),
         );
-        emit_rounded_chrome(
-            scene,
-            Quad {
-                rect: filled_rect,
-                fill: style.filled_fill,
-                corner_radii: CornerRadii::all(style.corner_radius),
-                stroke: None,
-            },
-        );
+        fill(scene, filled_rect, style);
+    }
+}
+
+fn fill(scene: &mut Scene, rect: Rect, style: &ProgressBarStyle) {
+    emit_rounded_chrome(
+        scene,
+        Quad {
+            rect,
+            fill: style.filled_fill,
+            corner_radii: CornerRadii::all(style.corner_radius),
+            stroke: None,
+        },
+    );
+}
+
+pub(crate) fn measure(
+    style: &mikui_runtime::ResolvedStyle,
+    available: Option<f32>,
+) -> mikui_layout::Measured {
+    let width = mikui_layout::explicit_width_px(style).unwrap_or(320.0);
+    mikui_layout::Measured::new(
+        width.min(available.unwrap_or(width).max(0.0)),
+        mikui_layout::explicit_height_px(style).unwrap_or(8.0),
+    )
+}
+
+pub(crate) struct ProgressRenderer;
+
+impl WgpuRenderable for ProgressRenderer {
+    fn type_name(&self) -> &str {
+        "progress"
+    }
+
+    fn render(
+        &self,
+        node: &mikui_runtime::Node,
+        props: &serde_json::Value,
+        ctx: &mut WgpuRenderCtx<'_>,
+    ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
+        let Some(size) = ctx.resolved_size else {
+            return Ok(WgpuRenderOutcome::ChildrenHandled);
+        };
+        let track = Rect::new(crate::types::Point::new(ctx.content_x, ctx.cursor_y), size);
+        let mut style = ctx.theme.progress_bar();
+        if mikui_runtime::access_semantics(node).disabled {
+            let alpha = super::DISABLED_ALPHA_FACTOR;
+            style.track_fill = style.track_fill.multiply_alpha(alpha);
+            style.track_stroke = style.track_stroke.multiply_alpha(alpha);
+            style.filled_fill = style.filled_fill.multiply_alpha(alpha);
+        }
+        let fraction = mikui_core::components::progress::model(props).fraction();
+        progress_bar(ctx.scene, track, fraction.unwrap_or_default(), &style);
+        if fraction.is_none() {
+            // A stationary, detached segment cannot be mistaken for a
+            // left-anchored value and needs no animation clock or wake.
+            let mut segment = track;
+            segment.size.width /= 3.0;
+            segment.origin.x += segment.size.width;
+            fill(ctx.scene, segment, &style);
+        }
+        Ok(WgpuRenderOutcome::ChildrenHandled)
     }
 }
 
