@@ -134,15 +134,9 @@ impl RetainedLayout {
                 }
             };
             let base = selectables.len();
-            layout.extend(leaf.lines.iter().map(|line| match line {
-                Line::Button(i) => Line::Button(base + i),
-                Line::TextField(i) => Line::TextField(base + i),
-                Line::Toggle(i) => Line::Toggle(base + i),
-                Line::Checkbox(i) => Line::Checkbox(base + i),
-                Line::Select(i) => Line::Select(base + i),
-                Line::RadioGroup(i) => Line::RadioGroup(base + i),
-                Line::SegmentedSelect(i) => Line::SegmentedSelect(base + i),
-                other => other.clone(),
+            layout.extend(leaf.lines.iter().cloned().map(|mut line| {
+                line.remap_indices(&mut |index| base + index);
+                line
             }));
             selectables.extend_from_slice(&leaf.selectables);
             self.leaves.insert(node.id, leaf);
@@ -227,6 +221,7 @@ fn is_supported_leaf(node: &Node) -> bool {
                 type_name.as_str(),
                 "toggle"
                     | "checkbox"
+                    | mikui_core::components::combobox::TYPE_NAME
                     | "select"
                     | "radio_group"
                     | "segmented_select"

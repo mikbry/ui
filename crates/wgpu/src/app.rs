@@ -83,6 +83,8 @@ mod owner_frame_tests;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 mod appkit_accessibility;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod combobox;
+#[cfg(not(target_arch = "wasm32"))]
 mod navigation_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod sidebar;
@@ -165,6 +167,8 @@ struct HoverCardAnchor {
 /// per-frame hit-test buffer. Both are `Option` so the same struct shape
 /// compiles on wasm consumers that don't pull in winit.
 pub struct WgpuApp {
+    #[cfg(not(target_arch = "wasm32"))]
+    comboboxes: combobox::Comboboxes,
     #[cfg(not(target_arch = "wasm32"))]
     navigation_menus: Vec<crate::components::navigation_menu::retained::mount::MountedMenu>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1003,6 +1007,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             ime_session_active: false,
             #[cfg(not(target_arch = "wasm32"))]
+            comboboxes: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             preedit: None,
             platform_host: None,
             theme_toggle_enabled: false,
@@ -1827,6 +1833,7 @@ impl WgpuApp {
         if unavailable_focus {
             self.blur_focused_text_field();
         }
+        self.prepare_comboboxes();
         if snapshot.is_some() {
             self.reconcile_owner_text_field_focus();
         }
@@ -2110,13 +2117,7 @@ impl WgpuApp {
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
-            let drawer_open = self.sidebar_modal().is_some();
-            self.toasts.paint(
-                core.borrow().tree(),
-                &mut self.scene,
-                &self.theme,
-                drawer_open,
-            );
+
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             {
                 self.shaped_view_labels = shaped_view_labels;
@@ -2151,6 +2152,16 @@ impl WgpuApp {
                 }
             }
             let focus_repaint = self.clear_retired_focus();
+            self.paint_combobox();
+            // Toast input is routed first, so its presented rows paint last.
+            let core = self.core.as_ref().expect("checked Some above");
+            let drawer_open = self.sidebar_modal().is_some();
+            self.toasts.paint(
+                core.borrow().tree(),
+                &mut self.scene,
+                &self.theme,
+                drawer_open,
+            );
             let navigation_changed = self.reconcile_navigation_layout();
             if !self.update_hovered_node()
                 && !navigation_changed
@@ -2854,6 +2865,9 @@ impl WgpuApp {
                 crate::scroll::WheelDelta::Pixels(-(pos.y / self.cursor_scale_factor()) as f32)
             }
         };
+        if self.combobox_wheel(cursor, wheel_delta) {
+            return true;
+        }
         if let Some(changed) = self.menubars.wheel(cursor, wheel_delta) {
             return changed;
         }
@@ -3468,6 +3482,7 @@ impl WgpuApp {
         if self.left_press == LeftPress::Active {
             self.left_press = LeftPress::Cancelled;
         }
+        self.comboboxes.press = None;
         self.pointer.cancel();
         self.text_field_drag = None;
         self.text_field_click_gesture = None;
@@ -3493,6 +3508,10 @@ impl WgpuApp {
         self.menubars.cancel_press();
         if self.preedit.is_some() {
             self.reset_native_text_field_ime(self.ime_target);
+            return true;
+        }
+        if self.comboboxes.overlay.escape_target().is_some() && self.dismiss_combobox() {
+            self.cancel_pending_gestures();
             return true;
         }
         if self.sidebar_modal().is_some() && !self.has_open_alert_dialog() {
@@ -3886,6 +3905,8 @@ impl WgpuApp {
         if new_focus == self.focused_node {
             return false;
         }
+        let combo_closed =
+            self.comboboxes.overlay.focus_loss_dismisses(new_focus) && self.dismiss_combobox();
         let closed_a_select = match self.focused_node {
             Some(leaving) => self.close_select_if_open(leaving),
             None => false,
@@ -3901,6 +3922,7 @@ impl WgpuApp {
         // Focusing a retained menu row can change which rows fit in its
         // bounds. Rebuild before Tab uses those bounds to scroll its ancestor.
         navigation_closed
+            || combo_closed
             || closed_a_select
             || closed_a_menu
             || new_focus.is_some_and(|id| self.navigation_menu_index(id).is_some())
@@ -5422,6 +5444,14 @@ impl WgpuApp {
         Some(node_id)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn input_group_addon_target(&self, id: NodeId) -> Option<NodeId> {
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        mikui_core::components::input_group::addon_target(tree, tree.get(id)?)
+            .filter(|target| self.layouts.iter().any(|layout| layout.node == *target))
+    }
+
     /// `WindowEvent::MouseInput`'s `ElementState::Pressed` arm's full
     /// decision, factored out (#571, same rationale as
     /// [`WgpuApp::handle_mouse_release`]) so the click-count path —
@@ -5439,6 +5469,18 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        // Keep ownership of this press even after resetting marked text.
+        // The popup still shows results for the last committed query.
+        let had_preedit = self.preedit.is_some();
+        // A plain add-on for the composing editor moves neither focus nor
+        // the caret. Buttons and presses outside that group still reset IME.
+        if self.preedit.as_ref().is_some_and(|preedit| {
+            crate::pointer::hit_test(&self.hit_tests, cursor)
+                .and_then(|hit| self.input_group_addon_target(hit.node))
+                != Some(preedit.node)
+        }) {
+            self.reset_native_text_field_ime(self.ime_target);
+        }
         let key_cancelled = self.cancel_pending_activation_key();
         // A fresh press supersedes a release lost while unfocused.
         self.left_press = LeftPress::Active;
@@ -5451,14 +5493,19 @@ impl WgpuApp {
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
-            return self.cancel_pending_gestures() || key_cancelled;
+            return self.cancel_pending_gestures() || key_cancelled || had_preedit;
         }
-        let menubar_closed = self.dismiss_menubar_outside(cursor);
-        if menubar_closed {
+        // Popup rows paint above the page, including any covered menu triggers.
+        if self.combobox_press(cursor, had_preedit) {
+            return true;
+        }
+        let popup_closed =
+            self.combobox_outside_press(cursor) || self.dismiss_menubar_outside(cursor);
+        if popup_closed {
             // Refresh the hit list before routing the same press to the page.
             self.rebuild_scene_from_tree();
         }
-        let needs_redraw = key_cancelled || menubar_closed;
+        let needs_redraw = key_cancelled || had_preedit || popup_closed;
         // The drawer clips its controls, but a Menubar popup paints above
         // that clip. Let its visible hits claim the press before the backdrop.
         if let Some(changed) = self.route_menubar_press(cursor) {
@@ -5659,6 +5706,9 @@ impl WgpuApp {
             self.pointer.cancel();
             return self.update_armed_node();
         }
+        if self.combobox_release(cursor) {
+            return true;
+        }
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
         // capture which field (if any) was mid-drag BEFORE clearing, so
@@ -5740,13 +5790,9 @@ impl WgpuApp {
         // overrides the miss case, never disagrees with a real hit.
         let focus_target = gesture_node.or(drag_node).or_else(|| {
             let id = click?.node;
-            let core = self.core.as_ref()?.borrow();
-            let tree = core.tree();
             // Resolve plain add-ons only on a completed click. The ordinary
             // focus path below still checks disabled state for both editors.
-            let target = mikui_core::components::input_group::addon_target(tree, tree.get(id)?)
-                .filter(|target| self.layouts.iter().any(|layout| layout.node == *target));
-            Some(target.unwrap_or(id))
+            Some(self.input_group_addon_target(id).unwrap_or(id))
         });
         // #388: a click's keyboard-focus consequence, independent of
         // `focus_changed`'s text-editing one above — see
@@ -5767,7 +5813,9 @@ impl WgpuApp {
                 || gesture_node.is_some()
                 || context_menu_closed;
         };
-        let fired = self.activate_navigation_control(click.node) || self.fire_action(click, cursor);
+        let fired = self.open_combobox(click.node)
+            || self.activate_navigation_control(click.node)
+            || self.fire_action(click, cursor);
         // #672 round 2: a click on a (closed) `AlertDialog` trigger
         // opens it; a click on an open dialog's own Cancel/Action
         // closes it — both after `fire_action` above, so closing never
@@ -5847,6 +5895,9 @@ impl WgpuApp {
     /// rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_cursor_left(&mut self) -> bool {
+        if self.comboboxes.press.take().is_some() {
+            self.left_press = LeftPress::Cancelled;
+        }
         self.menubars.cancel_press();
         self.pointer.on_cursor_left();
         // #366: `on_cursor_left` also clears the armed slot (no fire —
@@ -7506,7 +7557,7 @@ impl ApplicationHandler for WgpuApp {
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
                 let gestures_cancelled = self.cancel_pending_gestures();
-                let navigation_closed = self.blur_navigation_menus();
+                let navigation_closed = self.blur_navigation_menus() | self.blur_combobox();
                 if gestures_cancelled || had_preedit || navigation_closed {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
@@ -7656,6 +7707,7 @@ impl ApplicationHandler for WgpuApp {
                             .apply_focused_command_key(event.physical_key, event.text.as_deref())
                         || self.apply_focused_context_menu_key(event.physical_key, event.repeat)
                         || self.apply_focused_alert_dialog_key(event.physical_key)
+                        || self.combobox_key(event.physical_key, event.repeat, is_synthetic)
                         || (!is_synthetic && self.apply_navigation_key(event.physical_key))
                         || self.apply_focused_disclosure_key(event.physical_key, event.repeat)
                         || self.apply_focused_text_field_key(
@@ -7704,12 +7756,7 @@ impl ApplicationHandler for WgpuApp {
                 };
                 match state {
                     ElementState::Pressed => {
-                        let had_preedit = self.preedit.is_some();
-                        if had_preedit {
-                            self.reset_native_text_field_ime(self.ime_target);
-                        }
-                        if self.handle_mouse_press(cursor, std::time::Instant::now()) || had_preedit
-                        {
+                        if self.handle_mouse_press(cursor, std::time::Instant::now()) {
                             self.rebuild_scene_from_tree();
                             if let Some(state) = self.state.as_ref() {
                                 state.window.request_redraw();
@@ -16052,7 +16099,12 @@ mod tests {
         assert_eq!(app.focused_node, Some(check));
         assert!(app.apply_tab_press(true));
         assert_eq!(app.focused_node, Some(field));
+        app.flush_native_text_field_ime();
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("再".into(), None)));
         app.handle_mouse_press(center_of(&app, check), Instant::now());
+        assert!(app.preedit.is_none());
         app.handle_mouse_release(center_of(&app, prefix));
         assert_eq!(presses.get(), 0);
         click(&mut app, check);

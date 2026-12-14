@@ -30,6 +30,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
 
     for id in [
         "input-group",
+        "combobox",
         "resizable",
         "data-table",
         "kbd",
@@ -55,6 +56,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     for (group, id) in [
         ("Actions", "menubar"),
         ("Inputs", "input-group"),
+        ("Inputs", "combobox"),
         ("Layout", "resizable"),
         ("Feedback", "progress"),
         ("Feedback", "toast"),

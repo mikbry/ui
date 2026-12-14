@@ -12,10 +12,21 @@ def grouped_showcase(session):
     session.expect("GitHub")
     session.resize(100, 100, "[File] [Edit] (Share) [View]", "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
-                   "Download [", "] 40%", "Input Group",
+                   "Download [", "] 40%", "Project framework", "Input Group",
                    "https://[Project name].dev", "[ Check ]", "Draft", "Message",
                    "Plain text", "[ Send ]", "@[archive]", "[ Edit ]")
-    session.finish(focus_reporting=False)
+    # The visible Combobox enables focus reporting. Its Tab dismisses
+    # the popup and hands off to the first editor without selecting a row.
+    assert b"\x1b[?1004h" in session.transcript
+    row = next(i for i, line in enumerate(session.text.splitlines(), 1)
+               if "Project framework" in line)
+    os.write(session.master, f"\x1b[<0;7;{row}M\x1b[<0;7;{row}m".encode())
+    session.expect("Leptos", "Dioxus", "Yew")
+    os.write(session.master, b"ye\t\rtest")
+    session.expect("https://[test].dev", absent=("Esc: Cancel", "Project framework [Yew]"))
+    os.write(session.master, b"\r")
+    session.expect("https://[test].dev", absent=("Type to edit",))
+    session.finish()
 
 
 def input_group(session):
