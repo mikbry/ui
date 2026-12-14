@@ -460,8 +460,11 @@ temporary-profile cleanup; the retained-stderr control also verifies that the
 self-expiring descendant stays alive after the launcher reports. It requires OS
 permission to signal its children. CI also runs the separate
 `verify-checkbox-readiness.mjs` gate in real Chrome, including late mounting
-and missing, throwing, unresolved and blank reference modules. Startup keeps
-its 10-second port and connection limits, with no launch retries. Failures
+and missing, throwing, unresolved and blank reference modules. The first
+real Chrome launch (late mount) allows 20 seconds for a cold browser to
+publish its DevTools port. Other launches and CDP connections retain their
+10-second limits. The page deadline still starts at launch. No launch or
+fixture is retried. Failures
 include the binary/arguments, elapsed time, PID, exit code/signal and at most
 the final 16 KiB of stderr. The final stream drain has a 1-second bound before
 releasing stderr; profile cleanup runs even if signal cleanup times out.
