@@ -307,21 +307,25 @@ mod tests {
         let page = app.scroll_area_ids()[0];
         assert!(app.scroll_area_by(page, f32::MAX));
 
-        let core = app.core().unwrap().borrow();
-        let bar = core
+        let bar = app
+            .core()
+            .unwrap()
+            .borrow()
             .tree()
             .nodes()
             .find(|node| {
                 matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == mikui_core::components::menubar::TYPE_NAME)
             })
-            .unwrap();
-        assert!(app
-            .hit_test_entries()
-            .iter()
-            .any(|entry| entry.node == bar.id
-                && entry.rect.size.width > 0.0
-                && entry.rect.size.height > 0.0));
+            .unwrap()
+            .id;
+        // Empty and Progress follow the menu. Reveal it from the end of the page.
+        assert!(app.focus_node(bar));
+        app.rebuild_scene_from_tree();
+        assert_eq!(app.focused_node(), Some(bar));
+        assert!(app.hit_test_entries().iter().any(|entry| entry.node == bar
+            && entry.rect.size.width > 0.0
+            && entry.rect.size.height > 0.0));
     }
 
     /// #570 — `main`'s app (built from this file's own `showcase_root()`,
@@ -367,7 +371,13 @@ mod tests {
                 && props["actions"][0][0].is_object())
         );
 
-        let progress = app.tree().get(scroll_wrapper.children[3]).unwrap();
+        let empty = app.tree().get(scroll_wrapper.children[3]).unwrap();
+        let heading = app.tree().get(empty.children[0]).unwrap();
+        assert!(matches!(&heading.kind, NodeKind::Text(text) if text.content == "Empty"));
+        let previews = app.tree().get(empty.children[1]).unwrap();
+        assert_eq!(previews.children.len(), 3);
+
+        let progress = app.tree().get(scroll_wrapper.children[4]).unwrap();
         let rows = app.tree().get(progress.children[1]).unwrap();
         let expected = [
             ("Upload", "60%"),
