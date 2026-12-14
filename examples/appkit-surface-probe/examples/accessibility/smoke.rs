@@ -150,7 +150,7 @@ pub(super) fn exercise(
     let newest = unsafe { Retained::new(children(new_root)[1]) };
     assert_ne!(newest.0, new_button.0);
     let trigger = scrolled_navigation(view, owner, surface);
-    let checkbox = checkboxes(window, owner, surface);
+    let checkbox = checkboxes(application, window, owner, surface);
     assert_eq!(unsafe { children(children(view)[1])[0] }, trigger.0);
 
     // The replacement has no Press handler. Check the live parent and frame
@@ -205,22 +205,38 @@ fn close_window(
 }
 
 fn sidebar(application: &Application) {
-    use mikui_core::components::Button;
+    use mikui_core::components::{Button, Checkbox, Label, ScrollArea, View};
     use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
 
-    fn button(view: Id, label: &str) -> Retained {
+    fn elements(view: Id, role: &str) -> Vec<Id> {
         let mut stack = unsafe { children(view) };
+        let mut found = Vec::new();
         while let Some(node) = stack.pop() {
             unsafe {
-                if text(node, c"accessibilityRole") == "AXButton"
-                    && text(node, c"accessibilityLabel") == label
-                {
-                    return Retained::new(node);
+                if text(node, c"accessibilityRole") == role {
+                    found.push(node);
                 }
                 stack.extend(children(node));
             }
         }
-        panic!("missing AXButton {label}");
+        found
+    }
+
+    fn button(view: Id, label: &str) -> Retained {
+        let button = elements(view, "AXButton")
+            .into_iter()
+            .find(|&node| unsafe { text(node, c"accessibilityLabel") == label })
+            .unwrap_or_else(|| panic!("missing AXButton {label}"));
+        unsafe { Retained::new(button) }
+    }
+
+    fn only_checkbox(view: Id, label: &str) -> Retained {
+        let controls = elements(view, "AXCheckBox");
+        assert_eq!(controls.len(), 1, "masked or fully clipped checkbox leaked");
+        unsafe {
+            assert_eq!(text(controls[0], c"accessibilityLabel"), label);
+            Retained::new(controls[0])
+        }
     }
 
     let window = AppKitWindow::new("Sidebar accessibility", [120.0, 120.0], [520.0, 330.0]);
@@ -229,8 +245,26 @@ fn sidebar(application: &Application) {
         .unwrap()
         .with_sidebar(WgpuSidebar::new(
             "Navigation",
-            Button::new("Projects").on_press(|| {}),
-            Button::new("Background").on_press(|| {}),
+            View::new()
+                .class("flex flex-col gap-2")
+                .child(Button::new("Projects").on_press(|| {}))
+                .child(
+                    ScrollArea::new()
+                        .class("w-48 h-10 shrink-0")
+                        .child(
+                            Checkbox::new()
+                                .id("shared")
+                                .indeterminate(true)
+                                .class("w-16 h-16 shrink-0"),
+                        )
+                        .child(Checkbox::new().class("w-16 h-16 shrink-0")),
+                )
+                .child(Label::new("Pinned").for_id("shared")),
+            View::new()
+                .class("flex flex-col gap-2")
+                .child(Button::new("Background").on_press(|| {}))
+                .child(Checkbox::new().id("shared"))
+                .child(Label::new("Alerts").for_id("shared")),
         ))
         .into_app();
     let mut owner = surface.owner(app);
@@ -247,6 +281,7 @@ fn sidebar(application: &Application) {
     };
     let focused =
         |node| unsafe { send0::<Bool>(node, c"isAccessibilityFocused") != Bool::from(false) };
+    let background = only_checkbox(view, "Alerts");
     let show = button(view, "Show sidebar");
     unsafe { send1::<_, ()>(show.0, c"setAccessibilityFocused:", Bool::from(true)) };
     redraw();
@@ -256,6 +291,19 @@ fn sidebar(application: &Application) {
     let close = button(view, "Close sidebar");
     assert!(focused(close.0));
     show.assert_detached();
+    background.assert_detached();
+    let pinned = only_checkbox(view, "Pinned");
+    let clipped = unsafe { frame(pinned.0) };
+    assert_eq!(clipped.width, 64.0);
+    assert!(
+        clipped.height > 0.0 && clipped.height <= 40.0,
+        "{clipped:?}"
+    );
+    assert_eq!(checkbox_value(pinned.0), 2);
+    assert!(press(pinned.0));
+    redraw();
+    assert!(focused(pinned.0));
+    assert_eq!(checkbox_value(pinned.0), 1);
     assert!(unsafe { frame(close.0) }.width > 0.0);
     let projects = button(view, "Projects");
     unsafe { send1::<_, ()>(projects.0, c"setAccessibilityFocused:", Bool::from(true)) };
@@ -265,10 +313,19 @@ fn sidebar(application: &Application) {
     redraw();
     close.assert_detached();
     projects.assert_detached();
+    pinned.assert_detached();
+    let alerts = only_checkbox(view, "Alerts");
+    assert_ne!(alerts.0, background.0);
+    assert_eq!(checkbox_value(alerts.0), 0);
+    background.assert_detached();
     let restored = button(view, "Show sidebar");
     assert!(focused(restored.0));
     assert!(press(restored.0));
     redraw();
+    alerts.assert_detached();
+    let returned = only_checkbox(view, "Pinned");
+    assert_ne!(returned.0, pinned.0);
+    assert_eq!(checkbox_value(returned.0), 1);
     let reopened = button(view, "Close sidebar");
     assert_ne!(reopened.0, close.0);
     assert!(focused(reopened.0));
@@ -276,6 +333,7 @@ fn sidebar(application: &Application) {
     assert!(live.width > 0.0 && live.height > 0.0);
     close_window(application, &window, &mut owner);
     reopened.assert_detached();
+    returned.assert_detached();
 }
 
 fn checkbox_value(element: Id) -> i32 {
@@ -291,6 +349,7 @@ fn checkbox_value(element: Id) -> i32 {
 }
 
 fn checkboxes(
+    application: &Application,
     window: &AppKitWindow,
     owner: &mut AppKitAccessibility<'_>,
     surface: &mut Surface<'_>,
@@ -417,6 +476,12 @@ fn checkboxes(
     }
     assert_eq!(changes.take(), [true, false]);
 
+    if let Some(directory) = std::env::var_os("MIKUI_AX_OBSERVER_DIR") {
+        observe_changes(application, window, owner, surface, directory.as_ref());
+        assert_eq!(changes.take(), [true, false]);
+        assert_eq!(checkbox_value(checkbox.0), 0);
+    }
+
     // Fence a queued Press and retire the actual object on a published omission.
     assert!(press(checkbox.0));
     let mut set_row = |class: &str| {
@@ -444,6 +509,31 @@ fn checkboxes(
     checkbox.assert_detached();
     assert!(changes.take().is_empty());
     returned
+}
+
+// A separate AX client drives two more Press actions. Keep serving native
+// queries and redraws until it has received and checked both value changes.
+fn observe_changes(
+    application: &Application,
+    window: &AppKitWindow,
+    owner: &mut AppKitAccessibility<'_>,
+    surface: &mut Surface<'_>,
+    directory: &std::path::Path,
+) {
+    use std::io::Write;
+    let done = directory.join("done");
+    let mut ready = std::fs::File::create_new(directory.join("ready")).unwrap();
+    write!(ready, "{}", std::process::id()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done.exists() {
+        assert!(Instant::now() < deadline, "AX observer timed out");
+        let _pool = Pool::new();
+        application.pump_one();
+        if window.take_redraw_request() {
+            let result = owner.redraw(|app| surface.present(app));
+            assert!(result.presented && result.published);
+        }
+    }
 }
 
 fn scrolled_navigation(

@@ -61,15 +61,10 @@ pub mod native;
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccessNode {
     pub id: NodeId,
-    /// `None` for a top-level node (a direct child of `AppTree`'s
-    /// synthetic root) — the root itself never gets an entry in this
-    /// tree (same convention `mikui_layout::LayoutResult` uses, "same
-    /// precedent as the `mikui-wgpu` walker, which starts painting from
-    /// `root.children`"), so `Some(tree.root())` would be a dangling
-    /// reference no `AccessTree::get` call could ever resolve. A
-    /// consumer walking ancestry, or looking for the tree's roots,
-    /// should treat `parent == None` as "this is a root", not as
-    /// "unknown".
+    /// `None` for each top-level node in this projection. For a full tree
+    /// these are the children of the synthetic app root, which has no entry.
+    /// For [`compute_accessibility_subtree`] the selected panel is itself a
+    /// top-level node, with no reference to its out-of-scope parent.
     pub parent: Option<NodeId>,
     /// Only children that themselves have an entry in this tree — a
     /// hidden/overlay-dropped child never appears here, so a consumer
@@ -131,13 +126,26 @@ impl AccessTree {
 /// an empty (or nonsensical) result, same contract
 /// [`mikui_layout::LayoutResult::get`] already has with a foreign `NodeId`.
 pub fn compute_accessibility_tree(tree: &AppTree, layout: &LayoutResult) -> AccessTree {
+    compute_accessibility_subtree(tree, layout, tree.root())
+}
+
+/// Project only the subtree rooted at `root`, including that node unless it is
+/// the synthetic app root. Modal hosts use this to scope label associations
+/// and focus order to the active panel, even when the background has layout.
+pub fn compute_accessibility_subtree(
+    tree: &AppTree,
+    layout: &LayoutResult,
+    root: NodeId,
+) -> AccessTree {
     let mut out = AccessTree::default();
     let mut focus_counter: u32 = 0;
     // Walk from the root through `children`, the same traversal
     // `mikui_runtime::snapshot` and `mikui_layout::compute_layout` use —
     // never the arena's own slot order, which free-list reuse can
     // reshuffle after a remove (#83).
-    if let Some(root_node) = tree.get(tree.root()) {
+    if root != tree.root() {
+        visit(tree, layout, root, None, &mut out, &mut focus_counter);
+    } else if let Some(root_node) = tree.get(root) {
         for &child in &root_node.children {
             // `None`, not `Some(tree.root())`: the synthetic root never
             // gets its own entry in this tree, so a top-level node's
@@ -728,6 +736,44 @@ mod tests {
         assert_eq!(project(&tree).name.as_deref(), Some("Push"));
         tree.remove_node(first).unwrap();
         assert_eq!(project(&tree).name, None);
+    }
+
+    #[test]
+    fn modal_subtree_excludes_background_labels_and_restarts_focus_order() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        tree.push_button(root, "Show", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let panel = tree.push_view(root, "").unwrap();
+        let control = tree
+            .push_custom(panel, "checkbox", serde_json::json!({"id":"alerts"}), "")
+            .unwrap();
+        let label = |tree: &mut AppTree, parent, text: &str| {
+            tree.push_text_with_for_id_unchecked(
+                parent,
+                text,
+                TextVariant::Label,
+                Default::default(),
+                Some("alerts".into()),
+            )
+        };
+        let background = label(&mut tree, root, "Background");
+        let project = |tree: &AppTree| {
+            let layout = compute_layout(tree, Size::new(400.0, 300.0), &FakeMeasure);
+            compute_accessibility_subtree(tree, &layout, panel)
+        };
+        let scoped = project(&tree);
+        assert!(scoped.get(background).is_none());
+        assert_eq!(scoped.get(panel).unwrap().parent, None);
+        assert_eq!(scoped.get(control).unwrap().focus_order, Some(0));
+        assert_eq!(scoped.get(control).unwrap().name, None);
+        label(&mut tree, panel, "Drawer");
+        assert_eq!(
+            project(&tree).get(control).unwrap().name.as_deref(),
+            Some("Drawer")
+        );
+        tree.set_class(panel, "hidden").unwrap();
+        assert!(project(&tree).is_empty());
     }
 
     #[test]

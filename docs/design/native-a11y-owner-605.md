@@ -26,16 +26,27 @@ original fields. A mixed checkbox serializes its role as `{"checkbox":"mixed"}`.
 
 The built-in retained Checkbox publishes an `AXCheckBox` with its visible
 layout frame and the name from matching `Label::for_id` and `Checkbox::id`
-tokens. Its numeric AX value is 0 for unchecked, 1 for checked and 2 for
+tokens. While the Sidebar owns the modal, projection and action revalidation
+start at its panel. A background label cannot name a drawer checkbox, and
+restoring the background allocates fresh IDs for its retired controls.
+`AccessibilityAttachment::publish_with_checkboxes` accepts checkbox values
+keyed by button ID, preserving exhaustive matches on `AccessibilityRole`
+and the original `publish` entry point.
+
+The numeric AX value is 0 for unchecked, 1 for checked and 2 for
 mixed. The shared activation helper flips the stored boolean and clears
 indeterminate state. AX Press invokes that helper even when no change
 handler is installed. Disabled checkboxes retain their name and value
 without offering Focus or Press. A changed value on a surviving checkbox
-posts a value notification after layout and before focus.
+posts a value notification after layout and before focus. Each value post
+advances its own baseline. If an observer interrupts the batch, the next
+frame compares against the last value posted for each surviving ID.
+Only a completed publication establishes new IDs or retires omitted ones.
 
 The [foreground example](../../examples/appkit-surface-probe/README.md#owned-wgpu-accessibility)
-uses the owned AppKit window and a visible Metal surface. Physical VoiceOver
-navigation and announcements, external AX client traversal, platform keyboard
+uses the owned AppKit window and a visible Metal surface. Its optional
+external AXObserver checks two checkbox transitions. Physical VoiceOver
+navigation and announcements, broader AX client traversal, platform keyboard
 and IME coordination, and Windows and Unix adapter policy remain open under
 [#605](https://github.com/mikbry/ui/issues/605). The following proposal is the
 historical record of the pilot that preceded this integration.

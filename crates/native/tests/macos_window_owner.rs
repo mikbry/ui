@@ -27,6 +27,7 @@ mod appkit {
         fn objc_msgSend();
         fn dlsym(handle: Id, symbol: *const c_char) -> Id;
         static NSAccessibilityLayoutChangedNotification: Id;
+        static NSAccessibilityValueChangedNotification: Id;
         static NSAccessibilityFocusedUIElementChangedNotification: Id;
         static NSWindowDidChangeBackingPropertiesNotification: Id;
         static NSWindowDidChangeOcclusionStateNotification: Id;
@@ -46,6 +47,7 @@ mod appkit {
 
     thread_local! {
         static INVALIDATIONS: Cell<usize> = const { Cell::new(0) };
+        static RESIZE_AFTER: Cell<Option<(Id, Id)>> = const { Cell::new(None) };
         static AX_NOTIFICATIONS: RefCell<Vec<(Id, Id)>> = const { RefCell::new(Vec::new()) };
     }
 
@@ -63,6 +65,12 @@ mod appkit {
         AX_NOTIFICATIONS
             .with(|notifications| notifications.borrow_mut().push((target, notification)));
         post(target, notification);
+        if let Some((window, event)) = RESIZE_AFTER.with(Cell::get) {
+            if event == notification {
+                RESIZE_AFTER.with(|next| next.set(None));
+                post_window_notification(window, NSWindowDidResizeNotification);
+            }
+        }
     }
 
     extern "C" fn record_invalidation(_view: Id, _selector: Sel, invalidated: Bool) {
@@ -72,6 +80,10 @@ mod appkit {
     }
 
     unsafe fn post(window: &AppKitWindow, name: Id) {
+        post_window_notification(window.as_raw().as_ptr(), name);
+    }
+
+    unsafe fn post_window_notification(window: Id, name: Id) {
         let class = objc_getClass(c"NSNotificationCenter".as_ptr());
         let send: unsafe extern "C" fn(Id, Sel) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
@@ -82,7 +94,7 @@ mod appkit {
             center,
             sel_registerName(c"postNotificationName:object:".as_ptr()),
             name,
-            window.as_raw().as_ptr(),
+            window,
         );
     }
 
@@ -278,6 +290,97 @@ mod appkit {
         object_setClass(view, base);
         assert_eq!(from_notifications, 0);
         assert_eq!(after_explicit_request, 1);
+    }
+
+    unsafe fn check_checkbox_notifications(window: &AppKitWindow) {
+        let attachment = AccessibilityAttachment::attach(window).unwrap();
+        let view = window.content_view().as_raw().as_ptr();
+        let node = |id| AccessibilityNode {
+            id,
+            parent: None,
+            role: AccessibilityRole::Button,
+            name: Some(format!("Option {id}")),
+            help: None,
+            bounds: [20.0, id as f64 * 40.0, 100.0, 32.0],
+            enabled: true,
+            focusable: true,
+            pressable: true,
+        };
+        // A downstream exhaustive match must still compile without a wildcard.
+        let is_button = |role| match role {
+            AccessibilityRole::Button => true,
+            AccessibilityRole::Group
+            | AccessibilityRole::StaticText
+            | AccessibilityRole::Navigation
+            | AccessibilityRole::Disclosure { .. }
+            | AccessibilityRole::Link { .. } => false,
+        };
+        assert!(is_button(node(1).role));
+        let take = || AX_NOTIFICATIONS.with(RefCell::take);
+        take();
+        for (role, key) in [
+            (AccessibilityRole::Group, 1),
+            (AccessibilityRole::Button, 2),
+        ] {
+            assert!(!attachment.publish_with_checkboxes(
+                attachment.generation().unwrap(),
+                vec![AccessibilityNode { role, ..node(1) }],
+                None,
+                [(key, None)].into(),
+            ));
+        }
+        assert!(take().is_empty());
+
+        let publish = |value, interrupt: Option<Id>| {
+            attachment.invalidate();
+            RESIZE_AFTER
+                .with(|next| next.set(interrupt.map(|event| (window.as_raw().as_ptr(), event))));
+            let result = attachment.publish_with_checkboxes(
+                attachment.generation().unwrap(),
+                vec![node(1), node(2)],
+                Some(1),
+                [(1, value), (2, value)].into(),
+            );
+            assert_eq!(result, interrupt.is_none());
+            take()
+        };
+        let layout = (view, NSAccessibilityLayoutChangedNotification);
+        let initial = publish(None, None);
+        let children: Id = query(view, c"accessibilityChildren");
+        let first = query::<Id>(children, c"firstObject");
+        let second = query::<Id>(children, c"lastObject");
+        assert_ne!(first, second);
+        let focus = (first, NSAccessibilityFocusedUIElementChangedNotification);
+        let a = (first, NSAccessibilityValueChangedNotification);
+        let b = (second, NSAccessibilityValueChangedNotification);
+        assert_eq!(initial, [layout, focus]);
+
+        // Layout reentry must leave both changes pending. Retry in preorder.
+        assert_eq!(publish(Some(true), Some(layout.1)), [layout]);
+        assert_eq!(publish(Some(true), None), [layout, a, b, focus]);
+        assert!(publish(Some(true), None).is_empty());
+        // Reentry during the first value post must not repeat that post.
+        assert_eq!(publish(Some(false), Some(a.1)), [layout, a]);
+        assert_eq!(publish(Some(false), None), [layout, b, focus]);
+        // A superseded change that reverts before retry stays silent.
+        assert_eq!(publish(None, Some(layout.1)), [layout]);
+        assert_eq!(publish(Some(false), None), [layout, focus]);
+        assert_eq!(publish(None, None), [layout, a, b]);
+
+        // Only a committed omission resets the baseline for a reused ID.
+        attachment.invalidate();
+        RESIZE_AFTER.with(|next| next.set(Some((window.as_raw().as_ptr(), layout.1))));
+        assert!(!attachment.publish(attachment.generation().unwrap(), vec![], None));
+        assert_eq!(take(), [layout]);
+        assert_eq!(publish(Some(true), None), [layout, a, b, focus]);
+        attachment.invalidate();
+        assert!(attachment.publish(attachment.generation().unwrap(), vec![], None));
+        take();
+        let restored = publish(Some(false), None);
+        let children: Id = query(view, c"accessibilityChildren");
+        let replacement = query::<Id>(children, c"firstObject");
+        assert_eq!(restored, [layout, (replacement, focus.1)]);
+        println!("macos_window_owner: checkbox value notification ordering and retry passed");
     }
 
     unsafe fn check_navigation_roles(window: &AppKitWindow) {
@@ -491,6 +594,7 @@ mod appkit {
             AppKitWindow::new("Owned AX lease", [100.0, 100.0], [400.0, 240.0]);
         unsafe {
             check_accessibility_lease(&accessibility_window, &replacement);
+            check_checkbox_notifications(&replacement);
             check_navigation_roles(&replacement);
         }
         println!("macos_window_owner: lifecycle, backing metrics and redraw checks passed");

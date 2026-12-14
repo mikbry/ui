@@ -1,6 +1,6 @@
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
-use mikui_a11y::compute_accessibility_tree;
+use mikui_a11y::compute_accessibility_subtree;
 use mikui_a11y::native::{
     HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
 };
@@ -53,9 +53,12 @@ struct Published {
     projection: NativeProjection,
 }
 
+type CheckboxValues = HashMap<u64, Option<bool>>;
+
 struct Plan {
     published: Published,
     nodes: Vec<AccessibilityNode>,
+    checkboxes: CheckboxValues,
     focus: Option<u64>,
 }
 
@@ -64,7 +67,7 @@ impl Plan {
         self,
         app: &RefCell<WgpuApp>,
         presented: bool,
-        publish: impl FnOnce(Vec<AccessibilityNode>, Option<u64>) -> bool,
+        publish: impl FnOnce(Vec<AccessibilityNode>, Option<u64>, CheckboxValues) -> bool,
     ) -> Option<Published> {
         if !presented
             || !app
@@ -74,7 +77,7 @@ impl Plan {
         {
             return None;
         }
-        publish(self.nodes, self.focus).then_some(self.published)
+        publish(self.nodes, self.focus, self.checkboxes).then_some(self.published)
     }
 }
 
@@ -244,8 +247,8 @@ impl<'window> AppKitAccessibility<'window> {
         }
         if let Some((generation, plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
-            if let Some(next) = plan.publish(app, result.presented, |nodes, focus| {
-                attachment.publish(generation, nodes, focus)
+            if let Some(next) = plan.publish(app, result.presented, |nodes, focus, checkboxes| {
+                attachment.publish_with_checkboxes(generation, nodes, focus, checkboxes)
             }) {
                 *published = Some(next);
                 result.published = true;
@@ -277,7 +280,11 @@ impl Published {
         if !self.version.is_current(tree) || tree.is_dirty() {
             return None;
         }
-        let current = compute_accessibility_tree(tree, &self.walk.layout);
+        let current = compute_accessibility_subtree(
+            tree,
+            &self.walk.layout,
+            app.sidebar_modal().unwrap_or(tree.root()),
+        );
         let focus_routes = app.focus_order();
         let action = match action {
             AccessibilityAction::Focus => NativeAction::Focus,
@@ -389,7 +396,11 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
     if previous.is_some_and(|p| !p.version.identity.ptr_eq(&version.identity)) {
         projection.retire();
     }
-    let access = compute_accessibility_tree(tree, &walk.layout);
+    let access = compute_accessibility_subtree(
+        tree,
+        &walk.layout,
+        app.sidebar_modal().unwrap_or(tree.root()),
+    );
     let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
     let press_routes: HashMap<_, _> = app
         .hit_test_entries()
@@ -405,7 +416,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             press: focus_routes.contains(&node.id) && press_routes.contains_key(&node.id),
         })
         .ok()?;
-    let (nodes, focus) = native_nodes(app, tree, &walk, snapshot);
+    let (nodes, focus, checkboxes) = native_nodes(app, tree, &walk, snapshot);
     Some(Plan {
         published: Published {
             version,
@@ -414,6 +425,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             projection,
         },
         nodes,
+        checkboxes,
         focus,
     })
 }
@@ -477,7 +489,8 @@ fn native_nodes(
     tree: &AppTree,
     walk: &WalkSnapshot,
     snapshot: &NativeSnapshot,
-) -> (Vec<AccessibilityNode>, Option<u64>) {
+) -> (Vec<AccessibilityNode>, Option<u64>, CheckboxValues) {
+    let mut checkboxes = CheckboxValues::new();
     let ui_scale = f64::from(app.ui_scale());
     let panel = app.sidebar.as_ref().map(|sidebar| sidebar.panel);
     let mut nodes = Vec::new();
@@ -485,9 +498,6 @@ fn native_nodes(
     let mut focus = None;
     for node in snapshot.iter() {
         let Some(source) = node.source else { continue };
-        if !app.sidebar_allows(tree, source) {
-            continue;
-        }
         let Some(runtime) = tree.get(source) else {
             continue;
         };
@@ -506,13 +516,8 @@ fn native_nodes(
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
-            (_, AccessRole::Checkbox(state)) if props(runtime, "checkbox").is_some() => {
-                let checked = match state {
-                    AccessChecked::Unchecked => Some(false),
-                    AccessChecked::Checked => Some(true),
-                    AccessChecked::Mixed => None,
-                };
-                AccessibilityRole::Checkbox { checked }
+            (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
+                AccessibilityRole::Button
             }
             (_, AccessRole::Navigation) if props(runtime, MENU).is_some() => {
                 AccessibilityRole::Navigation
@@ -531,12 +536,8 @@ fn native_nodes(
         // ScrollArea and its nested layout groups may have no AppKit node.
         // Lift landmarks and checkboxes to their nearest published group.
         // Navigation controls still require their published landmark.
-        // The modal panel replaces the background hierarchy at the view root.
-        let mut parent = node.parent.filter(|_| app.sidebar_modal() != Some(source));
-        if matches!(
-            role,
-            AccessibilityRole::Navigation | AccessibilityRole::Checkbox { .. }
-        ) {
+        let mut parent = node.parent;
+        if matches!(node.role, AccessRole::Navigation | AccessRole::Checkbox(_)) {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -564,6 +565,14 @@ fn native_nodes(
             groups.insert(node.id);
         }
         let id = node.id.value();
+        if let AccessRole::Checkbox(state) = node.role {
+            let checked = match state {
+                AccessChecked::Unchecked => Some(false),
+                AccessChecked::Checked => Some(true),
+                AccessChecked::Mixed => None,
+            };
+            checkboxes.insert(id, checked);
+        }
         let focusable = node.actions.contains(&NativeAction::Focus);
         if node.id == snapshot.focus && focusable {
             focus = Some(id);
@@ -586,7 +595,7 @@ fn native_nodes(
             pressable: node.actions.contains(&NativeAction::Press),
         });
     }
-    (nodes, focus)
+    (nodes, focus, checkboxes)
 }
 
 #[cfg(test)]
@@ -657,7 +666,7 @@ mod tests {
         let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
         assert_eq!(initial.focus, Some(initial.nodes[0].id));
         assert_ring(first_frame);
-        let published = initial.publish(&app, true, |_, _| true).unwrap();
+        let published = initial.publish(&app, true, |_, _, _| true).unwrap();
         // Warm the retained scene before an AX-only focus change.
         WgpuApp::update_owner_frame(&app, || {}, || {});
 
@@ -668,7 +677,7 @@ mod tests {
         );
         assert!(applied);
         let next = plan(&app.borrow(), Some(&published), walk.unwrap()).unwrap();
-        next.publish(&app, true, |nodes, focus| {
+        next.publish(&app, true, |nodes, focus, _| {
             assert_eq!(nodes[1].name.as_deref(), Some("Second"));
             assert_eq!(focus, Some(nodes[1].id));
             assert_ring(second_frame);
@@ -718,7 +727,7 @@ mod tests {
         let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
         assert!(paints_text("aXc"));
         let published = initial
-            .publish(&app, true, |_, focus| focus.is_none())
+            .publish(&app, true, |_, focus, _| focus.is_none())
             .unwrap();
 
         let (applied, walk) = WgpuApp::update_owner_frame(
@@ -731,7 +740,7 @@ mod tests {
         assert_eq!(walk.focused_node, Some(button));
         let frame = walk.frames.get(button).unwrap();
         let next = plan(&app.borrow(), Some(&published), walk).unwrap();
-        next.publish(&app, true, |nodes, focus| {
+        next.publish(&app, true, |nodes, focus, _| {
             let [node] = nodes.as_slice() else {
                 panic!("expected only the Button in the native projection");
             };
@@ -797,7 +806,7 @@ mod tests {
                 .find(|node| node.name.as_deref() == Some("First"))
                 .map(|node| node.id);
             assert_eq!(id.is_some(), class != "hidden");
-            if let Some(published) = candidate.publish(&app, presented, |_, _| {
+            if let Some(published) = candidate.publish(&app, presented, |_, _, _| {
                 assert!(
                     presented,
                     "a failed presentation must skip native publication"
@@ -928,7 +937,7 @@ mod tests {
                 first.nodes
             );
         };
-        assert_eq!(checkbox.role, AccessibilityRole::Checkbox { checked: None });
+        assert_eq!(first.checkboxes[&checkbox.id], None);
         assert_eq!(checkbox.parent, Some(group.id));
         assert!(checkbox.focusable && checkbox.pressable);
         assert!(!disabled.enabled && !disabled.pressable && !disabled.focusable);
@@ -956,12 +965,7 @@ mod tests {
         let after = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
         assert_eq!(after.focus, Some(checkbox.id));
         assert_eq!(after.nodes[1].id, checkbox.id);
-        assert_eq!(
-            after.nodes[1].role,
-            AccessibilityRole::Checkbox {
-                checked: Some(false)
-            }
-        );
+        assert_eq!(after.checkboxes[&checkbox.id], Some(false));
         let core = app.borrow().core().unwrap().clone();
         core.borrow_mut()
             .tree_mut()
@@ -1165,8 +1169,8 @@ mod tests {
                     View::new()
                         .class("flex flex-col gap-2")
                         .child(Button::new("Background").on_press(|| panic!("modal leaked Press")))
-                        .child(Checkbox::new().id("alerts"))
-                        .child(Label::new("Alerts").for_id("alerts")),
+                        .child(Checkbox::new().id("pinned"))
+                        .child(Label::new("Alerts").for_id("pinned")),
                 )
                 .side(SidebarSide::Right),
             )
@@ -1223,21 +1227,17 @@ mod tests {
         let toggled = frame(Some(&moved), Some((pinned, Press)));
         assert_eq!(toggled.focus, Some(pinned));
         assert_eq!(control(&toggled, "Pinned"), pinned);
-        assert_eq!(
-            toggled
-                .nodes
-                .iter()
-                .find(|node| node.id == pinned)
-                .unwrap()
-                .role,
-            AccessibilityRole::Checkbox {
-                checked: Some(true)
-            }
-        );
+        assert_eq!(toggled.checkboxes[&pinned], Some(true));
         let refocused = frame(Some(&toggled), Some((close, Focus)));
         assert_eq!(refocused.focus, Some(close));
         let closed = frame(Some(&refocused), Some((close, Press)));
-        assert_eq!(closed.focus, Some(control(&closed, "Show sidebar")));
+        let restored = control(&closed, "Show sidebar");
+        assert_eq!(closed.focus, Some(restored));
+        assert_ne!(restored, show);
+        assert!(closed
+            .published
+            .resolve_action(&app.borrow(), alerts, Press)
+            .is_none());
         assert!(app.borrow().sidebar_modal().is_none());
         assert!(closed
             .published
@@ -1253,21 +1253,24 @@ mod tests {
             .resolve_action(&app.borrow(), close, Press)
             .is_none());
 
-        let reopened = frame(Some(&closed), Some((show, Press)));
+        let reopened = frame(Some(&closed), Some((restored, Press)));
         let new_close = control(&reopened, "Close sidebar");
         assert_ne!(new_close, close);
+        // The overlay paints outside its background's transform. Even a
+        // transparent scope must leave the drawer and its own label intact.
         let scope = app.borrow().sidebar.as_ref().unwrap().scope;
-        app.borrow()
-            .core()
-            .unwrap()
-            .borrow_mut()
-            .tree_mut()
-            .remove_node(scope);
-        assert!(reopened
+        let core = app.borrow().core().unwrap().clone();
+        assert!(core.borrow_mut().tree_mut().set_opacity(scope, 0.0));
+        let masked = frame(Some(&reopened), None);
+        let returned = control(&masked, "Pinned");
+        assert_eq!(masked.checkboxes[&returned], Some(true));
+        assert_ne!(returned, pinned);
+        core.borrow_mut().tree_mut().remove_node(scope);
+        assert!(masked
             .published
             .resolve_action(&app.borrow(), new_close, Press)
             .is_none());
-        let removed = frame(Some(&reopened), None);
+        let removed = frame(Some(&masked), None);
         assert!(removed.nodes.is_empty());
         assert_eq!(removed.focus, None);
         assert!(app.borrow().sidebar.is_none());
