@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
@@ -16,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'kbd', label: 'Kbd', check: checkKbd },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'popover', label: 'Popover', check: checkPopover },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
@@ -254,6 +256,12 @@ async function run() {
     const showSettings = '#content-0 [data-slot=popover-trigger]';
     await click(showSettings);
     assert(await evaluate('!settings.hidden && settings.contains(document.activeElement)'));
+    const nestedField = '#content-0 [data-slot=popover-content] [role=combobox]';
+    await click(nestedField);
+    assert(await evaluate('!settings.querySelector(".combobox-popup").hidden'));
+    await escape();
+    assert(await active(nestedField));
+    assert(await evaluate('!settings.hidden && settings.querySelector(".combobox-popup").hidden'));
     await escape();
     assert(await opened(0));
     assert(await evaluate('settings.hidden && document.activeElement === showSettings'));

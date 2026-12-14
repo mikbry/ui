@@ -36,6 +36,16 @@ From the repository root, run `node examples/dialog-dom/check.mjs --popover`
 after building the showcase. The check uses Chrome and Node 22+ to exercise
 both routes, keyboard focus, edits, nested dismissal and narrow placement.
 
+## Kbd
+
+Choose **Components → Kbd** to see a single key and two chords. Tab skips
+the keycaps. After building, run the keyboard and geometry check at 360 and
+1024 px from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --kbd
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.

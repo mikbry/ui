@@ -1,6 +1,6 @@
 //! Host-owned GPU and frame — the borrowed-resources entry point (#175).
 //!
-//! [`Renderer`] is the winit-owned "standalone" shell (ADR
+//! `Renderer` is the winit-owned "standalone" shell (ADR
 //! 0006/0007): it creates its own `wgpu::Instance`, requests its own adapter
 //! / device / queue, negotiates its own `Surface` from an `Arc<Window>`, and
 //! owns the per-frame command encoder and submission end-to-end.
@@ -24,7 +24,7 @@
 //! [`EmbeddedRenderer::render_into`](crate::EmbeddedRenderer::render_into)
 //! to also drive the Slug vector-glyph lane (`slug` feature, ADR 0007) and
 //! `Primitive::VectorPath`, the same ordered command-classification +
-//! lane-flush shape [`super::Renderer::render`] already implements (see
+//! lane-flush shape [`crate::render::SurfaceRenderer::render`] already implements (see
 //! [`crate::render_command`]). #259 completes the component-text half of
 //! that: under `slug`, `EmbeddedRenderer::set_slug_font` selects a
 //! registered Slug face for every component `Primitive::Text` to route
@@ -40,7 +40,7 @@
 //!
 //! ## Color space
 //!
-//! The standalone [`Renderer`] always composites into a linear intermediate
+//! The standalone `Renderer` always composites into a linear intermediate
 //! target and defers the sRGB encode to a separate present pass (ADR 0006
 //! §"Color space + blending"), because the final surface format is picked by
 //! `Renderer::new` itself. `EmbeddedRenderer` has no such freedom — the
@@ -96,7 +96,7 @@ use mikui_text::FontId;
 use mikui_text::HintingMode;
 use mikui_text::{FontRegistryRevision, TextSystem};
 
-use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::render_command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 use crate::tessellation::tessellate_primitives_with_scale;
 use crate::types::ActiveTransform;
 use crate::Scene;
@@ -343,30 +343,36 @@ impl EmbeddedFrameMemory {
 
 // One exact, ordered snapshot per renderer. Cap both the GPU payload and the
 // CPU key/run list. Never retain arbitrary image, layout or vector allocations.
-const MAX_BITMAP_BUFFER_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_BITMAP_PRIMITIVES: usize = 512;
+const MAX_TRIANGLE_BUFFER_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_TRIANGLE_PRIMITIVES: usize = 512;
 const MAX_BITMAP_TEXT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug)]
-struct BitmapGeometry {
+struct TriangleGeometry {
     viewport: crate::Size,
     target_size: (u32, u32),
     revision: FontRegistryRevision,
-    primitives: Box<[crate::Primitive]>,
+    primitives: Box<[Option<crate::Primitive>]>,
     // One slot per triangle flush, even when a run emitted no vertices.
     runs: Vec<Option<(wgpu::Buffer, u32)>>,
 }
 
-impl BitmapGeometry {
-    fn eligible(scene: &Scene) -> bool {
+impl TriangleGeometry {
+    fn eligible(primitives: &[crate::Primitive]) -> bool {
         use crate::Primitive::*;
-        if scene.primitives.len() > MAX_BITMAP_PRIMITIVES {
+        if primitives.len() > MAX_TRIANGLE_PRIMITIVES {
             return false;
         }
         let mut bytes = 0;
-        for primitive in &scene.primitives {
+        let mut has_text = false;
+        for primitive in primitives {
             match primitive {
+                #[cfg(feature = "slug")]
+                SlugGlyph(_) => has_text = true,
+                #[cfg(feature = "slug")]
+                VectorPath(_) | VectorPathWithBorder { .. } => {}
                 Text(text) => {
+                    has_text |= !text.content.is_empty();
                     bytes += text.content.len();
                     if bytes > MAX_BITMAP_TEXT_BYTES {
                         return false;
@@ -388,7 +394,27 @@ impl BitmapGeometry {
                 _ => return false,
             }
         }
-        bytes > 0
+        has_text
+    }
+
+    // Both Slug lanes flush pending triangles and prepare their own draws.
+    // Preserve each boundary without retaining glyph blobs or vector paths.
+    fn triangle_input(primitive: &crate::Primitive) -> Option<&crate::Primitive> {
+        match classify_primitive(primitive) {
+            RenderLane::SlugGlyphs | RenderLane::VectorPath => None,
+            _ => Some(primitive),
+        }
+    }
+
+    fn matches(snapshot: &[Option<crate::Primitive>], primitives: &[crate::Primitive]) -> bool {
+        snapshot.len() == primitives.len()
+            && snapshot.iter().zip(primitives).all(|(cached, current)| {
+                match (cached, Self::triangle_input(current)) {
+                    (Some(a), Some(b)) => a.bitmap_key_eq(b),
+                    (None, None) => true,
+                    _ => false,
+                }
+            })
     }
 }
 
@@ -492,7 +518,7 @@ pub struct EmbeddedRenderer {
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
     #[cfg(feature = "slug")]
     slug_text_cache: SlugBlobCache,
-    bitmap_geometry: Option<BitmapGeometry>,
+    triangle_geometry: Option<TriangleGeometry>,
     last_frame_memory: EmbeddedFrameMemory,
     #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
     last_frame_slug_prepare_time: std::time::Duration,
@@ -585,7 +611,7 @@ impl EmbeddedRenderer {
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
-            bitmap_geometry: None,
+            triangle_geometry: None,
             last_frame_memory: EmbeddedFrameMemory {
                 noop_clip_mask_bytes,
                 ..Default::default()
@@ -663,7 +689,7 @@ impl EmbeddedRenderer {
     /// through exactly one [`Primitive::Text`](crate::Primitive::Text) seam)
     /// should route through the Slug lane against, or `None` to keep the
     /// bitmap lane as the sole path — mirrors
-    /// [`super::Renderer::set_slug_font`]. Per glyph/run that still can't be
+    /// [`super::SurfaceRenderer::set_slug_font`]. Per glyph/run that still can't be
     /// drawn as Slug falls back to the bitmap lane automatically; the widget
     /// as a whole always renders.
     #[cfg(feature = "slug")]
@@ -696,7 +722,7 @@ impl EmbeddedRenderer {
     }
 
     /// Select the grid-fitting mode component text is laid out under on the
-    /// Slug lane (#261) — mirrors [`super::Renderer::set_slug_hinting`].
+    /// Slug lane (#261) — mirrors [`super::SurfaceRenderer::set_slug_hinting`].
     /// `HintingMode::None` (the default) keeps every existing host's render
     /// output byte-identical; opting into `Light` grid-fits glyph outlines
     /// for every subsequent frame.
@@ -707,7 +733,7 @@ impl EmbeddedRenderer {
 
     /// Register a host-owned texture already in VRAM on this renderer's own
     /// borrowed [`Self::target_format`]-independent `device` (#321) —
-    /// mirrors [`super::Renderer::register_texture`]; see that method's own
+    /// mirrors [`super::SurfaceRenderer::register_texture`]; see that method's own
     /// doc for the view-shape and color-space requirements
     /// (`D2`/non-multisampled/filterable-float, an sRGB-or-`*Srgb`-
     /// reinterpretation format). Returns the
@@ -722,7 +748,7 @@ impl EmbeddedRenderer {
     }
 
     /// Drop a previously-registered texture's bind group (#321) — mirrors
-    /// [`super::Renderer::unregister_texture`]. A no-op if `handle` was
+    /// [`super::SurfaceRenderer::unregister_texture`]. A no-op if `handle` was
     /// never registered or was already unregistered.
     pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
         self.image_textures.unregister_host_texture(handle.0);
@@ -737,7 +763,7 @@ impl EmbeddedRenderer {
     /// upload this frame's Slug glyph / vector-path GPU resources — see
     /// `mikui_vector2d_wgpu::SlugAdapter::prepare`.
     ///
-    /// Drives the same ordered command stream [`super::Renderer::render`]
+    /// Drives the same ordered command stream [`super::SurfaceRenderer::render`]
     /// does (#234, see [`crate::render_command`]): triangle-lane primitives
     /// (UI shapes, bitmap text, borders) and Slug-lane primitives
     /// (`Primitive::SlugGlyph` / `Primitive::VectorPath`, `slug` feature
@@ -748,7 +774,7 @@ impl EmbeddedRenderer {
     /// explicitly supply a sampleable host snapshot.
     ///
     /// `target_size` is the physical-pixel size of `view`'s underlying
-    /// texture, used (like [`super::Renderer::render`]) to derive the
+    /// texture, used (like [`super::SurfaceRenderer::render`]) to derive the
     /// physical-pixels-per-logical-pixel ratio against `scene.viewport`
     /// (logical pixels, ADR 0006 §"Viewport units contract") for text/bitmap
     /// device-pixel snapping. The host, not this renderer, owns resize — it
@@ -916,26 +942,21 @@ impl EmbeddedRenderer {
             group
         };
 
-        // Slug expansion (including bitmap fallbacks) retains its own path.
-        // Match content, never addresses: immediate hosts rebuild the scene
-        // every frame and may also mutate an existing scene in place.
-        #[cfg(feature = "slug")]
-        let bitmap_lane = expanded_primitives.is_none();
-        #[cfg(not(feature = "slug"))]
-        let bitmap_lane = true;
-        let revision = if bitmap_lane && BitmapGeometry::eligible(scene) {
+        // Key after expansion so bitmap fallbacks and changes to run boundaries
+        // participate in replay. Slug draws still use this frame's primitives.
+        let revision = if TriangleGeometry::eligible(primitives) {
             text_system.bitmap_geometry_revision()
         } else {
             None
         };
-        self.bitmap_geometry.take_if(|cached| {
+        self.triangle_geometry.take_if(|cached| {
             Some(cached.revision) != revision
                 || !cached.viewport.bitmap_key_eq(&scene.viewport)
                 || cached.target_size != target_size
-                || !cached.primitives.bitmap_key_eq(primitives)
+                || !TriangleGeometry::matches(&cached.primitives, primitives)
         });
         let mut replay = self
-            .bitmap_geometry
+            .triangle_geometry
             .as_ref()
             .map(|cached| cached.runs.iter());
         let mut runs = Vec::new();
@@ -1343,18 +1364,21 @@ impl EmbeddedRenderer {
                 LaneDraw::Slug(..) => {}
             }
         }
-        if self.bitmap_geometry.is_some() {
+        if self.triangle_geometry.is_some() {
             // Every run was replayed. Keep references out of fresh allocation and upload totals.
             memory.triangle_reused_bytes = std::mem::take(&mut memory.triangle_vertex_bytes);
             memory.triangle_cache_bytes = memory.triangle_reused_bytes;
         } else if let Some(revision) = revision {
-            if (1..=MAX_BITMAP_BUFFER_BYTES).contains(&memory.triangle_vertex_bytes) {
+            if (1..=MAX_TRIANGLE_BUFFER_BYTES).contains(&memory.triangle_vertex_bytes) {
                 memory.triangle_cache_bytes = memory.triangle_vertex_bytes;
-                self.bitmap_geometry = Some(BitmapGeometry {
+                self.triangle_geometry = Some(TriangleGeometry {
                     viewport: scene.viewport,
                     target_size,
                     revision,
-                    primitives: primitives.into(),
+                    primitives: primitives
+                        .iter()
+                        .map(|p| TriangleGeometry::triangle_input(p).cloned())
+                        .collect(),
                     runs,
                 });
             }

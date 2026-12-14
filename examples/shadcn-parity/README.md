@@ -108,13 +108,14 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
 | dropdown-menu | Headless `Dropdown` and overlay bindings | None | None | None | None |
 | popover | [`Popover`](../../docs/popover.md) with an anchored, labelled panel and ordinary controls | Yes | Yes | None | Yes |
-| combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
+| combobox | `components::Combobox` using headless `Combobox` (#276) | Yes | Yes | None | Yes |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
@@ -143,11 +144,21 @@ Qualifications and evidence:
   inline subset is not a complete typography recipe suite. This update
   verifies merged source and test coverage; it does not claim a fresh
   backend test run or change other rows to reflect in-flight PRs.
+- **Popover (#276)** supports direct and grouped previews in the
+  [web showcase](../web-showcase/README.md#popover), [native catalogue](../../docs/popover.md)
+  and [Console showcase](../console-showcase/README.md). The [Chrome fixture](../dialog-dom/check.mjs)
+  exercises a Combobox inside a Popover inside a Dialog. The [terminal checks](../../crates/console/tests/popover_pty.py)
+  cover edits, nested focus restoration and outside dismissal.
 - **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
-  exercises the ordinary DOM renderer. Native WGPU, WebGPU canvas, console,
-  and pinned visual comparison remain open.
+  exercises the ordinary DOM renderer. Run `cargo run -p components -- combobox`
+  for the [retained native editor and popup](../../crates/wgpu/src/app/combobox.rs).
+  The [native tests](../../crates/wgpu/src/app/combobox/tests.rs) cover keyboard,
+  pointer, committed IME input and GPU readback with Slug and bitmap text.
+  The [Console showcase](../console-showcase/README.md#combobox) includes grouped
+  and direct examples with [PTY checks](../../crates/console/tests/retained_combobox_pty.py).
+  WebGPU canvas and pinned visual comparison remain open.
 - **Menubar (#1034)** uses the [shared builder](../../crates/core/src/components/menubar.rs)
   and [headless state](../../crates/core/src/headless/menubar.rs). The
   [grouped web showcase check](../web-showcase/README.md#menubar-browser-check)
@@ -235,6 +246,41 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Kbd recipe
+
+The [shared example](../showcase-common/src/kbd.rs) adds a single Enter key
+to the [pinned chords](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/kbd-demo.tsx).
+Following the [registry component](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/kbd.tsx),
+`KbdGroup::new().key("Ctrl").key("B").separator("+")` places the plus
+between caps. A literal `.key("+")` puts it inside a cap. Labels are static
+text and never register shortcuts.
+
+- **Native WGPU** — choose **Data display → Kbd**. Both Slug and bitmap
+  measure each label and center it on a muted cap. The bitmap font includes
+  ⌘, ⇧, ⌥ and ⌃ for faces missing those glyphs.
+- **DOM** — choose **Components → Kbd**. A group is a `kbd` containing
+  individual `kbd` elements with an optional plain separator. Tab skips
+  them. The opt-in WebGPU canvas has no separate verification here.
+- **Console** — choose **Data display → Kbd** or run the direct preview.
+  Brackets identify caps and a plus separates adjacent keys by default.
+  An ellipsis replaces keys that don't fit. Press Esc or q to leave the preview.
+
+Run the following checks after building the [web showcase](../web-showcase/README.md).
+The native tests inspect the catalogue at 360 and 1024 logical pixels.
+The PTY test resizes both launch paths from 100 columns down to one and
+back through the 22-column boundary where the full chord fits.
+
+```sh
+cargo run -p components -- kbd
+cargo test --locked -p components
+cargo test --locked -p components --no-default-features
+cargo run --locked -p components -- --window-smoke kbd
+cargo run --locked -p components --no-default-features -- --window-smoke kbd
+cargo build --locked -p console-showcase
+python3 crates/console/tests/kbd_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --kbd
+```
 
 ### Data Table recipe
 

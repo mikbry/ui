@@ -28,6 +28,7 @@ fn trigger(tree: &AppTree, item: &Selectable) -> Option<Parts> {
 fn enabled(item: &Selectable) -> bool {
     match item {
         Selectable::Button(b) => !b.disabled,
+        Selectable::Combobox(field) => !field.disabled,
         Selectable::TextField(f) => !f.disabled,
         Selectable::Textarea(f) => !f.disabled,
         Selectable::Checkbox(c) => !c.disabled,
@@ -42,6 +43,10 @@ fn enabled(item: &Selectable) -> bool {
 impl Panels {
     pub(super) fn open(&self) -> bool {
         self.owner.top().is_some()
+    }
+
+    pub(super) fn allows_control(&self, index: usize) -> bool {
+        !self.open() || self.controls.contains(&index)
     }
 
     pub(super) fn project(
@@ -231,6 +236,11 @@ impl Mikui {
             && (column < 4 || usize::from(column) >= 8 + column_width(item.label()))
         {
             return inside;
+        }
+        // The Combobox owns only its painted columns and requires a
+        // matching release. A press on row padding must not activate it.
+        if matches!(item, Selectable::Combobox(_)) {
+            return true;
         }
         if matches!(item, Selectable::Menubar(_)) {
             return false;

@@ -8,8 +8,8 @@ use crate::headless::Combobox as HeadlessCombobox;
 
 pub const TYPE_NAME: &str = "combobox";
 
-/// A searchable, single-select Combobox. The ordinary web DOM renderer
-/// projects this component. State and selection actions live in the AppTree.
+/// A searchable, single-select Combobox for DOM, native WGPU and Console.
+/// The AppTree stores the state and owns each enabled option's selection action.
 pub struct Combobox {
     props: Props,
     class: String,
@@ -128,10 +128,10 @@ impl LowerToTree for Combobox {
         props.highlighted = model.selected_index();
         let options: Vec<_> = props
             .options
-            .into_iter()
+            .iter()
             .map(|option| json!({"label": option.label, "disabled": option.disabled, "action": option.action}))
             .collect();
-        let props = json!({
+        let config = json!({
             "options": options,
             "label": props.label,
             "placeholder": props.placeholder,
@@ -142,7 +142,11 @@ impl LowerToTree for Combobox {
             "query": props.query,
             "highlighted": props.highlighted,
         });
-        tree.push_custom(parent, TYPE_NAME, props, std::mem::take(&mut self.class))
+        let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;
+        for action in props.options.iter().filter_map(|option| option.action) {
+            tree.own_action(id, action);
+        }
+        Ok(id)
     }
 }
 
@@ -407,6 +411,25 @@ mod tests {
             assert!(snapshot.model.is_open());
             assert_eq!(snapshot.model.value(), Some(0));
         }
+    }
+
+    #[test]
+    fn only_enabled_options_own_actions_and_removing_the_combo_releases_them() {
+        let captured = Rc::new(());
+        let keep = Rc::clone(&captured);
+        let (mut tree, id) = mount(component().on_select(move |_| {
+            let _ = &keep;
+        }));
+        assert_eq!(tree.actions().len(), 3);
+        let unrelated = tree.actions_mut().register_local(|_| {});
+        interact(&mut tree, id, Interaction::Open).unwrap();
+        let (_, action) = interact(&mut tree, id, Interaction::Choose(2)).unwrap();
+        let action = action.unwrap();
+        assert!(tree.actions().contains(action));
+        tree.remove_node(id);
+        assert!(!tree.actions().contains(action));
+        assert!(tree.actions().contains(unrelated));
+        assert_eq!(Rc::strong_count(&captured), 1);
     }
 
     #[test]

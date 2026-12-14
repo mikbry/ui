@@ -306,7 +306,7 @@ impl AppTree {
                 self.actions_mut().remove(action);
             }
         } else if !actions.is_empty() {
-            self.row_actions.entry(owner).or_default().extend(actions);
+            self.owned_actions.entry(owner).or_default().extend(actions);
         }
         result
     }
@@ -340,6 +340,8 @@ mod tests {
     fn nested_rollback_releases_only_the_retired_owners_actions() {
         let mut tree = AppTree::new();
         let outer = tree.push_view(tree.root(), "").unwrap();
+        let explicit = tree.actions_mut().register_remote();
+        assert!(tree.own_action(outer, explicit));
         let before = tree.with_owned_actions(outer, |tree| tree.actions_mut().register_remote());
         let (after, replacement) = tree.with_owned_actions(outer, |tree| {
             let inner = tree.push_view(outer, "").unwrap();
@@ -356,7 +358,9 @@ mod tests {
             (tree.actions_mut().register_remote(), live)
         });
         assert!(tree.actions().contains(before) && tree.actions().contains(after));
+        assert!(tree.actions().contains(explicit));
         tree.remove_node(outer);
+        assert!(!tree.actions().contains(explicit));
         assert!(!tree.actions().contains(before) && !tree.actions().contains(after));
         assert!(tree.actions().contains(replacement));
     }

@@ -23,8 +23,11 @@ use web_sys::Element;
 pub fn mount_popover(parent: &Element) -> Result<Element, JsValue> {
     mount_popup(
         parent,
-        Mikui::new()
-            .child(Popover::new("Show settings", "Settings").child(TextField::new("Sample"))),
+        Mikui::new().child(
+            Popover::new("Show settings", "Settings")
+                .child(TextField::new("Sample"))
+                .child(Combobox::new("Fruit").item("Apple").item("Pear")),
+        ),
     )
 }
 

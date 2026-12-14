@@ -415,6 +415,38 @@ fn a_press_after_removal_retires_the_document_listener() {
 }
 
 #[wasm_bindgen_test]
+fn removing_an_open_combobox_releases_its_handler_before_dom_disposal() {
+    let hits = Rc::new(Cell::new(0));
+    let handler = Rc::clone(&hits);
+    let (root, owner) = render_detached(
+        Mikui::new().child(
+            Combobox::new("Fruit")
+                .item("Apple")
+                .on_select(move |_| handler.set(handler.get() + 1)),
+        ),
+    );
+    document().body().unwrap().append_child(&root).unwrap();
+    let input = input(&root, "Fruit");
+    input.click();
+    assert_eq!(active(&input).as_deref(), Some("Apple"));
+
+    let owner = owner.upgrade().unwrap();
+    let id = {
+        let tree = owner.borrow();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    owner.borrow_mut().remove_node(id).unwrap();
+    assert_eq!(Rc::strong_count(&hits), 1);
+    // The projected option can still receive a late click before the next render.
+    find(&root, "[role=option]")
+        .dyn_into::<HtmlElement>()
+        .unwrap()
+        .click();
+    assert_eq!(hits.get(), 0);
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
 fn disposing_a_never_attached_combobox_releases_its_tree() {
     let (root, weak) = render_detached(Mikui::new().child(Combobox::new("Fruit").item("Apple")));
     stopped_press(&document().body().unwrap());
