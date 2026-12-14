@@ -2127,6 +2127,9 @@ pub struct WindowedTabTarget {
 impl WindowedTabTarget {
     /// Resolve the directional focus stop inside the row after layout.
     pub fn focus(&self, tree: &AppTree, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+        if self.index >= tree.windowed_rows(self.area)?.count {
+            return None;
+        }
         let row = tree
             .mounted_windowed_rows(self.area)
             .iter()
@@ -2186,7 +2189,7 @@ impl WindowedTabGap {
         }
     }
 
-    fn probe(
+    pub(crate) fn probe(
         &mut self,
         tree: &mut AppTree,
         width: f32,

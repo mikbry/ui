@@ -86,6 +86,8 @@ mod appkit_accessibility;
 mod navigation_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod sidebar;
+#[cfg(not(target_arch = "wasm32"))]
+mod tab;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(any(
@@ -3438,8 +3440,22 @@ impl WgpuApp {
             if node.resolved.at_viewport(width).hidden {
                 return;
             }
+            // A count change takes effect immediately, even though layout
+            // won't unmount the old window until the next frame.
+            let collection = tree.windowed_rows(id);
+            if collection.is_some_and(|spec| spec.count == 0) {
+                return;
+            }
             if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
                 out.push(id);
+            }
+            if let Some(spec) = collection {
+                for &(index, row) in tree.mounted_windowed_rows(id) {
+                    if index < spec.count {
+                        visit(tree, row, width, walked, out);
+                    }
+                }
+                return;
             }
             for &child in &node.children {
                 visit(tree, child, width, walked, out);
@@ -3941,73 +3957,6 @@ impl WgpuApp {
         true
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn windowed_tab_focus(&mut self, order: &mut Vec<NodeId>, reverse: bool) -> Option<NodeId> {
-        let core = Rc::clone(self.core.as_ref()?);
-        let gaps = crate::windowed_tab_gaps(
-            core.borrow().tree(),
-            order,
-            self.focused_node,
-            reverse,
-            true,
-        );
-        if gaps.is_empty() {
-            return None;
-        }
-        // Consume only the original gaps. Reentrant edits must not restart
-        // the search or cause a failed row to be probed indefinitely.
-        let mut resolved = None;
-        let width = self.scene.viewport.width;
-        for mut gap in gaps {
-            if !self.sidebar_allows(core.borrow().tree(), gap.area) {
-                continue;
-            }
-            let next = gap.next_retained(&core, width, |core| core.tree_mut());
-            let Some(mut target) = next else { continue };
-            // A probe destructor can remove the collection before we park it.
-            if core.borrow().tree().windowed_rows(gap.area).is_none() {
-                continue;
-            }
-            let original_offsets = self.scroll_offsets.clone();
-            core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
-            loop {
-                self.scroll_offsets.insert(gap.area, target.offset);
-                if self.try_rebuild_scene_from_tree() {
-                    let order = self.focus_order();
-                    if target
-                        .focus(core.borrow().tree(), &order, reverse)
-                        .is_some()
-                    {
-                        resolved = Some(target);
-                        break;
-                    }
-                }
-                let next = gap.next_retained(&core, width, |core| core.tree_mut());
-                let Some(next) = next else {
-                    self.scroll_offsets = original_offsets;
-                    self.rebuild_scene_from_tree();
-                    break;
-                };
-                target = next;
-            }
-            mikui_runtime::tree::Retired::with_borrow(&core, |core, retired| {
-                retired
-                    .scope(core.tree_mut())
-                    .release_windowed_rows(gap.area);
-            });
-            if resolved.is_some() {
-                break;
-            }
-        }
-        // Both releasing the parked rows and discarding a failed probe can
-        // run user destructors. Resolve the row and the ordinary fallback
-        // against the same live order after the last destructor has run.
-        self.clear_retired_focus();
-        *order = self.focus_order();
-        let core = core.borrow();
-        resolved?.focus(core.tree(), order, reverse)
-    }
-
     // Windowed layout and Tab probing can retire a row after the pre-walk
     // checks. Only drop dead targets, after releasing the mutable tree borrow.
     // A clipped or temporarily retained row can still own a live composition.
@@ -4087,13 +4036,10 @@ impl WgpuApp {
     /// also now includes the other four #581 controls (`checkbox`/
     /// `radio_group`/`select`/`tabs`); Tab landing on one of those sets
     /// `focused_node` the same as any other stop, but doesn't touch this
-    /// separate text-editing singleton. Returns `true` if anything
-    /// changed — the caller's signal to
-    /// rebuild + redraw; `false` only when nothing in the current frame
-    /// is focusable at all. Tab landing back on the same node (the
-    /// single-focusable-entry wrap-around case) still returns `true` when
-    /// that re-scrolls the node into view (#388 review follow-up), and
-    /// `false` only when even that is a no-op.
+    /// separate text-editing singleton. Returns `true` when the caller
+    /// should rebuild and redraw. Even if focus wraps to the same stop,
+    /// scrolling it into view or a callback editing the tree during a
+    /// windowed probe can change the frame and its hit targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn apply_tab_press(&mut self, shift: bool) -> bool {
         self.menubars.cancel_press();
@@ -4106,39 +4052,16 @@ impl WgpuApp {
         self.key_pressed_button = None;
         let armed_changed = self.update_armed_node();
         let previous = self.focused_node;
-        let mut order = self.focus_order();
-        let new_focus = if let Some(id) = self.windowed_tab_focus(&mut order, shift) {
-            id
-        } else {
-            if order.is_empty() {
-                let changed = self.clear_tab_focus();
-                return changed || previous.is_some() || armed_changed;
+        let (target, edited) = self.tab_target(shift);
+        let changed = match target {
+            Some(id) => {
+                let changed = self.focus_tab_stop(id);
+                self.sync_native_text_field_ime();
+                changed
             }
-            let len = order.len();
-            let current = self
-                .focused_node
-                .and_then(|id| order.iter().position(|&candidate| candidate == id));
-            let next = match current {
-                None => {
-                    if shift {
-                        len - 1
-                    } else {
-                        0
-                    }
-                }
-                Some(index) => {
-                    if shift {
-                        (index + len - 1) % len
-                    } else {
-                        (index + 1) % len
-                    }
-                }
-            };
-            order[next]
+            None => self.clear_tab_focus(),
         };
-        let changed = self.focus_tab_stop(new_focus);
-        self.sync_native_text_field_ime();
-        changed || armed_changed
+        changed || previous != self.focused_node || armed_changed || edited
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -6,23 +6,49 @@ use std::{num::NonZeroU32, rc::Weak};
 struct Unsupported;
 impl Component for Unsupported {}
 
-struct RemoveOnDrop {
+#[derive(Clone, Copy)]
+enum Edit {
+    Remove,
+    Shrink(usize),
+    RemoveRow(usize),
+}
+
+struct EditOnDrop {
+    edit: Edit,
     owner: Weak<RefCell<Mikui>>,
     victim: Rc<Cell<Option<NodeId>>>,
 }
 
-impl Drop for RemoveOnDrop {
+impl Drop for EditOnDrop {
     fn drop(&mut self) {
         let Some(id) = self.victim.take() else { return };
         let owner = self.owner.upgrade().unwrap();
         Retired::with_borrow(&owner, |core, retired| {
-            retired.scope(core.tree_mut()).remove_node(id).unwrap();
+            let mut tree = retired.scope(core.tree_mut());
+            match self.edit {
+                Edit::Remove => {
+                    tree.remove_node(id).unwrap();
+                }
+                Edit::Shrink(count) => assert!(tree.set_windowed_count(id, count)),
+                Edit::RemoveRow(index) => {
+                    let row = tree
+                        .mounted_windowed_rows(id)
+                        .iter()
+                        .find(|&&(key, _)| key == index)
+                        .unwrap()
+                        .1;
+                    tree.remove_node(row).unwrap();
+                }
+            }
         });
     }
 }
 
-fn tab_past_empty(fail_probe: bool, reverse: bool) {
-    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+fn empty_collection(
+    app: &WgpuApp,
+    fail_probe: bool,
+    edit: Edit,
+) -> (NodeId, Rc<Cell<Option<NodeId>>>) {
     let owner = app.core().unwrap().clone();
     let weak = Rc::downgrade(&owner);
     let victim = Rc::new(Cell::new(None));
@@ -30,7 +56,8 @@ fn tab_past_empty(fail_probe: bool, reverse: bool) {
     let mut rows = ScrollArea::windowed(40, NonZeroU32::new(32).unwrap(), move |index| {
         // Row 0 retires only after the new window is accepted. A failed
         // row 30 instead retires during the temporary probe itself.
-        let capture = (index == if fail_probe { 30 } else { 0 }).then(|| RemoveOnDrop {
+        let capture = (index == if fail_probe { 30 } else { 0 }).then(|| EditOnDrop {
+            edit,
             owner: weak.clone(),
             victim: remove.clone(),
         });
@@ -51,34 +78,167 @@ fn tab_past_empty(fail_probe: bool, reverse: bool) {
     let area = rows
         .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
         .unwrap();
-    let [first, second] = ["First", "Second"].map(|label| {
-        Button::new(label)
-            .on_press(|| {})
-            .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
-            .unwrap()
-    });
+    (area, victim)
+}
+
+fn button(app: &WgpuApp, label: &'static str) -> NodeId {
+    let owner = app.core().unwrap();
+    let registry = owner.borrow().registry().clone();
+    let root = owner.borrow().tree().root();
+    Button::new(label)
+        .on_press(|| {})
+        .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
+        .unwrap()
+}
+
+fn tab_past_empty(fail_probe: bool, reverse: bool, edit: Edit, with_prior: bool) {
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let prior = with_prior.then(|| button(&app, "Prior"));
+    let (area, victim) = empty_collection(&app, fail_probe, edit);
+    let [first, second] = ["First", "Second"].map(|label| button(&app, label));
     assert!(app.update_frame());
     assert!(app.focus_node(if reverse { first } else { area }));
-    let removed = if fail_probe { first } else { area };
-    victim.set(Some(removed));
+    assert!(app.update_frame());
+    let target = if fail_probe && !reverse { first } else { area };
+    victim.set(Some(target));
     assert!(app.apply_tab_press(reverse));
     assert!(victim.get().is_none());
-    assert!(owner.borrow().tree().get(removed).is_none());
-    let expected = if fail_probe || reverse { second } else { first };
+    if matches!(edit, Edit::Remove) {
+        assert!(app.core().unwrap().borrow().tree().get(target).is_none());
+    }
+    let expected = match (reverse, edit) {
+        (true, Edit::Remove | Edit::Shrink(0)) => prior.unwrap_or(second),
+        (true, _) => area,
+        (false, _) if fail_probe => second,
+        (false, _) => first,
+    };
     assert_eq!(app.focused_node(), Some(expected));
     assert!(app.update_frame());
     assert_eq!(app.focused_node(), Some(expected));
+    let core = app.core().unwrap().borrow();
+    assert!(app
+        .hit_test_entries()
+        .iter()
+        .all(|hit| core.tree().get(hit.node).is_some()));
 }
 
 #[test]
 fn tab_survives_eviction_removing_the_resolved_collection() {
-    tab_past_empty(false, false);
-    tab_past_empty(false, true);
+    for reverse in [false, true] {
+        tab_past_empty(false, reverse, Edit::Remove, false);
+        tab_past_empty(false, reverse, Edit::Remove, true);
+    }
+}
+
+#[test]
+fn tab_rejects_rows_outside_the_live_collection_after_eviction() {
+    for reverse in [false, true] {
+        for edit in [
+            Edit::Shrink(10),
+            Edit::Shrink(30),
+            Edit::Shrink(0),
+            Edit::RemoveRow(30),
+        ] {
+            tab_past_empty(false, reverse, edit, true);
+        }
+    }
 }
 
 #[test]
 fn tab_skips_a_sibling_removed_by_failed_empty_lowering() {
-    tab_past_empty(true, false);
+    tab_past_empty(true, false, Edit::Remove, false);
+    tab_past_empty(true, false, Edit::Remove, true);
+    tab_past_empty(true, true, Edit::Remove, true);
+}
+
+#[test]
+fn reverse_tab_keeps_its_position_when_the_probe_removes_the_focused_sibling() {
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let (area, victim) = empty_collection(&app, true, Edit::Remove);
+    let first = button(&app, "First");
+    button(&app, "Second");
+    assert!(app.update_frame());
+    assert!(app.focus_node(first));
+    victim.set(Some(first));
+    assert!(app.apply_tab_press(true));
+    assert!(victim.get().is_none());
+    assert_eq!(app.focused_node(), Some(area));
+    assert!(app.update_frame());
+    assert_eq!(app.focused_node(), Some(area));
+}
+
+#[test]
+fn reverse_tab_continues_the_same_gap_when_probe_retirement_shrinks_it() {
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let owner = app.core().unwrap().clone();
+    let weak = Rc::downgrade(&owner);
+    let victim = Rc::new(Cell::new(None));
+    let shrink = victim.clone();
+    let probes = Rc::new(RefCell::new(Vec::new()));
+    let built = probes.clone();
+    let mut rows = ScrollArea::windowed(40, NonZeroU32::new(32).unwrap(), move |index| {
+        if index >= 20 {
+            built.borrow_mut().push(index);
+        }
+        let capture = (index == 30).then(|| EditOnDrop {
+            edit: Edit::Shrink(15),
+            owner: weak.clone(),
+            victim: shrink.clone(),
+        });
+        Button::new("Go")
+            .disabled(!matches!(index, 10 | 20 | 30))
+            .on_press(move || {
+                let _ = &capture;
+            })
+    })
+    .class("h-24")
+    .with_focusable_rows([10, 20, 30]);
+    let registry = owner.borrow().registry().clone();
+    let root = owner.borrow().tree().root();
+    let area = rows
+        .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
+        .unwrap();
+    let after = button(&app, "After");
+    assert!(app.update_frame());
+    assert!(app.focus_node(after));
+    victim.set(Some(area));
+    assert!(app.apply_tab_press(true));
+    assert!(victim.get().is_none());
+    assert_eq!(*probes.borrow(), [30]);
+    let expected = {
+        let core = owner.borrow();
+        let tree = core.tree();
+        let row = tree
+            .mounted_windowed_rows(area)
+            .iter()
+            .find(|&&(key, _)| key == 10)
+            .unwrap()
+            .1;
+        tree.get(row).unwrap().children[0]
+    };
+    assert_eq!(app.focused_node(), Some(expected));
+    assert!(app.update_frame());
+    assert_eq!(app.focused_node(), Some(expected));
+}
+
+#[test]
+fn failed_probe_removing_the_last_sibling_redraws_even_when_focus_wraps_to_itself() {
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let (area, victim) = empty_collection(&app, true, Edit::Remove);
+    let sibling = button(&app, "Only sibling");
+    assert!(app.update_frame());
+    assert!(app.focus_node(area));
+    assert!(app.update_frame());
+    assert!(app.hit_test_entries().iter().any(|hit| hit.node == sibling));
+    victim.set(Some(sibling));
+    assert!(app.apply_tab_press(false));
+    assert!(victim.get().is_none());
+    assert_eq!(app.focused_node(), Some(area));
+    assert!(app.update_frame());
+    assert_eq!(app.focused_node(), Some(area));
+    assert!(!app.hit_test_entries().iter().any(|hit| hit.node == sibling));
+    // Repeating the failed probe with no user edit is a genuine no-op.
+    assert!(!app.apply_tab_press(false));
 }
 
 #[test]
@@ -95,7 +255,8 @@ fn tab_clears_focus_and_composition_when_nested_retirement_removes_every_stop() 
         if !matches!(index, 0 | 30) {
             return row;
         }
-        let capture = RemoveOnDrop {
+        let capture = EditOnDrop {
+            edit: Edit::Remove,
             owner: weak.clone(),
             victim: if index == 30 {
                 remove_area.clone()
@@ -156,7 +317,8 @@ fn closing_select_does_not_restore_a_field_removed_during_the_final_walk() {
     let victim = Rc::new(Cell::new(None));
     let remove = victim.clone();
     let mut rows = ScrollArea::windowed(1, NonZeroU32::new(32).unwrap(), move |_| {
-        let capture = RemoveOnDrop {
+        let capture = EditOnDrop {
+            edit: Edit::Remove,
             owner: weak.clone(),
             victim: remove.clone(),
         };
