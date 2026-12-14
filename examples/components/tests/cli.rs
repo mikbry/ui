@@ -38,9 +38,23 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         );
     }
 
+    let output = run(&["--check", "toast"]);
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "Component preview ready: toast"
+    );
+
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
+    assert!(list
+        .split_once("Feedback\n")
+        .unwrap()
+        .1
+        .lines()
+        .take_while(|line| line.starts_with("  "))
+        .any(|line| line == "  toast"));
     let layout = list.split_once("Layout\n").unwrap().1;
     assert!(layout
         .lines()

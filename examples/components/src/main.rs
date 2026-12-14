@@ -2,6 +2,8 @@
 mod catalogue;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
+#[cfg(not(target_arch = "wasm32"))]
+mod toast;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
@@ -16,7 +18,7 @@ mod desktop {
         window::WindowId,
     };
 
-    use crate::catalogue::{self, Catalogue, Entry};
+    use crate::catalogue::{self, Catalogue, Entry, Event};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Mode {
@@ -29,9 +31,10 @@ mod desktop {
         app: WgpuApp,
         catalogue: Catalogue,
         smoke_redraws: Option<u8>,
+        saw_toast_deadline: bool,
     }
 
-    impl ApplicationHandler<&'static Entry> for Desktop {
+    impl ApplicationHandler<Event> for Desktop {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             self.app.resumed(event_loop);
         }
@@ -41,6 +44,16 @@ mod desktop {
             self.app.window_event(event_loop, id, event);
             if redraw && self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() {
                 if let Some(remaining) = &mut self.smoke_redraws {
+                    // Leave the final Toast frame to the app's scheduled wake.
+                    if *remaining == 1
+                        && self
+                            .catalogue
+                            .toast_mount
+                            .and_then(|mount| self.app.toast_stack(mount))
+                            .is_some_and(|stack| stack.next_deadline().is_some())
+                    {
+                        return;
+                    }
                     *remaining -= 1;
                     if *remaining == 0 {
                         event_loop.exit();
@@ -57,9 +70,27 @@ mod desktop {
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
             self.app.about_to_wait(event_loop);
+            if self.smoke_redraws.is_some() && !self.saw_toast_deadline {
+                if let Some(deadline) = self
+                    .catalogue
+                    .toast_mount
+                    .and_then(|mount| self.app.toast_stack(mount))
+                    .and_then(|stack| stack.next_deadline())
+                {
+                    self.saw_toast_deadline = event_loop.control_flow()
+                        == winit::event_loop::ControlFlow::WaitUntil(deadline);
+                    if !self.saw_toast_deadline {
+                        event_loop.exit();
+                    }
+                }
+            }
         }
 
-        fn user_event(&mut self, _event_loop: &ActiveEventLoop, entry: &'static Entry) {
+        fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: Event) {
+            let entry = match event {
+                Event::Select(entry) => entry,
+                Event::ShowToast(mount) => return crate::toast::show(&mut self.app, mount),
+            };
             // Process changes on the owner after the original button action
             // releases its immutable tree borrow.
             let result = self.catalogue.select(&mut self.app, entry);
@@ -116,7 +147,7 @@ mod desktop {
             println!("Component preview ready: {}", entry.id);
             return Ok(());
         }
-        let event_loop = EventLoop::<&'static Entry>::with_user_event().build()?;
+        let event_loop = EventLoop::<Event>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();
         let (core, mut catalogue) = Catalogue::build(move |entry| {
             let _ = proxy.send_event(entry);
@@ -127,13 +158,34 @@ mod desktop {
             app,
             catalogue,
             smoke_redraws: (mode == Mode::WindowSmoke).then_some(3),
+            saw_toast_deadline: false,
         };
         event_loop.run_app(&mut desktop)?;
         if let Some(remaining) = desktop.smoke_redraws {
             if remaining != 0 {
                 return Err("component window did not finish its redraw smoke".into());
             }
-            println!("Component window redrew three times: {}", entry.id);
+            if let Some(mount) = desktop.catalogue.toast_mount {
+                let stack = desktop.app.toast_stack(mount).ok_or("lost Toast mount")?;
+                if !desktop.saw_toast_deadline
+                    || stack.stack().active().len() != 1
+                    || stack.stack().history().len() != 1
+                {
+                    return Err("Toast expiry smoke failed".into());
+                }
+                desktop
+                    .catalogue
+                    .select(&mut desktop.app, catalogue::find("button").unwrap())?;
+                if !desktop.app.update_frame() || desktop.app.toast_stack(mount).is_some() {
+                    return Err("Toast teardown smoke failed".into());
+                }
+                println!(
+                    "Toast deadline armed, notification expired and preview unmounted ({} presented frames)",
+                    desktop.app.presented_frame_count()
+                );
+            } else {
+                println!("Component window redrew three times: {}", entry.id);
+            }
         }
         Ok(())
     }

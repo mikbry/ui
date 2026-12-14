@@ -1,13 +1,14 @@
 //! Bounded, native projection of a shared Custom Toast viewport.
 //!
-//! The host draws this after page content and before modal surfaces. Route
+//! Retained native applications use [`crate::WgpuApp::push_toast`].
+//! For a caller-owned scene, the host draws this after page content and before modal surfaces. Route
 //! input through [`InputRouter::route_with_toast`](crate::input_router::InputRouter::route_with_toast)
 //! with the same projection. On change, repaint from the current tree.
 //! Before routing input, call [`WgpuToastStack::expire`] and rebuild if rows
 //! expired so the remaining hit regions match their new positions. Use
 //! [`WgpuToastStack::next_deadline`] to wake an otherwise idle event loop.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use mikui_core::components::{ToastPlacement, ToastViewport};
@@ -23,7 +24,8 @@ const GUTTER: f32 = 12.0;
 
 /// One Toast viewport with stable targets and optional per-toast deadlines.
 pub struct WgpuToastStack {
-    mount: NodeId,
+    pub(crate) mount: NodeId,
+    tree: Weak<()>,
     life: Arc<()>,
     stack: ToastStack,
     deadlines: Vec<(ToastId, Instant)>,
@@ -36,11 +38,16 @@ impl WgpuToastStack {
         ToastViewport::placement(tree, mount)?;
         Some(Self {
             mount,
+            tree: tree.identity(),
             life: Arc::new(()),
             stack: ToastStack::new(),
             deadlines: Vec::new(),
             layout: PanelLayout::default(),
         })
+    }
+
+    pub(crate) fn mounted(&self, tree: &AppTree) -> bool {
+        self.tree.ptr_eq(&tree.identity()) && ToastViewport::placement(tree, self.mount).is_some()
     }
 
     pub fn stack(&self) -> &ToastStack {
@@ -99,7 +106,10 @@ impl WgpuToastStack {
     /// Paint at most three rows and replace the pointer regions for this frame.
     /// A hidden or removed Custom node contributes no paint or input.
     pub fn paint(&mut self, tree: &AppTree, scene: &mut Scene, theme: &WgpuTheme) {
-        self.layout.hit_regions.clear();
+        self.clear_hits();
+        if !self.tree.ptr_eq(&tree.identity()) {
+            return;
+        }
         let viewport = scene.viewport;
         let Some(placement) = ToastViewport::placement(tree, self.mount) else {
             return;
@@ -131,12 +141,32 @@ impl WgpuToastStack {
         &self.layout
     }
 
-    pub(crate) fn life(&self) -> &Arc<()> {
-        &self.life
+    pub(crate) fn clear_hits(&mut self) {
+        self.layout.hit_regions.clear();
     }
 
     pub(crate) fn hit(&self, cursor: Point) -> Option<ToastTarget> {
         self.layout.hit(cursor).map(|hit| hit.target)
+    }
+}
+
+/// Keep the owner token alive across frames. Row IDs are local to one stack.
+#[derive(Debug)]
+pub(crate) struct ToastPress {
+    life: Arc<()>,
+    target: ToastTarget,
+}
+
+impl ToastPress {
+    pub(crate) fn new(stack: &WgpuToastStack, target: ToastTarget) -> Self {
+        Self {
+            life: Arc::clone(&stack.life),
+            target,
+        }
+    }
+
+    pub(crate) fn matches(&self, stack: &WgpuToastStack, target: ToastTarget) -> bool {
+        self.target == target && Arc::ptr_eq(&self.life, &stack.life)
     }
 }
 

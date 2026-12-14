@@ -1,17 +1,8 @@
-use std::sync::Arc;
-
 use mikui_core::headless::toast::ToastTarget;
 use winit::event::{ElementState, WindowEvent};
 
 use super::{left_button_state, DrawerDevice, HitTestEntry, InputRouter, RouteOutcome};
-use crate::toast::WgpuToastStack;
-
-#[derive(Debug)]
-pub(super) struct ToastPress {
-    // Keep the lifetime token alive until release, even if the owner is dropped.
-    life: Arc<()>,
-    target: ToastTarget,
-}
+use crate::toast::{ToastPress, WgpuToastStack};
 
 impl InputRouter {
     /// Route one native event with a floating Toast viewport. A completed
@@ -64,10 +55,7 @@ impl InputRouter {
         if pressed {
             if let Some(target) = target {
                 self.pointer.cancel();
-                self.toast_press = Some(ToastPress {
-                    life: Arc::clone(toast.life()),
-                    target,
-                });
+                self.toast_press = Some(ToastPress::new(toast, target));
                 self.gesture_owned = true;
                 return (RouteOutcome::from_consumed(true), None);
             }
@@ -75,7 +63,7 @@ impl InputRouter {
             self.gesture_owned = false;
             return (
                 RouteOutcome::from_consumed(true),
-                target.filter(|hit| *hit == armed.target && Arc::ptr_eq(&armed.life, toast.life())),
+                target.filter(|hit| armed.matches(toast, *hit)),
             );
         }
         // A Toast painted after an ordinary control masks that control at
