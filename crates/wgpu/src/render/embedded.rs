@@ -104,7 +104,7 @@ use crate::Scene;
 #[cfg(feature = "slug")]
 use mikui_vector2d::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
-use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
+use mikui_vector2d_wgpu::{SlugAdapter, SlugDrawList, SlugRun};
 
 use super::image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 use super::shadow::{
@@ -993,6 +993,14 @@ impl EmbeddedRenderer {
         // boundaries remain. Legacy calls skip backdrop interiors; a
         // supplied snapshot enables them in both feature lanes.
         let commands = build_render_commands(primitives, classify_primitive);
+        #[cfg(feature = "slug")]
+        let mut slug_draws = SlugDrawList::new(
+            &self.slug_adapter,
+            device,
+            queue,
+            [scene.viewport.width, scene.viewport.height],
+            device_pixel_ratio,
+        );
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
         let composite_layers = (self.color_space == EmbeddedColorSpace::EncodedUnorm
             || layer_target.is_some())
@@ -1088,13 +1096,7 @@ impl EmbeddedRenderer {
                         let glyphs = scene_slug_glyphs(&primitives[range], transform_stack.last());
                         #[cfg(not(target_arch = "wasm32"))]
                         let prepare_start = std::time::Instant::now();
-                        let prepared = self.slug_adapter.prepare(
-                            device,
-                            queue,
-                            [scene.viewport.width, scene.viewport.height],
-                            device_pixel_ratio,
-                            &glyphs,
-                        );
+                        let prepared = slug_draws.glyphs(&glyphs);
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             slug_prepare_time += prepare_start.elapsed();
@@ -1130,29 +1132,7 @@ impl EmbeddedRenderer {
                         #[cfg(not(target_arch = "wasm32"))]
                         let prepare_start = std::time::Instant::now();
                         let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
-                        let viewport = [scene.viewport.width, scene.viewport.height];
-                        let prepared = if mask.is_empty() {
-                            self.slug_adapter.prepare_vector_paints(
-                                device,
-                                queue,
-                                viewport,
-                                device_pixel_ratio,
-                                &paints,
-                                rotation,
-                            )
-                        } else {
-                            self.slug_adapter
-                                .prepare_rotated_path_paints(
-                                    device,
-                                    queue,
-                                    viewport,
-                                    device_pixel_ratio,
-                                    &paints,
-                                    rotation,
-                                )
-                                .into_iter()
-                                .collect()
-                        };
+                        let prepared = slug_draws.paths(&paints, rotation, !mask.is_empty());
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             slug_prepare_time += prepare_start.elapsed();
@@ -1337,7 +1317,22 @@ impl EmbeddedRenderer {
             ..Default::default()
         };
         #[cfg(feature = "slug")]
-        let mut arenas = std::collections::HashSet::new();
+        let slug_draws = {
+            #[cfg(not(target_arch = "wasm32"))]
+            let prepare_start = std::time::Instant::now();
+            let prepared = slug_draws.finish();
+            #[cfg(not(target_arch = "wasm32"))]
+            let elapsed = prepare_start.elapsed();
+            memory.slug_draw_bytes = prepared.memory_bytes();
+            #[cfg(not(target_arch = "wasm32"))]
+            if memory.slug_draw_bytes != 0 {
+                // Include the deferred allocation, excluding accounting.
+                slug_prepare_time += elapsed;
+            }
+            memory.slug_geometry_uploaded_bytes = prepared.geometry_uploaded_bytes();
+            memory.slug_geometry_resident_bytes = prepared.resident_geometry_bytes();
+            prepared
+        };
         for draw in &lane_draws {
             match draw {
                 LaneDraw::Triangles { buffer, .. } => memory.triangle_vertex_bytes += buffer.size(),
@@ -1345,15 +1340,7 @@ impl EmbeddedRenderer {
                 LaneDraw::Image { buffer, .. } => memory.image_vertex_bytes += buffer.size(),
                 LaneDraw::Backdrop { .. } => {}
                 #[cfg(feature = "slug")]
-                LaneDraw::Slug(draw, _, _) => {
-                    memory.slug_draw_bytes += draw.memory_bytes();
-                    memory.slug_geometry_uploaded_bytes += draw.geometry_uploaded_bytes();
-                    if let Some((generation, bytes)) = draw.resident_geometry_arena() {
-                        if arenas.insert(generation) {
-                            memory.slug_geometry_resident_bytes += bytes;
-                        }
-                    }
-                }
+                LaneDraw::Slug(..) => {}
             }
         }
         if self.bitmap_geometry.is_some() {
@@ -1473,8 +1460,7 @@ impl EmbeddedRenderer {
                         }
                         #[cfg(feature = "slug")]
                         LaneDraw::Slug(prepared, _, mask_bind_group) => {
-                            self.slug_adapter
-                                .draw_clipped(&mut pass, prepared, mask_bind_group);
+                            slug_draws.draw_clipped(&mut pass, prepared, mask_bind_group);
                         }
                         LaneDraw::Shadow {
                             buffer,
@@ -1803,7 +1789,7 @@ enum LaneDraw {
         mask_bind_group: wgpu::BindGroup,
     },
     #[cfg(feature = "slug")]
-    Slug(PreparedSlug, super::ActiveClip, wgpu::BindGroup),
+    Slug(SlugRun, super::ActiveClip, wgpu::BindGroup),
     /// One `RenderCommand::Shadow` run's draw resources (#481 round 8) —
     /// mirrors `super::LaneDraw::Shadow`.
     Shadow {
@@ -2906,7 +2892,9 @@ mod tests {
                 );
                 assert_eq!(
                     embedded.last_frame_slug_bytes(),
-                    4 * (16 + 112) + geometry_bytes as usize
+                    // Two runs share the first arena and viewport. The new
+                    // arena and transient fallback each need their own.
+                    3 * 16 + 4 * 112 + geometry_bytes as usize
                 );
                 host.queue().submit([encoder.finish()]);
                 assert_eq!(

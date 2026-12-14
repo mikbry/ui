@@ -261,3 +261,140 @@ separate viewport bindings. Run it with
 
 The CPU goal remains open, as do complete residency, sustained live workload
 and representative 8 GB macOS and Windows measurements.
+
+## Sharing Slug draw storage across commands, 2026-12-14
+
+We compared landed viewport packing at `cba3d02f` (#1086) with the shared
+draw buffer change described here applied to that revision. Both builds
+include the bitmap triangle cache from #1080.
+
+The embedded renderer repacks placements each frame. Solid runs from one
+arena generation share immutable storage up to 64 KiB of glyph records
+and the device binding limit. Each command keeps its own instance range,
+scissor, mask and position in painter order. Coverage-only border records
+use rebased indices and never become draw instances. Gradients, transient
+geometry and unmasked stroke batches keep their separate preparations.
+A larger individual run still follows the original binding rules. Slug
+preparation time includes finalizing the shared buffer and bind group.
+
+### Paired 1080p Metal runs
+
+We built both locked release test executables per revision as above on
+the Mac Studio (M4 Max, 36 GiB, macOS 15.7.3, Homebrew Rust 1.100.1).
+Each of five rounds ran a Slug pair then a bitmap pair, starting with the
+baseline in odd rounds and reversing order in even rounds. Each fresh
+process ran the 122-frame QuitConfirm sequence on a 1920×1080 Metal
+target. Other builds were active on this machine.
+
+Times are in milliseconds. Cold and mutation columns cover five frames
+each. Warm columns pool 600 unchanged frames across both selections per
+build and lane. Nearest-rank p95 is the 570th warm sample and the maximum
+of the five cold samples. The stage validator checked all 2,440 frames,
+including the GPU timestamps and byte sums. These runs used the original
+fixture without extra timers or pixel readback.
+
+| Stage | Cold median | Cold p95 | Warm median | Warm p95 | Mutation median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Slug UI CPU, baseline | 1.741 | 4.121 | 1.056 | 1.472 | 1.097 |
+| Slug UI CPU, shared | 1.690 | 2.204 | 0.557 | 0.915 | 0.637 |
+| Slug preparation, baseline | 0.763 | 1.819 | 0.576 | 0.800 | 0.614 |
+| Slug preparation, shared | 0.797 | 1.269 | 0.074 | 0.167 | 0.108 |
+| Slug HUD GPU, baseline | 0.258 | 0.272 | 0.264 | 0.297 | 0.265 |
+| Slug HUD GPU, shared | 0.270 | 0.420 | 0.263 | 0.296 | 0.265 |
+| Bitmap UI CPU, baseline | 1.488 | 1.689 | 0.123 | 0.202 | 2.289 |
+| Bitmap UI CPU, shared build | 1.503 | 2.922 | 0.119 | 0.203 | 1.953 |
+| Bitmap HUD GPU, baseline | 0.325 | 0.530 | 0.287 | 0.296 | 0.289 |
+| Bitmap HUD GPU, shared build | 0.323 | 0.530 | 0.287 | 0.295 | 0.286 |
+
+Warm Slug preparation and UI CPU medians fell in all five pairs. Warm
+Slug CPU exceeded 1 ms in 360 baseline frames and 22 shared frames, with
+maxima of 68.178 and 3.201 ms. Both builds exceeded 1 ms on every cold
+frame in both lanes, every bitmap mutation and one warm bitmap frame.
+One cold bitmap GPU frame per build exceeded 0.5 ms. All other measured
+HUD passes stayed within that GPU budget. The bitmap lane does not use
+the changed Slug path.
+
+### Three-overlay cross-check
+
+We also ran `tests::profile_embedded_hud_geometry` with the same four
+executables in three alternating pairs per lane. This fixture starts a
+new renderer for each overlay, measures scene build plus UI encode and
+leaves selection unchanged. The [geometry validator](../summarize.py)
+checked 2,196 frames. Each cell gives **baseline → shared build** in ms
+for three cold or 180 warm frames per overlay, build and lane. GPU p95
+uses the HUD pass timestamps.
+
+| Lane and overlay | Cold CPU median | Warm CPU p95 | Cold GPU median | Warm GPU p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Slug Open | 1.525 → 1.278 | 5.454 → 2.320 | 0.187 → 0.183 | 0.207 → 0.211 |
+| Slug Settings | 1.374 → 1.139 | 7.439 → 1.952 | 0.182 → 0.203 | 0.209 → 0.206 |
+| Slug QuitConfirm | 2.218 → 1.157 | 3.806 → 1.661 | 0.257 → 0.266 | 0.294 → 0.292 |
+| Bitmap Open | 1.404 → 1.316 | 0.215 → 0.241 | 0.251 → 0.256 | 0.236 → 0.236 |
+| Bitmap Settings | 2.028 → 3.003 | 0.190 → 0.318 | 0.264 → 0.259 | 0.261 → 0.263 |
+| Bitmap QuitConfirm | 3.082 → 1.513 | 0.273 → 0.886 | 0.307 → 0.305 | 0.298 → 0.301 |
+
+All three Slug warm CPU p95s still exceeded 1 ms in this cross-check.
+The shared build exceeded 1 ms in 64 of 540 warm Slug frames and 11 of
+540 warm bitmap frames. Every cold CPU sample missed on both builds.
+All GPU samples met 0.5 ms. Builds were concurrent with this capture too.
+The CPU tails varied even for unchanged bitmap code, so these two
+experiments cannot establish a sustained budget.
+
+### Work repeated on unchanged frames
+
+We added temporary CPU timers in disposable copies of both revisions
+and ran one more process per build and lane. The table shows medians
+and nearest-rank p95 of per-frame totals in milliseconds over the 120
+unchanged Slug frames. Logging between calls and concurrent builds can
+affect these timings. Compare operation counts directly and use the
+uninstrumented runs above for the budget.
+
+| Operation | Baseline median | Baseline p95 | Shared median | Shared p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Triangle tessellation | 0.024 | 0.045 | 0.027 | 0.046 |
+| Triangle vertex packing | 0.020 | 0.041 | 0.030 | 0.042 |
+| Triangle buffer initialization | 0.057 | 0.219 | 0.136 | 0.633 |
+| Slug placement packing (`Batch::pack`) | 0.015 | 0.033 | 0.016 | 0.030 |
+| Slug draw buffer creation through unmap | 0.278 | 0.658 | 0.031 | 0.117 |
+| Slug draw bind group creation | 0.069 | 0.212 | 0.009 | 0.014 |
+
+Both Slug builds packed 28 runs before the selection change and 29
+afterward. The baseline created one draw buffer and bind group per run.
+The shared build created one of each per frame. Both still tessellated
+and packed eight or nine triangle runs and initialized three nonempty
+triangle buffers per frame. Bitmap replay skipped all three triangle
+operations on every unchanged frame. [#303](https://github.com/mikbry/ui/issues/303)
+tracks geometry reuse separately.
+
+### Allocation and upload accounting
+
+In the stage fixture, Slug draw allocations fell from 26,096 bytes before
+selection and 26,112 afterward to 25,664 in both phases. Removing 27 or 28
+viewport headers accounts for the difference. Fresh buffers totaled 113,480 bytes
+per shared frame. Only draw allocation and its two enclosing totals
+changed. The 458,752-byte Slug arena received 113,292 bytes cold and zero
+thereafter. Total geometry initialization and upload stayed at 201,108
+bytes cold and 87,816 afterward.
+
+Every bitmap byte counter matched across revisions. Cold and mutation
+frames initialized 3,851,400 bytes each. Warm frames reused 3,850,176
+triangle bytes and initialized only 1,224 shadow bytes.
+
+Peak frame-accounted Slug memory fell from 572,728 to 572,280 bytes in
+the stage fixture. In the three-overlay profile, Settings had the highest
+Slug total (574,656 → 574,256 bytes). Bitmap peaked at 3,851,448 bytes on
+QuitConfirm in both builds and both profiles. These totals count each
+referenced allocation once, including the 48-byte empty mask.
+They exclude the 8,294,400-byte host target,
+pipeline and driver allocations, padding and other frames in flight.
+The 64 MB total residency ceiling remains unverified.
+
+Separate readback builds compared frames 0, 1, 61 and 62 on both revisions
+using the original, transparent and rounded-clip variants above. All 24
+full-frame BGRA comparisons matched byte for byte between revisions
+within each text lane. The focused Metal tests exercise interleaved
+triangles, border coverage, masks, binding and staging limits, and
+out-of-order submission. Both text lanes passed all nine host 4× MSAA
+resolve cases and all 16 retained resize, DPI and UI scale cases.
+Representative 8 GB macOS and Windows measurements and sustained live
+workloads remain open under #230.
