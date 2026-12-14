@@ -63,6 +63,24 @@ unsafe fn insert(view: Id, value: Id, replacement: Range) {
     );
 }
 
+unsafe fn check_substring(view: Id, proposed: Range, expected: Option<(&str, Range)>) {
+    let substring: unsafe extern "C" fn(Id, Sel, Range, *mut Range) -> Id =
+        std::mem::transmute(objc_msgSend as *const ());
+    let selector = sel_registerName(c"attributedSubstringForProposedRange:actualRange:".as_ptr());
+    let mut actual = Range::default();
+    let attributed = substring(view, selector, proposed, &mut actual);
+    if let Some((text, range)) = expected {
+        assert_eq!(actual, range, "proposed {proposed:?}");
+        assert!(!attributed.is_null());
+        let native: Id = send0(attributed, c"string");
+        let utf8 = send0(native, c"UTF8String");
+        assert_eq!(std::ffi::CStr::from_ptr(utf8).to_str().unwrap(), text);
+    } else {
+        assert!(attributed.is_null());
+        assert_eq!(actual, NONE);
+    }
+}
+
 unsafe fn candidate(view: Id, requested: Range, actual: &mut Range) -> Rect {
     let selector = sel_registerName(c"firstRectForCharacterRange:actualRange:".as_ptr());
     #[cfg(target_arch = "aarch64")]
@@ -84,7 +102,14 @@ unsafe fn candidate(view: Id, requested: Range, actual: &mut Range) -> Rect {
     }
 }
 
-unsafe fn key_event(kind: usize, flags: usize, code: u16, number: isize, text: &str) -> Id {
+unsafe fn key_event(
+    kind: usize,
+    repeat: bool,
+    flags: usize,
+    code: u16,
+    number: isize,
+    text: &str,
+) -> Id {
     #[repr(C)]
     struct Point(f64, f64);
     let send: unsafe extern "C" fn(
@@ -106,7 +131,7 @@ unsafe fn key_event(kind: usize, flags: usize, code: u16, number: isize, text: &
         objc_getClass(c"NSEvent".as_ptr()),
         sel_registerName(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:".as_ptr()),
         kind, Point(0.0, 0.0), flags, 0.0, number, ptr::null_mut(),
-        value, value, false as Bool, code,
+        value, value, repeat as Bool, code,
     );
     assert!(!event.is_null());
     event
@@ -161,20 +186,43 @@ unsafe fn check_host_key_delivery(window: &AppKitWindow, bridge: &mut AppKitInpu
     let version = bridge.focus_text_input(node, "Host", 4..4, CARET).unwrap();
     let view: Id = send0(raw, c"firstResponder");
     assert_ne!(view, host);
-    let flags = 1 << 20;
-    let [press, release] = [(10, c"keyDown:"), (11, c"keyUp:")].map(|(kind, selector)| {
-        let event = key_event(kind, flags, 6, events::number(window), "z");
+    let command = 1 << 20;
+    let dispatch = |bridge: &mut AppKitInputRouter<'_>, kind, repeat, flags, expected| {
+        let event = key_event(kind, repeat, flags, 6, events::number(window), "z");
         let snapshot = bridge.session().snapshot(event).unwrap();
-        assert_eq!(
-            bridge.route(&snapshot, &[], 1.0).unwrap().routed,
-            Routed::Ignored
-        );
+        assert_eq!(bridge.route(&snapshot, &[], 1.0).unwrap().routed, expected);
+        let selector = if kind == 10 { c"keyDown:" } else { c"keyUp:" };
         send1::<_, ()>(view, selector, event);
-        event
-    });
-    assert_eq!(HOST_KEYS.replace([ptr::null_mut(); 2]), [press, release]);
+        let mut host_events = [ptr::null_mut(); 2];
+        if expected == Routed::Ignored {
+            host_events[usize::from(kind == 11)] = event;
+        }
+        assert_eq!(HOST_KEYS.replace([ptr::null_mut(); 2]), host_events);
+    };
+    // AppKit and the router must agree even when Command changes mid-press.
+    dispatch(bridge, 10, false, command, Routed::Ignored);
+    dispatch(bridge, 10, true, 0, Routed::Ignored);
+    dispatch(bridge, 11, false, 0, Routed::Ignored);
+    dispatch(bridge, 10, false, command, Routed::Ignored);
+    dispatch(bridge, 11, false, command, Routed::Ignored);
+    // A repeat with no remaining press must neither forward nor insert text.
+    send1::<_, ()>(
+        view,
+        c"keyDown:",
+        key_event(10, true, 0, 6, events::number(window), "z"),
+    );
+    assert_eq!(HOST_KEYS.get(), [ptr::null_mut(); 2]);
     assert_eq!(bridge.text_input().unwrap().version(), version);
     assert!(bridge.pending_text_edit().is_none());
+
+    // A host in the responder chain must not see an unmatched key-up either.
+    let next: Id = send0(view, c"nextResponder");
+    send1::<_, ()>(view, c"setNextResponder:", host);
+    dispatch(bridge, 10, false, 0, Routed::Consumed);
+    dispatch(bridge, 10, true, command, Routed::Consumed);
+    dispatch(bridge, 11, false, command, Routed::Consumed);
+    assert_eq!(bridge.pending_text_edit().unwrap().edit.state.text, "Hostz");
+    send1::<_, ()>(view, c"setNextResponder:", next);
     bridge.blur_text_input();
     assert_eq!(send0::<Id>(raw, c"firstResponder"), host);
 
@@ -249,6 +297,14 @@ unsafe fn check_native_text() {
     assert_eq!(send0::<Range>(a_view, c"selectedRange"), Range(1, 2));
     assert!(!send0::<Id>(a_view, c"inputContext").is_null());
 
+    // Only complete scalars inside the proposed UTF-16 range are returned.
+    check_substring(a_view, Range(2, 20), Some(("中", Range(3, 1))));
+    check_substring(a_view, Range(0, 2), Some(("a", Range(0, 1))));
+    check_substring(a_view, Range(1, 1), None);
+    check_substring(a_view, Range(2, 1), None);
+    check_substring(a_view, Range(2, 0), None);
+    check_substring(a_view, Range(4, 0), Some(("", Range(4, 0))));
+
     mark(a_view, "拼😀", Range(2, 0), NONE); // split surrogate
     assert!(bridge.pending_text_edit().is_none());
     assert_eq!(bridge.text_input().unwrap().version(), initial);
@@ -262,25 +318,12 @@ unsafe fn check_native_text() {
     assert_eq!(send0::<Range>(a_view, c"markedRange"), Range(1, 3));
     assert_eq!(send0::<Range>(a_view, c"selectedRange"), Range(2, 2));
 
-    let mut actual = NONE;
-    let substring: unsafe extern "C" fn(Id, Sel, Range, *mut Range) -> Id =
-        std::mem::transmute(objc_msgSend as *const ());
-    let selector = sel_registerName(c"attributedSubstringForProposedRange:actualRange:".as_ptr());
-    let attributed = substring(a_view, selector, Range(1, 3), &mut actual);
-    assert_eq!(actual, Range(1, 3));
-    let native: Id = send0(attributed, c"string");
-    let utf8 = send0(native, c"UTF8String");
-    assert_eq!(std::ffi::CStr::from_ptr(utf8).to_str().unwrap(), "拼😀");
-    let attributed = substring(a_view, selector, Range(2, 20), &mut actual);
-    assert_eq!(actual, Range(2, 3));
-    let native: Id = send0(attributed, c"string");
-    let utf8 = send0(native, c"UTF8String");
-    assert_eq!(std::ffi::CStr::from_ptr(utf8).to_str().unwrap(), "😀中");
-    assert!(substring(a_view, selector, Range(6, 3), &mut actual).is_null());
-    assert_eq!(actual, NONE);
-    assert!(substring(a_view, selector, Range(3, 0), &mut actual).is_null());
-    assert_eq!(actual, NONE);
+    check_substring(a_view, Range(1, 3), Some(("拼😀", Range(1, 3))));
+    check_substring(a_view, Range(2, 20), Some(("😀中", Range(2, 3))));
+    check_substring(a_view, Range(6, 3), None);
+    check_substring(a_view, Range(3, 0), None);
 
+    let mut actual = NONE;
     let first = candidate(a_view, Range(1, 3), &mut actual);
     assert_eq!(actual, Range(2, 0));
     assert_eq!([first.width, first.height], CARET.size);
@@ -310,7 +353,7 @@ unsafe fn check_native_text() {
     );
 
     let number = events::number(&window);
-    let escape_event = key_event(10, 0, 53, number, "\u{1b}");
+    let escape_event = key_event(10, false, 0, 53, number, "\u{1b}");
     let escape = bridge.session().snapshot(escape_event).unwrap();
     assert_eq!(
         bridge.route(&escape, &[], 1.0).unwrap().routed,
@@ -402,7 +445,7 @@ unsafe fn check_native_text() {
     assert!(bridge.pending_text_edit().is_none());
     bridge.focus_text_input(a, "", 0..0, CARET).unwrap();
     let next: Id = send0(raw, c"firstResponder");
-    send1::<_, ()>(next, c"keyDown:", key_event(10, 0, 0, number, "a"));
+    send1::<_, ()>(next, c"keyDown:", key_event(10, false, 0, 0, number, "a"));
     let typed = bridge.pending_text_edit().unwrap();
     assert_eq!(typed.node, a);
     assert_eq!(typed.edit.state.text, "a");

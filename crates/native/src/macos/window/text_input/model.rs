@@ -41,11 +41,27 @@ impl NsRange {
     }
 
     pub fn intersect_text(self, text: &str) -> Option<Self> {
-        let remaining = text.encode_utf16().count().checked_sub(self.location)?;
-        if remaining == 0 && self.length != 0 {
-            return None;
+        // Substrings may trim split surrogates inward. Edits and selections
+        // still require exact boundaries in bytes().
+        let mut chars = text.chars();
+        let mut start = 0;
+        while start < self.location {
+            start += chars.next()?.len_utf16();
         }
-        Some(Self::new(self.location, self.length.min(remaining)))
+        if self.length == 0 {
+            return (start == self.location).then_some(self);
+        }
+
+        let limit = self.location.saturating_add(self.length);
+        let mut end = start;
+        for ch in chars {
+            let next = end + ch.len_utf16();
+            if next > limit {
+                break;
+            }
+            end = next;
+        }
+        (end > start).then_some(Self::new(start, end - start))
     }
 }
 
@@ -130,6 +146,27 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substring_keeps_only_complete_scalars_within_the_proposal() {
+        let text = "a😀中🦀";
+        for (proposed, expected) in [
+            (NsRange::new(2, 3), Some(NsRange::new(3, 1))),
+            (NsRange::new(2, 2), Some(NsRange::new(3, 1))),
+            (NsRange::new(2, usize::MAX), Some(NsRange::new(3, 3))),
+            (NsRange::new(1, 4), Some(NsRange::new(1, 3))),
+            (NsRange::new(3, 0), Some(NsRange::new(3, 0))),
+            (NsRange::new(6, 0), Some(NsRange::new(6, 0))),
+            (NsRange::new(2, 0), None),
+            (NsRange::new(2, 1), None),
+            (NsRange::new(4, 1), None),
+            (NsRange::new(6, 1), None),
+            (NsRange::new(7, 0), None),
+            (NsRange::NONE, None),
+        ] {
+            assert_eq!(proposed.intersect_text(text), expected, "{proposed:?}");
+        }
+    }
 
     #[test]
     fn unicode_ranges_and_failed_edit_retry() {

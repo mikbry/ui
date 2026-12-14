@@ -2,7 +2,7 @@
 use super::{AppKitWindow, AutoreleasePool, Id, NSRect};
 use crate::macos::input::AppKitInputSessionId;
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,6 +132,7 @@ struct SessionState {
     editor: Editor,
     revision: u64,
     pending: VecDeque<AppKitTextEdit>,
+    key_owners: HashMap<u16, responder::KeyOwner>,
 }
 
 impl Receiver {
@@ -226,6 +227,7 @@ impl AppKitWindow {
                 }),
                 revision: 0,
                 pending: VecDeque::new(),
+                key_owners: HashMap::new(),
             }),
             context: Cell::new(std::ptr::null_mut()),
             previous_responder: Cell::new(std::ptr::null_mut()),

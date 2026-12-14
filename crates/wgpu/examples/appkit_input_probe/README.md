@@ -46,9 +46,12 @@ Use `blur_text_input` when the editor leaves focus, and keep calling
 
 The fixture uses the public router to test native responder installation and
 retry, direct focus transfer, blur and refocus, window deactivation and close,
-and late callbacks sent to retained views. It exercises UTF-16 ranges for
-emoji and CJK, marked text, cancellation, commit-only input, Command-key
-suppression, candidate coordinates and versioned delivery. This is a
-hidden-window fixture with synthetic native input. Physical keyboard and
+and late callbacks sent to retained views. It checks that the original key
+owner keeps repeats and releases when Command changes, and that substring
+queries report only complete Unicode scalars within the proposed UTF-16 range.
+It also exercises marked text, cancellation, commit-only input, candidate
+coordinates and versioned delivery.
+
+The fixture uses hidden windows and synthetic native input. Physical keyboard and
 IME candidate interaction, Retina display transitions, foreground host
 attachment, and physical Intel hardware remain manual checks under #676.

@@ -266,29 +266,55 @@ extern "C" fn command(view: Id, _: Sel, selector: Sel) {
     });
 }
 
-unsafe extern "C" fn key_down(view: Id, _: Sel, event: Id) {
+#[derive(Clone, Copy)]
+pub(super) enum KeyOwner {
+    Host,
+    Text,
+}
+
+unsafe extern "C" fn key_down(view: Id, selector: Sel, event: Id) {
     callback(view, (), |receiver| {
-        let flags: usize = send0(event, sel("modifierFlags"));
-        // AppKit processes menu equivalents before delivering keyDown:.
-        // Give any remaining Command shortcuts to the host responder.
-        if AppKitModifiers::from_bits(flags).command() {
-            forward_key(view, receiver, sel("keyDown:"), event);
+        let code: u16 = send0(event, sel("keyCode"));
+        // Only a fresh press chooses an owner. A repeat can arrive in a
+        // new focus generation without its press and must not start an edit.
+        let owner = if from_objc_bool(send0(event, sel("isARepeat"))) {
+            let Some(&owner) = receiver.state.borrow().key_owners.get(&code) else {
+                return;
+            };
+            owner
         } else {
-            let events: Id = send1(class("NSArray"), sel("arrayWithObject:"), event);
-            send1::<_, ()>(view, sel("interpretKeyEvents:"), events);
+            // AppKit already processed menu equivalents before keyDown:.
+            let flags = send0(event, sel("modifierFlags"));
+            let owner = if AppKitModifiers::from_bits(flags).command() {
+                KeyOwner::Host
+            } else {
+                KeyOwner::Text
+            };
+            receiver.state.borrow_mut().key_owners.insert(code, owner);
+            owner
+        };
+        // Both paths can reenter the receiver. Release the state borrow first.
+        match owner {
+            KeyOwner::Host => forward_key(view, receiver, selector, event),
+            KeyOwner::Text => {
+                let events: Id = send1(class("NSArray"), sel("arrayWithObject:"), event);
+                send1::<_, ()>(view, sel("interpretKeyEvents:"), events);
+            }
         }
     });
 }
 
 unsafe extern "C" fn key_up(view: Id, selector: Sel, event: Id) {
-    let flags = send0(event, sel("modifierFlags"));
-    if AppKitModifiers::from_bits(flags).command() {
-        callback(view, (), |receiver| {
-            forward_key(view, receiver, selector, event);
-        });
-    } else {
-        send1::<_, ()>(send0::<Id>(view, sel("nextResponder")), selector, event);
-    }
+    callback(view, (), |receiver| {
+        let code: u16 = send0(event, sel("keyCode"));
+        let owner = receiver.state.borrow_mut().key_owners.remove(&code);
+        match owner {
+            Some(KeyOwner::Host) => forward_key(view, receiver, selector, event),
+            // The host may itself be nextResponder. It never saw this press.
+            Some(KeyOwner::Text) => {}
+            None => send1::<_, ()>(send0::<Id>(view, sel("nextResponder")), selector, event),
+        }
+    });
 }
 
 unsafe fn forward_key(view: Id, receiver: &Receiver, selector: Sel, event: Id) {
