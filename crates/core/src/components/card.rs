@@ -8,6 +8,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// promotion process this is the first proof of beyond `Button`.
 pub struct Card {
     class: String,
+    retired: mikui_runtime::tree::Retired,
     children: Vec<Box<dyn Component>>,
 }
 
@@ -15,6 +16,7 @@ impl Card {
     pub fn new() -> Self {
         Self {
             class: String::new(),
+            retired: Default::default(),
             children: Vec::new(),
         }
     }
@@ -57,7 +59,7 @@ impl LowerToTree for Card {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_card_unchecked(parent, style);
-        registry.lower_children(&mut self.children, tree, id)?;
+        registry.lower_children(&mut self.children, &mut self.retired.scope(tree), id)?;
         Ok(id)
     }
 }

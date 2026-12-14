@@ -539,17 +539,15 @@ impl Window {
         range: std::ops::Range<usize>,
         reverse: bool,
     ) -> Result<Option<web_sys::HtmlElement>, JsValue> {
-        let index = self.owner.borrow_mut().find_windowed_focus_row(
-            self.id,
-            range,
-            reverse,
-            |tree, row| {
+        let mut retired = mikui_runtime::tree::Retired::default();
+        let index = retired
+            .scope(&mut self.owner.borrow_mut())
+            .find_windowed_focus_row(self.id, range, reverse, |tree, row| {
                 self.row_has_stop(tree, row).unwrap_or_else(|error| {
                     web_sys::console::error_1(&error);
                     false
                 })
-            },
-        );
+            });
         let Some(index) = index else { return Ok(None) };
         let area: &web_sys::HtmlElement = self.area.unchecked_ref();
         let spec = self
@@ -636,8 +634,9 @@ impl Window {
             padding("padding-top"),
             padding("padding-bottom"),
         );
-        self.owner
-            .borrow_mut()
+        let mut retired = mikui_runtime::tree::Retired::default();
+        retired
+            .scope(&mut self.owner.borrow_mut())
             .sync_windowed_rows(self.id, range)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         let rows = self.owner.borrow().mounted_windowed_rows(self.id).to_vec();

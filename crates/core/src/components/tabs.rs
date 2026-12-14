@@ -46,6 +46,7 @@ pub struct Tabs {
     selected: usize,
     disabled: bool,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -56,6 +57,7 @@ impl Tabs {
             selected: 0,
             disabled: false,
             class: String::new(),
+            retired: Default::default(),
             on_change: None,
         }
     }
@@ -115,10 +117,11 @@ impl LowerToTree for Tabs {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let tabs = &mut self.tabs;
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
-        let on_change = self.on_change.take();
+        let on_change = super::take_handler(tree, &mut self.on_change);
         let tab_count = tabs.len();
         let selected = if tab_count == 0 {
             0
@@ -169,7 +172,7 @@ impl LowerToTree for Tabs {
             let panel = tree.push_view(wrapper, panel_class)?;
             registry.lower(content.as_mut(), tree, panel)?;
         }
-        tabs.clear();
+        tree.retire(std::mem::take(tabs));
 
         Ok(wrapper)
     }

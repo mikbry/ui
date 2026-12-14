@@ -44,6 +44,7 @@ use super::{Component, LowerToTree, LoweringRegistry, Text};
 /// (see `mikui_console::components::push_table_lines`'s own doc comment).
 pub struct Table {
     class: String,
+    retired: mikui_runtime::tree::Retired,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
     footer: Option<TableRow>,
@@ -53,6 +54,7 @@ impl Table {
     pub fn new() -> Self {
         Self {
             class: String::new(),
+            retired: Default::default(),
             header: None,
             rows: Vec::new(),
             footer: None,
@@ -111,6 +113,7 @@ impl LowerToTree for Table {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
 
         let style = StyleClass::from_str(class);

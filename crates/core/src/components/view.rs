@@ -5,6 +5,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// Cross-platform `View` container.
 pub struct View {
     class: String,
+    retired: mikui_runtime::tree::Retired,
     children: Vec<Box<dyn Component>>,
 }
 
@@ -12,6 +13,7 @@ impl View {
     pub fn new() -> Self {
         Self {
             class: String::new(),
+            retired: Default::default(),
             children: Vec::new(),
         }
     }
@@ -58,7 +60,7 @@ impl LowerToTree for View {
         // Validate eagerly so showcase typos surface at construction.
         let _ = style.parse()?;
         let id = tree.push_view_unchecked(parent, style);
-        registry.lower_children(&mut self.children, tree, id)?;
+        registry.lower_children(&mut self.children, &mut self.retired.scope(tree), id)?;
         Ok(id)
     }
 }

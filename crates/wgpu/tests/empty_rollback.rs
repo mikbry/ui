@@ -175,3 +175,210 @@ fn composite_children_keep_failed_builders_and_unvisited_siblings_alive() {
         )
     });
 }
+
+fn check_unused<C: LowerToTree>(build: impl Fn(OnDrop) -> C) {
+    let app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let owner = app.core().unwrap();
+    let registry = owner.borrow().registry().clone();
+    let probe = || {
+        let dropped = Rc::new(Cell::new(0));
+        let capture = {
+            let owner = Rc::clone(owner);
+            let dropped = Rc::clone(&dropped);
+            OnDrop(Box::new(move || {
+                assert!(owner.borrow().tree().actions().is_empty());
+                dropped.set(dropped.get() + 1);
+            }))
+        };
+        (build(capture), dropped)
+    };
+    let (mut direct, dropped) = probe();
+    let root = owner.borrow().tree().root();
+    direct
+        .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
+        .unwrap();
+    assert_eq!(dropped.get(), 0);
+    drop(direct);
+    assert_eq!(dropped.get(), 1);
+
+    for fail in [false, true] {
+        let (control, dropped) = probe();
+        let empty = Empty::new("Unused").content(control);
+        let mut parent = View::new().child(if fail {
+            empty.content(Unsupported)
+        } else {
+            empty
+        });
+        {
+            let mut core = owner.borrow_mut();
+            let root = core.tree().root();
+            let result = registry.lower(&mut parent, core.tree_mut(), root);
+            assert_eq!(result.is_err(), fail);
+            assert_eq!(parent.children_len(), usize::from(fail));
+            assert_eq!(dropped.get(), 0);
+        }
+        drop(parent);
+        assert_eq!(dropped.get(), 1);
+    }
+}
+
+#[test]
+fn unused_accordion_handler_survives_commit_and_rollback() {
+    check_unused(|capture| {
+        Accordion::new().on_toggle(move |_| {
+            let _keep = &capture;
+        })
+    });
+}
+
+#[test]
+fn unused_tabs_handler_survives_commit_and_rollback() {
+    check_unused(|capture| {
+        Tabs::new().on_change(move |_| {
+            let _keep = &capture;
+        })
+    });
+}
+
+#[test]
+fn controls_without_actionable_items_retire_their_handlers() {
+    use mikui_core::components::{
+        Breadcrumb, Command, ContextMenu, MenuList, Menubar, Pagination, RadioGroup,
+        SegmentedSelect, Select,
+    };
+    fn unused<T>(capture: OnDrop) -> impl Fn(T) {
+        move |_| {
+            let _keep = &capture;
+        }
+    }
+    check_unused(|c| Breadcrumb::new().item("Current").on_select(unused(c)));
+    check_unused(|c| MenuList::new().on_select(unused(c)));
+    check_unused(|c| Menubar::new("Menu").on_select(unused(c)));
+    check_unused(|c| Pagination::new(1, 1).on_select(unused(c)));
+    check_unused(|c| Command::new().on_select(unused(c)));
+    check_unused(|c| ContextMenu::new("Menu").on_select(unused(c)));
+    check_unused(|c| RadioGroup::new().on_change(unused(c)));
+    check_unused(|c| Select::new().on_change(unused(c)));
+    check_unused(|c| SegmentedSelect::new().on_change(unused(c)));
+}
+
+#[test]
+fn failed_window_releases_generated_builders_and_inserted_actions_after_the_walk() {
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let owner = Rc::clone(app.core().unwrap());
+    let registry = owner.borrow().registry().clone();
+    let dropped = Rc::new(Cell::new(0));
+    let fail = Rc::new(Cell::new(true));
+    let mut area = {
+        let owner = Rc::downgrade(&owner);
+        let dropped = Rc::clone(&dropped);
+        let fail = Rc::clone(&fail);
+        ScrollArea::windowed(2, std::num::NonZeroU32::new(32).unwrap(), move |index| {
+            let owner = owner.clone();
+            let dropped = Rc::clone(&dropped);
+            let capture = OnDrop(Box::new(move || {
+                // Record only drops that can observe the reconciled tree.
+                if owner.upgrade().is_some_and(|owner| {
+                    owner.try_borrow().is_ok_and(|core| {
+                        !core
+                            .tree()
+                            .nodes()
+                            .any(|node| matches!(node.kind, NodeKind::Button(_)))
+                    })
+                }) {
+                    dropped.set(dropped.get() + 1);
+                }
+            }));
+            let button = Button::new("Browse").on_press(move || {
+                let _keep = &capture;
+            });
+            if index == 1 && fail.get() {
+                failed_empty(button)
+            } else {
+                Empty::new("Row").action(button)
+            }
+        })
+        .class("h-48")
+    };
+    let root = owner.borrow().tree().root();
+    let id = area
+        .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
+        .unwrap();
+    assert!(!app.update_frame());
+    assert_eq!(dropped.get(), 2);
+    assert!(owner.borrow().tree().mounted_windowed_rows(id).is_empty());
+    fail.set(false);
+    assert!(app.update_frame());
+    let actions: Vec<_> = owner
+        .borrow()
+        .tree()
+        .nodes()
+        .filter_map(|node| match &node.kind {
+            NodeKind::Button(button) => button.on_press,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(actions.len(), 2);
+    assert!(actions
+        .iter()
+        .all(|&id| owner.borrow().tree().actions().get(id).is_some()));
+    assert_eq!(dropped.get(), 2);
+    owner.borrow_mut().tree_mut().set_windowed_count(id, 0);
+    assert!(app.update_frame());
+    assert_eq!(dropped.get(), 4);
+    assert!(actions
+        .iter()
+        .all(|&id| owner.borrow().tree().actions().get(id).is_none()));
+}
+
+#[test]
+fn generated_row_failure_inside_an_edit_retires_unvisited_controls() {
+    use mikui_core::components::LoweringRegistry;
+    use mikui_runtime::{AppTree, NodeId};
+
+    struct FirstPage(ScrollArea);
+    impl Component for FirstPage {}
+    impl LowerToTree for FirstPage {
+        fn lower_to_tree(
+            &mut self,
+            tree: &mut AppTree,
+            parent: NodeId,
+            registry: &LoweringRegistry,
+        ) -> Result<NodeId, ClassParseError> {
+            let area = self.0.lower_to_tree(tree, parent, registry)?;
+            tree.sync_windowed_rows(area, 0..1)?;
+            Ok(area)
+        }
+    }
+
+    let core = Mikui::new().register::<FirstPage>();
+    let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let owner = app.core().unwrap();
+    let registry = owner.borrow().registry().clone();
+    let root = owner.borrow().tree().root();
+    let dropped = Rc::new(Cell::new(0));
+    let rows = {
+        let owner = Rc::downgrade(owner);
+        let dropped = Rc::clone(&dropped);
+        ScrollArea::windowed(1, std::num::NonZeroU32::MIN, move |_| {
+            let owner = owner.clone();
+            let dropped = Rc::clone(&dropped);
+            let capture = OnDrop(Box::new(move || {
+                assert_eq!(owner.upgrade().unwrap().borrow().children_len(), 0);
+                dropped.set(dropped.get() + 1);
+            }));
+            View::new()
+                .child(Unsupported)
+                .child(Button::new("Later").on_press(move || {
+                    let _keep = &capture;
+                }))
+        })
+    };
+    let mut empty = Empty::new("Window").content(FirstPage(rows));
+    let result = registry.lower(&mut empty, owner.borrow_mut().tree_mut(), root);
+    assert!(matches!(result, Err(ClassParseError::UnknownToken(_))));
+    assert_eq!(dropped.get(), 0);
+    assert!(!owner.borrow().tree().has_windowed_rows());
+    drop(empty);
+    assert_eq!(dropped.get(), 1);
+}

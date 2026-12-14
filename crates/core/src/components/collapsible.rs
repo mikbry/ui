@@ -36,6 +36,7 @@ pub struct Collapsible {
     open: bool,
     disabled: bool,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     content: Vec<Box<dyn Component>>,
     on_toggle: Option<std::rc::Rc<dyn Fn()>>,
 }
@@ -47,6 +48,7 @@ impl Collapsible {
             open: false,
             disabled: false,
             class: String::new(),
+            retired: Default::default(),
             content: Vec::new(),
             on_toggle: None,
         }
@@ -117,7 +119,7 @@ impl LowerToTree for Collapsible {
             on_toggle_action,
         )?;
 
-        registry.lower_children(&mut self.content, tree, content_id)?;
+        registry.lower_children(&mut self.content, &mut self.retired.scope(tree), content_id)?;
 
         Ok(wrapper_id)
     }

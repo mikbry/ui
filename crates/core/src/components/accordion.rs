@@ -61,6 +61,7 @@ pub struct Accordion {
     items: Vec<AccordionItem>,
     multiple: bool,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_toggle: Option<std::rc::Rc<dyn Fn(Vec<bool>)>>,
 }
 
@@ -70,6 +71,7 @@ impl Accordion {
             items: Vec::new(),
             multiple: false,
             class: String::new(),
+            retired: Default::default(),
             on_toggle: None,
         }
     }
@@ -122,9 +124,10 @@ impl LowerToTree for Accordion {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let items = &mut self.items;
-        let on_toggle = self.on_toggle.take();
+        let on_toggle = super::take_handler(tree, &mut self.on_toggle);
         let multiple = self.multiple;
         let item_count = items.len();
 

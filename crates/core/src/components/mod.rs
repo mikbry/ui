@@ -182,12 +182,28 @@ pub trait Component: Any {
 /// them through a [`LoweringRegistry`].
 pub trait LowerToTree: Component {
     /// Lower `self` under `parent`, returning the id of the inserted root.
+    ///
+    /// When borrowing a retained tree, keep the builder alive until the
+    /// borrow ends, on both success and failure. Composite builders can
+    /// use [`mikui_runtime::tree::Retired::scope`] for their children and
+    /// [`AppTree::retire`] for values consumed during lowering.
     fn lower_to_tree(
         &mut self,
         tree: &mut AppTree,
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError>;
+}
+
+// A shared handler can produce zero actions. Consume it once even then,
+// keeping a reference in the enclosing edit until the live borrow ends.
+fn take_handler<T: ?Sized + 'static>(
+    tree: &mut AppTree,
+    handler: &mut Option<std::rc::Rc<T>>,
+) -> Option<std::rc::Rc<T>> {
+    let handler = handler.take()?;
+    tree.retire(handler.clone());
+    Some(handler)
 }
 
 type LowerFn = std::rc::Rc<
@@ -283,8 +299,8 @@ impl LoweringRegistry {
     }
 
     /// Consume successful children, leaving the failed child and unvisited
-    /// siblings on their owner. A failed Empty retains that owner alongside
-    /// its draft until the caller releases the live tree borrow.
+    /// siblings on their owner. Even successful children may still own
+    /// captures (for example a control with no actionable items).
     fn lower_children(
         &self,
         children: &mut Vec<Box<dyn Component>>,
@@ -293,18 +309,23 @@ impl LoweringRegistry {
     ) -> Result<(), ClassParseError> {
         for (index, child) in children.iter_mut().enumerate() {
             if let Err(error) = self.lower(child.as_mut(), tree, parent) {
-                children.drain(..index);
+                for child in children.drain(..index) {
+                    tree.retire(child);
+                }
                 return Err(error);
             }
         }
-        children.clear();
+        if !children.is_empty() {
+            tree.retire(std::mem::take(children));
+        }
         Ok(())
     }
 
     /// Lower a boxed builder value into `tree` under `parent`.
     ///
-    /// This consumes and drops the builder even on error. Use [`Self::lower`]
-    /// when a retained tree borrow must end before the builder is dropped.
+    /// This consumes the builder even on error. An active edit or retirement
+    /// scope owns it until release. Otherwise it drops here, so use
+    /// [`Self::lower`] when the caller holds a retained tree borrow.
     ///
     /// The handler downcasts `&mut dyn Component` to the concrete type, so
     /// the box can move data out of internal fields (e.g. `View::children`)
@@ -326,14 +347,16 @@ impl LoweringRegistry {
         tree: &mut AppTree,
         parent: NodeId,
     ) -> Result<NodeId, ClassParseError> {
-        self.lower(&mut *boxed, tree, parent)
+        let result = self.lower(&mut *boxed, tree, parent);
+        tree.retire(boxed);
+        result
     }
 
     /// Lower a type-erased builder without taking ownership of it.
     ///
     /// When lowering into a retained tree, keep the builder alive until the
-    /// mutable borrow ends. A failed [`Empty`] can own discarded callbacks
-    /// whose destructors read that same tree. As with [`Self::lower_boxed`],
+    /// mutable borrow ends. Even successful lowering can leave discarded
+    /// callbacks whose destructors read that same tree. As with [`Self::lower_boxed`],
     /// lowering may consume builder fields even on error.
     pub fn lower(
         &self,

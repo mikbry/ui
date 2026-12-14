@@ -1985,6 +1985,8 @@ impl WgpuApp {
             let mut pass_snapshot = None;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             let mut shaped_view_labels = Vec::new();
+            // Row builders and evicted handlers may read the owner on drop.
+            let mut retired = mikui_runtime::tree::Retired::default();
             let (output, scroll_areas) = {
                 let mut core_ref = core.borrow_mut();
                 // Only a live windowed Renderer can composite layer markers.
@@ -2019,7 +2021,7 @@ impl WgpuApp {
                     out
                 } else {
                     match walk_app_tree_windowed_with_snapshot(
-                        core_ref.tree_mut(),
+                        &mut retired.scope(core_ref.tree_mut()),
                         registry,
                         &options,
                         Some(&mut self.walk_cache),
@@ -3883,7 +3885,8 @@ impl WgpuApp {
             if !self.sidebar_allows(core.borrow().tree(), gap.area) {
                 continue;
             }
-            let next = gap.next(core.borrow_mut().tree_mut(), width);
+            let mut retired = mikui_runtime::tree::Retired::default();
+            let next = gap.next(&mut retired.scope(core.borrow_mut().tree_mut()), width);
             let Some(mut target) = next else { continue };
             let original_offsets = self.scroll_offsets.clone();
             core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
@@ -3895,14 +3898,17 @@ impl WgpuApp {
                         break Some(id);
                     }
                 }
-                let Some(next) = gap.next(core.borrow_mut().tree_mut(), width) else {
+                let next = gap.next(&mut retired.scope(core.borrow_mut().tree_mut()), width);
+                let Some(next) = next else {
                     self.scroll_offsets = original_offsets;
                     self.rebuild_scene_from_tree();
                     break None;
                 };
                 target = next;
             };
-            core.borrow_mut().tree_mut().release_windowed_rows(gap.area);
+            retired
+                .scope(core.borrow_mut().tree_mut())
+                .release_windowed_rows(gap.area);
             if focus.is_some() {
                 return focus;
             }
