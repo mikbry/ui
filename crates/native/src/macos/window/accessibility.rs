@@ -22,6 +22,7 @@ extern "C" {
     static NSAccessibilityMenuRole: Id;
     static NSAccessibilityMenuItemRole: Id;
     static NSAccessibilityStaticTextRole: Id;
+    static NSAccessibilityTextFieldRole: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -57,6 +58,26 @@ impl AccessibilityRole {
         matches!(self, Self::Group | Self::Navigation)
     }
 }
+
+/// Typed values for [AccessibilityAttachment::publish_with_values]. Keep
+/// [AccessibilityRole] exhaustively matchable by existing host applications.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum AccessibilityValue {
+    /// Specializes a [AccessibilityRole::Button]. `None` means mixed.
+    Checkbox(Option<bool>),
+    /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
+    /// Only committed, single-line plain text belongs here.
+    TextField(String),
+}
+
+impl AccessibilityValue {
+    fn changed_from(&self, previous: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(previous) && self != previous
+    }
+}
+
+type Values = HashMap<u64, AccessibilityValue>;
 
 /// One projected element. IDs are nonzero and local to the attachment.
 /// Bounds are `[x, y, width, height]` in top-left content-view points.
@@ -96,8 +117,8 @@ struct State {
     announced: Vec<AccessibilityNode>,
     // Layout can be announced before reentry interrupts a batch. Keep the
     // value baseline independent so a retry posts only the undelivered suffix.
-    checkboxes: HashMap<u64, Option<bool>>,
-    delivered_values: HashMap<u64, Option<bool>>,
+    values: Values,
+    delivered_values: Values,
     geometry: Option<Geometry>,
     announced_geometry: Option<Geometry>,
     focus: Option<u64>,
@@ -111,13 +132,13 @@ impl State {
             !self.live && (!self.announced.is_empty() || self.announced_focus.is_some());
     }
 
-    fn announce_layout(&mut self, checkboxes: HashMap<u64, Option<bool>>) -> bool {
+    fn announce_layout(&mut self, values: Values) -> bool {
         let changed = self.needs_restoration
-            || self.checkboxes != checkboxes
+            || self.values != values
             || self.announced != self.nodes
             || self.announced_geometry != self.geometry;
         if changed {
-            self.checkboxes = checkboxes;
+            self.values = values;
             self.announced.clone_from(&self.nodes);
             self.announced_geometry = self.geometry;
         }
@@ -134,7 +155,7 @@ impl State {
     fn finish_publication(&mut self, published: bool) {
         if published {
             // Establish initial values and retire omissions only on success.
-            self.delivered_values.clone_from(&self.checkboxes);
+            self.delivered_values.clone_from(&self.values);
             self.needs_restoration = false;
         } else {
             self.note_unpublished_frame();
@@ -331,9 +352,25 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
     } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr()) {
-        // A checkbox's cached AX value can only change through publication.
+        // Only publication may change a cached control value.
         return to_objc_bool(with_element(object, |_, state, id| {
-            !state.checkboxes.contains_key(&id)
+            !state.values.contains_key(&id)
+        }));
+    } else if [
+        c"setAccessibilitySelectedText:",
+        c"setAccessibilitySelectedTextRange:",
+        c"setAccessibilitySelectedTextRanges:",
+        c"setAccessibilityVisibleCharacterRange:",
+    ]
+    .iter()
+    .any(|name| selector == sel_registerName(name.as_ptr()))
+    {
+        // The editor only routes focus. Leave other controls unchanged.
+        return to_objc_bool(with_element(object, |_, state, id| {
+            !matches!(
+                state.values.get(&id),
+                Some(AccessibilityValue::TextField(_))
+            )
         }));
     } else {
         return to_objc_bool(true);
@@ -538,7 +575,7 @@ impl<'window> AccessibilityAttachment<'window> {
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
     ) -> bool {
-        self.publish_with_checkboxes(ticket, nodes, focus, HashMap::new())
+        self.publish_with_values(ticket, nodes, focus, HashMap::new())
     }
 
     /// Publish as in [Self::publish], treating the specified [AccessibilityRole::Button]
@@ -579,12 +616,43 @@ impl<'window> AccessibilityAttachment<'window> {
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
+        let values = checkboxes
+            .into_iter()
+            .map(|(id, checked)| (id, AccessibilityValue::Checkbox(checked)))
+            .collect();
+        self.publish_with_values_and_menus(ticket, nodes, focus, values, bars, popup)
+    }
+
+    /// Publish a complete tree with [AccessibilityValue] specializations by
+    /// node ID. Unknown IDs, incompatible roles and pressable editors reject
+    /// the entire candidate. Text fields use their node name as the AX label.
+    pub fn publish_with_values(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: HashMap<u64, AccessibilityValue>,
+    ) -> bool {
+        self.publish_with_values_and_menus(ticket, nodes, focus, values, &[], None)
+    }
+
+    /// Publish typed values and native menu roles in one transaction.
+    /// Popup commands cannot also carry a control value.
+    pub fn publish_with_values_and_menus(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: HashMap<u64, AccessibilityValue>,
+        bars: &[u64],
+        popup: Option<u64>,
+    ) -> bool {
         // Notification callbacks can invalidate or detach this candidate.
         // Keep its element transaction exclusive until that reentry is reviewed.
         let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
             return false;
         };
-        let published = self.publish_candidate(ticket, nodes, focus, checkboxes, bars, popup);
+        let published = self.publish_candidate(ticket, nodes, focus, values, bars, popup);
         self.publication
             .state
             .borrow_mut()
@@ -597,7 +665,7 @@ impl<'window> AccessibilityAttachment<'window> {
         ticket: AccessibilityGeneration,
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
-        checkboxes: HashMap<u64, Option<bool>>,
+        values: Values,
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
@@ -618,22 +686,27 @@ impl<'window> AccessibilityAttachment<'window> {
                 || !node.bounds.iter().all(|v| v.is_finite())
                 || width <= 0.0
                 || height <= 0.0
-                || (popup.is_some() && node.parent == popup && checkboxes.contains_key(&node.id))
+                || (popup.is_some() && node.parent == popup && values.contains_key(&node.id))
                 || node.parent.is_some_and(|id| {
                     !roles
                         .get(&id)
                         .is_some_and(|role: &AccessibilityRole| role.is_container())
                 })
                 || roles.insert(node.id, node.role).is_some()
+                || matches!(values.get(&node.id), Some(AccessibilityValue::TextField(_)))
+                    && node.pressable
             {
                 return false;
             }
             children.entry(node.parent).or_default().push(node.id);
         }
-        if checkboxes
-            .keys()
-            .any(|id| roles.get(id) != Some(&AccessibilityRole::Button))
-        {
+        if values.iter().any(|(id, value)| {
+            let expected = match value {
+                AccessibilityValue::Checkbox(_) => AccessibilityRole::Button,
+                AccessibilityValue::TextField(_) => AccessibilityRole::StaticText,
+            };
+            roles.get(id) != Some(&expected)
+        }) {
             return false;
         }
         // Stage new objects before touching the native child lists.
@@ -658,6 +731,7 @@ impl<'window> AccessibilityAttachment<'window> {
         for node in &nodes {
             let object = state.elements[&node.id].0;
             unsafe {
+                let value = values.get(&node.id);
                 let role = match node.role {
                     AccessibilityRole::Group if bars.contains(&node.id) => {
                         NSAccessibilityMenuBarRole
@@ -674,17 +748,21 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::Group | AccessibilityRole::Navigation => {
                         NSAccessibilityGroupRole
                     }
-                    AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
-                    AccessibilityRole::Button if checkboxes.contains_key(&node.id) => {
-                        NSAccessibilityCheckBoxRole
+                    AccessibilityRole::StaticText if value.is_some() => {
+                        NSAccessibilityTextFieldRole
                     }
+                    AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
+                    AccessibilityRole::Button if value.is_some() => NSAccessibilityCheckBoxRole,
                     AccessibilityRole::Button | AccessibilityRole::Disclosure { .. } => {
                         NSAccessibilityButtonRole
                     }
                     AccessibilityRole::Link { .. } => NSAccessibilityLinkRole,
                 };
                 send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
-                if let Some(checked) = checkboxes.get(&node.id) {
+                if let Some(AccessibilityValue::TextField(text)) = value {
+                    send1::<_, ()>(object, sel("setAccessibilityValue:"), ns_string(text));
+                }
+                if let Some(AccessibilityValue::Checkbox(checked)) = value {
                     // AX uses numeric 0/1/2 for off/on/mixed.
                     let value: Id = send1(
                         class("NSNumber"),
@@ -715,7 +793,8 @@ impl<'window> AccessibilityAttachment<'window> {
                     );
                 }
                 if let Some(name) = &node.name {
-                    let selector = if node.role == AccessibilityRole::StaticText {
+                    let selector = if node.role == AccessibilityRole::StaticText && value.is_none()
+                    {
                         "setAccessibilityValue:"
                     } else {
                         "setAccessibilityLabel:"
@@ -774,11 +853,13 @@ impl<'window> AccessibilityAttachment<'window> {
             .nodes
             .iter()
             .filter_map(|node| {
-                let checked = *checkboxes.get(&node.id)?;
-                (*state.delivered_values.get(&node.id)? != checked).then_some((node.id, checked))
+                let value = values.get(&node.id)?;
+                value
+                    .changed_from(state.delivered_values.get(&node.id)?)
+                    .then(|| (node.id, value.clone()))
             })
             .collect();
-        let layout_changed = state.announce_layout(checkboxes);
+        let layout_changed = state.announce_layout(values);
         drop(state);
         if layout_changed {
             unsafe {
@@ -786,7 +867,7 @@ impl<'window> AccessibilityAttachment<'window> {
             };
         }
         let mut current = self.review(&ticket);
-        for (id, checked) in changed_values {
+        for (id, value) in changed_values {
             if !current {
                 break;
             }
@@ -794,7 +875,7 @@ impl<'window> AccessibilityAttachment<'window> {
                 let mut state = self.publication.state.borrow_mut();
                 let target = Element(unsafe { send0(state.elements[&id].0, sel("retain")) });
                 // Count this call even if its own observer invalidates the ticket.
-                state.delivered_values.insert(id, checked);
+                state.delivered_values.insert(id, value);
                 target
             };
             unsafe {
@@ -845,6 +926,18 @@ impl Drop for AccessibilityAttachment<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn value_changes_require_the_same_control_kind() {
+        use AccessibilityValue::{Checkbox, TextField};
+        let empty = TextField(String::new());
+        let filled = TextField("é".into());
+        assert!(filled.changed_from(&empty));
+        assert!(empty.changed_from(&filled));
+        assert!(!filled.changed_from(&filled));
+        assert!(!filled.changed_from(&Checkbox(None)));
+        assert!(!Checkbox(Some(true)).changed_from(&filled));
+    }
 
     #[test]
     fn unchanged_layout_and_focus_are_announced_once_after_an_empty_turn() {

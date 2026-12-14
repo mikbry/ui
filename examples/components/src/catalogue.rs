@@ -98,6 +98,7 @@ static GROUPS: &[Group] = &[
         name: "Feedback",
         entries: &[
             recipe!("alert", "Alert", alerts),
+            recipe!("progress", "Progress", progress),
             recipe!("skeleton", "Skeleton", skeletons),
             Entry {
                 id: "toast",
@@ -528,6 +529,53 @@ mod tests {
     }
 
     #[test]
+    fn narrow_input_group_keeps_the_caret_in_view_until_progress_replaces_it() {
+        use mikui_wgpu::Primitive;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(390, 800, 1.0);
+        catalogue
+            .select(&mut app, find("input-group").unwrap())
+            .unwrap();
+        catalogue.fit_input_group(&app);
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        assert!(app.focus_node(catalogue.preview.unwrap().1));
+        assert!(app.apply_tab_press(false));
+        let field = core.borrow().tree().focused_text_field().unwrap();
+        let value = "café".repeat(20);
+        assert!(core.borrow_mut().tree_mut().set_text_field_value(
+            field,
+            &value,
+            value.len(),
+            None
+        ));
+        assert!(app.update_frame());
+        let hit = app
+            .hit_test_entries()
+            .iter()
+            .find(|hit| hit.node == field)
+            .unwrap();
+        let visible = hit.rect.intersect(hit.clip_rect.unwrap());
+        assert!(app.scene().primitives.iter().any(|primitive| {
+            matches!(primitive, Primitive::Quad(q)
+                if q.rect.size.width == 1.0 && q.rect.size.height > 0.0
+                    && visible.intersect(q.rect) == q.rect)
+        }));
+
+        catalogue
+            .select(&mut app, find("progress").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        assert!(!app.focus_node(field));
+        // The preview scroll area is the last stop. Its status bars are inert.
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node(), Some(catalogue.preview.unwrap().1));
+    }
+
+    #[test]
     fn tab_reaches_only_live_actions_when_switching_input_group_and_data_table() {
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
@@ -581,6 +629,63 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn feedback_selection_opens_the_direct_progress_recipe() {
+        use mikui_runtime::interact::{press, Selector};
+        use mikui_runtime::{access_semantics, AccessRole, NodeKind};
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |e| sent.set(Some(e))).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        catalogue
+            .select(&mut app, find("data-table").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        press(core.borrow().tree(), Selector::Label("Progress")).unwrap();
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
+        assert_eq!(next.id, "progress");
+        assert!(GROUPS.iter().any(|group| group.name == "Feedback"
+            && group.entries.iter().any(|entry| entry.id == next.id)));
+        assert!(catalogue.select(&mut app, next).unwrap());
+        assert!(app.update_frame());
+        assert!(catalogue.data_table.is_none());
+
+        let core = core.borrow();
+        let bars: Vec<_> = core
+            .tree()
+            .nodes()
+            .filter_map(|node| {
+                let NodeKind::Custom { type_name, props } = &node.kind else {
+                    return None;
+                };
+                if type_name != "progress" {
+                    return None;
+                }
+                let semantics = access_semantics(node);
+                assert_eq!(semantics.role, AccessRole::ProgressBar);
+                assert!(!semantics.focusable && semantics.actions.is_empty());
+                let state = mikui_core::components::progress::model(props);
+                Some((
+                    semantics.name.unwrap(),
+                    state.fraction(),
+                    semantics.disabled,
+                ))
+            })
+            .collect();
+        assert_eq!(
+            bars,
+            [
+                ("Upload".into(), Some(0.6), false),
+                ("Processing".into(), None, false),
+                ("Download".into(), Some(0.4), true),
+            ]
+        );
     }
 
     #[test]

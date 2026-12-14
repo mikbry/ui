@@ -28,7 +28,14 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for id in ["input-group", "resizable", "data-table", "menubar", "toast"] {
+    for id in [
+        "input-group",
+        "resizable",
+        "data-table",
+        "menubar",
+        "progress",
+        "toast",
+    ] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{output:?}");
@@ -48,6 +55,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         ("Actions", "menubar"),
         ("Inputs", "input-group"),
         ("Layout", "resizable"),
+        ("Feedback", "progress"),
         ("Feedback", "toast"),
     ] {
         let mut lines = list.lines().skip_while(|line| *line != group);

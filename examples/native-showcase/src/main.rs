@@ -83,6 +83,12 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 ),
         )
         .child(showcase_common::menubar_section())
+        .child(
+            View::new()
+                .class("flex flex-col gap-4 p-6")
+                .child(mikui_core::components::Text::new("Progress"))
+                .child(shadcn_parity::progress(false)),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -359,6 +365,23 @@ mod tests {
                 && props["menus"][2]["disabled"] == true
                 && props["actions"][0][0].is_object())
         );
+
+        let progress = app.tree().get(scroll_wrapper.children[3]).unwrap();
+        let rows = app.tree().get(progress.children[1]).unwrap();
+        let expected = [
+            ("Upload", "60%"),
+            ("Processing", "In progress"),
+            ("Download", "40%"),
+        ];
+        assert_eq!(rows.children.len(), expected.len());
+        for (id, (name, status)) in rows.children.iter().zip(expected) {
+            let row = app.tree().get(*id).unwrap();
+            let bar = app.tree().get(row.children[1]).unwrap();
+            let semantics = mikui_runtime::access_semantics(bar);
+            assert_eq!(semantics.role, mikui_runtime::AccessRole::ProgressBar);
+            assert_eq!(semantics.name.as_deref(), Some(name));
+            assert_eq!(semantics.description.as_deref(), Some(status));
+        }
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(

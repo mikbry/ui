@@ -10,7 +10,9 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 100, "[File] [Edit] (Share) [View]", "Input Group",
+    session.resize(100, 100, "[File] [Edit] (Share) [View]", "Progress",
+                   "Upload [", "] 60%", "Processing [", "] In progress",
+                   "Download [", "] 40%", "Input Group",
                    "https://[Project name].dev", "[ Check ]", "Draft", "Message",
                    "Plain text", "[ Send ]", "@[archive]", "[ Edit ]")
     session.finish(focus_reporting=False)

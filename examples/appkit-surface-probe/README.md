@@ -357,14 +357,27 @@ the visible counter. Omitting `--enable` leaves the native child lease off.
 Run the same executable with `--smoke` to check in-process AppKit queries and
 callbacks on a presented surface. It covers the default-off state, presentation
 failure, reciprocal hierarchy, role/name/frame, Focus and Press, duplicate
-requests, resize, same-ID tree replacement and reactivation. It then opens
-a Navigation Menu inside a ScrollArea, focuses and presses the partially
-visible link, and checks that the removed link no longer accepts Press.
-Alongside the menu it mounts two shared checkboxes with associated labels.
+requests, resize, same-ID tree replacement and reactivation.
+Before replacement, it moves AX focus from the counter to a labeled
+`AXTextField` and back. The first responder holds a marked composition
+while the host repeats Focus and switches from 1× to 2× UI scale with dark
+high contrast. The field keeps its identity, doubles in width and reports
+only the committed text. The probe checks the Unicode commit after presentation,
+disabled and unsupported actions, and teardown on replacement. It also
+focuses a windowed row and reduces the row count to zero. The same frame
+must retire keyboard focus, the native input session and the AX object.
+The probe invokes the responder directly. Physical keyboard, input source
+and VoiceOver testing remain separate.
+
+The smoke then opens a Navigation Menu inside a ScrollArea, focuses and
+presses the partially visible link, and checks that the removed link no longer accepts Press.
+Alongside the menu it mounts two shared checkboxes with associated labels
+and a **Recipient** field. Pressing a checkbox takes focus from the editor
+and leaves its value unchanged.
 It checks native focus, disabled action rejection, mixed → checked → unchecked
 values, callback delivery, and stable identity across a switch to 2× UI scale
 and dark high contrast. Hiding the row cancels a queued Press and clears the
-old object's value. Showing it again must create a new object.
+old checkbox and field values. Showing it again must create new objects.
 Before closing, the smoke rechecks foreground state and the replacement
 button's identity. After close, the retained button, menu trigger and checkbox
 must reject Press, have no parent and report empty frames.
@@ -377,7 +390,9 @@ The drawer and background share a label token. Only **Pinned** may name the
 partially clipped drawer checkbox. The fully clipped checkbox is absent,
 and the old **Alerts** background object rejects Press even after restoration.
 The smoke queries native Menubar roles, labels, focus and expansion on the page
-and in the drawer. It also checks a command extending past the panel edge,
+and in the drawer. Returning focus to the **Title** field closes the page
+menu and retires its **Undo** command without changing the text.
+It also checks a command extending past the panel edge,
 disabled controls, missing handlers and retained objects after dismissal.
 
 The default accessibility build verifies Slug buffer use with Lato Regular.
@@ -409,11 +424,14 @@ grep -F 'AppKit accessibility smoke passed on a presented Metal surface' "$logs/
 
 For cross-process delivery, run the Swift observer from a terminal that
 already has Accessibility permission. It launches the same regular app
-bundle with `--smoke`, finds **Email alerts** through the window's AX tree
-at 2× UI scale, and performs two AX Press actions. Each `AXValueChanged`
+bundle with `--smoke`, reads **Recipient** at 2× UI scale and sets AX focus
+on it. It checks that the value is read-only, then performs two AX Press
+actions on **Email alerts**. Each `AXValueChanged`
 callback must identify that checkbox and report the expected value, first
 1 and then 0. The observer also checks the foreground smoke's success line.
-Run once with each build of the example in the bundle.
+Run once with each build of the example in the bundle. The
+[TextField verification](../../docs/reports/native-a11y-605/text-field.md)
+includes the bundle commands and observed results.
 
 ```sh
 swift examples/appkit-surface-probe/tools/checkbox_observer.swift /path/to/MyApp.app
