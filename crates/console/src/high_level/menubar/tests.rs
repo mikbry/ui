@@ -223,3 +223,137 @@ fn remote_command_from_core_receives_the_live_tree_and_refreshes_the_layout() {
     assert!(!press(&mut app, KeyCode::Enter));
     assert_eq!(*calls.borrow(), [action]);
 }
+
+fn position(app: &Mikui, label: &str) -> (u16, u16) {
+    screen(app)
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let (before, _) = line.split_once(label)?;
+            Some((display_width(before) as u16, row as u16))
+        })
+        .unwrap_or_else(|| panic!("missing {label} in {}", screen(app)))
+}
+
+fn click(app: &mut Mikui, label: &str) {
+    let (column, row) = position(app, label);
+    app.handle_menubar_click(column, row);
+}
+
+#[test]
+fn pointer_takes_focus_switches_and_activates_only_enabled_visible_cells() {
+    let (mut app, calls) = fixture();
+    assert!(app.menubars.needs_mouse());
+    click(&mut app, "Share");
+    assert_eq!(app.app.selected_index(), 0);
+    click(&mut app, "View");
+    assert_eq!(app.app.selected_index(), 1);
+    assert_eq!(
+        app.app.focused_scroll_area(),
+        app.selectables[1].scroll_area()
+    );
+    assert!(screen(&app).contains("> Zoom"));
+    click(&mut app, "File");
+    click(&mut app, "Save");
+    let (x, y) = position(&app, "Quit");
+    app.handle_menubar_click(x + 4, y); // right padding
+    app.handle_menubar_click(3, y); // left margin
+    assert!(calls.borrow().is_empty());
+    assert!(screen(&app).contains("[v File]"));
+    app.handle_menubar_click(x, y);
+    app.handle_menubar_click(x, y);
+    assert_eq!(*calls.borrow(), [MenubarSelection { menu: 0, item: 2 }]);
+    click(&mut app, "File");
+    click(&mut app, "File");
+    assert!(screen(&app).contains("[> File]"));
+    click(&mut app, "View");
+    app.handle_menubar_click(0, 0);
+    assert!(!screen(&app).contains("> Zoom"));
+}
+
+#[test]
+fn popup_above_the_trigger_uses_the_scrolled_window_and_blocks_covered_controls() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let record = calls.clone();
+    let mut app = Mikui::new()
+        .unwrap()
+        .child(Menubar::new("Other").menu(MenubarMenu::new("Other").item("Hidden")))
+        .child(
+            Menubar::new("Main")
+                .menu(
+                    MenubarMenu::new("File")
+                        .item("First")
+                        .item("Second")
+                        .item("Third")
+                        .item("Last"),
+                )
+                .on_select(move |item| record.borrow_mut().push(item)),
+        );
+    app.handle_resize((30, 5));
+    let (other, row) = position(&app, "Other");
+    click(&mut app, "File");
+    press(&mut app, KeyCode::End);
+    assert!(screen(&app).contains("> Last"));
+    assert!(!screen(&app).contains("First"));
+    assert_eq!(position(&app, "Last").1, row);
+    app.handle_menubar_click(other, row);
+    assert_eq!(*calls.borrow(), [MenubarSelection { menu: 0, item: 3 }]);
+    assert!(!screen(&app).contains("Hidden"));
+}
+
+#[test]
+fn split_pane_and_wide_label_offsets_follow_the_rendered_trigger_window() {
+    use crate::components::resizable::ConsoleResizable;
+    use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
+
+    let model = Resizable::new(
+        ResizableOrientation::Horizontal,
+        50.0,
+        PanelLimits::default(),
+        PanelLimits::default(),
+    )
+    .unwrap();
+    let mut app = Mikui::new().unwrap().child(
+        ScrollArea::new().child(ConsoleResizable::new(
+            model,
+            2,
+            Button::new("Left"),
+            Menubar::new("Tools")
+                .menu(MenubarMenu::new("文件").item("New"))
+                .menu(MenubarMenu::new("Edit").item("Undo")),
+        )),
+    );
+    app.handle_resize((60, 12));
+    let (x, y) = position(&app, "[Edit]");
+    assert!(x > 30);
+    app.handle_menubar_click(x - 1, y); // one cell between triggers
+    assert!(app.selected_menubar().is_none());
+    app.handle_menubar_click(x, y);
+    assert!(screen(&app).contains("[v Edit]"));
+    assert!(position(&app, "Undo").0 > 30);
+    app.handle_resize((28, 12));
+    assert!(!screen(&app).contains("文件"));
+    app.handle_menubar_click(x, y);
+    assert!(screen(&app).contains("[v Edit]"));
+    click(&mut app, "Undo");
+    assert!(screen(&app).contains("[> Edit]"));
+    click(&mut app, "Edit");
+    assert!(screen(&app).contains("> Undo"));
+    app.handle_resize((14, 12));
+    assert!(!app.menubars.needs_mouse());
+    assert!(!screen(&app).contains("Undo"));
+}
+
+#[test]
+fn clicks_cannot_move_focus_out_of_an_active_edit() {
+    let mut app = Mikui::new()
+        .unwrap()
+        .child(mikui_core::components::TextField::new("content"))
+        .child(Menubar::new("Commands").menu(MenubarMenu::new("File").item("Open")));
+    app.handle_resize((80, 24));
+    app.handle_enter();
+    click(&mut app, "File");
+    assert!(app.editing);
+    assert_eq!(app.app.selected_index(), 0);
+    assert!(!screen(&app).contains("> Open"));
+}

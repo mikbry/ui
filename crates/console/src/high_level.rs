@@ -26,7 +26,7 @@ use crate::components::{
     ScrollWindow, Selectable,
 };
 use crate::renderer::frame::{FrameOutput, StyledFrame};
-use crate::renderer::{ConsoleRenderer, RetainedPresenter};
+use crate::renderer::{ConsoleRenderer, MouseCapture, RetainedPresenter};
 
 mod menubar;
 #[cfg(test)]
@@ -130,6 +130,8 @@ impl Mikui {
         self
     }
 
+    /// Run an interactive Console session. A visible, enabled Menubar requests
+    /// terminal mouse reports for left-click trigger and command activation.
     pub fn run(self) -> std::io::Result<()> {
         self.run_with_output(false, None)
     }
@@ -195,15 +197,18 @@ impl Mikui {
 
         // Each session gets its own history. Cleanup also runs after errors.
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let result = self.run_session(presenter, navigation);
+        let mut mouse = MouseCapture::default();
+        let result = self.run_session(presenter, navigation, &mut mouse);
+        let release = mouse.set(&mut std::io::stdout(), false);
         let cleanup = self.app.renderer().leave_alt_screen();
-        result.and(cleanup)
+        result.and(release).and(cleanup)
     }
 
     fn run_session(
         &mut self,
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
         mut navigation: Option<menubar::NavigationReceiver>,
+        mouse: &mut MouseCapture,
     ) -> std::io::Result<()> {
         loop {
             let current_size = self.app.renderer().size();
@@ -214,6 +219,7 @@ impl Mikui {
                 self.handle_resize(current_size);
             }
 
+            mouse.set(&mut std::io::stdout(), self.menubars.needs_mouse())?;
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {
@@ -221,9 +227,12 @@ impl Mikui {
             }
 
             let input = menubar::read_input(&mut navigation)?;
-            // A key can arrive before Crossterm delivers the resize event.
-            // Discard input aimed at a Menubar drawn for the old viewport.
-            if self.selected_menubar().is_some() && self.app.renderer().size() != current_size {
+            // A press can precede the resize event, even when it would be
+            // the first click to focus a bar.
+            if (self.selected_menubar().is_some()
+                || matches!(input, menubar::SessionInput::Terminal(Event::Mouse(_))))
+                && self.app.renderer().size() != current_size
+            {
                 continue;
             }
             let evt = match input {
@@ -234,6 +243,7 @@ impl Mikui {
                 }
             };
             match evt {
+                Event::Mouse(mouse) => self.handle_menubar_click(mouse.column, mouse.row),
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
                 // on platforms that support them (Windows in particular) —
                 // without this filter, a single physical keystroke would

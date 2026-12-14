@@ -11,6 +11,7 @@
 
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
+    event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     style::{Color, Print, ResetColor, SetForegroundColor},
     terminal::{disable_raw_mode, enable_raw_mode, size, Clear, ClearType},
@@ -29,6 +30,30 @@ pub use retained::RetainedPresenter;
 /// the crate can move data through a single seam.
 #[derive(Debug, Default)]
 pub struct ConsoleRenderer;
+
+/// Owned by one interactive session. Most Console trees never request mouse
+/// reports, so their terminal modes and native text selection stay untouched.
+#[derive(Default)]
+pub(crate) struct MouseCapture {
+    enabled: bool,
+}
+
+impl MouseCapture {
+    pub fn set(&mut self, output: &mut impl Write, enabled: bool) -> io::Result<()> {
+        if self.enabled == enabled {
+            return Ok(());
+        }
+        // Even a partial enable needs a matching disable on the error path.
+        if enabled {
+            self.enabled = true;
+            execute!(output, EnableMouseCapture)?;
+        } else {
+            execute!(output, DisableMouseCapture)?;
+            self.enabled = false;
+        }
+        Ok(())
+    }
+}
 
 impl ConsoleRenderer {
     pub fn new() -> Self {
@@ -154,6 +179,28 @@ mod tests {
                 Ok(())
             }
         }
+    }
+
+    #[test]
+    fn mouse_capture_is_scoped_and_recovers_from_partial_entry() {
+        let mut capture = MouseCapture::default();
+        let mut output = Vec::new();
+        capture.set(&mut output, false).unwrap();
+        assert!(output.is_empty());
+        let mut broken = FailingOutput {
+            fail_flush: Some(0),
+            ..Default::default()
+        };
+        assert!(capture.set(&mut broken, true).is_err());
+        capture.set(&mut output, false).unwrap();
+        let mut expected = Vec::new();
+        execute!(expected, DisableMouseCapture).unwrap();
+        assert_eq!(output, expected);
+        for enabled in [true, true, false, false] {
+            capture.set(&mut output, enabled).unwrap();
+        }
+        execute!(expected, EnableMouseCapture, DisableMouseCapture).unwrap();
+        assert_eq!(output, expected);
     }
 
     #[test]

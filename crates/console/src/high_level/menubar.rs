@@ -8,7 +8,9 @@ use std::{
 };
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    event::{
+        self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+    },
     style::{StyledContent, Stylize},
 };
 use mikui_core::{
@@ -122,6 +124,12 @@ impl Menubars {
         }
     }
 
+    pub(super) fn needs_mouse(&self) -> bool {
+        self.0
+            .values()
+            .any(|state| state.visible && state.model.active_menu().is_some())
+    }
+
     pub(super) fn visible(&self, node: NodeId) -> Option<&MenubarState> {
         self.0.get(&node).filter(|state| state.visible)
     }
@@ -135,6 +143,18 @@ pub(super) enum SessionInput {
 }
 
 pub(super) fn read_input(navigation: &mut Option<NavigationReceiver>) -> io::Result<SessionInput> {
+    // Crossterm enables motion and release reports along with presses.
+    // Consume those here without repainting the full screen for every move.
+    loop {
+        match read_event(navigation)? {
+            SessionInput::Terminal(Event::Mouse(mouse))
+                if mouse.kind != MouseEventKind::Down(MouseButton::Left) => {}
+            input => return Ok(input),
+        }
+    }
+}
+
+fn read_event(navigation: &mut Option<NavigationReceiver>) -> io::Result<SessionInput> {
     while let Some(receiver) = navigation {
         // Device polling and bindings belong to the host. A short wait on
         // terminal input also lets this loop service the host's channel.
@@ -200,23 +220,95 @@ impl Mikui {
     }
 
     pub(super) fn handle_navigation_key(&mut self, key: &Key) {
-        if self.editing || self.handle_menubar_key(key, false) {
-            return;
-        }
-        // Keep controller movement inside existing Console focus scopes.
-        if matches!(
-            self.selectables.get(self.app.selected_index()),
-            Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open
-        ) || matches!(
-            self.selectables.get(self.app.selected_index()),
-            Some(Selectable::AlertDialogTrigger(trigger)) if trigger.open
-        ) {
+        if self.menubar_input_blocked() || self.handle_menubar_key(key, false) {
             return;
         }
         match key {
             Key::Up => self.move_menubar_cursor(true),
             Key::Down => self.move_menubar_cursor(false),
             _ => {}
+        }
+    }
+
+    // Pointer and controller navigation must respect the same focus scopes.
+    fn menubar_input_blocked(&self) -> bool {
+        self.editing
+            || match self.selectables.get(self.app.selected_index()) {
+                Some(Selectable::ContextMenuTrigger(trigger)) => trigger.open,
+                Some(Selectable::AlertDialogTrigger(trigger)) => trigger.open,
+                _ => false,
+            }
+    }
+
+    pub(super) fn handle_menubar_click(&mut self, column: u16, row: u16) {
+        let (width, height) = self.app.last_terminal_size();
+        if self.menubar_input_blocked()
+            || column >= width.saturating_sub(1)
+            || row >= height.saturating_sub(1)
+        {
+            return;
+        }
+        let column = usize::from(column);
+        let focused = self.selected_menubar();
+
+        // Popups overwrite whole rows, including any other bar underneath.
+        let popup = focused.and_then(|node| {
+            let state = self
+                .menubars
+                .0
+                .get_mut(&node)
+                .filter(|state| state.visible)?;
+            let menu = state.model.open_menu()?;
+            let item = popup_rows(state, menu, height - 1).find(|item| item.row == row)?;
+            Some((node, state, item))
+        });
+        if let Some((node, state, item)) = popup {
+            let left = state.layout.left;
+            if (left..left + display_width(&item.text)).contains(&column) {
+                if let Some(selection) = state.model.press_item(item.selection) {
+                    self.dispatch_menubar(node, selection);
+                }
+            }
+            return;
+        }
+
+        for (index, control) in self.selectables.iter().enumerate() {
+            let Selectable::Menubar(bar) = control else {
+                continue;
+            };
+            let Some(state) = self.menubars.0.get_mut(&bar.node) else {
+                continue;
+            };
+            if !state.visible || state.layout.row != row {
+                continue;
+            }
+            let already_focused = focused == Some(bar.node);
+            let hit =
+                triggers(state, already_focused).find(|trigger| trigger.columns.contains(&column));
+            if let Some(trigger) = hit {
+                if state.model.press_trigger(trigger.menu) {
+                    self.app.set_selected_index(index);
+                    self.sync_focused_scroll_area();
+                    if !already_focused {
+                        // Close any previously focused bar and update hover cards.
+                        self.build_layout();
+                    }
+                }
+                return;
+            }
+        }
+        if let Some(state) = focused.and_then(|node| self.menubars.0.get_mut(&node)) {
+            state.model.close();
+        }
+    }
+
+    fn dispatch_menubar(&mut self, node: NodeId, selection: MenubarSelection) {
+        if let Some(action) = menubar::action(self.core.tree(), node, selection) {
+            let ctx = self.core.tree_mut().fire_action(action);
+            if ctx.is_dirty() {
+                self.core.tree_mut().mark_dirty();
+            }
+            self.build_layout();
         }
     }
 
@@ -231,15 +323,7 @@ impl Mikui {
             return false;
         }
         match state.model.key_down(key) {
-            MenubarKeyResult::Selected(selection) => {
-                if let Some(action) = menubar::action(self.core.tree(), node, selection) {
-                    let ctx = self.core.tree_mut().fire_action(action);
-                    if ctx.is_dirty() {
-                        self.core.tree_mut().mark_dirty();
-                    }
-                    self.build_layout();
-                }
-            }
+            MenubarKeyResult::Selected(selection) => self.dispatch_menubar(node, selection),
             MenubarKeyResult::Tab | MenubarKeyResult::Ignored if *key == Key::Tab => {
                 self.move_menubar_cursor(backwards);
             }
@@ -268,21 +352,18 @@ pub(super) fn instructions(model: &Menubar, width: usize) -> String {
     fit_to_width(instructions, width.saturating_sub(1))
 }
 
-pub(super) fn render_bar(
-    state: &MenubarState,
-    focused: bool,
-    row: u16,
-    output: &mut dyn FrameOutput,
-) -> io::Result<()> {
+struct Trigger {
+    menu: usize,
+    columns: std::ops::Range<usize>,
+    text: String,
+}
+
+fn triggers(state: &MenubarState, focused: bool) -> impl Iterator<Item = Trigger> {
     let model = &state.model;
-    let BarLayout {
-        width: budget,
-        dimmed,
-        ..
-    } = state.layout;
+    let budget = state.layout.width;
     let active = model.active_menu().filter(|_| focused);
     let open = model.open_menu();
-    let mut labels: Vec<_> = model
+    let labels: Vec<_> = model
         .menus()
         .iter()
         .enumerate()
@@ -314,45 +395,62 @@ pub(super) fn render_bar(
         }
     }
 
-    let mut remaining = budget;
+    let mut left = state.layout.left;
+    let end = left + budget;
+    labels
+        .into_iter()
+        .enumerate()
+        .skip(start)
+        .map_while(move |(menu, label)| {
+            if left >= end {
+                return None;
+            }
+            let length = display_width(&label).min(end - left);
+            let columns = left..left + length;
+            left += length + 1;
+            Some(Trigger {
+                menu,
+                columns,
+                text: fit_to_width(&label, length),
+            })
+        })
+}
+
+pub(super) fn render_bar(
+    state: &MenubarState,
+    focused: bool,
+    row: u16,
+    output: &mut dyn FrameOutput,
+) -> io::Result<()> {
     let mut spans = Vec::new();
-    for (index, label) in labels.drain(start..).enumerate() {
-        if remaining == 0 {
-            break;
-        }
-        if index != 0 {
+    for trigger in triggers(state, focused) {
+        if !spans.is_empty() {
             spans.push(" ".to_owned().reset());
-            remaining -= 1;
         }
-        let length = display_width(&label).min(remaining);
-        let text = fit_to_width(&label, length);
-        let index = start + index;
         spans.push(styled(
-            text,
-            active == Some(index),
-            dimmed || model.menus()[index].is_disabled(),
+            trigger.text,
+            focused && state.model.active_menu() == Some(trigger.menu),
+            state.layout.dimmed || state.model.menus()[trigger.menu].is_disabled(),
         ));
-        remaining -= length;
     }
     output.print_spans(MARGIN as u16, row, &spans)
 }
 
-pub(super) fn render_popup(
+struct PopupRow {
+    row: u16,
+    selection: MenubarSelection,
+    text: String,
+    focused: bool,
+    disabled: bool,
+}
+
+fn popup_rows(
     state: &MenubarState,
-    width: usize,
+    menu: usize,
     footer_row: u16,
-    output: &mut impl FrameOutput,
-) -> io::Result<()> {
+) -> impl Iterator<Item = PopupRow> + '_ {
     let model = &state.model;
-    let BarLayout {
-        row: trigger_row,
-        left,
-        dimmed,
-        ..
-    } = state.layout;
-    let Some(menu) = model.open_menu() else {
-        return Ok(());
-    };
+    let trigger_row = state.layout.row;
     let items = model.menus()[menu].items();
     let count = items.len().max(1);
     let below = usize::from(footer_row.saturating_sub(trigger_row + 1));
@@ -371,9 +469,7 @@ pub(super) fn render_popup(
         .saturating_sub(visible)
         .min(count - visible);
 
-    // Paint complete rows over the existing content in both presenters.
-    let budget = width.saturating_sub(left + 1);
-    for offset in 0..visible {
+    (0..visible).map(move |offset| {
         let index = start + offset;
         let item = items.get(index);
         let focused = active == Some(index);
@@ -390,15 +486,38 @@ pub(super) fn render_popup(
             }
             None => "  (No commands)".into(),
         };
+        PopupRow {
+            row: row + offset as u16,
+            selection: MenubarSelection { menu, item: index },
+            text,
+            focused,
+            disabled: item.is_none_or(|item| item.is_disabled()),
+        }
+    })
+}
+
+pub(super) fn render_popup(
+    state: &MenubarState,
+    width: usize,
+    footer_row: u16,
+    output: &mut impl FrameOutput,
+) -> io::Result<()> {
+    let Some(menu) = state.model.open_menu() else {
+        return Ok(());
+    };
+    // Paint complete rows over the existing content in both presenters.
+    let left = state.layout.left;
+    let budget = width.saturating_sub(left + 1);
+    for item in popup_rows(state, menu, footer_row) {
         output.print_spans(
             0,
-            row + offset as u16,
+            item.row,
             &[
                 " ".repeat(left).reset(),
                 styled(
-                    fit_to_width(&text, budget),
-                    focused,
-                    dimmed || item.is_none_or(|item| item.is_disabled()),
+                    fit_to_width(&item.text, budget),
+                    item.focused,
+                    state.layout.dimmed || item.disabled,
                 ),
             ],
         )?;
