@@ -121,7 +121,7 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
     let initial = frame(&app, None, || {
         app.borrow_mut().set_surface_size(400, 240, 1.0)
     });
-    let checkbox = *initial.checkboxes.keys().next().unwrap();
+    let checkbox = *initial.controls.checkboxes.keys().next().unwrap();
     let trigger = named(&initial, "File").id;
     let press = |plan: &Plan, id| {
         let request = plan.published.resolve_action(&app.borrow(), id, Press);
@@ -130,10 +130,10 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
     let opened = frame(&app, Some(&initial), || press(&initial, trigger));
     let command = named(&opened, "Open").id;
     assert_eq!(opened.focus, Some(command));
-    assert_eq!(opened.checkboxes[&checkbox], None);
+    assert_eq!(opened.controls.checkboxes[&checkbox], None);
     let toggled = frame(&app, Some(&opened), || press(&opened, checkbox));
     assert_eq!(toggled.focus, Some(checkbox));
-    assert_eq!(toggled.checkboxes[&checkbox], Some(true));
+    assert_eq!(toggled.controls.checkboxes[&checkbox], Some(true));
     assert_eq!(named(&toggled, "File").id, trigger);
     assert!(toggled.published.menus.popup.is_none());
     assert!(toggled
