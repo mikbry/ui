@@ -9,7 +9,7 @@
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
 //! This supports built-in View/Card/ScrollArea/Button/Text and the retained
-//! Sidebar and Navigation Menu with zero rotation. Other renderers may
+//! Sidebar, Menubar and Navigation Menu with zero rotation. Other renderers may
 //! introduce scopes. They and all rotations fail closed, including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
 //! added. Hosts must bind this owned snapshot to their tree/window incarnation
@@ -45,6 +45,8 @@ pub struct FrameSnapshot {
     viewport: Size,
     nodes: HashMap<NodeId, Result<Rect, FrameError>>,
     navigation_geometry: bool,
+    menubar_geometry: bool,
+    pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
     sidebar_overlay: Option<NodeId>,
 }
 impl FrameSnapshot {
@@ -67,11 +69,14 @@ impl FrameSnapshot {
         scroll: &HashMap<NodeId, ScrollAreaViewport>,
         viewport: Size,
         navigation_geometry: bool,
+        menubar_geometry: bool,
         sidebar_overlay: Option<NodeId>,
     ) -> Self {
         let mut out = Self {
             viewport,
             navigation_geometry,
+            menubar_geometry,
+            menubar_transforms: HashMap::new(),
             sidebar_overlay,
             nodes: HashMap::new(),
         };
@@ -118,7 +123,10 @@ impl FrameSnapshot {
                 if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == MENU || type_name == CONTROL);
+            let menubar = self.menubar_geometry
+                && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == mikui_core::components::menubar::TYPE_NAME);
             if !panel
+                && !menubar
                 && !supported_navigation
                 && !matches!(
                     node.kind,
@@ -155,6 +163,9 @@ impl FrameSnapshot {
             }
             if !finite(active.affine.transform_rect_bounds(rect)) {
                 return Err(FrameError::InvalidGeometry);
+            }
+            if menubar {
+                self.menubar_transforms.insert(id, active.affine);
             }
             Ok((active, clip))
         })();

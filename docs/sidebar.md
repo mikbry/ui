@@ -38,14 +38,17 @@ The next Escape closes the drawer and restores focus to **Show sidebar**.
 Menubar popups inside the drawer remain interactive beyond its edge.
 While a popup is open, Cmd+B and Ctrl+B leave the Sidebar in place.
 Selecting a command or pressing Escape closes the popup and keeps focus
-on its trigger. A press on the exposed backdrop closes the drawer without
-activating the page underneath.
+on its trigger. Holding Escape leaves the drawer open. Release Escape and
+press it again to close the drawer. A press on the exposed backdrop closes
+the drawer without activating the page underneath.
 
 The opt-in macOS `AppKitAccessibility` owner routes Press on the toggle and
 Close buttons through the same Sidebar state as keyboard and pointer input.
 While the drawer is active, only the panel and its supported descendants
-are published. Run the foreground AppKit check on an unlocked Mac to verify
-focus, Press, reopening and teardown on a presented Metal surface.
+are published, including the visible commands of an open Menubar popup
+where it extends beyond the panel. Run the foreground AppKit check on an
+unlocked Mac to verify focus, Press, reopening and teardown on a presented
+Metal surface.
 
 ```sh
 cargo run --locked -p appkit-surface-probe --features accessibility --example accessibility -- --smoke

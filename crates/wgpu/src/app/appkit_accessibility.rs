@@ -1,3 +1,4 @@
+use super::menubar::accessibility as menus;
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
 use mikui_a11y::compute_accessibility_tree;
@@ -49,6 +50,7 @@ struct Published {
     walk: WalkSnapshot,
     press_routes: HashMap<NodeId, PressRoute>,
     projection: NativeProjection,
+    menus: menus::Projection,
 }
 
 struct Plan {
@@ -88,6 +90,7 @@ enum Dispatch {
     Press(LocalAction),
     SidebarPress(NodeId),
     NavigationPress(NodeId),
+    Menubar(menus::Request),
 }
 
 /// Opt-in accessibility owner for a declarative [WgpuApp] rendered into an
@@ -207,6 +210,7 @@ impl<'window> AppKitAccessibility<'window> {
                 let identity = app.core().map(|core| core.borrow().tree().identity());
                 if !same_tree(tree_identity.as_ref(), identity.as_ref()) {
                     app.walk_cache = crate::walker::WalkCache::new();
+                    app.menubars = Default::default();
                     app.focused_node = None;
                     app.cancel_pending_activation_key();
                     *tree_identity = identity;
@@ -240,8 +244,10 @@ impl<'window> AppKitAccessibility<'window> {
         }
         if let Some((generation, plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
+            let bars = plan.published.menus.bars.clone();
+            let popup = plan.published.menus.popup;
             if let Some(next) = plan.publish(app, result.presented, |nodes, focus| {
-                attachment.publish(generation, nodes, focus)
+                attachment.publish_with_menus(generation, nodes, focus, &bars, popup)
             }) {
                 *published = Some(next);
                 result.published = true;
@@ -272,6 +278,12 @@ impl Published {
         let tree = core.tree();
         if !self.version.is_current(tree) || tree.is_dirty() {
             return None;
+        }
+        if menus::is_part(id) {
+            return self
+                .menus
+                .resolve(app, tree, id, action)
+                .map(Dispatch::Menubar);
         }
         let current = compute_accessibility_tree(tree, &self.walk.layout);
         let focus_routes = app.focus_order();
@@ -313,6 +325,7 @@ impl Published {
 
 fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
     match action {
+        Some(Dispatch::Menubar(request)) => return request.apply(app),
         Some(Dispatch::Focus(node)) => {
             let mut app = app.borrow_mut();
             app.blur_focused_text_field();
@@ -377,13 +390,22 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             press: focus_routes.contains(&node.id) && press_routes.contains_key(&node.id),
         })
         .ok()?;
-    let (nodes, focus) = native_nodes(app, tree, &walk, snapshot);
+    let (mut nodes, mut focus) = native_nodes(app, tree, &walk, snapshot);
+    let menus = menus::Projection::project(
+        app,
+        &walk,
+        snapshot,
+        previous.map(|p| &p.menus),
+        &mut nodes,
+        &mut focus,
+    )?;
     Some(Plan {
         published: Published {
             version,
             walk,
             press_routes,
             projection,
+            menus,
         },
         nodes,
         focus,
@@ -455,11 +477,13 @@ fn native_nodes(
         let Some(runtime) = tree.get(source) else {
             continue;
         };
+        let menu_bar = walk.frames.menubar_transforms.contains_key(&source);
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
         let role = match (&runtime.kind, node.role) {
             (NodeKind::View(_), AccessRole::Generic) | (NodeKind::Card(_), AccessRole::Group) => {
                 AccessibilityRole::Group
             }
+            (NodeKind::Custom { .. }, _) if menu_bar => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
                 AccessibilityRole::Group
             }
@@ -489,7 +513,7 @@ fn native_nodes(
         // parent, and every frame retains the walk's full clip chain.
         // The modal panel replaces the background hierarchy at the view root.
         let mut parent = node.parent.filter(|_| app.sidebar_modal() != Some(source));
-        if role == AccessibilityRole::Navigation {
+        if menu_bar || role == AccessibilityRole::Navigation {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -1139,3 +1163,6 @@ mod tests {
         assert!(!version.is_current(&replacement));
     }
 }
+
+#[cfg(test)]
+mod menubar_tests;

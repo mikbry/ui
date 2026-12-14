@@ -45,6 +45,29 @@ pub(crate) struct Menubars {
     overlays: OverlayStack,
     popup: Option<paint::Popup>,
     press: Option<Press>,
+    escape_held: bool,
+}
+
+fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
+    if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+        return false;
+    }
+    // A rectangular intersection can still be entirely outside a
+    // rounded scroll mask. Test its nearest point to each clip center.
+    if let Some(clips) = &hit.rounded_clip {
+        for &(clip, radii) in clips.iter() {
+            let nearest = Point::new(
+                clip.center().x.clamp(visible.origin.x, visible.width_end()),
+                clip.center()
+                    .y
+                    .clamp(visible.origin.y, visible.height_end()),
+            );
+            if !crate::types::rect_contains_rounded(clip, radii, nearest) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 impl Menubars {
@@ -145,6 +168,11 @@ impl Menubars {
         }
     }
 
+    pub(super) fn lose_window_focus(&mut self, focused: Option<NodeId>) -> bool {
+        self.escape_held = false;
+        self.close(focused)
+    }
+
     pub(super) fn close(&mut self, id: Option<NodeId>) -> bool {
         self.cancel_press();
         let Some(id) = id else { return false };
@@ -185,25 +213,7 @@ impl Menubars {
             let visible = trigger
                 .intersect(hit.clip_rect.unwrap_or(viewport))
                 .intersect(viewport);
-            if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
-                return None;
-            }
-            // A rectangular intersection can still be entirely outside a
-            // rounded scroll mask. Test its nearest point to each clip center.
-            if let Some(clips) = &hit.rounded_clip {
-                for &(clip, radii) in clips.iter() {
-                    let nearest = Point::new(
-                        clip.center().x.clamp(visible.origin.x, visible.width_end()),
-                        clip.center()
-                            .y
-                            .clamp(visible.origin.y, visible.height_end()),
-                    );
-                    if !crate::types::rect_contains_rounded(clip, radii, nearest) {
-                        return None;
-                    }
-                }
-            }
-            Some(trigger)
+            trigger_visible(hit, visible).then_some(trigger)
         });
         let Some(popup) = anchor.and_then(|anchor| {
             paint::render_popup(scene, metrics, id, model, anchor, self.popup.as_ref())
@@ -364,17 +374,19 @@ impl WgpuApp {
         changed
     }
 
-    /// Handle popup keys before ordinary window shortcuts and Escape.
+    /// Handle popup keys and Escape before ordinary window shortcuts.
     /// Focus loss also has to reach the other retained input owners.
     pub(super) fn route_menubar_event(&mut self, event: &WindowEvent) -> bool {
         let (consumed, changed) = match event {
-            WindowEvent::Focused(false) => (false, self.menubars.close(self.focused_node)),
+            WindowEvent::Focused(false) => {
+                (false, self.menubars.lose_window_focus(self.focused_node))
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
                 ..
             } => {
-                let Some(changed) = self.route_menubar_key(
+                let Some(changed) = self.route_overlay_key(
                     event.physical_key,
                     event.state == ElementState::Pressed,
                     event.repeat,
@@ -393,6 +405,22 @@ impl WgpuApp {
         consumed
     }
 
+    /// Keep popup and window dismissal in one routing decision. A consumed
+    /// key can leave the scene unchanged and still block the next owner.
+    pub(super) fn route_overlay_key(
+        &mut self,
+        code: PhysicalKey,
+        pressed: bool,
+        repeat: bool,
+        synthetic: bool,
+    ) -> Option<bool> {
+        self.route_menubar_key(code, pressed, repeat, synthetic)
+            .or_else(|| {
+                (pressed && code == PhysicalKey::Code(KeyCode::Escape))
+                    .then(|| self.apply_escape_press())
+            })
+    }
+
     /// A focused bar owns one host tab stop. Its shared model supplies the
     /// roving focus inside that stop and returns Tab to normal traversal.
     fn route_menubar_key(
@@ -402,6 +430,16 @@ impl WgpuApp {
         repeat: bool,
         synthetic: bool,
     ) -> Option<bool> {
+        // Keep ownership through key-up, even if focus or modifiers change
+        // after dismissal. A repeat must never fall through to the drawer.
+        if code == PhysicalKey::Code(KeyCode::Escape) {
+            if !pressed {
+                return std::mem::take(&mut self.menubars.escape_held).then_some(false);
+            }
+            if self.menubars.escape_held || repeat || synthetic {
+                return Some(false);
+            }
+        }
         if !pressed
             || synthetic
             || self.ctrl_held
@@ -462,6 +500,9 @@ impl WgpuApp {
         if result == MenubarKeyResult::Ignored {
             return None;
         }
+        if key == Key::Escape {
+            self.menubars.escape_held = true;
+        }
         if changed {
             self.menubars.cancel_press();
         }
@@ -500,6 +541,9 @@ impl WgpuApp {
         self.finish_local_action(ctx);
     }
 }
+
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+pub(super) mod accessibility;
 
 #[cfg(test)]
 mod tests;

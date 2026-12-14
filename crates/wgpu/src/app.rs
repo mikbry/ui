@@ -6207,8 +6207,8 @@ impl WgpuApp {
     /// No `Escape` arm here: [`Self::apply_escape_press`] already closes
     /// every open menu unconditionally, the same centralized place every
     /// other Escape-driven cancel in this file lives, checked *before*
-    /// this function is ever reached — see `window_event`'s own
-    /// `KeyCode::Escape` branch. Reads `self.focused_node`, same
+    /// this function is ever reached — see
+    /// [`Self::route_overlay_key`]. Reads `self.focused_node`, same
     /// convention [`Self::apply_focused_command_key`] uses for its own
     /// `Custom` leaf.
     ///
@@ -7226,7 +7226,7 @@ impl ApplicationHandler for WgpuApp {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.reset_resizable_input();
-        if self.menubars.close(self.focused_node) {
+        if self.menubars.lose_window_focus(self.focused_node) {
             self.rebuild_scene_from_tree();
         }
     }
@@ -7436,17 +7436,6 @@ impl ApplicationHandler for WgpuApp {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
-                    }
-                    return;
-                }
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
-                    && event.state == ElementState::Pressed
-                {
-                    if self.apply_escape_press() {
-                        self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
                     }
                     return;
                 }

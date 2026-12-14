@@ -166,6 +166,56 @@ fn drawer_shortcut_waits_for_the_menubar_popup_to_close() {
 }
 
 #[test]
+fn held_escape_cannot_dismiss_the_drawer_after_its_popup() {
+    use crate::sidebar::WgpuSidebar;
+
+    let seen = Selections::default();
+    let mut app = crate::Mikui::new()
+        .unwrap()
+        .with_sidebar(WgpuSidebar::new("Navigation", bar(0, &seen), View::new()))
+        .into_app();
+    app.resize_scene_viewport(Size::new(640.0, 420.0));
+    let toggle = app.sidebar.as_ref().unwrap().trigger;
+    assert!(app.activate_sidebar(toggle));
+    app.rebuild_scene_from_tree();
+    tab(&mut app, true);
+    app.shift_held = false;
+    let owner = app.focused_node;
+    assert!(key(&mut app, KeyCode::ArrowDown));
+    assert!(app.menubars.popup.is_some());
+
+    let escape = |app: &mut WgpuApp, pressed, repeat, synthetic| {
+        let changed = app
+            .route_overlay_key(
+                PhysicalKey::Code(KeyCode::Escape),
+                pressed,
+                repeat,
+                synthetic,
+            )
+            .expect("the dismissal sequence is consumed");
+        if changed {
+            app.rebuild_scene_from_tree();
+        }
+        changed
+    };
+    assert!(escape(&mut app, true, false, false));
+    assert!(app.menubars.popup.is_none());
+    assert!(!escape(&mut app, true, true, false));
+    app.ctrl_held = true;
+    assert!(!escape(&mut app, true, true, false));
+    app.ctrl_held = false;
+    assert!(!escape(&mut app, true, false, true));
+    assert!(!escape(&mut app, true, false, false));
+    assert!(app.sidebar_modal().is_some());
+    assert_eq!(app.focused_node, owner);
+    assert!(!escape(&mut app, false, false, false));
+    assert!(escape(&mut app, true, false, false));
+    assert!(app.sidebar_modal().is_none());
+    assert_eq!(app.focused_node, Some(toggle));
+    assert!(seen.borrow().is_empty());
+}
+
+#[test]
 fn sidebar_popup_owns_visible_rows_beyond_the_drawer_edge() {
     use crate::sidebar::WgpuSidebar;
 

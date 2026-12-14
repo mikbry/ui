@@ -1,3 +1,6 @@
+#[path = "smoke/menubar.rs"]
+mod menubar;
+
 use super::native::{frame, send0, send1, Application, Bool, Frame, Id, Pool};
 use super::{tree, Surface};
 use mikui_native::appkit::{AccessibilityAttachment, AppKitWindow};
@@ -201,32 +204,24 @@ fn close_window(
 }
 
 fn sidebar(application: &Application) {
-    use mikui_core::components::Button;
+    use mikui_core::components::{Button, Menubar, MenubarMenu, View};
     use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
+    use std::rc::Rc;
 
-    fn button(view: Id, label: &str) -> Retained {
-        let mut stack = unsafe { children(view) };
-        while let Some(node) = stack.pop() {
-            unsafe {
-                if text(node, c"accessibilityRole") == "AXButton"
-                    && text(node, c"accessibilityLabel") == label
-                {
-                    return Retained::new(node);
-                }
-                stack.extend(children(node));
-            }
-        }
-        panic!("missing AXButton {label}");
-    }
-
+    let button = |view, name: &str| menubar::find(view, "AXButton", name);
+    let count = Rc::new(Cell::new(0));
     let window = AppKitWindow::new("Sidebar accessibility", [120.0, 120.0], [520.0, 330.0]);
     let mut surface = Surface::new(&window);
     let app = Mikui::new()
         .unwrap()
         .with_sidebar(WgpuSidebar::new(
             "Navigation",
-            Button::new("Projects").on_press(|| {}),
-            Button::new("Background").on_press(|| {}),
+            View::new()
+                .child(Button::new("Projects").on_press(|| {}))
+                .child(menubar::commands(count.clone())),
+            View::new()
+                .child(Button::new("Background").on_press(|| {}))
+                .child(Menubar::new("Page").menu(MenubarMenu::new("Edit").item("Undo"))),
         ))
         .into_app();
     let mut owner = surface.owner(app);
@@ -243,25 +238,39 @@ fn sidebar(application: &Application) {
     };
     let focused =
         |node| unsafe { send0::<Bool>(node, c"isAccessibilityFocused") != Bool::from(false) };
+    let background = button(view, "Background");
+    let edit = menubar::find(view, "AXMenuBarItem", "Edit");
+    assert!(press(edit.0));
+    redraw();
+    let undo = menubar::find(view, "AXMenuItem", "Undo");
+    assert!(focused(undo.0));
+    assert!(!press(undo.0), "there is no registered command handler");
     let show = button(view, "Show sidebar");
     unsafe { send1::<_, ()>(show.0, c"setAccessibilityFocused:", Bool::from(true)) };
     redraw();
     assert!(focused(show.0));
+    undo.assert_detached();
     assert!(press(show.0));
     redraw();
     let close = button(view, "Close sidebar");
     assert!(focused(close.0));
     show.assert_detached();
+    background.assert_detached();
+    edit.assert_detached();
     assert!(unsafe { frame(close.0) }.width > 0.0);
     let projects = button(view, "Projects");
     unsafe { send1::<_, ()>(projects.0, c"setAccessibilityFocused:", Bool::from(true)) };
     redraw();
     assert!(focused(projects.0) && !focused(close.0));
+    let export = menubar::exercise(view, &count, &mut redraw);
     assert!(press(close.0));
     redraw();
     close.assert_detached();
     projects.assert_detached();
+    export.assert_detached();
     let restored = button(view, "Show sidebar");
+    assert_ne!(menubar::find(view, "AXMenuBarItem", "Edit").0, edit.0);
+    edit.assert_detached();
     assert!(focused(restored.0));
     assert!(press(restored.0));
     redraw();

@@ -368,6 +368,9 @@ The smoke opens a second foreground window for the narrow Sidebar so each
 window closes with its own controls still published. It checks AX Focus
 and Press on **Show sidebar**, focus inside the drawer, restoration after
 **Close sidebar**, and the identity and teardown of the reopened control.
+It queries native Menubar roles, labels, focus and expansion on the page
+and in the drawer. It also checks a command extending past the panel edge,
+disabled controls, missing handlers and retained objects after dismissal.
 
 The default accessibility build uses Slug with Lato Regular. Run both text
 paths separately on macOS.

@@ -2769,6 +2769,10 @@ fn walk_app_tree_inner_with_snapshot(
                 &scroll_viewports,
                 options.viewport,
                 registry.has_navigation_geometry(),
+                #[cfg(not(target_arch = "wasm32"))]
+                menubars.is_some(),
+                #[cfg(target_arch = "wasm32")]
+                false,
                 sidebar_overlay.map(|(panel, _)| panel),
             ),
             layout: layout_result,

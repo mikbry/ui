@@ -1,0 +1,176 @@
+use super::*;
+use crate::WgpuRendererRegistry;
+use mikui_core::components::{menubar, Menubar, MenubarMenu, Mikui, ScrollArea, View};
+use mikui_core::headless::MenubarSelection;
+use std::cell::Cell;
+use winit::keyboard::{KeyCode, PhysicalKey};
+use AccessibilityAction::{Focus, Press};
+
+fn frame(app: &Rc<RefCell<WgpuApp>>, previous: Option<&Plan>, change: impl FnOnce()) -> Plan {
+    let (_, walk) = WgpuApp::update_owner_frame(app, || {}, change);
+    plan(&app.borrow(), previous.map(|p| &p.published), walk.unwrap()).unwrap()
+}
+
+fn named<'a>(plan: &'a Plan, name: &str) -> &'a AccessibilityNode {
+    plan.nodes
+        .iter()
+        .find(|n| n.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("missing {name} in {:?}", plan.nodes))
+}
+
+#[test]
+fn keyboard_focus_and_visible_commands_follow_the_retained_bar() {
+    let seen = Rc::new(Cell::new(None));
+    let capture = seen.clone();
+    let core = Mikui::new().child(
+        Menubar::new("Commands")
+            .menu(
+                MenubarMenu::new("File")
+                    .item("First")
+                    .item_disabled("Unavailable")
+                    .item("Last"),
+            )
+            .menu(MenubarMenu::new("Edit").disabled(true))
+            .on_select(move |item| capture.set(Some(item))),
+    );
+    let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    )));
+    let baseline = frame(&app, None, || {
+        let mut app = app.borrow_mut();
+        app.set_ui_scale(1.25);
+        app.set_surface_size(370, 190, 2.0);
+    });
+    let initial = frame(&app, Some(&baseline), || {
+        assert!(app.borrow_mut().apply_tab_press(false));
+    });
+    let trigger = named(&initial, "File");
+    assert_eq!(initial.focus, Some(trigger.id));
+    assert_eq!(trigger.parent, Some(named(&initial, "Commands").id));
+    assert!(trigger.focusable && trigger.pressable);
+    let disabled = named(&initial, "Edit");
+    assert!(!disabled.enabled && !disabled.pressable && !disabled.focusable);
+    for action in [Focus, Press] {
+        assert!(initial
+            .published
+            .resolve_action(&app.borrow(), disabled.id, action)
+            .is_none());
+    }
+    let key = |code| {
+        assert_eq!(
+            app.borrow_mut()
+                .route_overlay_key(PhysicalKey::Code(code), true, false, false),
+            Some(true)
+        )
+    };
+    let opened = frame(&app, Some(&initial), || key(KeyCode::ArrowDown));
+    assert_eq!(opened.nodes.len(), 5);
+    let first = named(&opened, "First");
+    assert_eq!(opened.focus, Some(first.id));
+    assert_eq!(first.parent, opened.published.menus.popup);
+    assert_eq!(named(&opened, "File").id, trigger.id);
+    assert_eq!(
+        named(&opened, "File").role,
+        AccessibilityRole::Disclosure { expanded: true }
+    );
+    let last = frame(&app, Some(&opened), || key(KeyCode::End));
+    let command = named(&last, "Last");
+    assert_eq!(last.focus, Some(command.id));
+    assert_eq!(first.bounds, command.bounds);
+    assert!(command.bounds[0] + command.bounds[2] <= 185.0);
+    for action in [Focus, Press] {
+        assert!(last
+            .published
+            .resolve_action(&app.borrow(), first.id, action)
+            .is_none());
+    }
+    let request = last
+        .published
+        .resolve_action(&app.borrow(), command.id, Press);
+    let closed = frame(&app, Some(&last), || {
+        assert!(dispatch_action(&app, request))
+    });
+    assert_eq!(seen.get(), Some(MenubarSelection { menu: 0, item: 2 }));
+    assert_eq!(closed.focus, Some(trigger.id));
+    assert!(closed.published.menus.popup.is_none());
+    assert!(closed
+        .published
+        .resolve_action(&app.borrow(), command.id, Press)
+        .is_none());
+}
+
+#[test]
+fn stale_handlers_and_clipped_or_reconfigured_bars_lose_their_routes() {
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("h-16")
+            .child(
+                Menubar::new("Commands")
+                    .class("shrink-0")
+                    .menu(MenubarMenu::new("File").item("Open"))
+                    .on_select(|_| panic!("stale command fired")),
+            )
+            .child(View::new().class("h-48 shrink-0")),
+    );
+    let scroll = core.tree().get(core.tree().root()).unwrap().children[0];
+    let bar = core.tree().get(scroll).unwrap().children[0];
+    let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    )));
+    let core = app.borrow().core().unwrap().clone();
+    let initial = frame(&app, None, || {
+        app.borrow_mut().set_surface_size(400, 240, 1.0)
+    });
+    let trigger = named(&initial, "File").id;
+    let request = initial
+        .published
+        .resolve_action(&app.borrow(), trigger, Press);
+    let opened = frame(&app, Some(&initial), || {
+        assert!(dispatch_action(&app, request))
+    });
+    let item = named(&opened, "Open");
+    assert!(item.pressable);
+    let action = menubar::action(
+        core.borrow().tree(),
+        bar,
+        MenubarSelection { menu: 0, item: 0 },
+    )
+    .unwrap();
+    core.borrow_mut()
+        .tree_mut()
+        .actions_mut()
+        .remove(action)
+        .unwrap();
+    assert!(opened
+        .published
+        .resolve_action(&app.borrow(), item.id, Press)
+        .is_none());
+    let missing = frame(&app, Some(&opened), || {});
+    assert!(!named(&missing, "Open").pressable);
+    let replaced = frame(&app, Some(&missing), || {
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        let mut props = crate::walker::menubar::props(tree, bar).unwrap().clone();
+        props["menus"][0]["label"] = "New".into();
+        tree.set_custom_props(bar, &props);
+    });
+    assert!(replaced
+        .published
+        .resolve_action(&app.borrow(), trigger, Focus)
+        .is_none());
+    let current = named(&replaced, "New").id;
+    let hidden = frame(&app, Some(&replaced), || {
+        assert!(app.borrow_mut().scroll_area_by(scroll, 100.0))
+    });
+    assert!(hidden.nodes.is_empty());
+    assert!(hidden
+        .published
+        .resolve_action(&app.borrow(), current, Press)
+        .is_none());
+    let back = frame(&app, Some(&hidden), || {
+        assert!(app.borrow_mut().scroll_area_by(scroll, -100.0))
+    });
+    assert_ne!(named(&back, "New").id, current);
+}

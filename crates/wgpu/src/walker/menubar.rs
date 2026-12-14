@@ -210,6 +210,14 @@ impl Popup {
         rect_contains_rounded(self.rect, self.radii, point)
     }
 
+    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    pub(crate) fn row_rect(&self, row: usize) -> Rect {
+        let mut rect = self.rows;
+        rect.origin.y += row as f32 * self.row_height;
+        rect.size.height = self.row_height;
+        rect
+    }
+
     pub fn item_at(&self, point: Point) -> Option<MenubarSelection> {
         if !self.contains(point) || !crate::types::rect_contains(self.rows, point) {
             return None;
