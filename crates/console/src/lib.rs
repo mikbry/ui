@@ -39,6 +39,7 @@ pub mod components;
 pub mod drawer_console;
 pub mod high_level;
 mod measure;
+pub mod navigation_menu;
 // Shared overlay contract (#271) key mapping + sync glue — not one of the
 // five modules above; see this module's own doc for why.
 pub mod overlay;
@@ -54,6 +55,7 @@ pub use carousel::{CarouselFocus, CarouselKeyOutcome, CarouselLine, ConsoleCarou
 pub use components::resizable::ConsoleResizable;
 pub use components::{ConsoleButton, Line};
 pub use high_level::Mikui;
+pub use navigation_menu::ConsoleNavigationMenu;
 pub use renderer::ConsoleRenderer;
 pub use sidebar::{ConsoleSidebar, SidebarArea, SidebarFocus, SidebarItem};
 

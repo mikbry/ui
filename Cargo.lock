@@ -3353,7 +3353,9 @@ dependencies = [
  "mikui",
  "mikui-core",
  "mikui-runtime",
+ "mikui-wgpu",
  "shadcn-parity",
+ "winit",
 ]
 
 [[package]]
