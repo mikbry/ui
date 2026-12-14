@@ -19,6 +19,20 @@ it on native close. Focus uses WGPU's focus state. Press runs a registered
 local button handler outside app, tree and attachment borrows. Notifications are
 posted outside those borrows and reviewed after each native call.
 
+The runtime carries the displayed value in `AccessRole::Checkbox(AccessChecked)`.
+The accessibility tree and native projection copy that role unchanged. Existing
+roles keep their string encoding and the three public structs keep their
+original fields. A mixed checkbox serializes its role as `{"checkbox":"mixed"}`.
+
+The built-in retained Checkbox publishes an `AXCheckBox` with its visible
+layout frame and the name from matching `Label::for_id` and `Checkbox::id`
+tokens. Its numeric AX value is 0 for unchecked, 1 for checked and 2 for
+mixed. The shared activation helper flips the stored boolean and clears
+indeterminate state. AX Press invokes that helper even when no change
+handler is installed. Disabled checkboxes retain their name and value
+without offering Focus or Press. A changed value on a surviving checkbox
+posts a value notification after layout and before focus.
+
 The [foreground example](../../examples/appkit-surface-probe/README.md#owned-wgpu-accessibility)
 uses the owned AppKit window and a visible Metal surface. Physical VoiceOver
 navigation and announcements, external AX client traversal, platform keyboard

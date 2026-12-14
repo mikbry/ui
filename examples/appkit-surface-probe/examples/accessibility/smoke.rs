@@ -1,4 +1,4 @@
-use super::native::{frame, send0, send1, Application, Bool, Frame, Id, Pool};
+use super::native::{frame, sel_registerName, send0, send1, Application, Bool, Frame, Id, Pool};
 use super::{tree, Surface};
 use mikui_native::appkit::{AccessibilityAttachment, AppKitWindow};
 use mikui_runtime::NodeId;
@@ -150,6 +150,8 @@ pub(super) fn exercise(
     let newest = unsafe { Retained::new(children(new_root)[1]) };
     assert_ne!(newest.0, new_button.0);
     let trigger = scrolled_navigation(view, owner, surface);
+    let checkbox = checkboxes(window, owner, surface);
+    assert_eq!(unsafe { children(children(view)[1])[0] }, trigger.0);
 
     // The replacement has no Press handler. Check the live parent and frame
     // as well, so rejecting Press alone cannot pass the close check.
@@ -164,6 +166,8 @@ pub(super) fn exercise(
     close_window(application, window, owner);
     newest.assert_detached();
     trigger.assert_detached();
+    checkbox.assert_detached();
+    assert!(unsafe { send0::<Id>(checkbox.0, c"accessibilityValue") }.is_null());
 
     // A Sidebar replaces the application tree. Give it its own window so
     // both scenarios exercise teardown of a live publication on close.
@@ -272,6 +276,174 @@ fn sidebar(application: &Application) {
     assert!(live.width > 0.0 && live.height > 0.0);
     close_window(application, &window, &mut owner);
     reopened.assert_detached();
+}
+
+fn checkbox_value(element: Id) -> i32 {
+    unsafe {
+        let value: Id = send0(element, c"accessibilityValue");
+        assert!(!value.is_null());
+        assert_eq!(
+            send1::<_, Bool>(value, c"isKindOfClass:", super::native::class(c"NSNumber")),
+            Bool::from(true)
+        );
+        send0(value, c"intValue")
+    }
+}
+
+fn checkboxes(
+    window: &AppKitWindow,
+    owner: &mut AppKitAccessibility<'_>,
+    surface: &mut Surface<'_>,
+) -> Retained {
+    use mikui_core::components::{Checkbox, Label, LowerToTree, View};
+    use std::rc::Rc;
+
+    let view = window.content_view().as_raw().as_ptr();
+    let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let capture = Rc::clone(&changes);
+    const ROW_CLASS: &str = "flex items-center gap-2 h-10";
+    let mut id = None;
+    let result = owner.update(
+        |app| {
+            let core = app.core().unwrap();
+            let weak = Rc::downgrade(core);
+            let alerts =
+                Checkbox::new()
+                    .id("alerts")
+                    .indeterminate(true)
+                    .on_change(move |checked| {
+                        // A user callback can borrow the retained owner after write-back.
+                        assert!(weak.upgrade().unwrap().try_borrow_mut().is_ok());
+                        capture.borrow_mut().push(checked);
+                    });
+            let mut row = View::new()
+                .class(ROW_CLASS)
+                .child(alerts)
+                .child(Label::new("Alerts").for_id("alerts"))
+                .child(Checkbox::new().id("locked").checked(true).disabled(true))
+                .child(Label::new("Locked").for_id("locked"));
+            let mut core = core.borrow_mut();
+            let registry = core.registry().clone();
+            let tree = core.tree_mut();
+            id = Some(row.lower_to_tree(tree, tree.root(), &registry).unwrap());
+        },
+        |app| surface.present(app),
+    );
+    assert!(result.presented && result.published);
+    #[cfg(feature = "slug")]
+    assert!(surface.renderer.last_frame_slug_bytes() > 0);
+    let row_id = id.unwrap();
+    let group = unsafe { Retained::new(children(view)[2]) };
+    let controls = unsafe { children(group.0) };
+    assert_eq!(controls.len(), 4);
+    let checkbox = unsafe { Retained::new(controls[0]) };
+    let disabled = controls[2];
+    let initial = unsafe { frame(checkbox.0) };
+    unsafe {
+        assert_eq!(text(checkbox.0, c"accessibilityRole"), "AXCheckBox");
+        assert_eq!(text(checkbox.0, c"accessibilityLabel"), "Alerts");
+        assert_eq!(send0::<Id>(checkbox.0, c"accessibilityParent"), group.0);
+        assert!(initial.width > 0.0 && initial.height > 0.0);
+        assert_eq!(
+            send0::<Bool>(checkbox.0, c"isAccessibilityEnabled"),
+            Bool::from(true)
+        );
+        assert_eq!(checkbox_value(checkbox.0), 2);
+        for (element, selector, allowed) in [
+            (checkbox.0, c"accessibilityPerformPress", true),
+            (checkbox.0, c"setAccessibilityFocused:", true),
+            (checkbox.0, c"setAccessibilityValue:", false),
+            (disabled, c"accessibilityPerformPress", false),
+            (disabled, c"setAccessibilityFocused:", false),
+        ] {
+            assert_eq!(
+                send1::<_, Bool>(
+                    element,
+                    c"isAccessibilitySelectorAllowed:",
+                    sel_registerName(selector.as_ptr())
+                ),
+                Bool::from(allowed)
+            );
+        }
+        assert_eq!(text(disabled, c"accessibilityLabel"), "Locked");
+        assert_eq!(checkbox_value(disabled), 1);
+        assert_eq!(
+            send0::<Bool>(disabled, c"isAccessibilityEnabled"),
+            Bool::from(false)
+        );
+        assert!(!press(disabled));
+        send1::<_, ()>(disabled, c"setAccessibilityFocused:", Bool::from(true));
+        send1::<_, ()>(checkbox.0, c"setAccessibilityFocused:", Bool::from(true));
+    }
+    let result = owner.redraw(|app| surface.present(app));
+    assert!(result.action_applied && result.presented && result.published);
+    assert_eq!(
+        unsafe { send0::<Bool>(checkbox.0, c"isAccessibilityFocused") },
+        Bool::from(true)
+    );
+    assert_eq!(checkbox_value(checkbox.0), 2);
+    assert!(changes.take().is_empty());
+
+    window.set_content_size([800.0, 600.0]);
+    let result = owner.update(
+        |app| {
+            app.set_ui_scale(2.0);
+            app.set_theme(mikui_wgpu::WgpuTheme::dark().with_high_contrast());
+            let mut core = app.core().unwrap().borrow_mut();
+            let label = core.tree().get(row_id).unwrap().children[1];
+            assert!(core.tree_mut().set_text(label, "Email alerts"));
+        },
+        |app| surface.present(app),
+    );
+    assert!(result.presented && result.published);
+    assert_eq!(unsafe { children(group.0)[0] }, checkbox.0);
+    assert_eq!(
+        unsafe { text(checkbox.0, c"accessibilityLabel") },
+        "Email alerts"
+    );
+    assert_eq!(
+        unsafe { send0::<Bool>(checkbox.0, c"isAccessibilityFocused") },
+        Bool::from(true)
+    );
+    assert_eq!(unsafe { frame(checkbox.0) }.width, 2.0 * initial.width);
+    for (before, after) in [(2, 1), (1, 0)] {
+        assert!(press(checkbox.0));
+        assert!(!press(checkbox.0));
+        assert_eq!(checkbox_value(checkbox.0), before);
+        let result = owner.redraw(|app| surface.present(app));
+        assert!(result.action_applied && result.presented && result.published);
+        assert_eq!(unsafe { children(group.0)[0] }, checkbox.0);
+        assert_eq!(checkbox_value(checkbox.0), after);
+    }
+    assert_eq!(changes.take(), [true, false]);
+
+    // Fence a queued Press and retire the actual object on a published omission.
+    assert!(press(checkbox.0));
+    let mut set_row = |class: &str| {
+        let result = owner.update(
+            |app| {
+                assert!(app
+                    .core()
+                    .unwrap()
+                    .borrow_mut()
+                    .tree_mut()
+                    .set_class(row_id, class)
+                    .unwrap());
+            },
+            |app| surface.present(app),
+        );
+        assert!(!result.action_applied && result.presented && result.published);
+    };
+    set_row("hidden");
+    checkbox.assert_detached();
+    assert!(unsafe { send0::<Id>(checkbox.0, c"accessibilityValue") }.is_null());
+    set_row(ROW_CLASS);
+    let returned = unsafe { Retained::new(children(children(view)[2])[0]) };
+    assert_ne!(returned.0, checkbox.0);
+    assert_eq!(checkbox_value(returned.0), 0);
+    checkbox.assert_detached();
+    assert!(changes.take().is_empty());
+    returned
 }
 
 fn scrolled_navigation(

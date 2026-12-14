@@ -8,7 +8,9 @@ use mikui_native::appkit::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
     AppKitWindow,
 };
-use mikui_runtime::{AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx};
+use mikui_runtime::{
+    AccessChecked, AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx,
+};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -79,6 +81,7 @@ impl Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PressRoute {
     Button(ActionId),
+    Checkbox,
     Sidebar(ActionId),
     Navigation,
 }
@@ -86,6 +89,7 @@ enum PressRoute {
 enum Dispatch {
     Focus(NodeId),
     Press(LocalAction),
+    CheckboxPress(NodeId),
     SidebarPress(NodeId),
     NavigationPress(NodeId),
 }
@@ -304,6 +308,7 @@ impl Published {
                 PressRoute::Button(action) => {
                     tree.actions().get(action).cloned().map(Dispatch::Press)
                 }
+                PressRoute::Checkbox => Some(Dispatch::CheckboxPress(source)),
                 PressRoute::Sidebar(_) => Some(Dispatch::SidebarPress(source)),
                 PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
             },
@@ -320,6 +325,26 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
                 app.set_focused_node(Some(node));
                 app.invalidate_focus_paint();
             }
+        }
+        Some(Dispatch::CheckboxPress(node)) => {
+            let handler = {
+                let mut app = app.borrow_mut();
+                let Some(core) = app.core().cloned() else {
+                    return false;
+                };
+                if !core.borrow().tree().get(node).is_some_and(enabled_checkbox) {
+                    return false;
+                }
+                app.blur_focused_text_field();
+                app.sync_focused_node_on_click(Some(node));
+                let mut core = core.borrow_mut();
+                let tree = core.tree_mut();
+                // Space and pointer release use this same write-back. A missing
+                // callback still leaves a successfully toggled checkbox.
+                mikui_core::components::checkbox::activate(tree, node)
+                    .and_then(|action| tree.actions().get(action).cloned())
+            };
+            return handler.is_none_or(|handler| invoke_handler(app, handler));
         }
         Some(Dispatch::SidebarPress(node)) => return app.borrow_mut().activate_sidebar(node),
         Some(Dispatch::NavigationPress(node)) => {
@@ -338,18 +363,21 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             app.invalidate_focus_paint();
             return app.activate_navigation_control(node);
         }
-        Some(Dispatch::Press(handler)) => {
-            let Ok(mut handler) = handler.try_borrow_mut() else {
-                return false;
-            };
-            let mut ctx = RuntimeCtx::default();
-            // No app/core/tree or native state borrow spans user code.
-            handler(&mut ctx);
-            drop(handler);
-            app.borrow_mut().finish_local_action(ctx);
-        }
+        Some(Dispatch::Press(handler)) => return invoke_handler(app, handler),
         None => return false,
     }
+    true
+}
+
+fn invoke_handler(app: &RefCell<WgpuApp>, handler: LocalAction) -> bool {
+    let Ok(mut handler) = handler.try_borrow_mut() else {
+        return false;
+    };
+    let mut ctx = RuntimeCtx::default();
+    // No app/core/tree or native state borrow spans user code.
+    handler(&mut ctx);
+    drop(handler);
+    app.borrow_mut().finish_local_action(ctx);
     true
 }
 
@@ -398,9 +426,14 @@ fn same_tree(before: Option<&Weak<()>>, after: Option<&Weak<()>>) -> bool {
     }
 }
 
+fn enabled_checkbox(node: &mikui_runtime::Node) -> bool {
+    props(node, "checkbox").is_some_and(|props| props.is_object() && props["disabled"] != true)
+}
+
 fn is_focus_control(tree: &AppTree, id: NodeId) -> bool {
     tree.get(id).is_some_and(|node| {
         matches!(node.kind, NodeKind::Button(_))
+            || enabled_checkbox(node)
             || crate::components::navigation_menu::retained::enabled(node)
     })
 }
@@ -414,6 +447,9 @@ fn press_route(
         return None;
     }
     let node = tree.get(hit.node)?;
+    if enabled_checkbox(node) && hit.action.is_none() {
+        return Some(PressRoute::Checkbox);
+    }
     if props(node, CONTROL).is_some() && app.navigation_menu_index_in(tree, hit.node).is_some() {
         return Some(PressRoute::Navigation);
     }
@@ -470,6 +506,14 @@ fn native_nodes(
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
+            (_, AccessRole::Checkbox(state)) if props(runtime, "checkbox").is_some() => {
+                let checked = match state {
+                    AccessChecked::Unchecked => Some(false),
+                    AccessChecked::Checked => Some(true),
+                    AccessChecked::Mixed => None,
+                };
+                AccessibilityRole::Checkbox { checked }
+            }
             (_, AccessRole::Navigation) if props(runtime, MENU).is_some() => {
                 AccessibilityRole::Navigation
             }
@@ -485,11 +529,14 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Only lift the landmark. Controls still require their published
-        // parent, and every frame retains the walk's full clip chain.
+        // Lift landmarks and checkboxes to their nearest published group.
+        // Navigation controls still require their published landmark.
         // The modal panel replaces the background hierarchy at the view root.
         let mut parent = node.parent.filter(|_| app.sidebar_modal() != Some(source));
-        if role == AccessibilityRole::Navigation {
+        if matches!(
+            role,
+            AccessibilityRole::Navigation | AccessibilityRole::Checkbox { .. }
+        ) {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -854,6 +901,75 @@ mod tests {
     }
 
     #[test]
+    fn checkbox_press_without_a_callback_updates_a_clipped_control_and_preserves_identity() {
+        use mikui_core::components::{Checkbox, ScrollArea, View};
+        let core = Mikui::new().child(
+            View::new()
+                .class("w-64 h-48")
+                .child(
+                    ScrollArea::new().class("w-48 h-10").child(
+                        Checkbox::new()
+                            .checked(true)
+                            .indeterminate(true)
+                            .class("w-16 h-16 shrink-0"),
+                    ),
+                )
+                .child(Checkbox::new().disabled(true)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [group, checkbox, disabled] = first.nodes.as_slice() else {
+            panic!(
+                "expected both checkboxes under the enclosing view: {:?}",
+                first.nodes
+            );
+        };
+        assert_eq!(checkbox.role, AccessibilityRole::Checkbox { checked: None });
+        assert_eq!(checkbox.parent, Some(group.id));
+        assert!(checkbox.focusable && checkbox.pressable);
+        assert!(!disabled.enabled && !disabled.pressable && !disabled.focusable);
+        let order = app.borrow().focus_order();
+        let [scroll, id] = order.as_slice() else {
+            panic!("expected only ScrollArea and enabled Checkbox")
+        };
+        let viewport = app.borrow().scroll_viewports[scroll].rect;
+        assert_eq!(checkbox.bounds[2], 64.0);
+        assert!(checkbox.bounds[3] < 64.0);
+        assert_eq!(
+            checkbox.bounds[1] + checkbox.bounds[3],
+            f64::from(viewport.height_end())
+        );
+        assert_eq!(
+            first.published.press_routes.get(id),
+            Some(&PressRoute::Checkbox)
+        );
+        let (applied, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || dispatch_action(&app, Some(Dispatch::CheckboxPress(*id))),
+        );
+        assert!(applied);
+        let after = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        assert_eq!(after.focus, Some(checkbox.id));
+        assert_eq!(after.nodes[1].id, checkbox.id);
+        assert_eq!(
+            after.nodes[1].role,
+            AccessibilityRole::Checkbox {
+                checked: Some(false)
+            }
+        );
+        let core = app.borrow().core().unwrap().clone();
+        core.borrow_mut()
+            .tree_mut()
+            .set_custom_props(*id, &serde_json::json!({"disabled": true}));
+        assert!(!dispatch_action(&app, Some(Dispatch::CheckboxPress(*id))));
+    }
+
+    #[test]
     fn scrolled_navigation_publishes_only_visible_frames_under_the_nearest_group() {
         use crate::components::WgpuNavigationMenu;
         use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu};
@@ -1021,7 +1137,7 @@ mod tests {
     #[test]
     fn sidebar_ax_press_and_focus_follow_modal_ownership_and_teardown() {
         use crate::sidebar::WgpuSidebar;
-        use mikui_core::components::Button;
+        use mikui_core::components::{Button, Checkbox, Label, View};
         use mikui_core::headless::SidebarSide;
         use AccessibilityAction::{Focus, Press};
 
@@ -1041,8 +1157,16 @@ mod tests {
             .with_sidebar(
                 WgpuSidebar::new(
                     "Navigation",
-                    Button::new("Projects").on_press(|| panic!("focus fired Press")),
-                    Button::new("Background").on_press(|| panic!("modal leaked Press")),
+                    View::new()
+                        .class("flex flex-col gap-2")
+                        .child(Button::new("Projects").on_press(|| panic!("focus fired Press")))
+                        .child(Checkbox::new().id("pinned").indeterminate(true))
+                        .child(Label::new("Pinned").for_id("pinned")),
+                    View::new()
+                        .class("flex flex-col gap-2")
+                        .child(Button::new("Background").on_press(|| panic!("modal leaked Press")))
+                        .child(Checkbox::new().id("alerts"))
+                        .child(Label::new("Alerts").for_id("alerts")),
                 )
                 .side(SidebarSide::Right),
             )
@@ -1076,6 +1200,7 @@ mod tests {
         let initial = frame(Some(&collapsed), None);
         let show = control(&initial, "Show sidebar");
         let background = control(&initial, "Background");
+        let alerts = control(&initial, "Alerts");
         let focused = frame(Some(&initial), Some((show, Focus)));
         assert_eq!(focused.focus, Some(show));
         let open = frame(Some(&focused), Some((show, Press)));
@@ -1083,7 +1208,7 @@ mod tests {
         assert_eq!(open.focus, Some(close));
         assert!(app.borrow().sidebar_modal().is_some());
         assert!(open.nodes.iter().all(|node| node.bounds[0] >= 352.0));
-        for id in [show, background] {
+        for id in [show, background, alerts] {
             for action in [Focus, Press] {
                 assert!(open
                     .published
@@ -1094,11 +1219,34 @@ mod tests {
         let projects = control(&open, "Projects");
         let moved = frame(Some(&open), Some((projects, Focus)));
         assert_eq!(moved.focus, Some(projects));
-        let refocused = frame(Some(&moved), Some((close, Focus)));
+        let pinned = control(&moved, "Pinned");
+        let toggled = frame(Some(&moved), Some((pinned, Press)));
+        assert_eq!(toggled.focus, Some(pinned));
+        assert_eq!(control(&toggled, "Pinned"), pinned);
+        assert_eq!(
+            toggled
+                .nodes
+                .iter()
+                .find(|node| node.id == pinned)
+                .unwrap()
+                .role,
+            AccessibilityRole::Checkbox {
+                checked: Some(true)
+            }
+        );
+        let refocused = frame(Some(&toggled), Some((close, Focus)));
         assert_eq!(refocused.focus, Some(close));
         let closed = frame(Some(&refocused), Some((close, Press)));
         assert_eq!(closed.focus, Some(control(&closed, "Show sidebar")));
         assert!(app.borrow().sidebar_modal().is_none());
+        assert!(closed
+            .published
+            .resolve_action(&app.borrow(), pinned, Press)
+            .is_none());
+        assert!(closed
+            .published
+            .resolve_action(&app.borrow(), control(&closed, "Alerts"), Press)
+            .is_some());
         assert!(!closed.nodes.iter().any(|node| node.id == close));
         assert!(closed
             .published

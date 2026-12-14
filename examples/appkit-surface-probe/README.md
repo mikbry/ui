@@ -360,17 +360,22 @@ failure, reciprocal hierarchy, role/name/frame, Focus and Press, duplicate
 requests, resize, same-ID tree replacement and reactivation. It then opens
 a Navigation Menu inside a ScrollArea, focuses and presses the partially
 visible link, and checks that the removed link no longer accepts Press.
-Before closing, it rechecks foreground state and the replacement button's
-identity. After close, both the retained button and the menu trigger must
-reject Press, have no parent and report empty frames.
+Alongside the menu it mounts two shared checkboxes with associated labels.
+It checks native focus, disabled action rejection, mixed → checked → unchecked
+values, callback delivery, and stable identity across a switch to 2× UI scale
+and dark high contrast. Hiding the row cancels a queued Press and clears the
+old object's value. Showing it again must create a new object.
+Before closing, the smoke rechecks foreground state and the replacement
+button's identity. After close, the retained button, menu trigger and checkbox
+must reject Press, have no parent and report empty frames.
 
 The smoke opens a second foreground window for the narrow Sidebar so each
 window closes with its own controls still published. It checks AX Focus
 and Press on **Show sidebar**, focus inside the drawer, restoration after
 **Close sidebar**, and the identity and teardown of the reopened control.
 
-The default accessibility build uses Slug with Lato Regular. Run both text
-paths separately on macOS.
+The default accessibility build verifies Slug buffer use with Lato Regular.
+Run both text paths separately on macOS.
 
 ```sh
 cargo run --locked -p appkit-surface-probe --features accessibility --example accessibility -- --smoke

@@ -36,7 +36,8 @@
 //! }
 //! ```
 //!
-//! Every field is optional; an absent/malformed `"a11y"` object falls back
+//! The shared `"checkbox"` uses its live control props for role, state and
+//! actions. For other custom components an absent/malformed hint falls back
 //! to [`AccessRole::Generic`], no name, not focusable, no actions — the
 //! same "still participates, reserves no special treatment" posture
 //! [`crate::tree::NodeKind::Custom`]'s own docs describe for layout sizing.
@@ -54,8 +55,7 @@ use crate::tree::{Node, NodeKind};
 /// cannot be linked from here — this crate has no dependency on it) — the
 /// backend-neutral equivalent of an ARIA role / `AccessKit::Role`.
 /// `#[non_exhaustive]`
-/// so a future role (e.g. a checkbox/toggle once #68's "future toggle/select
-/// actions" land) can be added without a breaking change, same posture as
+/// so a future role can be added without a breaking change, same posture as
 /// [`crate::props::ButtonVariant`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -107,6 +107,9 @@ pub enum AccessRole {
     /// `TableCell { kind: TableCellKind::Data }` (#274), shadcn's
     /// `TableCell`/`<td>`. Mirrors ARIA's `role="cell"`.
     Cell,
+    /// A checkable control and its displayed value. Keep new variants at
+    /// the end to preserve the indices used by positional serializers.
+    Checkbox(AccessChecked),
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -119,8 +122,17 @@ pub enum AccessRole {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessAction {
-    /// Activate the node — `Button`'s `on_press`.
+    /// Activate the node, including toggling an enabled checkbox.
     Press,
+}
+
+/// Displayed checkbox state. Mixed takes precedence over the stored boolean.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessChecked {
+    Unchecked,
+    Checked,
+    Mixed,
 }
 
 /// The accessibility-relevant facts [`access_semantics`] derives from a
@@ -268,6 +280,28 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             },
             ..Default::default()
         },
+        NodeKind::Custom { type_name, props } if type_name == "checkbox" && props.is_object() => {
+            let disabled = props["disabled"] == true;
+            let checked = if props["indeterminate"] == true {
+                AccessChecked::Mixed
+            } else if props["checked"] == true {
+                AccessChecked::Checked
+            } else {
+                AccessChecked::Unchecked
+            };
+            // Activation writes back even without an on_change callback.
+            AccessSemantics {
+                role: AccessRole::Checkbox(checked),
+                disabled,
+                focusable: !disabled,
+                actions: if disabled {
+                    Vec::new()
+                } else {
+                    vec![AccessAction::Press]
+                },
+                ..custom_access_semantics(props)
+            }
+        }
         NodeKind::Custom { props, .. } => custom_access_semantics(props),
     }
 }
@@ -451,6 +485,83 @@ mod tests {
         assert!(tree.set_text_field_value(field, "alice@example.com", 17, None));
         let semantics = access_semantics(tree.get(field).unwrap());
         assert_eq!(semantics.name, Some("Email".to_string()));
+    }
+
+    #[test]
+    fn only_checkbox_roles_carry_a_value_on_the_wire() {
+        use serde::de::value::{Error, U32Deserializer};
+        use serde_json::json;
+        use AccessRole::*;
+        for (index, (role, name)) in [
+            (Window, "window"),
+            (Generic, "generic"),
+            (Group, "group"),
+            (ScrollView, "scroll_view"),
+            (StaticText, "static_text"),
+            (Button, "button"),
+            (Navigation, "navigation"),
+            (Link, "link"),
+            (TextField, "text_field"),
+            (Image, "image"),
+            (Table, "table"),
+            (RowGroup, "row_group"),
+            (Row, "row"),
+            (ColumnHeader, "column_header"),
+            (RowHeader, "row_header"),
+            (Cell, "cell"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // Binary formats may identify unit variants by their original index.
+            let variant = U32Deserializer::<Error>::new(index as u32);
+            assert_eq!(AccessRole::deserialize(variant).unwrap(), role);
+            assert_eq!(serde_json::to_value(role).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<AccessRole>(json!(name)).unwrap(),
+                role
+            );
+        }
+        for (state, name) in [
+            (AccessChecked::Unchecked, "unchecked"),
+            (AccessChecked::Checked, "checked"),
+            (AccessChecked::Mixed, "mixed"),
+        ] {
+            let wire = json!({"checkbox": name});
+            assert_eq!(serde_json::to_value(Checkbox(state)).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_value::<AccessRole>(wire).unwrap(),
+                Checkbox(state)
+            );
+        }
+    }
+
+    #[test]
+    fn checkbox_state_and_actions_follow_live_props_even_with_a_hint() {
+        let mut tree = AppTree::new();
+        for (checked, mixed, expected) in [
+            (false, false, AccessChecked::Unchecked),
+            (true, false, AccessChecked::Checked),
+            (false, true, AccessChecked::Mixed),
+            (true, true, AccessChecked::Mixed),
+        ] {
+            for disabled in [false, true] {
+                let props = serde_json::json!({
+                    "checked": checked, "indeterminate": mixed, "disabled": disabled,
+                    "a11y": {"name": "Alerts", "role": "button", "disabled": !disabled,
+                             "focusable": true, "actions": ["press"]}
+                });
+                let id = tree
+                    .push_custom(tree.root(), "checkbox", props, "")
+                    .unwrap();
+                let semantics = access_semantics(tree.get(id).unwrap());
+                assert_eq!(semantics.role, AccessRole::Checkbox(expected));
+                assert_eq!(semantics.name.as_deref(), Some("Alerts"));
+                assert_eq!(semantics.disabled, disabled);
+                assert_eq!(semantics.focusable, !disabled);
+                assert_eq!(semantics.actions.contains(&AccessAction::Press), !disabled);
+            }
+        }
     }
 
     #[test]

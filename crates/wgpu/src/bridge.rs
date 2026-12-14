@@ -294,6 +294,7 @@ pub struct WgpuRendererRegistry {
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
     navigation_geometry: [bool; 2],
+    pub(crate) checkbox_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -307,6 +308,7 @@ impl WgpuRendererRegistry {
             custom: HashMap::new(),
             fallback: None,
             navigation_geometry: [false; 2],
+            checkbox_geometry: false,
             #[cfg(test)]
             probe_builtin_separator: false,
         }
@@ -361,6 +363,10 @@ impl WgpuRendererRegistry {
 
         let type_name = component.type_name().to_string();
         match type_name.as_str() {
+            "checkbox" => {
+                self.checkbox_geometry =
+                    TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
+            }
             MENU => self.navigation_geometry[0] = TypeId::of::<T>() == TypeId::of::<MenuRenderer>(),
             CONTROL => {
                 self.navigation_geometry[1] = TypeId::of::<T>() == TypeId::of::<ControlRenderer>()

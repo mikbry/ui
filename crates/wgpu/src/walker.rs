@@ -2713,7 +2713,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &layout_result,
                 &scroll_viewports,
                 options.viewport,
-                registry.has_navigation_geometry(),
+                registry,
                 sidebar_overlay.map(|(panel, _)| panel),
             ),
             layout: layout_result,
