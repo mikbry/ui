@@ -1598,7 +1598,20 @@ fn walk_children(
             }
             NodeKind::Custom { type_name, .. } if type_name == resizable::TYPE_NAME => {
                 stats.has_resizable = true;
-                resizable::push_rows(tree, node, layout, selectables, area_id, stats, row_style);
+                let offset = if area_id.is_some() {
+                    0
+                } else if scroll.is_some_and(|window| window.page_lines == usize::MAX) {
+                    // The pagination probe measures fixed rows. Earlier scroll areas
+                    // will get their own budget after this split has been measured.
+                    layout
+                        .len()
+                        .saturating_sub(stats.rendered_scroll_content_lines)
+                        .saturating_sub(stats.scroll_area_count)
+                } else {
+                    layout.len()
+                };
+                let size = (stats.term_width, stats.split_rows.saturating_sub(offset));
+                resizable::push_rows(tree, node, layout, selectables, area_id, size, row_style);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
                 push_menu_list_lines(props, layout, selectables, opacity, area_id, *child_id);
@@ -2068,6 +2081,32 @@ fn remap_lines(lines: &mut [Line], scoped: &[Selectable], selectables: &mut Vec<
     for line in lines {
         line.remap_indices(&mut |index| indices[index].expect("visible row was indexed"));
     }
+}
+
+/// A page can still overflow when its minimum one row exceeds the viewport.
+/// Drop clipped split rows and keep only their controls that paint on a visible row.
+pub(crate) fn clip_resize_rows(
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    content_rows: usize,
+) {
+    let Some(overflow) = layout.get(content_rows..) else {
+        return;
+    };
+    if !overflow
+        .iter()
+        .any(|line| matches!(line, Line::ResizeRow(_)))
+    {
+        return;
+    }
+
+    let mut row = 0;
+    layout.retain(|line| {
+        let visible = row < content_rows || !matches!(line, Line::ResizeRow(_));
+        row += 1;
+        visible
+    });
+    remap_lines(layout, &std::mem::take(selectables), selectables);
 }
 
 impl Line {

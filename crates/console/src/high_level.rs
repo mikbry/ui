@@ -19,7 +19,7 @@ use crate::app::ConsoleApp;
 use crate::components::resizable::{self, ConsoleResizable, ResizeKey, ResizeRow};
 use crate::components::retained_layout::RetainedLayout;
 use crate::components::{
-    materialize_windowed_areas, walk_tree_with_size, ConsoleAlertDialogTrigger,
+    clip_resize_rows, materialize_windowed_areas, walk_tree_with_size, ConsoleAlertDialogTrigger,
     ConsoleBadgeVariant, ConsoleCheckbox, ConsoleCommandQuery, ConsoleContextMenuTrigger,
     ConsoleDisclosureTrigger, ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleRadioGroup,
     ConsoleSegmentedSelect, ConsoleSelect, ConsoleSlider, ConsoleTabs, ConsoleToggle, Line,
@@ -1351,7 +1351,8 @@ impl Mikui {
     ) -> std::io::Result<()> {
         let (width, height) = (usize::from(size.0), usize::from(size.1));
         let split_limit = size.1.saturating_sub(u16::from(interactive));
-        let current_row = self.render_lines(&self.layout, 2, split_limit, output)?;
+        let current_row =
+            self.render_lines(&self.layout, CONTENT_START_ROW, split_limit, output)?;
 
         if interactive {
             let instructions = match self.selectables.get(self.app.selected_index()) {
@@ -1829,6 +1830,8 @@ fn resize_footer(orientation: mikui_core::headless::ResizableOrientation, width:
 /// bracketing already makes for a button.
 const CARD_BORDER_WIDTH: usize = 40;
 
+const CONTENT_START_ROW: u16 = 2;
+
 /// Structural rows `render()` always reserves regardless of content: the
 /// top margin `current_row` starts at (2) plus the footer's own gap below
 /// the last content row (2). This is *on top of* whatever non-`ScrollArea`
@@ -1838,7 +1841,7 @@ const CARD_BORDER_WIDTH: usize = 40;
 /// alone ever covers them (#337 round 2: it didn't, and a heading above a
 /// full-height `ScrollArea` overflowed the terminal by exactly the
 /// heading's own row count).
-const SCROLL_WINDOW_MARGIN: usize = 4;
+const SCROLL_WINDOW_MARGIN: usize = CONTENT_START_ROW as usize + 2;
 
 /// How many flattened lines make up one `ScrollArea` page (#337) for a
 /// terminal that is `height` rows tall, given `non_scroll_lines` other
@@ -1900,6 +1903,7 @@ fn build_layout_for_height(
     // terminal width, so a maximally wide table row doesn't itself sit
     // flush against the terminal's last column.
     let table_width = width.saturating_sub(4);
+    let content_rows = usize::from(height.saturating_sub(CONTENT_START_ROW + 1));
     let mut probe_layout = Vec::new();
     let mut probe_selectables = Vec::new();
     let probe_stats = walk_tree_with_size(
@@ -1912,7 +1916,7 @@ fn build_layout_for_height(
             ..ScrollWindow::default()
         },
         table_width,
-        usize::from(height).saturating_sub(3),
+        content_rows,
         None,
     );
     let non_scroll_lines = probe_layout
@@ -1937,9 +1941,12 @@ fn build_layout_for_height(
         &mut selectables,
         scroll,
         table_width,
-        usize::from(height).saturating_sub(3),
+        content_rows,
         resize_focus,
     );
+    if stats.has_resizable {
+        clip_resize_rows(&mut layout, &mut selectables, content_rows);
+    }
     (layout, selectables, stats)
 }
 

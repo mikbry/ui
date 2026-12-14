@@ -220,7 +220,7 @@ pub(super) fn push_rows(
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     area: Option<NodeId>,
-    stats: &ScrollStats,
+    size: (usize, usize),
     style: RowStyle,
 ) {
     let Some(props) = split_props(node) else {
@@ -232,13 +232,12 @@ pub(super) fn push_rows(
     let Some(slots) = node.children.get(..2) else {
         return;
     };
-    let columns = u16::try_from(stats.term_width).unwrap_or(80);
+    let (columns, available_rows) = size;
+    let columns = u16::try_from(columns).unwrap_or(80);
     let preferred = props["rows"]
         .as_u64()
         .and_then(|rows| u16::try_from(rows).ok())
         .unwrap_or(1);
-    let offset = if area.is_some() { 0 } else { layout.len() };
-    let available_rows = stats.split_rows.saturating_sub(offset);
     let rows = preferred.min(u16::try_from(available_rows).unwrap_or(u16::MAX));
     let vertical = model.orientation() == ResizableOrientation::Vertical;
     if columns == 0 || rows == 0 || (vertical && rows < 2) || (!vertical && columns < 2) {

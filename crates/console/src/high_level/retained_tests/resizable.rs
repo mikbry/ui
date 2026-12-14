@@ -253,6 +253,74 @@ fn vertical_paged_divider_keeps_focus_when_it_crosses_a_page_boundary() {
 }
 
 #[test]
+fn viewport_clipped_scroll_split_cannot_receive_resize_keys() {
+    for new_app in [Mikui::new, retained_app] {
+        let events = Rc::new(Cell::new(0));
+        let observed = events.clone();
+        let mut app = new_app()
+            .unwrap()
+            .child(Button::new("First"))
+            .child(Button::new("Second"))
+            .child(Button::new("Third"))
+            .child(Button::new("Fourth"))
+            .child(
+                ScrollArea::new().child(
+                    split(ResizableOrientation::Vertical, 9)
+                        .on_resize(move || observed.set(observed.get() + 1)),
+                ),
+            );
+        app.handle_resize((80, 24));
+        let handle = focus_handle(&mut app);
+
+        let size = (80, 7);
+        app.handle_resize(size);
+        let output = frame(&app, size);
+        assert!(row(&output, 5).contains("Fourth"));
+        assert!(!row(&output, 6).contains("Resize"));
+        assert_eq!(app.selectables.len(), 4);
+        assert!(!press(&mut app, KeyCode::Home));
+        assert_eq!(events.get(), 0);
+        assert_eq!(
+            ConsoleResizable::sizes(app.core.tree(), handle),
+            Some([50.0, 50.0])
+        );
+
+        app.handle_resize((80, 24));
+        assert_eq!(focus_handle(&mut app), handle);
+        assert!(press(&mut app, KeyCode::Home));
+        assert_eq!(events.get(), 1);
+    }
+}
+
+#[test]
+fn long_scroll_area_leaves_room_for_the_following_vertical_split() {
+    for new_app in [Mikui::new, retained_app] {
+        let mut area = ScrollArea::new();
+        for i in 0..30 {
+            area = area.child(Button::new(format!("Row {i}")));
+        }
+        let mut app = new_app()
+            .unwrap()
+            .child(area)
+            .child(split(ResizableOrientation::Vertical, 7));
+        let size = (80, 24);
+        app.handle_resize(size);
+        let handle = focus_handle(&mut app);
+        let output = frame(&app, size);
+        assert!(row(&output, 13).contains("Row 11"));
+        assert!(row(&output, 14).contains("[1/3]"));
+        assert_eq!(row(&output, 18), format!("  {}", "═".repeat(76)));
+        assert!(row(&output, 19).contains("Right pane"));
+        assert!(press(&mut app, KeyCode::End));
+        assert_eq!(
+            ConsoleResizable::sizes(app.core.tree(), handle),
+            Some([70.0, 30.0])
+        );
+        assert!(row(&frame(&app, size), 19).contains('═'));
+    }
+}
+
+#[test]
 fn collapsed_pane_controls_leave_focus_and_return_with_the_same_identity() {
     let model = Resizable::new(
         ResizableOrientation::Horizontal,
