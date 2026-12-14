@@ -1,4 +1,4 @@
-use mikui_core::components::{Button, LowerToTree, Mikui, ScrollArea, Text, View};
+use mikui_core::components::{Button, Combobox, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
 use mikui_runtime::{ClassParseError, NodeId, NodeKind};
 use mikui_wgpu::WgpuApp;
@@ -38,6 +38,31 @@ macro_rules! recipe {
     };
 }
 
+fn comboboxes() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Project framework").variant(TextVariant::Label))
+        .child(
+            Combobox::new("Project framework")
+                .placeholder("Search frameworks...")
+                .empty_message("No matching frameworks")
+                .item("Leptos")
+                .item_disabled("Dioxus")
+                .item("Yew")
+                .item("Sycamore")
+                .item("React")
+                .item("Svelte")
+                .item("Vue")
+                .item("Solid")
+                .value(2),
+        )
+        .child(
+            Combobox::new("Unavailable")
+                .placeholder("Disabled")
+                .disabled(true),
+        )
+}
+
 static GROUPS: &[Group] = &[
     Group {
         name: "Actions",
@@ -59,6 +84,11 @@ static GROUPS: &[Group] = &[
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),
+            Entry {
+                id: "combobox",
+                label: "Combobox",
+                preview: Preview::Recipe(comboboxes),
+            },
             recipe!("slider", "Slider", sliders),
             recipe!("textarea", "Textarea", textareas),
         ],
@@ -328,6 +358,44 @@ mod tests {
             panic!("expected selection")
         };
         assert_eq!(next.id, "toast");
+    }
+
+    #[test]
+    fn sidebar_switch_from_combobox_to_kbd_removes_the_editor() {
+        use mikui_runtime::interact::{press, Selector};
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let core = Rc::clone(app.core().unwrap());
+        let mut select = |app: &mut WgpuApp, label, id| {
+            press(core.borrow().tree(), Selector::Label(label)).unwrap();
+            let Event::Select(next) = selection.take().unwrap() else {
+                panic!("expected selection")
+            };
+            assert_eq!(next.id, id);
+            assert!(catalogue.select(app, next).unwrap());
+            assert!(app.update_frame());
+        };
+        select(&mut app, "Combobox", "combobox");
+        let editor = app
+            .hit_test_entries()
+            .iter()
+            .find(|hit| {
+                !hit.disabled
+                    && matches!(
+                        core.borrow().tree().get(hit.node).unwrap().kind,
+                        NodeKind::TextField(_)
+                    )
+            })
+            .unwrap()
+            .node;
+        assert!(app.focus_node(editor));
+        select(&mut app, "Kbd", "kbd");
+        assert!(core.borrow().tree().get(editor).is_none());
+        assert_ne!(app.focused_node(), Some(editor));
+        assert!(!app.hit_test_entries().iter().any(|hit| hit.node == editor));
     }
 
     #[test]
@@ -670,6 +738,20 @@ mod tests {
             }
             if let Some((_, previous)) = previous {
                 assert!(core.tree().get(previous).is_none());
+            }
+            if entry.id == "combobox" {
+                let fields: Vec<_> = app
+                    .hit_test_entries()
+                    .iter()
+                    .filter(|hit| {
+                        matches!(
+                            core.tree().get(hit.node).map(|node| &node.kind),
+                            Some(mikui_runtime::NodeKind::TextField(_))
+                        )
+                    })
+                    .map(|hit| hit.disabled)
+                    .collect();
+                assert_eq!(fields, [false, true]);
             }
             if entry.id == "resizable" {
                 assert!(app

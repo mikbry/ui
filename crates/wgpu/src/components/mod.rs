@@ -175,6 +175,8 @@ pub use dialog::{dialog, titled_dialog};
 pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub(crate) use menu::menu_row_height;
 pub use menu::{menu_rows, MenuRow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use overlay_binding::{OverlayBinding, RouteDismissal};

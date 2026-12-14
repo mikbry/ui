@@ -108,7 +108,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
 | dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
-| combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
+| combobox | `components::Combobox` using headless `Combobox` (#276) | Yes | Yes | None | Yes |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
@@ -147,8 +147,13 @@ Qualifications and evidence:
 - **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
-  exercises the ordinary DOM renderer. Native WGPU, WebGPU canvas, console,
-  and pinned visual comparison remain open.
+  exercises the ordinary DOM renderer. Run `cargo run -p components -- combobox`
+  for the [retained native editor and popup](../../crates/wgpu/src/app/combobox.rs).
+  The [native tests](../../crates/wgpu/src/app/combobox/tests.rs) cover keyboard,
+  pointer, committed IME input and GPU readback with Slug and bitmap text.
+  The [Console showcase](../console-showcase/README.md#combobox) includes grouped
+  and direct examples with [PTY checks](../../crates/console/tests/retained_combobox_pty.py).
+  WebGPU canvas and pinned visual comparison remain open.
 - **Menubar (#1034)** uses the [shared builder](../../crates/core/src/components/menubar.rs)
   and [headless state](../../crates/core/src/headless/menubar.rs). The
   [grouped web showcase check](../web-showcase/README.md#menubar-browser-check)
