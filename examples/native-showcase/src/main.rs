@@ -89,6 +89,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(mikui_core::components::Text::new("Progress"))
                 .child(shadcn_parity::progress(false)),
         )
+        .child(showcase_common::popover_section())
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -198,16 +199,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .item("Components")
         .item("Settings")
         .on_select(|index| println!("Navigation item {} activated", index + 1));
-    let content = View::new()
-        .class("flex flex-col flex-1")
-        .child(showcase_root())
-        .child(
-            View::new().class("border-t px-4 py-2").child(
-                Button::new("Toggle theme")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move || theme_toggle_flag.set(true)),
-            ),
-        );
+    let page = if std::env::args().any(|arg| arg == "--popover") {
+        mikui_core::components::ScrollArea::new()
+            .class("flex-1")
+            .child(showcase_common::popover_section())
+    } else {
+        showcase_root()
+    };
+    let content = View::new().class("flex flex-col flex-1").child(page).child(
+        View::new().class("border-t px-4 py-2").child(
+            Button::new("Toggle theme")
+                .variant(ButtonVariant::Outline)
+                .on_press(move || theme_toggle_flag.set(true)),
+        ),
+    );
     let app = app.with_sidebar(mikui::WgpuSidebar::new("Navigation", navigation, content));
 
     #[cfg(feature = "slug")]
@@ -290,7 +295,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn retained_showcase_projects_the_shared_menubar() {
+    fn retained_showcase_projects_the_shared_menubar_and_popover() {
         let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
@@ -307,6 +312,9 @@ mod tests {
         assert!(app.scroll_area_by(page, f32::MAX));
 
         let core = app.core().unwrap().borrow();
+        assert!(app.hit_test_entries().iter().any(|entry| {
+            mikui_core::components::popover::Parts::for_trigger(core.tree(), entry.node).is_some()
+        }));
         let bar = core
             .tree()
             .nodes()

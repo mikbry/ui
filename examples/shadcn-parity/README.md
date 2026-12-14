@@ -106,7 +106,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
 | hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
-| dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
+| dropdown-menu | Headless `Dropdown` and overlay bindings | None | None | None | None |
+| popover | [`Popover`](../../docs/popover.md) with an anchored, labelled panel and ordinary controls | Yes | Yes | None | Yes |
 | combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
@@ -153,9 +154,7 @@ Qualifications and evidence:
   covers keyboard and pointer navigation, disabled items, activation and
   dismissal, including focus changes between Menubar and Combobox.
 - **Building blocks excluded from component coverage:** shared headless
-  [Dropdown](../../crates/core/src/headless/dropdown.rs) and
-  [PopoverState / overlay bindings](../../crates/core/src/overlay.rs)
-  require host composition on all four backend paths. The shared
+  [Dropdown](../../crates/core/src/headless/dropdown.rs) requires host composition. The shared
   [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
   a flat selection list; its backend renderers do not make it a Menubar.
   WGPU has [dialog](../../crates/wgpu/src/components/dialog.rs),

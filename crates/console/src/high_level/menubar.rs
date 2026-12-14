@@ -363,6 +363,9 @@ impl Mikui {
     }
 
     fn move_menubar_cursor(&mut self, backwards: bool) {
+        if self.popovers.open() {
+            return self.move_popover_cursor(backwards);
+        }
         if backwards {
             self.app.select_prev(self.selectables.len());
         } else {

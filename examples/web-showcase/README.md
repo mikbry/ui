@@ -29,6 +29,13 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Popover
+
+Open the Popover card or visit [the direct preview](http://localhost:8000/?popover).
+From the repository root, run `node examples/dialog-dom/check.mjs --popover`
+after building the showcase. The check uses Chrome and Node 22+ to exercise
+both routes, keyboard focus, edits, nested dismissal and narrow placement.
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.

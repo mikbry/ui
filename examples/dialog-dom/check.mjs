@@ -5,6 +5,7 @@ import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
+import { checkPopover } from '../web-showcase/check-popover.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -16,11 +17,13 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
+  { name: 'popover', label: 'Popover', check: checkPopover },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },
 ].find(({ name }) => process.argv.includes(`--${name}`));
-const target = resolve(root, `target/${showcase?.name ?? 'dialog'}-dom-browser`);
+const build = resolve(root, process.env.MIKUI_BROWSER_TARGET || 'target');
+const target = resolve(build, `${showcase?.name ?? 'dialog'}-dom-browser`);
 await mkdir(target, { recursive: true });
 const files = showcase ? {
   '/': ['examples/web-showcase/index.html', 'text/html'],
@@ -30,8 +33,8 @@ const files = showcase ? {
   '/pkg/web_showcase_bg.wasm': ['examples/web-showcase/pkg/web_showcase_bg.wasm', 'application/wasm'],
 } : {
   '/': ['examples/dialog-dom/index.html', 'text/html'],
-  '/pkg/dialog_dom.js': ['target/dialog-dom-pkg/dialog_dom.js', 'text/javascript'],
-  '/pkg/dialog_dom_bg.wasm': ['target/dialog-dom-pkg/dialog_dom_bg.wasm', 'application/wasm'],
+  '/pkg/dialog_dom.js': [resolve(build, 'dialog-dom-pkg/dialog_dom.js'), 'text/javascript'],
+  '/pkg/dialog_dom_bg.wasm': [resolve(build, 'dialog-dom-pkg/dialog_dom_bg.wasm'), 'application/wasm'],
 };
 for (const [file] of Object.values(files)) await readFile(resolve(root, file));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -243,6 +246,26 @@ async function run() {
     await until(() => evaluate(`gestures.some(e=>e.type==='pointerup'&&e.trusted&&e.prevented)`),'dismissal release consumed at capture');
     await escape();
     checks.push('trusted secondary/interior/outside pointer geometry, gesture swallowing through reentry, no click-through');
+
+    await evaluate(`window.popoverRoot = recipe.mount_popover(document.querySelector('#content-0'));
+      window.settings = popoverRoot.querySelector('[data-slot=popover-content]');
+      window.showSettings = popoverRoot.querySelector('[data-slot=popover-trigger]');
+      recipe.open(0)`);
+    const showSettings = '#content-0 [data-slot=popover-trigger]';
+    await click(showSettings);
+    assert(await evaluate('!settings.hidden && settings.contains(document.activeElement)'));
+    await escape();
+    assert(await opened(0));
+    assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
+    await click(showSettings);
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(await opened(0), 'the popup owns the first backdrop gesture');
+    assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
+    await evaluate('recipe.unmount_popup(popoverRoot)');
+    await escape();
+    assert(!await opened(0));
+    checks.push('Popover restores focus and leaves the containing Dialog open');
 
     await evaluate(`window.modalBar=recipe.mount_menubar(document.querySelector('#content-0'));
       window.modalMenu=modalBar.querySelector('[role=menu]');

@@ -245,6 +245,39 @@ impl LayoutResult {
         self.order.splice(parent_index + 1..parent_index + 1, ids);
     }
 
+    /// Measure a single-child overlay outside page flow. Record the panel's
+    /// visible bounds as well as its body so accessibility can walk the same
+    /// subtree. The trigger immediately precedes the panel in source order.
+    pub fn insert_overlay(
+        &mut self,
+        tree: &AppTree,
+        measure: &dyn LeafMeasure,
+        viewport_width: f32,
+        (trigger, panel): (NodeId, NodeId),
+        width: f32,
+        place: impl FnOnce(Size) -> Rect,
+    ) {
+        let Some(index) = self.order.iter().position(|&id| id == trigger) else {
+            return;
+        };
+        let Some(node) = tree.get(panel) else { return };
+        let &[body] = node.children.as_slice() else {
+            return;
+        };
+        if self.rects.contains_key(&panel) {
+            return;
+        }
+        let computed =
+            layout_subtree_forced_width(tree, measure, viewport_width, body, width, None);
+        let rect = place(computed.size);
+        let start = self.order.len();
+        self.order.push(panel);
+        self.rects.insert(panel, rect);
+        flatten(body, &computed, rect.origin, self);
+        self.rects.insert(body, rect);
+        self.order[index + 1..].rotate_left(start - index - 1);
+    }
+
     /// Shift `id`'s already-computed rect by `offset`, if it has one.
     /// `compute_layout` itself has no notion of scroll offset — a
     /// `ScrollArea`'s live offset is host-side view state (#328), applied

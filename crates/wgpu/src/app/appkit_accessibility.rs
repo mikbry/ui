@@ -88,6 +88,7 @@ impl Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PressRoute {
     Button(ActionId),
+    Popover(ActionId),
     Checkbox,
     Sidebar(ActionId),
     Navigation,
@@ -95,6 +96,7 @@ enum PressRoute {
 
 enum Dispatch {
     Focus(NodeId),
+    PopoverPress(NodeId),
     Press(LocalAction),
     CheckboxPress(NodeId),
     SidebarPress(NodeId),
@@ -332,6 +334,7 @@ impl Published {
                     tree.actions().get(action).cloned().map(Dispatch::Press)
                 }
                 PressRoute::Checkbox => Some(Dispatch::CheckboxPress(source)),
+                PressRoute::Popover(_) => Some(Dispatch::PopoverPress(source)),
                 PressRoute::Sidebar(_) => Some(Dispatch::SidebarPress(source)),
                 PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
             },
@@ -372,6 +375,7 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             };
             return handler.is_none_or(|handler| invoke_handler(app, handler));
         }
+        Some(Dispatch::PopoverPress(node)) => return app.borrow_mut().activate_popover(node),
         Some(Dispatch::SidebarPress(node)) => return app.borrow_mut().activate_sidebar(node),
         Some(Dispatch::NavigationPress(node)) => {
             let mut app = app.borrow_mut();
@@ -501,8 +505,11 @@ fn press_route(
     if hit.action != Some(action) || tree.actions().get(action).is_none() {
         return None;
     }
-    // Keep validating the button's action identity, but the mounted Sidebar
-    // owns the state change, just as it does for keyboard and pointer input.
+    // Keep validating the action identity for retained triggers. Their
+    // owners handle the state change just as for keyboard and pointer input.
+    if mikui_core::components::popover::Parts::for_trigger(tree, hit.node).is_some() {
+        return Some(PressRoute::Popover(action));
+    }
     if app
         .sidebar
         .as_ref()
@@ -537,7 +544,10 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Custom { .. }, _) if menu_bar => AccessibilityRole::Group,
-            (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
+            (NodeKind::Custom { type_name, .. }, AccessRole::Generic)
+                if panel == Some(source)
+                    || type_name == mikui_core::components::popover::TYPE_NAME =>
+            {
                 AccessibilityRole::Group
             }
             (NodeKind::ScrollArea(_), AccessRole::ScrollView)
@@ -723,6 +733,68 @@ mod tests {
             true
         })
         .unwrap();
+    }
+
+    #[test]
+    fn popover_press_publishes_only_the_open_editors_committed_value_and_focus() {
+        use mikui_core::components::{Popover, TextField};
+        use winit::event::Ime;
+
+        let core =
+            Mikui::new().child(Popover::new("Show", "Settings").child(TextField::new("abc")));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let frame = |previous: Option<&Published>, action: Option<Dispatch>| {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    if action.is_some() {
+                        assert!(dispatch_action(&app, action));
+                    }
+                },
+            );
+            plan(&app.borrow(), previous, walk.unwrap()).unwrap()
+        };
+        let initial = frame(None, None);
+        assert!(initial.values.is_empty());
+        let trigger = initial.nodes.iter().find(|node| node.pressable).unwrap().id;
+        let press = |published: &Published| {
+            published
+                .resolve_action(&app.borrow(), trigger, AccessibilityAction::Press)
+                .unwrap()
+        };
+        let open = frame(Some(&initial.published), Some(press(&initial.published)));
+        let editor = open.focus.unwrap();
+        assert_eq!(
+            open.values[&editor],
+            AccessibilityValue::TextField("abc".into())
+        );
+        {
+            let mut app = app.borrow_mut();
+            let field = app.text_field_ime_target().unwrap().0;
+            assert_eq!(app.focused_node(), Some(field));
+            app.ime_target = Some(field);
+            app.apply_text_field_ime(Ime::Enabled);
+            assert!(app.apply_text_field_ime(Ime::Preedit("X".into(), Some((1, 1)))));
+        }
+        let composing = frame(Some(&open.published), None);
+        assert_eq!(composing.values, open.values);
+        assert_eq!(composing.focus, Some(editor));
+        let closed = frame(
+            Some(&composing.published),
+            Some(press(&composing.published)),
+        );
+        assert_eq!(closed.focus, Some(trigger));
+        assert!(closed.values.is_empty());
+        assert!(app.borrow().preedit.is_none());
+        assert!(app.borrow().text_field_ime_target().is_none());
+        assert!(closed
+            .published
+            .resolve_action(&app.borrow(), editor, AccessibilityAction::Focus)
+            .is_none());
     }
 
     #[test]

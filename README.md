@@ -367,6 +367,7 @@ Experience Mik/ui across different platforms and languages:
 ```bash
 cargo run -p components -- button
 cargo run -p components -- menubar
+cargo run -p components -- popover
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
@@ -377,6 +378,9 @@ cargo run -p components -- --check button
 
 The left sidebar switches the preview. Use `--check` to validate a selection
 without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+
+The [Popover example](docs/popover.md) includes an editable width, a checkbox,
+and a nested height panel in the native, DOM, and Console catalogues.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.

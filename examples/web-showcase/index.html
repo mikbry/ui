@@ -97,6 +97,12 @@
         import init, { set_resizable_preview_visible, set_toast_preview, show_toast } from './pkg/web_showcase.js';
         
         async function run() {
+            if (location.search === '?popover') {
+                for (const section of document.querySelectorAll('body > section, body > details')) {
+                    section.remove();
+                }
+                return init();
+            }
             await init();
             const preview = document.getElementById('resizable-preview');
             const update = () => set_resizable_preview_visible(preview.open);

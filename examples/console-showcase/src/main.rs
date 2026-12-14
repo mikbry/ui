@@ -7,6 +7,11 @@ mod toast;
 use showcase_common::create_showcase_ui_with_section;
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--popover") {
+        return mikui_console::Mikui::new()?
+            .child(showcase_common::popover_section())
+            .run_retained();
+    }
     if std::env::args().nth(1).as_deref() == Some("--data-table") {
         return data_table::run();
     }

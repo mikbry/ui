@@ -547,6 +547,7 @@ pub(crate) struct PreeditPaint<'a> {
 
 #[derive(Default)]
 pub(crate) struct WalkPaint<'a> {
+    pub popovers: Option<&'a mikui_core::components::popover::Popovers>,
     pub preedit: Option<PreeditPaint<'a>>,
     // Only the retained native app can own the trigger strip and its popup.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1785,7 +1786,9 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
 fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
     match type_name {
         crate::sidebar::PANEL => crate::sidebar::is_mobile(type_name, props),
-        "tooltip" | mikui_core::components::ToastViewport::TYPE_NAME => true,
+        "tooltip"
+        | mikui_core::components::popover::TYPE_NAME
+        | mikui_core::components::ToastViewport::TYPE_NAME => true,
         "badge" => props
             .get("overlay")
             .and_then(|v| v.as_bool())
@@ -1976,6 +1979,7 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
         cache,
         supports_disabled_layers,
         WalkPaint {
+            popovers: None,
             preedit,
             #[cfg(not(target_arch = "wasm32"))]
             menubars: None,
@@ -2520,6 +2524,7 @@ fn walk_app_tree_inner(
         cache,
         supports_disabled_layers,
         WalkPaint {
+            popovers: None,
             preedit,
             #[cfg(not(target_arch = "wasm32"))]
             menubars: None,
@@ -2547,6 +2552,7 @@ fn walk_app_tree_inner_with_snapshot(
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
     WalkPaint {
+        popovers,
         preedit,
         #[cfg(not(target_arch = "wasm32"))]
         menubars,
@@ -2770,6 +2776,108 @@ fn walk_app_tree_inner_with_snapshot(
                 });
             }
         }
+
+        // The trigger has already been translated and clipped by its scroll
+        // ancestors. Paint each panel *after* those clips, in opening order.
+        let mut panels = popovers
+            .into_iter()
+            .flat_map(|owner| owner.panels())
+            .peekable();
+        while let Some(parts) = panels.next() {
+            use mikui_core::{components::popover, geometry as geo};
+            let Some(anchor) = ctx
+                .hits
+                .iter()
+                .find(|hit| hit.node == parts.trigger)
+                .filter(|hit| {
+                    let viewport = Rect::new(Point::new(0.0, 0.0), options.viewport);
+                    let visible = hit
+                        .rect
+                        .intersect(hit.clip_rect.unwrap_or(viewport))
+                        .intersect(viewport);
+                    visible.size.width > 0.0 && visible.size.height > 0.0
+                })
+                .map(|h| h.rect)
+            else {
+                break;
+            };
+            let Some(body) = tree.get(parts.body) else {
+                break;
+            };
+            let width = viewport.width.min(288.0);
+            layout_result.insert_overlay(
+                tree,
+                &registered_measure,
+                viewport.width,
+                (parts.trigger, parts.panel),
+                width,
+                |size| {
+                    let placed = popover::place(
+                        geo::Rect::new(
+                            geo::Point::new(anchor.origin.x, anchor.origin.y),
+                            geo::Size::new(anchor.size.width, anchor.size.height),
+                        ),
+                        geo::Size::new(size.width, size.height),
+                        geo::Size::new(viewport.width, viewport.height),
+                        4.0,
+                    );
+                    mikui_layout::Rect::new(
+                        mikui_layout::Point::new(placed.origin.x, placed.origin.y),
+                        mikui_layout::Size::new(placed.size.width, placed.size.height),
+                    )
+                },
+            );
+            let Some(rect) = node_rect(&layout_result, parts.body) else {
+                break;
+            };
+            // Keep the focused control visible on short windows.
+            let target = panels
+                .peek()
+                .map(|next| next.trigger)
+                .or(options.focused_node);
+            if let Some(focus) = target
+                .filter(|&id| parts.contains(tree, id))
+                .and_then(|id| node_rect(&layout_result, id))
+            {
+                let offset = (focus.height_end() - rect.height_end() + 4.0).max(0.0);
+                if offset > 0.0 {
+                    let ids: Vec<_> = layout_result
+                        .iter()
+                        .map(|(id, _)| id)
+                        .filter(|&id| {
+                            id != parts.panel && id != parts.body && parts.contains(tree, id)
+                        })
+                        .collect();
+                    for id in ids {
+                        layout_result.translate(id, mikui_layout::Point::new(0.0, -offset));
+                    }
+                }
+            }
+            let start = ctx.hits.len();
+            ctx.scene.push_clip(rect);
+            let result = render_card(
+                tree,
+                body,
+                &mut ctx,
+                &WalkLayout {
+                    geometry: &layout_result,
+                    text_measure: &measure,
+                    labels,
+                },
+                rect,
+                &mut layouts,
+                None,
+                &mut stats,
+            );
+            ctx.scene.pop_clip();
+            result?;
+            for hit in &mut ctx.hits[start..] {
+                hit.clip_rect = Some(
+                    hit.clip_rect
+                        .map_or(rect, |existing| rect.intersect(existing)),
+                );
+            }
+        }
     }
 
     if let Some(snapshot) = snapshot {
@@ -2839,7 +2947,7 @@ fn walk_children(
         // discipline #437 established for `Input`'s font size.
         if node.resolved.at_viewport(ctx.viewport_width).hidden
             || matches!(&node.kind, NodeKind::Custom { type_name, props }
-                if crate::sidebar::is_mobile(type_name, props))
+                if type_name == mikui_core::components::popover::TYPE_NAME || crate::sidebar::is_mobile(type_name, props))
         {
             continue;
         }

@@ -46,6 +46,13 @@ static GROUPS: &[Group] = &[
             recipe!("toggle", "Toggle", toggles),
             recipe!("toggle-group", "Toggle Group", toggle_groups),
             Entry {
+                id: "popover",
+                label: "Popover",
+                preview: Preview::Recipe(|| {
+                    View::new().child(showcase_common::dimensions_popover())
+                }),
+            },
+            Entry {
                 id: "menubar",
                 label: "Menubar",
                 preview: Preview::Recipe(|| View::new().child(showcase_common::document_menubar())),

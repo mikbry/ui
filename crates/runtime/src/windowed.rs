@@ -283,14 +283,32 @@ impl AppTree {
         build: &BuildRow,
     ) -> (NodeId, Result<(), ClassParseError>) {
         let row = self.push_view_unchecked(area, StyleClass::default());
+        let result = self.with_owned_actions(row, |tree| build(tree, row, index));
+        (row, result)
+    }
+
+    /// Retire callbacks allocated during construction with their owning
+    /// subtree. Nested scopes own their own allocations. This also covers
+    /// Custom controls whose action IDs are opaque to the runtime.
+    pub fn with_owned_actions<T>(
+        &mut self,
+        owner: NodeId,
+        build: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         let previous = self.actions_mut().row_allocations.replace(Vec::new());
-        let result = build(self, row, index);
+        let result = build(self);
         let actions = std::mem::replace(&mut self.actions_mut().row_allocations, previous)
             .unwrap_or_default();
-        if !actions.is_empty() {
-            self.row_actions.insert(row, actions);
+        if self.get(owner).is_none() {
+            // A builder can roll back its own subtree before returning.
+            // No future removal will drain actions for that generation.
+            for action in actions {
+                self.actions_mut().remove(action);
+            }
+        } else if !actions.is_empty() {
+            self.row_actions.entry(owner).or_default().extend(actions);
         }
-        (row, result)
+        result
     }
 
     pub(crate) fn remove_windowed_row(&mut self, area: NodeId, row: NodeId) {
@@ -317,6 +335,31 @@ impl AppTree {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn nested_rollback_releases_only_the_retired_owners_actions() {
+        let mut tree = AppTree::new();
+        let outer = tree.push_view(tree.root(), "").unwrap();
+        let before = tree.with_owned_actions(outer, |tree| tree.actions_mut().register_remote());
+        let (after, replacement) = tree.with_owned_actions(outer, |tree| {
+            let inner = tree.push_view(outer, "").unwrap();
+            let retired = tree.with_owned_actions(inner, |tree| {
+                let id = tree.actions_mut().register_remote();
+                tree.remove_node(inner);
+                id
+            });
+            assert!(!tree.actions().contains(retired));
+            let replacement = tree.push_view(tree.root(), "").unwrap();
+            let live =
+                tree.with_owned_actions(replacement, |tree| tree.actions_mut().register_remote());
+            assert_eq!(live.index(), retired.index());
+            (tree.actions_mut().register_remote(), live)
+        });
+        assert!(tree.actions().contains(before) && tree.actions().contains(after));
+        tree.remove_node(outer);
+        assert!(!tree.actions().contains(before) && !tree.actions().contains(after));
+        assert!(tree.actions().contains(replacement));
+    }
 
     #[test]
     fn issue_275_focus_metadata_skips_text_only_indices_without_mounting_probes() {

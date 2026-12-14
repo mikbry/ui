@@ -1250,6 +1250,32 @@ pub(crate) fn walk_tree_with_size(
     stats
 }
 
+/// Project an open panel separately from the page's scroll window.
+pub(crate) fn popover_rows(
+    tree: &AppTree,
+    body: NodeId,
+    width: usize,
+    controls: &mut Vec<Selectable>,
+) -> Vec<Line> {
+    let mut rows = Vec::new();
+    let mut stats = ScrollStats {
+        term_width: width,
+        ..Default::default()
+    };
+    walk_children(
+        tree,
+        &[body],
+        &mut rows,
+        controls,
+        None,
+        None,
+        &mut stats,
+        RowStyle::default(),
+    );
+    rows.retain(|line| !matches!(line, Line::Spacer));
+    rows
+}
+
 /// Materialize the requested page of each visible top-level lazy collection
 /// before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
 /// [`ScrollWindow`] for both calls. A row factory error leaves that
@@ -1617,6 +1643,8 @@ fn walk_children(
                 layout.push(dim_if_transparent(line, opacity));
                 layout.push(Line::Spacer);
             }
+            NodeKind::Custom { type_name, .. }
+                if type_name == mikui_core::components::popover::TYPE_NAME => {}
             NodeKind::Custom { type_name, props }
                 if type_name == mikui_core::components::menubar::TYPE_NAME =>
             {
@@ -2160,6 +2188,30 @@ pub(crate) fn clip_resize_rows(
 impl Line {
     fn has_divider(&self, index: usize) -> bool {
         matches!(self, Self::ResizeRow(row) if row.has_divider(index))
+    }
+
+    pub(crate) fn control_index(&self) -> Option<usize> {
+        match self {
+            Self::Button(i)
+            | Self::TextField(i)
+            | Self::Checkbox(i)
+            | Self::Toggle(i)
+            | Self::Textarea(i, _)
+            | Self::InputOtp(i)
+            | Self::Select(i)
+            | Self::RadioGroup(i)
+            | Self::SegmentedSelect(i)
+            | Self::Slider(i)
+            | Self::Tabs(i)
+            | Self::DisclosureTrigger(i)
+            | Self::AlertDialogTrigger(i)
+            | Self::ContextMenuTrigger(i)
+            | Self::CommandQuery(i)
+            | Self::MenuListItem(i)
+            | Self::HoverCardTrigger(i) => Some(*i),
+            Self::Menubar { index, .. } => *index,
+            _ => None,
+        }
     }
 
     fn remap_indices(&mut self, remap: &mut impl FnMut(usize) -> usize) {

@@ -12,6 +12,17 @@ use wasm_bindgen::prelude::*;
 
 pub fn run_showcase() -> Result<(), JsValue> {
     web_sys::console::log_1(&"mikui: Creating web app...".into());
+    if web_sys::window()
+        .is_some_and(|window| window.location().search().as_deref() == Ok("?popover"))
+    {
+        mikui::run!(
+            || Ok::<_, mikui::MikuiError>(
+                mikui::Mikui::new()?.child(showcase_common::popover_section())
+            ),
+            web
+        )?;
+        return Ok(());
+    }
     mikui::run!(create_showcase_ui, web)?;
     #[cfg(target_arch = "wasm32")]
     data_table::mount()?;

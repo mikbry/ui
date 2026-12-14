@@ -2,8 +2,10 @@
 mod combobox;
 pub mod data_table;
 mod menubar;
+mod popover;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
+pub use popover::{dimensions_popover, popover_section};
 
 use mikui::prelude::*;
 use mikui_core::components::{
@@ -32,14 +34,18 @@ trait ShowcasePreviews {
 
 impl ShowcasePreviews for View {
     fn with_previews(self, section: Option<Card>) -> Self {
-        #[cfg(any(feature = "web", feature = "console"))]
-        let self_with_preview = self.child(menubar_section());
-        #[cfg(not(any(feature = "web", feature = "console")))]
-        let self_with_preview = self;
-        match section {
-            Some(card) => self_with_preview.child(card),
-            None => self_with_preview,
+        let mut previews = self;
+        if cfg!(any(feature = "web", feature = "console")) {
+            previews = previews.child(menubar_section());
         }
+        // Keep the Console Data Table launcher immediately after Menubar.
+        if let Some(card) = section {
+            previews = previews.child(card);
+        }
+        if cfg!(any(feature = "web", feature = "console")) {
+            previews = previews.child(popover_section());
+        }
+        previews
     }
 }
 
@@ -710,7 +716,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_the_document_menubar_on_web_and_console() {
+    fn grouped_showcase_adds_menubar_and_popover_on_web_and_console() {
         let app = CoreMikui::new().child(View::new().with_previews(None));
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
@@ -721,7 +727,13 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 1);
+        assert_eq!(group.children.len(), 2);
+        let popup_card = tree.get(group.children[1]).unwrap();
+        let content = tree.get(popup_card.children[0]).unwrap();
+        let popup = tree.get(content.children[1]).unwrap();
+        assert!(
+            mikui_core::components::popover::Parts::for_trigger(tree, popup.children[0]).is_some()
+        );
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(

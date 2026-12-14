@@ -30,6 +30,7 @@ use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
 use crate::terminal_text::column_width;
 
 mod menubar;
+mod popover;
 #[cfg(test)]
 mod retained_tests;
 mod toast;
@@ -87,6 +88,7 @@ pub struct Mikui {
     editing: bool,
     retained_layout: Option<RetainedLayout>,
     menubars: menubar::Menubars,
+    popovers: popover::Panels,
     toast: toast::ToastOverlay,
 }
 
@@ -104,6 +106,7 @@ impl Mikui {
             editing: false,
             retained_layout: None,
             menubars: menubar::Menubars::default(),
+            popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
     }
@@ -125,6 +128,7 @@ impl Mikui {
             editing: false,
             retained_layout: None,
             menubars: menubar::Menubars::default(),
+            popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
     }
@@ -229,7 +233,9 @@ impl Mikui {
             // An action can mount the first bar while it is clipped. Subscribe
             // before sampling size so a resize cannot race the blocking read.
             #[cfg(windows)]
-            if !terminal.input.watches_resize() && (self.has_menubar() || self.toast.mounted()) {
+            if !terminal.input.watches_resize()
+                && (self.has_menubar() || self.has_popover() || self.toast.mounted())
+            {
                 terminal.input.watch_resize()?;
             }
             let current_size = self.app.renderer().size();
@@ -248,7 +254,7 @@ impl Mikui {
             }
             terminal.set_reporting(
                 self.toast.needs_focus_events(),
-                self.menubars.needs_mouse() || self.toast.has_controls(),
+                self.menubars.needs_mouse() || self.has_popover() || self.toast.has_controls(),
             )?;
 
             let Some(input) = menubar::read_input(
@@ -288,6 +294,7 @@ impl Mikui {
                 Event::Mouse(mouse) => {
                     if !self.toast.mouse(mouse)
                         && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                        && !self.popover_press(mouse.column, mouse.row)
                     {
                         self.handle_menubar_click(mouse.column, mouse.row);
                     }
@@ -402,6 +409,7 @@ impl Mikui {
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
                 Event::Key(key) if self.toast.key(key) => {}
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
+                Event::Key(key) if self.popover_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
@@ -535,6 +543,9 @@ impl Mikui {
     /// precompute (it always returns `None` for a `Toggle`, see that
     /// method's doc).
     fn activate_selected(&mut self) {
+        if self.activate_popover() {
+            return;
+        }
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
             return;
         };
@@ -1285,7 +1296,7 @@ impl Mikui {
             .as_mut()
             .and_then(|cache| cache.build(self.core.tree(), (width, height)));
         let retained_rows = cached.is_some();
-        let (layout, selectables, stats) = cached.unwrap_or_else(|| {
+        let (mut layout, mut selectables, stats) = cached.unwrap_or_else(|| {
             build_layout_for_height(
                 self.core.tree_mut(),
                 self.app.scroll_pages(),
@@ -1294,6 +1305,13 @@ impl Mikui {
                 resize_focus,
             )
         });
+        self.popovers.project(
+            self.core.tree(),
+            &mut layout,
+            &mut selectables,
+            (width, height),
+            selected_identity,
+        );
         let area_ids: Vec<mikui_runtime::NodeId> = stats
             .total_pages_per_area
             .iter()
@@ -1413,7 +1431,7 @@ impl Mikui {
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
-        if interactive && self.toast.mounted() {
+        if interactive && (self.toast.mounted() || self.popovers.open()) {
             let frame = self.interactive_frame(size)?;
             for (row, spans) in frame.rows.iter().enumerate() {
                 let visible = crate::renderer::visible_spans(spans, size.0.saturating_sub(1));
@@ -1479,6 +1497,9 @@ impl Mikui {
                 (Some(bar), _) => menubar::instructions(&bar.model, width),
                 (_, Some(Selectable::ResizeHandle(handle))) => {
                     resize_footer(handle.orientation, width)
+                }
+                _ if self.popovers.open() && !self.editing => {
+                    "↑↓ Move | Enter Edit | Space Activate | Esc Close".to_owned()
                 }
                 _ => footer_instructions(
                     self.editing,

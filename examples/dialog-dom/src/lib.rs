@@ -2,7 +2,7 @@
 mod drawer;
 
 use mikui_core::{
-    components::{Combobox, Menubar, MenubarMenu, Mikui},
+    components::{Combobox, Menubar, MenubarMenu, Mikui, Popover, TextField},
     geometry::{Point, Rect, Size},
     headless::DialogCloseReason,
     overlay::{DismissOn, OverlayEntry, OverlayStack},
@@ -18,6 +18,15 @@ use std::{
 };
 use wasm_bindgen::{prelude::*, JsCast};
 use web_sys::Element;
+
+#[wasm_bindgen]
+pub fn mount_popover(parent: &Element) -> Result<Element, JsValue> {
+    mount_popup(
+        parent,
+        Mikui::new()
+            .child(Popover::new("Show settings", "Settings").child(TextField::new("Sample"))),
+    )
+}
 
 #[wasm_bindgen]
 pub fn mount_menubar(parent: &Element) -> Result<Element, JsValue> {

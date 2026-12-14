@@ -327,9 +327,9 @@ thread_local! {
         });
 }
 
-const TAB_CANDIDATES: &str = ":is(a[href], area[href], button, input, select, textarea, iframe, summary, audio[controls], video[controls], [tabindex], [contenteditable]:not([contenteditable=false])):not(:disabled)";
+pub(super) const TAB_CANDIDATES: &str = ":is(a[href], area[href], button, input, select, textarea, iframe, summary, audio[controls], video[controls], [tabindex], [contenteditable]:not([contenteditable=false])):not(:disabled)";
 
-fn tabbable(element: &Element) -> Option<web_sys::HtmlElement> {
+pub(super) fn tabbable(element: &Element) -> Option<web_sys::HtmlElement> {
     let html = element.dyn_ref::<web_sys::HtmlElement>()?;
     let index = html.tab_index();
     if (index < 0 && (html.has_attribute("tabindex") || !html.is_content_editable()))
