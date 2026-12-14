@@ -46,7 +46,8 @@ def gpu_commands(backend, lanes=('slug', 'bitmap')):
                             ('precision', 'precision_embedded_gpu')]:
             plan.append((f'{backend}-{label}-{lane}', [*base, name, '--', '--nocapture', '--test-threads=1']))
         if backend == 'lavapipe':
-            plan.append((f'{backend}-full-{lane}', [*base, '--', '--test-threads=1']))
+            # The full suite includes retained WgpuApp readbacks.
+            plan.append((f'{backend}-full-{lane}', [*base, '--features', 'winit', '--', '--test-threads=1']))
         release = [base[0], base[1], '--release', *base[2:]]
         plan.append((f'{backend}-quality-{lane}', [*release, 'compare_host_region_quality', '--', '--ignored', '--nocapture', '--test-threads=1']))
         if backend == 'metal':

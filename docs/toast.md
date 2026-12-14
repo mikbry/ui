@@ -115,10 +115,11 @@ advance these checks. The smoke fails if the rows never appear before
 expiry or if the remaining presentations stall.
 
 The separate offscreen GPU readback checks pixels without presenting a window.
+The bitmap command enables `winit` explicitly because the test drives `WgpuApp`.
 
 ```sh
 cargo test --locked -p mikui-wgpu --features offscreen --lib retained_toast_real_adapter_readback -- --ignored --nocapture
-cargo test --locked -p mikui-wgpu --no-default-features --features offscreen --lib retained_toast_real_adapter_readback -- --ignored --nocapture
+cargo test --locked -p mikui-wgpu --no-default-features --features offscreen,winit --lib retained_toast_real_adapter_readback -- --ignored --nocapture
 ```
 
 ## DOM announcement lifecycle

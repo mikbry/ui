@@ -105,7 +105,8 @@ if gpu_only:
         commands.append(['cargo', 'test', '--locked', *args, '--lib',
                          'precision_embedded_gpu', '--', '--nocapture'])
         if os.uname().sysname != 'Darwin':
-            commands.append(['cargo', 'test', '--locked', *args])
+            # The full suite includes retained WgpuApp readbacks.
+            commands.append(['cargo', 'test', '--locked', *args, '--features', 'winit'])
         commands.append(['cargo', 'build', '--locked', *args, '--all-targets'])
         commands.append(['cargo', 'clippy', '--locked', *args, '--all-targets', '--', '-D', 'warnings'])
 

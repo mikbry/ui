@@ -648,8 +648,9 @@ jobs:
         # crate default, so without this flag `--features gpu-tests` would
         # additively enable it too, collapsing this step into a duplicate of
         # the explicit gpu-tests,slug step below instead of covering the
-        # bitmap-only path.
-        run: cargo test -p mikui-wgpu --no-default-features --features gpu-tests --locked -- --nocapture
+        # bitmap-only path. Keep winit explicit so the retained Sidebar and
+        # Navigation Menu readback tests are compiled in this lane too.
+        run: cargo test -p mikui-wgpu --no-default-features --features gpu-tests,winit --locked -- --nocapture
       # Slug lane GPU acceptance tests (#66) — hand-authored curve/band records
       # rendered through the same Vulkan/Lavapipe contract. Needs both the #106
       # harness (`gpu-tests`) and the adapter (`slug`).
