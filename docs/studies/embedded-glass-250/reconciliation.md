@@ -52,13 +52,14 @@ and their normalizer rejects all 18 corruption checks.
 
 ## Reproduction
 
-Use a detached worktree at the merged #807 revision for the original source
+Use a detached worktree at the reconciled PR #807 head for the original source
 and archived inputs consumed by the `artifacts` phase. Use compatible local
 Cargo caches and the existing shared heavy-validation gate for compilation.
 Compiler logs are written under `target/region-evidence/reconciled/`.
 
 ```sh
-git worktree add --detach ../embedded-glass-250-reconciliation cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc
+git fetch origin refs/pull/807/head
+git worktree add --detach ../embedded-glass-250-reconciliation b3389ff5703be6d0ea20b82a0b2c198db215c86d
 cd ../embedded-glass-250-reconciliation
 python3 docs/studies/embedded-glass-250/validate-reconciled.py heavy \
   --gate "$REGION_HEAVY_GATE" \

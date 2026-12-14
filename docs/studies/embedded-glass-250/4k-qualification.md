@@ -83,7 +83,7 @@ allows hosts to evaluate it explicitly without silently changing existing users.
 
 ## Reproduction
 
-Run in a detached worktree at the merged #827 revision so the evidence phase
+Run in a detached worktree at the measured PR #827 head so the evidence phase
 has the original qualification source and archived #807 input. Use a shared
 nonblocking `--gate` path when other heavy local validation is active, and
 compatible scoped native/Linux caches.
@@ -92,7 +92,8 @@ command is locked, with two jobs and disabled debug information/incremental
 compilation. No existing caches are deleted.
 
 ```sh
-git worktree add --detach ../embedded-glass-250-4k cb2c954f985073866c73a46be478aa5d57787ccc
+git fetch origin refs/pull/827/head
+git worktree add --detach ../embedded-glass-250-4k 8ed82af5fbbf7eaf7ccce6eaca1b1377827cb017
 cd ../embedded-glass-250-4k
 python3 docs/studies/embedded-glass-250/validate-4k.py normal
 python3 docs/studies/embedded-glass-250/validate-4k.py metal
