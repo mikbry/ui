@@ -152,7 +152,7 @@ fn disabled_or_removed_bars_release_the_cursor_and_drop_open_state() {
 
     app.core.tree_mut().remove_node(node);
     app.build_layout();
-    assert!(app.menubars.get(node).is_none());
+    assert!(!app.menubars.0.contains_key(&node));
     assert!(!screen(&app).contains("(File)"));
 }
 
@@ -166,7 +166,7 @@ fn clipping_the_bar_closes_its_popup_and_blocks_activation_until_it_returns() {
 
         app.handle_resize(size);
         let node = app.selected_menubar().unwrap();
-        assert!(app.menubars.get(node).unwrap().open_menu().is_none());
+        assert!(app.menubars.0[&node].model.open_menu().is_none());
         let clipped = screen(&app);
         assert!(!clipped.contains("[v File]"));
         assert!(!clipped.contains("> Open"));

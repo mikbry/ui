@@ -11,6 +11,11 @@ limits cannot fill 100%. It clamps a finite initial primary share to the
 range allowed by both panels. A non-finite initial share requests 50% before
 clamping. The secondary share always follows from the primary, so the two
 sizes total 100%. A split with a single feasible size is valid.
+The host can persist `sizes()` and supply the saved primary share when
+constructing the model again.
+
+Mikui's API covers two panes with percentage sizing. Automatic persistence,
+collapsible panels, and multiple dividers in a group are outside this scope.
 
 ## DOM
 
@@ -36,10 +41,71 @@ lets each panel scroll its own overflow.
   retains its DOM identity and native state. Dropping the owner releases
   capture, removes its event listeners and detaches the split.
 
-The shadcn/ui recipe supports arbitrary panel groups and additional options.
-Mikui's bounded API covers two panes with percentage sizing. Automatic
-persistence, collapsible panels, multiple dividers in a group, and native
-WGPU or Console projections are outside this delivery.
-
 Both orientations are available in the normal
 [web showcase](../examples/web-showcase/README.md).
+
+## Native WGPU
+
+Mount a split with `WgpuApp::mount_resizable` under a parent in the
+retained tree and give it a height through its layout class. The panel
+callback receives each visible panel's full bounds and paints within its
+clip. It can reuse content state across frames. Use `resizable_sizes` to
+read the current shares, including a drag preview. Removing the node
+releases its retained state.
+
+The app's native window includes each divider in its Tab order. Drag with
+a mouse or touch, or use the focused divider's axis arrows, Home and End.
+A release commits the drag. Cancellation, focus loss and changes to
+layout geometry roll back the preview. The divider takes 24 logical pixels
+and the committed shares divide the space left over. Horizontal RTL
+reverses placement, drag direction and Left/Right while keeping the
+callback's panel order primary then secondary.
+
+Open the horizontal, vertical and horizontal RTL previews from **Layout**
+in the component catalogue or launch the selection directly.
+
+```sh
+cargo run --locked -p components -- resizable
+cargo run --locked -p components -- --check resizable
+cargo run --locked -p components -- --window-smoke resizable
+```
+
+The retained app has a real-adapter rendering regression test. Add
+`--no-default-features` before `--lib` for the bitmap lane. On macOS
+both lanes require Metal.
+
+```sh
+cargo test --locked -p mikui-wgpu --features offscreen --lib resizable_retained_real_adapter_readback -- --ignored
+```
+
+### Custom scene hosts
+
+Retain a `mikui_wgpu::components::WgpuResizable<P>` alongside the two
+panel contents. `P` identifies the pointer for the lifetime of its gesture.
+Set logical bounds and the effective ancestor clip before painting or
+routing input. Use `regions().panel_clips` to clip descendant hits to
+the same visible area used by paint.
+
+Include the visible divider in the host's focus order and offer it
+primary presses ahead of overlapping descendants. Keep delivering the
+owner's moves and release outside the split and report capture
+cancellation. Route unmodified keys while the divider has focus.
+
+## Console
+
+Use `ConsoleResizable::new(model, rows, primary, secondary)` with the Console
+`Mikui` entry point. Each pane accepts a component subtree. The row count is a
+preferred height, including the divider row in a vertical split. Console
+rounds the model's percentages to terminal cells, then clips content to each
+pane. Child nodes and edited values survive divider and terminal resizes.
+
+- Select the divider with the ordinary Console navigation keys. A side-by-side
+  split takes Left and Right when focused. A stacked split takes Up and Down.
+  The other axis moves focus to the neighboring controls. Home and End reach
+  the effective bounds from both panels.
+- `.on_resize(callback)` runs after each keyboard change to the shares. A
+  terminal resize reflows the panes with the existing shares. Hosts with tree
+  access can read the shares with `ConsoleResizable::sizes(tree, node)`.
+- Dividers use the same frame output in `run()` and `run_retained()`. Run
+  `cargo run --locked -p console-showcase --bin console-showcase -- --resizable`
+  for both orientations and an editable pane.

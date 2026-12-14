@@ -28,9 +28,53 @@ use crate::{
 
 const MARGIN: usize = 4;
 
-struct MenubarState {
+#[derive(Clone, Copy)]
+struct BarLayout {
+    row: u16,
+    left: usize,
+    width: usize,
+    dimmed: bool,
+}
+
+impl BarLayout {
+    // Each pane starts at the ordinary two-cell content margin. Carry its
+    // absolute offset through nested splits for the popup and hit testing.
+    fn visit(self, line: &Line, visit: &mut impl FnMut(NodeId, Self)) {
+        match line {
+            Line::Menubar { node, dimmed, .. } => visit(
+                *node,
+                Self {
+                    dimmed: *dimmed,
+                    ..self
+                },
+            ),
+            Line::ResizeRow(split) => {
+                let [primary, secondary] = split.columns.map(usize::from);
+                if let Some(line) = split.primary.as_deref() {
+                    Self {
+                        width: primary.saturating_sub(2),
+                        ..self
+                    }
+                    .visit(line, visit);
+                }
+                if let Some(line) = split.secondary.as_deref() {
+                    Self {
+                        left: self.left + primary + 1,
+                        width: secondary.saturating_sub(2),
+                        ..self
+                    }
+                    .visit(line, visit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(super) struct MenubarState {
     menus: Value,
-    model: Menubar,
+    pub(super) model: Menubar,
+    layout: BarLayout,
     visible: bool,
 }
 
@@ -43,42 +87,43 @@ impl Menubars {
         tree: &AppTree,
         rows: impl Iterator<Item = (u16, &'a Line)>,
         focused: Option<NodeId>,
-        size: (u16, u16),
+        (width, height): (u16, u16),
     ) {
         let mut previous = std::mem::take(&mut self.0);
         for (row, line) in rows {
-            let Line::Menubar { node, .. } = line else {
-                continue;
+            let layout = BarLayout {
+                row,
+                left: MARGIN,
+                width: usize::from(width).saturating_sub(MARGIN + 1),
+                dimmed: false,
             };
-            let Some(NodeKind::Custom { props, .. }) = tree.get(*node).map(|node| &node.kind)
-            else {
-                continue;
-            };
-            let mut state = previous
-                .remove(node)
-                .filter(|state| state.menus == props["menus"])
-                .unwrap_or_else(|| MenubarState {
-                    menus: props["menus"].clone(),
-                    model: menubar::model(props),
-                    visible: false,
-                });
-            state.visible = bar_visible(row, size);
-            if focused != Some(*node) || !state.visible {
-                state.model.close();
-            }
-            self.0.insert(*node, state);
+            layout.visit(line, &mut |node, layout| {
+                let Some(NodeKind::Custom { props, .. }) = tree.get(node).map(|node| &node.kind)
+                else {
+                    return;
+                };
+                let mut state = previous
+                    .remove(&node)
+                    .filter(|state| state.menus == props["menus"])
+                    .unwrap_or_else(|| MenubarState {
+                        menus: props["menus"].clone(),
+                        model: menubar::model(props),
+                        layout,
+                        visible: false,
+                    });
+                state.layout = layout;
+                // Leave room beyond the three-cell prefix and above the footer.
+                state.visible = layout.width > 3 && row < height.saturating_sub(1);
+                if focused != Some(node) || !state.visible {
+                    state.model.close();
+                }
+                self.0.insert(node, state);
+            });
         }
     }
 
-    pub(super) fn get(&self, node: NodeId) -> Option<&Menubar> {
-        self.0.get(&node).map(|state| &state.model)
-    }
-
-    pub(super) fn visible(&self, node: NodeId) -> Option<&Menubar> {
-        self.0
-            .get(&node)
-            .filter(|state| state.visible)
-            .map(|state| &state.model)
+    pub(super) fn visible(&self, node: NodeId) -> Option<&MenubarState> {
+        self.0.get(&node).filter(|state| state.visible)
     }
 }
 
@@ -132,6 +177,7 @@ impl Mikui {
         let Some(bar) = self
             .selected_menubar()
             .and_then(|id| self.menubars.visible(id))
+            .map(|state| &state.model)
         else {
             return false;
         };
@@ -222,25 +268,18 @@ pub(super) fn instructions(model: &Menubar, width: usize) -> String {
     fit_to_width(instructions, width.saturating_sub(1))
 }
 
-fn content_width(width: usize) -> usize {
-    width.saturating_sub(MARGIN + 1)
-}
-
-pub(super) fn bar_visible(row: u16, (width, height): (u16, u16)) -> bool {
-    // Leave room beyond the three-cell trigger prefix and above the footer.
-    // These bounds also leave popup space above the trigger if needed.
-    content_width(usize::from(width)) > 3 && row < height.saturating_sub(1)
-}
-
 pub(super) fn render_bar(
-    model: &Menubar,
+    state: &MenubarState,
     focused: bool,
-    dimmed: bool,
-    width: usize,
     row: u16,
-    output: &mut impl FrameOutput,
+    output: &mut dyn FrameOutput,
 ) -> io::Result<()> {
-    let budget = content_width(width);
+    let model = &state.model;
+    let BarLayout {
+        width: budget,
+        dimmed,
+        ..
+    } = state.layout;
     let active = model.active_menu().filter(|_| focused);
     let open = model.open_menu();
     let mut labels: Vec<_> = model
@@ -299,13 +338,18 @@ pub(super) fn render_bar(
 }
 
 pub(super) fn render_popup(
-    model: &Menubar,
-    dimmed: bool,
+    state: &MenubarState,
     width: usize,
-    trigger_row: u16,
     footer_row: u16,
     output: &mut impl FrameOutput,
 ) -> io::Result<()> {
+    let model = &state.model;
+    let BarLayout {
+        row: trigger_row,
+        left,
+        dimmed,
+        ..
+    } = state.layout;
     let Some(menu) = model.open_menu() else {
         return Ok(());
     };
@@ -328,7 +372,7 @@ pub(super) fn render_popup(
         .min(count - visible);
 
     // Paint complete rows over the existing content in both presenters.
-    let budget = content_width(width);
+    let budget = width.saturating_sub(left + 1);
     for offset in 0..visible {
         let index = start + offset;
         let item = items.get(index);
@@ -350,7 +394,7 @@ pub(super) fn render_popup(
             0,
             row + offset as u16,
             &[
-                " ".repeat(MARGIN).reset(),
+                " ".repeat(left).reset(),
                 styled(
                     fit_to_width(&text, budget),
                     focused,

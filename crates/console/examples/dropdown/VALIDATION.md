@@ -1,5 +1,23 @@
 # Local validation
 
+## Nested Dropdown
+
+The Console example passed all ten Rust tests and all five real PTY
+scenarios on Apple Silicon macOS. The nested scenario sent terminal escape
+sequences to the built example and checked:
+
+- Arrow, Enter and Space navigation and leaf activation, disabled-row
+  skipping, child-first Escape, and return to the View row with Left.
+- Separate root and View action identities, with a single dispatch on
+  leaf activation and focus restored to the prior host control.
+- Live resize between side-by-side and compact layouts, preservation of the
+  current child highlight, and dismissal below 28×9 without reopening.
+- Tab and terminal focus-loss dismissal, idle silence with View open, and
+  terminal restoration after exit. The existing scenarios also verify
+  reentry and terminal restoration after a deliberate error.
+
+## Original flat Dropdown
+
 Base: `4d0fd3f2` (native WGPU Dropdown #789), 2026-12-13. No AGENTS.md was
 present in the worktree or inspected ancestor locations. This change stays
 in the Console example, its tests and documentation; MenuList is unchanged.
