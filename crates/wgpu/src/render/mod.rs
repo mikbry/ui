@@ -3632,6 +3632,7 @@ pub(crate) fn build_clip_mask_bind_group_layout(device: &wgpu::Device) -> wgpu::
 /// `len > 0` (the shader's own `clip_mask.len == 0u` early-out in every
 /// consuming shader never reaches a point that would divide by them), so
 /// any value is fine for the common empty-mask case.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_clip_mask_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -3639,6 +3640,18 @@ pub(crate) fn build_clip_mask_bind_group(
     dpr_x: f32,
     dpr_y: f32,
 ) -> wgpu::BindGroup {
+    build_clip_mask_bind_group_with_size(device, layout, entries, dpr_x, dpr_y).0
+}
+
+/// Return the backing storage allocation before the bind group takes
+/// ownership, including the required dummy entry for an empty mask.
+fn build_clip_mask_bind_group_with_size(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    entries: &[ClipMaskEntry],
+    dpr_x: f32,
+    dpr_y: f32,
+) -> (wgpu::BindGroup, u64) {
     let header = ClipMaskHeader {
         len: entries.len() as u32,
         dpr_x,
@@ -3660,14 +3673,15 @@ pub(crate) fn build_clip_mask_bind_group(
         contents: &contents,
         usage: wgpu::BufferUsages::STORAGE,
     });
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("mikui-wgpu Clip Mask Bind Group"),
         layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 0,
             resource: buffer.as_entire_binding(),
         }],
-    })
+    });
+    (bind_group, buffer.size())
 }
 
 /// The #511 clip-masked counterpart to [`build_ui_pipeline`] — same shader

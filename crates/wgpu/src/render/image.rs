@@ -20,7 +20,7 @@ use crate::types::{ActiveTransform, ImageEncoding, ImageSource, PlacedImage};
 /// `components::card`'s `ROUNDED_RECT_CACHE_CAP` — a steady-state UI has a
 /// small, fixed set of images; a clear-all-on-overflow is simplest and
 /// this cache is cold again within a frame or two if it ever is hit.
-const DECODED_TEXTURE_CACHE_CAP: usize = 128;
+pub(super) const DECODED_TEXTURE_CACHE_CAP: usize = 128;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -401,6 +401,15 @@ fn decode_and_upload_image(
     ))
 }
 
+#[derive(Debug)]
+struct DecodedTexture {
+    bind_group: wgpu::BindGroup,
+    bytes: u64,
+    // Stamp the allocation itself. A cache clear can replace even the
+    // same key while earlier draws still hold the old bind group.
+    last_frame: u64,
+}
+
 /// Resolves [`ImageSource`]s to drawable bind groups: decodes and caches an
 /// `Encoded` source's texture on first use (keyed by its `cache_key`), and
 /// looks up a `Host` source's already-registered texture by handle.
@@ -416,7 +425,11 @@ pub(crate) struct ImageTextures {
     // `max_texture_dimension_2d`). Without it, a permanently-broken image
     // re-runs its full decode attempt every single frame forever instead of
     // once (#331).
-    decoded: HashMap<u64, Option<wgpu::BindGroup>>,
+    decoded: HashMap<u64, Option<DecodedTexture>>,
+    frame: u64,
+    pub(super) allocated_bytes: u64,
+    pub(super) referenced_bytes: u64,
+    pub(super) cached_bytes: u64,
     host: HashMap<u64, wgpu::BindGroup>,
     next_host_handle: u64,
 }
@@ -427,6 +440,10 @@ impl ImageTextures {
             bind_group_layout: image_bind_group_layout(device),
             sampler: image_sampler(device),
             decoded: HashMap::new(),
+            frame: 0,
+            allocated_bytes: 0,
+            referenced_bytes: 0,
+            cached_bytes: 0,
             host: HashMap::new(),
             // 0 is never handed out, so a caller that forgets to check a
             // `register_host_texture` result against a sentinel still
@@ -481,6 +498,12 @@ impl ImageTextures {
         self.host.remove(&handle);
     }
 
+    pub(super) fn begin_frame(&mut self) {
+        self.frame += 1;
+        self.allocated_bytes = 0;
+        self.referenced_bytes = 0;
+    }
+
     /// Resolve `source` to a bind group to draw with. `None` means: a
     /// `Host` handle nothing (or no longer) registered, or an `Encoded`
     /// decode failure — bytes that passed
@@ -507,14 +530,32 @@ impl ImageTextures {
                 cache_key,
             } => {
                 if !self.decoded.contains_key(cache_key) {
-                    let bind_group = decode_and_upload_image(device, queue, encoding, bytes)
-                        .map(|view| self.build_bind_group(device, &view));
                     if self.decoded.len() >= DECODED_TEXTURE_CACHE_CAP {
                         self.decoded.clear();
+                        self.cached_bytes = 0;
                     }
-                    self.decoded.insert(*cache_key, bind_group);
+                    let decoded =
+                        decode_and_upload_image(device, queue, encoding, bytes).map(|view| {
+                            // One RGBA8 mip, one layer. The host registration
+                            // path never allocates a texture here.
+                            let size = view.texture().size();
+                            let bytes = u64::from(size.width) * u64::from(size.height) * 4;
+                            self.allocated_bytes += bytes;
+                            self.cached_bytes += bytes;
+                            DecodedTexture {
+                                bind_group: self.build_bind_group(device, &view),
+                                bytes,
+                                last_frame: 0,
+                            }
+                        });
+                    self.decoded.insert(*cache_key, decoded);
                 }
-                self.decoded.get(cache_key).and_then(Option::as_ref)
+                let texture = self.decoded.get_mut(cache_key)?.as_mut()?;
+                if texture.last_frame != self.frame {
+                    self.referenced_bytes += texture.bytes;
+                    texture.last_frame = self.frame;
+                }
+                Some(&texture.bind_group)
             }
         }
     }

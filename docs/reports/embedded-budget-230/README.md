@@ -31,14 +31,16 @@ of the capture interval; these captures completed before validation started.
 
 ```sh
 set -e
+export CARGO_BUILD_JOBS=2
 out=target/embedded-budget-230
 mkdir -p "$out"
 cargo test --release --locked -p host-embed-wgpu \
-  profile_embedded_hud_geometry --no-run
+  tests::profile_embedded_hud_geometry --no-run
 for run in 1 2 3; do
   WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
-    profile_embedded_hud_geometry -- --ignored --nocapture --test-threads=1 \
+    tests::profile_embedded_hud_geometry -- --exact --ignored --nocapture --test-threads=1 \
     > "$out/run-$run.log" 2>&1
+  grep -Fq 'test result: ok. 1 passed; 0 failed;' "$out/run-$run.log"
 done
 python3 docs/reports/embedded-budget-230/summarize.py > "$out/summary.json"
 ```
@@ -49,7 +51,15 @@ to verify the published results. By default the script reads the three full
 logs above. It also accepts three explicit log paths in process order.
 The current host adds a separate `Settings` scene between `Open` and
 `QuitConfirm`, giving 183 frames per run. Use the same scene set in all
-three runs. The tables below describe the original two-scene capture.
+three runs and keep each text lane separate. The tables below describe the
+original two-scene capture.
+
+Run `python3 docs/reports/embedded-budget-230/check-profiles.py` to capture
+and replay both current text lanes on Metal, including the 122-frame stage
+tests. The [host instructions](../../../examples/host-embed-wgpu/PROFILING.md#reproduce-the-offscreen-run)
+give the individual commands. Historical headers without `text_lane` use the
+original Slug checks. Bitmap frames require zero Slug bytes and report Slug
+preparation time as `unavailable`.
 
 The standard-library [summarizer](summarize.py) checks the configuration,
 complete ordered frame sequences, cold/warm labels, advancing raw timestamp

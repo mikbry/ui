@@ -41,7 +41,8 @@ def load_capture(path):
                if "hud_stage_profile " in line]
     require(len(headers) == 1, f"{path.name}: expected one stage profile header")
     header = headers[0]
-    expected = dict(schema="1", mode="offscreen", backend="Metal",
+    require(header.get("schema") in ("1", "2"), "unsupported stage schema")
+    expected = dict(mode="offscreen", backend="Metal",
                     target_px="1920x1080", scene_size="1920x1080",
                     format="Bgra8UnormSrgb", cold_frames="1", warm_before_frames="60",
                     mutation_frames="1", warm_after_frames="60",
@@ -94,12 +95,25 @@ def load_capture(path):
         transient = int(row["transient_buffer_allocation_bytes"])
         resident = int(row["slug_geometry_resident_bytes"])
         upload = int(row["slug_geometry_upload_bytes"])
-        require(transient == triangle + shadow + draw, "transient allocation sum mismatch")
-        require(int(row["ui_gpu_mem_bytes"]) == transient + resident, "UI memory sum mismatch")
+        image = masks = textures = shared_mask = 0
+        if header["schema"] == "2":
+            image = int(row["image_vertex_bytes"])
+            masks = int(row["clip_mask_bytes"])
+            textures = int(row["image_texture_referenced_bytes"])
+            require(int(row["image_texture_allocated_bytes"]) <= textures,
+                    "new texture missing from frame references")
+            require(int(row["image_geometry_init_bytes"]) == image, "image init mismatch")
+            require(row["used_noop_clip_mask"] in ("true", "false"), "invalid empty mask flag")
+            if row["used_noop_clip_mask"] == "true":
+                shared_mask = int(row["noop_clip_mask_bytes"])
+        require(transient == triangle + shadow + draw + image + masks,
+                "transient allocation sum mismatch")
+        require(int(row["ui_gpu_mem_bytes"]) == transient + resident + textures + shared_mask,
+                "UI memory sum mismatch")
         require(int(row["host_gpu_mem_bytes"]) == 1920 * 1080 * 4, "host target byte mismatch")
         require(triangle == int(row["triangle_geometry_init_bytes"]), "triangle init mismatch")
         require(shadow == int(row["shadow_geometry_init_bytes"]), "shadow init mismatch")
-        require(int(row["geometry_upload_bytes"]) == triangle + shadow + upload,
+        require(int(row["geometry_upload_bytes"]) == triangle + shadow + image + upload,
                 "geometry upload sum mismatch")
         if lane == "slug":
             require((upload > 0) == (frame == 0), "unexpected Slug geometry upload")
