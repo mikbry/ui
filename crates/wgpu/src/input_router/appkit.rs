@@ -204,7 +204,15 @@ impl<'window> AppKitInputRouter<'window> {
                     if repeat && !self.router.key_ownership.contains_key(&key) {
                         RouteOutcome::ignored()
                     } else {
-                        self.router.route_keyboard(key, pressed, repeat, hits)
+                        let host_shortcut =
+                            snapshot.modifiers().command() && self.text_input().is_some();
+                        self.router.route_keyboard_with_host_shortcut(
+                            key,
+                            pressed,
+                            repeat,
+                            hits,
+                            host_shortcut,
+                        )
                     }
                 } else {
                     modifiers

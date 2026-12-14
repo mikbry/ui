@@ -39,6 +39,14 @@ impl NsRange {
             text[range].encode_utf16().count(),
         )
     }
+
+    pub fn intersect_text(self, text: &str) -> Option<Self> {
+        let remaining = text.encode_utf16().count().checked_sub(self.location)?;
+        if remaining == 0 && self.length != 0 {
+            return None;
+        }
+        Some(Self::new(self.location, self.length.min(remaining)))
+    }
 }
 
 pub(super) fn validate(text: &str, selection: &Range<usize>) -> Result<(), AppKitTextInputError> {
@@ -63,20 +71,23 @@ impl Editor {
         }
     }
 
-    // Validate all ranges before changing the document, including the
-    // selection relative to the replacement (not the whole document).
     pub fn replace(
         &mut self,
         text: &str,
         selected: Option<NsRange>,
         replacement: NsRange,
     ) -> Option<()> {
+        let marked = self.state.marked.as_ref();
         let range = if replacement == NsRange::NONE {
-            self.state
-                .marked
-                .as_ref()
-                .unwrap_or(&self.state.selection)
-                .clone()
+            marked.unwrap_or(&self.state.selection).clone()
+        } else if selected.is_some() {
+            // setMarkedText measures replacement from the start of the preedit.
+            if let Some(marked) = marked {
+                let relative = replacement.bytes(&self.state.text[marked.clone()])?;
+                marked.start + relative.start..marked.start + relative.end
+            } else {
+                self.state.selection.clone()
+            }
         } else {
             replacement.bytes(&self.state.text)?
         };
@@ -87,12 +98,17 @@ impl Editor {
             Some(selection) => selection.bytes(text)?,
             None => text.len()..text.len(),
         };
+        let next_marked = selected.map(|_| {
+            marked.map_or(range.start..range.start + text.len(), |marked| {
+                marked.start..marked.end - range.len() + text.len()
+            })
+        });
         if selected.is_some() && self.before_mark.is_none() {
             self.before_mark = Some(self.state.clone());
         }
         self.state.text.replace_range(range.clone(), text);
         self.state.selection = range.start + relative.start..range.start + relative.end;
-        self.state.marked = selected.map(|_| range.start..range.start + text.len());
+        self.state.marked = next_marked;
         if selected.is_none() {
             self.before_mark = None;
         }
@@ -153,5 +169,40 @@ mod tests {
         assert_eq!(editor.state.text, "a漢中");
         assert_eq!(editor.state.selection, 4..4);
         assert_eq!(editor.unmark(), None);
+    }
+
+    #[test]
+    fn marked_replacement_is_relative_and_keeps_the_rest_of_preedit() {
+        let original = AppKitTextState {
+            text: "🦀中尾".into(),
+            selection: 4..7,
+            marked: None,
+        };
+        let mut editor = Editor::new(original.clone());
+        editor
+            .replace("前😀後", Some(NsRange::new(1, 2)), NsRange::new(0, 0))
+            .unwrap();
+        let initial_mark = editor.state.clone();
+        assert_eq!(initial_mark.text, "🦀前😀後尾");
+        for invalid in [NsRange::new(2, 1), NsRange::new(1, 1), NsRange::new(4, 1)] {
+            assert_eq!(editor.replace("!", Some(NsRange::new(1, 0)), invalid), None);
+            assert_eq!(editor.state, initial_mark);
+        }
+
+        editor
+            .replace("拼", Some(NsRange::new(1, 0)), NsRange::new(1, 2))
+            .unwrap();
+        assert_eq!(editor.state.text, "🦀前拼後尾");
+        assert_eq!(editor.state.selection, 10..10);
+        assert_eq!(editor.state.marked, Some(4..13));
+        editor.cancel().unwrap();
+        assert_eq!(editor.state, original);
+
+        editor
+            .replace("😀", Some(NsRange::new(2, 0)), NsRange::NONE)
+            .unwrap();
+        editor.replace("界", None, NsRange::new(2, 2)).unwrap();
+        assert_eq!(editor.state.text, "🦀界尾");
+        assert_eq!(editor.state.marked, None);
     }
 }

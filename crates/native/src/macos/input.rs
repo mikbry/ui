@@ -39,6 +39,10 @@ impl AppKitInputSessionId {
 pub struct AppKitModifiers(usize);
 
 impl AppKitModifiers {
+    pub(super) fn from_bits(bits: usize) -> Self {
+        Self(bits)
+    }
+
     /// The original `NSEventModifierFlags`, including device-specific flags.
     pub fn bits(self) -> usize {
         self.0
@@ -237,7 +241,7 @@ impl AppKitInputSession<'_> {
             12 => AppKitInput::ModifiersChanged,
             _ => return None,
         };
-        let modifiers = AppKitModifiers(unsafe { send0(event, sel("modifierFlags")) });
+        let modifiers = AppKitModifiers::from_bits(unsafe { send0(event, sel("modifierFlags")) });
         Some(AppKitInputSnapshot {
             window,
             session,

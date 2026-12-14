@@ -1,10 +1,14 @@
 use super::events::{self, objc_getClass, objc_msgSend, sel_registerName, send0, send1};
 use super::events::{Bool, Id, Pool, ScopedSubclass, Sel};
+use mikui_core::headless::{DialogCloseReason, DialogOpenReason};
+use mikui_core::input::Routed;
 use mikui_native::appkit::{
     AppKitTextCaret, AppKitTextEditKind, AppKitTextInputError, AppKitWindow,
 };
 use mikui_runtime::NodeId;
 use mikui_wgpu::input_router::appkit::AppKitInputRouter;
+use mikui_wgpu::types::{Point, Rect as PanelRect, Size};
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
 
@@ -80,7 +84,7 @@ unsafe fn candidate(view: Id, requested: Range, actual: &mut Range) -> Rect {
     }
 }
 
-unsafe fn key_down(view: Id, flags: usize, code: u16, text: &str) {
+unsafe fn key_event(kind: usize, flags: usize, code: u16, number: isize, text: &str) -> Id {
     #[repr(C)]
     struct Point(f64, f64);
     let send: unsafe extern "C" fn(
@@ -101,15 +105,88 @@ unsafe fn key_down(view: Id, flags: usize, code: u16, text: &str) {
     let event = send(
         objc_getClass(c"NSEvent".as_ptr()),
         sel_registerName(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:".as_ptr()),
-        10, Point(0.0, 0.0), flags, 0.0, 0, ptr::null_mut(),
+        kind, Point(0.0, 0.0), flags, 0.0, number, ptr::null_mut(),
         value, value, false as Bool, code,
     );
     assert!(!event.is_null());
-    send1::<_, ()>(view, c"keyDown:", event);
+    event
 }
 
 extern "C" fn reject_responder(_: Id, _: Sel, _: Id) -> Bool {
     false as Bool
+}
+
+thread_local! {
+    static HOST_KEYS: Cell<[Id; 2]> = const { Cell::new([ptr::null_mut(); 2]) };
+}
+
+extern "C" fn accepts_responder(_: Id, _: Sel) -> Bool {
+    true as Bool
+}
+
+extern "C" fn record_host_key(_: Id, selector: Sel, event: Id) {
+    let index = usize::from(selector == unsafe { sel_registerName(c"keyUp:".as_ptr()) });
+    HOST_KEYS.with(|keys| {
+        let mut events = keys.get();
+        events[index] = event;
+        keys.set(events);
+    });
+}
+
+unsafe fn check_host_key_delivery(window: &AppKitWindow, bridge: &mut AppKitInputRouter<'_>) {
+    let raw = window.as_raw().as_ptr();
+    let parent = window.content_view().as_raw().as_ptr();
+    let host: Id = send0(objc_getClass(c"NSView".as_ptr()), c"new");
+    send1::<_, ()>(parent, c"addSubview:", host);
+    let boolean = if cfg!(target_arch = "aarch64") {
+        c"B@:"
+    } else {
+        c"c@:"
+    };
+    let host_class = ScopedSubclass::new(
+        host,
+        c"MikuiProbeHostKeyView",
+        &[
+            (
+                c"acceptsFirstResponder",
+                accepts_responder as *const c_void,
+                boolean,
+            ),
+            (c"keyDown:", record_host_key as *const c_void, c"v@:@"),
+            (c"keyUp:", record_host_key as *const c_void, c"v@:@"),
+        ],
+    );
+    assert!(send1::<_, Bool>(raw, c"makeFirstResponder:", host) != false as Bool);
+    let node = NodeId::from_raw(1, 0);
+    let version = bridge.focus_text_input(node, "Host", 4..4, CARET).unwrap();
+    let view: Id = send0(raw, c"firstResponder");
+    assert_ne!(view, host);
+    let flags = 1 << 20;
+    let [press, release] = [(10, c"keyDown:"), (11, c"keyUp:")].map(|(kind, selector)| {
+        let event = key_event(kind, flags, 6, events::number(window), "z");
+        let snapshot = bridge.session().snapshot(event).unwrap();
+        assert_eq!(
+            bridge.route(&snapshot, &[], 1.0).unwrap().routed,
+            Routed::Ignored
+        );
+        send1::<_, ()>(view, selector, event);
+        event
+    });
+    assert_eq!(HOST_KEYS.replace([ptr::null_mut(); 2]), [press, release]);
+    assert_eq!(bridge.text_input().unwrap().version(), version);
+    assert!(bridge.pending_text_edit().is_none());
+    bridge.blur_text_input();
+    assert_eq!(send0::<Id>(raw, c"firstResponder"), host);
+
+    // AppKit can assign focus elsewhere before the lease is dropped.
+    bridge.focus_text_input(node, "", 0..0, CARET).unwrap();
+    assert!(send1::<_, Bool>(raw, c"makeFirstResponder:", raw) != false as Bool);
+    bridge.blur_text_input();
+    assert_eq!(send0::<Id>(raw, c"firstResponder"), raw);
+
+    drop(host_class);
+    send0::<()>(host, c"removeFromSuperview");
+    send0::<()>(host, c"release");
 }
 
 pub(super) fn run() {
@@ -154,13 +231,23 @@ unsafe fn check_native_text() {
         assert!(bridge.text_input().is_none());
     }
 
+    check_host_key_delivery(&window, &mut bridge);
+    let dialog = NodeId::from_raw(3, 0);
+    bridge
+        .router_mut()
+        .open_dialog(
+            dialog,
+            DialogOpenReason::Programmatic { return_focus: None },
+            PanelRect::new(Point::new(0.0, 0.0), Size::new(200.0, 100.0)),
+            vec![a],
+            &[],
+        )
+        .unwrap();
     let initial = bridge.focus_text_input(a, "a😀中", 1..5, CARET).unwrap();
     let a_view: Id = send0(raw, c"firstResponder");
     send0::<Id>(a_view, c"retain");
     assert_eq!(send0::<Range>(a_view, c"selectedRange"), Range(1, 2));
     assert!(!send0::<Id>(a_view, c"inputContext").is_null());
-    key_down(a_view, 1 << 20, 6, "z");
-    assert!(bridge.pending_text_edit().is_none());
 
     mark(a_view, "拼😀", Range(2, 0), NONE); // split surrogate
     assert!(bridge.pending_text_edit().is_none());
@@ -184,6 +271,13 @@ unsafe fn check_native_text() {
     let native: Id = send0(attributed, c"string");
     let utf8 = send0(native, c"UTF8String");
     assert_eq!(std::ffi::CStr::from_ptr(utf8).to_str().unwrap(), "拼😀");
+    let attributed = substring(a_view, selector, Range(2, 20), &mut actual);
+    assert_eq!(actual, Range(2, 3));
+    let native: Id = send0(attributed, c"string");
+    let utf8 = send0(native, c"UTF8String");
+    assert_eq!(std::ffi::CStr::from_ptr(utf8).to_str().unwrap(), "😀中");
+    assert!(substring(a_view, selector, Range(6, 3), &mut actual).is_null());
+    assert_eq!(actual, NONE);
     assert!(substring(a_view, selector, Range(3, 0), &mut actual).is_null());
     assert_eq!(actual, NONE);
 
@@ -215,21 +309,45 @@ unsafe fn check_native_text() {
         Err(AppKitTextInputError::Composing)
     );
 
-    let escape = events::key(&bridge, 53, 10, false, 0, events::number(&window)).unwrap();
+    let number = events::number(&window);
+    let escape_event = key_event(10, 0, 53, number, "\u{1b}");
+    let escape = bridge.session().snapshot(escape_event).unwrap();
     assert_eq!(
         bridge.route(&escape, &[], 1.0).unwrap().routed,
-        mikui_core::input::Routed::Consumed
+        Routed::Consumed
     );
-    send1::<_, ()>(
-        a_view,
-        c"doCommandBySelector:",
-        sel_registerName(c"cancelOperation:".as_ptr()),
-    );
+    assert_eq!(bridge.router().top_modal(), Some(dialog));
+    assert!(bridge.router_mut().take_dialog_dismissed().is_none());
+    send1::<_, ()>(a_view, c"keyDown:", escape_event);
     let cancel = bridge.pending_text_edit().unwrap();
     assert_eq!(cancel.edit.kind, AppKitTextEditKind::Cancelled);
     assert_eq!(cancel.edit.state.text, "a😀中");
     assert_eq!(cancel.edit.state.selection, 1..5);
     assert!(bridge.acknowledge_text_edit(cancel.edit.version));
+    let repeat = events::key(&bridge, 53, 10, true, 0, number).unwrap();
+    assert_eq!(
+        bridge.route(&repeat, &[], 1.0).unwrap().routed,
+        Routed::Consumed
+    );
+    let release = events::key(&bridge, 53, 11, false, 0, number).unwrap();
+    assert_eq!(
+        bridge.route(&release, &[], 1.0).unwrap().routed,
+        Routed::Consumed
+    );
+    assert_eq!(bridge.router().top_modal(), Some(dialog));
+    assert_eq!(
+        bridge.route(&escape, &[], 1.0).unwrap().routed,
+        Routed::Consumed
+    );
+    let (closed_node, closed) = bridge.router_mut().take_dialog_dismissed().unwrap();
+    assert_eq!(closed_node, dialog);
+    assert_eq!(closed.reason, DialogCloseReason::Escape);
+
+    bridge.blur_text_input();
+    send0::<()>(a_view, c"release");
+    let initial = bridge.focus_text_input(a, "a😀中", 1..5, CARET).unwrap();
+    let a_view: Id = send0(raw, c"firstResponder");
+    send0::<Id>(a_view, c"retain");
 
     mark(a_view, "旧", Range(1, 0), NONE);
     let old = bridge.pending_text_edit().unwrap();
@@ -284,7 +402,7 @@ unsafe fn check_native_text() {
     assert!(bridge.pending_text_edit().is_none());
     bridge.focus_text_input(a, "", 0..0, CARET).unwrap();
     let next: Id = send0(raw, c"firstResponder");
-    key_down(next, 0, 0, "a");
+    send1::<_, ()>(next, c"keyDown:", key_event(10, 0, 0, number, "a"));
     let typed = bridge.pending_text_edit().unwrap();
     assert_eq!(typed.node, a);
     assert_eq!(typed.edit.state.text, "a");

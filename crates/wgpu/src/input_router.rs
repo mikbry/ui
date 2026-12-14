@@ -43,15 +43,13 @@
 //!   `MouseInput` release stay `Consumed` for the rest of the gesture, even
 //!   after the cursor has left the control's rect (the standard
 //!   press-to-arm drag contract, generalized from [`crate::pointer`]).
-//! - **Escape closes the topmost open dialog before anything else observes
-//!   the key** — [`InputRouter::push_modal`] / [`InputRouter::pop_modal`]
-//!   track open dialogs; `route` checks the modal stack first and reports
-//!   `Consumed` (popping the top) before falling through to pointer-cancel
-//!   or text-blur.
+//! - **Escape gives active AppKit composition the first chance to cancel.**
+//!   Otherwise, Escape closes the topmost open dialog and reports
+//!   `Consumed` before falling through to pointer-cancel or text-blur.
 //! - **A focused text field swallows WASD/arrow keys and other
 //!   control-bound keys while composing** — while
-//!   [`InputRouter::focus_text`] is active, every non-Escape key event is
-//!   `Consumed` unconditionally.
+//!   [`InputRouter::focus_text`] is active, ordinary keys are `Consumed`.
+//!   The owned AppKit adapter leaves Command shortcuts to the host.
 //! - **Backdrop click closes the topmost open dialog; a click on the
 //!   dialog's own (otherwise inert) interior does not** (#188) —
 //!   [`InputRouter::push_modal`] carries the dialog's panel rect and the
@@ -1631,6 +1629,17 @@ impl InputRouter {
         repeat: bool,
         hit_entries: &[HitTestEntry],
     ) -> RouteOutcome {
+        self.route_keyboard_with_host_shortcut(key, pressed, repeat, hit_entries, false)
+    }
+
+    fn route_keyboard_with_host_shortcut(
+        &mut self,
+        key: RouterKey,
+        pressed: bool,
+        repeat: bool,
+        hit_entries: &[HitTestEntry],
+        host_shortcut: bool,
+    ) -> RouteOutcome {
         // Whatever the *previous* event's dismissals a caller never
         // claimed are gone now — see `last_dismissed`'s doc on why this
         // event-granularity bound replaces the old single-slot one. This
@@ -1654,7 +1663,9 @@ impl InputRouter {
                     return RouteOutcome::from_consumed(decision.is_consumed());
                 }
             }
-            let decision = if repeat && self.top_owned_modal().is_some() {
+            let decision = if host_shortcut {
+                Routed::Ignored
+            } else if repeat && self.top_owned_modal().is_some() {
                 Routed::Consumed
             } else {
                 self.decide_key_press(&key, hit_entries)
@@ -1937,7 +1948,8 @@ impl InputRouter {
         }
     }
 
-    /// Dialog/overlay precedence: the topmost open modal or overlay
+    /// AppKit composition handles Escape before a dialog or overlay.
+    /// Otherwise, the topmost open modal or overlay
     /// consumes Escape before anything else — including a simultaneously
     /// in-flight pointer drag or text focus — observes it
     /// ([`mikui_core::overlay::OverlayStack::escape_target`], #271). An
@@ -1951,6 +1963,15 @@ impl InputRouter {
     /// release can't resurrect it, then fall through to the host once
     /// that's done — e.g. the host's own pause menu.
     fn decide_escape_press(&mut self, hit_entries: &[HitTestEntry]) -> bool {
+        #[cfg(target_os = "macos")]
+        if self
+            .appkit_text_focus
+            .as_ref()
+            .is_some_and(|focus| focus.is_composing())
+        {
+            // The original event still goes through native dispatch.
+            return true;
+        }
         if self.top_owned_modal().is_some() {
             self.dismiss_owned_modal(
                 mikui_core::headless::DialogCloseRequest::Escape,
@@ -1980,16 +2001,6 @@ impl InputRouter {
             true
         } else {
             if self.cancel_toast_press() {
-                return true;
-            }
-            #[cfg(target_os = "macos")]
-            if self
-                .appkit_text_focus
-                .as_ref()
-                .is_some_and(|focus| focus.is_composing())
-            {
-                // AppKit handles Escape within the marked session. The
-                // original event still goes through native dispatch.
                 return true;
             }
             let had_armed = self.pointer.armed().is_some();

@@ -2,6 +2,7 @@ use super::model::{NsRange, NOT_FOUND, TEXT_LIMIT};
 use super::{
     AppKitTextEditKind, AppKitTextInputError, AppKitWindow, AutoreleasePool, Id, NSRect, Receiver,
 };
+use crate::macos::input::AppKitModifiers;
 use crate::macos::{
     class, class_addMethod, class_addProtocol, from_objc_bool, ns_string, objc_allocateClassPair,
     objc_getProtocol, objc_msgSend, objc_registerClassPair, sel, send0, send0_rect, send1,
@@ -9,7 +10,6 @@ use crate::macos::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::rc::{Rc, Weak};
@@ -128,19 +128,22 @@ unsafe extern "C" fn substring(view: Id, _: Sel, proposed: NsRange, actual: *mut
         *actual = NsRange::NONE;
     }
     callback(view, ptr::null_mut(), |receiver| {
-        let value = {
+        let (value, intersection) = {
             let state = receiver.state.borrow();
             let text = &state.editor.state.text;
-            let Some(range) = proposed.bytes(text) else {
+            let Some(intersection) = proposed.intersect_text(text) else {
                 return ptr::null_mut();
             };
-            text[range].to_owned()
+            let Some(range) = intersection.bytes(text) else {
+                return ptr::null_mut();
+            };
+            (text[range].to_owned(), intersection)
         };
         let allocated: Id = send0(class("NSAttributedString"), sel("alloc"));
         let result: Id = send1(allocated, sel("initWithString:"), ns_string(&value));
         if !result.is_null() {
             if let Some(actual) = actual.as_mut() {
-                *actual = proposed;
+                *actual = intersection;
             }
         }
         send0(result, sel("autorelease"))
@@ -264,15 +267,52 @@ extern "C" fn command(view: Id, _: Sel, selector: Sel) {
 }
 
 unsafe extern "C" fn key_down(view: Id, _: Sel, event: Id) {
-    callback(view, (), |_| {
+    callback(view, (), |receiver| {
         let flags: usize = send0(event, sel("modifierFlags"));
-        // AppKit still processes menu key equivalents. Do not feed Command
-        // shortcuts through text interpretation or insert raw characters.
-        if flags & (1 << 20) == 0 {
+        // AppKit processes menu equivalents before delivering keyDown:.
+        // Give any remaining Command shortcuts to the host responder.
+        if AppKitModifiers::from_bits(flags).command() {
+            forward_key(view, receiver, sel("keyDown:"), event);
+        } else {
             let events: Id = send1(class("NSArray"), sel("arrayWithObject:"), event);
             send1::<_, ()>(view, sel("interpretKeyEvents:"), events);
         }
     });
+}
+
+unsafe extern "C" fn key_up(view: Id, selector: Sel, event: Id) {
+    let flags = send0(event, sel("modifierFlags"));
+    if AppKitModifiers::from_bits(flags).command() {
+        callback(view, (), |receiver| {
+            forward_key(view, receiver, selector, event);
+        });
+    } else {
+        send1::<_, ()>(send0::<Id>(view, sel("nextResponder")), selector, event);
+    }
+}
+
+unsafe fn forward_key(view: Id, receiver: &Receiver, selector: Sel, event: Id) {
+    let window = send0(view, sel("window"));
+    let host = attached_responder(receiver.previous_responder.get(), window);
+    let target = if host.is_null() {
+        send0(view, sel("nextResponder"))
+    } else {
+        host
+    };
+    // Keep the receiver of this send alive if the host blurs the editor.
+    send0::<Id>(target, sel("retain"));
+    send1::<_, ()>(target, selector, event);
+    send0::<()>(target, sel("release"));
+}
+
+unsafe fn attached_responder(responder: Id, window: Id) -> Id {
+    if from_objc_bool(send1(responder, sel("isKindOfClass:"), class("NSView")))
+        && send0::<Id>(responder, sel("window")) != window
+    {
+        ptr::null_mut()
+    } else {
+        responder
+    }
 }
 
 pub(super) fn invalidate_coordinates(receiver: &Receiver) {
@@ -358,6 +398,7 @@ fn receiver_class() -> Id {
             ("hitTest:", hit_test as *const (), c"@@:{CGPoint=dd}"),
             ("inputContext", context as *const (), c"@@:"),
             ("keyDown:", key_down as *const (), c"v@:@"),
+            ("keyUp:", key_up as *const (), c"v@:@"),
         ] {
             assert!(from_objc_bool(class_addMethod(
                 receiver,
@@ -413,6 +454,11 @@ impl Lease {
                 return Err(AppKitTextInputError::ResponderUnavailable);
             }
             lease.receiver.context.set(context);
+            let previous: Id = send0(window, sel("firstResponder"));
+            lease
+                .receiver
+                .previous_responder
+                .set(send0(previous, sel("retain")));
             send1::<_, ()>(view, sel("setAutoresizingMask:"), 2_usize | 16);
             send1::<_, ()>(parent, sel("addSubview:"), view);
             if !from_objc_bool(send1(window, sel("makeFirstResponder:"), view))
@@ -433,13 +479,20 @@ impl Drop for Lease {
         let _pool = AutoreleasePool::new();
         self.receiver.revoke();
         unsafe {
+            let previous = self.receiver.previous_responder.replace(ptr::null_mut());
             if send0::<Id>(self.window, sel("firstResponder")) == self.view {
-                send1::<_, ObjcBool>(
-                    self.window,
-                    sel("makeFirstResponder:"),
-                    ptr::null_mut::<c_void>(),
-                );
+                let responder = attached_responder(previous, self.window);
+                let restored =
+                    from_objc_bool(send1(self.window, sel("makeFirstResponder:"), responder));
+                if !restored && send0::<Id>(self.window, sel("firstResponder")) == self.view {
+                    send1::<_, ObjcBool>(
+                        self.window,
+                        sel("makeFirstResponder:"),
+                        ptr::null_mut::<()>(),
+                    );
+                }
             }
+            send0::<()>(previous, sel("release"));
             let context = self.receiver.context.replace(ptr::null_mut());
             send0::<()>(context, sel("release"));
             RECEIVERS.with(|receivers| receivers.borrow_mut().remove(&self.view));

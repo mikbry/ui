@@ -125,6 +125,7 @@ pub(super) struct Receiver {
     caret: Cell<NSRect>,
     state: RefCell<SessionState>,
     context: Cell<Id>,
+    previous_responder: Cell<Id>,
 }
 
 struct SessionState {
@@ -227,6 +228,7 @@ impl AppKitWindow {
                 pending: VecDeque::new(),
             }),
             context: Cell::new(std::ptr::null_mut()),
+            previous_responder: Cell::new(std::ptr::null_mut()),
         });
         *self.events.text_receiver.borrow_mut() = Rc::downgrade(&receiver);
         let native = responder::Lease::install(self, receiver)?;
