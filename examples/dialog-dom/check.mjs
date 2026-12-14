@@ -1,6 +1,7 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
+import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
@@ -10,10 +11,12 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const sidebar = process.argv.includes('--sidebar');
-const menubar = process.argv.includes('--menubar');
-const showcase = sidebar || menubar;
-const target = resolve(root, menubar ? 'target/menubar-dom-browser' : sidebar ? 'target/sidebar-dom-browser' : 'target/dialog-dom-browser');
+const showcase = [
+  { name: 'menubar', label: 'Menubar', check: checkMenubar },
+  { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
+  { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },
+].find(({ name }) => process.argv.includes(`--${name}`));
+const target = resolve(root, `target/${showcase?.name ?? 'dialog'}-dom-browser`);
 await mkdir(target, { recursive: true });
 const files = showcase ? {
   '/': ['examples/web-showcase/index.html', 'text/html'],
@@ -53,7 +56,7 @@ async function run() {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: showcase });
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: Boolean(showcase) });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     return result.type === 'bigint' ? BigInt(result.unserializableValue.slice(0,-1)) : result.value;
   };
@@ -92,9 +95,9 @@ async function run() {
     await send('Page.enable');
     await send('Runtime.enable');
     if (showcase) {
-      await (menubar ? checkMenubar : checkSidebar)({ evaluate, send, origin });
+      await showcase.check({ evaluate, send, origin });
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
-      console.log(`PASS: ${menubar ? 'Menubar' : 'responsive Sidebar'} on ${browser.product}`);
+      console.log(`PASS: ${showcase.label} on ${browser.product}`);
       return;
     }
     const navigation = await send('Page.navigate', { url: origin });

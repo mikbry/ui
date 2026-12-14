@@ -10,4 +10,6 @@ pub use crate::carousel::{CarouselFocus, CarouselKeyOutcome, CarouselLine, Conso
 pub use crate::components::{ConsoleButton, Line};
 pub use crate::high_level::Mikui;
 pub use crate::renderer::ConsoleRenderer;
+pub use crate::sidebar::{ConsoleSidebar, SidebarArea, SidebarFocus, SidebarItem};
+pub use crate::ConsoleResizable;
 pub use mikui_core::prelude::*;
