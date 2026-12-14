@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs';
 
-const out = resolve(process.env.BUTTON_DRAG_OUT ?? 'docs/reports/button-drag-276-fixed');
+const out = resolve(process.env.BUTTON_DRAG_OUT ?? 'target/button-drag-276-fixed');
 const pause = () => new Promise(done => setTimeout(done, 500));
 const report = {
   sourceRevision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
