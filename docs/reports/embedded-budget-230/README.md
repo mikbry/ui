@@ -1,8 +1,8 @@
 # Embedded HUD release evidence for #230
 
-The [2026-12-14 Bitmap reuse comparison](bitmap-reuse.md) covers the current
-three-overlay fixture, mutation, pixel checks and retained buffer accounting.
-The original results below predate that change.
+The [merged accounting comparison](bitmap-integration.md) rechecks Bitmap
+reuse against the accounting squash on main. The [original Bitmap study](bitmap-reuse.md)
+used the earlier accounting branch. The results below predate both changes.
 
 Captured on 2026-12-12 at approximately 18:57 UTC, using the existing host HUD
 profiling test without source changes. This advances
