@@ -546,6 +546,7 @@ pub enum Selectable {
     Tabs(ConsoleTabs),
     Select(ConsoleSelect),
     Textarea(ConsoleTextarea),
+    ResizeHandle(resizable::ConsoleResizeHandle),
 }
 
 impl Selectable {
@@ -591,7 +592,7 @@ impl Selectable {
             Selectable::RadioGroup(_) => None,
             Selectable::Tabs(_) => None,
             Selectable::Select(_) => None,
-            Selectable::Textarea(_) => None,
+            Selectable::Textarea(_) | Selectable::ResizeHandle(_) => None,
         }
     }
 
@@ -630,6 +631,7 @@ impl Selectable {
                 .map(String::as_str)
                 .unwrap_or(""),
             Selectable::Textarea(field) => &field.value,
+            Selectable::ResizeHandle(_) => "Resize panels",
         }
     }
 
@@ -676,6 +678,7 @@ impl Selectable {
             Selectable::DisclosureTrigger(trigger) => trigger.scroll_area,
             Selectable::RadioGroup(group) => group.scroll_area,
             Selectable::Textarea(textarea) => textarea.scroll_area,
+            Selectable::ResizeHandle(handle) => handle.scroll_area,
             Selectable::Tabs(tabs) => tabs.scroll_area,
             Selectable::Select(select) => select.scroll_area,
         }
@@ -700,6 +703,7 @@ impl Selectable {
             Selectable::DisclosureTrigger(trigger) => SelectableId::Node(trigger.node),
             Selectable::RadioGroup(group) => SelectableId::Node(group.node),
             Selectable::Textarea(textarea) => SelectableId::Node(textarea.node),
+            Selectable::ResizeHandle(handle) => SelectableId::Node(handle.node),
             Selectable::Tabs(tabs) => SelectableId::Node(tabs.node),
             Selectable::Select(select) => SelectableId::Node(select.node),
         }
@@ -717,6 +721,7 @@ impl Selectable {
 /// input that happens after the tree was walked).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
+    ResizeRow(resizable::ResizeRow),
     Heading(String),
     Body(String),
     Muted(String),
@@ -1091,9 +1096,16 @@ pub struct ScrollStats {
     /// The real terminal column count [`walk_tree`] was called with (#274)
     /// — threaded through every recursive `walk_children` call via this
     /// already-mutable accumulator rather than as its own parameter, since
-    /// only `push_table_lines` needs it. A `Table` node negotiates its
-    /// column widths against this directly; every other node ignores it.
+    /// tables and splits use it to negotiate column widths.
     pub term_width: usize,
+    /// Maximum content rows available to a split in this viewport.
+    pub split_rows: usize,
+    /// Whether a visible split was encountered, including at a size too small to draw it.
+    pub has_resizable: bool,
+    #[doc(hidden)]
+    pub resize_focus: Option<NodeId>,
+    #[doc(hidden)]
+    pub resize_focus_page: Option<(NodeId, usize)>,
 }
 
 impl ScrollStats {
@@ -1160,9 +1172,31 @@ pub fn walk_tree_with_width(
     scroll: ScrollWindow,
     term_width: usize,
 ) -> ScrollStats {
+    walk_tree_with_size(
+        tree,
+        layout,
+        selectables,
+        scroll,
+        term_width,
+        usize::MAX,
+        None,
+    )
+}
+
+pub(crate) fn walk_tree_with_size(
+    tree: &AppTree,
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    scroll: ScrollWindow,
+    term_width: usize,
+    split_rows: usize,
+    resize_focus: Option<NodeId>,
+) -> ScrollStats {
     let mut stats = ScrollStats {
         max_total_pages: 1,
         term_width,
+        split_rows,
+        resize_focus,
         ..ScrollStats::default()
     };
     let Some(root) = tree.get(tree.root()) else {
@@ -1233,6 +1267,7 @@ pub(crate) fn materialize_windowed_areas(
     result
 }
 
+pub(crate) mod resizable;
 pub(crate) mod retained_layout;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1559,6 +1594,23 @@ fn walk_children(
                 };
                 layout.push(dim_if_transparent(line, opacity));
                 layout.push(Line::Spacer);
+            }
+            NodeKind::Custom { type_name, .. } if type_name == resizable::TYPE_NAME => {
+                stats.has_resizable = true;
+                let offset = if area_id.is_some() {
+                    0
+                } else if scroll.is_some_and(|window| window.page_lines == usize::MAX) {
+                    // The pagination probe measures fixed rows. Earlier scroll areas
+                    // will get their own budget after this split has been measured.
+                    layout
+                        .len()
+                        .saturating_sub(stats.rendered_scroll_content_lines)
+                        .saturating_sub(stats.scroll_area_count)
+                } else {
+                    layout.len()
+                };
+                let size = (stats.term_width, stats.split_rows.saturating_sub(offset));
+                resizable::push_rows(tree, node, layout, selectables, area_id, size, row_style);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
                 push_menu_list_lines(props, layout, selectables, opacity, area_id, *child_id);
@@ -1976,98 +2028,29 @@ fn push_scroll_area_lines(
     let total_lines = content.len();
     let total_pages = total_lines.div_ceil(page_lines).max(1);
 
-    let page = scroll.page_for(area_id).min(total_pages - 1);
+    let mut page = scroll.page_for(area_id).min(total_pages - 1);
+    if let Some(index) = stats.resize_focus.and_then(|focus| {
+        scoped_selectables.iter().position(
+            |control| matches!(control, Selectable::ResizeHandle(handle) if handle.node == focus),
+        )
+    }) {
+        let focused_page = content
+            .iter()
+            .enumerate()
+            .filter_map(|(row, line)| line.has_divider(index).then_some(row / page_lines))
+            .min_by_key(|candidate| candidate.abs_diff(page));
+        if let Some(focused_page) = focused_page {
+            page = focused_page;
+            stats.resize_focus_page = Some((area_id, page));
+        }
+    }
     let start = page * page_lines;
     let end = start.saturating_add(page_lines).min(total_lines);
     stats.record_scroll_area(area_id, total_pages, total_lines, end - start);
 
-    // #581: unlike every other `Line`-to-`Selectable` pairing here, a
-    // `Textarea`'s `rows` lines all share one local index (see
-    // `Line::Textarea`'s own doc) — a plain per-line `remap_selectable`
-    // call would push a fresh copy of that one `ConsoleTextarea` into
-    // `selectables` for every row, splitting what must stay one shared
-    // control into `rows` unrelated ones. This cache remaps a given
-    // local index to its new global one exactly once, on that
-    // `Textarea`'s first row, and every later row of the same control
-    // (on the same page — this cache lives only for the duration of one
-    // `push_scroll_area_lines` call) reuses it.
-    let mut textarea_remap: std::collections::HashMap<usize, usize> =
-        std::collections::HashMap::new();
-    for line in &content[start..end] {
-        let remapped = match line {
-            Line::Button(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Button),
-            Line::MenuListItem(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::MenuListItem)
-            }
-            Line::TextField(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::TextField)
-            }
-            Line::Toggle(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Toggle),
-            Line::Checkbox(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::Checkbox)
-            }
-            Line::Slider(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Slider),
-            Line::SegmentedSelect(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
-            }
-            // Review: these five were falling into the `other` catch-all
-            // below, unchanged — the local (`scoped_selectables`) index
-            // they carried stayed baked into the `Line` even though
-            // nothing of theirs was ever copied into the caller's real
-            // `selectables`. A control on a page that's actually shown
-            // would render with a `Line::*(i)` pointing at whatever
-            // unrelated entry happened to sit at index `i` in the real
-            // list (or past its end), and the control itself was never
-            // reachable by Up/Down at all, same root cause
-            // `remap_selectable`'s own doc already fixes for every
-            // other interactive row type.
-            Line::InputOtp(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::InputOtp)
-            }
-            Line::CommandQuery(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::CommandQuery)
-            }
-            Line::ContextMenuTrigger(i) => remap_selectable(
-                *i,
-                &scoped_selectables,
-                selectables,
-                Line::ContextMenuTrigger,
-            ),
-            Line::HoverCardTrigger(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::HoverCardTrigger)
-            }
-            Line::AlertDialogTrigger(i) => remap_selectable(
-                *i,
-                &scoped_selectables,
-                selectables,
-                Line::AlertDialogTrigger,
-            ),
-            // #582 round 4: same remap every other trigger row above
-            // already needs — see this match's own doc for the bug a
-            // missing arm here causes.
-            Line::DisclosureTrigger(i) => remap_selectable(
-                *i,
-                &scoped_selectables,
-                selectables,
-                Line::DisclosureTrigger,
-            ),
-            Line::RadioGroup(i) => {
-                remap_selectable(*i, &scoped_selectables, selectables, Line::RadioGroup)
-            }
-            Line::Tabs(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Tabs),
-            Line::Select(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Select),
-            Line::Textarea(i, row) => {
-                let global_index = *textarea_remap.entry(*i).or_insert_with(|| {
-                    let global_index = selectables.len();
-                    selectables.push(scoped_selectables[*i].clone());
-                    global_index
-                });
-                Line::Textarea(global_index, *row)
-            }
-            other => other.clone(),
-        };
-        layout.push(remapped);
-    }
+    let mut visible: Vec<_> = content.into_iter().skip(start).take(end - start).collect();
+    remap_lines(&mut visible, &scoped_selectables, selectables);
+    layout.extend(visible);
     layout.push(dim_if_transparent(
         Line::ScrollIndicator {
             page: page + 1,
@@ -2078,19 +2061,85 @@ fn push_scroll_area_lines(
     ));
 }
 
-/// Copy `scoped[local_index]` into the caller's real `selectables`,
-/// returning a `Line` of the same shape built from `selectables`'s new
-/// length — the global index a hidden-until-scrolled-into-view control
-/// gets once it actually lands on the visible page.
-fn remap_selectable(
-    local_index: usize,
-    scoped: &[Selectable],
+/// Keep only controls referenced by visible rows, preserving their logical
+/// order and mapping each identity once even if it paints multiple rows.
+fn remap_lines(lines: &mut [Line], scoped: &[Selectable], selectables: &mut Vec<Selectable>) {
+    let mut indices = vec![None; scoped.len()];
+    for line in &mut *lines {
+        line.remap_indices(&mut |index| {
+            indices[index] = Some(0);
+            index
+        });
+    }
+    for (local, mapped) in indices.iter_mut().enumerate() {
+        if mapped.is_some() {
+            *mapped = Some(selectables.len());
+            selectables.push(scoped[local].clone());
+        }
+    }
+    for line in lines {
+        line.remap_indices(&mut |index| indices[index].expect("visible row was indexed"));
+    }
+}
+
+/// A page can still overflow when its minimum one row exceeds the viewport.
+/// Drop clipped split rows and keep only their controls that paint on a visible row.
+pub(crate) fn clip_resize_rows(
+    layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
-    make_line: impl Fn(usize) -> Line,
-) -> Line {
-    let global_index = selectables.len();
-    selectables.push(scoped[local_index].clone());
-    make_line(global_index)
+    content_rows: usize,
+) {
+    let Some(overflow) = layout.get(content_rows..) else {
+        return;
+    };
+    if !overflow
+        .iter()
+        .any(|line| matches!(line, Line::ResizeRow(_)))
+    {
+        return;
+    }
+
+    let mut row = 0;
+    layout.retain(|line| {
+        let visible = row < content_rows || !matches!(line, Line::ResizeRow(_));
+        row += 1;
+        visible
+    });
+    remap_lines(layout, &std::mem::take(selectables), selectables);
+}
+
+impl Line {
+    fn has_divider(&self, index: usize) -> bool {
+        matches!(self, Self::ResizeRow(row) if row.has_divider(index))
+    }
+
+    fn remap_indices(&mut self, remap: &mut impl FnMut(usize) -> usize) {
+        let index = match self {
+            Self::Button(i)
+            | Self::MenuListItem(i)
+            | Self::TextField(i)
+            | Self::Toggle(i)
+            | Self::Checkbox(i)
+            | Self::Slider(i)
+            | Self::SegmentedSelect(i)
+            | Self::InputOtp(i)
+            | Self::CommandQuery(i)
+            | Self::ContextMenuTrigger(i)
+            | Self::HoverCardTrigger(i)
+            | Self::AlertDialogTrigger(i)
+            | Self::DisclosureTrigger(i)
+            | Self::RadioGroup(i)
+            | Self::Tabs(i)
+            | Self::Select(i)
+            | Self::Textarea(i, _) => i,
+            Self::ResizeRow(row) => {
+                row.remap(remap);
+                return;
+            }
+            _ => return,
+        };
+        *index = remap(*index);
+    }
 }
 
 /// Decode a `"menu_list"` [`NodeKind::Custom`] node's `props` (written by
@@ -4022,7 +4071,9 @@ mod tests {
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
                 Selectable::Tabs(_) => panic!("expected only menu items"),
                 Selectable::Select(_) => panic!("expected only menu items"),
-                Selectable::Textarea(_) => panic!("expected only menu items"),
+                Selectable::Textarea(_) | Selectable::ResizeHandle(_) => {
+                    panic!("expected only menu items")
+                }
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -4070,7 +4121,9 @@ mod tests {
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
                 Selectable::Tabs(_) => panic!("expected only menu items"),
                 Selectable::Select(_) => panic!("expected only menu items"),
-                Selectable::Textarea(_) => panic!("expected only menu items"),
+                Selectable::Textarea(_) | Selectable::ResizeHandle(_) => {
+                    panic!("expected only menu items")
+                }
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

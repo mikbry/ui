@@ -51,6 +51,7 @@ pub mod terminal_text;
 pub use app::ConsoleApp;
 pub use calendar::{CalendarFocus, ConsoleCalendar};
 pub use carousel::{CarouselFocus, CarouselKeyOutcome, CarouselLine, ConsoleCarousel};
+pub use components::resizable::ConsoleResizable;
 pub use components::{ConsoleButton, Line};
 pub use high_level::Mikui;
 pub use renderer::ConsoleRenderer;
