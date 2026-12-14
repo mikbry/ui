@@ -499,27 +499,42 @@ fn replacing_tree_retires_ids_even_when_runtime_ids_match() {
 }
 
 #[test]
-fn progress_keeps_exact_values_without_admitting_actions_or_reviving_retired_ids() {
+fn host_ranges_follow_inclusion_and_native_identity() {
     let mut tree = AppTree::new();
-    let props = json!({"value": 1.125, "max": 7.5, "a11y": {
-        "name": "Upload", "description": "out of date", "focusable": true, "actions": ["press"]
-    }});
     let source = tree
-        .push_custom(tree.root(), "progress", props, "w-40 h-2")
-        .unwrap();
-    let unknown = tree
         .push_custom(
             tree.root(),
-            "progress",
-            json!({
-                "max": -1, "a11y": {"name": " ", "disabled": true}
-            }),
+            "meter",
+            json!({"a11y": {"focusable": true}}),
             "w-40 h-2",
         )
         .unwrap();
-    let mut tree_access = access(&tree, 320.);
-    let state = ProgressState::new(Some(1.125), 7.5);
-    assert_eq!(tree_access.progress(source), Some(state));
+    let unknown = tree
+        .push_custom(tree.root(), "meter", json!({}), "w-40 h-2")
+        .unwrap();
+    let layout = compute_layout(&tree, Size::new(320., 300.), &Measure);
+    let range = ReadOnlyRange {
+        min: -2.,
+        max: 7.5,
+        value: Some(1.125),
+    };
+    let pending = ReadOnlyRange {
+        value: None,
+        ..range
+    };
+    let mut visited = Vec::new();
+    let mut tree_access = crate::compute_accessibility_subtree_with(
+        &tree,
+        &layout,
+        tree.root(),
+        |node, semantics| {
+            visited.push(node.id);
+            semantics.focusable = false;
+            Some(if node.id == source { range } else { pending })
+        },
+    );
+    assert_eq!(visited, [source, unknown]);
+    assert_eq!(tree_access.range(source), Some(range));
     assert_eq!(tree_access.get(source).unwrap().focus_order, None);
     let mut projection = NativeProjection::default();
     let snapshot = projection
@@ -529,29 +544,17 @@ fn progress_keeps_exact_values_without_admitting_actions_or_reviving_retired_ids
     assert_eq!(snapshot.focus, NativeNodeId::WINDOW);
     let id = native_id(snapshot, source);
     let other = native_id(snapshot, unknown);
-    assert_eq!(snapshot.progress(id), Some(state));
-    assert_eq!(
-        snapshot.progress(other),
-        Some(ProgressState::new(None, 100.))
-    );
-    for (id, name, status, disabled) in [
-        (id, "Upload", "15%", false),
-        (other, "Progress", "In progress", true),
-    ] {
-        let node = snapshot.get(id).unwrap();
-        assert_eq!(node.role, AccessRole::ProgressBar);
-        assert_eq!(node.name.as_deref(), Some(name));
-        assert_eq!(node.description.as_deref(), Some(status));
-        assert_eq!(node.disabled, disabled);
-        assert!(!node.focusable && node.actions.is_empty());
-    }
+    assert_eq!(snapshot.range(id), Some(range));
+    assert_eq!(snapshot.range(other), Some(pending));
     tree_access.retain(|node| node.id != source);
-    assert_eq!(tree_access.progress(source), None);
+    assert_eq!(tree_access.range(source), None);
     let snapshot = projection.update(&tree_access, "", None, routes).unwrap();
     assert!(snapshot.get(id).is_none());
-    assert_eq!(snapshot.progress(id), None);
+    assert_eq!(snapshot.range(id), None);
+    assert_eq!(snapshot.range(other), Some(pending));
     let restored = access(&tree, 320.);
     let snapshot = projection.update(&restored, "", None, routes).unwrap();
     assert_ne!(native_id(snapshot, source), id);
     assert_eq!(native_id(snapshot, unknown), other);
+    assert_eq!(snapshot.range(other), None);
 }

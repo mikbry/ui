@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use std::fmt;
 
 use mikui_layout::Rect;
-use mikui_runtime::{AccessAction, AccessRole, NodeId, ProgressState};
+use mikui_runtime::{AccessAction, AccessRole, NodeId};
 
-use crate::{AccessNode, AccessTree};
+use crate::{AccessNode, AccessTree, ReadOnlyRange};
 
 /// Adapter ID, meaningful only within one window/session's [`NativeProjection`].
 /// Hosts must attach window/session identity to queued requests, reject requests
@@ -85,16 +85,16 @@ pub struct NativeNode {
 pub struct NativeSnapshot {
     nodes: Vec<NativeNode>,
     positions: HashMap<NativeNodeId, usize>,
-    progress: HashMap<NativeNodeId, ProgressState>,
+    ranges: HashMap<NativeNodeId, ReadOnlyRange>,
     /// Actual current keyboard focus supplied by the host, or the window root.
     /// This is never inferred from `AccessNode::focus_order`.
     pub focus: NativeNodeId,
 }
 
 impl NativeSnapshot {
-    /// Read-only Progress data for this publication. Unknown progress has no value.
-    pub fn progress(&self, id: NativeNodeId) -> Option<ProgressState> {
-        self.progress.get(&id).copied()
+    /// Read-only numeric range for this publication, independent of status text.
+    pub fn range(&self, id: NativeNodeId) -> Option<ReadOnlyRange> {
+        self.ranges.get(&id).copied()
     }
 
     pub fn get(&self, id: NativeNodeId) -> Option<&NativeNode> {
@@ -226,13 +226,13 @@ impl NativeProjection {
             .filter(|node| node.focusable && !node.disabled)
             .map_or(NativeNodeId::WINDOW, |node| self.ids[&node.id]);
         let positions = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-        let progress = source
-            .progress
+        let ranges = source
+            .ranges
             .iter()
             .map(|(id, state)| (self.ids[id], *state))
             .collect();
         self.snapshot = Some(NativeSnapshot {
-            progress,
+            ranges,
             nodes,
             positions,
             focus,

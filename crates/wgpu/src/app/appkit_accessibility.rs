@@ -415,11 +415,8 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
     if previous.is_some_and(|p| !p.version.identity.ptr_eq(&version.identity)) {
         projection.retire();
     }
-    let access = compute_accessibility_subtree(
-        tree,
-        &walk.layout,
-        app.sidebar_modal().unwrap_or(tree.root()),
-    );
+    let access =
+        super::native_accessibility_tree(tree, &walk, app.sidebar_modal().unwrap_or(tree.root()));
     let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
     let press_routes: HashMap<_, _> = app
         .hit_test_entries()
@@ -546,7 +543,7 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
-            (_, AccessRole::ProgressBar) if snapshot.progress(node.id).is_some() => {
+            (_, AccessRole::ProgressBar) if snapshot.range(node.id).is_some() => {
                 AccessibilityRole::StaticText
             }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
@@ -617,11 +614,11 @@ fn native_nodes(
             values.insert(id, AccessibilityValue::Checkbox(checked));
         } else if let NodeKind::TextField(field) = &runtime.kind {
             values.insert(id, text_field::committed_value(field));
-        } else if let Some(progress) = snapshot.progress(node.id) {
-            let value = match progress.value() {
+        } else if let Some(range) = snapshot.range(node.id) {
+            let value = match range.value {
                 Some(value) => AccessibilityValue::Progress {
                     value: value.into(),
-                    max: progress.max().into(),
+                    max: range.max.into(),
                 },
                 None => AccessibilityValue::IndeterminateProgress,
             };

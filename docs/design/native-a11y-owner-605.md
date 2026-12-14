@@ -44,8 +44,10 @@ frame compares against the last value posted for each surviving ID.
 Only a completed publication establishes new IDs or retires omitted ones.
 
 The built-in Progress leaf publishes a named, read-only `AXProgressIndicator`.
-`AccessTree::progress` and `NativeSnapshot::progress` preserve the normalized
-range separately from the rounded status. Determinate indicators expose
+The WGPU host reads live props through `mikui_core::headless::ProgressState`
+once per leaf during native projection. The same state supplies the rounded
+description and the exact numbers. `AccessTree::range` and `NativeSnapshot::range`
+carry only generic read-only range data. Determinate indicators expose
 numeric value, zero minimum and maximum. Indeterminate indicators expose
 “In progress” as help and clear all three numeric attributes. Neither form
 offers Focus or Press. A surviving indicator uses the same notification

@@ -116,6 +116,45 @@ mod slider_chrome_tests;
 #[path = "macos_ime.rs"]
 mod macos_ime;
 
+// Both native hosts publish the same live component state. A retained props
+// update can leave the lowering-time role and status missing or out of date.
+#[cfg(any(
+    all(target_os = "macos", feature = "appkit-accessibility"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+fn native_accessibility_tree(
+    tree: &mikui_runtime::AppTree,
+    walk: &WalkSnapshot,
+    root: NodeId,
+) -> mikui_a11y::AccessTree {
+    use mikui_a11y::{compute_accessibility_subtree_with, ReadOnlyRange};
+    use mikui_core::{components::progress, headless::progress_name};
+    use mikui_runtime::{AccessRole, AccessSemantics};
+
+    compute_accessibility_subtree_with(tree, &walk.layout, root, |node, semantics| {
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            return None;
+        };
+        if type_name != "progress" || !props.is_object() || !node.children.is_empty() {
+            return None;
+        }
+        let state = progress::model(props);
+        *semantics = AccessSemantics {
+            role: AccessRole::ProgressBar,
+            name: Some(progress_name(semantics.name.as_deref()).into()),
+            description: Some(state.status()),
+            disabled: semantics.disabled,
+            ..Default::default()
+        };
+        Some(ReadOnlyRange {
+            min: 0.0,
+            max: state.max(),
+            value: state.value(),
+        })
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 struct TextFieldPreedit {
     node: NodeId,

@@ -2,7 +2,7 @@ use mikui_runtime::{AccessRole, AppTree, ClassParseError, NodeId};
 use serde_json::{json, Value};
 
 use super::{Component, LowerToTree, LoweringRegistry};
-use crate::headless::ProgressState;
+use crate::headless::{progress_name, ProgressState};
 
 /// Named, non-interactive task status. Starts indeterminate. Set a value
 /// for determinate progress, e.g. `Progress::new("Upload").value(3.0).max(4.0)`.
@@ -63,7 +63,7 @@ impl LowerToTree for Progress {
             "max": state.max(),
             "a11y": {
                 "role": AccessRole::ProgressBar,
-                "name": if self.name.trim().is_empty() { "Progress" } else { &self.name },
+                "name": progress_name(Some(&self.name)),
                 "description": state.status(),
                 "disabled": self.disabled,
             }
