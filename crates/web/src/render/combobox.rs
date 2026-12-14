@@ -7,7 +7,7 @@ use serde_json::Value;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, KeyboardEvent,
-    ShadowRoot, ShadowRootMode,
+    ShadowRoot, ShadowRootMode, Window,
 };
 
 use super::{
@@ -17,6 +17,24 @@ use super::{
 
 thread_local! {
     static NEXT_ID: Cell<u64> = const { Cell::new(0) };
+}
+
+type DismissTimer = (Window, i32, Closure<dyn FnMut()>);
+
+// Owned by one open popup. Dropping the press removes both routes and
+// cancels the fallback, including on close/reopen or projection disposal.
+struct PendingPress {
+    _shadow: AttachedListener,
+    _host: AttachedListener,
+    fallback: Option<DismissTimer>,
+}
+
+impl Drop for PendingPress {
+    fn drop(&mut self) {
+        if let Some((window, handle, _)) = &self.fallback {
+            window.clear_timeout_with_handle(*handle);
+        }
+    }
 }
 
 struct Projection {
@@ -31,12 +49,16 @@ struct Projection {
     options: Vec<HtmlElement>,
     was_connected: Cell<bool>,
     outside_listener: Cell<Option<AttachedListener>>,
+    pending_press: Cell<Option<PendingPress>>,
 }
 
 impl Projection {
     fn sync(&self, snapshot: &Snapshot) -> Result<(), JsValue> {
         let model = &snapshot.model;
         let open = model.is_open();
+        if !open {
+            self.pending_press.take();
+        }
         let value = if open {
             model.query()
         } else {
@@ -172,12 +194,11 @@ impl Projection {
         // The local listeners own the projection. A document listener must
         // never keep it alive after row, subtree or wrapper disposal.
         let projection = Rc::downgrade(self);
-        let mut shadow_listeners = Vec::new();
         let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-            shadow_listeners.clear();
             let Some(this) = projection.upgrade() else {
                 return;
             };
+            this.pending_press.take();
             // render_tree returns a detached wrapper. Only a disconnect
             // after a live interaction or document press retires the listener.
             if !this.root.is_connected() {
@@ -188,7 +209,7 @@ impl Projection {
             }
             this.was_connected.set(true);
             if this.is_open() {
-                if let Err(error) = this.capture_press(&event, &mut shadow_listeners) {
+                if let Err(error) = this.capture_press(&event) {
                     web_sys::console::error_1(&error);
                 }
             }
@@ -201,11 +222,7 @@ impl Projection {
         Ok(())
     }
 
-    fn capture_press(
-        self: &Rc<Self>,
-        event: &Event,
-        listeners: &mut Vec<AttachedListener>,
-    ) -> Result<(), JsValue> {
+    fn capture_press(self: &Rc<Self>, event: &Event) -> Result<(), JsValue> {
         let path = event.composed_path();
         if path.includes(&self.root, 0) {
             return Ok(());
@@ -222,48 +239,74 @@ impl Projection {
             return Ok(());
         };
 
-        // Shadow capture claims internal presses before the target can stop
-        // propagation. A direct press on host padding skips shadow capture,
-        // so only that press is still pending at the host on the way out.
-        let pending = Rc::new(RefCell::new(Some(event.clone())));
         let host = shadow.host();
-        for (target, capture) in [
-            (shadow.as_ref(), true),
-            (host.as_ref(), true),
-            (host.as_ref(), false),
-        ] {
-            let shadow = shadow.clone();
-            let pending = Rc::clone(&pending);
+        // Shadow capture gets first claim on retargeted events, including
+        // synthetic ones. Only a direct host press skips it and reaches the
+        // host's non-capture listener with this press still pending.
+        let route = |inside: bool| {
+            let expected = event.clone();
             let projection = Rc::downgrade(self);
-            let mut nested = Vec::new();
-            let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-                if pending.borrow().as_ref() != Some(&event) {
+            Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+                if event != expected {
                     return;
                 }
-                let in_shadow = event.current_target().as_ref() == Some(shadow.as_ref());
-                if capture && !in_shadow && !stopped_on_host(&shadow, &event) {
-                    return;
-                }
-                pending.take();
                 let Some(this) = projection.upgrade() else {
                     return;
                 };
-                if in_shadow {
-                    if let Err(error) = this.capture_press(&event, &mut nested) {
+                this.pending_press.take();
+                if inside {
+                    if let Err(error) = this.capture_press(&event) {
                         web_sys::console::error_1(&error);
                     }
-                } else if this.is_open() {
+                } else {
                     this.interact(Interaction::Dismiss);
                 }
-            });
-            listeners.push(AttachedListener::attach(
-                target,
-                "pointerdown",
-                capture,
-                listener,
-            )?);
-        }
+            })
+        };
+        let pending = PendingPress {
+            _shadow: AttachedListener::capture(&shadow, "pointerdown", route(true))?,
+            _host: AttachedListener::attach(&host, "pointerdown", false, route(false))?,
+            fallback: self.host_fallback(&shadow, event)?,
+        };
+        self.pending_press.set(Some(pending));
         Ok(())
+    }
+
+    fn host_fallback(
+        self: &Rc<Self>,
+        shadow: &ShadowRoot,
+        event: &Event,
+    ) -> Result<Option<DismissTimer>, JsValue> {
+        // A prior host capture listener can stop even our first host listener.
+        // Snapshot the hit here, before that listener can also change layout.
+        // Synthetic events have no native hit, so only their route can decide.
+        let Some(pointer) = event
+            .dyn_ref::<web_sys::MouseEvent>()
+            .filter(|pointer| pointer.is_trusted())
+        else {
+            return Ok(None);
+        };
+        let hit = shadow.element_from_point(pointer.client_x() as f32, pointer.client_y() as f32);
+        if hit != Some(shadow.host()) {
+            return Ok(None);
+        }
+
+        // Use a task: Chrome can run microtasks between native listeners.
+        let window = crate::utils::window();
+        let projection = Rc::downgrade(self);
+        let dismiss = Closure::<dyn FnMut()>::new(move || {
+            if let Some(this) = projection.upgrade() {
+                this.pending_press.take();
+                if this.is_open() && this.root.contains(Some(&this.popup)) {
+                    this.interact(Interaction::Dismiss);
+                }
+            }
+        });
+        let handle = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            dismiss.as_ref().unchecked_ref(),
+            0,
+        )?;
+        Ok(Some((window, handle, dismiss)))
     }
 
     fn listen(
@@ -276,24 +319,6 @@ impl Projection {
         let listener = Closure::<dyn Fn(Event)>::new(move |event| handler(&projection, event));
         listen_for_element(&self.root, target, name, false, listener)
     }
-}
-
-// A host capture handler can stop the event before either shadow capture
-// or host bubbling. Only in that case use native hit testing to distinguish
-// padding from retargeted content. Synthetic presses have no native hit.
-fn stopped_on_host(shadow: &ShadowRoot, event: &Event) -> bool {
-    if !event.cancel_bubble() {
-        return false;
-    }
-    let Some(pointer) = event
-        .dyn_ref::<web_sys::MouseEvent>()
-        .filter(|e| e.is_trusted())
-    else {
-        return true;
-    };
-    shadow
-        .element_from_point(pointer.client_x() as f32, pointer.client_y() as f32)
-        .is_none_or(|hit| hit == shadow.host())
 }
 
 pub(super) fn render(
@@ -372,6 +397,7 @@ pub(super) fn render(
         options,
         was_connected: Cell::new(false),
         outside_listener: Cell::new(None),
+        pending_press: Cell::new(None),
     });
     projection.sync(&snapshot)?;
     if snapshot.disabled {

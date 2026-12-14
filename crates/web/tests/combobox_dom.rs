@@ -473,6 +473,7 @@ fn closed_shadow_host_padding_dismisses_but_bubbling_inside_presses_do_not() {
     let (root, owner) = render_detached(Mikui::new().child(Combobox::new("Inside").item("One")));
     shadow.append_child(&root).unwrap();
     let input = input(&root, "Inside");
+    input.focus().unwrap();
     input.click();
     assert!(press(&input));
     assert_eq!(
@@ -480,6 +481,7 @@ fn closed_shadow_host_padding_dismisses_but_bubbling_inside_presses_do_not() {
         Some("true")
     );
     stopped_press(&host);
+    assert_eq!(shadow.active_element().as_ref(), Some(input.as_ref()));
     assert_eq!(
         input.get_attribute("aria-expanded").as_deref(),
         Some("false")
@@ -488,19 +490,25 @@ fn closed_shadow_host_padding_dismisses_but_bubbling_inside_presses_do_not() {
     // with its temporary host and shadow listeners still installed.
     let inner = doc.create_element("div").unwrap();
     shadow.append_child(&inner).unwrap();
-    inner
+    let nested = inner
         .attach_shadow(&web_sys::ShadowRootInit::new(
             web_sys::ShadowRootMode::Closed,
         ))
-        .unwrap()
-        .append_child(&root)
         .unwrap();
+    nested.append_child(&root).unwrap();
+    input.focus().unwrap();
     input.click();
     assert!(press(&input));
     assert_eq!(
         input.get_attribute("aria-expanded").as_deref(),
         Some("true")
     );
+    assert!(press(&inner));
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    input.click();
     let stop = Closure::<dyn Fn(Event)>::new(|event: Event| {
         event.prevent_default();
         event.stop_propagation();
@@ -509,14 +517,22 @@ fn closed_shadow_host_padding_dismisses_but_bubbling_inside_presses_do_not() {
     inner
         .add_event_listener_with_callback_and_bool("pointerdown", callback, true)
         .unwrap();
+    // Both targets look like the host from outside. A stopped synthetic
+    // event has no trusted hit test to disambiguate them.
+    assert!(!press(&input));
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
     assert!(!press(&inner));
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+    assert_eq!(nested.active_element().as_ref(), Some(input.as_ref()));
     inner
         .remove_event_listener_with_callback_and_bool("pointerdown", callback, true)
         .unwrap();
-    assert_eq!(
-        input.get_attribute("aria-expanded").as_deref(),
-        Some("false")
-    );
     // Even a target removed by the host belongs to the disposed control.
     input.remove();
     dispose_windowed_collections(&find(&root, ".combobox"));

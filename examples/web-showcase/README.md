@@ -43,6 +43,14 @@ The DOM integration tests use a browser and the ordinary renderer.
 wasm-pack test --headless --chrome crates/web --locked --test combobox_dom
 ```
 
+After building the showcase, run the closed shadow root regression from the
+repository root with Node 22+ and Chrome. It checks trusted pointer input,
+focus and dismissal when an earlier host listener stops propagation.
+
+```sh
+node examples/dialog-dom/check.mjs --combobox
+```
+
 ## Sidebar browser check
 
 The grouped showcase includes a left workspace Sidebar and a right project
