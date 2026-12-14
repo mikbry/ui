@@ -143,6 +143,8 @@ use crate::types::{
 };
 
 pub mod frames;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod menubar;
 
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
@@ -530,6 +532,8 @@ struct WalkTraversal<'a> {
     counts: WalkStats,
     saw_custom: bool,
     preedit: Option<PreeditPaint<'a>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    menubars: Option<&'a crate::app::menubar::Menubars>,
     // Private diagnostic admission, absent from production builds.
     #[cfg(test)]
     probe_separator: bool,
@@ -539,6 +543,14 @@ pub(crate) struct PreeditPaint<'a> {
     pub node: NodeId,
     pub state: &'a crate::text_edit::TextEditState,
     pub show_caret: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct WalkPaint<'a> {
+    pub preedit: Option<PreeditPaint<'a>>,
+    // Only the retained native app can own the trigger strip and its popup.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub menubars: Option<&'a crate::app::menubar::Menubars>,
 }
 
 /// Everything a cache hit needs to match exactly — see the module docs'
@@ -1627,6 +1639,8 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
 
 // Keep the public WgpuLeafMeasure usable with its existing struct literals.
 struct RegisteredLayoutMeasure<'a> {
+    #[cfg(not(target_arch = "wasm32"))]
+    owns_menubars: bool,
     leaf: &'a WgpuLeafMeasure<'a>,
     registry: &'a WgpuRendererRegistry,
     labels: Option<&'a PreparedLabels<'a>>,
@@ -1711,6 +1725,23 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.owns_menubars && type_name == mikui_core::components::menubar::TYPE_NAME {
+            let model = mikui_core::components::menubar::model(props);
+            let size = menubar::Metrics {
+                theme: self.leaf.theme,
+                text_system: self.leaf.text_system,
+                font: self.leaf.slug_font_id.unwrap_or(FontId::BITMAP),
+            }
+            .bar_size(&model);
+            let width = mikui_layout::explicit_width_px(style)
+                .unwrap_or(size.width)
+                .min(max_width_px.unwrap_or(f32::INFINITY));
+            return Measured::new(
+                width,
+                mikui_layout::explicit_height_px(style).unwrap_or(size.height),
+            );
+        }
         self.leaf
             .measure_custom(type_name, props, style, max_width_px)
     }
@@ -1829,7 +1860,7 @@ pub fn walk_app_tree_with_snapshot(
         options,
         None,
         false,
-        None,
+        WalkPaint::default(),
         Some(&mut snapshot),
         None,
     )?;
@@ -1940,7 +1971,11 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
         options,
         cache,
         supports_disabled_layers,
-        preedit,
+        WalkPaint {
+            preedit,
+            #[cfg(not(target_arch = "wasm32"))]
+            menubars: None,
+        },
         None,
     )
 }
@@ -1952,7 +1987,7 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
     options: &WalkOptions<'_>,
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
-    preedit: Option<PreeditPaint<'_>>,
+    paint: WalkPaint<'_>,
     snapshot: Option<&mut Option<WalkSnapshot>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_inner_with_snapshot(
@@ -1961,7 +1996,7 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
         options,
         cache,
         supports_disabled_layers,
-        preedit,
+        paint,
         snapshot,
         None,
     )
@@ -1972,6 +2007,14 @@ pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
         NodeKind::Button(button) => !button.disabled && button.on_press.is_some(),
         NodeKind::TextField(field) => !field.disabled,
         NodeKind::ScrollArea(_) => !node.children.is_empty(),
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::menubar::TYPE_NAME =>
+        {
+            cfg!(not(target_arch = "wasm32"))
+                && mikui_core::components::menubar::model(props)
+                    .active_menu()
+                    .is_some()
+        }
         NodeKind::Custom { type_name, props } => is_keyboard_focusable_custom(type_name, props),
         _ => false,
     }
@@ -2429,7 +2472,7 @@ pub(crate) fn walk_prepared_labels(
         options,
         None,
         false,
-        None,
+        WalkPaint::default(),
         Some(&mut snapshot),
         Some(labels),
     )?;
@@ -2472,7 +2515,11 @@ fn walk_app_tree_inner(
         options,
         cache,
         supports_disabled_layers,
-        preedit,
+        WalkPaint {
+            preedit,
+            #[cfg(not(target_arch = "wasm32"))]
+            menubars: None,
+        },
         None,
         None,
     )
@@ -2495,7 +2542,11 @@ fn walk_app_tree_inner_with_snapshot(
     options: &WalkOptions<'_>,
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
-    preedit: Option<PreeditPaint<'_>>,
+    WalkPaint {
+        preedit,
+        #[cfg(not(target_arch = "wasm32"))]
+        menubars,
+    }: WalkPaint<'_>,
     snapshot: Option<&mut Option<WalkSnapshot>>,
     labels: Option<&PreparedLabels<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
@@ -2511,6 +2562,8 @@ fn walk_app_tree_inner_with_snapshot(
     let mut layouts: Vec<NodeLayout> = Vec::new();
     let mut stats = WalkTraversal {
         preedit,
+        #[cfg(not(target_arch = "wasm32"))]
+        menubars,
         #[cfg(test)]
         probe_separator: cache
             .as_ref()
@@ -2526,6 +2579,8 @@ fn walk_app_tree_inner_with_snapshot(
     let measure = WgpuLeafMeasure::for_walk(options);
     let viewport = mikui_layout::Size::new(options.viewport.width, options.viewport.height);
     let registered_measure = RegisteredLayoutMeasure {
+        #[cfg(not(target_arch = "wasm32"))]
+        owns_menubars: menubars.is_some(),
         leaf: &measure,
         registry,
         labels,
@@ -3138,6 +3193,32 @@ fn walk_node_dispatch(
                 node: node.id,
                 rect: rect.unwrap_or_else(fallback_rect),
             });
+            if type_name == mikui_core::components::menubar::TYPE_NAME {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(owner) = stats.menubars {
+                    let model = mikui_core::components::menubar::model(props);
+                    let focus = (ctx.focused_node == Some(node.id))
+                        .then(|| {
+                            owner
+                                .focus(ctx.focused_node)
+                                .or_else(|| model.focus_target())
+                        })
+                        .flatten();
+                    menubar::render_bar(
+                        ctx,
+                        node.id,
+                        rect.unwrap_or_else(fallback_rect),
+                        &model,
+                        focus,
+                    );
+                    return Ok(());
+                }
+                // Ownerless walks (including WebGPU Canvas) have no built-in
+                // Menubar. Still dispatch explicit custom and fallback renderers.
+                if ctx.registry.renderer_for(type_name).is_none() {
+                    return Ok(());
+                }
+            }
             let content_origin = layout.geometry.custom_content_origin(node.id);
             let inherited_colors =
                 content_origin.map(|_| (ctx.current_foreground, ctx.current_background));
