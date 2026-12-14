@@ -50,6 +50,7 @@ def load_run(path):
     # Before text_lane was logged, only the Slug producer existed.
     lane = header.get("text_lane", "slug")
     require(lane in ("slug", "bitmap"), "unknown text lane")
+    require(header.get("schema") in (None, "3"), "unsupported geometry schema")
     period = float(header["timestamp_period_ns"])
     require(math.isfinite(period) and period > 0, "invalid timestamp period")
     rows = [fields(line) for line in lines if line.startswith("frame_stats ")]
@@ -59,6 +60,7 @@ def load_run(path):
         require([int(row["frame"]) for row in scene] == list(range(61)),
                 f"{path.name}: missing/duplicate/out-of-order {overlay} frames")
         previous_end = 0
+        cached = 0
         for frame, row in enumerate(scene):
             require(row["phase"] == ("cold" if frame == 0 else "warm"),
                     "incorrect cold/warm label")
@@ -87,6 +89,20 @@ def load_run(path):
             transient = sum(int(row[k]) for k in
                             ("triangle_vertex_bytes", "shadow_vertex_bytes", "slug_draw_buffer_bytes"))
             allocation = transient + int(row["slug_geometry_resident_bytes"])
+            if header.get("schema") == "3":
+                fresh = int(row["triangle_vertex_bytes"])
+                reused = int(row["triangle_reused_bytes"])
+                retained = int(row["triangle_cache_bytes"])
+                if lane == "bitmap":
+                    if frame == 0:
+                        cached = fresh
+                    require(0 < cached == retained and
+                            (fresh, reused) == ((cached, 0) if frame == 0 else (0, cached)),
+                            "unexpected bitmap triangle reuse")
+                else:
+                    require(reused == retained == 0, "Slug used bitmap cache")
+                allocation += reused
+                require("image_vertex_bytes" in row, "missing resource accounting")
             # Historical runs predate image and mask accounting.
             if "image_vertex_bytes" in row:
                 extra = int(row["image_vertex_bytes"]) + int(row["clip_mask_bytes"])

@@ -148,8 +148,9 @@
 //!   (`u64::checked_sub`) for a stale/out-of-order pair slipping through
 //!   despite the double-buffered resolve above; treat it as a dropped
 //!   sample for that one frame, not a real negative-duration pass.
-//! - `ui_gpu_mem_bytes` sums fresh draw and clip-mask buffers plus each
-//!   referenced decoded image, shared empty mask and Slug arena once.
+//! - `ui_gpu_mem_bytes` sums fresh draw and clip-mask buffers, reused triangle
+//!   buffers and each referenced decoded image, shared empty mask and Slug arena
+//!   once. `triangle_cache_bytes` overlaps fresh or reused triangle bytes.
 //!   `image_texture_allocated_bytes` records cache misses that uploaded a
 //!   texture. `image_cache_bytes` and `noop_clip_mask_bytes` report retained
 //!   capacity even on idle frames. These fields overlap the frame total.
@@ -1046,10 +1047,12 @@ fn fmt_gpu_ms(value: Option<f64>) -> String {
 fn format_memory(stats: &FrameStats) -> String {
     let m = stats.memory;
     format!(
-        "ui_gpu_mem_bytes={} host_gpu_mem_bytes={} transient_buffer_allocation_bytes={} image_vertex_bytes={} image_texture_allocated_bytes={} image_texture_referenced_bytes={} image_cache_bytes={} clip_mask_bytes={} noop_clip_mask_bytes={} used_noop_clip_mask={}",
+        "ui_gpu_mem_bytes={} host_gpu_mem_bytes={} transient_buffer_allocation_bytes={} triangle_reused_bytes={} triangle_cache_bytes={} image_vertex_bytes={} image_texture_allocated_bytes={} image_texture_referenced_bytes={} image_cache_bytes={} clip_mask_bytes={} noop_clip_mask_bytes={} used_noop_clip_mask={}",
         m.ui_gpu_mem_bytes(),
         stats.host_gpu_mem_bytes,
         m.transient_buffer_bytes(),
+        m.triangle_reused_bytes,
+        m.triangle_cache_bytes,
         m.image_vertex_bytes,
         m.image_texture_allocated_bytes,
         m.image_texture_referenced_bytes,
@@ -3056,7 +3059,7 @@ mod tests {
         let period_ns = queue.get_timestamp_period();
         assert!(period_ns.is_finite() && period_ns > 0.0);
         println!(
-            "hud_profile mode=offscreen backend={:?} text_lane={} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
+            "hud_profile schema=3 mode=offscreen backend={:?} text_lane={} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
             info.backend, profile::TEXT_LANE
         );
         let (queries, resolve, readback) = make_gpu_timing_slot(&device);
@@ -3327,6 +3330,8 @@ mod tests {
             "ui_gpu_mem_bytes=564",
             "host_gpu_mem_bytes=2764864",
             "transient_buffer_allocation_bytes=492",
+            "triangle_reused_bytes=0",
+            "triangle_cache_bytes=0",
             "image_vertex_bytes=264",
             "image_texture_allocated_bytes=8",
             "image_texture_referenced_bytes=24",

@@ -41,7 +41,7 @@ def load_capture(path):
                if "hud_stage_profile " in line]
     require(len(headers) == 1, f"{path.name}: expected one stage profile header")
     header = headers[0]
-    require(header.get("schema") in ("1", "2"), "unsupported stage schema")
+    require(header.get("schema") in ("1", "2", "3"), "unsupported stage schema")
     expected = dict(mode="offscreen", backend="Metal",
                     target_px="1920x1080", scene_size="1920x1080",
                     format="Bgra8UnormSrgb", cold_frames="1", warm_before_frames="60",
@@ -58,6 +58,7 @@ def load_capture(path):
     require([int(row["frame"]) for row in rows] == list(range(122)),
             "expected 122 ordered, unique frames")
     previous_end = 0
+    cached = 0
     for frame, row in enumerate(rows):
         expected_phase = ("cold" if frame == 0 else "warm_before" if frame <= 60
                           else "mutation" if frame == 61 else "warm_after")
@@ -96,7 +97,20 @@ def load_capture(path):
         resident = int(row["slug_geometry_resident_bytes"])
         upload = int(row["slug_geometry_upload_bytes"])
         image = masks = textures = shared_mask = 0
-        if header["schema"] == "2":
+        reused = 0
+        if header["schema"] == "3":
+            reused = int(row["triangle_reused_bytes"])
+            retained = int(row["triangle_cache_bytes"])
+            if lane == "bitmap":
+                rebuild = expected_phase in ("cold", "mutation")
+                if rebuild:
+                    cached = triangle
+                require(0 < cached == retained and
+                        (triangle, reused) == ((cached, 0) if rebuild else (0, cached)),
+                        "unexpected bitmap triangle reuse")
+            else:
+                require(reused == retained == 0, "Slug used bitmap cache")
+        if header["schema"] != "1":
             image = int(row["image_vertex_bytes"])
             masks = int(row["clip_mask_bytes"])
             textures = int(row["image_texture_referenced_bytes"])
@@ -108,7 +122,7 @@ def load_capture(path):
                 shared_mask = int(row["noop_clip_mask_bytes"])
         require(transient == triangle + shadow + draw + image + masks,
                 "transient allocation sum mismatch")
-        require(int(row["ui_gpu_mem_bytes"]) == transient + resident + textures + shared_mask,
+        require(int(row["ui_gpu_mem_bytes"]) == transient + reused + resident + textures + shared_mask,
                 "UI memory sum mismatch")
         require(int(row["host_gpu_mem_bytes"]) == 1920 * 1080 * 4, "host target byte mismatch")
         require(triangle == int(row["triangle_geometry_init_bytes"]), "triangle init mismatch")

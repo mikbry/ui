@@ -426,6 +426,14 @@ pub trait TextSystem: Send + Sync + 'static {
         None
     }
 
+    /// Opt in to reuse of geometry built from bitmap layout and rasterization.
+    /// The revision must uniquely identify both across systems and change
+    /// whenever either output can change, including mutable glyph/atlas data.
+    /// A font registry revision alone need not cover raster changes.
+    fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
+        None
+    }
+
     /// Resolve a font query to a registered face. Returns `None` if no face
     /// matches. The bitmap path always returns `Some(FontId::BITMAP)` because
     /// it ships exactly one face.

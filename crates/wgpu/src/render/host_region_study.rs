@@ -186,11 +186,48 @@ fn memory(renderer: &EmbeddedRenderer, size: (u32, u32)) -> serde_json::Value {
     serde_json::json!({
         "scratch_logical_bytes":renderer.backdrop_scratch_bytes(),
         "host_source_output_logical_bytes":u64::from(size.0)*u64::from(size.1)*8,
-        "triangle_allocation_bytes":renderer.last_frame_ui_vertex_bytes(),
+        "triangle_allocation_bytes":renderer.last_frame_memory().triangle_vertex_bytes,
         "shadow_allocation_bytes":renderer.last_frame_shadow_vertex_bytes(),
         "blur_transient_buffer_bytes":renderer.study_blur_transient_bytes(),
         "slug_draw_allocation_bytes":slug_draw,"slug_geometry_resident_bytes":slug_resident
     })
+}
+
+#[test]
+fn warm_host_region_study_counts_only_fresh_triangle_allocations() {
+    let host =
+        crate::render::offscreen::OffscreenRenderer::with_backends(backends(), 64, 64).unwrap();
+    let (text, font) = text_system();
+    let mut renderers = [
+        renderer(host.device(), false, font),
+        renderer(host.device(), true, font),
+    ];
+    let size = (1920, 1080);
+    for warm in [false, true] {
+        quality_case(
+            &host,
+            &mut renderers,
+            &text,
+            size,
+            4.0,
+            "scene",
+            "quarter",
+            false,
+            false,
+        );
+        for renderer in &renderers {
+            let frame = renderer.last_frame_memory();
+            // The Slug fixture includes vector button geometry and bypasses this cache.
+            let hit = warm && !cfg!(feature = "slug");
+            assert_eq!(frame.triangle_reused_bytes > 0, hit);
+            assert_eq!(frame.triangle_vertex_bytes == 0, hit);
+            assert_eq!(frame.triangle_cache_bytes > 0, !cfg!(feature = "slug"));
+            assert_eq!(
+                memory(renderer, size)["triangle_allocation_bytes"],
+                frame.triangle_vertex_bytes
+            );
+        }
+    }
 }
 
 #[test]

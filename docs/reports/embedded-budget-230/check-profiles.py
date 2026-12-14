@@ -24,6 +24,7 @@ def capture(lane, test, name):
     output = path.read_text()
     require("test result: ok. 1 passed; 0 failed;" in output,
             f"{path}: expected exactly one passing {test}")
+    require("schema=3 " in output, f"{path}: missing triangle cache accounting")
     require(f"text_lane={lane} " in output, f"{path}: expected {lane} header")
     # The geometry parser also accepts the archived two-scene layout.
     if test == "tests::profile_embedded_hud_geometry":

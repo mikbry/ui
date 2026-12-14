@@ -22,6 +22,10 @@ timings. Use `profile_embedded_hud_stages` in the locked release command below,
 and repeat with `--no-default-features` for bitmap. The report includes exact
 commands with two jobs and debug symbols / incremental compilation disabled.
 
+The [Bitmap reuse measurements](../../docs/reports/embedded-budget-230/bitmap-reuse.md)
+compare the current renderer with the preceding accounting baseline. The
+pixel check runs separately from the timed captures.
+
 ## Reproduce the offscreen run
 
 Run from the repository root on macOS with a hardware Metal adapter and
@@ -77,7 +81,9 @@ frames 1–60 for each case.
 | `ui_cpu_ms` | Sum of those intervals before rounding, for the fixed-state CPU comparison. |
 | `cpu_render_ms` | Encoder creation, clear, HUD preparation and encoding, encoder finish and render submission. |
 | `gpu_hud_ms` | Direct HUD pass duration, using the two Metal-backed wgpu timestamp writes. Multiply the raw end-minus-begin tick count by the header's period in ns and divide by 1,000,000. The test requires ordered, advancing ticks. |
-| `triangle_vertex_bytes` | Triangle-lane vertex buffer allocations for the frame. The same buffers are initialized with freshly packed vertex payload each frame. |
+| `triangle_vertex_bytes` | New triangle buffers initialized this frame. Zero on a complete hit. |
+| `triangle_reused_bytes` | Previous triangle buffers referenced again this frame. |
+| `triangle_cache_bytes` | Capacity held for the next frame, already counted as fresh or reused. |
 | `shadow_vertex_bytes` | Actual analytic shadow vertex buffer sizes, freshly allocated per frame. Includes glass-panel shadows; no blur resources. |
 | `image_vertex_bytes` | Fresh vertex buffers for successfully resolved image draws, including host images. |
 | `image_texture_allocated_bytes` | New decoded textures this frame, measured as allocated RGBA8 width × height × 4. A cache hit contributes zero. |
@@ -85,12 +91,12 @@ frames 1–60 for each case.
 | `image_cache_bytes` | Decoded texture capacity retained after preparation, including idle entries. Excludes registered host views and failed decodes. |
 | `clip_mask_bytes` | Fresh rounded clip storage buffers, counted at creation before bind group cloning. |
 | `noop_clip_mask_bytes`, `used_noop_clip_mask` | Capacity of the shared empty mask allocated at construction and whether any prepared draw used it this frame. |
-| `transient_buffer_allocation_bytes` | Triangle, shadow and image vertices, transient Slug draw buffers and fresh clip masks. |
+| `transient_buffer_allocation_bytes` | Fresh triangle, shadow and image vertices, transient Slug draw buffers and fresh clip masks. |
 | `slug_draw_buffer_bytes` | Transient Slug draw buffer allocation. |
 | `slug_geometry_upload_bytes` | Curve, band and index payload written for Slug geometry this frame. |
 | `slug_geometry_resident_bytes` | Allocated capacity of the Slug arenas referenced by the frame. |
 | `slug_cache_allocated_bytes`, `slug_cache_used_bytes` | Active Slug cache allocation and used payload, for comparison with the referenced arenas. |
-| `ui_gpu_mem_bytes` | Transient buffers plus referenced decoded textures, referenced Slug arena capacity and the shared empty mask once if used. The maximum is a frame estimate for this scene. |
+| `ui_gpu_mem_bytes` | Transient buffers plus reused triangles, referenced decoded textures, referenced Slug arena capacity and the shared empty mask once if used. The maximum is a frame estimate for this scene. |
 
 The GPU readback uses a separate submission after the render submission
 completes. Polling, query resolution and readback occur outside the recorded CPU
@@ -104,7 +110,9 @@ Slug arena can remain allocated. A registered host view contributes only
 its draw buffers to the UI. The host counter covers the known host allocations
 in this fixture, not arbitrary registered textures.
 
-Stage schema 2 includes image vertex initialization in `geometry_upload_bytes`.
+Stage schemas 2 and 3 include image vertex initialization in `geometry_upload_bytes`.
+Schema 3 counts only freshly initialized triangles in that payload. Both replay
+scripts continue to accept historical captures without triangle reuse.
 Mask storage, texture writes, Slug draw buffers and spare arena capacity are
 outside this geometry payload. The historical captures predate image and mask
 accounting. Neither version measures texture tiling or allocator padding,
@@ -112,13 +120,23 @@ disabled-layer or blur intermediates, pipelines, staging, swapchain resources,
 overlapping in-flight frames or device-wide residency. A separate GPU trace
 is still needed to evaluate the 64 MB ceiling.
 
-For unchanged inputs, the embedded triangle path still calls
-`tessellate_primitives_with_scale`, packs the output and initializes fresh
-vertex buffers in `make_triangles`. Those stages share the `cpu_ui_ms`
-interval. `slug_prepare_ms` measures Slug adapter preparation within that
-interval, and the warm upload counter checks that the Slug geometry payload
-is reused. Separate timings for the triangle stages need a CPU trace.
-[#303](https://github.com/mikbry/ui/issues/303) tracks geometry reuse.
+## Bitmap reuse
+
+Each embedded renderer retains at most one set of immutable triangle buffers
+(up to 4 MiB) for a scene containing bitmap text. The key compares the ordered
+primitives, logical viewport, physical target size and text system's
+`bitmap_geometry_revision`. The built-in face has a fixed raster. The composite
+system changes revision with the registry. Custom systems default to bypass
+and must cover all layout and glyph changes, including atlas edits, to opt in.
+
+The snapshot accepts up to 512 primitives and 16 KiB of text. Slug expansion,
+vectors, images and positioned runs bypass it. A mismatch or bypass drops the
+previous entry. On a hit each triangle run skips tessellation, packing and
+buffer initialization. Clips, masks, shadows and pass commands still use the
+current frame. The host can submit older commands later because replacements
+use separate buffers. Their overlapping lifetimes remain outside the per-frame
+estimate. [#303](https://github.com/mikbry/ui/issues/303) tracks Slug and
+vector geometry separately.
 
 ## macOS release baseline
 
@@ -169,7 +187,7 @@ frame.
 
 ## Shadow accounting follow-up
 
-The triangle counter is incremented only by `make_triangles`. Analytic shadow
+The original triangle counter covered only `make_triangles`. Analytic shadow
 draws instead call `shadow_vertex_buffer`, creating a separate VERTEX buffer
 that was absent from `FrameStats::new`'s sum. A shadow-only scene therefore
 reported zero triangle/Slug bytes despite allocating and drawing geometry.
