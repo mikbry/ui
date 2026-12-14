@@ -60,6 +60,10 @@ in successful build/test logs. No existing warning is suppressed to pass checks.
 
 ## Actual GPU execution
 
+For current native builds, add `--features winit` to both commands below
+to include the retained host tests in `bidi_text_bridge`. The commands and
+results here describe the original revision.
+
 Final Metal runs assert **Metal / Apple M4 Max**. Linux runs select the explicit
 Lavapipe ICD, assert Vulkan/CPU, and observe **llvmpipe (LLVM 15.0.6, 128 bits),
 Mesa 22.3.6**. Both lanes return 0 on both backends:

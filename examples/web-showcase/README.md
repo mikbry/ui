@@ -29,6 +29,16 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Kbd
+
+Choose **Components → Kbd** to see a single key and two chords. Tab skips
+the keycaps. After building, run the keyboard and geometry check at 360 and
+1024 px from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --kbd
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.
@@ -175,8 +185,10 @@ See the [Navigation Menu contract](../../docs/navigation-menu.md) for the public
 
 ## Input Group
 
-The Text Field section is followed by a project name with inline add-ons,
-a multiline draft with stacked add-ons, and a disabled editor and action.
+Choose **Components → Input Group** or open `/#project-name` to focus the
+project name field. The examples follow the Text Field section and show
+inline add-ons, a multiline draft with stacked add-ons, and a disabled
+editor and action.
 After building the showcase, run the Chrome check from the repository root.
 
 ```sh

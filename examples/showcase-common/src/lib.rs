@@ -3,6 +3,8 @@ mod combobox;
 pub mod data_table;
 mod input_group;
 pub use input_group::input_groups;
+pub mod kbd;
+pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};

@@ -4,7 +4,7 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     style::{StyledContent, Stylize},
 };
-use mikui::{Button, Card, DataTableRow, PageSelection, Text, TextEditState, TextVariant};
+use mikui::{DataTableRow, PageSelection, TextEditState};
 use mikui_console::{
     components::{walk_tree_with_width, ScrollWindow, Selectable},
     renderer::RetainedPresenter,
@@ -173,20 +173,7 @@ impl Preview {
     }
 }
 
-pub(super) fn section() -> Card {
-    Card::new()
-        .class("p-6")
-        .child(Text::new("Data display").variant(TextVariant::Heading2))
-        .child(Button::new("Data Table").on_press(|| {
-            // The showcase already owns raw mode, mouse capture and cursor
-            // restoration. Return to its selected button on q or Escape.
-            if let Err(error) = preview() {
-                eprintln!("Could not display Data Table: {error}");
-            }
-        }))
-}
-
-fn preview() -> io::Result<()> {
+pub(super) fn preview() -> io::Result<()> {
     let mut preview = Preview::default();
     preview.move_cursor(false);
     let renderer = ConsoleRenderer::new();

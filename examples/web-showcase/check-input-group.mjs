@@ -52,6 +52,14 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   }
   const prefix = 0, field = 1, suffix = 2, check = 3;
   const top = 4, area = 5, bottom = 6, sendButton = 7, locked = 8, edit = 10;
+  const entry = `document.querySelector('#navigation-menu-example a[href="#project-name"]')`;
+  await evaluate(`${entry}.closest('.mikui-navigation-item').querySelector('button').focus()`);
+  await key('Enter');
+  for (let i = 0; i < 4; i++) await key('Tab');
+  assert(await evaluate(`document.activeElement === ${entry}`));
+  await key('Enter');
+  assert.equal(await active(), field);
+  assert.equal(await evaluate('location.hash'), '#project-name');
   // The preceding Combobox must release its popup and focus on Tab.
   const framework = 'input[role="combobox"][aria-label="Project framework"]';
   await evaluate(`document.querySelector('${framework}').focus()`);
@@ -115,4 +123,18 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   })()`);
   const labelled = await send('Accessibility.getFullAXTree');
   assert(labelled.nodes.some(n => n.role?.value === 'textbox' && n.name?.value === 'Public project'));
+
+  // A fresh load must also reach the field when the fragment precedes Wasm.
+  await send('Page.navigate', {url:'about:blank'});
+  await send('Page.navigate', {url:origin + '/#project-name'});
+  const deadline = Date.now() + 10000;
+  while (!await evaluate(`(() => {
+    const field = document.activeElement;
+    if (field?.id !== 'project-name') return false;
+    const rect = field.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= innerHeight;
+  })()`)) {
+    assert(Date.now() < deadline, 'direct Input Group link focuses the visible editor');
+    await delay(50);
+  }
 }

@@ -72,11 +72,11 @@ pub mod prelude {
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
         BadgeSize, BadgeVariant, Breadcrumb, Button, Card, Checkbox, Collapsible,
         Combobox as ComboboxComponent, Command, Component, ContextMenu, HoverCard, Image, ImageFit,
-        ImageSource, InputGroup, InputGroupAlign, InputOtp, InputOtpKey, Label, MenuList, Menubar,
-        MenubarMenu, MenubarSelection, Mikui, Pagination, Progress, RadioGroup, ScrollArea,
-        SegmentedSelect, Select as SelectComponent, Separator, SeparatorOrientation, Skeleton,
-        Slider, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle,
-        Tooltip, View,
+        ImageSource, InputGroup, InputGroupAlign, InputOtp, InputOtpKey, Kbd, KbdGroup, Label,
+        MenuList, Menubar, MenubarMenu, MenubarSelection, Mikui, Pagination, Progress, RadioGroup,
+        ScrollArea, SegmentedSelect, Select as SelectComponent, Separator, SeparatorOrientation,
+        Skeleton, Slider, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
+        TextureHandle, Toggle, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half

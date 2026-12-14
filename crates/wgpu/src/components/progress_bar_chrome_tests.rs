@@ -358,7 +358,7 @@ fn progress_transparency_preserves_visible_paints_and_bitmap_quads() {
 mod gpu;
 
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 fn retained_progress_respects_layout_is_inert_and_sleeps() {
     use mikui_core::components::{Mikui, Progress};
 

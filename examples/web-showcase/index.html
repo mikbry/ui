@@ -72,6 +72,10 @@
         <h2 id="data-table-title" class="text-xl font-semibold">Data Table</h2>
         <div id="data-table-example" class="my-4 space-y-4 overflow-x-auto"></div>
     </section>
+    <section id="kbd-preview" class="mx-auto my-8 max-w-5xl px-4" aria-labelledby="kbd-title" tabindex="-1">
+        <h2 id="kbd-title" class="text-xl font-semibold">Kbd</h2>
+        <div id="kbd-example" class="my-4"></div>
+    </section>
     <div id="app"></div>
     <details id="toast-preview" open>
         <summary>Toast notifications</summary>
@@ -98,6 +102,10 @@
         
         async function run() {
             await init();
+            // The browser can resolve the fragment before Wasm mounts the editor.
+            if (location.hash === '#project-name') {
+                document.getElementById('project-name')?.focus();
+            }
             const preview = document.getElementById('resizable-preview');
             const update = () => set_resizable_preview_visible(preview.open);
             preview.addEventListener('toggle', update);
