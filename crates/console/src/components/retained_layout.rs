@@ -86,6 +86,16 @@ impl RetainedLayout {
             ..ScrollStats::default()
         };
         for (node, context) in inputs {
+            // Floating Toast rows are composed after the page. Re-evaluate
+            // visibility even when every ordinary leaf is reused.
+            if matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                if type_name == crate::toast::ToastViewport::TYPE_NAME)
+            {
+                if !context.ancestor_hidden && !node.resolved.at_viewport(f32::INFINITY).hidden {
+                    stats.toast_viewport.get_or_insert(node.id);
+                }
+                continue;
+            }
             let leaf = match old
                 .remove(&node.id)
                 .filter(|leaf| leaf.node == *node && leaf.context == context)
@@ -213,7 +223,12 @@ fn is_supported_leaf(node: &Node) -> bool {
             NodeKind::Text(_) | NodeKind::Button(_) | NodeKind::TextField(_) => true,
             NodeKind::Custom { type_name, .. } => matches!(
                 type_name.as_str(),
-                "toggle" | "checkbox" | "select" | "radio_group" | "segmented_select"
+                "toggle"
+                    | "checkbox"
+                    | "select"
+                    | "radio_group"
+                    | "segmented_select"
+                    | crate::toast::ToastViewport::TYPE_NAME
             ),
             _ => false,
         }

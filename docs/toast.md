@@ -13,7 +13,7 @@ uses that lifecycle directly, without conversion or a second state machine.
 | Core | Shared lifecycle from #720 | Same `ToastStack`, `ToastId`, `ToastTarget`, `Toast`, and `ToastVariant`; no new schema |
 | WGPU | Immediate `toast_stack` and `toast_history`, severity theme tokens, hit targets | Retained Custom viewport in `WgpuApp`, using the same renderer and core state |
 | DOM | Accessible announcement adapter from #733 | Owned interactive `WebToastStack`, composing the same announcer |
-| Console | No Toast projection or input adapter | Bounded caller-owned [Console recipe](../crates/console/examples/toast/README.md), using the same lifecycle |
+| Console | Bounded caller-owned [Console recipe](../crates/console/examples/toast/README.md) | Retained Custom viewport sharing `ConsoleToastStack` with the recipe |
 
 For #597's public three-backend bar, DOM is the default web implementation
 ([ADR 0013](architecture/0013-mkui-goal-and-three-backend-bar.md)). The current
@@ -23,15 +23,12 @@ source is ahead of the tracker's original coverage snapshot:
 | --- | --- | --- |
 | Tooltip | Shared controlled `"tooltip"` custom node and headless `TooltipState`; WGPU atom, DOM projection/binding, console description rows | Integrated host input ownership still varies by backend; see [Tooltip contract](tooltip.md) |
 | Menu | Shared headless menu/overlay primitives, flat `MenuList`, limited `ContextMenu` and bounded DOM/WGPU/Console Dropdown recipes | Menubar, nested menus and integrated shared-tree projection |
-| Toast | Shared core lifecycle, WGPU stack/history, DOM announcement/interactive mount and bounded Console recipe | Shared-tree DOM and Console projections and cross-backend checks |
+| Toast | Shared core lifecycle and retained viewports in DOM, native WGPU and Console | Compare the three shipped projections and verify spoken output with assistive technology |
 
 The shared overlay dependency [#271](https://github.com/mikbry/ui/issues/271)
-is closed. This in-flow Toast list has no anchored placement or modal dismissal
+is closed. The in-flow DOM Toast list has no anchored placement or modal dismissal
 scope; Tooltip and positioned Menu integration keep using the shared overlay
 primitives.
-
-The DOM mount and isolated Console recipe leave parity fixtures, Console
-retained-layout paths, WGPU MenuList, shared WGPU walkers and App routing unchanged.
 
 The shipped lifecycle has dismiss, mark-read, minimise/restore, derived unread
 count, history visibility, and a 50-entry history cap. Active storage is oldest
@@ -43,7 +40,8 @@ stable ID, never a row index. Clearing history does not recycle IDs.
 The core stack has no built-in expiry clock or scheduler. The host-embed WGPU example
 owns its periodic toast creation timer; that cadence and its tests are unchanged.
 Hosts can also retain an ID for their own expiry timer and dispatch `Dismiss`.
-Repeated/late dismissal is harmless. No timer ownership moves into a renderer.
+Repeated/late dismissal is harmless. The retained WGPU and
+Console event loops wake at the earliest pending deadline.
 `ToastTarget` describes the existing row controls; a user-defined action button
 and its callback are not part of the shipped API.
 
@@ -212,16 +210,101 @@ callback is retained. Host stack and expiry survive teardown. Visible rows are
 not live regions; read, minimise, history visibility and repaint do not replay
 announcements. Text is inserted literally and the projection adds no motion.
 
-## Remaining projection gap
+## Console viewport
 
-The native app consumes the shared `ToastViewport` Custom node. The isolated Console
-recipe now supplies terminal rows and keyboard browsing through the same core
-lifecycle, with host-owned expiry and bounded stacking; it does not lower
-through the shared tree.
-The explicit DOM seam above does not lower through `NodeKind::Custom`, so it
-does not complete #597's three-backend contract. Future integration should keep
-stable row IDs and separate announcements from history display. Decorative
-motion must respect reduced motion without changing host expiry deadlines.
+The [Console showcase](../examples/console-showcase/src/toast.rs) mounts the
+shared `ToastViewport` Custom node with buttons and a text field. Add
+`--context-menu` to include a **File menu** trigger.
+Run either placement from the workspace root.
+
+```sh
+cargo run --locked -p console-showcase --bin console-showcase -- --toast
+cargo run --locked -p console-showcase --bin console-showcase -- --toast --bottom-right
+```
+
+Use the arrow keys to select **Save**, **Notify for 2 seconds**, or **Send nine**.
+Press Enter to activate. B starts browsing at the newest visible notification.
+Up and Down follow the on-screen order. R marks the selected notification read,
+M toggles compact mode, and X dismisses it. Esc leaves browsing and Tab or
+Shift+Tab continues normal host traversal. Q quits from the host. A left click
+on a visible control performs the same action without entering browse mode.
+Press and release must name the same control on the same toast. If the control
+disappears even for one frame, bringing it back requires a fresh press.
+While browsing, Enter leaves the underlying **File menu** closed. Leave
+browsing with Esc before pressing Enter to open it.
+
+```rust,no_run
+use mikui_console::{Button, Mikui, toast::{ToastPlacement, ToastVariant, ToastViewport}};
+
+let app = Mikui::new()?;
+let notifications = app.toasts();
+app.child(Button::new("Save").on_press(move || {
+    notifications.borrow_mut().push(ToastVariant::Success, "Saved", None);
+}))
+.child(ToastViewport::new(ToastPlacement::TopRight))
+.run_retained()?;
+# Ok::<(), std::io::Error>(())
+```
+
+Both `run_retained()` and `run()` support this viewport. For host-forwarded
+controller keys, use `run_retained_with_menubar_input(receiver)` or
+`run_with_menubar_input(receiver)`. A connected controller is checked at
+most 16 ms after an idle wait begins. Its polling interval never extends a
+Toast deadline. With no controller or deadline, the session blocks on input.
+
+One session owns one stack. The first visible viewport in tree order supplies
+placement without adding a layout row or focus stop. Rows overlay the page at
+the right edge, leaving the last column and bottom row free. The presenter
+restores covered content when rows move or disappear. The viewport suspends
+below 28 columns or four rows and while a Menubar popup, context menu or
+alert dialog is open. Opening one cancels any held Toast press. Browsing
+keeps the page selection in place and blocks Menubar activation. Tab leaves
+browsing and continues from the selected trigger. Mouse reporting stays
+enabled while either a visible Menubar or Toast controls need it.
+Terminal blur or loss of the selected row on resize ends browsing. On terminals
+that report focus, blur also cancels pending presses and blocks toast keys and
+clicks until focus returns. Regaining focus leaves browsing off. Arrivals and
+expiry leave the page selection and text editing alone.
+
+The [standalone recipe](../crates/console/examples/toast/README.md) and
+retained renderer share `ConsoleToastStack`, including eight active entries,
+up to three visible cards, stable-ID dismissal, nearest-survivor selection
+and optional absolute deadlines. Pass `Some(Instant::now() + duration)` as the
+last push argument to expire a row. The session waits for input or the earliest
+deadline, including while rows are hidden.
+
+The retained terminal communicates notifications through visible cards only.
+Each card shows severity and as much message text as fits in a single line.
+At most three whole cards appear, newest first. A hidden notification can expire
+without ever appearing. The renderer emits no separate announcement, bell or
+scrollback entry, and the PTY checks make no claim about spoken output. The
+history display, announcement counter and replacement action belong to the
+standalone recipe.
+
+The PTY checks cover both placements, expiration, input ownership and terminal
+restoration. The Menubar fixture combines a controller, Toast viewport and alert
+dialog in both presenters. The Toast showcase enables a deliberate callback panic with `--panic-on-press`
+to check raw mode, cursor visibility, mouse capture and focus reporting during
+unwinding.
+
+```sh
+cargo build --locked -p console-showcase --bin console-showcase
+cargo build --locked -p mikui-console --example retained-menubar
+python3 crates/console/tests/menubar_pty.py target/debug/console-showcase target/debug/examples/retained-menubar
+python3 crates/console/tests/retained_toast_pty.py target/debug/console-showcase
+python3 crates/console/tests/navigation_menu_pty.py target/debug/console-showcase
+```
+
+## Retained DOM viewport and cross-backend checks
+
+The [retained DOM viewport](../crates/web/README.md#retained-toast-viewport-597)
+uses the same shared node as native WGPU and Console. Mount the tree and call
+`bind_toast_viewport` with its node ID and a focusable return control. The DOM
+owner schedules expiry, keeps stable row IDs, and announces unread additions
+in a separate polite log. Removing the owner releases the timer and listeners.
+
+[#597](https://github.com/mikbry/ui/issues/597) tracks cross-backend checks for
+the three retained projections. Actual spoken output remains a manual check.
 
 ## Verification
 

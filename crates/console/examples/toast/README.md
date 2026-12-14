@@ -110,5 +110,5 @@ bridge/walker integration, scrolling older active rows, arbitrary action
 callbacks, mouse capture, general overlay composition, an OS accessibility
 adapter or terminal screen-reader acceptance. It is an in-flow list, so it
 does not create an `OverlayStack` entry or compete for modal dismissal.
-Dialog, Menubar/nested menus and shared-tree integration remain under the
-existing issue. No public tracker edits are part of this work.
+For normal retained tree integration and the shared deadline owner, see the
+[Console viewport](../../../../docs/toast.md#retained-console-viewport).

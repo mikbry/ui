@@ -1121,6 +1121,8 @@ pub struct ScrollStats {
     pub split_rows: usize,
     /// Whether a visible split was encountered, including at a size too small to draw it.
     pub has_resizable: bool,
+    /// First visible floating viewport. It consumes no page or navigation rows.
+    pub toast_viewport: Option<NodeId>,
     #[doc(hidden)]
     pub resize_focus: Option<NodeId>,
     #[doc(hidden)]
@@ -1632,6 +1634,11 @@ fn walk_children(
                     index,
                     dimmed: opacity < 1.0,
                 });
+            }
+            NodeKind::Custom { type_name, .. }
+                if type_name == crate::toast::ToastViewport::TYPE_NAME =>
+            {
+                stats.toast_viewport.get_or_insert(*child_id);
             }
             NodeKind::Custom { type_name, .. } if type_name == resizable::TYPE_NAME => {
                 stats.has_resizable = true;

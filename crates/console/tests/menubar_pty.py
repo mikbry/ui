@@ -146,6 +146,50 @@ def keyboard(binary, *args):
     print("PASS: keyboard dispatch, Escape and Tab", args or "retained")
 
 
+def coexistence(binary, *args):
+    session = Session(binary, "--toast", *args)
+    try:
+        session.expect("Success Saved", "[File]", "Opened 0")
+        step(session, click(session, "File"), "[v File]", "> Open", absent=("Saved",))
+        step(session, b"bx", "[v File]", "> Open", absent=("Saved",))
+        step(session, click(session, "> Open"), "[> File]", "Opened 1", "Success Saved")
+
+        # Browsing owns arrows, Enter and Escape even on a focused trigger.
+        step(session, b"b\x1b[B\r", "> Success Saved", "[> File]", absent=("> Open",))
+        step(session, click(session, "File"), "> Success Saved", "[> File]")
+        step(session, b"\x1b", "[> File]", "Saved", absent=("> Success",))
+        # Opening a popup cancels a held press, even if the same control
+        # returns at exactly the same coordinates.
+        release = report(session, "Dismiss", 0, "m")
+        step(session, report(session, "Dismiss", 0, "M") + b"\r", "> Open", absent=("Saved",))
+        step(session, b"\x1b", "[> File]", "Success Saved")
+        step(session, release, "Success Saved")
+        step(session, click(session, "R Read"), "read  M Compact")
+
+        # Tab leaves Toast and the bar in one step. The button forwards
+        # Up through the controller channel before the next deadline.
+        step(session, b"b\t\r", "[> File]", "Info Temporary", "Success Saved")
+        os.write(session.master, report(session, "File", 35, "M"))
+        session.expect("[> File]", "Success Saved", absent=("Temporary",))
+        assert not session.read(timeout=0.15), "idle controller caused a repaint"
+
+        step(session, b"\t\x1b[B\r", "Confirm deletion", absent=("Saved",))
+        step(session, click(session, "File") + b"bx", "Confirm deletion",
+             absent=("> Open", "Saved"))
+        step(session, b"\x1b", "Success Saved", absent=("Confirm deletion",))
+        step(session, click(session, "X Dismiss"), "[File]", absent=("Saved",))
+        step(session, click(session, "File"), "[v File]", "> Open")
+        step(session, b"\r", "[> File]", "Opened 2")
+        session.finish()
+        check_mouse_restored(session)
+        for mode in (1004, 1006):
+            for suffix in ("h", "l"):
+                assert session.transcript.count(f"\x1b[?{mode}{suffix}".encode()) == 1
+    finally:
+        session.close()
+    print("PASS: shared Menubar, controller, Toast and dialog ownership", args or "retained")
+
+
 def main(binary):
     session = Session(binary)
     try:
@@ -204,6 +248,8 @@ if __name__ == "__main__":
         fixture = os.path.abspath(sys.argv[2])
         keyboard(fixture)
         keyboard(fixture, "--fresh")
+        coexistence(fixture)
+        coexistence(fixture, "--fresh")
         late_mount(fixture)
         late_mount(fixture, "--fresh")
         remote(fixture)

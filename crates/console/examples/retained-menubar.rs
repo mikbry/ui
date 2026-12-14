@@ -1,8 +1,12 @@
 //! Remote Menubar actions update the live tree without writing over retained rows.
-use mikui_console::Mikui;
-use mikui_core::components::menubar;
+use mikui_console::{toast::ToastVariant, Mikui};
+use mikui_core::{
+    components::{menubar, AlertDialog, Button, ToastViewport},
+    input::Key,
+};
 use mikui_runtime::{ActionId, AppTree, ButtonVariant, TextVariant};
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 fn mount_bar(tree: &mut AppTree, open: ActionId) {
     tree.push_custom(
@@ -54,7 +58,31 @@ fn main() -> std::io::Result<()> {
         tree.set_text(status, &format!("Opened {count}"));
     });
     let app = Mikui::from_core(core)?;
-    if std::env::args().any(|arg| arg == "--fresh") {
+    let fresh = std::env::args().any(|arg| arg == "--fresh");
+    if std::env::args().any(|arg| arg == "--toast") {
+        let stack = app.toasts();
+        stack
+            .borrow_mut()
+            .push(ToastVariant::Success, "Saved", None);
+        let (sender, input) = std::sync::mpsc::channel();
+        let app = app
+            .child(Button::new("Notify and focus bar").on_press(move || {
+                stack.borrow_mut().push(
+                    ToastVariant::Info,
+                    "Temporary",
+                    Some(Instant::now() + Duration::from_secs(2)),
+                );
+                // Forward a host direction while the expiry timer is armed.
+                sender.send(Key::Up).unwrap();
+            }))
+            .child(AlertDialog::new("Delete").title("Confirm deletion"))
+            .child(ToastViewport::default());
+        if fresh {
+            app.run_with_menubar_input(input)
+        } else {
+            app.run_retained_with_menubar_input(input)
+        }
+    } else if fresh {
         app.run()
     } else {
         app.run_retained()
