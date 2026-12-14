@@ -581,3 +581,41 @@ fn disconnected_recovery_targets_are_not_reused_after_a_host_focus_update() {
     m.sync();
     assert_ne!(m.focused(), survivor.into());
 }
+
+#[wasm_bindgen_test]
+fn closed_shadow_focus_respects_blur_redirects_on_disable_and_drop() {
+    use web_sys::{ShadowRootInit, ShadowRootMode};
+
+    let mut m = Mount::new();
+    let shadow = m
+        .root
+        .attach_shadow(&ShadowRootInit::new(ShadowRootMode::Closed))
+        .unwrap();
+    shadow.append_child(&m.list()).unwrap();
+    let redirect = m
+        .root
+        .owner_document()
+        .unwrap()
+        .create_element("button")
+        .unwrap()
+        .dyn_into::<HtmlElement>()
+        .unwrap();
+    shadow.append_child(&redirect).unwrap();
+    shadow.append_child(&m.return_to).unwrap();
+    m.stack.borrow_mut().push(ToastVariant::Info, "Pending");
+    m.sync();
+    let read = m.button(0, 0);
+    let dismiss = m.button(0, 2);
+    let target = redirect.clone();
+    let _disable = HostListener::new(&read, "blur", move |_| target.focus().unwrap());
+    read.focus().unwrap();
+    click(&read);
+    assert!(read.disabled());
+    assert_eq!(shadow.active_element().unwrap(), *redirect);
+
+    let target = redirect.clone();
+    let _drop = HostListener::new(&dismiss, "blur", move |_| target.focus().unwrap());
+    dismiss.focus().unwrap();
+    m.owner.take();
+    assert_eq!(shadow.active_element().unwrap(), *redirect);
+}
