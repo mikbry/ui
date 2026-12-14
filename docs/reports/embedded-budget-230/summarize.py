@@ -19,10 +19,16 @@ CAPTURES = Path(__file__).resolve().parents[3] / "target/embedded-budget-230"
 # The original Metal captures predate the separate Settings overlay.
 OVERLAYS = {122: ("Open", "QuitConfirm"),
             183: ("Open", "Settings", "QuitConfirm")}
+SLUG_BYTES = ("slug_draw_buffer_bytes", "slug_geometry_resident_bytes",
+              "slug_geometry_upload_bytes", "slug_cache_allocated_bytes",
+              "slug_cache_used_bytes", "slug_cpu_path_bytes")
 
 
 def fields(line):
-    return dict(word.split("=", 1) for word in line.split() if "=" in word)
+    pairs = [word.split("=", 1) for word in line.split() if "=" in word]
+    result = dict(pairs)
+    require(len(result) == len(pairs), "duplicate field")
+    return result
 
 
 def require(condition, message):
@@ -41,6 +47,9 @@ def load_run(path):
                     cold_frames="1", warm_frames="60")
     require(all(header.get(k) == v for k, v in expected.items()),
             f"{path.name}: unexpected capture configuration")
+    # Before text_lane was logged, only the Slug producer existed.
+    lane = header.get("text_lane", "slug")
+    require(lane in ("slug", "bitmap"), "unknown text lane")
     period = float(header["timestamp_period_ns"])
     require(math.isfinite(period) and period > 0, "invalid timestamp period")
     rows = [fields(line) for line in lines if line.startswith("frame_stats ")]
@@ -60,26 +69,45 @@ def load_run(path):
             row["gpu_hud_raw_ms"] = (end - begin) * period / 1e6
             require(abs(float(row["gpu_hud_ms"]) - row["gpu_hud_raw_ms"]) <= 0.000501,
                     "GPU ticks disagree with rounded logger duration")
-            allocation = sum(int(row[k]) for k in
-                             ("triangle_vertex_bytes", "shadow_vertex_bytes",
-                              "slug_draw_buffer_bytes", "slug_geometry_resident_bytes"))
-            require(allocation == int(row["ui_gpu_mem_bytes"]), "UI byte sum mismatch")
-            require((int(row["slug_geometry_upload_bytes"]) > 0) == (frame == 0),
-                    "unexpected unchanged-scene Slug geometry upload")
-            require(int(row["host_gpu_mem_bytes"]) == 1920 * 1080 * 4,
-                    "unexpected host target bytes")
+            require("slug_prepare_ms" in row and all(k in row for k in SLUG_BYTES),
+                    "missing Slug fields")
+            if lane == "slug":
+                upload = int(row["slug_geometry_upload_bytes"])
+                require(upload > 0 if frame == 0 else upload == 0,
+                        "unexpected unchanged-scene Slug geometry upload")
+            else:
+                require(row["slug_prepare_ms"] == "unavailable", "bitmap Slug timing must be unavailable")
+                require(all(int(row[k]) == 0 for k in SLUG_BYTES), "bitmap has Slug bytes")
             for key, value in row.items():
-                if key.endswith("_ms"):
+                if key.endswith("_bytes"):
+                    require(int(value) >= 0, f"negative byte counter: {key}")
+                if key.endswith("_ms") and not (key == "slug_prepare_ms" and lane == "bitmap"):
                     require(math.isfinite(float(value)) and float(value) >= 0,
                             f"invalid timing: {key}")
-    return rows
+            transient = sum(int(row[k]) for k in
+                            ("triangle_vertex_bytes", "shadow_vertex_bytes", "slug_draw_buffer_bytes"))
+            allocation = transient + int(row["slug_geometry_resident_bytes"])
+            # Historical runs predate image and mask accounting.
+            if "image_vertex_bytes" in row:
+                extra = int(row["image_vertex_bytes"]) + int(row["clip_mask_bytes"])
+                require(transient + extra == int(row["transient_buffer_allocation_bytes"]),
+                        "transient allocation sum mismatch")
+                allocation += extra + int(row["image_texture_referenced_bytes"])
+                require(row["used_noop_clip_mask"] in ("true", "false"), "invalid empty mask flag")
+                if row["used_noop_clip_mask"] == "true":
+                    allocation += int(row["noop_clip_mask_bytes"])
+            require(allocation == int(row["ui_gpu_mem_bytes"]), "UI byte sum mismatch")
+            require(int(row["host_gpu_mem_bytes"]) == 1920 * 1080 * 4,
+                    "unexpected host target bytes")
+    return lane, rows
 
 
 def main():
     paths = ([Path(p) for p in sys.argv[1:]] or
              [CAPTURES / f"run-{n}.log" for n in range(1, 4)])
     require(len(paths) == 3, "expected three independent process captures")
-    runs = [load_run(path) for path in paths]
+    lanes, runs = zip(*(load_run(path) for path in paths))
+    require(len(set(lanes)) == 1, "cannot mix text lanes")
     require(len({len(run) for run in runs}) == 1, "cannot mix two- and three-scene captures")
     result = {}
     for overlay in OVERLAYS[len(runs[0])]:
@@ -90,6 +118,9 @@ def main():
         timing = {}
         for key in ("cpu_update_ms", "cpu_ui_ms", "ui_cpu_ms", "cpu_render_ms",
                     "slug_prepare_ms", "gpu_hud_raw_ms"):
+            if key == "slug_prepare_ms" and lanes[0] == "bitmap":
+                timing[key] = "unavailable"
+                continue
             values = sorted(float(row[key]) for row in warm)
             timing[key] = dict(cold=[float(row[key]) for row in cold],
                                warm_median=statistics.median(values),
