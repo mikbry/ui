@@ -61,6 +61,10 @@ impl TextSystem for BitmapTextSystem {
         Some(FontRegistryRevision::BITMAP)
     }
 
+    fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
+        self.font_registry_revision()
+    }
+
     fn resolve_font(&self, _query: &FontQuery) -> Option<FontId> {
         Some(FontId::BITMAP)
     }

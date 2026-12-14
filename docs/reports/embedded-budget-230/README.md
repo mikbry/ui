@@ -1,5 +1,9 @@
 # Embedded HUD release evidence for #230
 
+The [2026-12-14 Bitmap reuse comparison](bitmap-reuse.md) covers the current
+three-overlay fixture, mutation, pixel checks and retained buffer accounting.
+The original results below predate that change.
+
 Captured on 2026-12-12 at approximately 18:57 UTC, using the existing host HUD
 profiling test without source changes. This advances
 [#230](https://github.com/mikbry/ui/issues/230) with a reproducible local baseline.

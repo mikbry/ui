@@ -1,4 +1,4 @@
-//! #230: resource accounting proofs, isolated from draw preparation.
+//! #230: frame resource accounting and bitmap geometry reuse.
 
 use super::*;
 use crate::render::shadow::{shadow_vertices_for_range, ShadowVertex};
@@ -116,6 +116,8 @@ fn shadow_vertex_accounting_tracks_allocations_and_resets() {
 fn frame_total_counts_references_once_and_excludes_uploads_and_idle_capacity() {
     let memory = EmbeddedFrameMemory {
         triangle_vertex_bytes: 100,
+        triangle_reused_bytes: 0,
+        triangle_cache_bytes: 100,
         shadow_vertex_bytes: 408,
         image_vertex_bytes: 264,
         image_texture_allocated_bytes: 8,
@@ -130,6 +132,35 @@ fn frame_total_counts_references_once_and_excludes_uploads_and_idle_capacity() {
     };
     assert_eq!(memory.transient_buffer_bytes(), 980);
     assert_eq!(memory.ui_gpu_mem_bytes(), 980 + 24 + 48 + 4096);
+}
+
+fn bitmap_text(content: &str) -> crate::types::Text {
+    crate::types::Text {
+        rect: Rect::new(Point::new(4.0, 4.0), Size::new(56.0, 32.0)),
+        content: content.into(),
+        style: crate::WgpuTheme::dark().text_style(crate::TextVariant::Body),
+    }
+}
+
+fn bitmap_scene(content: &str) -> Scene {
+    let mut scene = Scene::new(Size::new(64.0, 64.0));
+    scene.text(bitmap_text(content));
+    scene
+}
+
+#[test]
+fn bitmap_snapshot_bounds_include_all_text_and_markers() {
+    let mut scene = bitmap_scene(&"a".repeat(MAX_BITMAP_TEXT_BYTES));
+    assert!(BitmapGeometry::eligible(&scene));
+    scene.text(bitmap_text("b"));
+    assert!(!BitmapGeometry::eligible(&scene));
+    let mut scene = bitmap_scene("a");
+    scene
+        .primitives
+        .resize(MAX_BITMAP_PRIMITIVES, Primitive::PopClip);
+    assert!(BitmapGeometry::eligible(&scene));
+    scene.pop_clip();
+    assert!(!BitmapGeometry::eligible(&scene));
 }
 
 #[cfg(feature = "gpu-tests")]
@@ -166,6 +197,208 @@ mod resources {
         );
         host.queue().submit([encoder.finish()]);
         renderer.last_frame_memory()
+    }
+
+    #[test]
+    fn bitmap_replay_preserves_order_clips_transforms_layout_and_pending_draws() {
+        let host = host();
+        let device = host.device();
+        let new_renderer =
+            || EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
+        let mut renderer = new_renderer();
+        let pixels = |renderer: &mut EmbeddedRenderer, scene: &Scene| {
+            host.clear(wgpu::Color::BLACK);
+            render(&host, renderer, scene);
+            host.read_rgba().unwrap()
+        };
+        let mut scene = bitmap_scene(" "); // Empty run before two nonempty ones.
+        let rect = Rect::new(Point::new(0.0, 0.0), scene.viewport);
+        scene.push_clip_rounded(rect, CornerRadii::all(4.0));
+        scene.quad(crate::Quad {
+            rect,
+            fill: Color::rgb(0.5, 0.0, 0.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_clip();
+        scene.push_transform(crate::types::NodeTransform {
+            pivot: rect.origin,
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+        });
+        scene.text(bitmap_text("A"));
+        scene.pop_transform();
+        let mut previous = Vec::new();
+        let mut check = |scene: &Scene| {
+            let fresh = pixels(&mut new_renderer(), scene);
+            assert!(fresh != previous, "mutation must be visible");
+            assert!(pixels(&mut renderer, scene) == fresh);
+            let cold = renderer.last_frame_memory();
+            assert!(cold.triangle_vertex_bytes > 0);
+            assert_eq!(cold.triangle_cache_bytes, cold.triangle_vertex_bytes);
+            assert!(pixels(&mut renderer, &scene.clone()) == fresh);
+            let warm = renderer.last_frame_memory();
+            assert_eq!(warm.triangle_vertex_bytes, 0);
+            assert_eq!(warm.triangle_reused_bytes, cold.triangle_vertex_bytes);
+            assert_eq!(warm.clip_mask_bytes, cold.clip_mask_bytes);
+            assert_eq!(warm.ui_gpu_mem_bytes(), cold.ui_gpu_mem_bytes());
+            assert_eq!(
+                renderer.last_frame_ui_vertex_bytes() as u64,
+                warm.triangle_reused_bytes
+            );
+            previous = fresh;
+        };
+        check(&scene);
+        scene.primitives[5] = Primitive::Text(bitmap_text("B"));
+        check(&scene);
+        let Primitive::Text(text) = &mut scene.primitives[5] else {
+            unreachable!()
+        };
+        text.rect.origin.x += 8.0;
+        check(&scene);
+        let Primitive::PushTransform(transform) = &mut scene.primitives[4] else {
+            unreachable!()
+        };
+        transform.opacity = 0.4;
+        check(&scene);
+        scene.primitives[1] = Primitive::PushClipRounded(rect, CornerRadii::all(24.0));
+        check(&scene);
+        scene.primitives[1..].rotate_left(3); // Draw the quad over the text.
+        check(&scene);
+        scene.viewport.height = 80.0;
+        check(&scene);
+
+        // Record a hit, evict its buffers before submitting, then read the
+        // earlier render in isolation. Rewriting buffers would corrupt it.
+        host.clear(wgpu::Color::BLACK);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.render_into(
+            device,
+            host.queue(),
+            &mut encoder,
+            host.view(),
+            (64, 64),
+            &scene,
+            &BitmapTextSystem,
+        );
+        assert!(renderer.last_frame_memory().triangle_reused_bytes > 0);
+        let mut next = device.create_command_encoder(&Default::default());
+        scene.viewport.height = 64.0;
+        renderer.render_into(
+            device,
+            host.queue(),
+            &mut next,
+            host.view(),
+            (64, 64),
+            &scene,
+            &BitmapTextSystem,
+        );
+        assert!(renderer.last_frame_memory().triangle_vertex_bytes > 0);
+        host.queue().submit([encoder.finish()]);
+        assert!(host.read_rgba().unwrap() == previous);
+        host.queue().submit([next.finish()]);
+        assert_eq!(
+            render(&host, &mut renderer, &Scene::new(scene.viewport)).triangle_cache_bytes,
+            0
+        );
+    }
+
+    #[test]
+    fn oversized_bitmap_buffers_fall_back_without_retention() {
+        let host = host();
+        let mut renderer =
+            EmbeddedRenderer::new(host.device(), host.format(), EmbeddedColorSpace::Linear);
+        let mut scene = bitmap_scene("W");
+        scene
+            .primitives
+            .resize(MAX_BITMAP_PRIMITIVES, scene.primitives[0].clone());
+        assert!(BitmapGeometry::eligible(&scene));
+        for _ in 0..2 {
+            let frame = render(&host, &mut renderer, &scene);
+            assert!(frame.triangle_vertex_bytes > MAX_BITMAP_BUFFER_BYTES);
+            assert_eq!(frame.triangle_cache_bytes, 0);
+            assert_eq!(frame.triangle_reused_bytes, 0);
+        }
+    }
+
+    #[test]
+    fn bitmap_raster_revision_controls_reuse_independently_of_layout() {
+        use mikui_text::{
+            FontId, FontQuery, GlyphCacheKey, GlyphImage, LayoutRun, LayoutSpec, TextError,
+        };
+
+        struct Atlas {
+            revision: Option<FontRegistryRevision>,
+            offset: i32,
+        }
+        impl TextSystem for Atlas {
+            fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
+                self.revision
+            }
+            fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+                BitmapTextSystem.font_registry_revision()
+            }
+            fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
+                BitmapTextSystem.resolve_font(query)
+            }
+            fn register_font_bytes(
+                &self,
+                bytes: std::sync::Arc<[u8]>,
+                index: u32,
+            ) -> Result<FontId, TextError> {
+                BitmapTextSystem.register_font_bytes(bytes, index)
+            }
+            fn layout(&self, text: &str, spec: &LayoutSpec, width: Option<f32>) -> Vec<LayoutRun> {
+                BitmapTextSystem.layout(text, spec, width)
+            }
+            fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
+                let mut image = BitmapTextSystem.rasterize(key)?;
+                image.left_px += self.offset;
+                Ok(image)
+            }
+            fn families(&self) -> Vec<String> {
+                BitmapTextSystem.families()
+            }
+        }
+
+        let host = host();
+        let device = host.device();
+        let mut renderer = EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
+        let scene = bitmap_scene("A");
+        let mut atlas = Atlas {
+            revision: Some(FontRegistryRevision::fresh()),
+            offset: 0,
+        };
+        let mut draw = |atlas: &Atlas, hit| {
+            host.clear(wgpu::Color::BLACK);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.render_into(
+                device,
+                host.queue(),
+                &mut encoder,
+                host.view(),
+                (64, 64),
+                &scene,
+                atlas,
+            );
+            host.queue().submit([encoder.finish()]);
+            let memory = renderer.last_frame_memory();
+            assert_eq!(memory.triangle_reused_bytes > 0, hit);
+            assert_eq!(memory.triangle_cache_bytes > 0, atlas.revision.is_some());
+            host.read_rgba().unwrap()
+        };
+        let first = draw(&atlas, false);
+        assert!(first == draw(&atlas, true));
+        atlas.offset = 10;
+        atlas.revision = Some(FontRegistryRevision::fresh());
+        let changed = draw(&atlas, false);
+        assert!(first != changed);
+        assert!(changed == draw(&atlas, true));
+        atlas.revision = None;
+        assert!(changed == draw(&atlas, false));
+        atlas.offset = 0;
+        assert!(first == draw(&atlas, false));
     }
 
     fn image(source: ImageSource) -> PlacedImage {

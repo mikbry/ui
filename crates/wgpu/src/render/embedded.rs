@@ -94,10 +94,11 @@ use std::ops::Range;
 use mikui_text::FontId;
 #[cfg(feature = "slug")]
 use mikui_text::HintingMode;
-use mikui_text::TextSystem;
+use mikui_text::{FontRegistryRevision, TextSystem};
 
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::tessellation::tessellate_primitives_with_scale;
+use crate::types::ActiveTransform;
 use crate::Scene;
 
 #[cfg(feature = "slug")]
@@ -281,6 +282,11 @@ impl EmbeddedColorSpace {
 pub struct EmbeddedFrameMemory {
     /// Fresh triangle vertex buffers.
     pub triangle_vertex_bytes: u64,
+    /// Previously allocated triangle buffers drawn again this frame.
+    pub triangle_reused_bytes: u64,
+    /// Retained triangle capacity after preparation. Already included in
+    /// either fresh or reused bytes, never added to the frame total again.
+    pub triangle_cache_bytes: u64,
     /// Fresh analytic shadow vertex buffers.
     pub shadow_vertex_bytes: u64,
     /// Fresh textured quad vertex buffers, including draws of host images.
@@ -320,6 +326,7 @@ impl EmbeddedFrameMemory {
     /// allocation. Cache totals and upload traffic overlap these bytes.
     pub fn ui_gpu_mem_bytes(&self) -> u64 {
         self.transient_buffer_bytes()
+            + self.triangle_reused_bytes
             + self.image_texture_referenced_bytes
             + self.slug_geometry_resident_bytes
             + if self.used_noop_clip_mask {
@@ -327,6 +334,57 @@ impl EmbeddedFrameMemory {
             } else {
                 0
             }
+    }
+}
+
+// One exact, ordered snapshot per renderer. Cap both the GPU payload and the
+// CPU key/run list. Never retain arbitrary image, layout or vector allocations.
+const MAX_BITMAP_BUFFER_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_BITMAP_PRIMITIVES: usize = 512;
+const MAX_BITMAP_TEXT_BYTES: usize = 16 * 1024;
+
+#[derive(Debug)]
+struct BitmapGeometry {
+    viewport: crate::Size,
+    target_size: (u32, u32),
+    revision: FontRegistryRevision,
+    primitives: Box<[crate::Primitive]>,
+    // One slot per triangle flush, even when a run emitted no vertices.
+    runs: Vec<Option<(wgpu::Buffer, u32)>>,
+}
+
+impl BitmapGeometry {
+    fn eligible(scene: &Scene) -> bool {
+        use crate::Primitive::*;
+        if scene.primitives.len() > MAX_BITMAP_PRIMITIVES {
+            return false;
+        }
+        let mut bytes = 0;
+        for primitive in &scene.primitives {
+            match primitive {
+                Text(text) => {
+                    bytes += text.content.len();
+                    if bytes > MAX_BITMAP_TEXT_BYTES {
+                        return false;
+                    }
+                }
+                Quad(_)
+                | Shadow(_)
+                | Icon(_)
+                | PushClip(_)
+                | PushClipRounded(..)
+                | PushSelectionPass(..)
+                | PopClip
+                | PushTransform(_)
+                | PopTransform
+                | PushLayer(_)
+                | PopLayer
+                | Backdrop(_)
+                | BackdropWithShadow { .. } => {}
+                _ => return false,
+            }
+        }
+        bytes > 0
     }
 }
 
@@ -430,6 +488,7 @@ pub struct EmbeddedRenderer {
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
     #[cfg(feature = "slug")]
     slug_text_cache: SlugBlobCache,
+    bitmap_geometry: Option<BitmapGeometry>,
     last_frame_memory: EmbeddedFrameMemory,
     #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
     last_frame_slug_prepare_time: std::time::Duration,
@@ -522,6 +581,7 @@ impl EmbeddedRenderer {
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
+            bitmap_geometry: None,
             last_frame_memory: EmbeddedFrameMemory {
                 noop_clip_mask_bytes,
                 ..Default::default()
@@ -550,9 +610,10 @@ impl EmbeddedRenderer {
         self.last_frame_memory
     }
 
-    /// Triangle vertex bytes only, zero before the first call or on an empty frame.
+    /// Fresh and reused triangle vertex bytes, zero before rendering or on an empty frame.
     pub fn last_frame_ui_vertex_bytes(&self) -> usize {
-        self.last_frame_memory.triangle_vertex_bytes as usize
+        (self.last_frame_memory.triangle_vertex_bytes
+            + self.last_frame_memory.triangle_reused_bytes) as usize
     }
 
     /// Analytic shadow vertex buffer bytes allocated on the last frame.
@@ -851,11 +912,31 @@ impl EmbeddedRenderer {
             group
         };
 
-        let make_triangles = |range: Range<usize>,
-                              clip: super::ActiveClip,
-                              mask: ClipMask,
-                              transform: Option<crate::types::ActiveTransform>|
-         -> Option<LaneDraw> {
+        // Slug expansion (including bitmap fallbacks) retains its own path.
+        // Match content, never addresses: immediate hosts rebuild the scene
+        // every frame and may also mutate an existing scene in place.
+        #[cfg(feature = "slug")]
+        let bitmap_lane = expanded_primitives.is_none();
+        #[cfg(not(feature = "slug"))]
+        let bitmap_lane = true;
+        let revision = if bitmap_lane && BitmapGeometry::eligible(scene) {
+            text_system.bitmap_geometry_revision()
+        } else {
+            None
+        };
+        self.bitmap_geometry.take_if(|cached| {
+            Some(cached.revision) != revision
+                || cached.viewport != scene.viewport
+                || cached.target_size != target_size
+                || cached.primitives.as_ref() != primitives
+        });
+        let mut replay = self
+            .bitmap_geometry
+            .as_ref()
+            .map(|cached| cached.runs.iter());
+        let mut runs = Vec::new();
+
+        let build_triangles = |range: Range<usize>, transform: Option<ActiveTransform>| {
             let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
             let triangles = tessellate_primitives_with_scale(
                 &primitives[range],
@@ -877,14 +958,32 @@ impl EmbeddedRenderer {
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            let mask_bind_group = prepare_mask(&mask);
-            Some(LaneDraw::Triangles {
-                buffer,
-                vertex_count: vertices.len() as u32,
-                clip,
-                mask_bind_group,
-            })
+            Some((buffer, vertices.len() as u32))
         };
+        let mut make_triangles =
+            |range: Range<usize>,
+             clip: super::ActiveClip,
+             mask: ClipMask,
+             transform: Option<ActiveTransform>| {
+                // VERTEX-only buffers are immutable. Replacements never overwrite
+                // data still referenced by earlier (even unsubmitted) commands.
+                let (buffer, vertex_count) = if let Some(iter) = &mut replay {
+                    iter.next().expect("identical primitive sequence").clone()
+                } else {
+                    let run = build_triangles(range, transform);
+                    if revision.is_some() {
+                        runs.push(run.clone());
+                    }
+                    run
+                }?;
+                let mask_bind_group = prepare_mask(&mask);
+                Some(LaneDraw::Triangles {
+                    buffer,
+                    vertex_count,
+                    clip,
+                    mask_bind_group,
+                })
+            };
 
         // Without `slug`, vector commands disappear but the ordered lane
         // boundaries remain. Legacy calls skip backdrop interiors; a
@@ -916,7 +1015,7 @@ impl EmbeddedRenderer {
         // #267: see `super::Renderer::render`'s own `transform_stack` for
         // the invariant this relies on — same per-range timing guarantee
         // `clip_stack` has above.
-        let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
+        let mut transform_stack: Vec<ActiveTransform> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -1251,6 +1350,22 @@ impl EmbeddedRenderer {
                         }
                     }
                 }
+            }
+        }
+        if self.bitmap_geometry.is_some() {
+            // Every run was replayed. Keep references out of fresh allocation and upload totals.
+            memory.triangle_reused_bytes = std::mem::take(&mut memory.triangle_vertex_bytes);
+            memory.triangle_cache_bytes = memory.triangle_reused_bytes;
+        } else if let Some(revision) = revision {
+            if (1..=MAX_BITMAP_BUFFER_BYTES).contains(&memory.triangle_vertex_bytes) {
+                memory.triangle_cache_bytes = memory.triangle_vertex_bytes;
+                self.bitmap_geometry = Some(BitmapGeometry {
+                    viewport: scene.viewport,
+                    target_size,
+                    revision,
+                    primitives: primitives.into(),
+                    runs,
+                });
             }
         }
         self.last_frame_memory = memory;

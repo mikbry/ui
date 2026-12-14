@@ -27,16 +27,23 @@ def extract(name):
     return path
 
 
-def bitmap_fixture(slug):
+def bitmap_fixture(slug, reuse=False):
     """Keep the original timings and triangle/shadow bytes for parser tests only."""
     header, *frames = slug.splitlines()
-    lines = [header + " text_lane=bitmap"]
+    lines = [header + " text_lane=bitmap" + (" schema=3" if reuse else "")]
     for line in frames:
         row = fields(line)
         transient = int(row["triangle_vertex_bytes"]) + int(row["shadow_vertex_bytes"])
         row.update(transient_buffer_allocation_bytes=transient, image_vertex_bytes=0,
                    clip_mask_bytes=0, image_texture_referenced_bytes=0,
                    noop_clip_mask_bytes=48, used_noop_clip_mask="true", ui_gpu_mem_bytes=transient + 48)
+        if reuse:
+            row["triangle_cache_bytes"] = row["triangle_vertex_bytes"]
+            row["triangle_reused_bytes"] = 0
+            if row["phase"] == "warm":
+                row["triangle_reused_bytes"] = row["triangle_vertex_bytes"]
+                row["triangle_vertex_bytes"] = 0
+                row["transient_buffer_allocation_bytes"] = row["shadow_vertex_bytes"]
         row["slug_prepare_ms"] = "unavailable"
         for key in row:
             if key.startswith("slug_") and key.endswith("_bytes"):
@@ -93,6 +100,19 @@ def main():
         reject(bitmap.replace("clip_mask_bytes=0", "clip_mask_bytes=-1", 1), b"negative byte counter")
         reject(bitmap.replace("clip_mask_bytes=0", "clip_mask_bytes=1", 1), b"transient allocation sum")
         reject(bitmap.replace("ui_gpu_mem_bytes=", "ui_gpu_mem_bytes=1", 1), b"UI byte sum mismatch")
+        cached = bitmap_fixture(slug, reuse=True)
+        other.write_text(cached)
+        summary = json.loads(subprocess.check_output([*command, other, other, other]))
+        memory = summary["Open"]["bytes"]
+        require(memory["triangle_vertex_bytes"]["warm"] == [0, 0] and
+                memory["ui_gpu_mem_bytes"]["cold"] == memory["ui_gpu_mem_bytes"]["warm"],
+                "warm cache must retain frame bytes without allocating")
+        reject(cached.replace("triangle_cache_bytes=", "triangle_cache_bytes=1", 1),
+               b"unexpected bitmap triangle reuse")
+        reject(cached.replace("triangle_reused_bytes=0", "triangle_reused_bytes=1", 1),
+               b"unexpected bitmap triangle reuse")
+        reject(cached.replace("triangle_vertex_bytes=0", "triangle_vertex_bytes=1", 1),
+               b"unexpected bitmap triangle reuse")
         cold = fields(slug.splitlines()[1])["slug_geometry_upload_bytes"]
         upload = "slug_geometry_upload_bytes="
         reject(slug.replace(upload + cold, upload + "0", 1), b"unexpected unchanged-scene")
