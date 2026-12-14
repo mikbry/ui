@@ -83,6 +83,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 ),
         )
         .child(showcase_common::menubar_section())
+        .child(showcase_common::empty::section())
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this

@@ -349,6 +349,75 @@ fn mount_windowed(core: Mikui) -> (web_sys::Element, Rc<RefCell<mikui_runtime::A
     (wrapper, owner)
 }
 
+#[wasm_bindgen_test]
+fn windowed_empty_releases_failed_and_evicted_handlers_after_the_tree_borrow() {
+    use mikui_core::components::{Combobox, Component, Empty};
+    use mikui_runtime::AppTree;
+    use std::rc::Weak;
+
+    struct Unsupported;
+    impl Component for Unsupported {}
+
+    struct Probe(Weak<RefCell<AppTree>>, Rc<Cell<usize>>);
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            assert!(self.0.upgrade().unwrap().borrow().actions().is_empty());
+            self.1.set(self.1.get() + 1);
+        }
+    }
+
+    let tree = Rc::new(RefCell::new(Weak::new()));
+    let drops = Rc::new(Cell::new(0));
+    let selections = Rc::new(RefCell::new(Vec::new()));
+    let rows = {
+        let tree = tree.clone();
+        let drops = drops.clone();
+        let selections = selections.clone();
+        ScrollArea::windowed(0, NonZeroU32::new(96).unwrap(), move |_| {
+            let probe = Probe(tree.borrow().clone(), drops.clone());
+            let selections = selections.clone();
+            let combo = Combobox::new("Filter")
+                .item_disabled("Unavailable")
+                .item("Available")
+                .on_select(move |index| {
+                    let _keep = &probe;
+                    selections.borrow_mut().push(index);
+                });
+            let row = Empty::new("No results").content(combo);
+            if drops.get() == 0 {
+                row.content(Unsupported)
+            } else {
+                row
+            }
+        })
+    };
+    let (wrapper, owner) = mount_windowed(Mikui::new().child(rows));
+    *tree.borrow_mut() = Rc::downgrade(&owner);
+    let area = owner.borrow().get(owner.borrow().root()).unwrap().children[0];
+    owner.borrow_mut().set_windowed_count(area, 1);
+    assert!(refresh_windowed_collections(&owner).is_err());
+    assert_eq!(drops.get(), 1);
+    assert!(owner.borrow().mounted_windowed_rows(area).is_empty());
+
+    refresh_windowed_collections(&owner).unwrap();
+    let input = wrapper.query_selector("input").unwrap().unwrap();
+    input.unchecked_ref::<HtmlElement>().focus().unwrap();
+    for key in ["ArrowDown", "Enter"] {
+        let init = KeyboardEventInit::new();
+        init.set_key(key);
+        init.set_bubbles(true);
+        let event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+        input.dispatch_event(&event).unwrap();
+    }
+    assert_eq!(*selections.borrow(), [1]);
+    assert_eq!(drops.get(), 1);
+    owner.borrow_mut().set_windowed_count(area, 0);
+    refresh_windowed_collections(&owner).unwrap();
+    assert_eq!(drops.get(), 2);
+    dispose_windowed_collections(&wrapper);
+    wrapper.remove();
+}
+
 thread_local! {
     static HOVER_OWNER: RefCell<std::rc::Weak<RefCell<mikui_runtime::AppTree>>> = RefCell::default();
 }

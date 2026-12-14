@@ -13,6 +13,7 @@ pub const TYPE_NAME: &str = "combobox";
 pub struct Combobox {
     props: Props,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -46,6 +47,7 @@ impl Combobox {
                 ..Props::default()
             },
             class: String::new(),
+            retired: Default::default(),
             on_select: None,
         }
     }
@@ -110,9 +112,10 @@ impl LowerToTree for Combobox {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         StyleClass::from_str(&self.class).parse()?;
         let mut props = std::mem::take(&mut self.props);
-        if let Some(handler) = self.on_select.take() {
+        if let Some(handler) = super::take_handler(tree, &mut self.on_select) {
             for (index, option) in props.options.iter_mut().enumerate() {
                 if !option.disabled {
                     let handler = Rc::clone(&handler);

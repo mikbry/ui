@@ -2001,6 +2001,8 @@ impl WgpuApp {
             let mut pass_snapshot = None;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             let mut shaped_view_labels = Vec::new();
+            // Row builders and evicted handlers may read the owner on drop.
+            let mut retired = mikui_runtime::tree::Retired::default();
             let (output, scroll_areas, menubar_closed) = {
                 let mut core_ref = core.borrow_mut();
                 self.menubars
@@ -2038,7 +2040,7 @@ impl WgpuApp {
                     out
                 } else {
                     match walk_app_tree_windowed_with_snapshot(
-                        core_ref.tree_mut(),
+                        &mut retired.scope(core_ref.tree_mut()),
                         registry,
                         &options,
                         Some(&mut self.walk_cache),
@@ -3927,7 +3929,8 @@ impl WgpuApp {
             if !self.sidebar_allows(core.borrow().tree(), gap.area) {
                 continue;
             }
-            let next = gap.next(core.borrow_mut().tree_mut(), width);
+            let mut retired = mikui_runtime::tree::Retired::default();
+            let next = gap.next(&mut retired.scope(core.borrow_mut().tree_mut()), width);
             let Some(mut target) = next else { continue };
             let original_offsets = self.scroll_offsets.clone();
             core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
@@ -3939,14 +3942,17 @@ impl WgpuApp {
                         break Some(id);
                     }
                 }
-                let Some(next) = gap.next(core.borrow_mut().tree_mut(), width) else {
+                let next = gap.next(&mut retired.scope(core.borrow_mut().tree_mut()), width);
+                let Some(next) = next else {
                     self.scroll_offsets = original_offsets;
                     self.rebuild_scene_from_tree();
                     break None;
                 };
                 target = next;
             };
-            core.borrow_mut().tree_mut().release_windowed_rows(gap.area);
+            retired
+                .scope(core.borrow_mut().tree_mut())
+                .release_windowed_rows(gap.area);
             if focus.is_some() {
                 return focus;
             }
@@ -8976,6 +8982,47 @@ mod tests {
             PointerCursor::Default,
             "leaving the window must reset the cursor even mid-hover"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn empty_focus_visits_only_enabled_actions_in_reading_order() {
+        use mikui_core::components::{Button, Empty, Mikui as CoreMikui, Text};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let calls = Rc::new(Cell::new(0));
+        let pressed = Rc::clone(&calls);
+        let core = CoreMikui::new().child(
+            Empty::new("No files")
+                .icon("+")
+                .description("Add a file")
+                .content(Text::new("Local folder"))
+                .action(Button::new("New").on_press(move || pressed.set(pressed.get() + 1)))
+                .action(Button::new("Move").disabled(true).on_press(|| panic!()))
+                .action(Button::new("Import").on_press(|| {})),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 2);
+        {
+            let core = app.core().unwrap().borrow();
+            for (&id, label) in order.iter().zip(["New", "Import"]) {
+                assert!(
+                    matches!(&core.tree().get(id).unwrap().kind, NodeKind::Button(b) if b.label == label)
+                );
+            }
+        }
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[0]));
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert!(app.handle_activation_key(enter, "Enter", true, false));
+        assert!(app.handle_activation_key(enter, "Enter", false, false));
+        assert_eq!(calls.get(), 1);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[1]));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(order[0]));
     }
 
     /// #388: [`WgpuApp::focus_order`] must include only enabled, actionable

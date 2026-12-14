@@ -21,6 +21,7 @@ pub struct Select {
     selected: usize,
     disabled: bool,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -31,6 +32,7 @@ impl Select {
             selected: 0,
             disabled: false,
             class: String::new(),
+            retired: Default::default(),
             on_change: None,
         }
     }
@@ -91,10 +93,11 @@ impl LowerToTree for Select {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
-        let on_change = self.on_change.take();
+        let on_change = super::take_handler(tree, &mut self.on_change);
 
         // One action per possible *committed* index — mirroring
         // `SegmentedSelect::lower_to_tree`'s own `option_actions`, read

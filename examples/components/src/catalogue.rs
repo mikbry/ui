@@ -92,6 +92,11 @@ static GROUPS: &[Group] = &[
         name: "Feedback",
         entries: &[
             recipe!("alert", "Alert", alerts),
+            Entry {
+                id: "empty",
+                label: "Empty",
+                preview: Preview::Recipe(showcase_common::empty::previews),
+            },
             recipe!("skeleton", "Skeleton", skeletons),
             Entry {
                 id: "toast",
@@ -138,13 +143,14 @@ impl Catalogue {
         let registry = core.registry().clone();
         let tree = core.tree_mut();
         let root = tree.root();
-        // Grow from zero so the taller pane cannot set the row's minimum
-        // height. Both scroll areas then stretch to the window height.
-        let row = tree.push_view(root, "flex flex-1 h-0")?;
+        // Grow from zero so the window bounds both scroll areas. The menu
+        // stacks above the preview on narrow screens and stretches on desktop.
+        let row = tree.push_view(root, "flex flex-col sm:flex-row flex-1 h-0")?;
+        let navigation_panel = tree.push_view(row, "flex flex-col shrink-0")?;
         let sidebar = ScrollArea::new()
-            .class("w-56 shrink-0 border bg-card")
-            .lower_to_tree(tree, row, &registry)?;
-        let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4")?;
+            .class("h-32 flex-1 border bg-card")
+            .lower_to_tree(tree, navigation_panel, &registry)?;
+        let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4 w-56")?;
         let body = tree.push_view(row, "flex flex-col flex-1")?;
         let mut navigation = Vec::new();
 
@@ -206,7 +212,7 @@ impl Catalogue {
             let registry = core.registry().clone();
             let tree = core.tree_mut();
             let preview = ScrollArea::new()
-                .class("flex-1")
+                .class("flex-1 h-0")
                 .lower_to_tree(tree, self.body, &registry)?;
             let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
             Text::new(entry.label)
@@ -218,10 +224,11 @@ impl Catalogue {
         let mut toast_mount = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
+                // Discarded controls may read the owner when the builder drops.
+                let mut view = recipe();
                 let mut core = core.borrow_mut();
                 let registry = core.registry().clone();
-                recipe()
-                    .lower_to_tree(core.tree_mut(), content, &registry)
+                view.lower_to_tree(core.tree_mut(), content, &registry)
                     .map(|_| ())
                     .map_err(Into::into)
             }
@@ -238,8 +245,9 @@ impl Catalogue {
             }
         };
 
+        let mut retired = mikui_runtime::tree::Retired::default();
         let mut core = core.borrow_mut();
-        let tree = core.tree_mut();
+        let tree = &mut *retired.scope(core.tree_mut());
         if let Err(error) = mounted {
             tree.remove_node(preview);
             return Err(error);
@@ -277,16 +285,22 @@ mod tests {
 
     #[test]
     fn short_window_scrolls_to_toast_independently_of_the_preview() {
+        for id in ["table", "data-table", "empty"] {
+            check_short_window(find(id).unwrap());
+        }
+    }
+
+    fn check_short_window(entry: &'static Entry) {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = crate::desktop::renderer(core).unwrap();
         app.set_surface_size(900, 240, 1.0);
-        catalogue.select(&mut app, find("table").unwrap()).unwrap();
+        catalogue.select(&mut app, entry).unwrap();
         assert!(app.update_frame());
 
         let [sidebar, preview] = app.scroll_area_ids()[..] else {
-            panic!("expected separate sidebar and table scroll areas")
+            panic!("expected separate sidebar and preview scroll areas")
         };
         let toast = catalogue
             .navigation
@@ -305,7 +319,7 @@ mod tests {
         let rect = toast_rect(&app).unwrap();
         assert!(rect.origin.y >= 0.0 && rect.origin.y + rect.size.height <= 240.0);
         assert!(!app.scroll_area_by(preview, -40.0));
-        assert!(app.scroll_area_by(preview, 40.0));
+        assert!(app.scroll_area_by(preview, 40.0), "{}", entry.id);
         assert_eq!(toast_rect(&app), Some(rect));
 
         let hit = hit_test(app.hit_test_entries(), rect.center()).unwrap();
@@ -315,6 +329,49 @@ mod tests {
             panic!("expected selection")
         };
         assert_eq!(next.id, "toast");
+    }
+
+    #[test]
+    fn replacing_empty_releases_actions_after_removing_the_preview() {
+        struct Probe(Box<dyn Fn()>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("empty").unwrap()).unwrap();
+        let (_, preview) = catalogue.preview.unwrap();
+        let owner = app.core().unwrap();
+        let dropped = Rc::new(Cell::new(0));
+        let probe = {
+            let owner = Rc::downgrade(owner);
+            let dropped = dropped.clone();
+            Probe(Box::new(move || {
+                assert!(owner
+                    .upgrade()
+                    .unwrap()
+                    .borrow()
+                    .tree()
+                    .get(preview)
+                    .is_none());
+                dropped.set(dropped.get() + 1);
+            }))
+        };
+        let registry = owner.borrow().registry().clone();
+        Button::new("Discard")
+            .on_press(move || {
+                let _keep = &probe;
+            })
+            .lower_to_tree(owner.borrow_mut().tree_mut(), preview, &registry)
+            .unwrap();
+        assert_eq!(dropped.get(), 0);
+        catalogue
+            .select(&mut app, find("menubar").unwrap())
+            .unwrap();
+        assert_eq!(dropped.get(), 1);
     }
 
     #[test]

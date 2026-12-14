@@ -33,6 +33,7 @@ pub struct MenuList {
     disabled: bool,
     selected_index: Option<usize>,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -44,6 +45,7 @@ impl MenuList {
             disabled: false,
             selected_index: None,
             class: String::new(),
+            retired: Default::default(),
             on_select: None,
         }
     }
@@ -128,10 +130,11 @@ impl LowerToTree for MenuList {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let items = std::mem::take(&mut self.items);
         let item_disabled = std::mem::take(&mut self.item_disabled);
         let class = std::mem::take(&mut self.class);
-        let on_select = self.on_select.take();
+        let on_select = super::take_handler(tree, &mut self.on_select);
 
         let item_actions: Vec<Option<ActionId>> = items
             .iter()

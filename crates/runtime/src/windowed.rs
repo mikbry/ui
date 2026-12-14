@@ -304,6 +304,7 @@ impl AppTree {
         self.collections
             .remove(&area)
             .map_or_else(Vec::new, |state| {
+                self.retire(state.build);
                 state
                     .retained
                     .into_iter()
