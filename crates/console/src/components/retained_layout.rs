@@ -194,6 +194,11 @@ fn collect_leaves<'a>(
         if node.id != id || node.parent != Some(parent.id) || !seen.insert(id) {
             return false;
         }
+        // Conversation rows depend on their enclosing alignment and file
+        // state, which the ordinary leaf cache does not include.
+        if node.class.conversation().is_some() {
+            return false;
+        }
         match &node.kind {
             // The normal walker emits no rows or geometry for a plain View.
             // Ratio Views fit and pad their descendants using shared layout.

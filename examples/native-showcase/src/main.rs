@@ -89,6 +89,12 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(mikui_core::components::Text::new("Progress"))
                 .child(shadcn_parity::progress(false)),
         )
+        .child(
+            View::new()
+                .class("flex flex-col gap-4 p-6")
+                .child(mikui_core::components::Text::new("Conversation"))
+                .child(showcase_common::conversation()),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -290,7 +296,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn retained_showcase_projects_the_shared_menubar() {
+    fn retained_showcase_reaches_the_shared_menubar_and_conversation() {
         let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
@@ -304,23 +310,42 @@ mod tests {
         app.set_surface_size(1280, 720, 1.0);
         assert!(app.update_frame());
         let page = app.scroll_area_ids()[0];
-        assert!(app.scroll_area_by(page, f32::MAX));
-
-        let core = app.core().unwrap().borrow();
-        let bar = core
-            .tree()
+        let owner = app.core().unwrap().clone();
+        let core = owner.borrow();
+        let tree = core.tree();
+        let bar = tree
             .nodes()
             .find(|node| {
                 matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == mikui_core::components::menubar::TYPE_NAME)
             })
+            .unwrap()
+            .id;
+        let [open, save]: [_; 2] = tree
+            .nodes()
+            .filter_map(|node| {
+                let NodeKind::Button(button) = &node.kind else {
+                    return None;
+                };
+                (node.class.conversation().is_some() && !button.disabled).then_some(node.id)
+            })
+            .collect::<Vec<_>>()
+            .try_into()
             .unwrap();
-        assert!(app
-            .hit_test_entries()
-            .iter()
-            .any(|entry| entry.node == bar.id
-                && entry.rect.size.width > 0.0
-                && entry.rect.size.height > 0.0));
+        drop(core);
+
+        // Visit overlapping viewports. The menubar precedes Progress and
+        // Conversation, so scrolling straight to the end can skip it.
+        for id in [bar, open, save] {
+            while !app.hit_test_entries().iter().any(|entry| {
+                entry.node == id && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0
+            }) {
+                assert!(
+                    app.scroll_area_by(page, 360.0),
+                    "unreachable control {id:?}"
+                );
+            }
+        }
     }
 
     /// #570 — `main`'s app (built from this file's own `showcase_root()`,

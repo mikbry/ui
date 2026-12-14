@@ -91,6 +91,20 @@ The showcase demonstrates:
 - Event handling
 - Tailwind-like styling system
 
+## Conversation
+
+The Conversation card shows both message alignments, seven bubble variants,
+reaction badges, timeline markers and five attachment states. The Route.pdf
+trigger and Save button log distinct events. Retry is disabled. The demo
+performs no file or network operations. Use Tab to move between controls
+and scroll the attachment strip horizontally at narrow widths.
+
+After building the showcase, run the browser check from the repository root.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --conversation
+```
+
 ## Progress
 
 The Progress card shows a 60% upload, an indeterminate task and a disabled

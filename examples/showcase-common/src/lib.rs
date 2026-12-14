@@ -1,5 +1,7 @@
 #[cfg(feature = "web")]
 mod combobox;
+mod conversation;
+pub use conversation::conversation;
 pub mod data_table;
 mod menubar;
 mod progress;
@@ -33,7 +35,16 @@ trait ShowcasePreviews {
 impl ShowcasePreviews for View {
     fn with_previews(self, section: Option<Card>) -> Self {
         #[cfg(any(feature = "web", feature = "console"))]
-        let self_with_preview = self.child(menubar_section());
+        let self_with_preview = self.child(menubar_section()).child(
+            Card::new()
+                .class("p-6")
+                .child(
+                    Text::new("Conversation")
+                        .variant(TextVariant::Heading2)
+                        .class("text-2xl font-semibold mb-6"),
+                )
+                .child(conversation()),
+        );
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
         match section {

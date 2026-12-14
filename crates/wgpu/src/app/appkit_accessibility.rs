@@ -566,10 +566,12 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks, checkboxes and text fields to their nearest published group.
+        // Lift conversation slots, menu bars, landmarks, checkboxes and text fields
+        // to their nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
         if menu_bar
+            || runtime.class.conversation().is_some()
             || matches!(
                 node.role,
                 AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::TextField
@@ -877,6 +879,70 @@ mod tests {
         let (returned, _) = stage("w-40 h-12 mt-4", true, true);
         assert!(returned.is_some());
         assert_ne!(returned, id);
+    }
+
+    #[test]
+    fn conversation_inside_scroll_keeps_reading_and_action_order() {
+        use mikui_core::components::{
+            Attachment, Bubble, Button, Marker, Message, MessageAlign, MessageGroup, ScrollArea,
+            View,
+        };
+        let core = Mikui::new().child(
+            ScrollArea::new().child(
+                View::new().child(
+                    MessageGroup::new()
+                        .child(Marker::new("Today").icon("*"))
+                        .child(
+                            Message::new()
+                                .align(MessageAlign::End)
+                                .avatar("ME")
+                                .header("You")
+                                .child(Bubble::new("Draft"))
+                                .child(
+                                    Attachment::new("notes.txt")
+                                        .on_open(|| {})
+                                        .action(Button::new("Save").on_press(|| {})),
+                                )
+                                .footer("Sent"),
+                        ),
+                ),
+            ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || app.borrow_mut().set_surface_size(800, 600, 1.0),
+        );
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let names: Vec<_> = initial
+            .nodes
+            .iter()
+            .filter_map(|n| n.name.as_deref())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Today",
+                "ME",
+                "You",
+                "Draft",
+                "notes.txt",
+                "Open notes.txt",
+                "Save",
+                "Sent"
+            ]
+        );
+        let controls: Vec<_> = initial
+            .nodes
+            .iter()
+            .filter(|n| n.pressable && n.focusable)
+            .filter_map(|n| n.name.as_deref())
+            .collect();
+        assert_eq!(controls, ["Open notes.txt", "Save"]);
     }
 
     #[test]

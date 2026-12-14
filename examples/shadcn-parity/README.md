@@ -113,12 +113,25 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
+| button-group, chart, direction, empty, field, form, input-group, item, kbd, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
 
 Qualifications and evidence:
+
+- **Conversation display (#276)** uses [one thread](../showcase-common/src/conversation.rs)
+  in the grouped showcases and `cargo run -p components -- conversation`.
+  [DOM](../web-showcase/check-conversation.mjs) exposes the pinned slots, variants,
+  reaction positions and scrollable attachment groups. [Native](../../crates/wgpu/src/walker/conversation.rs)
+  wraps file groups and keeps reactions and labeled controls in flow. Canvas
+  shares this walker but has no separate interaction or pixel verification here.
+  [Console](../../crates/console/src/components/conversation.rs) wraps graphemes,
+  prints file state, and pages enabled controls with the enclosing ScrollArea.
+  Try `cargo run -p console-showcase --bin console-showcase -- --conversation`.
+  File state, media bytes and actions come from the caller. Message Scroller
+  follow and anchoring remain separate.
 
 - **Progress (#276)** uses a [shared range](../../crates/core/src/headless/progress.rs)
   and exposes a named, non-focusable status. The [DOM check](../web-showcase/check-progress.mjs)

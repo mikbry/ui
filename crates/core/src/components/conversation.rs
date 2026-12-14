@@ -1,0 +1,655 @@
+//! Static conversation presentation. All content is plain text or existing
+//! components. Callers own the data, transfer state and action handlers.
+//!
+//! ```
+//! use mikui_core::components::*;
+//! let thread = MessageGroup::new()
+//!     .child(Marker::new("Today").variant(MarkerVariant::Separator))
+//!     .child(Message::new().header("Sam").child(Bubble::new("Ready?")))
+//!     .child(Message::new().align(MessageAlign::End)
+//!         .child(Attachment::new("notes.txt").description("2 KB")));
+//! let app = Mikui::new().child(ScrollArea::new().child(thread));
+//! ```
+
+use super::{Button, Component, Image, ImageFit, LowerToTree, LoweringRegistry};
+use mikui_runtime::conversation::ConversationSlot as Slot;
+pub use mikui_runtime::conversation::{
+    AttachmentOrientation, AttachmentSize, AttachmentState, BubbleVariant, MarkerVariant,
+    MessageAlign, ReactionSide,
+};
+use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, StyleClass, TextVariant};
+
+type Lowered = Result<NodeId, ClassParseError>;
+
+fn style(slot: Slot, classes: &str) -> StyleClass {
+    StyleClass::from_str(classes).with_conversation(slot)
+}
+
+fn view(tree: &mut AppTree, parent: NodeId, slot: Slot, classes: &str) -> NodeId {
+    tree.push_view_unchecked(parent, style(slot, classes))
+}
+
+fn text(tree: &mut AppTree, parent: NodeId, slot: Slot, value: String, classes: &str) {
+    let variant = match slot {
+        Slot::MessageHeader | Slot::MessageFooter | Slot::AttachmentDescription => {
+            TextVariant::Caption
+        }
+        _ => TextVariant::Body,
+    };
+    tree.push_text_unchecked(parent, value, variant, style(slot, classes));
+}
+
+// Keep ordinary Button ownership, including disabled behavior and removal
+// of the registered callback when any enclosing subtree is retired.
+fn control(
+    tree: &mut AppTree,
+    parent: NodeId,
+    registry: &LoweringRegistry,
+    slot: Slot,
+    mut button: Button,
+) -> Lowered {
+    if button.on_press_handler().is_none() {
+        button = button.disabled(true);
+    }
+    let id = button.lower_to_tree(tree, parent, registry)?;
+    let node = tree.get_mut(id).unwrap();
+    node.class = std::mem::take(&mut node.class).with_conversation(slot);
+    Ok(id)
+}
+
+fn children(
+    tree: &mut AppTree,
+    root: NodeId,
+    parent: NodeId,
+    registry: &LoweringRegistry,
+    items: &mut Vec<Box<dyn Component>>,
+) -> Lowered {
+    for child in std::mem::take(items) {
+        if let Err(err) = registry.lower_boxed(child, tree, parent) {
+            tree.remove_node(root);
+            return Err(err);
+        }
+    }
+    Ok(root)
+}
+
+macro_rules! container {
+    ($name:ident, $classes:literal) => {
+        #[derive(Default)]
+        pub struct $name {
+            class: String,
+            children: Vec<Box<dyn Component>>,
+        }
+        impl $name {
+            pub fn new() -> Self {
+                Self::default()
+            }
+            pub fn child(mut self, child: impl Component + 'static) -> Self {
+                self.children.push(Box::new(child));
+                self
+            }
+            pub fn class(mut self, class: impl Into<String>) -> Self {
+                self.class = class.into();
+                self
+            }
+        }
+        impl Component for $name {}
+        impl LowerToTree for $name {
+            fn lower_to_tree(
+                &mut self,
+                tree: &mut AppTree,
+                parent: NodeId,
+                registry: &LoweringRegistry,
+            ) -> Lowered {
+                let root = view(
+                    tree,
+                    parent,
+                    Slot::$name,
+                    &format!("{} {}", $classes, self.class),
+                );
+                children(tree, root, root, registry, &mut self.children)
+            }
+        }
+    };
+}
+
+container!(BubbleGroup, "flex flex-col gap-2");
+container!(MessageGroup, "flex flex-col gap-2");
+container!(AttachmentGroup, "flex gap-3");
+
+/// A message keeps the avatar first in reading order on either side.
+#[derive(Default)]
+pub struct Message {
+    align: MessageAlign,
+    avatar: Option<String>,
+    header: Option<String>,
+    footer: Option<String>,
+    children: Vec<Box<dyn Component>>,
+    class: String,
+}
+
+impl Message {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn align(mut self, align: MessageAlign) -> Self {
+        self.align = align;
+        self
+    }
+    pub fn avatar(mut self, initials: impl Into<String>) -> Self {
+        self.avatar = Some(initials.into());
+        self
+    }
+    pub fn header(mut self, text: impl Into<String>) -> Self {
+        self.header = Some(text.into());
+        self
+    }
+    pub fn footer(mut self, text: impl Into<String>) -> Self {
+        self.footer = Some(text.into());
+        self
+    }
+    pub fn child(mut self, child: impl Component + 'static) -> Self {
+        self.children.push(Box::new(child));
+        self
+    }
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Component for Message {}
+impl LowerToTree for Message {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Lowered {
+        let root = view(
+            tree,
+            parent,
+            Slot::Message(self.align),
+            &format!("flex gap-2 {}", self.class),
+        );
+        if let Some(avatar) = self.avatar.take() {
+            text(
+                tree,
+                root,
+                Slot::MessageAvatar,
+                avatar,
+                "text-center text-sm py-1",
+            );
+        }
+        let body = view(
+            tree,
+            root,
+            Slot::MessageContent(self.align),
+            "flex flex-col flex-1 gap-2",
+        );
+        let caption = "font-medium text-muted-foreground";
+        if let Some(header) = self.header.take() {
+            text(tree, body, Slot::MessageHeader, header, caption);
+        }
+        children(tree, root, body, registry, &mut self.children)?;
+        if let Some(footer) = self.footer.take() {
+            text(tree, body, Slot::MessageFooter, footer, caption);
+        }
+        Ok(root)
+    }
+}
+
+/// A plain-text bubble, optionally with a reaction badge.
+#[derive(Default)]
+pub struct Bubble {
+    content: String,
+    variant: BubbleVariant,
+    align: MessageAlign,
+    reactions: Option<(String, ReactionSide, MessageAlign)>,
+    class: String,
+}
+
+impl Bubble {
+    pub fn new(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            ..Self::default()
+        }
+    }
+    pub fn variant(mut self, variant: BubbleVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    pub fn align(mut self, align: MessageAlign) -> Self {
+        self.align = align;
+        self
+    }
+    pub fn reactions(self, text: impl Into<String>) -> Self {
+        self.reactions_at(text, ReactionSide::Bottom, MessageAlign::End)
+    }
+    pub fn reactions_at(
+        mut self,
+        text: impl Into<String>,
+        side: ReactionSide,
+        align: MessageAlign,
+    ) -> Self {
+        self.reactions = Some((text.into(), side, align));
+        self
+    }
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Component for Bubble {}
+impl LowerToTree for Bubble {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _: &LoweringRegistry,
+    ) -> Lowered {
+        let root = view(
+            tree,
+            parent,
+            Slot::Bubble(self.variant, self.align),
+            &format!("flex flex-col gap-1 {}", self.class),
+        );
+        let classes = if self.variant == BubbleVariant::Ghost {
+            "text-sm"
+        } else {
+            "text-sm px-3 py-2"
+        };
+        text(
+            tree,
+            root,
+            Slot::BubbleContent(self.variant),
+            std::mem::take(&mut self.content),
+            classes,
+        );
+        if let Some((label, side, align)) = self.reactions.take() {
+            text(
+                tree,
+                root,
+                Slot::BubbleReactions(side, align),
+                label,
+                "text-sm px-2",
+            );
+        }
+        Ok(root)
+    }
+}
+
+/// A timeline label. The optional icon is decorative.
+#[derive(Default)]
+pub struct Marker {
+    content: String,
+    variant: MarkerVariant,
+    icon: Option<String>,
+    class: String,
+}
+impl Marker {
+    pub fn new(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            ..Self::default()
+        }
+    }
+    pub fn variant(mut self, variant: MarkerVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Component for Marker {}
+impl LowerToTree for Marker {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _: &LoweringRegistry,
+    ) -> Lowered {
+        let center = self.variant == MarkerVariant::Separator;
+        let justify = if center { "justify-center" } else { "" };
+        let root = view(
+            tree,
+            parent,
+            Slot::Marker(self.variant),
+            &format!("flex items-center gap-2 {justify} {}", self.class),
+        );
+        if let Some(icon) = self.icon.take() {
+            text(
+                tree,
+                root,
+                Slot::MarkerIcon,
+                icon,
+                "text-sm text-muted-foreground",
+            );
+        }
+        text(
+            tree,
+            root,
+            Slot::MarkerContent,
+            std::mem::take(&mut self.content),
+            if center {
+                "text-center text-sm text-muted-foreground"
+            } else {
+                "text-sm text-muted-foreground"
+            },
+        );
+        Ok(root)
+    }
+}
+
+enum Media {
+    Icon(String),
+    Image(Image),
+}
+
+/// Caller-supplied file metadata. State is purely presentational. A trigger
+/// and any secondary actions are separate sibling controls.
+#[derive(Default)]
+pub struct Attachment {
+    title: String,
+    description: Option<String>,
+    state: AttachmentState,
+    orientation: AttachmentOrientation,
+    size: AttachmentSize,
+    media: Option<Media>,
+    trigger: Option<Button>,
+    actions: Vec<Button>,
+    class: String,
+}
+
+impl Attachment {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+    pub fn description(mut self, text: impl Into<String>) -> Self {
+        self.description = Some(text.into());
+        self
+    }
+    pub fn state(mut self, state: AttachmentState) -> Self {
+        self.state = state;
+        self
+    }
+    pub fn orientation(mut self, orientation: AttachmentOrientation) -> Self {
+        self.orientation = orientation;
+        self
+    }
+    pub fn size(mut self, size: AttachmentSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn icon(mut self, text: impl Into<String>) -> Self {
+        self.media = Some(Media::Icon(text.into()));
+        self
+    }
+    pub fn image(mut self, image: Image) -> Self {
+        self.media = Some(Media::Image(image.fit(ImageFit::Cover)));
+        self
+    }
+    /// The primary control covers the file on DOM. Omit an unnamed control.
+    pub fn trigger(mut self, button: Button) -> Self {
+        self.trigger = (!button.content().trim().is_empty()).then_some(button);
+        self
+    }
+    /// Add a separately focusable secondary control in declaration order.
+    pub fn action(mut self, button: Button) -> Self {
+        if !button.content().trim().is_empty() {
+            self.actions.push(button);
+        }
+        self
+    }
+    /// Convenience trigger named "Open" followed by the full file title.
+    pub fn on_open(self, handler: impl Fn() + 'static) -> Self {
+        let label = format!("Open {}", self.title);
+        self.trigger(
+            Button::new(label)
+                .variant(ButtonVariant::Ghost)
+                .on_press(handler),
+        )
+    }
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+}
+
+impl Component for Attachment {}
+impl LowerToTree for Attachment {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Lowered {
+        let direction = match self.orientation {
+            AttachmentOrientation::Vertical => "flex-col",
+            AttachmentOrientation::Horizontal => "items-center",
+        };
+        let spacing = match self.size {
+            AttachmentSize::Default => "gap-2 p-2",
+            AttachmentSize::Sm => "gap-2 px-2 py-1",
+            AttachmentSize::Xs => "gap-1 p-1",
+        };
+        let root = view(
+            tree,
+            parent,
+            Slot::Attachment(self.state, self.size, self.orientation),
+            &format!("flex {direction} {spacing} {}", self.class),
+        );
+        if let Some(media) = self.media.take() {
+            match media {
+                Media::Icon(icon) => text(
+                    tree,
+                    root,
+                    Slot::AttachmentMedia { image: false },
+                    icon,
+                    "text-center text-sm",
+                ),
+                Media::Image(mut image) => {
+                    let id = image.lower_to_tree(tree, root, registry)?;
+                    let node = tree.get_mut(id).unwrap();
+                    node.class = std::mem::take(&mut node.class)
+                        .with_conversation(Slot::AttachmentMedia { image: true });
+                }
+            }
+        }
+        let body = view(tree, root, Slot::AttachmentContent, "flex flex-col");
+        text(
+            tree,
+            body,
+            Slot::AttachmentTitle,
+            std::mem::take(&mut self.title),
+            "font-medium text-sm",
+        );
+        if let Some(description) = self.description.take() {
+            text(
+                tree,
+                body,
+                Slot::AttachmentDescription,
+                description,
+                "text-muted-foreground",
+            );
+        }
+        if let Some(trigger) = self.trigger.take() {
+            control(tree, root, registry, Slot::AttachmentTrigger, trigger)?;
+        }
+        if !self.actions.is_empty() {
+            let actions = view(tree, root, Slot::AttachmentActions, "flex flex-wrap gap-1");
+            for action in std::mem::take(&mut self.actions) {
+                control(tree, actions, registry, Slot::AttachmentAction, action)?;
+            }
+        }
+        Ok(root)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{Mikui, ScrollArea};
+    use mikui_runtime::{
+        access_semantics,
+        interact::{press, Selector},
+        NodeKind,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn defaults_are_inert_and_keep_literal_text_and_slot_identity() {
+        let mut app =
+            Mikui::new().child(
+                ScrollArea::new().child(
+                    MessageGroup::new()
+                        .child(Marker::new("Today").icon("*"))
+                        .child(Message::new().child(
+                            BubbleGroup::new().child(Bubble::new("**<b>**").reactions("+1")),
+                        ))
+                        .child(AttachmentGroup::new().child(Attachment::new("Report"))),
+                ),
+            );
+        let tree = app.tree_mut();
+        let slots: Vec<_> = tree
+            .nodes()
+            .filter_map(|n| n.class.conversation())
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                Slot::MessageGroup,
+                Slot::Marker(MarkerVariant::Default),
+                Slot::MarkerIcon,
+                Slot::MarkerContent,
+                Slot::Message(MessageAlign::Start),
+                Slot::MessageContent(MessageAlign::Start),
+                Slot::BubbleGroup,
+                Slot::Bubble(BubbleVariant::Default, MessageAlign::Start),
+                Slot::BubbleContent(BubbleVariant::Default),
+                Slot::BubbleReactions(ReactionSide::Bottom, MessageAlign::End),
+                Slot::AttachmentGroup,
+                Slot::Attachment(
+                    AttachmentState::Done,
+                    AttachmentSize::Default,
+                    AttachmentOrientation::Horizontal
+                ),
+                Slot::AttachmentContent,
+                Slot::AttachmentTitle
+            ]
+        );
+        assert!(tree.nodes().all(|n| n.resolved.unknown_count == 0));
+        assert!(tree.actions().is_empty());
+        let names: Vec<_> = tree
+            .nodes()
+            .filter_map(|n| access_semantics(n).name)
+            .collect();
+        assert_eq!(names, ["Today", "**<b>**", "+1", "Report"]);
+        let id = tree
+            .nodes()
+            .find(|n| n.class.conversation() == Some(Slot::AttachmentTitle))
+            .unwrap()
+            .id;
+        assert!(tree.set_class(id, "font-bold").unwrap());
+        assert_eq!(
+            tree.get(id).unwrap().class.conversation(),
+            Some(Slot::AttachmentTitle)
+        );
+    }
+
+    #[test]
+    fn unnamed_controls_are_omitted_and_missing_handlers_cannot_receive_focus() {
+        let app = Mikui::new().child(
+            Attachment::new("notes")
+                .trigger(Button::new(" ").on_press(|| panic!()))
+                .action(Button::new("").on_press(|| panic!()))
+                .action(Button::new("Save")),
+        );
+        assert!(app.tree().actions().is_empty());
+        let buttons: Vec<_> = app
+            .tree()
+            .nodes()
+            .filter(|n| matches!(n.kind, NodeKind::Button(_)))
+            .collect();
+        assert_eq!(buttons.len(), 1);
+        let semantics = access_semantics(buttons[0]);
+        assert!(semantics.disabled && !semantics.focusable);
+    }
+
+    #[test]
+    fn controls_are_independent_and_retired_even_after_slot_reuse() {
+        let count = Rc::new(Cell::new(0));
+        let opened = count.clone();
+        let saved = count.clone();
+        let mut app = Mikui::new().child(
+            Message::new().child(
+                Attachment::new("notes")
+                    .on_open(move || opened.set(opened.get() + 1))
+                    .action(Button::new("Save").on_press(move || saved.set(saved.get() + 10)))
+                    .action(Button::new("Retry").disabled(true).on_press(|| panic!())),
+            ),
+        );
+        let registry = app.registry().clone();
+        let tree = app.tree_mut();
+        let root = tree.root();
+        let parent = tree.get(root).unwrap().children[0];
+        let actions: Vec<_> = tree
+            .nodes()
+            .filter_map(|n| match &n.kind {
+                NodeKind::Button(b) => b.on_press,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actions.len(), 3);
+        press(tree, Selector::Label("Open notes")).unwrap();
+        assert_eq!(count.get(), 1);
+        press(tree, Selector::Label("Save")).unwrap();
+        assert_eq!(count.get(), 11);
+        assert!(press(tree, Selector::Label("Retry")).is_err());
+        tree.remove_node(parent).unwrap();
+        Attachment::new("new")
+            .on_open(|| panic!())
+            .lower_to_tree(tree, root, &registry)
+            .unwrap();
+        for action in actions {
+            assert!(!tree.actions().contains(action));
+            assert!(!tree.actions().fire(action).is_dirty());
+        }
+        assert_eq!(Rc::strong_count(&count), 1);
+    }
+
+    #[test]
+    fn nested_failure_releases_previously_lowered_actions_and_preserves_siblings() {
+        struct Missing;
+        impl Component for Missing {}
+        let mut app = Mikui::new().child(Button::new("Outside").on_press(|| {}));
+        let registry = app.registry().clone();
+        let tree = app.tree_mut();
+        let root = tree.root();
+        let owner = Rc::new(());
+        let held = owner.clone();
+        let mut thread = MessageGroup::new().child(
+            Message::new()
+                .child(Attachment::new("notes").on_open(move || {
+                    let _ = &held;
+                }))
+                .child(Missing),
+        );
+        assert!(thread.lower_to_tree(tree, root, &registry).is_err());
+        assert_eq!(Rc::strong_count(&owner), 1);
+        assert_eq!(tree.nodes().count(), 2);
+        press(tree, Selector::Label("Outside")).unwrap();
+    }
+}

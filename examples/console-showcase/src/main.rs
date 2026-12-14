@@ -26,6 +26,16 @@ fn main() -> std::io::Result<()> {
         return sidebar::run(right);
     }
 
+    if std::env::args().nth(1).as_deref() == Some("--conversation") {
+        return mikui_console::Mikui::new()?
+            .child(
+                mikui::ScrollArea::new()
+                    .class("flex-1")
+                    .child(showcase_common::conversation()),
+            )
+            .run();
+    }
+
     println!("mikui: Creating console app...");
     mikui::run!(
         || create_showcase_ui_with_section(Some(data_table::section())),
