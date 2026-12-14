@@ -5,8 +5,8 @@ use mikui_runtime::{AppTree, ClassParseError, Node, NodeId};
 
 use super::WgpuResizable;
 use crate::{
-    CornerRadii, HitTestEntry, Insets, Point, Rect, Scene, WgpuRenderCtx, WgpuRenderOutcome,
-    WgpuRenderable, WgpuTheme,
+    CornerRadii, HitTestEntry, Insets, NodeLayout, Point, Rect, Scene, WgpuRenderCtx,
+    WgpuRenderOutcome, WgpuRenderable, WgpuTheme,
 };
 
 pub(crate) const TYPE_NAME: &str = "resizable";
@@ -54,6 +54,10 @@ impl MountedResizables {
             .map(|mount| mount.split.model().sizes())
     }
 
+    pub(crate) fn divider_rect(&self, id: NodeId) -> Option<Rect> {
+        self.0.borrow().get(&id)?.split.divider_rect()
+    }
+
     pub(crate) fn with_split(
         &self,
         id: NodeId,
@@ -65,12 +69,14 @@ impl MountedResizables {
             .is_some_and(|mount| f(&mut mount.split))
     }
 
-    pub(crate) fn reconcile(&self, tree: &AppTree, hits: &[HitTestEntry]) {
+    pub(crate) fn reconcile(&self, tree: &AppTree, layouts: &[NodeLayout]) {
         self.0.borrow_mut().retain(|id, mount| {
             if tree.get(*id).is_none() {
                 return false;
             }
-            if !hits.iter().any(|hit| hit.node == *id) {
+            // A scissor can remove the divider hit while the node is still
+            // laid out and owns a drag.
+            if !layouts.iter().any(|layout| layout.node == *id) {
                 mount.split.unmount();
             }
             true
@@ -93,9 +99,11 @@ impl WgpuRenderable for MountedResizables {
         _props: &serde_json::Value,
         ctx: &mut WgpuRenderCtx<'_>,
     ) -> Result<WgpuRenderOutcome, MikuiError> {
-        if let (Some(size), Some(mount)) =
-            (ctx.resolved_size, self.0.borrow_mut().get_mut(&node.id))
-        {
+        if let Some(mount) = self.0.borrow_mut().get_mut(&node.id) {
+            let Some(size) = ctx.resolved_size else {
+                mount.split.unmount();
+                return Ok(WgpuRenderOutcome::ChildrenHandled);
+            };
             let bounds = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size);
             let mut clip = Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport);
             let mut parent = node.parent;

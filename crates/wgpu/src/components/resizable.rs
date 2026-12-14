@@ -24,7 +24,7 @@ pub struct ResizableRegions {
 #[derive(Clone, Copy, PartialEq)]
 struct Placement {
     bounds: Rect,
-    clip: Rect,
+    clip: Option<Rect>,
     span: f32,
 }
 
@@ -69,21 +69,24 @@ impl<P: Eq> WgpuResizable<P> {
     }
 
     /// Refresh layout before paint or input when host bounds change. Invalid,
-    /// fully clipped, or divider-only layouts have no paint or input.
-    /// A geometry change cancels an uncommitted drag.
+    /// fully clipped, or divider-only layouts have no paint or new presses.
+    /// Changing the split bounds cancels an uncommitted drag. Clip changes
+    /// only affect visibility.
     pub fn set_bounds(&mut self, bounds: Rect, clip: Rect) {
         let span = self.extent(bounds.size) - DIVIDER_EXTENT;
-        let placement = (span > 0.0 && valid_rect(bounds) && valid_rect(clip))
-            .then(|| Placement {
-                bounds,
-                clip: bounds.intersect(clip),
-                span,
-            })
-            .filter(|placement| valid_rect(placement.clip));
+        let placement = (span > 0.0 && valid_rect(bounds)).then(|| Placement {
+            bounds,
+            clip: valid_rect(clip)
+                .then(|| bounds.intersect(clip))
+                .filter(|clip| valid_rect(*clip)),
+            span,
+        });
         if self.placement == placement {
             return;
         }
-        self.cancel_drag();
+        if self.placement.map(|p| p.bounds) != placement.map(|p| p.bounds) {
+            self.cancel_drag();
+        }
         self.placement = placement;
         self.focused &= self.divider_visible();
     }
@@ -97,7 +100,28 @@ impl<P: Eq> WgpuResizable<P> {
     }
 
     pub fn regions(&self) -> Option<ResizableRegions> {
-        let Placement { bounds, clip, span } = self.placement?;
+        let placement = self.placement?;
+        let clip = placement.clip?;
+        let (panels, divider) = self.split_rects(placement);
+        let visible = |rect: Rect| {
+            let clipped = rect.intersect(clip);
+            valid_rect(clipped).then_some(clipped)
+        };
+        Some(ResizableRegions {
+            panels,
+            panel_clips: panels.map(visible),
+            divider,
+            divider_hit: visible(divider),
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn divider_rect(&self) -> Option<Rect> {
+        self.placement
+            .map(|placement| self.split_rects(placement).1)
+    }
+
+    fn split_rects(&self, Placement { bounds, span, .. }: Placement) -> ([Rect; 2], Rect) {
         let primary = (f64::from(span) * self.model.sizes()[0] / 100.0) as f32;
         let (leading, trailing) = if self.reversed {
             (span - primary, primary)
@@ -112,16 +136,7 @@ impl<P: Eq> WgpuResizable<P> {
         } else {
             [first, last]
         };
-        let visible = |rect: Rect| {
-            let clipped = rect.intersect(clip);
-            valid_rect(clipped).then_some(clipped)
-        };
-        Some(ResizableRegions {
-            panels,
-            panel_clips: panels.map(visible),
-            divider,
-            divider_hit: visible(divider),
-        })
+        (panels, divider)
     }
 
     pub fn set_focused(&mut self, focused: bool) {
@@ -487,6 +502,27 @@ mod tests {
             Primitive::PushClip(divider)
         ] if [Some(*first), Some(*last)] == regions.panel_clips && Some(*divider) == regions.divider_hit));
         assert!(matches!(scene.primitives.last(), Some(Primitive::PopClip)));
+    }
+
+    #[test]
+    fn clip_changes_preserve_capture_without_exposing_hidden_hit_regions() {
+        let mut split = split(ResizableOrientation::Horizontal, false);
+        let bounds = rect(0.0, 0.0, 224.0, 100.0);
+        split.set_bounds(bounds, bounds);
+        let start = split.regions().unwrap().divider.center();
+        assert!(split.pointer_down(1, start));
+        assert!(split.pointer_moved(&1, Point::new(start.x + 20.0, start.y)));
+
+        split.set_bounds(bounds, rect(0.0, 100.0, 224.0, 100.0));
+        assert!(split.regions().is_none());
+        assert!(split.owns_pointer(&1));
+        assert_eq!(split.model().sizes(), [50.0, 50.0]);
+        assert!(split.pointer_cancelled(&1));
+        assert_eq!(split.model().sizes(), [40.0, 60.0]);
+        assert!(!split.pointer_down(2, start));
+
+        split.set_bounds(bounds, bounds);
+        assert!(split.pointer_down(2, start));
     }
 
     #[test]

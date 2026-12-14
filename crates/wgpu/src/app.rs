@@ -2004,7 +2004,7 @@ impl WgpuApp {
             };
             registry
                 .resizable
-                .reconcile(core.borrow().tree(), &output.hit_tests);
+                .reconcile(core.borrow().tree(), &output.layouts);
             // Clear dirty after the walk completes so a future action
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
@@ -4146,8 +4146,9 @@ impl WgpuApp {
     /// in `self.layouts` — lands fully inside each one's viewport (#388
     /// review follow-up): ordinary browser `Tab`-into-a-scrolled-container
     /// behavior, so a Tab-focused control never sits off screen painting a
-    /// ring nobody can see. For MenuList, use the effective enabled row,
-    /// since the composite's full box can exceed the viewport. A no-op
+    /// ring nobody can see. Use the effective enabled row for MenuList
+    /// and the divider for Resizable, since their full boxes can exceed
+    /// the viewport. A no-op
     /// (returns `false`) when `target` has no
     /// `ScrollArea` ancestor, is already fully visible in all of them, or
     /// its rect isn't known yet (no rebuild has run).
@@ -4180,7 +4181,16 @@ impl WgpuApp {
             if let Some(NodeKind::Custom { type_name, props }) =
                 core.tree().get(target).map(|node| &node.kind)
             {
-                if type_name == "menu_list" {
+                if type_name == crate::components::resizable::retained::TYPE_NAME {
+                    let Some(divider) = self
+                        .registry
+                        .as_ref()
+                        .and_then(|registry| registry.resizable.divider_rect(target))
+                    else {
+                        return false;
+                    };
+                    target_rect = divider;
+                } else if type_name == "menu_list" {
                     let Some(index) =
                         mikui_core::components::menu_list::model(props).selected_index()
                     else {

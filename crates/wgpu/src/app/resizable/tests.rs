@@ -52,6 +52,22 @@ fn fixture(rtl: bool) -> (WgpuApp, NodeId, NodeId, [NodeId; 2]) {
     (app, parent, button, [first, second])
 }
 
+fn scroll_fixture(viewport_class: &str) -> (WgpuApp, NodeId, NodeId) {
+    let mut core = Mikui::new();
+    let tree = core.tree_mut();
+    let scroll = tree.push_scroll_area(tree.root(), viewport_class).unwrap();
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let split = mount(&mut app, scroll, ResizableOrientation::Vertical, false);
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .set_class(split, "h-32 shrink-0")
+        .unwrap();
+    assert!(app.update_frame());
+    (app, scroll, split)
+}
+
 fn divider(app: &WgpuApp, node: NodeId) -> Rect {
     app.hit_test_entries()
         .iter()
@@ -79,6 +95,61 @@ fn touch(app: &mut WgpuApp, id: u64, phase: TouchPhase, point: Point) -> bool {
         force: None,
         id,
     }))
+}
+
+#[test]
+fn resizable_retained_drag_continues_and_commits_after_divider_is_clipped() {
+    let (mut app, _, split) = scroll_fixture("h-16");
+    let start = divider(&app, split).center();
+    let beyond_clip = Point::new(start.x, start.y + 100.0);
+    assert!(touch(&mut app, 1, TouchPhase::Started, start));
+    assert!(touch(&mut app, 1, TouchPhase::Moved, beyond_clip));
+    assert_eq!(app.resizable_sizes(split), Some([75.0, 25.0]));
+    assert!(app.hit_test_entries().iter().all(|hit| hit.node != split));
+
+    // The same pointer can bring the divider back through the clip.
+    assert!(touch(&mut app, 1, TouchPhase::Moved, start));
+    assert_eq!(app.resizable_sizes(split), Some([40.0, 60.0]));
+    assert_eq!(divider(&app, split).center(), start);
+
+    assert!(touch(&mut app, 1, TouchPhase::Moved, beyond_clip));
+    assert!(touch(&mut app, 1, TouchPhase::Ended, beyond_clip));
+    assert_eq!(app.resizable_sizes(split), Some([75.0, 25.0]));
+    assert!(!touch(&mut app, 2, TouchPhase::Started, start));
+}
+
+#[test]
+fn resizable_retained_tab_reveals_the_divider_and_enables_its_keys() {
+    let (mut app, scroll, split) = scroll_fixture("h-10");
+    let viewport = app.scroll_viewports[&scroll].rect;
+    let divider_before = app
+        .registry()
+        .unwrap()
+        .resizable
+        .divider_rect(split)
+        .unwrap();
+    assert!(divider_before.origin.y >= viewport.height_end());
+    assert!(app.hit_test_entries().iter().all(|hit| hit.node != split));
+
+    assert!(app.apply_tab_press(false));
+    assert_eq!(app.focused_node, Some(scroll));
+    assert!(app.apply_tab_press(false));
+    assert_eq!(app.focused_node, Some(split));
+    let expected = divider_before.height_end() - viewport.height_end();
+    assert!((app.scroll_offsets[&scroll] - expected).abs() < 0.01);
+    app.rebuild_scene_from_tree();
+    let visible = divider(&app, split);
+    assert_eq!(visible.size, divider_before.size);
+    assert!((visible.height_end() - viewport.height_end()).abs() < 0.01);
+
+    assert!(key(
+        &mut app,
+        KeyCode::ArrowUp,
+        NamedKey::ArrowUp,
+        ElementState::Pressed,
+        false,
+    ));
+    assert_eq!(app.resizable_sizes(split), Some([35.0, 65.0]));
 }
 
 #[test]
