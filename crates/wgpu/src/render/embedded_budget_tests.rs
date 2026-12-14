@@ -163,13 +163,59 @@ fn bitmap_snapshot_bounds_include_all_text_and_markers() {
     assert!(!BitmapGeometry::eligible(&scene));
 }
 
+#[test]
+fn bitmap_key_preserves_float_bits_and_rejects_nan() {
+    use crate::types::{NodeTransform, Stroke};
+
+    let viewport = Size::new(0.0, 64.0);
+    assert!(!viewport.bitmap_key_eq(&Size::new(-0.0, 64.0)));
+    let inputs = |value| {
+        let mut text = bitmap_text("A");
+        text.rect.size.width = value;
+        let rect = shadow().rect;
+        [
+            Primitive::Text(text),
+            Primitive::PushClipRounded(rect, CornerRadii::all(value)),
+            Primitive::PushTransform(NodeTransform {
+                pivot: rect.origin,
+                rotation: value,
+                scale: 1.0,
+                opacity: 1.0,
+            }),
+            Primitive::Quad(crate::Quad {
+                rect,
+                fill: shadow().color,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: Some(Stroke {
+                    color: Color::rgb(0.5, 0.5, value),
+                    width: 1.0,
+                }),
+            }),
+        ]
+    };
+    let positive = inputs(0.0);
+    let negative = inputs(-0.0);
+    assert_eq!(positive, negative); // Public scene equality remains numeric.
+    assert!(negative.bitmap_key_eq(&inputs(-0.0)));
+    assert!(!positive.bitmap_key_eq(&positive[..3]));
+    for (a, b) in positive.iter().zip(&negative) {
+        assert!(!a.bitmap_key_eq(b));
+    }
+    for primitive in inputs(f32::NAN) {
+        assert!(!primitive.bitmap_key_eq(&primitive));
+    }
+}
+
 #[cfg(feature = "gpu-tests")]
 mod resources {
     use super::*;
     use crate::render::image::{upload_rgba8_srgb, DECODED_TEXTURE_CACHE_CAP};
     use crate::render::offscreen::OffscreenRenderer;
     use crate::types::{ImageEncoding, ImageSource, PlacedImage};
-    use mikui_text::BitmapTextSystem;
+    use mikui_text::{
+        BitmapTextSystem, FontId, FontQuery, GlyphCacheKey, GlyphImage, LayoutRun, LayoutSpec,
+        TextError,
+    };
 
     fn host() -> OffscreenRenderer {
         let backend = if cfg!(target_os = "macos") {
@@ -185,6 +231,15 @@ mod resources {
         renderer: &mut EmbeddedRenderer,
         scene: &Scene,
     ) -> EmbeddedFrameMemory {
+        render_with_text(host, renderer, scene, &BitmapTextSystem)
+    }
+
+    fn render_with_text(
+        host: &OffscreenRenderer,
+        renderer: &mut EmbeddedRenderer,
+        scene: &Scene,
+        text: &dyn TextSystem,
+    ) -> EmbeddedFrameMemory {
         let mut encoder = host.device().create_command_encoder(&Default::default());
         renderer.render_into(
             host.device(),
@@ -193,7 +248,7 @@ mod resources {
             host.view(),
             (64, 64),
             scene,
-            &BitmapTextSystem::new(),
+            text,
         );
         host.queue().submit([encoder.finish()]);
         renderer.last_frame_memory()
@@ -322,46 +377,90 @@ mod resources {
         }
     }
 
+    struct Atlas {
+        revision: Option<FontRegistryRevision>,
+        offset: i32,
+    }
+    impl TextSystem for Atlas {
+        fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
+            self.revision
+        }
+        fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
+            BitmapTextSystem.font_registry_revision()
+        }
+        fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
+            BitmapTextSystem.resolve_font(query)
+        }
+        fn register_font_bytes(
+            &self,
+            bytes: std::sync::Arc<[u8]>,
+            index: u32,
+        ) -> Result<FontId, TextError> {
+            BitmapTextSystem.register_font_bytes(bytes, index)
+        }
+        fn layout(&self, text: &str, spec: &LayoutSpec, width: Option<f32>) -> Vec<LayoutRun> {
+            // A stable provider can observe signed zero in the public layout inputs.
+            let mut runs = BitmapTextSystem.layout(text, spec, width);
+            if spec.font_size_px.is_sign_negative() {
+                for run in &mut runs {
+                    run.origin_x_px += 10.0;
+                }
+            }
+            runs
+        }
+        fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
+            let mut image = BitmapTextSystem.rasterize(key)?;
+            image.left_px += self.offset;
+            Ok(image)
+        }
+        fn families(&self) -> Vec<String> {
+            BitmapTextSystem.families()
+        }
+    }
+
+    #[test]
+    fn bitmap_signed_zero_invalidates_geometry_with_stable_revision() {
+        let host = host();
+        let device = host.device();
+        let new_renderer =
+            || EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
+        let atlas = Atlas {
+            revision: Some(FontRegistryRevision::fresh()),
+            offset: 0,
+        };
+        let draw = |renderer: &mut EmbeddedRenderer, size| {
+            let mut text = bitmap_text("A");
+            text.style.font_size_px = size;
+            let mut scene = Scene::new(Size::new(64.0, 64.0));
+            scene.text(text);
+            host.clear(wgpu::Color::BLACK);
+            render_with_text(&host, renderer, &scene, &atlas);
+            host.read_rgba().unwrap()
+        };
+        let mut renderer = new_renderer();
+        let positive = draw(&mut renderer, 0.0);
+        let negative = draw(&mut new_renderer(), -0.0);
+        let changed_pixels = |pixels: &[u8]| {
+            pixels
+                .chunks(4)
+                .zip(negative.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count()
+        };
+        assert_eq!(changed_pixels(&positive), 36);
+        assert_eq!(changed_pixels(&draw(&mut renderer, -0.0)), 0);
+        let cold = renderer.last_frame_memory();
+        assert!(cold.triangle_vertex_bytes > 0);
+        assert_eq!(cold.triangle_reused_bytes, 0);
+        assert_eq!(changed_pixels(&draw(&mut renderer, -0.0)), 0);
+        let warm = renderer.last_frame_memory();
+        assert_eq!(warm.triangle_vertex_bytes, 0);
+        assert_eq!(warm.triangle_reused_bytes, cold.triangle_vertex_bytes);
+        assert!(draw(&mut renderer, 0.0) == positive);
+    }
+
     #[test]
     fn bitmap_raster_revision_controls_reuse_independently_of_layout() {
-        use mikui_text::{
-            FontId, FontQuery, GlyphCacheKey, GlyphImage, LayoutRun, LayoutSpec, TextError,
-        };
-
-        struct Atlas {
-            revision: Option<FontRegistryRevision>,
-            offset: i32,
-        }
-        impl TextSystem for Atlas {
-            fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
-                self.revision
-            }
-            fn font_registry_revision(&self) -> Option<FontRegistryRevision> {
-                BitmapTextSystem.font_registry_revision()
-            }
-            fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
-                BitmapTextSystem.resolve_font(query)
-            }
-            fn register_font_bytes(
-                &self,
-                bytes: std::sync::Arc<[u8]>,
-                index: u32,
-            ) -> Result<FontId, TextError> {
-                BitmapTextSystem.register_font_bytes(bytes, index)
-            }
-            fn layout(&self, text: &str, spec: &LayoutSpec, width: Option<f32>) -> Vec<LayoutRun> {
-                BitmapTextSystem.layout(text, spec, width)
-            }
-            fn rasterize(&self, key: GlyphCacheKey) -> Result<GlyphImage, TextError> {
-                let mut image = BitmapTextSystem.rasterize(key)?;
-                image.left_px += self.offset;
-                Ok(image)
-            }
-            fn families(&self) -> Vec<String> {
-                BitmapTextSystem.families()
-            }
-        }
-
         let host = host();
         let device = host.device();
         let mut renderer = EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
@@ -372,18 +471,7 @@ mod resources {
         };
         let mut draw = |atlas: &Atlas, hit| {
             host.clear(wgpu::Color::BLACK);
-            let mut encoder = device.create_command_encoder(&Default::default());
-            renderer.render_into(
-                device,
-                host.queue(),
-                &mut encoder,
-                host.view(),
-                (64, 64),
-                &scene,
-                atlas,
-            );
-            host.queue().submit([encoder.finish()]);
-            let memory = renderer.last_frame_memory();
+            let memory = render_with_text(&host, &mut renderer, &scene, atlas);
             assert_eq!(memory.triangle_reused_bytes > 0, hit);
             assert_eq!(memory.triangle_cache_bytes > 0, atlas.revision.is_some());
             host.read_rgba().unwrap()

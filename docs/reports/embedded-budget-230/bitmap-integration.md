@@ -135,3 +135,44 @@ draw order, empty runs, clips, transforms, layout and eviction before
 submission. Each lane also passed 28 backdrop tests and one precision test
 with nine opt-in backdrop studies ignored. [Historical replay](check-history.py)
 matched both archived summaries and passed the malformed-input checks.
+
+## Signed zero and fresh allocations
+
+On the same M4 Max, a [test provider](../../../crates/wgpu/src/render/embedded_budget_tests.rs)
+kept its bitmap revision fixed and moved a single glyph ten pixels when
+the font size changed from `+0.0` to `-0.0`. At `f7b9cf82`, the cached Metal
+draw differed from a fresh draw by 36 pixels. With bitwise comparison,
+the sign change rebuilt the geometry and an identical repeat reused it.
+Both draws matched the fresh result. NaNs still force a miss.
+
+The [host region study](../../../crates/wgpu/src/render/host_region_study.rs)
+used the 1920×1080 quarter panel at 4×. The Bitmap frame allocated 2,983,200
+triangle bytes on its first draw and reused them on its second. The study
+now reports zero fresh triangle bytes for that second draw. Slug bypassed
+the cache and allocated 6,864 triangle bytes on each draw. Full and region
+output matched in both lanes.
+
+I repeated the 1080p release measurements above, comparing `f7b9cf82` with
+the fix. Six alternating pairs per fixture and lane gave 360 warm frames
+per overlay and 720 per stage fixture for each revision. All byte counters
+matched across 3,660 corresponding frame pairs. QuitConfirm still retained
+3,850,176 triangle bytes, with 1,224 warm geometry upload bytes and a peak
+accounted UI footprint of 3,851,448 bytes. In five separate pairs of
+control and instrumented runs, all 600 warm Bitmap probe frames skipped
+tessellation, packing and triangle buffer creation.
+
+| Warm CPU p95 (ms) | Bitmap before | Bitmap fixed | Slug before | Slug fixed |
+| --- | ---: | ---: | ---: | ---: |
+| Open | 0.146 | 0.134 | 1.592 | 1.671 |
+| Settings | 0.111 | 0.134 | 1.438 | 1.654 |
+| QuitConfirm | 0.146 | 0.150 | 1.677 | 1.508 |
+| Stages | 0.141166 | 0.151208 | 1.072832 | 1.487250 |
+
+In the paired runs, Bitmap CPU exceeded 1 ms on 0 of 1,800 warm frames
+before and 2 of 1,800 after. All 24 Bitmap cold frames and six mutations
+exceeded 1 ms on each revision. Bitmap GPU time exceeded 0.5 ms on 2 of
+1,830 passes before and 4 after, peaking at 0.540084 ms after the fix.
+Slug stayed below 0.5 ms GPU throughout. Host load varied. In the separate
+[profile check](check-profiles.py), fixed Bitmap warm CPU p95 ranged from
+0.146 to 0.267 ms across overlays. These runs leave representative hardware
+and sustained workload acceptance open.

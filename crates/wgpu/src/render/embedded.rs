@@ -127,6 +127,10 @@ pub use embedded_backdrop::{
     EmbeddedBackdropError, EmbeddedBackdropPolicy, EmbeddedBackdropTarget,
 };
 
+#[path = "embedded_bitmap_key.rs"]
+mod bitmap_key;
+use bitmap_key::BitmapKeyEq;
+
 #[path = "embedded_layers.rs"]
 mod embedded_layers;
 pub use embedded_layers::EmbeddedLayerError;
@@ -926,9 +930,9 @@ impl EmbeddedRenderer {
         };
         self.bitmap_geometry.take_if(|cached| {
             Some(cached.revision) != revision
-                || cached.viewport != scene.viewport
+                || !cached.viewport.bitmap_key_eq(&scene.viewport)
                 || cached.target_size != target_size
-                || cached.primitives.as_ref() != primitives
+                || !cached.primitives.bitmap_key_eq(primitives)
         });
         let mut replay = self
             .bitmap_geometry
