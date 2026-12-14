@@ -512,7 +512,84 @@ struct Slot {
     subtree_revision: u64,
 }
 
+/// Application payloads whose destructors can re-enter a retained tree.
+/// Keep this owner outside the mutable borrow. Nested operations use the
+/// outer scope, so consuming a temporary builder cannot end it early.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Retired(Vec<Box<dyn std::any::Any>>);
+
+impl Retired {
+    pub(crate) fn keep(&mut self, payload: impl std::any::Any) {
+        self.0.push(Box::new(payload));
+    }
+
+    /// Scope in-place work (including lazy row reconciliation) without
+    /// cloning the tree. Restore ownership even on an early return or unwind.
+    pub fn scope<'a>(
+        &'a mut self,
+        tree: &'a mut AppTree,
+    ) -> impl std::ops::DerefMut<Target = AppTree> + 'a {
+        struct Scope<'a> {
+            tree: &'a mut AppTree,
+            owner: Option<&'a mut Retired>,
+        }
+        impl std::ops::Deref for Scope<'_> {
+            type Target = AppTree;
+            fn deref(&self) -> &AppTree {
+                self.tree
+            }
+        }
+        impl std::ops::DerefMut for Scope<'_> {
+            fn deref_mut(&mut self) -> &mut AppTree {
+                self.tree
+            }
+        }
+        impl Drop for Scope<'_> {
+            fn drop(&mut self) {
+                if let Some(owner) = self.owner.take() {
+                    *owner = self.tree.actions.retired.take().unwrap();
+                }
+            }
+        }
+        let owner = if tree.actions.retired.is_none() {
+            tree.actions.retired = Some(std::mem::take(self));
+            Some(self)
+        } else {
+            None
+        };
+        Scope { tree, owner }
+    }
+
+    /// A failed edit owns newly registered actions in the discarded draft.
+    /// On success keep just the payloads consumed or removed during the edit,
+    /// releasing the redundant snapshot of the old arena immediately.
+    pub fn edit<T, E>(
+        &mut self,
+        tree: &mut AppTree,
+        edit: impl FnOnce(&mut AppTree) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let (result, mut draft) = tree.edit_nodes(edit);
+        let owner = tree.actions.retired.as_mut().unwrap_or(self);
+        if result.is_err() {
+            owner.keep(draft);
+        } else if let Some(mut retired) = draft.actions.retired.take() {
+            owner.0.append(&mut retired.0);
+        }
+        result
+    }
+}
+
 impl AppTree {
+    /// Transfer a consumed builder or capture to the active edit/borrow.
+    /// Ordinary owned construction still drops the value immediately.
+    #[doc(hidden)]
+    pub fn retire(&mut self, payload: impl std::any::Any) {
+        if let Some(retired) = &mut self.actions.retired {
+            retired.keep(payload);
+        }
+    }
+
     /// Renderer support for fallible, synchronous node construction.
     ///
     /// Edits an allocation-state draft, committing only on success. Existing
@@ -1777,6 +1854,45 @@ impl std::fmt::Debug for AppTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_payloads_follow_the_outer_scope_and_never_the_live_tree() {
+        use std::rc::Rc;
+        let mut tree = AppTree::new();
+        let other = AppTree::new();
+        let mut outer = Retired::default();
+        let payload = Rc::new(());
+        let handler = Rc::new(());
+        let weak_payload = Rc::downgrade(&payload);
+        let weak_handler = Rc::downgrade(&handler);
+        {
+            let tree = &mut *outer.scope(&mut tree);
+            let mut inner = Retired::default();
+            inner.scope(tree).retire(payload);
+            inner
+                .edit(tree, |draft| {
+                    let action = draft.actions_mut().register_local(move |_| {
+                        let _keep = &handler;
+                    });
+                    let original = draft.actions().get(action).unwrap().clone();
+                    let removed = draft.actions_mut().remove(action).unwrap();
+                    assert!(Rc::ptr_eq(&original, &removed));
+                    let next = draft.actions_mut().register_remote();
+                    assert_eq!(action.index(), next.index());
+                    assert_ne!(action.generation(), next.generation());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            drop(inner);
+            assert!(other.actions.retired.is_none());
+        }
+        assert!(tree.actions.retired.is_none());
+        assert_eq!(weak_payload.strong_count(), 1);
+        assert_eq!(weak_handler.strong_count(), 1);
+        drop(outer);
+        assert_eq!(weak_payload.strong_count(), 0);
+        assert_eq!(weak_handler.strong_count(), 0);
+    }
 
     #[test]
     fn staged_node_edit_rolls_back_allocations_revisions_focus_and_dirty_state() {

@@ -46,6 +46,7 @@ pub struct Tabs {
     selected: usize,
     disabled: bool,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -56,6 +57,7 @@ impl Tabs {
             selected: 0,
             disabled: false,
             class: String::new(),
+            retired: Default::default(),
             on_change: None,
         }
     }
@@ -115,10 +117,11 @@ impl LowerToTree for Tabs {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let tabs = std::mem::take(&mut self.tabs);
+        let tree = &mut *self.retired.scope(tree);
+        let tabs = &mut self.tabs;
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
-        let on_change = self.on_change.take();
+        let on_change = super::take_handler(tree, &mut self.on_change);
         let tab_count = tabs.len();
         let selected = if tab_count == 0 {
             0
@@ -157,7 +160,7 @@ impl LowerToTree for Tabs {
         // ever duplicate it.
         tree.push_custom(wrapper, "tabs", props, "")?;
 
-        for (index, (_, content)) in tabs.into_iter().enumerate() {
+        for (index, (_, content)) in tabs.iter_mut().enumerate() {
             // Bare `""`/`"hidden"` — not a `""` marker class —
             // since nothing (no CSS rule, no resolver, no renderer) ever
             // reads anything but `hidden` off this node; a structural-only
@@ -167,8 +170,9 @@ impl LowerToTree for Tabs {
             // lower *and* every later `select`/`select_next` write-back.
             let panel_class = if index == selected { "" } else { "hidden" };
             let panel = tree.push_view(wrapper, panel_class)?;
-            registry.lower_boxed(content, tree, panel)?;
+            registry.lower(content.as_mut(), tree, panel)?;
         }
+        tree.retire(std::mem::take(tabs));
 
         Ok(wrapper)
     }
