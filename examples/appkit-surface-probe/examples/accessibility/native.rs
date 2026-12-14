@@ -23,7 +23,7 @@ extern "C" {
     fn pthread_main_np() -> i32;
 }
 
-unsafe fn class(name: &CStr) -> Id {
+pub(super) unsafe fn class(name: &CStr) -> Id {
     objc_getClass(name.as_ptr())
 }
 

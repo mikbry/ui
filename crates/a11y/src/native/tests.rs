@@ -79,6 +79,49 @@ fn assert_graph(snapshot: &NativeSnapshot, expected: &[Option<NodeId>]) {
 }
 
 #[test]
+fn checkbox_value_changes_keep_identity_and_disabled_state_blocks_routes() {
+    use mikui_runtime::AccessChecked;
+
+    let mut tree = AppTree::new();
+    let id = tree
+        .push_custom(tree.root(), "checkbox", json!({}), "")
+        .unwrap();
+    let mut projection = NativeProjection::default();
+    let first = projection
+        .update(&access(&tree, 400.0), "", Some(id), routes)
+        .unwrap();
+    let target = native_id(first, id);
+    assert_eq!(first.focus, target);
+    for (props, state) in [
+        (json!({}), AccessChecked::Unchecked),
+        (json!({"checked": true}), AccessChecked::Checked),
+        (json!({"indeterminate": true}), AccessChecked::Mixed),
+    ] {
+        tree.set_custom_props(id, &props);
+        let snapshot = projection
+            .update(&access(&tree, 400.0), "", Some(id), routes)
+            .unwrap();
+        let native = snapshot.get(target).unwrap();
+        assert_eq!(native.role, AccessRole::Checkbox(state));
+        assert_eq!(native.actions, [NativeAction::Focus, NativeAction::Press]);
+    }
+
+    tree.set_custom_props(id, &json!({"disabled": true, "indeterminate": true}));
+    let live = access(&tree, 400.0);
+    for action in [NativeAction::Focus, NativeAction::Press] {
+        assert_eq!(
+            projection.resolve_request(target, action, &live, routes),
+            None
+        );
+    }
+    let disabled = projection.update(&live, "", Some(id), routes).unwrap();
+    assert_eq!(disabled.focus, NativeNodeId::WINDOW);
+    let native = disabled.get(target).unwrap();
+    assert_eq!(native.role, AccessRole::Checkbox(AccessChecked::Mixed));
+    assert!(native.disabled && !native.focusable && native.actions.is_empty());
+}
+
+#[test]
 fn full_snapshots_preserve_source_metadata_bounds_and_explicit_focus() {
     let mut tree = AppTree::new();
     let root = tree.root();
