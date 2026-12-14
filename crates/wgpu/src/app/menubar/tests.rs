@@ -244,6 +244,21 @@ fn navigation_preview_and_menubar_share_focus_and_pointer_ownership() {
 }
 
 #[test]
+fn window_blur_cancels_the_command_and_continues_to_other_input_owners() {
+    let (mut app, ids, seen) = fixture();
+    let file = trigger(&app, ids[1], 0);
+    click(&mut app, file);
+    let item = row(&app, 0);
+    press(&mut app, item);
+    assert!(!app.route_menubar_event(&WindowEvent::Focused(false)));
+    assert!(app.menubars.popup.is_none());
+    assert!(app.redraw_requested);
+    release(&mut app, item);
+    assert!(seen.borrow().is_empty());
+    assert_eq!(app.focused_node, Some(ids[1]));
+}
+
+#[test]
 fn shortcuts_synthetic_presses_and_releases_cannot_select_a_command() {
     let (mut app, ids, seen) = fixture();
     let file = trigger(&app, ids[1], 0);

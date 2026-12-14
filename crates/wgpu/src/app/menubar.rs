@@ -6,6 +6,7 @@ use mikui_core::input::Key;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use serde_json::Value;
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::WgpuApp;
@@ -363,9 +364,38 @@ impl WgpuApp {
         changed
     }
 
+    /// Handle popup keys before ordinary window shortcuts and Escape.
+    /// Focus loss also has to reach the other retained input owners.
+    pub(super) fn route_menubar_event(&mut self, event: &WindowEvent) -> bool {
+        let (consumed, changed) = match event {
+            WindowEvent::Focused(false) => (false, self.menubars.close(self.focused_node)),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                let Some(changed) = self.route_menubar_key(
+                    event.physical_key,
+                    event.state == ElementState::Pressed,
+                    event.repeat,
+                    *is_synthetic,
+                ) else {
+                    return false;
+                };
+                (true, changed)
+            }
+            _ => return false,
+        };
+        if changed {
+            self.rebuild_scene_from_tree();
+            self.request_redraw();
+        }
+        consumed
+    }
+
     /// A focused bar owns one host tab stop. Its shared model supplies the
     /// roving focus inside that stop and returns Tab to normal traversal.
-    pub(super) fn route_menubar_key(
+    fn route_menubar_key(
         &mut self,
         code: PhysicalKey,
         pressed: bool,

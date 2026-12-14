@@ -7213,7 +7213,7 @@ impl ApplicationHandler for WgpuApp {
             .state
             .as_ref()
             .is_some_and(|state| state.window.id() == window_id);
-        if !window_matches || self.route_resizable(&event) {
+        if !window_matches || self.route_resizable(&event) || self.route_menubar_event(&event) {
             return;
         }
         match event {
@@ -7359,13 +7359,8 @@ impl ApplicationHandler for WgpuApp {
                 // unfocused). Without this, a button the user was mid-hold
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
-                let menubar_closed = self.menubars.close(self.focused_node);
                 let navigation_closed = self.blur_navigation_menus();
-                if self.cancel_pending_activation_key()
-                    || had_preedit
-                    || navigation_closed
-                    || menubar_closed
-                {
+                if self.cancel_pending_activation_key() || had_preedit || navigation_closed {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -7406,20 +7401,6 @@ impl ApplicationHandler for WgpuApp {
                 is_synthetic,
                 ..
             } => {
-                if let Some(changed) = self.route_menubar_key(
-                    event.physical_key,
-                    event.state == ElementState::Pressed,
-                    event.repeat,
-                    is_synthetic,
-                ) {
-                    if changed {
-                        self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
-                        }
-                    }
-                    return;
-                }
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
                     && event.state == ElementState::Pressed
                 {
