@@ -41,7 +41,7 @@ def load_capture(path):
                if "hud_stage_profile " in line]
     require(len(headers) == 1, f"{path.name}: expected one stage profile header")
     header = headers[0]
-    require(header.get("schema") in ("1", "2", "3"), "unsupported stage schema")
+    require(header.get("schema") in ("1", "2", "3", "4"), "unsupported stage schema")
     expected = dict(mode="offscreen", backend="Metal",
                     target_px="1920x1080", scene_size="1920x1080",
                     format="Bgra8UnormSrgb", cold_frames="1", warm_before_frames="60",
@@ -98,16 +98,16 @@ def load_capture(path):
         upload = int(row["slug_geometry_upload_bytes"])
         image = masks = textures = shared_mask = 0
         reused = 0
-        if header["schema"] == "3":
+        if header["schema"] in ("3", "4"):
             reused = int(row["triangle_reused_bytes"])
             retained = int(row["triangle_cache_bytes"])
-            if lane == "bitmap":
+            if lane == "bitmap" or header["schema"] == "4":
                 rebuild = expected_phase in ("cold", "mutation")
                 if rebuild:
                     cached = triangle
                 require(0 < cached == retained and
                         (triangle, reused) == ((cached, 0) if rebuild else (0, cached)),
-                        "unexpected bitmap triangle reuse")
+                        f"unexpected {lane} triangle reuse")
             else:
                 require(reused == retained == 0, "Slug used bitmap cache")
         if header["schema"] != "1":

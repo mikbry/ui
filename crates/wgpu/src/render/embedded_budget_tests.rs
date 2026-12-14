@@ -151,16 +151,16 @@ fn bitmap_scene(content: &str) -> Scene {
 #[test]
 fn bitmap_snapshot_bounds_include_all_text_and_markers() {
     let mut scene = bitmap_scene(&"a".repeat(MAX_BITMAP_TEXT_BYTES));
-    assert!(BitmapGeometry::eligible(&scene));
+    assert!(TriangleGeometry::eligible(&scene.primitives));
     scene.text(bitmap_text("b"));
-    assert!(!BitmapGeometry::eligible(&scene));
+    assert!(!TriangleGeometry::eligible(&scene.primitives));
     let mut scene = bitmap_scene("a");
     scene
         .primitives
-        .resize(MAX_BITMAP_PRIMITIVES, Primitive::PopClip);
-    assert!(BitmapGeometry::eligible(&scene));
+        .resize(MAX_TRIANGLE_PRIMITIVES, Primitive::PopClip);
+    assert!(TriangleGeometry::eligible(&scene.primitives));
     scene.pop_clip();
-    assert!(!BitmapGeometry::eligible(&scene));
+    assert!(!TriangleGeometry::eligible(&scene.primitives));
 }
 
 #[test]
@@ -196,8 +196,9 @@ fn bitmap_key_preserves_float_bits_and_rejects_nan() {
     let positive = inputs(0.0);
     let negative = inputs(-0.0);
     assert_eq!(positive, negative); // Public scene equality remains numeric.
-    assert!(negative.bitmap_key_eq(&inputs(-0.0)));
-    assert!(!positive.bitmap_key_eq(&positive[..3]));
+    let snapshot = negative.clone().map(Some);
+    assert!(TriangleGeometry::matches(&snapshot, &inputs(-0.0)));
+    assert!(!TriangleGeometry::matches(&snapshot, &negative[..3]));
     for (a, b) in positive.iter().zip(&negative) {
         assert!(!a.bitmap_key_eq(b));
     }
@@ -359,6 +360,79 @@ mod resources {
         );
     }
 
+    #[cfg(feature = "slug")]
+    #[test]
+    fn slug_replay_keeps_glyphs_live_and_invalidates_changed_triangle_runs() {
+        let host = host();
+        let device = host.device();
+        let mut text = mikui_text::CompositeTextSystem::new();
+        let font = text
+            .register_sfnt_face(
+                std::sync::Arc::from(
+                    include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf").as_slice(),
+                ),
+                0,
+            )
+            .unwrap();
+        let renderer = || {
+            let mut r = EmbeddedRenderer::new(device, host.format(), EmbeddedColorSpace::Linear);
+            r.set_slug_font(Some(font));
+            r
+        };
+        let draw = |r: &mut EmbeddedRenderer, scene: &Scene| {
+            host.clear(wgpu::Color::BLACK);
+            let memory = render_with_text(&host, r, scene, &text);
+            (host.read_rgba().unwrap(), memory)
+        };
+        let mut r = renderer();
+        let mut scene = Scene::new(Size::new(64.0, 64.0));
+        let quad = crate::Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), scene.viewport),
+            fill: Color::rgb(0.2, 0.0, 0.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        scene.push_clip_rounded(quad.rect, CornerRadii::all(8.0));
+        scene.quad(quad);
+        scene.text(bitmap_text("A"));
+        scene.quad(crate::Quad {
+            fill: Color::rgba(0.0, 0.0, 1.0, 0.25),
+            ..quad
+        });
+        scene.pop_clip();
+        let (first, cold) = draw(&mut r, &scene);
+        assert!(cold.slug_draw_bytes > 0 && cold.triangle_vertex_bytes > 0);
+        assert_eq!(cold.triangle_cache_bytes, cold.triangle_vertex_bytes);
+
+        // A fresh glyph in the same slot must draw over the first run and
+        // under the second, even while both triangle buffers are reused.
+        scene.primitives[2] = Primitive::Text(bitmap_text("B"));
+        let (second, warm) = draw(&mut r, &scene);
+        assert!(second != first);
+        assert!(second == draw(&mut renderer(), &scene).0);
+        assert_eq!(warm.triangle_vertex_bytes, 0);
+        assert_eq!(warm.triangle_reused_bytes, cold.triangle_vertex_bytes);
+        assert_eq!(warm.clip_mask_bytes, cold.clip_mask_bytes);
+        assert!(warm.slug_geometry_uploaded_bytes > 0);
+
+        // Moving the boundary changes the triangle runs even at equal length.
+        scene.primitives.swap(2, 3);
+        let (changed, rebuilt) = draw(&mut r, &scene);
+        assert!(changed != second);
+        assert!(changed == draw(&mut renderer(), &scene).0);
+        assert_eq!(rebuilt.triangle_reused_bytes, 0);
+        assert_eq!(rebuilt.triangle_vertex_bytes, cold.triangle_vertex_bytes);
+        assert_eq!(rebuilt.slug_geometry_uploaded_bytes, 0);
+
+        // Same source scene, but the bitmap run now belongs to the triangles.
+        r.set_slug_font(None);
+        let (bitmap, memory) = draw(&mut r, &scene);
+        assert!(bitmap != changed);
+        assert_eq!(memory.slug_draw_bytes, 0);
+        assert_eq!(memory.triangle_reused_bytes, 0);
+        assert!(memory.triangle_vertex_bytes > cold.triangle_vertex_bytes);
+    }
+
     #[test]
     fn oversized_bitmap_buffers_fall_back_without_retention() {
         let host = host();
@@ -367,11 +441,11 @@ mod resources {
         let mut scene = bitmap_scene("W");
         scene
             .primitives
-            .resize(MAX_BITMAP_PRIMITIVES, scene.primitives[0].clone());
-        assert!(BitmapGeometry::eligible(&scene));
+            .resize(MAX_TRIANGLE_PRIMITIVES, scene.primitives[0].clone());
+        assert!(TriangleGeometry::eligible(&scene.primitives));
         for _ in 0..2 {
             let frame = render(&host, &mut renderer, &scene);
-            assert!(frame.triangle_vertex_bytes > MAX_BITMAP_BUFFER_BYTES);
+            assert!(frame.triangle_vertex_bytes > MAX_TRIANGLE_BUFFER_BYTES);
             assert_eq!(frame.triangle_cache_bytes, 0);
             assert_eq!(frame.triangle_reused_bytes, 0);
         }

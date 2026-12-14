@@ -110,31 +110,37 @@ Slug arena can remain allocated. A registered host view contributes only
 its draw buffers to the UI. The host counter covers the known host allocations
 in this fixture, not arbitrary registered textures.
 
-Stage schemas 2 and 3 include image vertex initialization in `geometry_upload_bytes`.
-Schema 3 counts only freshly initialized triangles in that payload. Both replay
-scripts continue to accept historical captures without triangle reuse.
+Stage schemas 2–4 include image vertex initialization in `geometry_upload_bytes`.
+Schemas 3 and 4 count only freshly initialized triangles in that payload.
+Schema 3 expects reuse in bitmap alone. Schema 4 expects warm triangle reuse
+in both text lanes and a rebuild on the selection mutation. Both replay scripts
+continue to validate historical captures under their original rules.
 Mask storage, texture writes, Slug draw buffers and spare arena capacity are
 outside this geometry payload. The historical captures predate image and mask
-accounting. Neither version measures texture tiling or allocator padding,
+accounting. These counters exclude texture tiling and allocator padding,
 disabled-layer or blur intermediates, pipelines, staging, swapchain resources,
 overlapping in-flight frames or device-wide residency. A separate GPU trace
 is still needed to evaluate the 64 MB ceiling.
 
-## Bitmap reuse
+## Triangle reuse
 
 Each embedded renderer retains at most one set of immutable triangle buffers
-(up to 4 MiB) for a scene containing bitmap text. The key compares the ordered
-primitives, logical viewport, physical target size and text system's
-`bitmap_geometry_revision`. The built-in face has a fixed raster. The composite
-system changes revision with the registry. Custom systems default to bypass
-and must cover all layout and glyph changes, including atlas edits, to opt in.
+(up to 4 MiB) for a scene containing bitmap text or Slug glyphs. The key
+compares the ordered inputs after text expansion, logical viewport, physical
+target size and the text system's `bitmap_geometry_revision`. The built-in face
+has a fixed raster. The composite system changes revision with the registry.
+Custom systems bypass the cache by default. To opt in, their revision must
+cover all layout and glyph changes, including atlas edits.
 
-The snapshot accepts up to 512 primitives and 16 KiB of text. Slug expansion,
-vectors, images and positioned runs bypass it. A mismatch or bypass drops the
-previous entry. On a hit each triangle run skips tessellation, packing and
-buffer initialization. Clips, masks, shadows and pass commands still use the
-current frame. The host can submit older commands later because replacements
-use separate buffers. Their overlapping lifetimes remain outside the per-frame
+The snapshot accepts up to 512 expanded primitives and 16 KiB of bitmap
+text, including fallback spans. Each Slug glyph and vector path contributes
+only a boundary marker. The renderer prepares their draws from the current
+frame and retains none of their payloads in the triangle key. Images and
+unexpanded positioned runs bypass the cache. A mismatch or bypass drops
+the previous entry. On a hit each triangle run skips tessellation, packing
+and buffer initialization. Clips, masks, shadows and pass commands still
+use the current frame. The host can submit older commands later because
+replacements use separate buffers. Overlapping lifetimes fall outside the frame
 estimate. [#303](https://github.com/mikbry/ui/issues/303) tracks Slug and
 vector geometry separately.
 
