@@ -76,6 +76,7 @@ pub mod high_level;
 pub mod live_update;
 pub mod measure;
 mod modal_focus;
+pub mod navigation_menu;
 // Shared overlay contract (#271) key mapping + sync glue — not one of the
 // five modules above; see this module's own doc for why. Deliberately
 // not gated on wasm32/webgpu, unlike `canvas`, so its tests run under

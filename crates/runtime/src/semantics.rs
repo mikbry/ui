@@ -75,6 +75,10 @@ pub enum AccessRole {
     StaticText,
     /// A pressable control — `Button`.
     Button,
+    /// A navigation landmark containing links and disclosure controls.
+    Navigation,
+    /// A link to an application destination.
+    Link,
     /// A single-line editable text input — `TextField`.
     TextField,
     /// Non-text visual content — `Image`.

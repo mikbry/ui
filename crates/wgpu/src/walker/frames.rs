@@ -8,8 +8,8 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This deliberately supports only built-in View/Card/ScrollArea/Button/Text
-//! paths with zero rotation. Other renderers may introduce their own scopes;
+//! This supports built-in View/Card/ScrollArea/Button/Text and the retained
+//! Navigation Menu with zero rotation. Other renderers may introduce scopes;
 //! they and all rotations fail closed, including axis-aligned quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
 //! added. Hosts must bind this owned snapshot to their tree/window incarnation
@@ -44,6 +44,7 @@ pub enum FrameError {
 pub struct FrameSnapshot {
     viewport: Size,
     nodes: HashMap<NodeId, Result<Rect, FrameError>>,
+    navigation_geometry: bool,
 }
 impl FrameSnapshot {
     pub fn viewport(&self) -> Size {
@@ -64,9 +65,11 @@ impl FrameSnapshot {
         layout: &mikui_layout::LayoutResult,
         scroll: &HashMap<NodeId, ScrollAreaViewport>,
         viewport: Size,
+        navigation_geometry: bool,
     ) -> Self {
         let mut out = Self {
             viewport,
+            navigation_geometry,
             nodes: HashMap::new(),
         };
         let clip = Rect::new(Point::new(0.0, 0.0), viewport);
@@ -99,7 +102,10 @@ impl FrameSnapshot {
             rect
         };
         let state = inherited.and_then(|(active, clip)| {
-            if !matches!(
+            use crate::components::navigation_menu::retained::{CONTROL, MENU};
+            let supported_navigation = self.navigation_geometry
+                && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == MENU || type_name == CONTROL);
+            if !supported_navigation && !matches!(
                 node.kind,
                 NodeKind::Root
                     | NodeKind::View(_)

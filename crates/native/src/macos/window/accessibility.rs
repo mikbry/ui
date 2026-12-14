@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 extern "C" {
     static NSAccessibilityButtonRole: Id;
     static NSAccessibilityGroupRole: Id;
+    static NSAccessibilityLinkRole: Id;
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -40,6 +41,15 @@ pub enum AccessibilityRole {
     Group,
     StaticText,
     Button,
+    Navigation,
+    Disclosure { expanded: bool },
+    Link { current: bool },
+}
+
+impl AccessibilityRole {
+    fn is_container(self) -> bool {
+        matches!(self, Self::Group | Self::Navigation)
+    }
 }
 
 /// One projected element. IDs are nonzero and local to the attachment.
@@ -366,11 +376,22 @@ unsafe fn clear(object: Id) {
         "setAccessibilityValue:",
         "setAccessibilityHelp:",
         "setAccessibilityRole:",
+        "setAccessibilitySubrole:",
     ] {
         send1::<_, ()>(object, sel(selector), ptr::null_mut::<()>());
     }
     send1::<_, ()>(object, sel("setAccessibilityElement:"), to_objc_bool(false));
     send1::<_, ()>(object, sel("setAccessibilityEnabled:"), to_objc_bool(false));
+    send1::<_, ()>(
+        object,
+        sel("setAccessibilityExpanded:"),
+        to_objc_bool(false),
+    );
+    send1::<_, ()>(
+        object,
+        sel("setAccessibilitySelected:"),
+        to_objc_bool(false),
+    );
     send1::<_, ()>(
         object,
         sel("setAccessibilityFrame:"),
@@ -534,9 +555,11 @@ impl<'window> AccessibilityAttachment<'window> {
                 || !node.bounds.iter().all(|v| v.is_finite())
                 || width <= 0.0
                 || height <= 0.0
-                || node
-                    .parent
-                    .is_some_and(|id| roles.get(&id) != Some(&AccessibilityRole::Group))
+                || node.parent.is_some_and(|id| {
+                    !roles
+                        .get(&id)
+                        .is_some_and(|role: &AccessibilityRole| role.is_container())
+                })
                 || roles.insert(node.id, node.role).is_some()
             {
                 return false;
@@ -566,11 +589,37 @@ impl<'window> AccessibilityAttachment<'window> {
             let object = state.elements[&node.id].0;
             unsafe {
                 let role = match node.role {
-                    AccessibilityRole::Group => NSAccessibilityGroupRole,
+                    AccessibilityRole::Group | AccessibilityRole::Navigation => {
+                        NSAccessibilityGroupRole
+                    }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
-                    AccessibilityRole::Button => NSAccessibilityButtonRole,
+                    AccessibilityRole::Button | AccessibilityRole::Disclosure { .. } => {
+                        NSAccessibilityButtonRole
+                    }
+                    AccessibilityRole::Link { .. } => NSAccessibilityLinkRole,
                 };
                 send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
+                if node.role == AccessibilityRole::Navigation {
+                    send1::<_, ()>(
+                        object,
+                        sel("setAccessibilitySubrole:"),
+                        ns_string("AXLandmarkNavigation"),
+                    );
+                }
+                if let AccessibilityRole::Disclosure { expanded } = node.role {
+                    send1::<_, ()>(
+                        object,
+                        sel("setAccessibilityExpanded:"),
+                        to_objc_bool(expanded),
+                    );
+                }
+                if let AccessibilityRole::Link { current } = node.role {
+                    send1::<_, ()>(
+                        object,
+                        sel("setAccessibilitySelected:"),
+                        to_objc_bool(current),
+                    );
+                }
                 if let Some(name) = &node.name {
                     let selector = if node.role == AccessibilityRole::StaticText {
                         "setAccessibilityValue:"
