@@ -169,7 +169,7 @@ information and no incremental compilation. Backend-pinned showcases,
 bindings and compatible feature suites run separately. No service is started
 and port 8000 is untouched. No commit, push or public write is involved.
 
-[Compact measurements](card-results.json) retain raw and display probes,
+[Compact measurements](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/card-results.json) retain raw and display probes,
 the complete strength sweep and bottom falloff, final source hashes, adapter
 identities and capture-log hashes. All 888 records render twice (1,776 frames).
 The exporter verifies exact spatial-byte equality across the three text
@@ -181,7 +181,7 @@ Lavapipe's three; both present views agree within one byte. All 24 missing/
 double-encode controls separate from the positive frame by at least 61 bytes
 in maximum frame difference.
 
-[Validation](card-validation.json) records 114 ledger executions, including
+[Validation](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/card-validation.json) records 114 ledger executions, including
 the final Lavapipe Slug capture/full-suite rerun. Successful broad checks and
 the already-final Metal and Lavapipe bitmap runs were reused. The broad
 workspace commands do not enable this GPU-only fixture. There are 110 distinct
@@ -208,27 +208,31 @@ allowances or renderer/embedded-blur implementation edits were introduced.
 Compilers: Metal Rust 1.100.1, Lavapipe Rust 1.99.0; adapters: Apple M4 Max
 Metal and Mesa 22.3.6 llvmpipe Vulkan CPU. Ignored tests are not executed passes.
 
-To regenerate the compact evidence from retained logs and manifests, use the
-[exporter](summarize-card.py). Capture arguments are `backend:lane:log`; ledger
-arguments are `backend:suite:manifest`. Each ledger's logs sit beside its
-manifest, allowing Metal and Linux evidence to be collected in separate
-directories. For this execution:
+To export a fresh run, use the [exporter](summarize-card.py) with logs
+from the same checkout revision on both hosts. After running `--card --gpu-only`
+on each host, copy the Linux `target/precision-464/card/gpu-validation/`
+directory, including its manifest and numbered logs, to
+`target/precision-464/card/lavapipe/` on the Mac. Leave the Mac logs in
+`gpu-validation/`. The Linux suite includes an extra full test run per
+lane, so its bitmap log is `004.log` while Metal's is `003.log`.
 
 ```sh
+card=target/precision-464/card
 python3 docs/studies/precision-464/summarize-card.py \
-  --capture metal:slug:target/precision-464/card/gpu-validation/000.log \
-  --capture metal:bitmap:target/precision-464/card/gpu-validation/003.log \
-  --capture lavapipe:slug:target/card-linux-exact/000.log \
-  --capture lavapipe:bitmap:target/card-lavapipe-final/004.log \
-  --ledger metal:workspace:target/precision-464/card/validation/manifest.json \
-  --ledger metal:host-features:target/precision-464/card/host-feature-validation/manifest.json \
-  --ledger metal:gpu:target/precision-464/card/gpu-validation/manifest.json \
-  --ledger lavapipe:gpu:target/card-lavapipe-final/manifest.json \
-  --ledger lavapipe:exact-final:target/card-linux-exact/manifest.json
+  --capture metal:slug:$card/gpu-validation/000.log \
+  --capture metal:bitmap:$card/gpu-validation/003.log \
+  --capture lavapipe:slug:$card/lavapipe/000.log \
+  --capture lavapipe:bitmap:$card/lavapipe/004.log \
+  --ledger metal:gpu:$card/gpu-validation/manifest.json \
+  --ledger lavapipe:gpu:$card/lavapipe/manifest.json
 ```
 
-Fresh `--gpu-only` runs put the Linux bitmap capture in `004.log` and the
-Metal bitmap capture in `003.log`; preserve each backend's output before
-collecting the other. The exporter rejects missing lanes, failed tests,
-stale log/source hashes, spatial disagreements and violated numeric gates.
-Append `--check` to verify existing exports without rewriting them.
+The exporter writes `card-results.json` and `card-validation.json` under
+`target/precision-464/card/` by default. Append `--check` to compare with
+those exports or use `--out` to select another directory. To include the
+broader Metal checks, also pass `--ledger metal:workspace:$card/validation/manifest.json`
+and `--ledger metal:host-features:$card/host-feature-validation/manifest.json`
+after running the first two commands above. The exporter rejects missing
+lanes, failed capture tests, stale log/source hashes, spatial disagreements
+and violated numeric gates. The archived summaries cannot replace the
+original capture logs as exporter inputs.
