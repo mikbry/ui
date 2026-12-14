@@ -11,7 +11,7 @@ use crossterm::{
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::command::CommandKey;
-use mikui_core::components::{Component, InputOtpKey};
+use mikui_core::components::{input_group, Component, InputOtpKey};
 use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole, NodeId, NodeKind, TextFieldProps};
 
@@ -257,6 +257,10 @@ impl Mikui {
                     ..
                 }) => continue,
                 Event::Key(key) if !self.editing && self.handle_menubar_terminal_key(key) => {}
+                Event::Key(KeyEvent {
+                    code: code @ (KeyCode::Tab | KeyCode::BackTab),
+                    ..
+                }) if self.tab_input_group(code == KeyCode::BackTab) => {}
                 // #582: a `CommandQuery` row in edit mode takes Up/Down
                 // *and* Enter for its own list-navigation purposes
                 // (move/confirm the highlighted item, not the global
@@ -422,6 +426,45 @@ impl Mikui {
         }
 
         Ok(())
+    }
+
+    /// Tab normally belongs to scroll-area switching. In a group outside
+    /// that mode it leaves editing and follows the ordinary cursor order.
+    fn tab_input_group(&mut self, reverse: bool) -> bool {
+        let tree = self.core.tree();
+        let Some(crate::components::SelectableId::Node(id)) = self
+            .selectables
+            .get(self.app.selected_index())
+            .map(Selectable::id)
+        else {
+            return false;
+        };
+        if self.has_scroll_area
+            || tree
+                .get(id)
+                .and_then(|node| input_group::slot_parent(tree, node))
+                .is_none()
+        {
+            return false;
+        }
+        self.stop_editing();
+        for _ in 0..self.selectables.len() {
+            if reverse {
+                self.app.select_prev(self.selectables.len());
+            } else {
+                self.app.select_next(self.selectables.len());
+            }
+            let skip = match &self.selectables[self.app.selected_index()] {
+                Selectable::Button(button) => button.disabled || button.on_press.is_none(),
+                Selectable::TextField(field) => field.disabled,
+                Selectable::Textarea(area) => area.disabled,
+                _ => false,
+            };
+            if !skip {
+                break;
+            }
+        }
+        true
     }
 
     /// `run`'s own `KeyCode::Enter` arm, pulled out so a test can drive
@@ -1420,6 +1463,34 @@ impl Mikui {
         Ok(())
     }
 
+    fn print_editor(
+        &self,
+        output: &mut dyn FrameOutput,
+        row: u16,
+        editor: NodeId,
+        content: &[StyledContent<String>],
+    ) -> std::io::Result<()> {
+        let tree = self.core.tree();
+        let inline = tree
+            .get(editor)
+            .filter(|node| matches!(input_group::slot_parent(tree, node), Some((_, true))))
+            .and_then(|node| tree.get(node.parent?));
+        let Some(inline) = inline else {
+            return output.print_spans(4, row, content);
+        };
+        let mut spans = Vec::new();
+        for &id in &inline.children {
+            if id == editor {
+                spans.extend_from_slice(content);
+            } else if let Some(NodeKind::Text(text)) = tree.get(id).map(|node| &node.kind) {
+                if !tree.is_hidden_at_viewport(id, f32::INFINITY) {
+                    spans.push(text.content.clone().dark_grey());
+                }
+            }
+        }
+        output.print_spans(4, row, &spans)
+    }
+
     fn render_lines(
         &self,
         lines: &[Line],
@@ -1576,15 +1647,21 @@ impl Mikui {
                             self.text_field_props(field.node),
                             is_editing,
                         ) {
-                            output.print_spans(4, current_row, &[before, selected, after])?;
-                        } else {
-                            output.print_styled(
-                                4,
+                            self.print_editor(
+                                output,
                                 current_row,
-                                dim_if(
+                                field.node,
+                                &[before, selected, after],
+                            )?;
+                        } else {
+                            self.print_editor(
+                                output,
+                                current_row,
+                                field.node,
+                                &[dim_if(
                                     text_field_styled_content(field, is_selected, is_editing),
                                     field.dimmed,
-                                ),
+                                )],
                             )?;
                         }
                     }
@@ -1758,14 +1835,15 @@ impl Mikui {
                     if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
                         let is_editing = is_selected && editing;
-                        output.print_styled(
-                            4,
-                            current_row,
-                            dim_if(
-                                textarea_styled_content(field, *row, is_selected, is_editing),
-                                field.dimmed,
-                            ),
-                        )?;
+                        let content = dim_if(
+                            textarea_styled_content(field, *row, is_selected, is_editing),
+                            field.dimmed,
+                        );
+                        if *row == 0 {
+                            self.print_editor(output, current_row, field.node, &[content])?;
+                        } else {
+                            output.print_styled(4, current_row, content)?;
+                        }
                     }
                 }
             }

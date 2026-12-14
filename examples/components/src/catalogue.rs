@@ -1,3 +1,6 @@
+#[path = "../../showcase-common/src/input_group.rs"]
+mod input_group;
+
 use mikui_core::components::{Button, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
 use mikui_runtime::{ClassParseError, NodeId};
@@ -53,6 +56,13 @@ static GROUPS: &[Group] = &[
         name: "Inputs",
         entries: &[
             recipe!("input", "Input", inputs),
+            Entry {
+                id: "input-group",
+                label: "Input Group",
+                preview: Preview::Recipe(|| {
+                    input_group::input_groups(|name| println!("Input Group: {name}"))
+                }),
+            },
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),
@@ -241,8 +251,7 @@ mod tests {
     use std::collections::HashSet;
     use std::rc::Rc;
 
-    #[test]
-    fn sidebar_hit_selects_resizable() {
+    fn select_from_sidebar(id: &str) -> WgpuApp {
         let selection = Rc::new(Cell::new(None));
         let selected_by_button = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |entry| {
@@ -253,14 +262,14 @@ mod tests {
         catalogue.select(&mut app, find("button").unwrap()).unwrap();
         assert!(app.update_frame());
 
-        let resizable = catalogue
+        let button = catalogue
             .navigation
             .iter()
-            .find(|(entry, _)| entry.id == "resizable")
+            .find(|(entry, _)| entry.id == id)
             .unwrap()
             .1;
         let hits = app.hit_test_entries();
-        let nav_rect = hits.iter().find(|hit| hit.node == resizable).unwrap().rect;
+        let nav_rect = hits.iter().find(|hit| hit.node == button).unwrap().rect;
         let right_edge = nav_rect.origin.x + nav_rect.size.width;
         assert!(hits
             .iter()
@@ -270,7 +279,7 @@ mod tests {
             y: nav_rect.origin.y + nav_rect.size.height / 2.0,
         };
         let hit = hit_test(hits, center).unwrap();
-        assert_eq!(hit.node, resizable);
+        assert_eq!(hit.node, button);
 
         let core = Rc::clone(app.core().unwrap());
         core.borrow().tree().actions().fire(hit.action.unwrap());
@@ -278,10 +287,37 @@ mod tests {
         let Event::Select(next) = selection.take().unwrap() else {
             panic!("expected selection")
         };
-        assert_eq!(next.id, "resizable");
+        assert_eq!(next.id, id);
         assert!(catalogue.select(&mut app, next).unwrap());
         assert!(core.borrow().tree().get(previous).is_none());
         assert!(app.update_frame());
+        app
+    }
+
+    #[test]
+    fn sidebar_hit_selects_input_group() {
+        use mikui_core::components::input_group::{addon_target, is_group};
+        use mikui_runtime::NodeKind;
+
+        let app = select_from_sidebar("input-group");
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        assert_eq!(tree.nodes().filter(|node| is_group(node)).count(), 3);
+        let prefix = tree
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == "https://"))
+            .unwrap();
+        let editor = addon_target(tree, prefix).unwrap();
+        assert!(matches!(&tree.get(editor).unwrap().kind,
+            NodeKind::TextField(field) if field.id.as_deref() == Some("project-name")));
+        for id in [prefix.id, editor] {
+            assert!(app.hit_test_entries().iter().any(|hit| hit.node == id));
+        }
+    }
+
+    #[test]
+    fn sidebar_hit_selects_resizable() {
+        let app = select_from_sidebar("resizable");
         assert!(app
             .hit_test_entries()
             .iter()

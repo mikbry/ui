@@ -1561,6 +1561,12 @@ fn walk_children(
                 layout.push(row_style.apply(Line::CardBottom));
             }
             NodeKind::Text(t) => {
+                // Inline add-ons paint with the editor's spans, including
+                // selection. Stacked add-ons keep their own compact row.
+                let slot = mikui_core::components::input_group::slot_parent(tree, node);
+                if matches!(slot, Some((_, true))) {
+                    continue;
+                }
                 let content = t.content.clone();
                 let line = match t.variant {
                     TextVariant::Heading1 | TextVariant::Heading2 | TextVariant::Heading3 => {
@@ -1576,7 +1582,9 @@ fn walk_children(
                 // (dim-or-not) opacity cue and why rotation/scale have no
                 // equivalent here at all.
                 layout.push(row_style.apply(line));
-                layout.push(Line::Spacer);
+                if slot.is_none() {
+                    layout.push(Line::Spacer);
+                }
             }
             NodeKind::Button(b) => {
                 let index = selectables.len();

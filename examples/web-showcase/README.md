@@ -111,3 +111,17 @@ node examples/dialog-dom/check.mjs --navigation-menu
 ```
 
 See the [Navigation Menu contract](../../docs/navigation-menu.md) for the public API.
+
+## Input Group
+
+The Text Field section is followed by a project name with inline add-ons,
+a multiline draft with stacked add-ons, and a disabled editor and action.
+After building the showcase, run the Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --input-group
+```
+
+The check uses trusted pointer and keyboard input, IME composition and the
+browser accessibility tree. It checks placement at desktop and narrow widths,
+independent action delivery, disabled controls and selection preservation.

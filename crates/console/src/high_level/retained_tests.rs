@@ -259,3 +259,60 @@ fn retained_menu_and_command_highlights_patch_only_the_changed_rows() {
         assert!(!update.contains("stationary") && !update.contains("\x1b[2J"));
     }
 }
+
+#[test]
+fn input_group_keeps_selection_spans_and_tabs_across_enabled_controls() {
+    use crossterm::style::Attribute;
+    use mikui_core::components::{InputGroup, InputGroupAlign::*, Textarea};
+
+    let calls = Rc::new(Cell::new(0));
+    let presses = calls.clone();
+    let mut app = retained_app()
+        .unwrap()
+        .child(
+            InputGroup::new(TextField::new("aé"))
+                .addon(InlineStart, "@")
+                .addon(InlineEnd, ".dev")
+                .action(
+                    InlineEnd,
+                    Button::new("Skip").disabled(true).on_press(|| panic!()),
+                )
+                .action(
+                    InlineEnd,
+                    Button::new("Check").on_press(move || presses.set(presses.get() + 1)),
+                ),
+        )
+        .child(
+            InputGroup::textarea(Textarea::new("").placeholder("Message"))
+                .addon(BlockStart, "Draft")
+                .addon(BlockEnd, "Plain text"),
+        )
+        .child(InputGroup::new(TextField::new("locked")).disabled(true));
+    app.handle_resize((80, 24));
+    assert_eq!(app.selectables.len(), 5);
+    app.handle_enter();
+    app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+    let rows = frame(&app, (80, 24)).rows;
+    assert_eq!(rows[2][1].content(), "@");
+    assert_eq!(rows[2][3].content(), "é");
+    assert!(rows[2][3].style().attributes.has(Attribute::Reverse));
+    assert_eq!(rows[2].last().unwrap().content(), ".dev");
+    assert!(app.tab_input_group(false));
+    assert!(!app.editing);
+    assert_eq!(app.app.selected_index(), 2);
+    app.handle_enter();
+    assert_eq!(calls.get(), 1);
+    assert!(app.tab_input_group(false));
+    app.handle_enter();
+    app.apply_textarea_editing_key(KeyCode::Char('A'));
+    app.apply_textarea_editing_key(KeyCode::Enter);
+    app.apply_textarea_editing_key(KeyCode::Char('B'));
+    assert_eq!(app.selectables[3].label(), "A\nB");
+    assert!(app.tab_input_group(false));
+    assert_eq!(app.app.selected_index(), 0);
+    assert!(app.tab_input_group(true));
+    assert_eq!(app.app.selected_index(), 3);
+    let mut output = RetainedPresenter::new(Sink::default());
+    app.render_retained(&mut output, (80, 24)).unwrap();
+    assert_eq!(app.render_retained(&mut output, (80, 24)).unwrap(), 0);
+}

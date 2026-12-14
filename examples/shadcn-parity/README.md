@@ -111,12 +111,36 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| input-group (updated 2026-12-14) | [`InputGroup`](../../crates/core/src/components/input_group.rs) with `TextField` or `Textarea` and `Button` slots | Yes | Yes | Unverified | Yes |
+| attachment, bubble, button-group, chart, direction, empty, field, form, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe) | Basic `Table` exists; sorting/filtering/selection/paging orchestration is caller work | Partial | Partial | Partial | Partial |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
 
 Qualifications and evidence:
+
+- **Input Group (#276)** follows the [pinned recipe](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/input-group.tsx).
+  Use `InputGroup::new(field)` or `InputGroup::textarea(area)`. Both accept
+  `.addon(align, text)` and `.action(align, button)`. `InputGroupAlign` supports
+  `InlineStart`, `InlineEnd`, `BlockStart` and `BlockEnd`. The layout places
+  slots in reading order and preserves insertion order within each position.
+  Group disabling covers all controls. Individual controls keep their own
+  disabled state otherwise. Add-ons stay outside the editor value and name.
+  - DOM and native WGPU forward plain add-on clicks to the editor. Buttons
+    use their own focus and activation paths. See the [Chrome check](../web-showcase/README.md#input-group)
+    and run `cargo test --locked -p mikui-wgpu --lib input_group` with and
+    without `--no-default-features` for Slug and bitmap. For a live window,
+    run `cargo run --locked -p components -- input-group`.
+  - `cargo run --locked -p console-showcase -- --input-group` uses retained
+    terminal output. Inline text flanks the editor, stacked text and actions
+    occupy separate rows. Enter starts editing, Esc ends editing and Enter
+    inserts a newline in the textarea. Tab and Shift-Tab skip disabled
+    controls. In scroll areas Tab retains its scroll switching behavior.
+    Activate with Enter or Space and quit with q to see the action log.
+    Run `python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase`
+    after building to exercise editing, actions, resize and terminal cleanup.
+  - This is interaction coverage. Pixel parity and WebGPU canvas behavior
+    have not been measured.
 
 - **Verified main update (2026-12-12):** merged
   [#687](https://github.com/mikbry/ui/pull/687) (`f72ef830`) aligns WGPU
