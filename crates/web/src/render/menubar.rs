@@ -33,47 +33,60 @@ struct Menu {
 struct Projection {
     model: Menubar,
     menus: Vec<Menu>,
-    pending_host: Option<HostPress>,
+    pending_hosts: Vec<HostPress>,
 }
 
 struct HostPress {
+    pointer: PointerEvent,
+    listener: AttachedListener,
     window: web_sys::Window,
     handle: i32,
     _callback: Closure<dyn FnMut()>,
 }
 
 impl HostPress {
+    fn hits_bar(root: &Element, pointer: &PointerEvent) -> Result<bool, JsValue> {
+        let shadow = root.get_root_node().dyn_into::<ShadowRoot>()?;
+        // Stable web-sys exposes integer MouseEvent getters. Pass the original
+        // JS numbers straight through so a fractional hit cannot change sides.
+        let hit_test = js_sys::Reflect::get(&shadow, &"elementFromPoint".into())?
+            .dyn_into::<js_sys::Function>()?;
+        let x = js_sys::Reflect::get(pointer, &"clientX".into())?;
+        let y = js_sys::Reflect::get(pointer, &"clientY".into())?;
+        let hit = hit_test.call2(&shadow, &x, &y)?;
+        Ok(hit
+            .dyn_ref::<Node>()
+            .is_some_and(|node| root.contains(Some(node))))
+    }
+
     fn schedule(
         root: &Element,
         projection: &Rc<RefCell<Projection>>,
         pointer: &PointerEvent,
-    ) -> Result<Option<Self>, JsValue> {
-        // Host capture can stop an internal command too. Check the live hit
-        // before any host handler can move the popup. Synthetic coordinates
-        // are unreliable, so always follow those events into the shadow tree.
-        if pointer.is_trusted()
-            && root
-                .get_root_node()
-                .dyn_into::<ShadowRoot>()
-                .ok()
-                .and_then(|shadow| {
-                    shadow.element_from_point(pointer.client_x() as f32, pointer.client_y() as f32)
-                })
-                .is_some_and(|hit| root.contains(Some(&hit)))
-        {
-            return Ok(None);
-        }
-
+        listener: AttachedListener,
+        open: bool,
+    ) -> Result<Self, JsValue> {
+        // Classify once, before host handlers can move the popup. Synthetic
+        // events have no reliable hit point and must use their actual path.
+        let dismiss = open && pointer.is_trusted() && !Self::hits_bar(root, pointer)?;
         let window = root
             .owner_document()
             .and_then(|doc| doc.default_view())
             .ok_or_else(|| JsValue::from_str("document has no window"))?;
         let projection = Rc::downgrade(projection);
+        let original = pointer.clone();
         let callback = Closure::<dyn FnMut()>::new(move || {
             let Some(projection) = projection.upgrade() else {
                 return;
             };
             let mut state = projection.borrow_mut();
+            if !dismiss {
+                state
+                    .pending_hosts
+                    .retain(|press| press.pointer != original);
+                return;
+            }
+            state.pending_hosts.clear();
             state.model.close();
             if let Err(error) = state.sync(false) {
                 web_sys::console::error_1(&error);
@@ -83,11 +96,13 @@ impl HostPress {
             callback.as_ref().unchecked_ref(),
             0,
         )?;
-        Ok(Some(Self {
+        Ok(Self {
+            pointer: pointer.clone(),
+            listener,
             window,
             handle,
             _callback: callback,
-        }))
+        })
     }
 }
 
@@ -99,8 +114,6 @@ impl Drop for HostPress {
 
 impl Projection {
     fn sync(&mut self, focus: bool) -> Result<(), JsValue> {
-        // A later interaction can close or replace the popup before the task runs.
-        self.pending_host = None;
         let open = self.model.open_menu();
         for (index, menu) in self.menus.iter().enumerate() {
             let expanded = open == Some(index);
@@ -192,6 +205,7 @@ impl Projection {
         event: &Event,
     ) -> Result<Option<MenubarSelection>, JsValue> {
         let target = event_path(event).find_map(|node| self.target(&node));
+        let previous = self.model.open_menu();
         let mut selected = None;
         let focus = match event.type_().as_str() {
             "keydown" => {
@@ -314,6 +328,10 @@ impl Projection {
             }
             _ => return Ok(None),
         };
+        // A pending dismissal belongs only to the popup that saw the press.
+        if self.model.open_menu() != previous {
+            self.pending_hosts.clear();
+        }
         self.sync(focus)?;
         Ok(selected)
     }
@@ -326,16 +344,13 @@ fn capture_pointer(
     root: &Element,
     projection: &Rc<RefCell<Projection>>,
     event: &Event,
-    listener: &mut Option<AttachedListener>,
 ) -> Result<(), JsValue> {
-    *listener = None;
     let Some(pointer) = event.dyn_ref::<PointerEvent>().filter(|p| p.button() == 0) else {
         return Ok(());
     };
     let Ok(mut state) = projection.try_borrow_mut() else {
         return Ok(());
     };
-    state.pending_host = None;
     let origin = event_path(event).next();
     let hidden = super::ancestor_tree_roots(root)
         .filter_map(|node| node.dyn_into::<ShadowRoot>().ok())
@@ -343,35 +358,42 @@ fn capture_pointer(
             shadow.mode() == ShadowRootMode::Closed && shadow.host().is_same_node(origin.as_ref())
         });
     let Some(shadow) = hidden else {
+        state
+            .pending_hosts
+            .retain(|press| press.pointer != *pointer);
         state.handle(root, event)?;
         return Ok(());
     };
 
-    // Host capture may stop dispatch before either shadow capture or host
-    // bubble. Use a task: Chrome can run microtasks between trusted listeners.
-    // Entering the shadow cancels this fallback and resolves the real path.
-    if state.model.open_menu().is_some() {
-        state.pending_host = HostPress::schedule(root, projection, pointer)?;
-    }
-
-    let mut original = Some(event.clone());
-    let root = root.clone();
-    let projection = Rc::clone(projection);
-    let mut nested = None;
+    // Host capture can stop dispatch before either shadow capture or host
+    // bubble. Keep a task per dispatch: Chrome can run microtasks between
+    // trusted listeners, and host code can synchronously dispatch another press.
+    let original = event.clone();
+    let bar = root.clone();
+    let owner = Rc::downgrade(projection);
     let capture = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        if original.as_ref() == Some(&event) {
-            original = None;
-            if let Err(error) = capture_pointer(&root, &projection, &event, &mut nested) {
+        if event != original {
+            return;
+        }
+        if let Some(owner) = owner.upgrade() {
+            if let Err(error) = capture_pointer(&bar, &owner, &event) {
                 web_sys::console::error_1(&error);
             }
         }
     });
-    *listener = Some(AttachedListener::attach(
-        shadow.as_ref(),
-        "pointerdown",
-        true,
-        capture,
-    )?);
+    let listener = AttachedListener::attach(shadow.as_ref(), "pointerdown", true, capture)?;
+    if let Some(press) = state
+        .pending_hosts
+        .iter_mut()
+        .find(|press| press.pointer == *pointer)
+    {
+        // Another closed boundary on the same path. Keep the original hit.
+        press.listener = listener;
+    } else {
+        let open = state.model.open_menu().is_some();
+        let press = HostPress::schedule(root, projection, pointer, listener, open)?;
+        state.pending_hosts.push(press);
+    }
     Ok(())
 }
 
@@ -444,7 +466,7 @@ pub(super) fn render(
     let mut projection = Projection {
         model,
         menus,
-        pending_host: None,
+        pending_hosts: Vec::new(),
     };
     projection.sync(false)?;
     let projection = Rc::new(RefCell::new(projection));
@@ -453,14 +475,8 @@ pub(super) fn render(
         .ok_or_else(|| JsValue::from_str("document has no window"))?;
     let pointer_root = root.clone();
     let pointer_projection = Rc::clone(&projection);
-    let mut shadow_listener = None;
     let pointer = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        if let Err(error) = capture_pointer(
-            &pointer_root,
-            &pointer_projection,
-            &event,
-            &mut shadow_listener,
-        ) {
+        if let Err(error) = capture_pointer(&pointer_root, &pointer_projection, &event) {
             web_sys::console::error_1(&error);
         }
     });

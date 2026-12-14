@@ -65,18 +65,18 @@ basis for the exact cross-lane gate.
 
 Metal candidate, light and dark:
 
-![Metal light candidate](metal-webgpu-light.png)
-![Metal dark candidate](metal-webgpu-dark.png)
+[Metal light candidate](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/metal-webgpu-light.png)
+[Metal dark candidate](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/metal-webgpu-dark.png)
 
-Compare [Metal light baseline](metal-baseline-light.png) /
-[reference](metal-shadcn-light.png), [Metal dark baseline](metal-baseline-dark.png) /
-[reference](metal-shadcn-dark.png). SwiftShader:
-[light candidate](swiftshader-webgpu-light.png) /
-[baseline](swiftshader-baseline-light.png) /
-[reference](swiftshader-shadcn-light.png),
-[dark candidate](swiftshader-webgpu-dark.png) /
-[baseline](swiftshader-baseline-dark.png) /
-[reference](swiftshader-shadcn-dark.png).
+Compare [Metal light baseline](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/metal-baseline-light.png) /
+[reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/metal-shadcn-light.png), [Metal dark baseline](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/metal-baseline-dark.png) /
+[reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/metal-shadcn-dark.png). SwiftShader:
+[light candidate](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/swiftshader-webgpu-light.png) /
+[baseline](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/swiftshader-baseline-light.png) /
+[reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/swiftshader-shadcn-light.png),
+[dark candidate](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/swiftshader-webgpu-dark.png) /
+[baseline](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/swiftshader-baseline-dark.png) /
+[reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-indicator/swiftshader-shadcn-dark.png).
 
 ## Gates and reproduction
 
@@ -131,9 +131,8 @@ node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained
 
 The summarizer first runs the existing independent verifier in `--indicators`
 mode. An optional third positional argument supplies a separately verified other-adapter
-matrix for direct Canvas comparison. Raw JSON and redundant lane filmstrips
-remain local; these summaries and selected baseline/candidate/reference
-filmstrips are the retained review evidence. [Validation](validation.json)
+matrix for direct Canvas comparison. The summaries record the results and
+the filmstrip links above point to the historical captures. [Validation](validation.json)
 records the locked workspace and separated feature commands.
 
 All 49 Cargo commands passed: workspace tests/build/strict all-target Clippy,
