@@ -273,12 +273,23 @@ fn failed_window_releases_generated_builders_and_inserted_actions_after_the_walk
     let owner = Rc::clone(app.core().unwrap());
     let registry = owner.borrow().registry().clone();
     let dropped = Rc::new(Cell::new(0));
+    let unused = Rc::new(Cell::new(0));
     let fail = Rc::new(Cell::new(true));
     let mut area = {
         let owner = Rc::downgrade(&owner);
         let dropped = Rc::clone(&dropped);
+        let unused = Rc::clone(&unused);
         let fail = Rc::clone(&fail);
         ScrollArea::windowed(2, std::num::NonZeroU32::new(32).unwrap(), move |index| {
+            let discarded = {
+                let owner = owner.clone();
+                let unused = Rc::clone(&unused);
+                OnDrop(Box::new(move || {
+                    let owner = owner.upgrade().unwrap();
+                    let _core = owner.borrow();
+                    unused.set(unused.get() + 1);
+                }))
+            };
             let owner = owner.clone();
             let dropped = Rc::clone(&dropped);
             let capture = OnDrop(Box::new(move || {
@@ -297,10 +308,15 @@ fn failed_window_releases_generated_builders_and_inserted_actions_after_the_walk
             let button = Button::new("Browse").on_press(move || {
                 let _keep = &capture;
             });
+            let row = Empty::new("Row")
+                .media(button)
+                .content(Tabs::new().on_change(move |_| {
+                    let _keep = &discarded;
+                }));
             if index == 1 && fail.get() {
-                failed_empty(button)
+                row.content(Unsupported)
             } else {
-                Empty::new("Row").action(button)
+                row
             }
         })
         .class("h-48")
@@ -310,10 +326,12 @@ fn failed_window_releases_generated_builders_and_inserted_actions_after_the_walk
         .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
         .unwrap();
     assert!(!app.update_frame());
+    assert_eq!(unused.get(), 2);
     assert_eq!(dropped.get(), 2);
     assert!(owner.borrow().tree().mounted_windowed_rows(id).is_empty());
     fail.set(false);
     assert!(app.update_frame());
+    assert_eq!(unused.get(), 4);
     let actions: Vec<_> = owner
         .borrow()
         .tree()
