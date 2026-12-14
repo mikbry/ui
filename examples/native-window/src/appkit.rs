@@ -45,7 +45,11 @@ pub(super) fn run(smoke: bool) -> Result<(), Box<dyn Error>> {
             window.close();
             return;
         }
-        match host.handle(event) {
+        let draw = match &mut proof {
+            Some(proof) => proof.handle(&window, &mut host, event),
+            None => host.handle(event),
+        };
+        match draw {
             Ok(presented) => {
                 if let Some(proof) = &mut proof {
                     proof.observe(&window, &host, presented);

@@ -12,8 +12,8 @@ use crate::{
 };
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
-    AppKitEvent, AppKitInput, AppKitTextCaret, AppKitTextInputError, AppKitTextState, AppKitWindow,
-    WindowMetrics,
+    AppKitEvent, AppKitInput, AppKitInputSessionId, AppKitPointerPosition, AppKitTextCaret,
+    AppKitTextInputError, AppKitTextState, AppKitWindow, WindowMetrics,
 };
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{BitmapTextSystem, FontId};
@@ -45,6 +45,44 @@ impl Geometry {
     }
 }
 
+// Keep layout and input paired with the last presented frame, even when
+// the surface has already been configured for a different backing size.
+#[derive(Default)]
+struct Presentation {
+    geometry: Option<Geometry>,
+    hits: Vec<HitTestEntry>,
+    retry_pending: bool,
+}
+
+impl Presentation {
+    fn begin(&mut self, fresh: bool) -> bool {
+        std::mem::take(&mut self.retry_pending) || fresh
+    }
+
+    fn finish(
+        &mut self,
+        fresh: bool,
+        outcome: RenderOutcome,
+        geometry: Geometry,
+        hits: Vec<HitTestEntry>,
+    ) -> bool {
+        if outcome != RenderOutcome::Drawn {
+            // Only a new invalidation (including reveal, resize or worker
+            // wake) earns one follow-up turn. Yield to AppKit between tries.
+            self.retry_pending = fresh;
+            return false;
+        }
+        self.geometry = Some(geometry);
+        self.hits = hits;
+        true
+    }
+}
+
+struct PrimaryPress {
+    session: AppKitInputSessionId,
+    background: bool,
+}
+
 /// A retained tree, its native editor and the surface presenting it.
 /// Intended for text-field forms. Other controls have no action dispatch.
 pub struct AppKitTextWindow<'window> {
@@ -56,10 +94,9 @@ pub struct AppKitTextWindow<'window> {
     cache: WalkCache,
     text: BitmapTextSystem,
     preview: Option<TextEditState>,
-    hits: Vec<HitTestEntry>,
-    geometry: Option<Geometry>,
+    presentation: Presentation,
     zoom: f64,
-    retries: u8,
+    primary_press: Option<PrimaryPress>,
 }
 
 impl<'window> AppKitTextWindow<'window> {
@@ -77,14 +114,13 @@ impl<'window> AppKitTextWindow<'window> {
             cache: WalkCache::new(),
             text: BitmapTextSystem::new(),
             preview: None,
-            hits: Vec::new(),
-            geometry: None,
+            presentation: Presentation::default(),
             zoom: if ui_scale.is_finite() && ui_scale > 0.0 {
                 ui_scale.clamp(0.5, 3.0)
             } else {
                 1.0
             },
-            retries: 0,
+            primary_press: None,
         }
     }
 
@@ -93,12 +129,17 @@ impl<'window> AppKitTextWindow<'window> {
     }
 
     pub fn hit_test_entries(&self) -> &[HitTestEntry] {
-        &self.hits
+        &self.presentation.hits
     }
 
     /// Configured drawable size in backing pixels.
     pub fn surface_size(&self) -> Option<(u32, u32)> {
         self.renderer.as_ref().map(AppKitRenderer::size)
+    }
+
+    #[doc(hidden)]
+    pub fn __debug_drawable_timeout_enabled(&self) -> bool {
+        self.renderer.as_ref().unwrap().drawable_timeout_enabled()
     }
 
     /// Drive from AppKitApplication::run. Returns true only after a submitted
@@ -118,24 +159,26 @@ impl<'window> AppKitTextWindow<'window> {
             self.drain_edits()?;
         }
         let event = match event {
-            AppKitEvent::BeforeWaiting => return self.draw(),
+            AppKitEvent::BeforeWaiting => return self.draw(AppKitRenderer::render),
             AppKitEvent::BeforeDispatch(event) => event,
             _ => return Ok(false),
         };
         let Some(snapshot) = event.snapshot(self.input.session()) else {
             return Ok(false);
         };
-        let Some(outcome) = self.input.route(&snapshot, &self.hits, self.zoom) else {
+        let Some(outcome) = self
+            .input
+            .route(&snapshot, &self.presentation.hits, self.zoom)
+        else {
             return Ok(false);
         };
         match snapshot.input() {
             AppKitInput::PointerButton {
                 button: 0,
-                pressed: false,
+                pressed,
                 position,
             } => {
-                let target = outcome.click.map(|click| click.node);
-                self.focus(target, Some((position.logical[0] / self.zoom) as f32))?;
+                self.primary_button(snapshot.session_id(), pressed, position, outcome.click)?;
             }
             AppKitInput::Key {
                 pressed: true,
@@ -149,7 +192,46 @@ impl<'window> AppKitTextWindow<'window> {
         Ok(false)
     }
 
+    fn primary_button(
+        &mut self,
+        session: AppKitInputSessionId,
+        pressed: bool,
+        position: AppKitPointerPosition,
+        click: Option<crate::ClickHit>,
+    ) -> Result<(), MikuiError> {
+        // NSWindow also sees chrome and out-of-view drag events. A local
+        // background press has no armed node, but still owns its release.
+        let [x, y] = position.logical;
+        let [w, h] = self.window.content_view().metrics().logical_size;
+        let inside = (0.0..w).contains(&x) && (0.0..h).contains(&y);
+        if pressed {
+            self.primary_press = inside.then_some(PrimaryPress {
+                session,
+                background: !self.input.router().gesture_owned(),
+            });
+            return Ok(());
+        }
+        let Some(press) = self.primary_press.take() else {
+            return Ok(());
+        };
+        if !inside || press.session != session {
+            return Ok(());
+        }
+        if let Some(click) = click {
+            self.focus(Some(click.node), Some((x / self.zoom) as f32))?;
+        } else if press.background {
+            let point = crate::Point::new((x / self.zoom) as f32, (y / self.zoom) as f32);
+            if crate::pointer::hit_entry(&self.presentation.hits, point).is_none() {
+                self.blur();
+            }
+        }
+        Ok(())
+    }
+
     fn blur(&mut self) {
+        // A release after resignation or a keyboard focus transfer cannot
+        // act on the replacement editor, even if captured after refocus.
+        self.primary_press = None;
         self.input.blur_text_input();
         if self.preview.take().is_some() {
             self.tree.mark_dirty();
@@ -163,6 +245,7 @@ impl<'window> AppKitTextWindow<'window> {
         if code == 48 {
             // Tab
             let fields = self
+                .presentation
                 .hits
                 .iter()
                 .filter(|hit| {
@@ -219,14 +302,14 @@ impl<'window> AppKitTextWindow<'window> {
             self.blur();
             return Ok(());
         };
-        let Some(geometry) = self.geometry else {
+        let Some(geometry) = self.presentation.geometry else {
             return Ok(());
         };
         let width = geometry.viewport(self.zoom).width;
         if let Some(x) = x {
             if let Some((_, value, caret)) = text_field_caret_hit(
                 &self.tree,
-                &self.hits,
+                &self.presentation.hits,
                 &self.text,
                 FontId::BITMAP,
                 &WgpuTheme::default(),
@@ -237,7 +320,7 @@ impl<'window> AppKitTextWindow<'window> {
                 edit = TextEditState::from_parts(value, caret, None);
             }
         }
-        let Some(caret) = self.caret(&self.hits, node, &edit, width) else {
+        let Some(caret) = self.caret(&self.presentation.hits, node, &edit, width) else {
             return Ok(());
         };
         if self.tree.focused_text_field() == Some(node) && self.preview.is_none() {
@@ -309,8 +392,31 @@ impl<'window> AppKitTextWindow<'window> {
         })
     }
 
-    fn draw(&mut self) -> Result<bool, MikuiError> {
-        if self.window.is_occluded() || !self.window.take_redraw_request() {
+    /// Foreground fixture. Fail one acquisition after layout and surface
+    /// configuration without relying on the compositor to starve the pool.
+    #[doc(hidden)]
+    pub fn __debug_skip_draw(&mut self) -> Result<bool, MikuiError> {
+        let mut attempted = false;
+        self.draw(|_, _, _| {
+            attempted = true;
+            Ok(RenderOutcome::Skipped)
+        })?;
+        Ok(attempted)
+    }
+
+    fn draw(
+        &mut self,
+        render: impl FnOnce(
+            &mut AppKitRenderer<'window>,
+            &crate::Scene,
+            &dyn mikui_text::TextSystem,
+        ) -> Result<RenderOutcome, MikuiError>,
+    ) -> Result<bool, MikuiError> {
+        if self.window.is_occluded() {
+            return Ok(false);
+        }
+        let fresh = self.window.take_redraw_request();
+        if !self.presentation.begin(fresh) {
             return Ok(false);
         }
         let Some(geometry) = Geometry::read(self.window.content_view().metrics()) else {
@@ -356,34 +462,34 @@ impl<'window> AppKitTextWindow<'window> {
         }
         let renderer = self.renderer.as_mut().expect("initialized above");
         if renderer.size() != geometry.extent
-            || self.geometry.is_some_and(|old| old.scale != geometry.scale)
+            || self
+                .presentation
+                .geometry
+                .is_some_and(|old| old.scale != geometry.scale)
         {
             renderer.resize(width, height);
         }
-        match renderer.render(&output.scene, &self.text)? {
-            RenderOutcome::Drawn => self.retries = 0,
-            outcome => {
-                if outcome == RenderOutcome::NeedsReconfigure {
-                    renderer.resize(width, height);
-                }
-                // A persistently unavailable drawable must not spin the loop.
-                if self.retries < 3 {
-                    self.retries += 1;
-                    self.window.request_redraw();
-                }
-                return Ok(false);
+        let outcome = render(renderer, &output.scene, &self.text)?;
+        if !self
+            .presentation
+            .finish(fresh, outcome, geometry, output.hit_tests)
+        {
+            if outcome == RenderOutcome::NeedsReconfigure {
+                renderer.resize(width, height);
             }
+            if self.presentation.retry_pending {
+                self.window.wake_for_retry();
+            }
+            return Ok(false);
         }
         self.tree.clear_dirty();
-        self.geometry = Some(geometry);
-        self.hits = output.hit_tests;
         if let Some((node, session)) = focused_node.zip(self.input.text_input()) {
             let committed = field(&self.tree, node);
             let caret = self
                 .preview
                 .as_ref()
                 .or(committed.as_ref())
-                .and_then(|edit| self.caret(&self.hits, node, edit, viewport.width));
+                .and_then(|edit| self.caret(&self.presentation.hits, node, edit, viewport.width));
             if let Some(caret) = caret {
                 session.set_caret(caret).map_err(input_error)?;
             } else {
@@ -461,6 +567,57 @@ fn visible_edit(state: &AppKitTextState) -> TextEditState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_drawable_keeps_presented_hits_and_rearms_on_invalidation() {
+        let small = Geometry {
+            extent: (427, 269),
+            scale: 1.0,
+        };
+        let large = Geometry {
+            extent: (731, 405),
+            scale: 1.0,
+        };
+        let hits = |geometry: Geometry| {
+            vec![HitTestEntry {
+                node: NodeId::from_raw(1, 0),
+                rect: crate::Rect::new(
+                    crate::Point::new(32.0, 32.0),
+                    Size::new(geometry.viewport(1.0).width - 64.0, 40.0),
+                ),
+                action: None,
+                disabled: false,
+                corner_radii: crate::CornerRadii::all(0.0),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            }]
+        };
+        let mut frame = Presentation::default();
+        assert!(!frame.begin(false));
+        assert!(frame.begin(true));
+        assert!(frame.finish(true, RenderOutcome::Drawn, small, hits(small)));
+        let point = crate::Point::new(500.0, 50.0);
+        for outcome in [RenderOutcome::Skipped, RenderOutcome::NeedsReconfigure] {
+            for fresh in [true, false] {
+                assert!(frame.begin(fresh));
+                assert!(!frame.finish(fresh, outcome, large, hits(large)));
+                assert_eq!(frame.geometry, Some(small));
+                assert!(crate::hit_test(&frame.hits, point).is_none());
+            }
+            assert!(!frame.begin(false), "persistent failure must go idle");
+        }
+        assert!(frame.begin(true));
+        assert!(!frame.finish(true, RenderOutcome::Skipped, large, hits(large)));
+        // A reveal racing a queued retry still gets its own follow-up.
+        assert!(frame.begin(true));
+        assert!(!frame.finish(true, RenderOutcome::Skipped, large, hits(large)));
+        assert!(frame.begin(false));
+        assert!(frame.finish(false, RenderOutcome::Drawn, large, hits(large)));
+        assert_eq!(frame.geometry, Some(large));
+        assert!(crate::hit_test(&frame.hits, point).is_some());
+        assert!(!frame.begin(false));
+    }
 
     #[test]
     fn scale_only_changes_relayout_and_zero_extent_suspends() {

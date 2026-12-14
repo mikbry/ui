@@ -139,11 +139,16 @@ impl AppKitWake {
 
     /// Wake the main loop for one redraw. Returns false after teardown.
     pub fn request_redraw(&self) -> bool {
+        self.signal(true)
+    }
+
+    fn signal(&self, redraw: bool) -> bool {
         let mut guard = self.0.lock().unwrap();
         let Some(wake) = guard.as_mut() else {
             return false;
         };
-        if !std::mem::replace(&mut wake.pending, true) {
+        if !wake.pending {
+            wake.pending = redraw;
             unsafe {
                 CFRunLoopSourceSignal(wake.source);
                 CFRunLoopWakeUp(CFRunLoopGetMain());
@@ -238,6 +243,17 @@ impl Drop for AppKitApplication {
 }
 
 impl AppKitWindow {
+    /// Schedule another before-wait turn in the standalone loop without
+    /// turning a renderer retry into a fresh redraw request.
+    pub fn wake_for_retry(&self) {
+        if let Some(driver) = self.events.driver.get() {
+            // SAFETY: Registration installs the driver on main and clears
+            // it synchronously before the enclosing run call returns.
+            let driver = unsafe { &*driver.0.cast::<Driver<'_>>() };
+            driver.wake.signal(false);
+        }
+    }
+
     /// Whether this window is accepting keyboard input.
     pub fn is_key(&self) -> bool {
         !self.is_closed()
@@ -383,6 +399,13 @@ unsafe fn post_event(app: Id, event: Id) {
 impl AppKitWindow {
     #[doc(hidden)]
     pub fn __debug_post_click(&self, x: f64, y: f64) {
+        self.__debug_post_mouse(1, x, y);
+        self.__debug_post_mouse(2, x, y);
+    }
+
+    #[doc(hidden)]
+    pub fn __debug_post_mouse(&self, kind: usize, x: f64, y: f64) {
+        assert!(matches!(kind, 1..=4 | 6));
         let _pool = AutoreleasePool::new();
         let bottom = self.content_view().metrics().logical_size[1] - y;
         unsafe {
@@ -401,13 +424,11 @@ impl AppKitWindow {
                 isize,
                 f32,
             ) -> Id = std::mem::transmute(objc_msgSend as *const ());
-            for kind in [1, 2] {
-                let event = mouse(class("NSEvent"),
-                    sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
-                    kind, Point(x, bottom), 0, 0.0, number, ptr::null_mut(), 1, 1, 0.5);
-                assert!(!event.is_null());
-                post_event(shared_application(), event);
-            }
+            let event = mouse(class("NSEvent"),
+                sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+                kind, Point(x, bottom), 0, 0.0, number, ptr::null_mut(), 1, 1, 0.5);
+            assert!(!event.is_null());
+            post_event(shared_application(), event);
         }
     }
 

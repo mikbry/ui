@@ -760,6 +760,8 @@ pub struct SurfaceRenderer<'window, W> {
     surface: wgpu::Surface<'window>,
     config: wgpu::SurfaceConfiguration,
     frame: NativeFrame,
+    #[cfg(target_os = "macos")]
+    bounded_drawables: bool,
     _window: W,
 }
 
@@ -973,7 +975,10 @@ impl<'window> AppKitRenderer<'window> {
         if window.is_occluded() || width == 0 || height == 0 {
             return Err(MikuiError::initialization("AppKit window unavailable"));
         }
-        let instance = wgpu::Instance::default();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
         // SAFETY: AppKitWindow retains this NSView even after close. The
         // typed lease ties surface use and destruction to that borrow and
         // prevents sending the renderer (or its construction) off main.
@@ -984,13 +989,24 @@ impl<'window> AppKitRenderer<'window> {
             })
         }
         .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
-        pollster::block_on(Self::from_surface(
+        let mut renderer = pollster::block_on(Self::from_surface(
             window,
             instance,
             surface,
             (width, height),
             false,
-        ))
+        ))?;
+        renderer.bounded_drawables = true;
+        enable_drawable_timeout(&renderer.surface);
+        Ok(renderer)
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn drawable_timeout_enabled(&self) -> bool {
+        // SAFETY: sample the live AppKit layer under its HAL lock.
+        let metal = unsafe { self.surface.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+        let layer = metal.render_layer().lock();
+        layer.allowsNextDrawableTimeout()
     }
 }
 
@@ -1117,6 +1133,8 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         );
         Ok(Self {
             _window: window,
+            #[cfg(target_os = "macos")]
+            bounded_drawables: false,
             surface,
             config,
             frame,
@@ -1233,8 +1251,16 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         };
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.frame.device, &self.config);
+        self.reconfigure();
         self.frame.resize(width, height);
+    }
+
+    fn reconfigure(&self) {
+        self.surface.configure(&self.frame.device, &self.config);
+        #[cfg(target_os = "macos")]
+        if self.bounded_drawables {
+            enable_drawable_timeout(&self.surface);
+        }
     }
 
     /// Override the color this renderer clears to every frame (#549
@@ -1312,7 +1338,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
         drop(view);
         self.frame.queue.present(frame);
         if reconfigure_after_present {
-            self.surface.configure(&self.frame.device, &self.config);
+            self.reconfigure();
         }
         Ok(RenderOutcome::Drawn)
     }
@@ -3307,6 +3333,23 @@ fn enable_presents_with_transaction(surface: &wgpu::Surface<'_>) {
                 .setPresentsWithTransaction(true);
         }
     }
+}
+
+// wgpu-hal 30.0.1 Metal ignores acquire_texture's timeout and disables
+// CAMetalLayer's one-second nextDrawable timeout on *every* configure.
+// Restore it for the standalone AppKit loop, including after a suboptimal
+// present. Keep acquisition on main: the HAL also queries NSWindow there.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn enable_drawable_timeout(surface: &wgpu::Surface<'_>) {
+    // SAFETY: the AppKit instance is Metal-only. We mutate only this layer
+    // property under the HAL lock, dropping both guards before acquisition.
+    let metal = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }
+        .expect("AppKit requires a Metal surface");
+    metal
+        .render_layer()
+        .lock()
+        .setAllowsNextDrawableTimeout(true);
 }
 
 /// Shared `DeviceDescriptor` for the windowed [`Renderer`] and the surfaceless
