@@ -2,6 +2,8 @@ mod navigation_menu;
 #[cfg(target_arch = "wasm32")]
 mod resizable;
 mod sidebar;
+#[cfg(target_arch = "wasm32")]
+mod toast;
 
 use showcase_common::create_showcase_ui;
 use wasm_bindgen::prelude::*;

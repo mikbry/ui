@@ -1,5 +1,10 @@
-//! Explicit, mount-owned accessible announcements for the core Toast contract.
+//! DOM Toast viewport, interactive rows and accessible announcements.
 //!
+//! Add [`ToastViewport`] to the component tree, then bind its retained ID
+//! with [`crate::DomMount::bind_toast_viewport`]. Keep the mount alive and
+//! use [`WebToastViewport`] for typed host actions and scheduled expiry.
+//!
+//! For a standalone announcer over an existing stack, use [`ToastAnnouncer`].
 //! Mount before pushing notifications, then call [`ToastAnnouncer::sync`] after
 //! host transitions. Keep one announcer per stack/mount. Existing unread active
 //! entries are announced on the first connected sync; history is never replayed.
@@ -7,12 +12,26 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use mikui_core::headless::toast::{ToastId, ToastStack, ToastVariant};
+pub use mikui_core::components::{ToastPlacement, ToastViewport};
+pub use mikui_core::headless::toast::{ToastId, ToastStack, ToastTarget, ToastVariant};
 use wasm_bindgen::JsValue;
 use web_sys::Element;
 
 mod rows;
-pub use rows::WebToastStack;
+pub use rows::{WebToastStack, WebToastViewport};
+
+pub(crate) fn render(
+    document: &web_sys::Document,
+    tree: &mikui_runtime::AppTree,
+    id: mikui_runtime::NodeId,
+) -> Result<Element, JsValue> {
+    ToastViewport::placement(tree, id)
+        .ok_or_else(|| JsValue::from_str("Missing Toast viewport"))?;
+    let root = document.create_element("div")?;
+    root.set_class_name("mikui-toast-viewport");
+    root.set_attribute("style", "position:absolute;pointer-events:none")?;
+    Ok(root)
+}
 
 /// A polite, additions-only live log, separate from visible rows and history.
 ///
@@ -55,18 +74,19 @@ impl ToastAnnouncer {
     /// changes and repeated syncs never rewrite an existing entry. Removed IDs
     /// are pruned silently, bounding retained DOM to the active stack size.
     pub fn sync(&mut self) -> Result<(), JsValue> {
+        for entry in self.reconcile()? {
+            entry.remove();
+        }
+        Ok(())
+    }
+
+    // Return obsolete nodes so the interactive owner can release its
+    // projection borrow before removal dispatches synchronous host callbacks.
+    fn reconcile(&mut self) -> Result<Vec<Element>, JsValue> {
         if !self.log.is_connected() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let stack = self.stack.borrow();
-        self.entries.retain(|(id, entry)| {
-            if stack.active().iter().any(|toast| toast.id == *id) {
-                true
-            } else {
-                entry.remove();
-                false
-            }
-        });
         let document = self.log.owner_document().unwrap();
         for toast in stack.active() {
             if self.entries.iter().any(|(id, _)| *id == toast.id) {
@@ -86,7 +106,13 @@ impl ToastAnnouncer {
             // Remember read IDs too, without adding them to the live region.
             self.entries.push((toast.id, entry));
         }
-        Ok(())
+        Ok(self
+            .entries
+            .extract_if(.., |(id, _)| {
+                !stack.active().iter().any(|toast| toast.id == *id)
+            })
+            .map(|(_, entry)| entry)
+            .collect())
     }
 }
 
