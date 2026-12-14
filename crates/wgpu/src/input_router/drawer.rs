@@ -28,7 +28,7 @@ pub(super) struct DrawerPress {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DrawerDevice {
     Neutral,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     Winit(winit::event::DeviceId),
 }
 
@@ -250,5 +250,5 @@ impl InputRouter {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
 pub(super) mod tests;

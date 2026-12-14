@@ -38,7 +38,9 @@ fn root_glob_exposes_the_same_builder_contract_as_prelude() {
     assert_send_or_anything::<ToastVariant>();
     // `ListRow`/`NumberRow` are generic (`ListRow<'a, T>`); the `UiBuilder`
     // call above already exercises their re-export at the crate root.
+    #[cfg(any(feature = "winit", target_arch = "wasm32"))]
     assert_send_or_anything::<WgpuApp>();
     assert_send_or_anything::<WgpuRenderer>();
+    #[cfg(any(feature = "winit", target_arch = "wasm32"))]
     assert_send_or_anything::<Mikui>();
 }

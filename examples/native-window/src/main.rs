@@ -19,16 +19,19 @@
 //! (above) stays the untouched baseline.
 //!
 //! On macOS, `MIKUI_APPKIT=1` opens a retained text form in an owned
-//! AppKit window. See the example README for the foreground smoke.
+//! AppKit window. Build with `--no-default-features` on macOS to launch
+//! that form directly without linking winit.
 
 #[cfg(target_os = "macos")]
 mod appkit;
 
+#[cfg(any(feature = "winit", not(target_os = "macos")))]
 use mikui_wgpu::{Color, CornerRadii, Mikui, Point, Primitive, Quad, Rect, Scene, Size};
 
 /// Build the single-quad demo scene. Factored out of `main` so the
 /// displayless render-input test (#93 regression gate) can assert it
 /// tessellates to non-empty triangles without opening a window.
+#[cfg(any(feature = "winit", not(target_os = "macos")))]
 fn build_scene() -> Scene {
     let viewport = Size::new(800.0, 600.0);
     let mut scene = Scene::new(viewport);
@@ -42,10 +45,6 @@ fn build_scene() -> Scene {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // `with_scene` is the retained low-level escape hatch for the raw
-    // `Scene` API (ADR 0006). The native-window smoke deliberately
-    // exercises this direct-to-renderer path so a regression in the
-    // tessellation pipeline still shows up here.
     let embedded_titlebar = std::env::var_os("MIKUI_EMBEDDED_TITLEBAR").is_some();
     #[cfg(target_os = "macos")]
     if let Some(smoke) = appkit::selection(
@@ -55,12 +54,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ) {
         return appkit::run(smoke);
     }
-    let mikui = Mikui::with_scene(build_scene()).with_embedded_titlebar(embedded_titlebar);
-    mikui.run()?;
-    Ok(())
+    #[cfg(any(feature = "winit", not(target_os = "macos")))]
+    {
+        // Keep the original raw Scene smoke on the compatibility path.
+        Mikui::with_scene(build_scene())
+            .with_embedded_titlebar(embedded_titlebar)
+            .run()?;
+        Ok(())
+    }
+    #[cfg(all(not(feature = "winit"), target_os = "macos"))]
+    Err("this selection requires winit; rebuild native-window with default features".into())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "winit", not(target_os = "macos"))))]
 mod tests {
     use super::*;
     use mikui_wgpu::tessellate_scene;

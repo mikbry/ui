@@ -90,6 +90,10 @@ are superseded by passing rows 20/23/26 and final Metal rows 80/81.
 
 ## Actual Metal and Lavapipe execution
 
+For current native builds, add `--features winit` to both commands below
+to include the retained host tests in `bidi_text_bridge`. The commands and
+results here describe the original revision.
+
 Rows 80/81 execute the final fixtures on **Metal / Apple M4 Max** with asserted
 backend identity. Linux repeats both commands below using the separate target
 volume, explicit Lavapipe ICD, read-only public checkout and empty Docker config:

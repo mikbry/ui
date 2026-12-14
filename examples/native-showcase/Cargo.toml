@@ -48,7 +48,7 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 # directly, same as `mikui-wgpu`/`mikui-web` already do.
 mikui-core = { path = "../../crates/core" }
 showcase-common = { path = "../showcase-common", default-features = false }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
 winit = { workspace = true }
 # Real OS clipboard for the `TextField`s in this showcase's Ctrl/Cmd+C/X/V
 # (#447) — evaluated against the same maintenance/transitive-footprint bar

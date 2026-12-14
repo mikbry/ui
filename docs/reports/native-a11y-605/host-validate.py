@@ -73,11 +73,11 @@ print("Focus getter/setter, Press and selector-allowed exact callback encodings 
         steps.append((arch + "-clippy", ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"]))
     steps += [
         ("bitmap", ["cargo", "test", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
-            "--features", "offscreen", "--test", "macos_a11y_host", "--test", "walker_snapshot", "--test", "walker_frames"]),
+            "--features", "offscreen,winit", "--test", "macos_a11y_host", "--test", "walker_snapshot", "--test", "walker_frames"]),
         ("bitmap-clippy", ["cargo", "clippy", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
-            "--all-targets", "--", "-D", "warnings"]),
+            "--features", "winit", "--all-targets", "--", "-D", "warnings"]),
         ("bitmap-owner-frame", ["cargo", "test", "--offline", "--locked", "-p", "mikui-wgpu", "--no-default-features",
-            "--lib", "owner_frame_tests"]),
+            "--features", "winit", "--lib", "owner_frame_tests"]),
         ("fmt", ["cargo", "fmt", "--all", "--check"]), ("diff", ["git", "diff", "--check"]),
     ]
     if args.only:

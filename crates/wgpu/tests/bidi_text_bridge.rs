@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 const FONT: &[u8] = include_bytes!("../../text/tests/fixtures/amiri/Amiri-Regular.ttf");
 const MIXED: &str = "éffi (سَلَام) 12 z";
-#[cfg(any(feature = "slug", not(target_arch = "wasm32")))]
+#[cfg(any(feature = "slug", all(feature = "winit", not(target_arch = "wasm32"))))]
 const MIRRORED: &str = "س(ب) 12 z";
 #[cfg(feature = "slug")]
 const CASES: &[(&str, &str)] = &[
@@ -386,7 +386,7 @@ fn guarded_refusal_preserves_original_source_registry_and_bitmap_degradation() {
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 mod view_host {
     use super::*;
     use mikui_core::components::{Label, Mikui, Text, View};
@@ -688,6 +688,7 @@ mod shaped {
     use mikui_text::{GlyphFormat, LayoutGlyph, LayoutRun, TextLayout, TextRenderClass};
     use mikui_vector2d::{SlugBlobCache, SlugConfig};
     use mikui_wgpu::slug_text::place_slug_run;
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     use std::ops::Range;
 
     fn rows(oracle: &str) -> Vec<[i32; 6]> {
@@ -766,6 +767,7 @@ mod shaped {
     fn near(a: f32, b: f32) {
         assert!((a - b).abs() < 0.001, "{a} != {b}");
     }
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     fn source_ranges(source: &str, oracle: &str) -> Vec<(Range<usize>, Range<usize>)> {
         let mut boundaries: Vec<_> = rows(oracle).iter().map(|row| row[1] as usize).collect();
         boundaries.sort_unstable();
@@ -1058,7 +1060,7 @@ mod shaped {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     #[test]
     fn host_view_shapes_only_the_selected_label_in_the_committed_frame() {
         use mikui_wgpu::WgpuApp;
@@ -1148,19 +1150,19 @@ mod shaped {
         assert_eq!(app.scene(), &ordinary);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     #[test]
     fn host_view_commits_independent_shapes_and_refreshes_them_after_mutation() {
         check_host_view_shapes(false);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     #[test]
     fn nested_view_commits_independent_shapes_and_refreshes_them_after_mutation() {
         check_host_view_shapes(true);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     fn check_host_view_shapes(nested: bool) {
         use mikui_text::shaping::Direction;
         use mikui_wgpu::WgpuApp;
@@ -1321,7 +1323,7 @@ mod shaped {
             .all(|p| matches!(p, Primitive::Text(_))));
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     #[test]
     fn host_view_falls_back_per_label_at_final_width_and_ink_bounds() {
         let (system, spec, lato) = setup(14.0);
@@ -1359,7 +1361,7 @@ mod shaped {
         ));
     }
 
-    #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "gpu-tests", feature = "winit", not(target_arch = "wasm32")))]
     #[test]
     fn host_view_gpu_readback_matches_independent_positions_and_ordinary_sibling() {
         let (system, mut spec, lato) = setup(14.0);
@@ -1644,7 +1646,7 @@ mod shaped_frame;
 
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(feature = "slug", feature = "gpu-tests")
+    any(all(feature = "slug", feature = "winit"), feature = "gpu-tests")
 ))]
 mod gpu {
     use super::*;
@@ -1698,7 +1700,7 @@ mod gpu {
         host.read_rgba().unwrap()
     }
 
-    #[cfg(feature = "gpu-tests")]
+    #[cfg(all(feature = "gpu-tests", feature = "winit"))]
     #[test]
     fn nested_host_labels_match_the_offscreen_reference() {
         let (system, spec, lato) = setup(14.0);
@@ -1760,6 +1762,7 @@ mod gpu {
         assert_ne!(actual, draw(&host, &mut renderer, &ordinary, &*system));
     }
 
+    #[cfg(feature = "winit")]
     #[test]
     fn wrapped_fallback_moves_the_next_label_out_of_the_guarded_viewport() {
         let (system, spec, lato) = setup(14.0);

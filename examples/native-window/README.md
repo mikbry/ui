@@ -16,6 +16,30 @@ return to winit. Other platforms, unrecognized values, `HEADLESS` and
 `MIKUI_EMBEDDED_TITLEBAR` keep the existing winit path. Once AppKit owns
 the loop, errors propagate to the caller. See [ADR 0017](../../docs/architecture/0017-macos-native-windowing-and-input.md).
 
+## AppKit-only build
+
+On macOS this launches the same retained form directly, with no environment
+switch and no winit dependency.
+
+```sh
+cargo run --locked -p native-window --no-default-features
+```
+
+`MIKUI_APPKIT=1` and `MIKUI_APPKIT=smoke` still work. Requests for the
+compatibility path (including `HEADLESS`, `MIKUI_EMBEDDED_TITLEBAR` or an
+unrecognized value) fail before AppKit launches. On other platforms the
+example always uses winit.
+
+Select this package alone. Cargo combines features across selected packages,
+so building the workspace also enables `mikui-wgpu/winit`. That feature
+supplies the standalone `Mikui` and `WgpuApp` APIs and winit event adapters.
+Bitmap-only callers that use them can disable defaults and request `winit`
+explicitly. The separate `slug` feature controls vector rendering.
+
+The shared Menubar uses `WgpuApp` for focus, trigger layout and popups.
+It stays available in `native-showcase` on both text paths. The AppKit-only
+form has no Menubar focus stop and keeps its native Quit menu.
+
 ## Ownership and redraw
 
 - `mikui-native` owns the standalone application loop, regular activation,
@@ -54,8 +78,8 @@ entry as interactive use. The ignored test launches the binary with
 `MIKUI_APPKIT=smoke` and clears the two legacy switches.
 
 ```sh
-cargo test --locked -p native-window --test appkit -- --ignored --nocapture
-cargo test --locked -p native-window --target x86_64-apple-darwin --test appkit -- --ignored --nocapture
+cargo test --locked -p native-window --no-default-features --test appkit -- --ignored --nocapture
+cargo test --locked -p native-window --no-default-features --target x86_64-apple-darwin --test appkit -- --ignored --nocapture
 ```
 
 The smoke posts process-local mouse and key events, including a drag out
@@ -81,11 +105,12 @@ only. Other component actions continue to use the standard winit entry.
 for arch in aarch64 x86_64; do
   target="${arch}-apple-darwin"
   cargo tree --locked --target "$target" -p mikui-native -e normal,build
-  cargo tree --locked --target "$target" -p native-window -e normal,build -i objc2@0.5.2
-  cargo tree --locked --target "$target" -p native-window -e normal,build -i objc2@0.6.4
+  cargo tree --locked --target "$target" -p native-window --no-default-features -e normal,build
+  cargo tree --locked --target "$target" -p native-window --no-default-features -e normal,build -i objc2@0.6.4
 done
 ```
 
-On both targets the window and input crate has no dependencies. The example
-builds both entry paths into one binary. Its graph still includes `objc2`
-0.5.2 via winit 0.30.13 and 0.6.4 via WGPU 30.0.1's Metal renderer.
+On both targets `mikui-native` has no dependencies. The AppKit-only graph
+excludes winit and its `objc2` 0.5.2 dependency. The remaining `objc2` 0.6.4
+comes through WGPU 30.0.1's Metal renderer. The default binary includes
+both backends, so its graph still contains both versions.

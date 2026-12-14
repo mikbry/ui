@@ -5,7 +5,7 @@ use mikui_core::headless::{Resizable, ResizableOrientation};
 use super::button::emit_focus_ring;
 use crate::{rect_contains, Color, CornerRadii, Point, Quad, Rect, Scene, Size, WgpuTheme};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) mod retained;
 
 const DIVIDER_EXTENT: f32 = 24.0;
@@ -115,7 +115,7 @@ impl<P: Eq> WgpuResizable<P> {
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     pub(crate) fn divider_rect(&self) -> Option<Rect> {
         self.placement
             .map(|placement| self.split_rects(placement).1)

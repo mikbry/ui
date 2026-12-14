@@ -14,7 +14,7 @@ game = ["dep:gilrs"]
 [dependencies]
 # `default-features = false`: this example renders with the bitmap text lane
 # and needs no Slug fonts, so it skips `mikui-wgpu`'s default `slug` feature.
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
 # #347: the gamepad library lives in this example crate ONLY. Reading a

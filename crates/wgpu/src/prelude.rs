@@ -19,9 +19,11 @@
 //!
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
+#[cfg(any(feature = "winit", target_arch = "wasm32"))]
 pub use crate::app::WgpuApp;
 pub use crate::builder::{ListRow, NumberRow, UiBuilder};
 pub use crate::components;
+#[cfg(any(feature = "winit", target_arch = "wasm32"))]
 pub use crate::high_level::Mikui;
 pub use crate::renderer::WgpuRenderer;
 pub use crate::theme::{

@@ -29,9 +29,9 @@
 //! callers consume [`ClickHit`]'s cloned `ActionId` *after* dropping the
 //! per-frame hit vector borrow.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use winit::dpi::PhysicalPosition;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use winit::event::{ElementState, MouseButton};
 
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
@@ -236,7 +236,7 @@ impl PointerState {
     /// `winit` only emits `CursorMoved` while the pointer is inside the
     /// window, so this also marks the cursor present again after a prior
     /// `CursorLeft`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     pub fn update_cursor(&mut self, position: PhysicalPosition<f64>) {
         self.physical_pos = Some((position.x, position.y));
         self.cursor_present = true;
@@ -627,7 +627,7 @@ pub fn dispatch_custom_click(
 /// into that one, since a type can need one without the other (an
 /// `"input_otp"` node is never clicked to resolve an action the way
 /// `"toggle"`/`"segmented_select"` are; it only ever needs keys).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
     matches!(type_name, "input_otp")
 }
@@ -641,11 +641,11 @@ fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
 /// never fall through to it. `None` when `node` isn't one of this
 /// module's dynamically-key-activated type names — the caller should
 /// fall back to its own next handler in the chain for everything else.
-/// Native-only (`#[cfg(not(target_arch = "wasm32"))]`), same as
+/// Requires the native winit adapter, as does
 /// `apply_focused_text_field_key` itself: `mikui-web`'s WebGPU canvas
 /// mode handles Toggle release gestures through [`KeyboardActivation`],
 /// but does not yet dispatch `"input_otp"` keystrokes through this helper.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub fn dispatch_custom_key(
     tree: &mut AppTree,
     node: NodeId,
@@ -693,7 +693,7 @@ pub fn dispatch_custom_key(
 /// ```ignore
 /// if let Some(state) = left_button_state(button, state) { ... }
 /// ```
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub fn left_button_state(button: MouseButton, state: ElementState) -> Option<ElementState> {
     (button == MouseButton::Left).then_some(state)
 }

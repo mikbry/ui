@@ -57,7 +57,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::ops::Range;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -67,7 +67,7 @@ use bytemuck::{Pod, Zeroable};
 // `embedded::EmbeddedRenderer`) needs `create_buffer_init` on every
 // target, same as `embedded.rs`'s own unconditional import of this trait.
 use wgpu::util::DeviceExt;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use winit::window::Window;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -544,8 +544,8 @@ impl LaneDraw {
 }
 
 /// Host-owned GPU and frame — borrowed-resources entry point for embedding
-/// mikui inside a third-party `wgpu` host (#175). Parallel to [`Renderer`]
-/// (which owns instance/adapter/device/queue/surface via winit): see
+/// mikui inside a third-party `wgpu` host (#175). Parallel to [`SurfaceRenderer`]
+/// (which configures the native surface for winit or AppKit): see
 /// [`embedded::EmbeddedRenderer`], which owns neither and records its pass
 /// into the host's own command encoder and texture view instead.
 pub mod embedded;
@@ -744,7 +744,7 @@ pub enum RenderOutcome {
 }
 
 /// Native renderer for a winit-owned window.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub type Renderer = SurfaceRenderer<'static, Arc<Window>>;
 
 /// The same renderer with a main-thread lease on an AppKit content view.
@@ -923,7 +923,7 @@ struct NativeFrame {
     slug_text_cache: SlugBlobCache,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 impl Renderer {
     /// Async constructor — requests an adapter, creates the device + queue,
     /// configures the surface, builds the UI pipeline.
@@ -1012,6 +1012,9 @@ impl<'window> AppKitRenderer<'window> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<'window, W> SurfaceRenderer<'window, W> {
+    // Both window owners share this constructor. An embedded-only build on
+    // other platforms has neither owner, but still shares the frame helpers.
+    #[cfg_attr(not(any(feature = "winit", target_os = "macos")), allow(dead_code))]
     async fn from_surface(
         window: W,
         instance: wgpu::Instance,
@@ -1266,7 +1269,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// Override the color this renderer clears to every frame (#549
     /// review — see this struct's own `clear_color` field doc). `color`'s
     /// alpha is ignored (forced opaque) **unless** this renderer was
-    /// constructed with `transparent: true` ([`Renderer::new`], #558
+    /// constructed with `transparent: true` (`Renderer::new`, #558
     /// vibrancy review Finding 2) — in which case `color`'s own alpha is
     /// kept as given, so a caller that wants the vibrancy blur to show
     /// through an otherwise-themed clear can pass a `color` with
@@ -1274,10 +1277,10 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// (non-transparent) window's clear is still never translucent, same
     /// as `native_clear_color`'s own authored literal. Public (not
     /// crate-private) because any direct consumer of this type — not just
-    /// [`WgpuApp`](crate::app::WgpuApp)'s own windowed path — legitimately
+    /// `WgpuApp`'s own windowed path — legitimately
     /// needs to keep this in sync with whatever theme it actually renders,
     /// the same way `WgpuApp` does on every
-    /// [`set_theme`](crate::app::WgpuApp::set_theme) call — including
+    /// `set_theme` call — including
     /// after a theme change, this renderer's own `transparent` flag (not
     /// anything the caller has to re-pass here) is what keeps the clear
     /// alpha honest on every subsequent call, not just the first one.
@@ -1294,13 +1297,13 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     }
 
     /// Whether this renderer's surface is *really* transparent — the
-    /// `effective_transparent` result [`Renderer::new`] actually settled
+    /// `effective_transparent` result `Renderer::new` actually settled
     /// on, never the raw request a caller may have asked for (#558
     /// vibrancy review round 10, Finding 1). Public, same as
     /// [`Self::set_clear_color`]: a direct consumer of this type (not
-    /// just [`WgpuApp`](crate::app::WgpuApp)'s own windowed path) needs
+    /// just `WgpuApp`'s own windowed path) needs
     /// this to decide its own clear color — including a
-    /// [`WgpuApp`](crate::app::WgpuApp) window itself, whose
+    /// `WgpuApp` window itself, whose
     /// `clear_color_for_theme` must agree with this renderer's own
     /// fallback, not with whatever transparency it originally requested.
     pub fn is_transparent(&self) -> bool {

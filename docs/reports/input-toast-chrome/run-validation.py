@@ -50,7 +50,7 @@ else:
                     "mikui-console", "mikui-vector2d", "mikui-vector2d-wgpu"]:
         add(f"{package}-features", "test", "-p", package, "--all-features")
     add("wgpu-all-features-compile", "test", "-p", "mikui-wgpu", "--all-features", "--no-run")
-    for lane, flags in [("slug", []), ("bitmap", ["--no-default-features"])]:
+    for lane, flags in [("slug", []), ("bitmap", ["--no-default-features", "--features", "winit"])]:
         for command in ["test", "build", "clippy"]:
             add(f"wgpu-{lane}-{command}", command, "-p", "mikui-wgpu", *flags,
                 *(["--all-targets"] if command == "clippy" else []))

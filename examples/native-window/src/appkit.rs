@@ -10,9 +10,13 @@ mod smoke;
 
 // Resolve once, before either backend claims the application loop.
 pub(super) fn selection(value: Option<&str>, headless: bool, embedded: bool) -> Option<bool> {
+    if headless || embedded {
+        return None;
+    }
     match value {
-        Some("1") if !headless && !embedded => Some(false),
-        Some("smoke") if !headless && !embedded => Some(true),
+        None if !cfg!(feature = "winit") => Some(false),
+        Some("1") => Some(false),
+        Some("smoke") => Some(true),
         _ => None,
     }
 }
@@ -77,13 +81,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn winit_is_default_and_keeps_legacy_options() {
-        for value in [None, Some("0"), Some("other")] {
-            assert_eq!(selection(value, false, false), None);
-        }
+    fn unset_selects_the_compiled_default() {
+        #[cfg(feature = "winit")]
+        assert_eq!(selection(None, false, false), None);
+        #[cfg(not(feature = "winit"))]
+        assert_eq!(selection(None, false, false), Some(false));
+    }
+
+    #[test]
+    fn legacy_options_require_winit_even_for_smoke() {
+        assert_eq!(selection(Some("0"), false, false), None);
+        assert_eq!(selection(Some("other"), false, false), None);
         assert_eq!(selection(Some("1"), false, false), Some(false));
         assert_eq!(selection(Some("smoke"), false, false), Some(true));
-        assert_eq!(selection(Some("1"), true, false), None);
-        assert_eq!(selection(Some("1"), false, true), None);
+        for value in [None, Some("1"), Some("smoke")] {
+            assert_eq!(selection(value, true, false), None);
+            assert_eq!(selection(value, false, true), None);
+        }
     }
 }

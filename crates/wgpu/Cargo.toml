@@ -17,7 +17,7 @@ description = "WGPU-oriented scene primitives and declarative builders for mikui
 # would pull every `#[cfg(all(test, feature = "gpu-tests"))]` GPU acceptance
 # test in this crate into `cargo test --workspace` on any machine that
 # depends on it, defeating the whole point of the split below.
-offscreen = []
+offscreen = ["dep:pollster"]
 # `offscreen`'s own readback tests, PLUS every other GPU acceptance test in
 # this crate (`#[cfg(all(test, feature = "gpu-tests"))]`). Off by default so
 # the displayless default CI `test` job needs no Vulkan ICD installed; the
@@ -46,13 +46,16 @@ gpu-tests = ["offscreen"]
 # `slug_text::place_slug_run` glue can turn an SFNT outline run into placed GPU
 # glyphs.
 slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
-default = ["slug"]
+# The standalone shell and winit event adapters are independent of text rendering.
+winit = ["dep:winit", "dep:mikui-native", "dep:pollster"]
+default = ["slug", "winit"]
 # Explicit guarded integration seam; does not enable a renderer or provider.
 opentype-shaping = ["mikui-text/opentype-shaping"]
-# Owned AppKit content-view lease and same-frame native accessibility.
-appkit-accessibility = ["dep:mikui-a11y"]
-# Direct HWND attachment, without the cross-platform winit adapter.
+# Both native accessibility projections use the compatibility WgpuApp shell.
+appkit-accessibility = ["winit", "dep:mikui-a11y"]
+# Attach directly to the HWND without an AccessKit winit adapter.
 windows-accessibility = [
+    "winit",
     "dep:mikui-a11y",
     "dep:accesskit",
     "dep:accesskit_consumer",
@@ -82,21 +85,12 @@ serde_json = { workspace = true }
 # plus the free pipeline/tessellation helpers it shares with the native
 # `render::Renderer` (`build_ui_pipeline`, `gui_vertices`, `scissor_rect_px`,
 # …) carry no winit/pollster dependency and compile unmodified against
-# wgpu's own `webgpu` backend on `wasm32` — see `render/mod.rs`'s per-item
-# `cfg(not(target_arch = "wasm32"))` gates for the winit-owned `Renderer`
-# shell itself, which stays native-only below. `mikui-web`'s `webgpu`
+# wgpu's own `webgpu` backend on `wasm32`. The winit-owned `Renderer`
+# requires the native-only dependency below. `mikui-web`'s `webgpu`
 # feature is the wasm32 consumer of `EmbeddedRenderer` (a browser-owned
 # `<canvas>` host, mirroring `examples/host-embed-wgpu`'s native one).
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
-# macOS window vibrancy (#558): hand-written AppKit FFI, already housed
-# in `mikui-native` (#555's own "zero external dependencies" crate)
-# rather than duplicated here. Its public API is a documented no-op on
-# every non-macOS target (see its own crate doc), so this is an
-# unconditional dependency, not a `[target.'cfg(target_os = "macos")']`
-# one — `resumed`'s own `#[cfg(target_os = "macos")]` call site is what
-# actually gates the real AppKit call.
-mikui-native = { path = "../native" }
 
 # Native Slug adapter (#66), pulled in only by the `slug` feature. Kept out of
 # the `cfg(not(wasm32))` target table so the `slug` feature and its
@@ -116,10 +110,18 @@ path = "../vector2d"
 optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-winit = { workspace = true }
-pollster = { workspace = true }
+winit = { workspace = true, optional = true }
 
+# The winit shell keeps a VibrancyHandle on every native target. Embedded
+# hosts need neither that handle nor a blocking executor.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "macos")))'.dependencies]
+mikui-native = { path = "../native", optional = true }
+pollster = { workspace = true, optional = true }
+
+# AppKit also owns a window and initializes a surface independently of winit.
 [target.'cfg(target_os = "macos")'.dependencies]
+mikui-native = { path = "../native" }
+pollster = { workspace = true }
 mikui-a11y = { path = "../a11y", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -173,6 +175,7 @@ mikui-conformance = { path = "../conformance" }
 # `#[cfg(not(target_os = "macos"))]` fallback `main`.
 [[test]]
 name = "macos_embedded_titlebar"
+required-features = ["winit"]
 harness = false
 path = "tests/macos_embedded_titlebar.rs"
 
@@ -180,17 +183,41 @@ path = "tests/macos_embedded_titlebar.rs"
 # `harness = false` reasoning as `macos_embedded_titlebar` just above.
 [[test]]
 name = "macos_vibrancy"
+required-features = ["winit"]
 harness = false
 path = "tests/macos_vibrancy.rs"
 
 # Owned hidden-window input/router proof; AppKit must run on process main.
 [[test]]
 name = "macos_appkit_input_probe"
+required-features = ["winit"]
 harness = false
 path = "tests/macos_appkit_input_probe.rs"
 
 # Reuses #782's owned AppKit FFI; all native work runs on process main.
 [[test]]
 name = "macos_a11y_host"
+required-features = ["winit"]
 harness = false
 path = "tests/macos_a11y_host.rs"
+
+# These examples drive the winit shell or compare against winit events.
+[[example]]
+name = "appkit_input_probe"
+required-features = ["winit"]
+
+[[example]]
+name = "contrast"
+required-features = ["winit"]
+
+[[example]]
+name = "generic_dialog"
+required-features = ["winit"]
+
+[[example]]
+name = "plain_font"
+required-features = ["winit"]
+
+[[example]]
+name = "sheet"
+required-features = ["winit"]

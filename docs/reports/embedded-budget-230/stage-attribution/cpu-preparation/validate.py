@@ -24,6 +24,10 @@ def commands():
     matrix = [shlex.split(command) for command in re.findall(r"\| (?:0|101) \| `(cargo [^`]+)` \|", prior)]
     if len(matrix) != 62:
         raise ValueError("prior validation matrix changed; review commands before running")
+    # Replay the ordinary bitmap suite with its original WgpuApp coverage.
+    for command in matrix:
+        if command[3:7] == ["-p", "mikui-wgpu", "--all-targets", "--no-default-features"]:
+            command[7:7] = ["--features", "winit"]
     for package in ("atoms-on-wgpu", "text", "vector-showcase"):
         for features in (("--features", "slug"), ("--no-default-features",)):
             for operation in ("test", "build", "clippy"):

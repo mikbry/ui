@@ -26,7 +26,7 @@ mikui-runtime = { path = "../../crates/runtime" }
 # `--no-default-features`) would still silently get Slug via `mikui-wgpu`'s
 # default (#323). This crate's own `slug` feature forward above is the only
 # path to turning it on.
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
 serde_json = { workspace = true }
 # #165: `main`'s own `#[cfg(feature = "slug")]` block registers an embedded
 # Slug face via `CompositeTextSystem::register_sfnt_face` and pairs it with

@@ -37,7 +37,7 @@ def matrix():
             steps.append((package + "-" + label,
                           ["cargo", operation, "-p", package, "--locked", *tail]))
     features = [
-        ("wgpu-no-default", ["-p", "mikui-wgpu", "--no-default-features"]),
+        ("wgpu-no-default", ["-p", "mikui-wgpu", "--no-default-features", "--features", "winit"]),
         ("native-no-slug", ["-p", "native-showcase", "--no-default-features", "--features", "wgpu"]),
     ]
     for package in ["mikui-core", "mikui-runtime", "mikui-text", "mikui-web", "mikui-console",

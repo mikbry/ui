@@ -155,7 +155,7 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEAS
 cargo run -p mikui-wgpu --example sheet --locked
 cargo run -p mikui-console --example sheet --locked -- right
 cargo run -p mikui-wgpu --example sheet --features offscreen --locked -- --capture
-cargo run -p mikui-wgpu --example sheet --no-default-features --features offscreen --locked -- --capture
+cargo run -p mikui-wgpu --example sheet --no-default-features --features offscreen,winit --locked -- --capture
 wasm-pack build examples/sheet-dom --target web --dev --out-dir ../../target/sheet-dom-pkg -- --locked
 node examples/sheet-dom/check.mjs
 ```
