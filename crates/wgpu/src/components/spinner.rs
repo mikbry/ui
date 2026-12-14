@@ -29,7 +29,7 @@ impl WgpuRenderable for SpinnerRenderer {
         if unit > 0.0 && color.a > 0.0 {
             // Record only the built-in renderer's transforms. A replacement
             // registered under the same name owns its own motion.
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
             if let Some(slots) = ctx.registry.spinner_slots.borrow_mut().as_mut() {
                 slots.push((ctx.scene.primitives.len(), 10.0 * unit));
             }

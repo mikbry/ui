@@ -197,7 +197,7 @@ pub struct WgpuRenderCtx<'a> {
     /// `Primitive::PushLayer`/`PopLayer` span for a disabled node's own
     /// chrome instead of emitting pre-dimmed colors directly. `true` only
     /// when this frame's real render pipeline can act on those markers
-    /// (today: only the native windowed [`crate::render::Renderer`]).
+    /// (today: only the native windowed [`crate::render::SurfaceRenderer`]).
     pub supports_disabled_layers: bool,
     /// The text system `render_text` measures wrapped line counts against
     /// (#179 review follow-up) — the same one the later render pass
@@ -289,10 +289,10 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     // Scene transform index and outer stroke radius, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
@@ -307,9 +307,9 @@ pub struct WgpuRendererRegistry {
 impl WgpuRendererRegistry {
     pub fn new() -> Self {
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
             spinner_slots: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
