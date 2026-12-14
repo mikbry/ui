@@ -715,6 +715,21 @@ impl AppTree {
         &mut self.actions
     }
 
+    /// Tie a component's private action to its node. Removing the node
+    /// unregisters the action, even when the ID lives in custom JSON props.
+    /// Explicit ownership takes precedence over the current windowed row.
+    /// Use a separate registration for each owner.
+    pub fn own_action(&mut self, node: NodeId, action: ActionId) -> bool {
+        if self.get(node).is_none() || !self.actions.contains(action) {
+            return false;
+        }
+        if let Some(scoped) = &mut self.actions.scoped_allocations {
+            scoped.retain(|id| *id != action);
+        }
+        self.node_actions.entry(node).or_default().push(action);
+        true
+    }
+
     /// Fire `id` the way real interactive dispatch does (console
     /// `activate_selected` today — web/wgpu register every action locally
     /// and never reach the remote-hook branch below, so they still use

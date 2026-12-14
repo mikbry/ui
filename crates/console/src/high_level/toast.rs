@@ -252,13 +252,15 @@ impl ToastOverlay {
         true
     }
 
+    pub fn covers(&self, event: MouseEvent) -> bool {
+        self.has_controls() && event.column >= self.left && self.covered_rows.contains(&event.row)
+    }
+
     pub fn mouse(&mut self, event: MouseEvent) -> bool {
         if self.terminal_blurred {
             return true;
         }
-        let covered = self.has_controls()
-            && event.column >= self.left
-            && self.covered_rows.contains(&event.row);
+        let covered = self.covers(event);
         let hit = self
             .controls
             .iter()

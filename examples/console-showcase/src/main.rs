@@ -1,3 +1,4 @@
+mod combobox;
 mod data_table;
 mod kbd;
 mod navigation_menu;
@@ -25,34 +26,26 @@ fn data_display() -> Card {
 }
 
 fn main() -> std::io::Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("--kbd") {
-        return kbd::run();
-    }
-    if std::env::args().nth(1).as_deref() == Some("--field") {
-        return mikui::Mikui::new()
-            .and_then(|app| {
-                app.child(mikui::ScrollArea::new().child(showcase_common::field_example()))
-                    .run()
-            })
-            .map_err(std::io::Error::other);
-    }
-    if std::env::args().nth(1).as_deref() == Some("--data-table") {
-        return data_table::run();
-    }
-    if std::env::args().any(|arg| arg == "--navigation-menu") {
-        return navigation_menu::run();
-    }
-    if std::env::args().nth(1).as_deref() == Some("--toast") {
-        return toast::run(std::env::args().any(|arg| arg == "--bottom-right"));
-    }
-
-    if std::env::args().nth(1).as_deref() == Some("--resizable") {
-        return resizable::run().map_err(std::io::Error::other);
-    }
-
-    if std::env::args().any(|arg| arg == "--sidebar") {
-        let right = std::env::args().any(|arg| arg == "--right");
-        return sidebar::run(right);
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    for arg in &args {
+        match arg.as_str() {
+            "--combobox" => return combobox::run(&args),
+            "--data-table" => return data_table::run(),
+            "--field" => {
+                return mikui::Mikui::new()
+                    .and_then(|app| {
+                        app.child(mikui::ScrollArea::new().child(showcase_common::field_example()))
+                            .run()
+                    })
+                    .map_err(std::io::Error::other);
+            }
+            "--kbd" => return kbd::run(),
+            "--navigation-menu" => return navigation_menu::run(),
+            "--resizable" => return resizable::run().map_err(std::io::Error::other),
+            "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),
+            "--toast" => return toast::run(args.iter().any(|arg| arg == "--bottom-right")),
+            _ => {}
+        }
     }
 
     println!("mikui: Creating console app...");

@@ -81,10 +81,15 @@ def short_profile(session, *, grouped):
     before = len(session.transcript)
     session.resize(90, 60)
     if grouped:
-        step(session, PAGE_UP, "[ Kbd ]")
+        # This page exposes the Combobox. Leaving it must stop focus reports.
+        session.expect("Project framework")
+        assert b"\x1b[?1004h" in session.transcript[before:]
+        exposed = len(session.transcript)
+        step(session, PAGE_UP, "[ Kbd ]", absent=("Project framework",))
+        assert b"\x1b[?1004l" in session.transcript[exposed:]
     session.expect("Bio", "| caf", "| next!")
     assert "café".encode() in session.transcript[before:]
-    session.finish(focus_reporting=False)
+    session.finish(focus_reporting=grouped)
 
 
 def direct_short(session):

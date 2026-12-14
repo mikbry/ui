@@ -345,6 +345,7 @@ mod tests {
     fn custom_control_and_windowed_row_have_independent_action_lifetimes() {
         let mut tree = AppTree::new();
         let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let owner = tree.push_view(tree.root(), "").unwrap();
         let shared = tree.actions_mut().register_local(|_| {});
         let ids = Rc::new(RefCell::new(Vec::new()));
         let allocated = ids.clone();
@@ -363,6 +364,10 @@ mod tests {
                     allocated.borrow_mut().push(own);
                     serde_json::json!([shared, own])
                 })?;
+                // Explicit ownership must supersede the enclosing row scope.
+                let explicit = tree.actions_mut().register_local(|_| {});
+                assert!(tree.own_action(owner, explicit));
+                allocated.borrow_mut().push(explicit);
                 allocated
                     .borrow_mut()
                     .push(tree.actions_mut().register_local(|_| {}));
@@ -372,7 +377,7 @@ mod tests {
         tree.sync_windowed_rows(area, 0..1).unwrap();
         let row = tree.mounted_windowed_rows(area)[0].1;
         let leaf = tree.get(row).unwrap().children[0];
-        let [before, own, after] = ids.borrow()[..] else {
+        let [before, own, explicit, after] = ids.borrow()[..] else {
             panic!()
         };
         tree.remove_node(leaf);
@@ -381,6 +386,9 @@ mod tests {
         let replacement = tree.actions_mut().register_local(|_| {});
         tree.remove_node(area);
         assert!(!tree.actions().contains(before) && !tree.actions().contains(after));
+        assert!(tree.actions().contains(explicit));
+        tree.remove_node(owner);
+        assert!(!tree.actions().contains(explicit));
         assert!(tree.actions().contains(shared));
         assert!(tree.actions().contains(replacement));
     }
