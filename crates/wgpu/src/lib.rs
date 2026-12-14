@@ -1,5 +1,5 @@
 // The macOS Metal presentation, AppKit text input, and native vibrancy
-// bridges and the Windows UIA subclass allow unsafe code locally and document
+// bridges, Linux GIO bridge and Windows UIA subclass allow unsafe code locally and document
 // their safety requirements at the call sites.
 #![deny(unsafe_code)]
 //! WGPU backend for mikui.

@@ -1,5 +1,8 @@
 # Native accessibility platform vetting for #605
 
+The [Linux AT-SPI attachment](linux-atspi.md) documents the opt-in retained
+host, system requirements and an isolated libatspi client check.
+
 The [Windows UI Automation attachment](windows-uia.md) records the subsequent
 opt-in dependency decision, retained WGPU fixture and Windows acceptance steps.
 

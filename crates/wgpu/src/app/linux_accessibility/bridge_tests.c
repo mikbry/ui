@@ -1,0 +1,198 @@
+// Standalone so the descriptor count belongs to this test process. Exercise
+// the production callbacks without exporting a test ABI or needing a display.
+#include "bridge.c"
+#include <sys/socket.h>
+#include <unistd.h>
+
+static int descriptors(void) {
+    g_autoptr(GDir) dir = g_dir_open("/proc/self/fd", 0, NULL);
+    g_assert_nonnull(dir);
+    int count = 0;
+    while (g_dir_read_name(dir)) count++;
+    return count;
+}
+
+static int closed, finalized;
+
+static void on_closed(GDBusConnection *connection, gboolean vanished, GError *error, gpointer data) {
+    Bus *bus = data;
+    g_assert_true(bus->closing || vanished);
+    g_assert_false(bus->accept);
+    g_assert_cmpint(bus->request, ==, 0);
+    g_assert_nonnull(g_hash_table_lookup(bus->frame, ROOT));
+    closed++;
+}
+
+static void on_finalize(gpointer data, GObject *object) {
+    g_atomic_int_inc(&finalized);
+}
+
+static void close_pair(gboolean peer_first) {
+    int pair[2];
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
+    GSocket *socket = g_socket_new_from_fd(pair[0], NULL);
+    GSocketConnection *stream = g_socket_connection_factory_create_connection(socket);
+    g_object_unref(socket);
+    Bus *bus = g_new0(Bus, 1);
+    bus->context = g_main_context_new();
+    g_main_context_push_thread_default(bus->context);
+    own_connection(bus, g_dbus_connection_new_sync(G_IO_STREAM(stream), NULL,
+        G_DBUS_CONNECTION_FLAGS_NONE, NULL, NULL, NULL));
+    g_main_context_pop_thread_default(bus->context);
+    g_object_unref(stream);
+    g_assert_nonnull(bus->connection);
+    g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
+    g_signal_connect(bus->connection, "closed", G_CALLBACK(on_closed), bus);
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus);
+    if (peer_first) {
+        close(pair[1]);
+        uint64_t id;
+        for (int i = 0; i < 1000 && !bus->closed; i++) {
+            mikui_atspi_poll(bus, TRUE, &id);
+            g_usleep(1000);
+        }
+        g_assert_true(bus->closed);
+    } else {
+        bus->accept = TRUE;
+        bus->request = 2;
+    }
+    mikui_atspi_close(bus);
+    if (!peer_first) close(pair[1]);
+}
+
+static void repeated_close(void) {
+    close_pair(FALSE); // Warm up GIO's shared worker and wakeup descriptors.
+    int before = descriptors();
+    for (int i = 0; i < 20; i++) close_pair(FALSE);
+    close_pair(TRUE); // Peer disconnect was already dispatched by poll.
+    // Allow worker refs to retire, without iterating any context for the bridge.
+    for (int i = 0; i < 1000 && (g_atomic_int_get(&finalized) != 22 ||
+                                 descriptors() > before); i++)
+        g_usleep(1000);
+    g_assert_cmpint(closed, ==, 22);
+    g_assert_cmpint(g_atomic_int_get(&finalized), ==, 22);
+    g_assert_cmpint(descriptors(), <=, before);
+}
+
+typedef struct {
+    Bus *bus;
+    int calls, accepted;
+} Burst;
+
+static gboolean try_action(gpointer data) {
+    Burst *burst = data;
+    Node node = { .id = ++burst->calls };
+    g_autoptr(GVariant) result = g_variant_ref_sink(request(burst->bus, &node, 2, TRUE));
+    gboolean accepted;
+    g_variant_get(result, "(b)", &accepted);
+    burst->accepted += accepted;
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean repeat(gpointer data) {
+    int *iterations = data;
+    (*iterations)++;
+    return G_SOURCE_CONTINUE;
+}
+
+static void ready(Bus *bus, GSourceFunc callback, gpointer data) {
+    g_autoptr(GSource) source = g_idle_source_new();
+    g_source_set_callback(source, callback, data, NULL);
+    g_source_attach(source, bus->context);
+}
+
+static void dispatch_limits(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->context = g_main_context_new();
+    Burst burst = { .bus = bus };
+    for (int i = 0; i < 64; i++) ready(bus, try_action, &burst);
+    uint64_t id;
+    g_assert_cmpint(mikui_atspi_poll(bus, TRUE, &id), ==, 2);
+    g_assert_cmpuint(id, ==, 1);
+    g_assert_cmpint(burst.calls, ==, 64);
+    g_assert_cmpint(burst.accepted, ==, 1);
+
+    int iterations = 0;
+    ready(bus, repeat, &iterations);
+    g_assert_cmpint(mikui_atspi_poll(bus, TRUE, &id), ==, 0);
+    g_assert_cmpint(iterations, ==, 32);
+    mikui_atspi_close(bus);
+}
+
+static void change_owner(Bus *bus, GDBusConnection *client, gboolean acquire) {
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(client, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", acquire ? "RequestName" : "ReleaseName",
+        acquire ? g_variant_new("(su)", REGISTRY, 0u) : g_variant_new("(s)", REGISTRY),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
+    g_assert_nonnull(reply);
+    const char *expected = acquire ? g_dbus_connection_get_unique_name(client) : NULL;
+    for (int i = 0; i < 1000; i++) {
+        dispatch_pending(bus);
+        g_autofree char *owner = g_dbus_proxy_get_name_owner(bus->registry);
+        if (!g_strcmp0(owner, expected)) return;
+        g_usleep(1000);
+    }
+    g_error("Registry owner did not change");
+}
+
+static void denied(Bus *bus, const char *sender, const char *path, const char *interface,
+                   const char *key, GVariant *value) {
+    g_autoptr(GError) error = NULL;
+    int before = bus->app_id;
+    g_assert_false(set_property(bus->connection, sender, path, interface, key, value, &error, bus));
+    g_assert_error(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED);
+    g_assert_cmpint(bus->app_id, ==, before);
+}
+
+static void registry_assignment(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    g_main_context_push_thread_default(bus->context);
+    bus->registry = registry_proxy(bus->connection);
+    g_main_context_pop_thread_default(bus->context);
+    g_assert_nonnull(bus->registry);
+    GDBusConnection *first = connect_bus(bus->context);
+    GDBusConnection *second = connect_bus(bus->context);
+    const char *a = g_dbus_connection_get_unique_name(first);
+    const char *b = g_dbus_connection_get_unique_name(second);
+    g_autoptr(GVariant) id = g_variant_ref_sink(g_variant_new_int32(42));
+    g_autoptr(GVariant) wrong = g_variant_ref_sink(g_variant_new_uint32(7));
+    denied(bus, a, ROOT, APPLICATION, "Id", id);
+    change_owner(bus, first, TRUE);
+    denied(bus, NULL, ROOT, APPLICATION, "Id", id);
+    denied(bus, REGISTRY, ROOT, APPLICATION, "Id", id);
+    denied(bus, b, ROOT, APPLICATION, "Id", id);
+    denied(bus, a, BASE "/n0", APPLICATION, "Id", id);
+    denied(bus, a, ROOT, ACCESSIBLE, "Id", id);
+    denied(bus, a, ROOT, APPLICATION, "Name", id);
+    denied(bus, a, ROOT, APPLICATION, "Id", wrong);
+    g_assert_true(set_property(bus->connection, a, ROOT, APPLICATION, "Id", id, NULL, bus));
+    g_assert_cmpint(bus->app_id, ==, 42);
+    change_owner(bus, first, FALSE);
+    denied(bus, a, ROOT, APPLICATION, "Id", id);
+    change_owner(bus, second, TRUE);
+    g_autoptr(GVariant) next = g_variant_ref_sink(g_variant_new_int32(43));
+    denied(bus, a, ROOT, APPLICATION, "Id", next);
+    g_assert_true(set_property(bus->connection, b, ROOT, APPLICATION, "Id", next, NULL, bus));
+    g_assert_cmpint(bus->app_id, ==, 43);
+    g_dbus_connection_close_sync(first, NULL, NULL);
+    g_dbus_connection_close_sync(second, NULL, NULL);
+    g_object_unref(first);
+    g_object_unref(second);
+    int iterations = 0;
+    ready(bus, repeat, &iterations);
+    mikui_atspi_close(bus);
+    g_assert_cmpint(iterations, <=, 32);
+}
+
+int main(int argc, char **argv) {
+    g_test_init(&argc, &argv, NULL);
+    g_setenv("AT_SPI_BUS_ADDRESS", g_getenv("DBUS_SESSION_BUS_ADDRESS"), TRUE);
+    g_test_add_func("/atspi/repeated-close", repeated_close);
+    g_test_add_func("/atspi/dispatch-limits", dispatch_limits);
+    g_test_add_func("/atspi/registry-assignment", registry_assignment);
+    return g_test_run();
+}

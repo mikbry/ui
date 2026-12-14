@@ -5,21 +5,9 @@ use accesskit::{Action, ActionRequest, TreeId};
 use mikui_runtime::NodeId as SourceId;
 use std::sync::{Arc, Mutex, Weak};
 use windows::Win32::Foundation::HWND;
-use winit::event::{ElementState, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::event::WindowEvent;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
-
-impl Surface {
-    fn read(window: &Window) -> Self {
-        let size = window.inner_size();
-        Self {
-            width: size.width,
-            height: size.height,
-            dpi_scale: window.scale_factor() as f32,
-        }
-    }
-}
 
 pub(super) struct Actions<F> {
     pub(super) inbox: Arc<Mutex<Inbox>>,
@@ -113,8 +101,7 @@ impl WindowsAccessibility {
         if !self.adapter.alive() {
             return;
         }
-        self.owner.inbox.lock().unwrap().invalidate();
-        change(&mut self.owner.app.borrow_mut());
+        self.owner.change(change);
         if self.adapter.alive() {
             self.window.request_redraw();
         }
@@ -158,35 +145,7 @@ impl WindowsAccessibility {
     pub fn window_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.invalidate(),
-            WindowEvent::Focused(false) => self.change(|app| {
-                app.cancel_pending_activation_key();
-            }),
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.owner.app.borrow_mut().shift_held = modifiers.state().shift_key();
-            }
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } => {
-                let pressed = event.state == ElementState::Pressed;
-                match event.physical_key {
-                    PhysicalKey::Code(KeyCode::Tab) if pressed => self.change(|app| {
-                        app.apply_tab_press(app.shift_held);
-                    }),
-                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) => {
-                        self.change(|app| {
-                            app.route_activation_key(
-                                event.physical_key,
-                                pressed,
-                                event.repeat,
-                                false,
-                            );
-                        })
-                    }
-                    _ => {}
-                }
-            }
+            _ if self.adapter.alive() && self.owner.keyboard(event) => self.window.request_redraw(),
             _ => {}
         }
     }

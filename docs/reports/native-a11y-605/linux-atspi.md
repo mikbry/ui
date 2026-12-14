@@ -1,0 +1,135 @@
+# Linux AT-SPI attachment for #605
+
+The [retained example](../../../crates/wgpu/examples/linux_atspi.rs) presents
+a WGPU surface on a winit window. Enable `mikui-wgpu/linux-accessibility`
+explicitly. It enables the winit shell even with `--no-default-features`
+for bitmap rendering. On Linux this uses the existing workspace `mikui-a11y` projection
+and a [private C bridge](../../../crates/wgpu/src/app/linux_accessibility/bridge.c)
+to system GIO. Building the feature needs a C compiler, archiver, pkg-config,
+GIO development files and AT-SPI constants from the system headers. On Debian
+install `build-essential pkg-config libglib2.0-dev libatspi2.0-dev`.
+Only GIO and its GLib dependencies are linked by the bridge. The default
+build needs none of these additional tools or headers. There is no new
+Cargo package, AccessKit Unix adapter, policy exception or shared ABI change.
+
+## Host contract
+
+Use [LinuxAccessibility](../../../crates/wgpu/src/app/linux_accessibility.rs)
+on the winit thread. Attach one retained app per window before rendering,
+create the renderer on `owner.window()`, and forward window events. Use
+`redraw` for every presentation and return true only for the frame actually
+presented. Call `change` for host edits or `invalidate` before editing the
+core through another reference. In `about_to_wait`, call `poll` to service the
+private GLib context. Each poll runs up to 32 nonblocking
+[iterations](https://docs.gtk.org/glib/method.MainContext.iteration.html)
+and admits at most one Focus or Press. An iteration can dispatch all ready
+sources at the highest ready priority. Callback count and elapsed time have
+no fixed bound. The host schedules the next poll within 16 ms unless it
+already polls or wakes sooner. Drop the attachment on close or destruction
+before releasing the window.
+
+GIO discovers the accessibility bus via `org.a11y.Bus.GetAddress` on the
+session bus or uses an explicit `AT_SPI_BUS_ADDRESS`. The bridge opens a
+private connection per attachment. It exports the application root, the
+[accessible subtree](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Accessible.html)
+and the [bulk cache](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Cache.html)
+before calling `org.a11y.atspi.Socket.Embed`. Attachment fails if registration
+fails. Only the current unique owner of `org.a11y.atspi.Registry` may set
+the application root's signed 32-bit `Application.Id`. A GIO proxy tracks
+ownership changes on the private context. Other clients can still read
+the ID, navigate the tree and invoke supported actions.
+
+Closing fences actions and writes, unregisters the objects, calls `Unembed`
+and closes the connection. GIO posts the
+[`closed` signal](https://docs.gtk.org/gio/signal.DBusConnection.closed.html)
+to the construction context, even for synchronous close. The owner keeps
+the desktop, frame and registrations' backing data alive while dispatching
+that signal and deferred work. Only teardown may wait for the signal.
+The same iteration cap prevents a repeating source from keeping the drain
+running indefinitely. A new attachment has a different bus identity.
+
+The [shared owner](../../../crates/wgpu/src/app/retained_accessibility.rs)
+uses the same walk and presentation gate as UI Automation. A presented
+window maps to a frame, groups to panels, text to labels and buttons to push
+buttons. A failed presentation withdraws the frame and preserves the last
+successful ID allocation for retries. Successful omission, a replaced
+tree or a changed action binding retires the old paths. The bridge copies
+data synchronously and resolves queries against the current frame. No Rust
+pointer or handler crosses into a GIO worker.
+
+Only routed buttons accept `Component.GrabFocus` or `Action.DoAction(0)`.
+Success means the request was accepted into the single pending slot.
+The owner checks the publication generation, geometry, tree identity,
+revision and live route before executing it. Focus state also requires
+window keyboard focus. A compositor may decline to activate a window.
+A retained status label selected with `with_live_region` emits an announcement
+when its name changes. Editing, custom actions and scrolling are outside
+this initial interface.
+
+Bounds use the clipped and transformed walk, scaled to physical client
+pixels including UI zoom. Window and parent coordinates are supported.
+This host has no reliable global origin on Wayland. Screen requests on
+this adapter return `INT32_MIN` for both position coordinates and preserve
+the measured size.
+
+## Reproduce the checks
+
+Run the following from the repository root on Linux.
+
+`dbus-daemon` supplies an isolated bus for the displayless C regressions.
+They check connection finalization and descriptor counts across 20 closes
+after warmup, dispatch limits, and ownership transfer between two live peers.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter \
+  crates/wgpu/src/app/linux_accessibility/bridge_tests.c \
+  $(pkg-config --cflags gio-2.0 atspi-2) $(pkg-config --libs gio-2.0) \
+  -o /tmp/bridge-tests
+timeout 30 dbus-run-session -- /tmp/bridge-tests
+cargo test --locked -p mikui-wgpu --features linux-accessibility --lib accessibility
+cargo clippy --locked -p mikui-wgpu --features linux-accessibility --all-targets -- -D warnings
+cargo build --locked -p mikui-wgpu --features linux-accessibility --example linux_atspi
+```
+
+The [independent libatspi client](linux-atspi.py) requires `python3-gi`,
+`gir1.2-atspi-2.0`, `at-spi2-core`, `dbus-daemon`, Sway, wtype and a Vulkan
+driver such as Mesa Lavapipe. Run as an unprivileged user in a disposable
+Linux environment. The virtual keyboard gives headless Sway a keyboard
+seat. The client closes only the two processes it started.
+
+```sh
+(
+export XDG_RUNTIME_DIR="$(mktemp -d)"
+export HOME="$XDG_RUNTIME_DIR"
+export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+export WGPU_BACKEND=vulkan
+unset AT_SPI_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY SWAYSOCK
+dbus-run-session -- bash -eu <<'SH'
+echo "xwayland disable" > "$HOME/config"
+sway -c "$HOME/config" >"$HOME/sway.log" 2>&1 &
+compositor=$!
+trap 'kill "$compositor"' EXIT
+for i in {1..50}; do
+    for socket in "$HOME"/wayland-*; do
+        if [ -S "$socket" ]; then export WAYLAND_DISPLAY="${socket##*/}"; break 2; fi
+    done
+    sleep .1
+done
+export SWAYSOCK="$HOME/sway-ipc.$UID.$compositor.sock"
+wtype -s 60000 -k Shift_L &
+keyboard=$!
+trap 'kill "$keyboard" "$compositor"' EXIT
+sleep .2
+python3 docs/reports/native-a11y-605/linux-atspi.py "${CARGO_TARGET_DIR:-target}/debug/examples/linux_atspi"
+SH
+)
+```
+
+The client discovers the process through the desktop and walks its children.
+It checks roles, names, bounds, disabled state and focus, exercises Press and
+receives the announcement. It verifies distinct IDs for two live applications
+and checks that a separate peer can read each ID but cannot change it.
+It holds references across rebinding, removal,
+reinsertion and shutdown. A separate Orca session on a desktop is still
+needed to assess navigation and actual speech. Verify Tab and Shift+Tab,
+activation, the spoken count and disabled state, then close and reopen.
