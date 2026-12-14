@@ -1,4 +1,5 @@
-//! Bounded, one-level native Dropdown recipe for #597.
-//! This manual projection does not add a shared component or a submenu API.
+//! Bounded native WGPU projection of the shared headless Dropdown.
+mod host;
 mod projection;
+pub use host::{create_app, run};
 pub use projection::{Action, Recipe};

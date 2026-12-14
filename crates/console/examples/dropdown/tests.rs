@@ -21,12 +21,21 @@ fn disabled_skip_select_once_and_restore_actual_prior_host_focus() {
         recipe.focus = prior;
         recipe.open();
         assert!(recipe.model.is_focused());
-        assert_eq!(recipe.stack.top_owned(), &[node(10), node(12)]);
+        assert_eq!(
+            recipe.stack.top_owned(),
+            &[
+                node(ROOT_ROWS),
+                node(ROOT_ROWS + 2),
+                node(ROOT_ROWS + 3),
+                node(VIEW_ROWS),
+                node(VIEW_ROWS + 2),
+            ]
+        );
         recipe.model.select_index(1);
         assert_eq!(recipe.model.selected_index(), Some(0));
         press(&mut recipe, KeyCode::Enter);
         assert_eq!(recipe.actions, 1);
-        assert_eq!(recipe.last, Some(0));
+        assert_eq!(recipe.last, Some(Action::Root(0)));
         assert!(!recipe.model.is_open());
         assert!(!recipe.model.is_focused());
         assert!(recipe.stack.is_empty());
@@ -43,7 +52,7 @@ fn disabled_skip_select_once_and_restore_actual_prior_host_focus() {
     press(&mut recipe, KeyCode::Up);
     assert_eq!(recipe.model.selected_index(), Some(0));
     press(&mut recipe, KeyCode::Char(' '));
-    assert_eq!(recipe.last, Some(0));
+    assert_eq!(recipe.last, Some(Action::Root(0)));
 }
 
 #[test]
@@ -86,7 +95,7 @@ fn reentrant_host_action_and_refresh_leave_one_life_then_cleanup() {
     press(&mut recipe, KeyCode::Down);
     press(&mut recipe, KeyCode::Enter);
     assert_eq!(recipe.actions, 1);
-    assert_eq!(recipe.last, Some(2));
+    assert_eq!(recipe.last, Some(Action::Root(2)));
     assert!(recipe.model.is_open());
     assert_eq!(recipe.stack.len(), 1);
     assert_eq!(recipe.stack.top().unwrap().trigger, Some(node(BEFORE)));
@@ -137,17 +146,22 @@ fn resize_flips_clamps_preserves_selection_and_suspends_without_stale_regions() 
     let mut recipe = ready();
     recipe.open();
     press(&mut recipe, KeyCode::Down);
-    for (columns, rows) in [(80, 12), (28, 9), (50, 20)] {
+    for (columns, rows) in [(80, 12), (MIN_COLUMNS, MIN_ROWS), (50, 20)] {
         recipe.resize(columns, rows);
         let rect = recipe.stack.top_rect().unwrap();
         assert!(rect.origin.x >= 0.0 && rect.origin.y >= 0.0);
         assert!(rect.origin.x + rect.size.width <= f32::from(columns - 1));
-        assert!(rect.origin.y + rect.size.height <= f32::from(rows - 3));
+        assert!(rect.origin.y + rect.size.height <= f32::from(recipe.trigger_row()));
         assert_eq!(recipe.model.selected_index(), Some(2));
         assert_eq!(recipe.stack.len(), 1);
         assert_eq!(recipe.stack.top().unwrap().trigger, Some(node(BEFORE)));
     }
-    for (columns, rows) in [(27, 9), (28, 8), (0, 0), (1, 1)] {
+    for (columns, rows) in [
+        (MIN_COLUMNS - 1, MIN_ROWS),
+        (MIN_COLUMNS, MIN_ROWS - 1),
+        (0, 0),
+        (1, 1),
+    ] {
         recipe.event(Event::Resize(columns, rows));
         assert!(recipe.stack.is_empty());
         assert!(!recipe.model.is_open());
@@ -169,6 +183,8 @@ fn resize_flips_clamps_preserves_selection_and_suspends_without_stale_regions() 
 fn covered_overlay_does_not_navigate_confirm_or_dismiss_the_dropdown() {
     let mut recipe = ready();
     recipe.open();
+    press(&mut recipe, KeyCode::Up);
+    press(&mut recipe, KeyCode::Right);
     recipe.stack.push(OverlayEntry {
         node: node(99),
         rect: recipe.panel(),
@@ -184,16 +200,20 @@ fn covered_overlay_does_not_navigate_confirm_or_dismiss_the_dropdown() {
     for code in [KeyCode::Down, KeyCode::Enter, KeyCode::Esc, KeyCode::Tab] {
         press(&mut recipe, code);
     }
-    assert_eq!(recipe.model.selected_index(), Some(0));
+    assert_eq!(recipe.model.selected_index(), Some(3));
+    assert_eq!(recipe.model.active_submenu(), Some(3));
+    assert_eq!(recipe.focus, Some(node(VIEW_ROWS)));
     assert_eq!(recipe.actions, 0);
     assert!(recipe.model.is_open());
     let mut bytes = Vec::new();
     recipe.paint(&mut bytes).unwrap();
-    assert!(!String::from_utf8(bytes).unwrap().contains("Duplicate"));
+    let screen = String::from_utf8(bytes).unwrap();
+    assert!(!screen.contains("View >") && !screen.contains("Details"));
     recipe.focus = Some(node(99));
     recipe.close();
     assert_eq!(recipe.stack.top_node(), Some(node(99)));
     assert_eq!(recipe.focus, Some(node(99)));
+    assert_eq!(recipe.model.active_submenu(), None);
 }
 
 #[test]
@@ -222,14 +242,16 @@ fn emitted_cursor_moves_and_text_stay_in_bounds_even_at_tiny_sizes() {
         (0, 0),
         (1, 1),
         (10, 4),
-        (27, 8),
-        (28, 9),
+        (MIN_COLUMNS - 1, MIN_ROWS - 1),
+        (MIN_COLUMNS, MIN_ROWS),
         (80, 12),
         (u16::MAX, u16::MAX),
     ] {
         let mut recipe = ready();
         recipe.resize(columns, rows);
         recipe.open();
+        press(&mut recipe, KeyCode::Up);
+        press(&mut recipe, KeyCode::Right);
         let mut bytes = Vec::new();
         recipe.paint(&mut bytes).unwrap();
         let mut rest = bytes.as_slice();
@@ -256,5 +278,122 @@ fn emitted_cursor_moves_and_text_stay_in_bounds_even_at_tiny_sizes() {
                 rest = &rest[1..];
             }
         }
+    }
+}
+
+#[test]
+fn view_navigation_returns_to_its_owner_and_routes_only_the_activated_leaf() {
+    let mut recipe = ready();
+    recipe.focus = Some(node(TRIGGER));
+    press(&mut recipe, KeyCode::Enter);
+    press(&mut recipe, KeyCode::Right); // Duplicate is a leaf.
+    assert_eq!(recipe.model.active_submenu(), None);
+    press(&mut recipe, KeyCode::Up); // Wrap from Duplicate to View.
+    for (open, back) in [
+        (KeyCode::Right, KeyCode::Left),
+        (KeyCode::Enter, KeyCode::Esc),
+        (KeyCode::Char(' '), KeyCode::Left),
+    ] {
+        press(&mut recipe, open);
+        assert_eq!(recipe.model.active_submenu(), Some(3));
+        assert_eq!(recipe.focus, Some(node(VIEW_ROWS)));
+        assert_eq!(recipe.stack.len(), 1);
+        press(&mut recipe, KeyCode::Right);
+        press(&mut recipe, KeyCode::Down);
+        assert_eq!(recipe.focus, Some(node(VIEW_ROWS + 2)));
+        press(&mut recipe, KeyCode::Down);
+        assert_eq!(recipe.focus, Some(node(VIEW_ROWS)));
+        press(&mut recipe, KeyCode::Up);
+        assert_eq!(recipe.focus, Some(node(VIEW_ROWS + 2)));
+        press(&mut recipe, back);
+        assert_eq!(recipe.focus, Some(node(ROOT_ROWS + 3)));
+        assert_eq!(recipe.model.active_submenu(), None);
+        assert!(recipe.model.is_open());
+        assert_eq!(recipe.actions, 0);
+    }
+
+    press(&mut recipe, KeyCode::Right);
+    press(&mut recipe, KeyCode::Down);
+    for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+        let mut event = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        event.kind = kind;
+        recipe.event(Event::Key(event));
+    }
+    assert_eq!(recipe.actions, 0);
+    press(&mut recipe, KeyCode::Char(' '));
+    assert_eq!(recipe.last, Some(Action::View(2))); // Root(2) would reopen.
+    assert_eq!(recipe.actions, 1);
+    assert_eq!(recipe.focus, Some(node(TRIGGER)));
+    assert_eq!(recipe.model.active_submenu(), None);
+    assert!(recipe.stack.is_empty());
+    assert!(recipe.pending.borrow().is_empty());
+
+    press(&mut recipe, KeyCode::Enter);
+    assert_eq!(recipe.model.active_submenu(), None);
+    press(&mut recipe, KeyCode::Right);
+    assert_eq!(recipe.focus, Some(node(VIEW_ROWS)));
+    press(&mut recipe, KeyCode::Enter);
+    assert_eq!(recipe.last, Some(Action::View(0)));
+    assert_eq!(recipe.actions, 2);
+}
+
+#[test]
+fn nested_resize_and_dismissal_preserve_or_clear_both_levels() {
+    for (dismiss, destination) in [
+        (
+            Event::Resize(MIN_COLUMNS - 1, MIN_ROWS),
+            Some(node(TRIGGER)),
+        ),
+        (Event::FocusLost, None),
+        (
+            Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
+            Some(node(AFTER)),
+        ),
+        (
+            Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            Some(node(BEFORE)),
+        ),
+    ] {
+        let mut recipe = ready();
+        recipe.focus = Some(node(TRIGGER));
+        press(&mut recipe, KeyCode::Enter);
+        press(&mut recipe, KeyCode::Up);
+        press(&mut recipe, KeyCode::Right);
+        press(&mut recipe, KeyCode::Down);
+        for (columns, rows) in [
+            (MIN_COLUMNS, MIN_ROWS),
+            (SIDE_BY_SIDE_COLUMNS, MIN_ROWS),
+            (60, 16),
+        ] {
+            recipe.event(Event::Resize(columns, rows));
+            recipe.open(); // Refresh keeps the selected child and return stop.
+            let root = recipe.stack.top_rect().unwrap();
+            let menu = recipe.model.submenu(3).unwrap();
+            if columns >= SIDE_BY_SIDE_COLUMNS {
+                let child = recipe.submenu_panel(root, 3, menu);
+                assert!(child.origin.x >= 0.0 && child.origin.y >= 0.0);
+                assert!(child.origin.x + child.size.width < root.origin.x);
+                assert!(child.origin.y + child.size.height <= f32::from(rows));
+            }
+            assert_eq!(recipe.model.active_submenu(), Some(3));
+            assert_eq!(menu.selected_index(), Some(2));
+            assert_eq!(recipe.focus, Some(node(VIEW_ROWS + 2)));
+            assert_eq!(recipe.stack.len(), 1);
+            assert_eq!(recipe.stack.top().unwrap().trigger, Some(node(TRIGGER)));
+        }
+        recipe.event(dismiss);
+        assert_eq!(recipe.focus, destination);
+        assert!(recipe.stack.is_empty());
+        assert!(!recipe.model.is_open());
+        assert_eq!(recipe.model.active_submenu(), None);
+        assert_eq!(recipe.actions, 0);
+        assert!(recipe.pending.borrow().is_empty());
+        recipe.event(Event::Resize(80, 12));
+        recipe.event(Event::FocusGained);
+        assert!(!recipe.model.is_open());
+        let mut bytes = Vec::new();
+        recipe.paint(&mut bytes).unwrap();
+        let screen = String::from_utf8(bytes).unwrap();
+        assert!(!screen.contains("View >") && !screen.contains("Compact"));
     }
 }

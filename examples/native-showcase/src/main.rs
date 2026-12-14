@@ -171,6 +171,13 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--component=dropdown")
+    {
+        return dropdown_native::run(dropdown_native::Recipe::nested());
+    }
+
     let app = mikui::Mikui::new()?;
     let theme_toggle_flag = app.theme_toggle_flag();
     let navigation = mikui_core::components::MenuList::new()

@@ -1,4 +1,4 @@
-//! Isolated, one-level Console Dropdown. See dropdown/README.md.
+//! Isolated Console Dropdown with one submenu depth. See dropdown/README.md.
 #[path = "dropdown/recipe.rs"]
 mod recipe;
 

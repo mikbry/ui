@@ -1748,7 +1748,10 @@ dependencies = [
 name = "console-showcase"
 version = "0.10.0"
 dependencies = [
+ "crossterm",
  "mikui",
+ "mikui-console",
+ "mikui-runtime",
  "showcase-common",
 ]
 
@@ -3348,6 +3351,7 @@ name = "native-showcase"
 version = "0.10.0"
 dependencies = [
  "arboard",
+ "dropdown-native",
  "mikui",
  "mikui-core",
  "mikui-runtime",
