@@ -239,6 +239,57 @@ mod tests {
     }
 
     #[test]
+    fn combobox_above_preview_owns_wheel_and_commits_once() {
+        use mikui_core::components::Combobox;
+        use std::{cell::RefCell, rc::Rc};
+        use winit::event::MouseScrollDelta;
+
+        let choices = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&choices);
+        let mut combo = Combobox::new("Number").on_select(move |i| log.borrow_mut().push(i));
+        for i in 0..8 {
+            combo = combo.item(i.to_string());
+        }
+        let core = Mikui::new().child(combo).child(
+            HoverCard::new("Preview")
+                .content("Details")
+                .open_delay(Duration::ZERO),
+        );
+        let trigger = hover_card::all_trigger_ids(core.tree())[0];
+        let panel = hover_card::content_id_of(core.tree(), trigger).unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(320, 400, 1.);
+        app.update_frame();
+        let editor = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+        app.rebuild_scene_from_tree();
+        let link = rect(&app, trigger);
+        over(&mut app, link);
+        let now = Instant::now();
+        assert!(app.update_hover_cards(now).0);
+        assert!(app.open_combobox(editor));
+        app.rebuild_scene_from_tree();
+
+        // The second visible row overlaps the still-open preview.
+        let mut row = rect(&app, app.comboboxes.overlay.top_node().unwrap())
+            .inset(app.theme.panel_compact().padding);
+        row.size.height = crate::components::menu_row_height(&app.theme);
+        row.origin.y += row.size.height;
+        let overlap = row.intersect(rect(&app, panel));
+        assert!(overlap.size.width > 0. && overlap.size.height > 0.);
+        over(&mut app, overlap);
+        assert!(app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0., -100.)));
+        app.rebuild_scene_from_tree();
+        assert!(app.handle_mouse_press(overlap.center(), now));
+        app.rebuild_scene_from_tree();
+        assert!(!app.hit_tests.iter().any(|hit| hit.node == panel));
+        assert!(choices.borrow().is_empty());
+        assert!(app.handle_mouse_release(overlap.center()));
+        assert_eq!(*choices.borrow(), [3]);
+        assert_eq!(app.focused_node, Some(editor));
+    }
+
+    #[test]
     fn clipped_anchor_retires_even_when_keyboard_focus_remains() {
         use mikui_core::components::{ScrollArea, Text, View};
         let core = Mikui::new().child(

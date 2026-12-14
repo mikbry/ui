@@ -29,6 +29,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     );
 
     for id in [
+        "combobox",
         "resizable",
         "data-table",
         "kbd",
@@ -54,6 +55,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     assert!(list.contains("Data display\n  badge\n  table\n  data-table\n  kbd\n  hover-card\n"));
     for (group, id) in [
         ("Actions\n", "  menubar"),
+        ("Inputs\n", "  combobox"),
         ("Layout\n", "  resizable"),
         ("Feedback\n", "  progress"),
         ("Feedback\n", "  toast"),

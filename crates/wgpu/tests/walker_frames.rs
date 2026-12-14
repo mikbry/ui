@@ -7,7 +7,7 @@ use mikui_wgpu::walker::{walk_app_tree_with_snapshot, WalkOptions, WalkOutput, W
 use mikui_wgpu::{bridge::WgpuRendererRegistry, theme::WgpuTheme, BlendSpace};
 use std::collections::HashMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 mod owner_focus {
     use super::*;
     use mikui_core::components::{Mikui, ScrollArea, TextField};
