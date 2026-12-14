@@ -1,4 +1,4 @@
-//! Manual scene projection for the shared Navigation Menu contract.
+//! Scene and retained projections for the shared Navigation Menu contract.
 
 use mikui_core::headless::{
     NavigationItem, NavigationKey, NavigationLayout, NavigationMenu, NavigationOutcome,
@@ -32,6 +32,11 @@ impl WgpuNavigationMenu {
             regions: Vec::new(),
             bounds: None,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn into_model(self) -> (NavigationMenu, bool) {
+        (self.model, self.rtl)
     }
 
     pub fn model(&self) -> &NavigationMenu {
@@ -129,16 +134,7 @@ impl WgpuNavigationMenu {
     /// rows follow keyboard focus, and offscreen links produce no hit region.
     pub fn paint(&mut self, scene: &mut Scene, rect: Rect, theme: &WgpuTheme) {
         self.regions.clear();
-        let bounds = [
-            rect.origin.x,
-            rect.origin.y,
-            rect.width_end(),
-            rect.height_end(),
-        ]
-        .into_iter()
-        .all(f32::is_finite)
-            && rect.size.width >= 120.0
-            && rect.size.height >= ROW;
+        let bounds = valid_bounds(rect);
         let next = bounds.then_some(rect);
         if self.bounds != next {
             self.bounds = next;
@@ -149,71 +145,14 @@ impl WgpuNavigationMenu {
             return;
         }
         let count = self.model.items().len();
-        let horizontal = rect.size.width >= 120.0 * count as f32 && rect.size.height >= 2.0 * ROW;
-        self.model.set_layout(if horizontal {
-            NavigationLayout::Horizontal
-        } else {
-            NavigationLayout::Vertical
-        });
-
-        let rows = (rect.size.height / ROW).floor() as usize;
+        self.model.set_layout(layout(rect, count));
         scene.push_clip(rect);
-        if horizontal && count > 0 {
-            let width = rect.size.width / count as f32;
-            for index in 0..count {
-                let col = if self.rtl { count - 1 - index } else { index };
-                let control = Rect::new(
-                    Point::new(rect.origin.x + col as f32 * width, rect.origin.y),
-                    Size::new(width, ROW),
-                );
-                self.paint_control(scene, NavigationTarget::Item(index), control, theme);
-            }
-            let links: Vec<_> = self
-                .model
-                .targets()
-                .filter(|target| matches!(target, NavigationTarget::Link { .. }))
-                .collect();
-            let panel = Rect::new(
-                Point::new(rect.origin.x, rect.origin.y + ROW),
-                Size::new(rect.size.width, rect.size.height - ROW),
-            );
-            self.paint_rows(scene, &links, panel, rows - 1, theme);
-        } else {
-            let targets: Vec<_> = self.model.targets().collect();
-            self.paint_rows(scene, &targets, rect, rows, theme);
-        }
-        scene.pop_clip();
-    }
-
-    fn paint_rows(
-        &mut self,
-        scene: &mut Scene,
-        targets: &[NavigationTarget],
-        rect: Rect,
-        rows: usize,
-        theme: &WgpuTheme,
-    ) {
-        let focused = targets
-            .iter()
-            .position(|target| Some(*target) == self.focus);
-        let start = focused.map_or(0, |index| (index + 1).saturating_sub(rows));
-        for (row, &target) in targets.iter().skip(start).take(rows).enumerate() {
-            let indent = if matches!(target, NavigationTarget::Link { .. }) {
-                12.0
-            } else {
-                0.0
-            };
-            let x = if self.rtl {
-                rect.origin.x
-            } else {
-                rect.origin.x + indent
-            };
-            let control = Rect::new(
-                Point::new(x, rect.origin.y + row as f32 * ROW),
-                Size::new(rect.size.width - indent, ROW),
-            );
+        for (target, control) in
+            control_regions(rect, count, self.rtl, self.model.targets(), self.focus)
+        {
             self.paint_control(scene, target, control, theme);
         }
+        scene.pop_clip();
     }
 
     fn paint_control(
@@ -239,29 +178,132 @@ impl WgpuNavigationMenu {
             ),
         };
         let enabled = self.model.contains(target);
-        scene.push_clip(rect);
-        button(
+        paint_control(
             scene,
-            rect.inset(crate::Insets::all(3.0)),
+            rect,
             &label,
-            if active {
-                ButtonVariant::Secondary
-            } else {
-                ButtonVariant::Ghost
-            },
-            ButtonSize::Default,
-            ButtonState::Idle,
+            active,
             !enabled,
             self.focus == Some(target),
+            ButtonState::Idle,
             theme,
-            false,
         );
-        scene.pop_clip();
         if enabled {
             self.regions.push((target, rect));
         }
     }
 }
+
+pub(crate) fn valid_bounds(rect: Rect) -> bool {
+    [
+        rect.origin.x,
+        rect.origin.y,
+        rect.width_end(),
+        rect.height_end(),
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+        && rect.size.width >= 120.0
+        && rect.size.height >= ROW
+}
+
+pub(crate) fn layout(rect: Rect, count: usize) -> NavigationLayout {
+    if rect.size.width >= 120.0 * count as f32 && rect.size.height >= 2.0 * ROW {
+        NavigationLayout::Horizontal
+    } else {
+        NavigationLayout::Vertical
+    }
+}
+
+fn control_regions(
+    rect: Rect,
+    count: usize,
+    rtl: bool,
+    visible: impl Iterator<Item = NavigationTarget>,
+    focus: Option<NavigationTarget>,
+) -> Vec<(NavigationTarget, Rect)> {
+    let mut regions = Vec::new();
+    if count == 0 || !valid_bounds(rect) {
+        return regions;
+    }
+    let horizontal = layout(rect, count) == NavigationLayout::Horizontal;
+    let mut rows = (rect.size.height / ROW).floor() as usize;
+    let mut row_y = rect.origin.y;
+    let mut targets: Vec<_> = visible.collect();
+    if horizontal {
+        let width = rect.size.width / count as f32;
+        for index in 0..count {
+            let col = if rtl { count - 1 - index } else { index };
+            regions.push((
+                NavigationTarget::Item(index),
+                Rect::new(
+                    Point::new(rect.origin.x + col as f32 * width, row_y),
+                    Size::new(width, ROW),
+                ),
+            ));
+        }
+        targets.retain(|target| matches!(target, NavigationTarget::Link { .. }));
+        rows -= 1;
+        row_y += ROW;
+    }
+    let start = targets
+        .iter()
+        .position(|target| Some(*target) == focus)
+        .map_or(0, |index| (index + 1).saturating_sub(rows));
+    for (row, &target) in targets.iter().skip(start).take(rows).enumerate() {
+        let indent = if matches!(target, NavigationTarget::Link { .. }) {
+            12.0
+        } else {
+            0.0
+        };
+        let x = if rtl {
+            rect.origin.x
+        } else {
+            rect.origin.x + indent
+        };
+        regions.push((
+            target,
+            Rect::new(
+                Point::new(x, row_y + row as f32 * ROW),
+                Size::new(rect.size.width - indent, ROW),
+            ),
+        ));
+    }
+    regions
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_control(
+    scene: &mut Scene,
+    rect: Rect,
+    label: &str,
+    active: bool,
+    disabled: bool,
+    focused: bool,
+    state: ButtonState,
+    theme: &WgpuTheme,
+) {
+    scene.push_clip(rect);
+    button(
+        scene,
+        rect.inset(crate::Insets::all(3.0)),
+        label,
+        if active {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Ghost
+        },
+        ButtonSize::Default,
+        state,
+        disabled,
+        focused,
+        theme,
+        false,
+    );
+    scene.pop_clip();
+}
+
+pub(crate) mod retained;
 
 #[cfg(test)]
 mod tests {

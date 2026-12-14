@@ -33,7 +33,7 @@ pub enum NavigationItem {
 }
 
 /// Positions are stable for the lifetime of a menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NavigationTarget {
     Item(usize),
     Link { group: usize, index: usize },

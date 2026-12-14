@@ -16,14 +16,23 @@ The grouped Web Showcase includes LTR and RTL menus. After building it, run the 
 node examples/dialog-dom/check.mjs --navigation-menu
 ```
 
-## WGPU and Console
+## Native WGPU
 
-`mikui_wgpu::components::WgpuNavigationMenu` paints into host-provided scene bounds. Route local focus, key, and pointer input through the owner. Use its typed activation to dispatch navigation in the host. The projection uses a row in wide bounds and stacks controls in compact bounds. The scene projection leaves retained AppTree and macOS accessibility integration for the WGPU host.
+Mount a `mikui_wgpu::components::WgpuNavigationMenu` with `WgpuApp::mount_navigation_menu` under a retained AppTree node. Give it an accessible label and handle navigation in the callback, which receives the original `NavigationTarget` and `NavigationLink`. The app routes pointer, keyboard, and Tab focus alongside surrounding controls. Wide bounds use a row, and compact bounds stack controls. A height class can bound the number of visible rows, which then follow focus.
+
+Each trigger and link has a stable AppTree node across disclosure and layout changes. Removing the returned menu node removes the whole subtree. The opt-in macOS `AppKitAccessibility` owner exposes the navigation landmark, disclosure buttons, and links, with Focus and Press on visible enabled controls.
+
+Hosts that own a scene can still paint the menu into supplied bounds and route its local input directly.
+
+```sh
+cargo run --locked -p native-showcase -- --navigation-menu
+```
+
+## Console
 
 `mikui_console::navigation_menu::ConsoleNavigationMenu` paints a vertical list in host-provided terminal cells. It scrolls the visible rows with focus, handles left-button input when the host enables mouse reporting, and returns typed link activations. The host owns raw mode, terminal restoration, and focus beyond the surface.
 
 ```sh
-cargo run --locked -p native-showcase -- --navigation-menu
 cargo run --locked -p console-showcase --bin console-showcase -- --navigation-menu
 ```
 

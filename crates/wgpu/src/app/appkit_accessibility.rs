@@ -1,4 +1,5 @@
 use super::{WalkSnapshot, WgpuApp};
+use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
 use mikui_a11y::compute_accessibility_tree;
 use mikui_a11y::native::{
     HostActions, NativeAction, NativeNodeId, NativeProjection, NativeSnapshot,
@@ -46,7 +47,7 @@ impl TreeVersion {
 struct Published {
     version: TreeVersion,
     walk: WalkSnapshot,
-    press_routes: HashMap<NodeId, ActionId>,
+    press_routes: HashMap<NodeId, PressRoute>,
     projection: NativeProjection,
 }
 
@@ -75,9 +76,16 @@ impl Plan {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressRoute {
+    Button(ActionId),
+    Navigation,
+}
+
 enum Dispatch {
     Focus(NodeId),
     Press(LocalAction),
+    NavigationPress(NodeId),
 }
 
 /// Opt-in accessibility owner for a declarative [WgpuApp] rendered into an
@@ -264,12 +272,12 @@ impl<'window> AppKitAccessibility<'window> {
             action,
             &current,
             |node| {
-                let focus = focus_routes.contains(&node.id) && is_button(tree, node.id);
+                let focus = focus_routes.contains(&node.id) && is_focus_control(tree, node.id);
                 let route = app
                     .hit_test_entries()
                     .iter()
                     .filter(|hit| hit.node == node.id)
-                    .find_map(|hit| press_route(tree, hit));
+                    .find_map(|hit| press_route(&app, tree, hit));
                 local = route.filter(|action| published.press_routes.get(&node.id) == Some(action));
                 HostActions {
                     focus,
@@ -279,7 +287,12 @@ impl<'window> AppKitAccessibility<'window> {
         )?;
         match action {
             NativeAction::Focus => Some(Dispatch::Focus(source)),
-            NativeAction::Press => tree.actions().get(local?).cloned().map(Dispatch::Press),
+            NativeAction::Press => match local? {
+                PressRoute::Button(action) => {
+                    tree.actions().get(action).cloned().map(Dispatch::Press)
+                }
+                PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
+            },
         }
     }
 }
@@ -293,6 +306,22 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
                 app.set_focused_node(Some(node));
                 app.invalidate_focus_paint();
             }
+        }
+        Some(Dispatch::NavigationPress(node)) => {
+            let mut app = app.borrow_mut();
+            {
+                let Some(core) = app.core() else { return false };
+                if app
+                    .navigation_menu_index_in(core.borrow().tree(), node)
+                    .is_none()
+                {
+                    return false;
+                }
+            }
+            app.blur_focused_text_field();
+            app.set_focused_node(Some(node));
+            app.invalidate_focus_paint();
+            return app.activate_navigation_control(node);
         }
         Some(Dispatch::Press(handler)) => {
             let Ok(mut handler) = handler.try_borrow_mut() else {
@@ -323,13 +352,13 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         .hit_test_entries()
         .iter()
         .filter_map(|hit| {
-            let action = press_route(tree, hit)?;
+            let action = press_route(app, tree, hit)?;
             Some((hit.node, action))
         })
         .collect();
     let snapshot = projection
         .update(&access, "", walk.focused_node, |node| HostActions {
-            focus: focus_routes.contains(&node.id) && is_button(tree, node.id),
+            focus: focus_routes.contains(&node.id) && is_focus_control(tree, node.id),
             press: focus_routes.contains(&node.id) && press_routes.contains_key(&node.id),
         })
         .ok()?;
@@ -354,18 +383,31 @@ fn same_tree(before: Option<&Weak<()>>, after: Option<&Weak<()>>) -> bool {
     }
 }
 
-fn is_button(tree: &AppTree, id: NodeId) -> bool {
-    tree.get(id)
-        .is_some_and(|node| matches!(node.kind, NodeKind::Button(_)))
+fn is_focus_control(tree: &AppTree, id: NodeId) -> bool {
+    tree.get(id).is_some_and(|node| {
+        matches!(node.kind, NodeKind::Button(_))
+            || crate::components::navigation_menu::retained::enabled(node)
+    })
 }
 
-fn press_route(tree: &AppTree, hit: &crate::walker::HitTestEntry) -> Option<ActionId> {
-    let NodeKind::Button(button) = &tree.get(hit.node)?.kind else {
+fn press_route(
+    app: &WgpuApp,
+    tree: &AppTree,
+    hit: &crate::walker::HitTestEntry,
+) -> Option<PressRoute> {
+    if hit.disabled {
+        return None;
+    }
+    let node = tree.get(hit.node)?;
+    if props(node, CONTROL).is_some() && app.navigation_menu_index_in(tree, hit.node).is_some() {
+        return Some(PressRoute::Navigation);
+    }
+    let NodeKind::Button(button) = &node.kind else {
         return None;
     };
     let action = button.on_press?;
-    (!hit.disabled && hit.action == Some(action) && tree.actions().get(action).is_some())
-        .then_some(action)
+    (hit.action == Some(action) && tree.actions().get(action).is_some())
+        .then_some(PressRoute::Button(action))
 }
 
 fn native_nodes(
@@ -389,6 +431,18 @@ fn native_nodes(
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
+            (_, AccessRole::Navigation) if props(runtime, MENU).is_some() => {
+                AccessibilityRole::Navigation
+            }
+            (_, AccessRole::Button) if props(runtime, CONTROL).is_some() => {
+                AccessibilityRole::Disclosure {
+                    expanded: props(runtime, CONTROL)
+                        .is_some_and(|props| props["expanded"] == true),
+                }
+            }
+            (_, AccessRole::Link) if props(runtime, CONTROL).is_some() => AccessibilityRole::Link {
+                current: props(runtime, CONTROL).is_some_and(|props| props["current"] == true),
+            },
             _ => continue,
         };
         let parent = node.parent.filter(|id| *id != NativeNodeId::WINDOW);
@@ -398,7 +452,10 @@ fn native_nodes(
         let Ok(frame) = walk.frames.get(source) else {
             continue;
         };
-        if role == AccessibilityRole::Group {
+        if matches!(
+            role,
+            AccessibilityRole::Group | AccessibilityRole::Navigation
+        ) {
             groups.insert(node.id);
         }
         let id = node.id.value();
@@ -714,7 +771,10 @@ mod tests {
         );
         assert_eq!(initial.focus, Some(button_node.id));
         assert!(button_node.focusable && button_node.pressable);
-        assert_eq!(initial.published.press_routes.get(&button), Some(&action));
+        assert_eq!(
+            initial.published.press_routes.get(&button),
+            Some(&PressRoute::Button(action))
+        );
 
         let core = app.borrow().core().unwrap().clone();
         let (_, walk) = WgpuApp::update_owner_frame(
@@ -733,6 +793,110 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn navigation_menu_projects_landmark_disclosure_link_and_focus() {
+        use crate::components::WgpuNavigationMenu;
+        use mikui_core::headless::{
+            NavigationItem, NavigationLink, NavigationMenu, NavigationTarget,
+        };
+
+        let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+        let root = app.core().unwrap().borrow().tree().root();
+        let followed = Rc::new(RefCell::new(None));
+        let capture = Rc::clone(&followed);
+        let menu = app
+            .mount_navigation_menu(
+                root,
+                "Main navigation",
+                "",
+                WgpuNavigationMenu::new(
+                    NavigationMenu::new(vec![NavigationItem::Group {
+                        label: "Learn".into(),
+                        links: vec![NavigationLink::new("Documentation", "/docs").current(true)],
+                    }]),
+                    false,
+                ),
+                move |_, target, link| *capture.borrow_mut() = Some((target, link.clone())),
+            )
+            .unwrap();
+        let core = app.core().unwrap().clone();
+        let [trigger, link] = core
+            .borrow()
+            .tree()
+            .get(menu)
+            .unwrap()
+            .children
+            .clone()
+            .try_into()
+            .unwrap();
+        let app = Rc::new(RefCell::new(app));
+        let frame = |dispatch: Option<Dispatch>, previous: Option<&Published>| {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    if dispatch.is_some() {
+                        assert!(dispatch_action(&app, dispatch));
+                    }
+                },
+            );
+            plan(&app.borrow(), previous, walk.unwrap()).unwrap()
+        };
+        let initial = frame(None, None);
+        let [landmark, disclosure] = initial.nodes.as_slice() else {
+            panic!("expected closed navigation landmark and trigger");
+        };
+        assert_eq!(landmark.role, AccessibilityRole::Navigation);
+        assert_eq!(landmark.name.as_deref(), Some("Main navigation"));
+        assert_eq!(disclosure.parent, Some(landmark.id));
+        assert_eq!(
+            disclosure.role,
+            AccessibilityRole::Disclosure { expanded: false }
+        );
+        assert!(disclosure.focusable && disclosure.pressable);
+
+        let open = frame(
+            Some(Dispatch::NavigationPress(trigger)),
+            Some(&initial.published),
+        );
+        assert_eq!(
+            open.nodes[1].role,
+            AccessibilityRole::Disclosure { expanded: true }
+        );
+        assert_eq!(open.focus, Some(disclosure.id));
+        assert_eq!(open.nodes[2].name.as_deref(), Some("Documentation"));
+        assert_eq!(
+            open.nodes[2].role,
+            AccessibilityRole::Link { current: true }
+        );
+        assert_eq!(open.nodes[2].parent, Some(landmark.id));
+        assert!(open.nodes[2].focusable && open.nodes[2].pressable);
+        assert_eq!(
+            open.published.press_routes.get(&link),
+            Some(&PressRoute::Navigation)
+        );
+        let focused = frame(Some(Dispatch::Focus(link)), Some(&open.published));
+        assert_eq!(focused.focus, Some(open.nodes[2].id));
+        let closed = frame(
+            Some(Dispatch::NavigationPress(link)),
+            Some(&focused.published),
+        );
+        assert_eq!(closed.focus, Some(disclosure.id));
+        assert_eq!(closed.nodes.len(), 2);
+        assert_eq!(
+            *followed.borrow(),
+            Some((
+                NavigationTarget::Link { group: 0, index: 0 },
+                NavigationLink::new("Documentation", "/docs").current(true),
+            ))
+        );
+        assert!(!dispatch_action(
+            &app,
+            Some(Dispatch::NavigationPress(link))
+        ));
+        assert_eq!(app.borrow().focused_node, Some(trigger));
     }
 
     #[test]
