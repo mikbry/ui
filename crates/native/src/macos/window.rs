@@ -17,7 +17,7 @@ mod keys;
 mod text_input;
 pub use accessibility::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
-    AccessibilityRole,
+    AccessibilityRole, AccessibilityValues,
 };
 pub use application::{AppKitApplication, AppKitEvent, AppKitEventRef, AppKitWake};
 pub use text_input::{

@@ -102,11 +102,13 @@ fn keyboard_focus_and_visible_commands_follow_the_retained_bar() {
 
 #[test]
 fn checkbox_press_retires_open_commands_without_losing_the_bar() {
-    use mikui_core::components::Checkbox;
+    use mikui_core::components::{Checkbox, Text};
+    use mikui_runtime::TextVariant;
 
     let core = Mikui::new().child(
         View::new()
             .class("flex flex-col")
+            .child(Text::new("Preferences").variant(TextVariant::Heading4))
             .child(Checkbox::new().indeterminate(true))
             .child(
                 Menubar::new("Commands")
@@ -121,7 +123,7 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
     let initial = frame(&app, None, || {
         app.borrow_mut().set_surface_size(400, 240, 1.0)
     });
-    let checkbox = *initial.checkboxes.keys().next().unwrap();
+    let checkbox = *initial.values.checkboxes.keys().next().unwrap();
     let trigger = named(&initial, "File").id;
     let press = |plan: &Plan, id| {
         let request = plan.published.resolve_action(&app.borrow(), id, Press);
@@ -130,10 +132,11 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
     let opened = frame(&app, Some(&initial), || press(&initial, trigger));
     let command = named(&opened, "Open").id;
     assert_eq!(opened.focus, Some(command));
-    assert_eq!(opened.checkboxes[&checkbox], None);
+    assert_eq!(opened.values.headings[&named(&opened, "Preferences").id], 4);
+    assert_eq!(opened.values.checkboxes[&checkbox], None);
     let toggled = frame(&app, Some(&opened), || press(&opened, checkbox));
     assert_eq!(toggled.focus, Some(checkbox));
-    assert_eq!(toggled.checkboxes[&checkbox], Some(true));
+    assert_eq!(toggled.values.checkboxes[&checkbox], Some(true));
     assert_eq!(named(&toggled, "File").id, trigger);
     assert!(toggled.published.menus.popup.is_none());
     assert!(toggled

@@ -3,8 +3,10 @@ mod combobox;
 pub mod data_table;
 mod menubar;
 pub use menubar::{document_menubar, menubar_section};
+pub mod typography;
 
 use mikui::prelude::*;
+pub use mikui_core::components::Mikui as CoreMikui;
 use mikui_core::components::{
     Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
 };

@@ -82,10 +82,10 @@ pub mod appkit {
     };
     pub use crate::macos::window::{
         AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
-        AccessibilityRole, AppKitApplication, AppKitContentView, AppKitEvent, AppKitEventRef,
-        AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
-        AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
-        AppKitWake, AppKitWindow, WindowMetrics,
+        AccessibilityRole, AccessibilityValues, AppKitApplication, AppKitContentView, AppKitEvent,
+        AppKitEventRef, AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus,
+        AppKitTextGeneration, AppKitTextInputError, AppKitTextInputSession, AppKitTextState,
+        AppKitTextVersion, AppKitWake, AppKitWindow, WindowMetrics,
     };
 }
 

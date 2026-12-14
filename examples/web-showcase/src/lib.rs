@@ -6,15 +6,36 @@ mod resizable;
 mod sidebar;
 #[cfg(target_arch = "wasm32")]
 mod toast;
+#[cfg(target_arch = "wasm32")]
+mod typography;
 
 use showcase_common::create_showcase_ui;
 use wasm_bindgen::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+fn render(core: showcase_common::CoreMikui) -> Result<web_sys::Element, JsValue> {
+    use mikui_web::{document, render::render_tree, WebRendererRegistry};
+    use std::{cell::RefCell, rc::Rc};
+
+    let owner = Rc::new(RefCell::new(core.into_parts().0));
+    let tree = owner.borrow();
+    render_tree(
+        &tree,
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+}
 
 pub fn run_showcase() -> Result<(), JsValue> {
     web_sys::console::log_1(&"mikui: Creating web app...".into());
     mikui::run!(create_showcase_ui, web)?;
     #[cfg(target_arch = "wasm32")]
-    data_table::mount()?;
+    {
+        data_table::mount()?;
+        typography::mount()?;
+    }
     sidebar::mount()?;
     navigation_menu::mount()
 }

@@ -115,7 +115,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
-| Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
+| Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
 
 Qualifications and evidence:
 
@@ -128,10 +128,8 @@ Qualifications and evidence:
   [#689](https://github.com/mikbry/ui/pull/689) (`0940e32b`) adds
   `Text::from_markup` inline formatting for host-sanitized markup in DOM
   and embedded WGPU, with DOM inline tests and WGPU layout/paint tests.
-  These changes retain Button's `Yes` and Typography's `Partial`: a safe
-  inline subset is not a complete typography recipe suite. This update
-  verifies merged source and test coverage; it does not claim a fresh
-  backend test run or change other rows to reflect in-flight PRs.
+  The [Typography recipes](#typography-recipes) below build on that inline
+  subset and update the historical coverage row.
 - **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
@@ -227,6 +225,39 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Typography recipes
+
+The [shared examples](../showcase-common/src/typography.rs) follow the individual
+[pinned Typography samples](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/content/docs/components/radix/typography.mdx)
+in order. Four heading levels precede a paragraph, quotation, treasury table,
+list, inline code, lead, large, small and muted text. The paragraph uses a
+strong run to demonstrate inline emphasis.
+
+- **Native WGPU** — choose **Data display → Typography**. The preview has its
+  own scroll range. The native accessibility snapshot carries heading levels,
+  names and table roles. Slug uses Lato Italic for the quote. Bitmap retains
+  size, spacing and indentation with its single face.
+- **DOM** — choose **Components → Typography**. The browser uses native
+  `h1`–`h4`, `blockquote`, `ul`, `li`, `code`, `small` and table elements.
+  Chrome checks keyboard entry, the accessible outline and layout at
+  1024 and 360 CSS pixels.
+- **Console** — open **Data display → Typography** with Enter. Heading markers
+  convey level without color. Use Up, Down, Page Up, Page Down, Home and End
+  to read the document. Press q or Esc to return or exit the direct preview.
+
+Run the Chrome check after [building web-showcase](../web-showcase/README.md).
+The checks cover the grouped examples. WebGPU canvas and pixel comparison
+against the reference remain separate.
+
+```sh
+cargo run --locked -p components -- typography
+cargo run --locked -p components -- --window-smoke typography
+cargo run --locked -p components --no-default-features -- --window-smoke typography
+cargo build --locked -p console-showcase
+python3 crates/console/tests/typography_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --typography
+```
 
 ### Data Table recipe
 

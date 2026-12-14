@@ -1727,6 +1727,7 @@ dependencies = [
 name = "components"
 version = "0.10.0"
 dependencies = [
+ "mikui-a11y",
  "mikui-core",
  "mikui-runtime",
  "mikui-wgpu",

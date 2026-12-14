@@ -110,6 +110,8 @@ pub enum AccessRole {
     /// A checkable control and its displayed value. Keep new variants at
     /// the end to preserve the indices used by positional serializers.
     Checkbox(AccessChecked),
+    /// Non-interactive heading with its one-based document outline level.
+    Heading(u8),
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -207,7 +209,10 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             ..Default::default()
         },
         NodeKind::Text(text) => AccessSemantics {
-            role: AccessRole::StaticText,
+            role: text
+                .variant
+                .heading_level()
+                .map_or(AccessRole::StaticText, AccessRole::Heading),
             name: non_empty(&text.content),
             ..Default::default()
         },

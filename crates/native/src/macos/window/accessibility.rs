@@ -73,6 +73,15 @@ pub struct AccessibilityNode {
     pub pressable: bool,
 }
 
+/// Additional values for controls and document headings in the same frame.
+#[derive(Default)]
+pub struct AccessibilityValues {
+    /// Checkbox state by button ID. `None` means mixed.
+    pub checkboxes: HashMap<u64, Option<bool>>,
+    /// Outline levels (1–6) by noninteractive static text ID.
+    pub headings: HashMap<u64, u8>,
+}
+
 struct Element(Id);
 impl Drop for Element {
     fn drop(&mut self) {
@@ -97,6 +106,7 @@ struct State {
     // Layout can be announced before reentry interrupts a batch. Keep the
     // value baseline independent so a retry posts only the undelivered suffix.
     checkboxes: HashMap<u64, Option<bool>>,
+    headings: HashMap<u64, u8>,
     delivered_values: HashMap<u64, Option<bool>>,
     geometry: Option<Geometry>,
     announced_geometry: Option<Geometry>,
@@ -331,9 +341,9 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
     } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr()) {
-        // A checkbox's cached AX value can only change through publication.
+        // Checkbox values and heading levels only change through publication.
         return to_objc_bool(with_element(object, |_, state, id| {
-            !state.checkboxes.contains_key(&id)
+            !state.checkboxes.contains_key(&id) && !state.headings.contains_key(&id)
         }));
     } else {
         return to_objc_bool(true);
@@ -579,12 +589,35 @@ impl<'window> AccessibilityAttachment<'window> {
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
+        self.publish_with_values(
+            ticket,
+            nodes,
+            focus,
+            AccessibilityValues {
+                checkboxes,
+                ..Default::default()
+            },
+            bars,
+            popup,
+        )
+    }
+
+    /// Publish headings, checkboxes and menu roles in one transaction.
+    pub fn publish_with_values(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        values: AccessibilityValues,
+        bars: &[u64],
+        popup: Option<u64>,
+    ) -> bool {
         // Notification callbacks can invalidate or detach this candidate.
         // Keep its element transaction exclusive until that reentry is reviewed.
         let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
             return false;
         };
-        let published = self.publish_candidate(ticket, nodes, focus, checkboxes, bars, popup);
+        let published = self.publish_candidate(ticket, nodes, focus, values, bars, popup);
         self.publication
             .state
             .borrow_mut()
@@ -597,10 +630,14 @@ impl<'window> AccessibilityAttachment<'window> {
         ticket: AccessibilityGeneration,
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
-        checkboxes: HashMap<u64, Option<bool>>,
+        values: AccessibilityValues,
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
+        let AccessibilityValues {
+            checkboxes,
+            headings,
+        } = values;
         if !self.is_current(&ticket) {
             return false;
         }
@@ -614,6 +651,9 @@ impl<'window> AccessibilityAttachment<'window> {
         let mut roles = HashMap::new();
         for node in &nodes {
             let [_, _, width, height] = node.bounds;
+            if headings.contains_key(&node.id) && (node.focusable || node.pressable) {
+                return false;
+            }
             if node.id == 0
                 || !node.bounds.iter().all(|v| v.is_finite())
                 || width <= 0.0
@@ -634,6 +674,11 @@ impl<'window> AccessibilityAttachment<'window> {
             .keys()
             .any(|id| roles.get(id) != Some(&AccessibilityRole::Button))
         {
+            return false;
+        }
+        if headings.iter().any(|(id, level)| {
+            roles.get(id) != Some(&AccessibilityRole::StaticText) || !(1..=6).contains(level)
+        }) {
             return false;
         }
         // Stage new objects before touching the native child lists.
@@ -674,6 +719,9 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::Group | AccessibilityRole::Navigation => {
                         NSAccessibilityGroupRole
                     }
+                    AccessibilityRole::StaticText if headings.contains_key(&node.id) => {
+                        ns_string("AXHeading")
+                    }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
                     AccessibilityRole::Button if checkboxes.contains_key(&node.id) => {
                         NSAccessibilityCheckBoxRole
@@ -691,6 +739,11 @@ impl<'window> AccessibilityAttachment<'window> {
                         sel("numberWithInt:"),
                         checked.map_or(2, i32::from),
                     );
+                    send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
+                }
+                if let Some(&level) = headings.get(&node.id) {
+                    let value: Id =
+                        send1(class("NSNumber"), sel("numberWithInt:"), i32::from(level));
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
                 }
                 if node.role == AccessibilityRole::Navigation {
@@ -715,7 +768,9 @@ impl<'window> AccessibilityAttachment<'window> {
                     );
                 }
                 if let Some(name) = &node.name {
-                    let selector = if node.role == AccessibilityRole::StaticText {
+                    let selector = if node.role == AccessibilityRole::StaticText
+                        && !headings.contains_key(&node.id)
+                    {
                         "setAccessibilityValue:"
                     } else {
                         "setAccessibilityLabel:"
@@ -778,7 +833,9 @@ impl<'window> AccessibilityAttachment<'window> {
                 (*state.delivered_values.get(&node.id)? != checked).then_some((node.id, checked))
             })
             .collect();
-        let layout_changed = state.announce_layout(checkboxes);
+        let levels_changed = state.headings != headings;
+        state.headings = headings;
+        let layout_changed = state.announce_layout(checkboxes) || levels_changed;
         drop(state);
         if layout_changed {
             unsafe {

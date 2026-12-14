@@ -1565,9 +1565,7 @@ fn walk_children(
             NodeKind::Text(t) => {
                 let content = t.content.clone();
                 let line = match t.variant {
-                    TextVariant::Heading1 | TextVariant::Heading2 | TextVariant::Heading3 => {
-                        Line::Heading(content)
-                    }
+                    variant if variant.heading_level().is_some() => Line::Heading(content),
                     TextVariant::Caption | TextVariant::Label => Line::Muted(content),
                     TextVariant::Body | TextVariant::Code => Line::Body(content),
                     _ => Line::Body(content),

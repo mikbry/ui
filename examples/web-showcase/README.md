@@ -29,6 +29,16 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Typography
+
+Choose **Components → Typography** to open the [shared typography examples](../shadcn-parity/README.md#typography-recipes).
+After building the showcase, run the keyboard, HTML, accessibility and narrow
+layout checks from the repository root with Node 22+ and Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --typography
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.

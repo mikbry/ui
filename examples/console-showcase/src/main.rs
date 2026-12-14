@@ -3,10 +3,14 @@ mod navigation_menu;
 mod resizable;
 mod sidebar;
 mod toast;
+mod typography;
 
 use showcase_common::create_showcase_ui_with_section;
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--typography") {
+        return typography::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("--data-table") {
         return data_table::run();
     }
@@ -28,7 +32,9 @@ fn main() -> std::io::Result<()> {
 
     println!("mikui: Creating console app...");
     mikui::run!(
-        || create_showcase_ui_with_section(Some(data_table::section())),
+        || create_showcase_ui_with_section(Some(
+            data_table::section().child(typography::launcher())
+        )),
         console
     )
 }

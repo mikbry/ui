@@ -7,7 +7,7 @@ use mikui_a11y::native::{
 };
 use mikui_native::appkit::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
-    AppKitWindow,
+    AccessibilityValues, AppKitWindow,
 };
 use mikui_runtime::{
     AccessChecked, AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx,
@@ -55,12 +55,10 @@ struct Published {
     menus: menus::Projection,
 }
 
-type CheckboxValues = HashMap<u64, Option<bool>>;
-
 struct Plan {
     published: Published,
     nodes: Vec<AccessibilityNode>,
-    checkboxes: CheckboxValues,
+    values: AccessibilityValues,
     focus: Option<u64>,
 }
 
@@ -69,7 +67,7 @@ impl Plan {
         self,
         app: &RefCell<WgpuApp>,
         presented: bool,
-        publish: impl FnOnce(Vec<AccessibilityNode>, Option<u64>, CheckboxValues) -> bool,
+        publish: impl FnOnce(Vec<AccessibilityNode>, Option<u64>, AccessibilityValues) -> bool,
     ) -> Option<Published> {
         if !presented
             || !app
@@ -79,7 +77,7 @@ impl Plan {
         {
             return None;
         }
-        publish(self.nodes, self.focus, self.checkboxes).then_some(self.published)
+        publish(self.nodes, self.focus, self.values).then_some(self.published)
     }
 }
 
@@ -253,8 +251,8 @@ impl<'window> AppKitAccessibility<'window> {
             let attachment = attachment.expect("frame has an accessibility lease");
             let bars = plan.published.menus.bars.clone();
             let popup = plan.published.menus.popup;
-            if let Some(next) = plan.publish(app, result.presented, |nodes, focus, checkboxes| {
-                attachment.publish_with_controls(generation, nodes, focus, checkboxes, &bars, popup)
+            if let Some(next) = plan.publish(app, result.presented, |nodes, focus, values| {
+                attachment.publish_with_values(generation, nodes, focus, values, &bars, popup)
             }) {
                 *published = Some(next);
                 result.published = true;
@@ -429,7 +427,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             press: focus_routes.contains(&node.id) && press_routes.contains_key(&node.id),
         })
         .ok()?;
-    let (mut nodes, mut focus, checkboxes) = native_nodes(app, tree, &walk, snapshot);
+    let (mut nodes, mut focus, values) = native_nodes(app, tree, &walk, snapshot);
     let menus = menus::Projection::project(
         app,
         &walk,
@@ -447,7 +445,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             menus,
         },
         nodes,
-        checkboxes,
+        values,
         focus,
     })
 }
@@ -511,8 +509,8 @@ fn native_nodes(
     tree: &AppTree,
     walk: &WalkSnapshot,
     snapshot: &NativeSnapshot,
-) -> (Vec<AccessibilityNode>, Option<u64>, CheckboxValues) {
-    let mut checkboxes = CheckboxValues::new();
+) -> (Vec<AccessibilityNode>, Option<u64>, AccessibilityValues) {
+    let mut values = AccessibilityValues::default();
     let ui_scale = f64::from(app.ui_scale());
     let panel = app.sidebar.as_ref().map(|sidebar| sidebar.panel);
     let mut nodes = Vec::new();
@@ -538,7 +536,9 @@ fn native_nodes(
             {
                 AccessibilityRole::Group
             }
-            (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (NodeKind::Text(_), AccessRole::StaticText | AccessRole::Heading(_)) => {
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
             (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
                 AccessibilityRole::Button
@@ -558,10 +558,15 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks and checkboxes to their nearest published group.
+        // Lift menu bars, landmarks, headings and checkboxes to their nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
-        if menu_bar || matches!(node.role, AccessRole::Navigation | AccessRole::Checkbox(_)) {
+        if menu_bar
+            || matches!(
+                node.role,
+                AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::Heading(_)
+            )
+        {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -595,7 +600,10 @@ fn native_nodes(
                 AccessChecked::Checked => Some(true),
                 AccessChecked::Mixed => None,
             };
-            checkboxes.insert(id, checked);
+            values.checkboxes.insert(id, checked);
+        }
+        if let AccessRole::Heading(level) = node.role {
+            values.headings.insert(id, level);
         }
         let focusable = node.actions.contains(&NativeAction::Focus);
         if node.id == snapshot.focus && focusable {
@@ -619,7 +627,7 @@ fn native_nodes(
             pressable: node.actions.contains(&NativeAction::Press),
         });
     }
-    (nodes, focus, checkboxes)
+    (nodes, focus, values)
 }
 
 #[cfg(test)]
@@ -854,6 +862,24 @@ mod tests {
     }
 
     #[test]
+    fn scrolled_heading_preserves_its_level_and_name_without_a_focus_route() {
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "w-64 h-48").unwrap();
+        tree.push_text(scroll, "Été 東京", TextVariant::Heading4, "text-xl")
+            .unwrap();
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let plan = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let heading = &plan.nodes[0];
+        assert_eq!(plan.values.headings[&heading.id], 4);
+        assert_eq!(heading.name.as_deref(), Some("Été 東京"));
+        assert!(!heading.focusable && !heading.pressable);
+    }
+
+    #[test]
     fn bounded_publication_uses_walk_geometry_and_executable_routes() {
         let mut tree = AppTree::new();
         let group = tree.push_view(tree.root(), "w-64 h-48").unwrap();
@@ -961,7 +987,7 @@ mod tests {
                 first.nodes
             );
         };
-        assert_eq!(first.checkboxes[&checkbox.id], None);
+        assert_eq!(first.values.checkboxes[&checkbox.id], None);
         assert_eq!(checkbox.parent, Some(group.id));
         assert!(checkbox.focusable && checkbox.pressable);
         assert!(!disabled.enabled && !disabled.pressable && !disabled.focusable);
@@ -989,7 +1015,7 @@ mod tests {
         let after = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
         assert_eq!(after.focus, Some(checkbox.id));
         assert_eq!(after.nodes[1].id, checkbox.id);
-        assert_eq!(after.checkboxes[&checkbox.id], Some(false));
+        assert_eq!(after.values.checkboxes[&checkbox.id], Some(false));
         let core = app.borrow().core().unwrap().clone();
         core.borrow_mut()
             .tree_mut()
@@ -1251,7 +1277,7 @@ mod tests {
         let toggled = frame(Some(&moved), Some((pinned, Press)));
         assert_eq!(toggled.focus, Some(pinned));
         assert_eq!(control(&toggled, "Pinned"), pinned);
-        assert_eq!(toggled.checkboxes[&pinned], Some(true));
+        assert_eq!(toggled.values.checkboxes[&pinned], Some(true));
         let refocused = frame(Some(&toggled), Some((close, Focus)));
         assert_eq!(refocused.focus, Some(close));
         let closed = frame(Some(&refocused), Some((close, Press)));
@@ -1287,7 +1313,7 @@ mod tests {
         assert!(core.borrow_mut().tree_mut().set_opacity(scope, 0.0));
         let masked = frame(Some(&reopened), None);
         let returned = control(&masked, "Pinned");
-        assert_eq!(masked.checkboxes[&returned], Some(true));
+        assert_eq!(masked.values.checkboxes[&returned], Some(true));
         assert_ne!(returned, pinned);
         core.borrow_mut().tree_mut().remove_node(scope);
         assert!(masked
