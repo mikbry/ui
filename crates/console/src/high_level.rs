@@ -7,7 +7,7 @@
 //! observes them.
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::command::CommandKey;
@@ -27,6 +27,7 @@ use crate::components::{
 use crate::renderer::frame::{FrameOutput, StyledFrame};
 use crate::renderer::{ConsoleRenderer, RetainedPresenter};
 
+mod menubar;
 #[cfg(test)]
 mod retained_tests;
 
@@ -81,6 +82,7 @@ pub struct Mikui {
     /// that method's own doc for why a resize must end the edit session.
     editing: bool,
     retained_layout: Option<RetainedLayout>,
+    menubars: menubar::Menubars,
 }
 
 impl Mikui {
@@ -95,6 +97,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            menubars: menubar::Menubars::default(),
         })
     }
 
@@ -113,6 +116,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            menubars: menubar::Menubars::default(),
         })
     }
 
@@ -123,7 +127,7 @@ impl Mikui {
     }
 
     pub fn run(self) -> std::io::Result<()> {
-        self.run_with_output(false)
+        self.run_with_output(false, None)
     }
 
     /// Run with retained terminal rows. Unchanged frames write no bytes.
@@ -143,10 +147,14 @@ impl Mikui {
     /// The session owns stdout; callbacks that print to it must use `run`
     /// instead, since external writes cannot be detected by the presenter.
     pub fn run_retained(self) -> std::io::Result<()> {
-        self.run_with_output(true)
+        self.run_with_output(true, None)
     }
 
-    fn run_with_output(mut self, retained: bool) -> std::io::Result<()> {
+    fn run_with_output(
+        mut self,
+        retained: bool,
+        navigation: Option<menubar::NavigationReceiver>,
+    ) -> std::io::Result<()> {
         self.retained_layout = retained.then(RetainedLayout::default);
         self.build_layout();
 
@@ -183,7 +191,7 @@ impl Mikui {
 
         // Each session gets its own history. Cleanup also runs after errors.
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let result = self.run_session(presenter);
+        let result = self.run_session(presenter, navigation);
         let cleanup = self.app.renderer().leave_alt_screen();
         result.and(cleanup)
     }
@@ -191,6 +199,7 @@ impl Mikui {
     fn run_session(
         &mut self,
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
+        mut navigation: Option<menubar::NavigationReceiver>,
     ) -> std::io::Result<()> {
         loop {
             let current_size = self.app.renderer().size();
@@ -207,7 +216,13 @@ impl Mikui {
                 self.render(true)?;
             }
 
-            let evt = event::read()?;
+            let evt = match menubar::read_input(&mut navigation)? {
+                menubar::SessionInput::Terminal(event) => event,
+                menubar::SessionInput::Navigation(key) => {
+                    self.handle_navigation_key(&key);
+                    continue;
+                }
+            };
             match evt {
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
                 // on platforms that support them (Windows in particular) —
@@ -217,6 +232,7 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                Event::Key(key) if !self.editing && self.handle_menubar_terminal_key(key) => {}
                 // #582: a `CommandQuery` row in edit mode takes Up/Down
                 // *and* Enter for its own list-navigation purposes
                 // (move/confirm the highlighted item, not the global
@@ -1137,6 +1153,8 @@ impl Mikui {
         if self.sync_hover_cards() {
             self.build_layout_pass();
         }
+        let focused = self.selected_menubar();
+        self.menubars.sync(self.core.tree(), &self.layout, focused);
     }
 
     fn build_layout_pass(&mut self) {
@@ -1317,6 +1335,7 @@ impl Mikui {
         let editing = self.editing;
         let (width, height) = (usize::from(size.0), usize::from(size.1));
         let mut current_row: u16 = 2;
+        let mut menubar_popup = None;
         for line in &self.layout {
             match line {
                 Line::Heading(_)
@@ -1408,6 +1427,22 @@ impl Mikui {
                         )?;
                         current_row += 1;
                     }
+                }
+                Line::Menubar {
+                    node,
+                    index,
+                    dimmed,
+                } => {
+                    if current_row < size.1.saturating_sub(1) {
+                        if let Some(bar) = self.menubars.get(*node) {
+                            let focused = *index == Some(self.app.selected_index());
+                            menubar::render_bar(bar, focused, *dimmed, width, current_row, output)?;
+                            if focused && bar.open_menu().is_some() {
+                                menubar_popup = Some((bar, *dimmed, current_row));
+                            }
+                        }
+                    }
+                    current_row += 1;
                 }
                 Line::MenuListItem(index) => {
                     if let Some(Selectable::MenuItem(item)) = self.selectables.get(*index) {
@@ -1675,17 +1710,28 @@ impl Mikui {
             }
         }
 
+        let instr_y = if menubar_popup.is_some() {
+            height.saturating_sub(1)
+        } else {
+            height.saturating_sub(1).min(current_row as usize + 2)
+        };
+        if let Some((bar, dimmed, row)) = menubar_popup {
+            menubar::render_popup(bar, dimmed, width, row, instr_y as u16, output)?;
+        }
+
         if interactive {
-            let instructions = footer_instructions(
-                editing,
-                self.selected_is_textarea(),
-                !self.selectables.is_empty(),
-                self.selected_is_adjustable(),
-                self.has_scroll_area(),
-                self.scroll_area_count,
-                width,
-            );
-            let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
+            let instructions = match self.selected_menubar().and_then(|id| self.menubars.get(id)) {
+                Some(bar) => menubar::instructions(bar, width),
+                None => footer_instructions(
+                    editing,
+                    self.selected_is_textarea(),
+                    !self.selectables.is_empty(),
+                    self.selected_is_adjustable(),
+                    self.has_scroll_area(),
+                    self.scroll_area_count,
+                    width,
+                ),
+            };
             output.print_footer(instr_y as u16, &instructions)?;
         }
 
@@ -1885,6 +1931,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::Spacer
         | Line::Button(_)
         | Line::MenuListItem(_)
+        | Line::Menubar { .. }
         | Line::TextField(_)
         | Line::Toggle(_)
         | Line::Checkbox(_)
