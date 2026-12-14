@@ -11,6 +11,8 @@ limits cannot fill 100%. It clamps a finite initial primary share to the
 range allowed by both panels. A non-finite initial share requests 50% before
 clamping. The secondary share always follows from the primary, so the two
 sizes total 100%. A split with a single feasible size is valid.
+The host can persist `sizes()` and supply the saved primary share when
+constructing the model again.
 
 ## DOM
 
@@ -36,10 +38,38 @@ lets each panel scroll its own overflow.
   retains its DOM identity and native state. Dropping the owner releases
   capture, removes its event listeners and detaches the split.
 
-The shadcn/ui recipe supports arbitrary panel groups and additional options.
-Mikui's bounded API covers two panes with percentage sizing. Automatic
-persistence, collapsible panels, multiple dividers in a group, and native
-WGPU or Console projections are outside this delivery.
-
 Both orientations are available in the normal
 [web showcase](../examples/web-showcase/README.md).
+
+## Native WGPU
+
+Retain a `mikui_wgpu::components::WgpuResizable<P>` alongside the two
+panel contents. `P` identifies the pointer for the lifetime of its gesture.
+The host sets the group's logical bounds and effective ancestor clip, then
+calls `paint` with a callback for the visible panels. The callback receives
+the full panel bounds. Use `regions().panel_clips` to clip descendant hits
+to the same visible area used by paint.
+
+- Use the visible divider in the host's focus order. The focused divider
+  handles its axis arrows, Home and End. The host handles Tab, modifiers,
+  and ownership of matching key releases.
+- Offer primary presses to the divider before overlapping descendant hits.
+  An accepted pointer keeps moving the divider outside its hit region.
+  Release commits the split. Cancellation, focus loss, a geometry change,
+  or unmount rolls back an unfinished drag.
+- Convert physical coordinates to logical pixels with the same OS and UI
+  scale used by the scene. The divider takes 24 logical pixels along the
+  main axis. The shared percentages divide the remaining space and persist
+  across viewport resizes.
+- Horizontal RTL reverses placement, drag direction and Left/Right. The
+  content callback always receives primary then secondary in logical order.
+
+Run both orientations in a native window using
+`cargo run -p mikui-wgpu --locked --example resizable`. Pass `-- --rtl`
+or `-- --ui-scale=1.25` to exercise those settings.
+
+Test the example's real-adapter readback with
+`cargo test -p mikui-wgpu --locked --example resizable --features offscreen -- --ignored`.
+Add `--no-default-features` for the bitmap lane. On macOS, both tests
+require Metal. Pass `-- --window-smoke` to the window example for its
+redraw check.
