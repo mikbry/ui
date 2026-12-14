@@ -1660,6 +1660,16 @@ fn walk_children(
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
                 push_menu_list_lines(props, layout, selectables, opacity, area_id, *child_id);
             }
+            NodeKind::Custom { type_name, props }
+                if matches!(type_name.as_str(), "kbd" | "kbd_group") =>
+            {
+                let text = kbd_text(props);
+                if !text.is_empty() {
+                    layout.push(
+                        row_style.apply(Line::Body(clamp_line_width(text, stats.term_width))),
+                    );
+                }
+            }
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
                 push_badge_line(props, layout, opacity);
             }
@@ -2746,6 +2756,15 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     }
 }
 
+fn kbd_text(props: &serde_json::Value) -> String {
+    use mikui_core::components::kbd;
+    let separator = kbd::separator(props).unwrap_or("+");
+    let keys = kbd::labels(props)
+        .map(|key| format!("[{key}]"))
+        .collect::<Vec<_>>();
+    sanitize_cell_text(&keys.join(&format!(" {separator} ")))
+}
+
 /// The plain (unstyled) single-line text a `"badge"`/`"toggle"`/
 /// `"slider"`/`"segmented_select"`/`"menu_list"` `NodeKind::Custom` node
 /// renders as — `None` for any other `type_name`, so a caller can fall
@@ -2762,6 +2781,7 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
 /// risk applies the moment a second caller needs the same text).
 pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value) -> Option<String> {
     match type_name {
+        "kbd" | "kbd_group" => Some(kbd_text(props)),
         "badge" => Some(
             props
                 .get("label")
@@ -3443,6 +3463,30 @@ mod tests {
         assert_eq!(
             layout,
             vec![Line::Body("visible".to_string()), Line::Spacer]
+        );
+    }
+
+    #[test]
+    fn keyboard_chords_are_literal_nonselectable_rows() {
+        use mikui_core::components::{Kbd, KbdGroup};
+        let app = Mikui::new()
+            .child(Kbd::new("Enter"))
+            .child(KbdGroup::new().key("⌘").key("⇧").key("A"))
+            .child(KbdGroup::new().key("Ctrl").key("+").separator("then"))
+            .child(KbdGroup::new());
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            40,
+        );
+        assert!(selectables.is_empty());
+        assert_eq!(
+            layout,
+            ["[Enter]", "[⌘] + [⇧] + [A]", "[Ctrl] then [+]"].map(|s| Line::Body(s.into()))
         );
     }
 

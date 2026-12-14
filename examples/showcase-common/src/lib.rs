@@ -1,6 +1,8 @@
 #[cfg(feature = "web")]
 mod combobox;
 pub mod data_table;
+pub mod kbd;
+pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 pub use menubar::{document_menubar, menubar_section};
 
