@@ -189,14 +189,13 @@ impl GeometryCache {
             }
             (batch.streams.upload(device), None)
         };
-        let layout = FrameLayout::new(&mut batch.glyphs, &batch.paint, binding_limit);
         Some(UploadedBatch {
             geometry,
             glyphs: batch.glyphs,
             instance_count: batch.instance_count,
             paint: batch.paint,
             uploaded_bytes,
-            layout,
+            binding_limit,
             arena,
         })
     }
@@ -216,7 +215,7 @@ pub(super) struct FrameLayout {
 }
 
 impl FrameLayout {
-    fn new(glyphs: &mut [GpuGlyph], paint: &[u32], binding_limit: u64) -> Self {
+    pub(super) fn new(glyphs: &mut [GpuGlyph], paint: &[u32], binding_limit: u64) -> Self {
         let payload = frame_bytes(glyphs, paint);
         let header = if (payload + size_of::<GpuViewport>()) as u64 <= binding_limit {
             size_of::<GpuViewport>()
@@ -247,7 +246,7 @@ pub(super) struct UploadedBatch {
     pub instance_count: u32,
     pub paint: Vec<u32>,
     pub uploaded_bytes: u64,
-    pub layout: FrameLayout,
+    pub binding_limit: u64,
     pub arena: Option<ArenaAllocation>,
 }
 

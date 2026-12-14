@@ -80,8 +80,10 @@ pub use mikui_vector2d::{
 
 use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 
+mod draw_list;
 mod geometry;
 mod gradient;
+pub use draw_list::{PreparedSlugList, SlugDrawList, SlugRun};
 pub use geometry::GeometryCacheStats;
 pub use gradient::{svg_path_paints, GradientUnits, PlacedGradientPath};
 
@@ -828,6 +830,18 @@ impl SlugAdapter {
         paints: &[PathPaint],
         rotation: f32,
     ) -> Option<PreparedSlug> {
+        let batch = self.pack_path_paints(device, queue, device_pixel_ratio, paints, rotation);
+        self.prepare_batch(device, viewport_px, batch)
+    }
+
+    fn pack_path_paints(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        device_pixel_ratio: f32,
+        paints: &[PathPaint],
+        rotation: f32,
+    ) -> Option<geometry::UploadedBatch> {
         if !rotation.is_finite() {
             return None;
         }
@@ -837,13 +851,12 @@ impl SlugAdapter {
             placed.rotation = rotation;
             Some(placed)
         }));
-        let batch = cache.prepare(
+        cache.prepare(
             device,
             queue,
             device_pixel_ratio,
             placed.iter().map(|(glyph, paint)| (glyph, paint.as_ref())),
-        );
-        self.prepare_batch(device, viewport_px, batch)
+        )
     }
 
     /// Prepare paints in scene order, using analytic coverage for eligible
@@ -931,13 +944,14 @@ impl SlugAdapter {
     ) -> Option<PreparedSlug> {
         let geometry::UploadedBatch {
             geometry,
-            glyphs,
+            mut glyphs,
             instance_count,
             paint,
             uploaded_bytes,
-            layout,
+            binding_limit,
             arena,
         } = batch?;
+        let layout = geometry::FrameLayout::new(&mut glyphs, &paint, binding_limit);
         // Both bindings start at zero, avoiding device-specific offset padding.
         let viewport = GpuViewport {
             size: viewport_px,
@@ -1061,6 +1075,21 @@ impl SlugAdapter {
         prepared: &PreparedSlug,
         clip_mask_bind_group: &wgpu::BindGroup,
     ) {
+        self.draw_clipped_instances(
+            pass,
+            prepared,
+            clip_mask_bind_group,
+            0..prepared.instance_count,
+        );
+    }
+
+    fn draw_clipped_instances(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        prepared: &PreparedSlug,
+        clip_mask_bind_group: &wgpu::BindGroup,
+        instances: std::ops::Range<u32>,
+    ) {
         let PreparedResources::Slug { bind_group, .. } = &prepared.resources else {
             self.draw_quadratic(pass, prepared);
             return;
@@ -1071,7 +1100,7 @@ impl SlugAdapter {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.set_bind_group(1, clip_mask_bind_group, &[]);
-        pass.draw(0..6, 0..prepared.instance_count);
+        pass.draw(0..6, instances);
         self.geometry
             .lock()
             .unwrap()
