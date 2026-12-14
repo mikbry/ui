@@ -127,7 +127,9 @@ impl LinuxAccessibility {
         self
     }
 
-    /// Pump a bounded batch of GIO requests. Keep any earlier host deadline.
+    /// Run up to 32 nonblocking GLib iterations, admitting at most one action.
+    /// Each iteration may dispatch multiple ready sources at the highest
+    /// priority. Keep any earlier host deadline.
     pub fn poll(&mut self, events: &ActiveEventLoop) {
         let accept =
             self.generation.is_some() && self.owner.inbox.lock().unwrap().pending.is_none();

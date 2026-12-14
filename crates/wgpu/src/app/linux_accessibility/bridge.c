@@ -1,5 +1,5 @@
 // GIO owns transport, authentication, introspection and signature validation.
-// All callbacks run on a private GMainContext, only during mikui_atspi_poll.
+// The owner dispatches the private GMainContext during poll and final close.
 // Resolve paths against the current frame on every call, never cache a Node
 // in GIO. The owner swaps frames and tears down outside context dispatch.
 #include <gio/gio.h>
@@ -17,6 +17,7 @@
 #define COMPONENT ATSPI_DBUS_INTERFACE_COMPONENT
 #define ACTION ATSPI_DBUS_INTERFACE_ACTION
 #define EQ(a,b) (strcmp((a), (b)) == 0)
+#define POLL_ITERATIONS 32
 
 #define PROP(name,type) "<property name='" name "' type='" type "' access='read'/>"
 #define IN(type) "<arg type='" type "' direction='in'/>"
@@ -76,6 +77,7 @@ typedef struct Node {
 typedef struct {
     GMainContext *context;
     GDBusConnection *connection;
+    GDBusProxy *registry;
     GDBusNodeInfo *info;
     guint registration, cache_registration;
     GVariant *desktop;
@@ -83,7 +85,7 @@ typedef struct {
     int app_id;
     GHashTable *frame, *next;
     GPtrArray *order, *next_order;
-    gboolean accept;
+    gboolean accept, closing, closed;
     int request;
     uint64_t target;
 } Bus;
@@ -246,7 +248,17 @@ static gboolean set_property(GDBusConnection *connection, const char *sender, co
                              const char *interface, const char *key, GVariant *value,
                              GError **error, gpointer data) {
     Bus *bus = data;
-    // Application.Id is the only writable property in the schema.
+    // GIO tracks NameOwnerChanged on this same context, including activation
+    // by Embed. The desktop reference is not proof of the sender's identity.
+    g_autofree char *owner = bus->registry ? g_dbus_proxy_get_name_owner(bus->registry) : NULL;
+    if (bus->closing || bus->closed || connection != bus->connection || !owner || !sender ||
+        !g_dbus_is_unique_name(sender) || !EQ(sender, owner) ||
+        g_strcmp0(path, ROOT) || g_strcmp0(interface, APPLICATION) || g_strcmp0(key, "Id") ||
+        !value || !g_variant_is_of_type(value, G_VARIANT_TYPE_INT32)) {
+        g_set_error_literal(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
+                            "Only the registry may assign Application.Id");
+        return FALSE;
+    }
     bus->app_id = g_variant_get_int32(value);
     return TRUE;
 }
@@ -273,7 +285,7 @@ static GVariant *state(Node *node) {
 }
 
 static GVariant *request(Bus *bus, Node *node, int action, gboolean supported) {
-    gboolean accepted = supported && bus->accept && !bus->request;
+    gboolean accepted = supported && !bus->closing && bus->accept && !bus->request;
     if (accepted) {
         bus->target = node->id;
         bus->request = action;
@@ -394,11 +406,35 @@ static const GDBusInterfaceVTable *dispatch(GDBusConnection *connection, const c
     return &vtable;
 }
 
-int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
-    bus->accept = accept;
+static void connection_closed(GDBusConnection *connection, gboolean vanished,
+                              GError *error, gpointer data) {
+    Bus *bus = data;
+    bus->closed = TRUE;
+    bus->accept = FALSE;
     bus->request = 0;
-    for (int i = 0; i < 32 && !bus->request; i++)
-        if (!g_main_context_iteration(bus->context, FALSE)) break;
+}
+
+static void own_connection(Bus *bus, GDBusConnection *connection) {
+    bus->connection = connection;
+    // Install before the first poll: the peer may initiate shutdown.
+    g_signal_connect(connection, "closed", G_CALLBACK(connection_closed), bus);
+}
+
+static void dispatch_pending(Bus *bus) {
+    // One iteration can dispatch every ready source of the highest priority.
+    // request() enforces the single action slot even within that iteration.
+    for (int i = 0; i < POLL_ITERATIONS && !bus->request; i++) {
+        // Only teardown waits, and only for GIO's one-shot closed signal.
+        // An empty context can race the worker posting that signal.
+        gboolean wait = bus->closing && !bus->closed;
+        if (!g_main_context_iteration(bus->context, wait) && !wait) break;
+    }
+}
+
+int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
+    bus->accept = accept && !bus->closed;
+    bus->request = 0;
+    dispatch_pending(bus);
     bus->accept = FALSE;
     *id = bus->target;
     return bus->request;
@@ -411,19 +447,30 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
 }
 
 void mikui_atspi_close(Bus *bus) {
+    bus->closing = TRUE;
+    bus->accept = FALSE;
+    bus->request = 0;
     if (bus->cache_registration)
         g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
     if (bus->registration)
         g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
     if (bus->desktop) {
         g_autoptr(GVariant) result = socket_call(bus, "Unembed", G_VARIANT_TYPE_UNIT);
-        g_variant_unref(bus->desktop);
     }
     if (bus->connection) {
         g_dbus_connection_close_sync(bus->connection, NULL, NULL);
+        g_clear_object(&bus->registry);
+        // close_sync finishes transport shutdown on a different context.
+        // The queued closed signal still owns the connection, which in turn
+        // owns our context. With ingress cut off, dispatch the remaining
+        // subtree lookups and their deferred calls, then release backing data.
+        // Cap the drain even if a source keeps returning G_SOURCE_CONTINUE.
+        dispatch_pending(bus);
+        g_signal_handlers_disconnect_by_data(bus->connection, bus);
         g_object_unref(bus->connection);
     }
     g_main_context_unref(bus->context);
+    g_clear_pointer(&bus->desktop, g_variant_unref);
     g_clear_pointer(&bus->info, g_dbus_node_info_unref);
     g_clear_pointer(&bus->order, g_ptr_array_unref);
     g_clear_pointer(&bus->frame, g_hash_table_unref);
@@ -431,7 +478,7 @@ void mikui_atspi_close(Bus *bus) {
     g_free(bus);
 }
 
-static GDBusConnection *connect_bus(void) {
+static GDBusConnection *connect_bus(GMainContext *context) {
     const char *address = g_getenv("AT_SPI_BUS_ADDRESS");
     g_autoptr(GVariant) result = NULL;
     if (!address || !*address) {
@@ -443,9 +490,20 @@ static GDBusConnection *connect_bus(void) {
         if (!result) return NULL;
         g_variant_get(result, "(&s)", &address);
     }
-    return g_dbus_connection_new_for_address_sync(address,
+    // Never bind the process-wide session bus to the attachment's context.
+    g_main_context_push_thread_default(context);
+    GDBusConnection *connection = g_dbus_connection_new_for_address_sync(address,
         G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
         NULL, NULL, NULL);
+    g_main_context_pop_thread_default(context);
+    return connection;
+}
+
+static GDBusProxy *registry_proxy(GDBusConnection *connection) {
+    return g_dbus_proxy_new_sync(connection,
+        G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES | G_DBUS_PROXY_FLAGS_DO_NOT_CONNECT_SIGNALS |
+        G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL, REGISTRY, ROOT,
+        ATSPI_DBUS_INTERFACE_SOCKET, NULL, NULL);
 }
 
 Bus *mikui_atspi_connect(const char *title) {
@@ -458,9 +516,12 @@ Bus *mikui_atspi_connect(const char *title) {
     bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
     mikui_atspi_begin(bus);
     mikui_atspi_commit(bus);
+    GDBusConnection *connection = connect_bus(bus->context);
+    if (connection) own_connection(bus, connection);
     g_main_context_push_thread_default(bus->context);
-    bus->connection = connect_bus();
     if (bus->connection && bus->info)
+        bus->registry = registry_proxy(bus->connection);
+    if (bus->registry)
         bus->registration = g_dbus_connection_register_subtree(bus->connection, BASE,
             &subtree, G_DBUS_SUBTREE_FLAGS_DISPATCH_TO_UNENUMERATED_NODES, bus, NULL, NULL);
     static const GDBusInterfaceVTable cache = { .method_call = method_call };

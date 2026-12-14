@@ -20,9 +20,13 @@ create the renderer on `owner.window()`, and forward window events. Use
 `redraw` for every presentation and return true only for the frame actually
 presented. Call `change` for host edits or `invalidate` before editing the
 core through another reference. In `about_to_wait`, call `poll` to service the
-private GLib context. It handles a bounded batch and schedules the next
-poll within 16 ms unless the host already polls or wakes sooner. Drop the
-attachment on close or destruction before releasing the window.
+private GLib context. Each poll runs up to 32 nonblocking
+[iterations](https://docs.gtk.org/glib/method.MainContext.iteration.html)
+and admits at most one Focus or Press. An iteration can dispatch all ready
+sources at the highest ready priority. Callback count and elapsed time have
+no fixed bound. The host schedules the next poll within 16 ms unless it
+already polls or wakes sooner. Drop the attachment on close or destruction
+before releasing the window.
 
 GIO discovers the accessibility bus via `org.a11y.Bus.GetAddress` on the
 session bus or uses an explicit `AT_SPI_BUS_ADDRESS`. The bridge opens a
@@ -30,8 +34,19 @@ private connection per attachment. It exports the application root, the
 [accessible subtree](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Accessible.html)
 and the [bulk cache](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Cache.html)
 before calling `org.a11y.atspi.Socket.Embed`. Attachment fails if registration
-fails. Closing fences the inbox, unregisters the objects, calls `Unembed`
-and closes the connection. A new attachment has a different bus identity.
+fails. Only the current unique owner of `org.a11y.atspi.Registry` may set
+the application root's signed 32-bit `Application.Id`. A GIO proxy tracks
+ownership changes on the private context. Other clients can still read
+the ID, navigate the tree and invoke supported actions.
+
+Closing fences actions and writes, unregisters the objects, calls `Unembed`
+and closes the connection. GIO posts the
+[`closed` signal](https://docs.gtk.org/gio/signal.DBusConnection.closed.html)
+to the construction context, even for synchronous close. The owner keeps
+the desktop, frame and registrations' backing data alive while dispatching
+that signal and deferred work. Only teardown may wait for the signal.
+The same iteration cap prevents a repeating source from keeping the drain
+running indefinitely. A new attachment has a different bus identity.
 
 The [shared owner](../../../crates/wgpu/src/app/retained_accessibility.rs)
 uses the same walk and presentation gate as UI Automation. A presented
@@ -61,7 +76,16 @@ the measured size.
 
 Run the following from the repository root on Linux.
 
+`dbus-daemon` supplies an isolated bus for the displayless C regressions.
+They check connection finalization and descriptor counts across 20 closes
+after warmup, dispatch limits, and ownership transfer between two live peers.
+
 ```sh
+cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter \
+  crates/wgpu/src/app/linux_accessibility/bridge_tests.c \
+  $(pkg-config --cflags gio-2.0 atspi-2) $(pkg-config --libs gio-2.0) \
+  -o /tmp/bridge-tests
+timeout 30 dbus-run-session -- /tmp/bridge-tests
 cargo test --locked -p mikui-wgpu --features linux-accessibility --lib accessibility
 cargo clippy --locked -p mikui-wgpu --features linux-accessibility --all-targets -- -D warnings
 cargo build --locked -p mikui-wgpu --features linux-accessibility --example linux_atspi
@@ -71,7 +95,7 @@ The [independent libatspi client](linux-atspi.py) requires `python3-gi`,
 `gir1.2-atspi-2.0`, `at-spi2-core`, `dbus-daemon`, Sway, wtype and a Vulkan
 driver such as Mesa Lavapipe. Run as an unprivileged user in a disposable
 Linux environment. The virtual keyboard gives headless Sway a keyboard
-seat. The client closes only the process it started.
+seat. The client closes only the two processes it started.
 
 ```sh
 (
@@ -101,9 +125,11 @@ SH
 )
 ```
 
-The client discovers the process through the desktop, walks its children,
-checks roles, names, bounds, disabled state and focus, exercises Press and
-receives the announcement. It holds references across rebinding, removal,
+The client discovers the process through the desktop and walks its children.
+It checks roles, names, bounds, disabled state and focus, exercises Press and
+receives the announcement. It verifies distinct IDs for two live applications
+and checks that a separate peer can read each ID but cannot change it.
+It holds references across rebinding, removal,
 reinsertion and shutdown. A separate Orca session on a desktop is still
 needed to assess navigation and actual speech. Verify Tab and Shift+Tab,
 activation, the spoken count and disabled state, then close and reopen.

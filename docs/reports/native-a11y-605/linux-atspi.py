@@ -7,7 +7,7 @@ import time
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi, GLib
+from gi.repository import Atspi, Gio, GLib
 
 
 def children(node):
@@ -40,14 +40,48 @@ def retired(node):
         pass
 
 
+def check_application_id(app):
+    session = Gio.bus_get_sync(Gio.BusType.SESSION)
+    address, = session.call_sync(
+        "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
+        None, None, Gio.DBusCallFlags.NONE, 2000, None
+    ).unpack()
+    flags = Gio.DBusConnectionFlags
+    client = Gio.DBusConnection.new_for_address_sync(
+        address, flags.AUTHENTICATION_CLIENT | flags.MESSAGE_BUS_CONNECTION, None, None
+    )
+
+    def properties(method, args):
+        return client.call_sync(
+            app.app.bus_name, app.path, "org.freedesktop.DBus.Properties", method,
+            args, None, Gio.DBusCallFlags.NONE, 2000, None
+        ).unpack()
+
+    key = ("org.a11y.atspi.Application", "Id")
+    try:
+        original, = properties("Get", GLib.Variant("(ss)", key))
+        try:
+            properties("Set", GLib.Variant("(ssv)", (*key, GLib.Variant("i", original ^ 1))))
+        except GLib.Error as error:
+            assert error.matches(Gio.dbus_error_quark(), Gio.DBusError.ACCESS_DENIED), error
+        else:
+            raise AssertionError("Non-registry peer changed Application.Id")
+        assert properties("Get", GLib.Variant("(ss)", key)) == (original,)
+        print("Peer read Application.Id", original, "and was denied write access")
+        return original
+    finally:
+        client.close_sync(None)
+
+
 def exercise(process, desktop, events):
-    def application():
-        return next((a for a in children(desktop) if a.get_process_id() == process.pid), None)
+    def application(pid=process.pid):
+        return next((a for a in children(desktop) if a.get_process_id() == pid), None)
 
     app = wait_for("registry Embed", application)
     assert app.get_role() == Atspi.Role.APPLICATION
     assert app.get_name() == "Mikui AT-SPI"
     assert app.get_toolkit_name() == "mikui"
+    app_id = check_application_id(app)
     frame, = wait_for("first presentation", lambda: children(app))
     assert frame.get_role() == Atspi.Role.FRAME and frame.get_name() == app.get_name()
     group, = children(frame)
@@ -97,6 +131,20 @@ def exercise(process, desktop, events):
     assert ("object:children-changed:remove", group.path, button.path) in events
     assert ("object:children-changed:add", group.path, restored.path) in events
     print("Focus, Press, announcement, replacement and retirement passed")
+
+    # The first registry assignment can be zero, the bridge's initial value.
+    # Check two simultaneous applications so a setter that always denies fails.
+    other = subprocess.Popen([sys.argv[1]])
+    try:
+        second = wait_for("second Embed", lambda: application(other.pid))
+        assert check_application_id(second) != app_id
+        subprocess.run(["swaymsg", f"[pid={other.pid}]", "kill"], check=True)
+        assert other.wait(timeout=10) == 0
+        wait_for("second registry removal", lambda: not application(other.pid))
+    finally:
+        if other.poll() is None:
+            other.terminate()
+            other.wait(timeout=5)
 
     subprocess.run(["swaymsg", f"[pid={process.pid}]", "kill"], check=True)
     assert process.wait(timeout=10) == 0
