@@ -1,4 +1,4 @@
-use mikui_core::components::{Button, LowerToTree, Mikui, ScrollArea, Text, View};
+use mikui_core::components::{Button, Combobox, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
 use mikui_runtime::{ClassParseError, NodeId, NodeKind};
 use mikui_wgpu::WgpuApp;
@@ -38,6 +38,31 @@ macro_rules! recipe {
     };
 }
 
+fn comboboxes() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Project framework").variant(TextVariant::Label))
+        .child(
+            Combobox::new("Project framework")
+                .placeholder("Search frameworks...")
+                .empty_message("No matching frameworks")
+                .item("Leptos")
+                .item_disabled("Dioxus")
+                .item("Yew")
+                .item("Sycamore")
+                .item("React")
+                .item("Svelte")
+                .item("Vue")
+                .item("Solid")
+                .value(2),
+        )
+        .child(
+            Combobox::new("Unavailable")
+                .placeholder("Disabled")
+                .disabled(true),
+        )
+}
+
 static GROUPS: &[Group] = &[
     Group {
         name: "Actions",
@@ -59,6 +84,11 @@ static GROUPS: &[Group] = &[
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),
+            Entry {
+                id: "combobox",
+                label: "Combobox",
+                preview: Preview::Recipe(comboboxes),
+            },
             recipe!("slider", "Slider", sliders),
             recipe!("textarea", "Textarea", textareas),
         ],
@@ -527,6 +557,20 @@ mod tests {
             }
             if let Some((_, previous)) = previous {
                 assert!(core.tree().get(previous).is_none());
+            }
+            if entry.id == "combobox" {
+                let fields: Vec<_> = app
+                    .hit_test_entries()
+                    .iter()
+                    .filter(|hit| {
+                        matches!(
+                            core.tree().get(hit.node).map(|node| &node.kind),
+                            Some(mikui_runtime::NodeKind::TextField(_))
+                        )
+                    })
+                    .map(|hit| hit.disabled)
+                    .collect();
+                assert_eq!(fields, [false, true]);
             }
             if entry.id == "resizable" {
                 assert!(app

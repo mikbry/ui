@@ -11,6 +11,21 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn combobox_is_listed_under_inputs_and_opens_headless() {
+    let list = String::from_utf8(run(&["--list"]).stdout).unwrap();
+    let inputs = list.split_once("Inputs\n").unwrap().1;
+    assert!(inputs
+        .lines()
+        .take_while(|line| line.starts_with("  "))
+        .any(|line| line == "  combobox"));
+    let preview = run(&["--check", "combobox"]);
+    assert!(
+        preview.status.success() && preview.stderr.is_empty(),
+        "{preview:?}"
+    );
+}
+
+#[test]
 fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["button"]);
     assert!(output.status.success(), "{:?}", output);
