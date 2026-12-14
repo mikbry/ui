@@ -1,12 +1,9 @@
 use mikui_core::components::{Button, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
-use mikui_runtime::{ClassParseError, NodeId};
+use mikui_runtime::{ClassParseError, NodeId, NodeKind};
 use mikui_wgpu::WgpuApp;
 use std::error::Error;
 use std::rc::Rc;
-
-const NAV_BUTTON: &str = "w-48";
-const CURRENT_BUTTON: &str = "w-48 bg-accent text-accent-foreground";
 
 pub struct Entry {
     pub id: &'static str,
@@ -134,8 +131,8 @@ impl Catalogue {
         let registry = core.registry().clone();
         let tree = core.tree_mut();
         let root = tree.root();
-        // Stack navigation above the preview on narrow screens. Give the
-        // menu a short scroll window there and stretch it in the desktop row.
+        // Grow from zero so the window bounds both scroll areas. The menu
+        // stacks above the preview on narrow screens and stretches on desktop.
         let row = tree.push_view(root, "flex flex-col sm:flex-row flex-1 h-0")?;
         let navigation_panel = tree.push_view(row, "flex flex-col shrink-0")?;
         let sidebar = ScrollArea::new()
@@ -156,7 +153,7 @@ impl Catalogue {
                 let send = Rc::clone(&send);
                 let node = Button::new(entry.label)
                     .variant(ButtonVariant::Ghost)
-                    .class(NAV_BUTTON)
+                    .class("w-48")
                     .on_press(move || send(Event::Select(entry)))
                     .lower_to_tree(tree, category, &registry)?;
                 navigation.push((entry, node));
@@ -231,10 +228,16 @@ impl Catalogue {
             tree.remove_node(node);
         }
         for &(candidate, button) in &self.navigation {
-            if candidate.id == entry.id {
-                tree.set_class(button, CURRENT_BUTTON)?;
+            // Native buttons take their idle fill from the variant.
+            let variant = if candidate.id == entry.id {
+                ButtonVariant::Secondary
             } else if previous.is_some_and(|(selected, _)| candidate.id == selected.id) {
-                tree.set_class(button, NAV_BUTTON)?;
+                ButtonVariant::Ghost
+            } else {
+                continue;
+            };
+            if let Some(NodeKind::Button(props)) = tree.get(button).map(|node| &node.kind) {
+                tree.set_button_props(button, candidate.label, variant, props.on_press);
             }
         }
         Ok(true)
@@ -248,6 +251,48 @@ mod tests {
     use std::cell::Cell;
     use std::collections::HashSet;
     use std::rc::Rc;
+
+    #[test]
+    fn short_window_scrolls_to_toast_independently_of_the_preview() {
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        app.set_surface_size(900, 240, 1.0);
+        catalogue.select(&mut app, find("table").unwrap()).unwrap();
+        assert!(app.update_frame());
+
+        let [sidebar, preview] = app.scroll_area_ids()[..] else {
+            panic!("expected separate sidebar and table scroll areas")
+        };
+        let toast = catalogue
+            .navigation
+            .iter()
+            .find(|(entry, _)| entry.id == "toast")
+            .unwrap()
+            .1;
+        let toast_rect = |app: &WgpuApp| {
+            app.hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == toast)
+                .map(|hit| hit.rect)
+        };
+        assert!(toast_rect(&app).is_none());
+        assert!(app.scroll_area_by(sidebar, 10_000.0));
+        let rect = toast_rect(&app).unwrap();
+        assert!(rect.origin.y >= 0.0 && rect.origin.y + rect.size.height <= 240.0);
+        assert!(!app.scroll_area_by(preview, -40.0));
+        assert!(app.scroll_area_by(preview, 40.0));
+        assert_eq!(toast_rect(&app), Some(rect));
+
+        let hit = hit_test(app.hit_test_entries(), rect.center()).unwrap();
+        let core = app.core().unwrap().borrow();
+        core.tree().actions().fire(hit.action.unwrap());
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
+        assert_eq!(next.id, "toast");
+    }
 
     #[test]
     fn sidebar_hit_selects_resizable() {
@@ -362,6 +407,18 @@ mod tests {
             assert_eq!(selected.id, entry.id);
             let core = core.borrow();
             assert_eq!(core.tree().get(catalogue.body).unwrap().children, [preview]);
+            for &(candidate, node) in &catalogue.navigation {
+                let NodeKind::Button(button) = &core.tree().get(node).unwrap().kind else {
+                    panic!("expected navigation button")
+                };
+                let expected = if candidate.id == entry.id {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                };
+                assert_eq!(button.variant, expected);
+                assert!(button.on_press.is_some());
+            }
             if let Some((_, previous)) = previous {
                 assert!(core.tree().get(previous).is_none());
             }
