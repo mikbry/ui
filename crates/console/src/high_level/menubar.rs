@@ -23,9 +23,10 @@ use serde_json::Value;
 
 use super::Mikui;
 use crate::{
-    components::{display_width, fit_to_width, Line, Selectable},
+    components::{Line, Selectable},
     overlay::to_core_key,
     renderer::frame::FrameOutput,
+    terminal_text::{display_width, fit_to_width},
 };
 
 const MARGIN: usize = 4;

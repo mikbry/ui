@@ -138,8 +138,9 @@ pub(super) fn run() {
         eprintln!("usage: accessibility [--enable | --smoke]");
         std::process::exit(2);
     }
+    let smoke = args.iter().any(|arg| arg == "--smoke");
     let _pool = native::Pool::new();
-    let application = native::Application::launch();
+    let application = native::Application::launch(smoke);
     let window = AppKitWindow::new("Owned WGPU accessibility", [120.0, 120.0], [480.0, 300.0]);
     let mut surface = Surface::new(&window);
     let (tree, button) = tree("Count: 0");
@@ -169,7 +170,7 @@ pub(super) fn run() {
     window.show();
     application.activate();
 
-    if args.iter().any(|arg| arg == "--smoke") {
+    if smoke {
         smoke::exercise(
             &application,
             &window,
