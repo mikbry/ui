@@ -6,7 +6,7 @@ use crate::macos::{
     AutoreleasePool, Id, NSRect, ObjcBool, Sel,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ptr;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 extern "C" {
     static NSAccessibilityButtonRole: Id;
     static NSAccessibilityCheckBoxRole: Id;
+    static NSAccessibilityComboBoxRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
     static NSAccessibilityMenuBarRole: Id;
@@ -74,6 +75,9 @@ pub enum AccessibilityValue {
     Progress { value: f64, max: f64 },
     /// A progress indicator with no numeric attributes.
     IndeterminateProgress,
+    /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
+    /// editor reports its expanded state and result feedback through the node.
+    Combobox,
 }
 
 // Keep the public Eq contract even for invalid candidates containing NaN.
@@ -89,7 +93,8 @@ impl PartialEq for AccessibilityValue {
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
                 equal(*a, *b) && equal(*m, *n)
             }
-            (Self::IndeterminateProgress, Self::IndeterminateProgress) => true,
+            (Self::IndeterminateProgress, Self::IndeterminateProgress)
+            | (Self::Combobox, Self::Combobox) => true,
             _ => false,
         }
     }
@@ -98,6 +103,31 @@ impl PartialEq for AccessibilityValue {
 impl AccessibilityValue {
     fn is_progress(&self) -> bool {
         matches!(self, Self::Progress { .. } | Self::IndeterminateProgress)
+    }
+
+    fn compatible_with(&self, node: &AccessibilityNode, bars: &[u64], popup: Option<u64>) -> bool {
+        match self {
+            Self::Checkbox(_) => node.role == AccessibilityRole::Button,
+            Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
+            Self::Progress { value, max }
+                if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
+            {
+                false
+            }
+            Self::Progress { .. } | Self::IndeterminateProgress => {
+                node.role == AccessibilityRole::StaticText
+                    && !node.focusable
+                    && !node.pressable
+                    && node.name.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    && !bars.contains(&node.id)
+                    && popup != Some(node.id)
+            }
+            Self::Combobox => {
+                matches!(node.role, AccessibilityRole::Disclosure { .. })
+                    && !node.pressable
+                    && !node.parent.is_some_and(|id| bars.contains(&id))
+            }
+        }
     }
 
     fn changed_from(&self, previous: &Self) -> bool {
@@ -122,6 +152,15 @@ pub struct AccessibilityNode {
     pub enabled: bool,
     pub focusable: bool,
     pub pressable: bool,
+}
+
+/// Additional native roles for elements in one accessibility frame.
+#[derive(Default)]
+pub struct AccessibilityControls {
+    /// Button IDs and their checked values. A missing value means mixed.
+    pub checkboxes: HashMap<u64, Option<bool>>,
+    /// Non-pressable disclosure IDs for searchable combo box editors.
+    pub comboboxes: HashSet<u64>,
 }
 
 struct Element(Id);
@@ -402,7 +441,7 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
         return to_objc_bool(with_element(object, |_, state, id| {
             !matches!(
                 state.values.get(&id),
-                Some(AccessibilityValue::TextField(_))
+                Some(AccessibilityValue::TextField(_) | AccessibilityValue::Combobox)
             )
         }));
     } else {
@@ -651,10 +690,40 @@ impl<'window> AccessibilityAttachment<'window> {
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
-        let values = checkboxes
+        self.publish_with_roles(
+            ticket,
+            nodes,
+            focus,
+            AccessibilityControls {
+                checkboxes,
+                ..Default::default()
+            },
+            bars,
+            popup,
+        )
+    }
+
+    /// Publish menu, checkbox and combo box roles together. Combo box editors
+    /// expose their disclosure's expanded state and cannot also be menu triggers.
+    pub fn publish_with_roles(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        controls: AccessibilityControls,
+        bars: &[u64],
+        popup: Option<u64>,
+    ) -> bool {
+        let mut values: Values = controls
+            .checkboxes
             .into_iter()
             .map(|(id, checked)| (id, AccessibilityValue::Checkbox(checked)))
             .collect();
+        for id in controls.comboboxes {
+            if values.insert(id, AccessibilityValue::Combobox).is_some() {
+                return false;
+            }
+        }
         self.publish_with_values_and_menus(ticket, nodes, focus, values, bars, popup)
     }
 
@@ -721,42 +790,22 @@ impl<'window> AccessibilityAttachment<'window> {
                 || !node.bounds.iter().all(|v| v.is_finite())
                 || width <= 0.0
                 || height <= 0.0
-                || (popup.is_some() && node.parent == popup && values.contains_key(&node.id))
-                || (values
-                    .get(&node.id)
-                    .is_some_and(AccessibilityValue::is_progress)
-                    && (node.focusable
-                        || node.pressable
-                        || node.name.as_deref().is_none_or(|s| s.trim().is_empty())
-                        || bars.contains(&node.id)
-                        || popup == Some(node.id)))
+                || values.get(&node.id).is_some_and(|value| {
+                    (popup.is_some() && node.parent == popup)
+                        || !value.compatible_with(node, bars, popup)
+                })
                 || node.parent.is_some_and(|id| {
                     !roles
                         .get(&id)
                         .is_some_and(|role: &AccessibilityRole| role.is_container())
                 })
                 || roles.insert(node.id, node.role).is_some()
-                || matches!(values.get(&node.id), Some(AccessibilityValue::TextField(_)))
-                    && node.pressable
             {
                 return false;
             }
             children.entry(node.parent).or_default().push(node.id);
         }
-        if values.iter().any(|(id, value)| {
-            let expected = match value {
-                AccessibilityValue::Checkbox(_) => AccessibilityRole::Button,
-                AccessibilityValue::Progress { value, max }
-                    if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
-                {
-                    return true
-                }
-                AccessibilityValue::TextField(_)
-                | AccessibilityValue::Progress { .. }
-                | AccessibilityValue::IndeterminateProgress => AccessibilityRole::StaticText,
-            };
-            roles.get(id) != Some(&expected)
-        }) {
+        if values.keys().any(|id| !roles.contains_key(id)) {
             return false;
         }
         // Stage new objects before touching the native child lists.
@@ -810,6 +859,9 @@ impl<'window> AccessibilityAttachment<'window> {
                     }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
                     AccessibilityRole::Button if value.is_some() => NSAccessibilityCheckBoxRole,
+                    AccessibilityRole::Disclosure { .. } if value.is_some() => {
+                        NSAccessibilityComboBoxRole
+                    }
                     AccessibilityRole::Button | AccessibilityRole::Disclosure { .. } => {
                         NSAccessibilityButtonRole
                     }

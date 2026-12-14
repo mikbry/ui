@@ -8,9 +8,7 @@ use std::{
 };
 
 use crossterm::{
-    event::{
-        self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
-    },
+    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind},
     style::{StyledContent, Stylize},
 };
 use mikui_core::{
@@ -177,10 +175,10 @@ pub(super) fn read_input(
         }
         let event = event::read()?;
         // Motion and orphan releases should not repaint the legacy screen.
-        // A held Toast control needs its release or drag cancellation.
+        // A held Toast or Combobox needs its release or drag report.
         if !held_press
             && matches!(event, Event::Mouse(mouse)
-            if mouse.kind != MouseEventKind::Down(MouseButton::Left))
+            if !matches!(mouse.kind, MouseEventKind::Down(_)))
         {
             continue;
         }
@@ -262,11 +260,26 @@ impl Mikui {
     fn menubar_input_blocked(&self) -> bool {
         self.editing
             || self.toast.browsing()
+            || self.open_combobox().is_some()
+            || self.combobox.held_press()
             || match self.selectables.get(self.app.selected_index()) {
                 Some(Selectable::ContextMenuTrigger(trigger)) => trigger.open,
                 Some(Selectable::AlertDialogTrigger(trigger)) => trigger.open,
                 _ => false,
             }
+    }
+
+    pub(super) fn menubar_popup_covers(&self, row: u16) -> bool {
+        let Some(bar) = self
+            .selected_menubar()
+            .and_then(|id| self.menubars.visible(id))
+        else {
+            return false;
+        };
+        let bottom = self.app.last_terminal_size().1.saturating_sub(1);
+        bar.model
+            .open_menu()
+            .is_some_and(|menu| popup_rows(bar, menu, bottom).any(|item| item.row == row))
     }
 
     pub(super) fn handle_menubar_click(&mut self, column: u16, row: u16) {

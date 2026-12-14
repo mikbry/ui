@@ -44,6 +44,8 @@ pub enum FrameError {
 pub struct FrameSnapshot {
     viewport: Size,
     nodes: HashMap<NodeId, Result<Rect, FrameError>>,
+    // Only the built-in Combobox may expose its retained editor.
+    combobox_geometry: bool,
     navigation_geometry: bool,
     checkbox_geometry: bool,
     progress_geometry: bool,
@@ -76,6 +78,7 @@ impl FrameSnapshot {
     ) -> Self {
         let mut out = Self {
             viewport,
+            combobox_geometry: registry.combobox_geometry,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
             progress_geometry: registry.progress_geometry,
@@ -127,6 +130,17 @@ impl FrameSnapshot {
                 if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == MENU || type_name == CONTROL);
+            let is_combobox = |node: &mikui_runtime::Node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                    if type_name == mikui_core::components::combobox::TYPE_NAME)
+            };
+            let supported_combo = self.combobox_geometry
+                && (is_combobox(node)
+                    || matches!(node.kind, NodeKind::TextField(_))
+                        && node
+                            .parent
+                            .and_then(|id| tree.get(id))
+                            .is_some_and(is_combobox));
             // Only the built-in leaf paints the layout box. Raw absolute
             // overrides can move paint independently of that box.
             let supported_leaf = node.children.is_empty()
@@ -140,6 +154,7 @@ impl FrameSnapshot {
                 && !menubar
                 && !supported_navigation
                 && !supported_leaf
+                && !supported_combo
                 && !matches!(
                     node.kind,
                     NodeKind::Root

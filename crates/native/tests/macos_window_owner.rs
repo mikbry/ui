@@ -2,8 +2,8 @@
 #[cfg(target_os = "macos")]
 mod appkit {
     use mikui_native::appkit::{
-        AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
-        AccessibilityValue, AppKitWindow,
+        AccessibilityAction, AccessibilityAttachment, AccessibilityControls, AccessibilityNode,
+        AccessibilityRole, AccessibilityValue, AppKitWindow,
     };
     use std::cell::{Cell, RefCell};
     use std::ffi::{c_char, c_void, CStr};
@@ -492,6 +492,35 @@ mod appkit {
         );
         assert!(publish_controls("é", true, false).is_empty());
         assert_eq!(publish_controls("", true, false), [layout, changed]);
+
+        // A role-only change on the same disclosure needs a layout notification,
+        // without repeating either sibling's value notification.
+        let disclosure = AccessibilityNode {
+            role: AccessibilityRole::Disclosure { expanded: false },
+            pressable: false,
+            ..node(4)
+        };
+        for (is_combo, expected) in [
+            (false, vec![layout]),
+            (true, vec![layout]),
+            (true, vec![]),
+            (false, vec![layout]),
+        ] {
+            attachment.invalidate();
+            let mut values = [(1, Checkbox(Some(true))), (3, TextField(String::new()))]
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>();
+            if is_combo {
+                values.insert(4, AccessibilityValue::Combobox);
+            }
+            assert!(attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![editor.clone(), node(1), disclosure.clone()],
+                Some(3),
+                values,
+            ));
+            assert_eq!(take(), expected);
+        }
         println!("macos_window_owner: TextField, Checkbox and Progress retry passed");
     }
 
@@ -547,6 +576,16 @@ mod appkit {
             },
             initial.clone()
         ));
+        for (bars, popup) in [(&[1][..], None), (&[][..], Some(1))] {
+            assert!(!attachment.publish_with_values_and_menus(
+                attachment.generation().unwrap(),
+                vec![node.clone()],
+                None,
+                [(1, IndeterminateProgress)].into(),
+                bars,
+                popup,
+            ));
+        }
         assert!(take().is_empty());
         let publish = |value| {
             attachment.invalidate();
@@ -657,7 +696,7 @@ mod appkit {
         );
     }
 
-    unsafe fn check_navigation_roles(window: &AppKitWindow) {
+    unsafe fn check_control_roles(window: &AppKitWindow) {
         let view = window.content_view().as_raw().as_ptr();
         let attachment = AccessibilityAttachment::attach(window).unwrap();
         let node = |id, parent, role, name: &str, focusable| AccessibilityNode {
@@ -692,10 +731,67 @@ mod appkit {
             "Documentation",
             true,
         );
-        assert!(attachment.publish(
+        let mut combo = node(
+            4,
+            None,
+            AccessibilityRole::Disclosure { expanded: true },
+            "Fruit",
+            true,
+        );
+        for id in [1, 4, 5] {
+            assert!(!attachment.publish_with_roles(
+                attachment.generation().unwrap(),
+                vec![landmark.clone(), combo.clone()],
+                None,
+                AccessibilityControls {
+                    comboboxes: [id].into(),
+                    ..Default::default()
+                },
+                &[],
+                None,
+            ));
+        }
+        combo.pressable = false;
+        // A single editor cannot also publish a checkbox value.
+        assert!(!attachment.publish_with_roles(
             attachment.generation().unwrap(),
-            vec![landmark.clone(), trigger.clone(), link],
-            Some(3)
+            vec![combo.clone()],
+            None,
+            AccessibilityControls {
+                checkboxes: [(4, None)].into(),
+                comboboxes: [4].into(),
+            },
+            &[],
+            None,
+        ));
+        // A disclosure under a bar is a menu trigger, never a combo box editor.
+        assert!(!attachment.publish_with_roles(
+            attachment.generation().unwrap(),
+            vec![
+                node(1, None, AccessibilityRole::Group, "Commands", false),
+                AccessibilityNode {
+                    parent: Some(1),
+                    ..combo.clone()
+                },
+            ],
+            None,
+            AccessibilityControls {
+                comboboxes: [4].into(),
+                ..Default::default()
+            },
+            &[1],
+            None,
+        ));
+        assert!(attachment.publish_with_roles(
+            attachment.generation().unwrap(),
+            vec![landmark.clone(), trigger.clone(), link, combo],
+            Some(3),
+            AccessibilityControls {
+                comboboxes: [4].into(),
+                ..Default::default()
+            },
+            &[],
+            None,
         ));
         trigger.role = AccessibilityRole::Disclosure { expanded: false };
         let closed_menu = vec![landmark, trigger];
@@ -716,6 +812,14 @@ mod appkit {
         );
         assert_eq!(property(trigger, c"accessibilityRole"), c"AXButton");
         assert_eq!(property(link, c"accessibilityRole"), c"AXLink");
+        let combo = query::<Id>(query(view, c"accessibilityChildren"), c"lastObject");
+        assert_eq!(property(combo, c"accessibilityRole"), c"AXComboBox");
+        assert_eq!(property(combo, c"accessibilityLabel"), c"Fruit");
+        assert!(!press(combo));
+        assert_eq!(
+            query::<Bool>(combo, c"isAccessibilityExpanded"),
+            Bool::from(true)
+        );
         assert_eq!(
             query::<Bool>(trigger, c"isAccessibilityExpanded"),
             Bool::from(true)
@@ -870,7 +974,7 @@ mod appkit {
             check_accessibility_lease(&accessibility_window, &replacement);
             check_checkbox_notifications(&replacement);
             check_progress(&replacement);
-            check_navigation_roles(&replacement);
+            check_control_roles(&replacement);
         }
         println!("macos_window_owner: lifecycle, backing metrics and redraw checks passed");
     }

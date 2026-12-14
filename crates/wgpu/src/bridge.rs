@@ -293,6 +293,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
+    pub(crate) combobox_geometry: bool,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
     pub(crate) progress_geometry: bool,
@@ -308,6 +309,7 @@ impl WgpuRendererRegistry {
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
+            combobox_geometry: false,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
             progress_geometry: false,
@@ -340,6 +342,8 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
+        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        registry.register(crate::app::combobox::Renderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
         registry.register(crate::components::progress_bar::ProgressRenderer);
@@ -375,6 +379,11 @@ impl WgpuRendererRegistry {
             "checkbox" => {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
+            }
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            mikui_core::components::combobox::TYPE_NAME => {
+                self.combobox_geometry =
+                    TypeId::of::<T>() == TypeId::of::<crate::app::combobox::Renderer>()
             }
             MENU => self.navigation_geometry[0] = TypeId::of::<T>() == TypeId::of::<MenuRenderer>(),
             CONTROL => {
@@ -2973,6 +2982,14 @@ mod tests {
         assert!(registry.has_renderer_for("tooltip"));
         assert!(registry.has_renderer_for("toggle"));
         assert!(registry.has_renderer_for("checkbox"));
+        assert!(registry.has_renderer_for("kbd"));
+        assert!(registry.has_renderer_for("kbd_group"));
+        let has_editor = cfg!(all(feature = "winit", not(target_arch = "wasm32")));
+        assert_eq!(
+            registry.has_renderer_for(mikui_core::components::combobox::TYPE_NAME),
+            has_editor
+        );
+        assert_eq!(registry.combobox_geometry, has_editor);
         assert!(registry.has_renderer_for("segmented_select"));
         assert!(registry.has_renderer_for("radio_group"));
         assert!(registry.has_renderer_for("slider"));
