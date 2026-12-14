@@ -88,10 +88,10 @@ impl Host<'_> {
             self.window.request_redraw();
         }
         #[cfg(feature = "game")]
-        self.gamepads.set_active(
-            self.input.is_active() && !self.window.is_occluded(),
-            std::time::SystemTime::now(),
-        );
+        self.gamepads
+            .set_active(self.input.is_active() && !self.window.is_occluded(), || {
+                gamepad::next_event(&mut self.app)
+            });
         match event {
             AppKitEvent::BeforeDispatch(event) => {
                 let Some(snapshot) = event.snapshot(&self.input) else {
@@ -136,19 +136,12 @@ impl Host<'_> {
             }
             AppKitEvent::BeforeWaiting => {
                 #[cfg(feature = "game")]
-                while let Some(event) = self.app.gamepad.as_mut().and_then(gilrs::Gilrs::next_event)
-                {
-                    if self.gamepads.dispatch(
-                        &mut self.app,
-                        event.id.into(),
-                        event.event,
-                        event.time,
-                        |app| {
-                            self.attachment.invalidate_between_frames();
-                            self.mount.changed(app);
-                            self.window.request_redraw();
-                        },
-                    ) {
+                while let Some((id, event)) = gamepad::next_event(&mut self.app) {
+                    if self.gamepads.dispatch(&mut self.app, id, event, |app| {
+                        self.attachment.invalidate_between_frames();
+                        self.mount.changed(app);
+                        self.window.request_redraw();
+                    }) {
                         self.window.close();
                         return;
                     }

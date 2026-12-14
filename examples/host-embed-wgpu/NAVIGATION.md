@@ -572,12 +572,26 @@ expose the current value in each button's name because each supports one
 cycle action. Muting disables Volume. Only Cancel and Quit are reachable
 during confirmation. Blur, resize and leaving a menu retire its targets.
 
-With the optional `game` feature, the AppKit host uses gilrs event times to
-ignore input from before the window became visible and key. Buffered samples
-still update held buttons and stick direction per device. Disconnect clears
-that device's state. A controller change to the active menu, focus or setting
-supersedes a queued AX action before the next draw. Releases, repeats and
-unrelated axes leave the action queued.
+With the optional `game` feature, the AppKit host suspends controller navigation
+on key loss or observed occlusion. AppKit delivers a pending `ResignedKey`
+before the next callback even if the window has already regained focus. On
+first activation and each return to a visible key window, the host drains
+`Gilrs::next_event` until it returns `None` before enabling navigation. These
+samples update held buttons and stick direction per device without acting on
+the menu. A held button needs a release and a held stick needs neutral or a
+reversal. A controller change to the active menu, focus or setting, or a Quit
+request, supersedes a queued AX action. Releases, repeats and unrelated axes
+leave the action queued.
+
+On macOS, `gilrs-core` 0.6.8 sends connect, disconnect and input events from
+one IOHID run loop through the same FIFO. `gilrs` 0.11.2 returns its derived
+input events before polling that FIFO again. Disconnect clears only that ID
+and blocks it until Connected. Wall-clock adjustments cannot reorder these
+events. The boundary covers input available to the poller. Gilrs supplies no
+AppKit focus generation, so a physical press still awaiting its HID callback
+when the drain finishes can arrive as live input. Conversely, a new press
+already queued during the drain counts as held. The host also cannot
+distinguish an empty queue from a backend device error that returns `None`.
 
 The Field guide and Call sign launch buttons belong to Pause. Their inner
 screens and the composed menu demo are outside these three routes. Opening
@@ -601,8 +615,8 @@ bin="${CARGO_TARGET_DIR:-target}/debug/host-embed-wgpu"
 for lane in slug bitmap; do
   flags=()
   if [ "$lane" = bitmap ]; then flags+=(--no-default-features); fi
-  cargo test --locked -p host-embed-wgpu --features appkit-accessibility "${flags[@]}"
-  cargo build --locked -p host-embed-wgpu --features appkit-accessibility "${flags[@]}"
+  cargo test --locked -p host-embed-wgpu --features appkit-accessibility,game "${flags[@]}"
+  cargo build --locked -p host-embed-wgpu --features appkit-accessibility,game "${flags[@]}"
   for scale in 1 2; do
     for contrast in 0 1; do
       swift examples/host-embed-wgpu/tools/hud_observer.swift "$bin" "$scale" "$contrast"
