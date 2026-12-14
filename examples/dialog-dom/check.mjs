@@ -372,6 +372,87 @@ async function run() {
         await press('mouseReleased',x,y);
         assert.equal(await evaluate('shadowMount.dataset.commandCount'), '3');
 
+        // A reentrant press on the row resolves inside the nested roots. It
+        // must not cancel the original host press, even with the same pointer ID.
+        await shadowPress('shadowTrigger');
+        await evaluate(`shadowHost.removeEventListener('pointerdown',stopHost,true);
+          window.stopOuter=true;
+          window.reenterHost=e=>{
+            if (!e.isTrusted) return;
+            e.preventDefault();
+            if (stopOuter) e.stopPropagation();
+            const nested=new PointerEvent('pointerdown',{
+              bubbles:true,composed:true,cancelable:true,pointerId:e.pointerId,
+              clientX:e.clientX,clientY:e.clientY
+            });
+            window.readSyntheticPoint=false;
+            for (const axis of ['clientX','clientY']) Object.defineProperty(nested,axis,{
+              get(){ readSyntheticPoint=true;return e[axis]; }
+            });
+            shadowRow.dispatchEvent(nested);
+            window.nestedHandled=nested.defaultPrevented && !shadowMenu.hidden;
+          };
+          shadowHost.addEventListener('pointerdown',reenterHost,true)`);
+        await press('mousePressed',x,y);
+        assert(await evaluate('nestedHandled'), 'synthetic press follows its row despite host coordinates');
+        assert(!await evaluate('readSyntheticPoint'), 'synthetic coordinates are never used for hit testing');
+        await nextTask();
+        assert(await evaluate('shadowMenu.hidden'), 'nested pointerdown preserves trusted host dismissal');
+        await press('mouseReleased',x,y);
+        // When capture continues, the original listener must still see the
+        // outside target synchronously, before the fallback task can run.
+        await evaluate(`window.stopOuter=false;
+          shadowOutside.onpointerdown=e=>{dismissedOnPress=e.isTrusted && shadowMenu.hidden};
+          dismissedOnPress=false`);
+        await shadowPress('shadowTrigger');
+        await shadowPress('shadowOutside');
+        assert(await evaluate('nestedHandled && dismissedOnPress'), 'nested press preserves outside capture');
+        await evaluate(`shadowHost.removeEventListener('pointerdown',reenterHost,true);
+          shadowOutside.onpointerdown=null`);
+        checks.push('reentrant synthetic pointerdown cannot consume a trusted closed-host dismissal');
+
+        // Overlay the command on exposed host padding. Truncating either
+        // coordinate moves the hit from the host back onto the command.
+        await evaluate(`shadowHost.style.cssText='position:fixed;left:120px;top:160px;padding-top:100px;width:240px';
+          shadowRow.style.cssText='position:fixed;left:160px;top:180px;width:60.5px;height:40.5px';
+          window.recordEdge=e=>{
+            e.preventDefault();
+            if (window.stopEdge) e.stopPropagation();
+            window.edge=[e.isTrusted,e.clientX,e.clientY,e.cancelBubble];
+          };
+          shadowHost.addEventListener('pointerdown',recordEdge,true)`);
+        for (const stop of [false,true]) {
+          await evaluate(`window.stopEdge=${stop};shadowRow.style.left='160px'`);
+          for (const [px,py] of [[220.625,200],[190,220.625]]) {
+            await shadowPress('shadowTrigger');
+            assert(await evaluate(`!shadowMenu.hidden &&
+              shadowRow.getRootNode().elementFromPoint(Math.trunc(${px}),Math.trunc(${py}))===shadowRow &&
+              shadowRow.getRootNode().elementFromPoint(${px},${py})===shadowHost`), 'fractional edge separates host from row');
+            await press('mousePressed',px,py);
+            assert.deepEqual(await evaluate('edge'),[true,px,py,stop]);
+            await nextTask();
+            assert(await evaluate('shadowMenu.hidden'), 'fractional host press dismisses before release');
+            await press('mouseReleased',px,py);
+          }
+          // Reverse the boundary: the same fractional point now reaches
+          // the command, while the integer point falls on host padding.
+          await evaluate("shadowRow.style.left='221px'");
+          await shadowPress('shadowTrigger');
+          assert(await evaluate(`shadowRow.getRootNode().elementFromPoint(220,200)===shadowHost &&
+            shadowRow.getRootNode().elementFromPoint(220.625,200)===shadowRow`));
+          await press('mousePressed',220.625,200);
+          assert.deepEqual(await evaluate('edge'),[true,220.625,200,stop]);
+          await nextTask();
+          assert(await evaluate('!shadowMenu.hidden'), 'adjacent command survives until release');
+          await press('mouseReleased',220.625,200);
+          assert.equal(await evaluate('shadowMount.dataset.commandCount'),stop?'5':'4');
+        }
+        await evaluate(`shadowHost.removeEventListener('pointerdown',recordEdge,true);
+          shadowHost.style.cssText='padding-top:20px';
+          shadowRow.style.cssText='';
+          shadowHost.addEventListener('pointerdown',stopHost,true)`);
+        checks.push('fractional closed-host edges and adjacent commands with and without stopped capture');
+
         // A host handler can replace the popup before the pending task runs.
         await shadowPress('shadowTrigger');
         assert(await evaluate('!shadowMenu.hidden'));
