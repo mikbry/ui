@@ -1,6 +1,7 @@
 #[cfg(feature = "web")]
 mod combobox;
 pub mod data_table;
+pub mod item;
 mod menubar;
 pub use menubar::{document_menubar, menubar_section};
 

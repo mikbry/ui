@@ -29,6 +29,17 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Item
+
+Choose **Components → Item** and press Tab to reach **Open**. The
+[shared recipe](../shadcn-parity/README.md#item-recipe) displays the
+last action and a running count. After building the showcase, check
+keyboard and pointer input, list semantics and responsive layout in Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --item
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.

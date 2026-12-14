@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+
+export async function checkItem({ evaluate, send, origin }) {
+  const resize = width => send('Emulation.setDeviceMetricsOverride', {
+    width, height: 800, deviceScaleFactor: 1, mobile: width < 768,
+  });
+  const key = async (key, modifiers = 0) => {
+    const code = key === ' ' ? 'Space' : key;
+    const windowsVirtualKeyCode = { Space: 32, Enter: 13, Tab: 9 }[code];
+    const args = { key, code, windowsVirtualKeyCode, modifiers };
+    const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : '';
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...args, text, unmodifiedText: text });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...args });
+  };
+  const click = async target => {
+    const point = await evaluate(`(() => {
+      const el = ${target};
+      el.scrollIntoView({block:'center', behavior:'instant'});
+      const {x,y,width,height} = el.getBoundingClientRect();
+      return { x:x+width/2, y:y+height/2 };
+    })()`);
+    assert(await evaluate(`${target}.contains(document.elementFromPoint(${point.x}, ${point.y}))`), target);
+    const args = { ...point, button: 'left', clickCount: 1 };
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...args });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...args });
+  };
+  await resize(1024);
+  await send('Page.navigate', { url: origin });
+  const deadline = Date.now() + 10000;
+  const entry = '#navigation-menu-example a[href="#item-preview"]';
+  while (!await evaluate(`!!document.querySelector('${entry}')`)) {
+    assert(Date.now() < deadline, 'Item listed under Components');
+    await delay(50);
+  }
+  await evaluate(`
+    window.entry = document.querySelector('${entry}');
+    window.host = document.querySelector('#item-preview');
+    window.rows = [...host.querySelectorAll('[data-slot=item]')];
+    window.buttons = [...host.querySelectorAll('button')];
+    window.report = () => host.querySelector('[role=status]').textContent;
+    window.trusted = [];
+    host.addEventListener('click', e => {
+      if (e.target.closest('button')) trusted.push(e.isTrusted);
+    });
+    entry.closest('.mikui-navigation-item').querySelector('button').focus();
+  `);
+  await key('Enter');
+  for (let i = 0; i < 3; i++) await key('Tab');
+  assert(await evaluate('document.activeElement === entry'));
+  await key('Enter');
+  assert(await evaluate('document.activeElement === host && location.hash === entry.hash'));
+  assert.deepEqual(await evaluate('rows.map(r => [r.dataset.variant,r.dataset.size])'),
+    [['outline', 'default'], ['muted', 'sm'], ['default', 'default']]);
+  assert(await evaluate(`host.querySelector('[role=list]').children.length === 5 &&
+    rows.every(r => r.role === 'listitem' && !r.hasAttribute('tabindex')) &&
+    host.querySelectorAll('[data-slot=item-separator][role=none]').length === 2 &&
+    buttons[1].disabled && !rows[1].querySelector('button, [tabindex]')`));
+  const { nodes } = await send('Accessibility.getFullAXTree');
+  const list = nodes.find(n => n.role.value === 'list' &&
+    n.childIds.filter(id => nodes.some(c => c.nodeId === id && c.role.value === 'listitem')).length === 3);
+  assert(list, 'three list items in the accessibility tree');
+  const ids = new Set([list.nodeId]);
+  for (const id of ids) {
+    for (const child of nodes.find(n => n.nodeId === id).childIds ?? []) ids.add(child);
+  }
+  const scoped = nodes.filter(n => ids.has(n.nodeId));
+  const controls = scoped.filter(n => n.role.value === 'button');
+  assert.deepEqual(controls.map(n => n.name.value), ['Open', 'Share', 'Refresh']);
+  assert(controls[1].properties.some(p => p.name === 'disabled' && p.value.value));
+  assert(scoped.some(n => n.role.value === 'StaticText' && n.name.value === 'Offline copy'));
+  await key('Tab');
+  assert(await evaluate('document.activeElement === buttons[0] && buttons[0].matches(":focus-visible")'));
+  await key('Enter');
+  assert.equal(await evaluate('report()'), 'Open (1)');
+  await key('Tab');
+  assert(await evaluate('document.activeElement === buttons[2]'));
+  await key(' ');
+  assert.equal(await evaluate('report()'), 'Refresh (2)');
+  await key('Tab', 8);
+  assert(await evaluate('document.activeElement === buttons[0]'));
+  for (const width of [1024, 360, 280]) {
+    await resize(width);
+    assert(await evaluate(`rows.every(row => {
+      const bounds = row.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth &&
+        [...row.querySelectorAll('[data-slot], button')].every(el => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.left >= bounds.left && r.right <= bounds.right &&
+            r.top >= bounds.top && r.bottom <= bounds.bottom && el.scrollWidth <= el.clientWidth + 1;
+        });
+    })`), `Item contents inside rows at ${width}px`);
+    const stacked = await evaluate(`buttons[0].getBoundingClientRect().top >=
+      rows[0].querySelector('[data-slot=item-content]').getBoundingClientRect().bottom`);
+    assert.equal(stacked, width < 768);
+  }
+  await click('buttons[1]');
+  await click('rows[1]');
+  assert.equal(await evaluate('report()'), 'Refresh (2)');
+  await click('buttons[0]');
+  assert.equal(await evaluate('report()'), 'Open (3)');
+  assert.deepEqual(await evaluate('trusted'), [true, true, true]);
+}
