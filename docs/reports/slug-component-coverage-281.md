@@ -67,7 +67,8 @@ The real-device checks reuse the Toggle and Panel component suites and the
 registered Slider and rounded component suites from #993. On a Metal host,
 set `MIKUI_TOGGLE_GPU_BACKEND=metal` and `MIKUI_PANEL_GPU_BACKEND=metal`.
 Run each command with both `--features gpu-tests` and
-`--no-default-features --features gpu-tests`.
+`--no-default-features --features gpu-tests,winit` so the registered Slider
+tests run in both lanes.
 
 ```sh
 cargo test --locked -p mikui-wgpu --features gpu-tests --lib components::toggle::chrome_tests

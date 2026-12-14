@@ -185,6 +185,28 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
     }
 }
 
+fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mikui::WgpuSidebar {
+    let navigation = mikui_core::components::MenuList::new()
+        .class("w-full")
+        .item("Overview")
+        .item("Components")
+        .item("Settings")
+        .on_select(|index| println!("Navigation item {} activated", index + 1));
+    // Grow from zero so the full thread cannot set the sidebar's minimum
+    // height. The ScrollArea gets the space left above the theme button.
+    let content = View::new()
+        .class("flex flex-col flex-1 h-0")
+        .child(showcase_root())
+        .child(
+            View::new().class("border-t px-4 py-2").child(
+                Button::new("Toggle theme")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move || theme_toggle_flag.set(true)),
+            ),
+        );
+    mikui::WgpuSidebar::new("Navigation", navigation, content)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args()
         .skip(1)
@@ -197,24 +219,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = mikui::Mikui::new()?;
-    let theme_toggle_flag = app.theme_toggle_flag();
-    let navigation = mikui_core::components::MenuList::new()
-        .class("w-full")
-        .item("Overview")
-        .item("Components")
-        .item("Settings")
-        .on_select(|index| println!("Navigation item {} activated", index + 1));
-    let content = View::new()
-        .class("flex flex-col flex-1")
-        .child(showcase_root())
-        .child(
-            View::new().class("border-t px-4 py-2").child(
-                Button::new("Toggle theme")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move || theme_toggle_flag.set(true)),
-            ),
-        );
-    let app = app.with_sidebar(mikui::WgpuSidebar::new("Navigation", navigation, content));
+    let sidebar = showcase_sidebar(app.theme_toggle_flag());
+    let app = app.with_sidebar(sidebar);
 
     #[cfg(feature = "slug")]
     let app = {
@@ -294,6 +300,35 @@ mod tests {
     use super::showcase_root;
     use mikui_core::components::Mikui as CoreMikui;
     use mikui_runtime::NodeKind;
+
+    #[test]
+    fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
+        let showcase = mikui_wgpu::Mikui::new().unwrap();
+        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
+        let mut app = showcase.with_sidebar(sidebar).into_app();
+        app.set_surface_size(780, 520, 1.0);
+        assert!(app.update_frame());
+        for label in ["Toggle theme", "Save", "Open Route.pdf"] {
+            assert!(app.apply_tab_press(true));
+            app.update_frame();
+            let id = app.focused_node().unwrap();
+            let core = app.core().unwrap().borrow();
+            let NodeKind::Button(button) = &core.tree().get(id).unwrap().kind else {
+                panic!("expected {label}")
+            };
+            assert_eq!(button.label, label);
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|h| h.node == id)
+                .unwrap();
+            let point = hit.rect.center();
+            assert!(
+                (0.0..780.0).contains(&point.x) && (0.0..520.0).contains(&point.y),
+                "{label} is outside the window at {point:?}"
+            );
+        }
+    }
 
     #[test]
     fn retained_showcase_reaches_the_shared_menubar_and_conversation() {

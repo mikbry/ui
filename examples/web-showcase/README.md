@@ -29,6 +29,16 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Kbd
+
+Choose **Components → Kbd** to see a single key and two chords. Tab skips
+the keycaps. After building, run the keyboard and geometry check at 360 and
+1024 px from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --kbd
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.
@@ -99,7 +109,10 @@ trigger and Save button log distinct events. Retry is disabled. The demo
 performs no file or network operations. Use Tab to move between controls
 and scroll the attachment strip horizontally at narrow widths.
 
-After building the showcase, run the browser check from the repository root.
+The Chrome check exercises both actions, keyboard focus and Combobox draft
+dismissal at 1200 and 360 CSS pixels. It also checks long attachment titles
+and right-to-left alignment at 360 px. Run it from the repository root
+after building the showcase.
 
 ```sh
 node examples/web-showcase/check-resizable.mjs --conversation

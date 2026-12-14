@@ -43,8 +43,9 @@ for package in ["console-showcase", "web-showcase", "native-showcase", "mikui-py
 for package in ["core", "runtime", "text", "web", "console", "vector2d", "vector2d-wgpu"]:
     add(package + "-features", "test", "-p", "mikui-" + package, "--all-features", "--locked")
 add("wgpu-all-features-compile", "test", "-p", "mikui-wgpu", "--all-features", "--no-run", "--locked")
+bitmap = ["--no-default-features", "--features", "winit"]
 for verb in ["test", "build", "clippy"]:
-    add("wgpu-bitmap-" + verb, verb, "-p", "mikui-wgpu", "--no-default-features", "--locked", *(["--all-targets", "--", "-D", "warnings"] if verb == "clippy" else []))
+    add("wgpu-bitmap-" + verb, verb, "-p", "mikui-wgpu", *bitmap, "--locked", *(["--all-targets", "--", "-D", "warnings"] if verb == "clippy" else []))
 for package, features in [("mikui-c", "console"), ("mikui-c", "web"), ("mikui", ""), ("mikui", "console"), ("mikui", "web"), ("mikui", "wgpu"), ("mikui", "wgpu,slug")]:
     add(package + "-" + (features or "none"), "test", "-p", package, "--no-default-features", "--locked", *(["--features", features] if features else []))
 for verb in ["test", "build", "clippy"]:
@@ -55,9 +56,9 @@ for package, features in [("mikui-web", ""), ("mikui-web", "webgpu"), ("web-show
 add("python-linked", "test", "-p", "mikui-py", "--no-default-features", "--features", "parity-test,console", "--locked")
 add("web-wasm-all-targets-clippy", "clippy", "-p", "mikui-web", "--target", "wasm32-unknown-unknown", "--all-targets", "--locked", "--", "-D", "warnings")
 add("contrast-integration", "test", "-p", "mikui-wgpu", "--locked", "--lib", "app::contrast::tests", "--", "--nocapture")
-for name, feature_args in [("metal", []), ("metal-bitmap", ["--no-default-features"])]:
+for name, feature_args in [("metal", []), ("metal-bitmap", bitmap)]:
     add(name, "test", "-p", "mikui-wgpu", *feature_args, "--features", "offscreen", "--locked", "--lib", "app::contrast::tests::metal_readback", "--", "--ignored", "--nocapture", "--test-threads=1")
-for extra in [[], ["--no-default-features"]]:
+for extra in [[], bitmap]:
     add("demo" + ("-bitmap" if extra else ""), "build", "-p", "mikui-wgpu", *extra, "--example", "contrast", "--locked")
 # The installed browser target belongs to rustup's stable toolchain. Keep its
 # artifacts separate from the native compiler selected by the caller's PATH.

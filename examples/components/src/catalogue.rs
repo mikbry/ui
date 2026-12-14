@@ -1,4 +1,4 @@
-use mikui_core::components::{Button, LowerToTree, Mikui, ScrollArea, Text, View};
+use mikui_core::components::{Button, Combobox, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
 use mikui_runtime::{ClassParseError, NodeId, NodeKind};
 use mikui_wgpu::WgpuApp;
@@ -38,6 +38,31 @@ macro_rules! recipe {
     };
 }
 
+fn comboboxes() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Project framework").variant(TextVariant::Label))
+        .child(
+            Combobox::new("Project framework")
+                .placeholder("Search frameworks...")
+                .empty_message("No matching frameworks")
+                .item("Leptos")
+                .item_disabled("Dioxus")
+                .item("Yew")
+                .item("Sycamore")
+                .item("React")
+                .item("Svelte")
+                .item("Vue")
+                .item("Solid")
+                .value(2),
+        )
+        .child(
+            Combobox::new("Unavailable")
+                .placeholder("Disabled")
+                .disabled(true),
+        )
+}
+
 static GROUPS: &[Group] = &[
     Group {
         name: "Actions",
@@ -59,6 +84,11 @@ static GROUPS: &[Group] = &[
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),
+            Entry {
+                id: "combobox",
+                label: "Combobox",
+                preview: Preview::Recipe(comboboxes),
+            },
             recipe!("slider", "Slider", sliders),
             recipe!("textarea", "Textarea", textareas),
         ],
@@ -90,6 +120,11 @@ static GROUPS: &[Group] = &[
                 id: "data-table",
                 label: "Data Table",
                 preview: Preview::DataTable,
+            },
+            Entry {
+                id: "kbd",
+                label: "Kbd",
+                preview: Preview::Recipe(showcase_common::kbd::recipe),
             },
         ],
     },
@@ -214,7 +249,13 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1")
                 .lower_to_tree(tree, self.body, &registry)?;
-            let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
+            // Leave room for all four keycaps beside the fixed sidebar at 360px.
+            let class = if entry.id == "kbd" {
+                "flex flex-col gap-6 px-2 py-8"
+            } else {
+                "flex flex-col gap-6 p-8"
+            };
+            let content = tree.push_view(preview, class)?;
             Text::new(entry.label)
                 .variant(TextVariant::Heading1)
                 .lower_to_tree(tree, content, &registry)?;
@@ -324,6 +365,111 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_switch_from_combobox_to_kbd_removes_the_editor() {
+        use mikui_runtime::interact::{press, Selector};
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let core = Rc::clone(app.core().unwrap());
+        let mut select = |app: &mut WgpuApp, label, id| {
+            press(core.borrow().tree(), Selector::Label(label)).unwrap();
+            let Event::Select(next) = selection.take().unwrap() else {
+                panic!("expected selection")
+            };
+            assert_eq!(next.id, id);
+            assert!(catalogue.select(app, next).unwrap());
+            assert!(app.update_frame());
+        };
+        select(&mut app, "Combobox", "combobox");
+        let editor = app
+            .hit_test_entries()
+            .iter()
+            .find(|hit| {
+                !hit.disabled
+                    && matches!(
+                        core.borrow().tree().get(hit.node).unwrap().kind,
+                        NodeKind::TextField(_)
+                    )
+            })
+            .unwrap()
+            .node;
+        assert!(app.focus_node(editor));
+        select(&mut app, "Kbd", "kbd");
+        assert!(core.borrow().tree().get(editor).is_none());
+        assert_ne!(app.focused_node(), Some(editor));
+        assert!(!app.hit_test_entries().iter().any(|hit| hit.node == editor));
+    }
+
+    #[test]
+    fn kbd_preview_keeps_all_legends_in_view_and_out_of_focus_order() {
+        use mikui_wgpu::{Primitive, TextAlign};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
+
+        for width in [360, 1024] {
+            app.set_surface_size(width, 600, 1.0);
+            assert!(app.update_frame());
+            let nodes: Vec<_> = app
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .nodes()
+                .filter_map(|node| match &node.kind {
+                    mikui_runtime::NodeKind::Custom { type_name, .. }
+                        if matches!(type_name.as_str(), "kbd" | "kbd_group") =>
+                    {
+                        Some(node.id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(nodes.len(), 3);
+            for id in nodes {
+                assert!(!app.hit_test_entries().iter().any(|hit| hit.node == id));
+                assert!(!app.focus_node(id));
+            }
+
+            let expected = ["Enter", "⌘", "⇧", "⌥", "⌃", "Ctrl", "+", "B"];
+            let scene = app.scene();
+            let mut labels = Vec::new();
+            for (index, primitive) in scene.primitives.iter().enumerate() {
+                let Primitive::Text(text) = primitive else {
+                    continue;
+                };
+                if !expected.contains(&text.content.as_str()) {
+                    continue;
+                }
+                labels.push(text.content.as_str());
+                let rect = text.rect;
+                assert!(
+                    rect.origin.x >= 224.0 && rect.origin.x + rect.size.width <= width as f32,
+                    "{text:?}"
+                );
+                assert_eq!(text.style.align, TextAlign::Center);
+                if text.content == "+" {
+                    assert!(matches!(scene.primitives[index - 1], Primitive::Text(_)));
+                    continue;
+                }
+                assert!(rect.size.width >= 20.0);
+                assert_eq!(text.style.color, app.theme().tokens.muted_foreground);
+                let fill = match &scene.primitives[index - 1] {
+                    Primitive::Quad(q) => q.fill,
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) => path.fill_color.unwrap(),
+                    other => panic!("missing keycap before {text:?}: {other:?}"),
+                };
+                assert_eq!(fill, app.theme().tokens.muted);
+            }
+            assert_eq!(labels, expected);
+            app.toggle_theme();
+        }
+    }
+
+    #[test]
     fn sidebar_hit_selects_resizable() {
         let selection = Rc::new(Cell::new(None));
         let selected_by_button = Rc::clone(&selection);
@@ -380,6 +526,21 @@ mod tests {
         let mut app = crate::desktop::renderer(core).unwrap();
         app.set_surface_size(520, 200, 1.0);
         let core = app.core().unwrap().clone();
+        catalogue
+            .select(&mut app, find("combobox").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let [_, preview] = app.scroll_area_ids()[..] else {
+            panic!()
+        };
+        assert!(app.focus_node(preview));
+        assert!(app.apply_tab_press(false));
+        let editor = app.focused_node().unwrap();
+        assert!(matches!(
+            core.borrow().tree().get(editor).unwrap().kind,
+            NodeKind::TextField(_)
+        ));
+
         press(core.borrow().tree(), Selector::Label("Conversation")).unwrap();
         let Event::Select(next) = event.take().unwrap() else {
             panic!()
@@ -387,6 +548,8 @@ mod tests {
         assert_eq!(next.id, "conversation");
         catalogue.select(&mut app, next).unwrap();
         assert!(app.update_frame());
+        assert!(!app.focus_node(editor));
+        assert!(!app.hit_test_entries().iter().any(|h| h.node == editor));
         let actions: Vec<_> = core
             .borrow()
             .tree()
@@ -600,6 +763,20 @@ mod tests {
             }
             if let Some((_, previous)) = previous {
                 assert!(core.tree().get(previous).is_none());
+            }
+            if entry.id == "combobox" {
+                let fields: Vec<_> = app
+                    .hit_test_entries()
+                    .iter()
+                    .filter(|hit| {
+                        matches!(
+                            core.tree().get(hit.node).map(|node| &node.kind),
+                            Some(mikui_runtime::NodeKind::TextField(_))
+                        )
+                    })
+                    .map(|hit| hit.disabled)
+                    .collect();
+                assert_eq!(fields, [false, true]);
             }
             if entry.id == "resizable" {
                 assert!(app

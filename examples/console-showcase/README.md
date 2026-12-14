@@ -1,0 +1,73 @@
+# Console Showcase
+
+Run the grouped catalogue with `cargo run --locked -p console-showcase --bin console-showcase`.
+Use Page Up and Page Down to browse, then the arrow keys to reach a control.
+
+To open a single example, append one of these selectors after `--` in the same command.
+
+| Selector | Example |
+| --- | --- |
+| `--combobox` | Search and select a framework |
+| `--conversation` | Read messages, open Route.pdf or select Save |
+| `--data-table` | Filter, sort and select payments |
+| `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
+| `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
+| `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
+| `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
+| `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
+
+## Combobox
+
+The Text Field section includes **Project framework**. For a smaller retained
+example with a longer list, a disabled field and an empty field, run
+
+```sh
+cargo run --locked -p console-showcase --bin console-showcase -- --combobox
+```
+
+Press Enter or Space on the field, or click it. Type to filter. Left, Right,
+Home, End, Backspace and Delete edit the query. Up and Down wrap among
+enabled matches. The popup shows up to five rows and opens above the field
+when there is more room there. `>` marks the highlight and `*` the saved choice.
+
+Press Enter or click a result to select it. Escape, an outside press, terminal
+focus loss or resize dismisses the popup. Tab and Shift-Tab dismiss it and
+move to the next or previous control. Reopening restores the filter. With
+the field closed, press `q` to quit. The focused example prints the original
+zero-based indices received by `on_select` after restoring the terminal.
+
+Add `--fresh` for full repaint or `--overlays` to include a Menubar and a
+Toast viewport. Choose **File → Notify** to show a two-second notification.
+The open list hides notifications while their deadlines keep running.
+A click on a result over the menu selects only that result.
+
+Both examples use the [shared component](../../crates/core/src/components/combobox.rs)
+and the same Console event loop. The grouped ScrollArea uses the ordinary
+page walker. The focused example also exercises keyed leaf reuse and retained
+output. Inside a Resizable pane the field and its popup follow the divider.
+The popup temporarily covers adjacent rows and leaves the focus order intact.
+
+## Conversation
+
+The grouped Conversation card follows the Data Table and Kbd launchers.
+Use Page Down to reach Route.pdf, then the arrow keys and Enter to activate
+Open or Save. Each action logs its own event. Neither accesses a file.
+Retry is disabled. At widths too small for button borders the controls
+become read-only labels.
+
+## Terminal checks
+
+To check the grouped catalogue and all eight selectors on a Unix host, run
+
+```sh
+cargo build --locked -p console-showcase
+python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/resizable_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/sidebar_pty.py target/debug/console-showcase
+```

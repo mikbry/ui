@@ -15,6 +15,7 @@ export async function checkConversation({ send, evaluate, origin, target }) {
     window.parts = slot => [...thread.querySelectorAll('[data-slot="' + slot + '"]')];
     window.openFile = parts('attachment-trigger')[0];
     window.saveFile = parts('attachment-action')[0];
+    window.framework = document.querySelector('[role=combobox][aria-label="Project framework"]');
     window.eventsSeen = [];
     const log = console.log;
     console.log = (...args) => { eventsSeen.push(args[0]); log(...args); };
@@ -36,28 +37,54 @@ export async function checkConversation({ send, evaluate, origin, target }) {
   assert(open >= 0);
   assert.deepEqual(buttons.slice(open, open + 3), ['Open Route.pdf', 'Save', 'Retry']);
 
-  for (const width of [1200, 360]) {
+  for (const [width, dir] of [[1200, 'ltr'], [360, 'ltr'], [360, 'rtl']]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
-    await evaluate(`thread.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await evaluate(`thread.dir = '${dir}';
+      thread.scrollIntoView({ block: 'center', behavior: 'instant' });
       new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     const geometry = await evaluate(`(() => {
       const box = el => el.getBoundingClientRect();
+      const rtl = thread.dir === 'rtl';
+      const start = rtl ? 'right' : 'left', end = rtl ? 'left' : 'right';
       const last = parts('message')[1];
       const body = parts('message-content')[1];
       const primary = parts('bubble')[2];
+      const avatar = box(parts('message-avatar')[1]);
       return [thread.scrollWidth <= thread.clientWidth + 1,
-        box(parts('message-avatar')[1]).left >= box(body).right,
-        Math.abs(box(primary).right - box(body).right) < 1,
+        rtl ? avatar.right <= box(body).left : avatar.left >= box(body).right,
+        Math.abs(box(primary)[end] - box(body)[end]) < 1,
+        parts('bubble-reactions').every(el => {
+          const edge = el.dataset.align === 'start' ? start : end;
+          const inset = Math.abs(box(el)[edge] - box(el.parentElement)[edge]);
+          return Math.abs(inset - 12) < 1;
+        }),
         parts('bubble').every(b => b.dataset.variant === 'ghost' ||
           box(b).width <= .8 * box(b.parentElement).width + 1),
         parts('bubble-content').every(el => el.scrollWidth <= el.clientWidth + 1),
         box(parts('attachment-title')[0]).width > 20,
         box(last).width > 100];
     })()`);
-    assert(geometry.every(Boolean), JSON.stringify({ width, geometry }));
+    assert(geometry.every(Boolean), JSON.stringify({ width, dir, geometry }));
+    assert(await evaluate(`(() => {
+      const title = parts('attachment-title')[1];
+      const original = title.textContent;
+      title.textContent = original.repeat(20);
+      const style = getComputedStyle(title);
+      const clipped = title.clientWidth > 0 && title.scrollWidth > title.clientWidth
+        && style.overflow === 'hidden' && style.textOverflow === 'ellipsis';
+      title.textContent = original;
+      return clipped;
+    })()`), 'long vertical attachment title uses an ellipsis');
     const { data } = await send('Page.captureScreenshot', { format: 'png' });
-    await writeFile(`${target}/conversation-${width}.png`, Buffer.from(data, 'base64'));
-    await evaluate("openFile.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'})");
+    const suffix = dir === 'rtl' ? '-rtl' : '';
+    await writeFile(`${target}/conversation-${width}${suffix}.png`, Buffer.from(data, 'base64'));
+    // Clicking an attachment dismisses a draft without committing the highlighted result.
+    await evaluate('framework.focus(); framework.select()');
+    await send('Input.insertText', { text: 'Ye' });
+    assert(await evaluate(`framework.getAttribute('aria-expanded') === 'true' &&
+      document.getElementById(framework.getAttribute('aria-activedescendant')).textContent === 'Yew'`));
+    await evaluate(`openFile.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'});
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     for (const element of ["parts('attachment-title')[0]", 'saveFile']) {
       const point = await evaluate(`(() => {
         const {x, y, width, height} = ${element}.getBoundingClientRect();
@@ -66,6 +93,8 @@ export async function checkConversation({ send, evaluate, origin, target }) {
       for (const type of ['mousePressed', 'mouseReleased']) {
         await send('Input.dispatchMouseEvent', { ...point, type, button: 'left', clickCount: 1 });
       }
+      assert(await evaluate(`framework.getAttribute('aria-expanded') === 'false' &&
+        framework.value === '' && !framework.hasAttribute('aria-activedescendant')`));
     }
     await evaluate('openFile.focus()');
     for (const [key, code] of [['Tab', 9], ['Enter', 13]]) {
@@ -77,5 +106,5 @@ export async function checkConversation({ send, evaluate, origin, target }) {
     assert(await evaluate('document.activeElement === saveFile'));
     assert.deepEqual(await evaluate('eventsSeen.splice(0)'), ['Opened Route.pdf', 'Saved Route.pdf', 'Saved Route.pdf']);
   }
-  console.log('Conversation passed at 1200 and 360 CSS pixels');
+  console.log('Conversation passed at 1200 and 360 CSS pixels, including RTL at 360');
 }

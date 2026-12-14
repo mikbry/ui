@@ -1,8 +1,10 @@
-#[cfg(feature = "web")]
+#[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 mod conversation;
 pub use conversation::conversation;
 pub mod data_table;
+pub mod kbd;
+pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
@@ -23,7 +25,7 @@ fn text_field_examples() -> View {
                 .placeholder("Email")
                 .invalid(true),
         );
-    #[cfg(feature = "web")]
+    #[cfg(any(feature = "web", feature = "console"))]
     let fields = fields.child(combobox::example());
     fields
 }
@@ -35,7 +37,16 @@ trait ShowcasePreviews {
 impl ShowcasePreviews for View {
     fn with_previews(self, section: Option<Card>) -> Self {
         #[cfg(any(feature = "web", feature = "console"))]
-        let self_with_preview = self.child(menubar_section()).child(
+        let previews = self.child(menubar_section());
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let previews = self;
+        // Keep the Console launchers directly after the Menubar on page one.
+        let previews = match section {
+            Some(card) => previews.child(card),
+            None => previews,
+        };
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews.child(
             Card::new()
                 .class("p-6")
                 .child(
@@ -45,12 +56,7 @@ impl ShowcasePreviews for View {
                 )
                 .child(conversation()),
         );
-        #[cfg(not(any(feature = "web", feature = "console")))]
-        let self_with_preview = self;
-        match section {
-            Some(card) => self_with_preview.child(card),
-            None => self_with_preview,
-        }
+        previews
     }
 }
 

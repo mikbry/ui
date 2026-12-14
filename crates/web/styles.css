@@ -12,6 +12,31 @@
    instead of drifting from it independently; `crates/web/src/lib.rs`'s
    `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
 @layer mikui-defaults {
+  :where(.kbd, .kbd-group) {
+    display: inline-flex;
+    width: fit-content;
+    align-items: center;
+    gap: 0.25rem;
+    pointer-events: none;
+    user-select: none;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+
+  :where(.kbd) {
+    box-sizing: border-box;
+    justify-content: center;
+    height: 1.25rem;
+    min-width: 1.25rem;
+    padding-inline: 0.25rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    background-color: var(--muted, oklch(0.97 0 0));
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+  }
+
   /* #534: `color-scheme` was never declared anywhere in this file, so a
      page rendering the dark theme (`.dark` on `<body>`, `WebApp`'s own
      toggle — see `:where(.dark .text-field)` below) still got the
@@ -1119,8 +1144,8 @@
     text-overflow: ellipsis;
     &[data-side="top"] { top: 0; transform: translateY(-75%); }
     &[data-side="bottom"] { bottom: 0; transform: translateY(75%); }
-    &[data-align="start"] { left: .75rem; }
-    &[data-align="end"] { right: .75rem; }
+    &[data-align="start"] { inset-inline-start: .75rem; }
+    &[data-align="end"] { inset-inline-end: .75rem; }
   }
   :where([data-mikui-conversation][data-slot="marker"]) {
     display: flex;
@@ -1172,7 +1197,7 @@
       flex-direction: column;
       --media-size: 100%;
       & [data-slot="attachment-content"] { padding-inline: .25rem; }
-      & [data-slot="attachment-actions"] { position: absolute; top: .75rem; right: .75rem; }
+      & [data-slot="attachment-actions"] { position: absolute; top: .75rem; inset-inline-end: .75rem; }
     }
     &[data-state="idle"] { border-style: dashed; }
     &[data-state="error"] {
