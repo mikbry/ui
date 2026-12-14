@@ -39,7 +39,7 @@ enum Press {
 }
 
 #[derive(Default)]
-pub(super) struct Menubars {
+pub(crate) struct Menubars {
     mounts: HashMap<NodeId, Mount>,
     overlays: OverlayStack,
     popup: Option<paint::Popup>,
@@ -98,7 +98,7 @@ impl Menubars {
         }
     }
 
-    pub(super) fn focus(&self, id: Option<NodeId>) -> Option<MenubarFocus> {
+    pub(crate) fn focus(&self, id: Option<NodeId>) -> Option<MenubarFocus> {
         self.mounts.get(&id?)?.model.focus_target()
     }
 
@@ -109,10 +109,33 @@ impl Menubars {
         )
     }
 
-    pub(super) fn popup_contains(&self, point: Point) -> bool {
-        self.popup
-            .as_ref()
-            .is_some_and(|popup| popup.contains(point))
+    /// Even a full popup or one at its scroll limit owns the wheel.
+    pub(super) fn wheel(&mut self, point: Point, delta: crate::scroll::WheelDelta) -> Option<bool> {
+        let popup = self.popup.as_mut().filter(|popup| popup.contains(point))?;
+        let visible = popup.wheel(delta);
+        if visible.start == popup.first {
+            return Some(false);
+        }
+        // Move focus to the nearest enabled row if the old one scrolled out.
+        // A disabled-only range is still a valid pointer viewport.
+        let Some(mount) = self.mounts.get_mut(&popup.node) else {
+            return Some(false);
+        };
+        let model = &mut mount.model;
+        if let Some(MenubarFocus::Item(selection)) = model.focus_target() {
+            if !visible.contains(&selection.item) {
+                let menu = popup.menu;
+                let items = model.menus()[menu].items();
+                if let Some(item) = visible
+                    .filter(|&item| !items[item].is_disabled())
+                    .min_by_key(|item| item.abs_diff(selection.item))
+                {
+                    model.focus_item(MenubarSelection { menu, item });
+                }
+            }
+        }
+        self.cancel_press();
+        Some(true)
     }
 
     pub(super) fn cancel_press(&mut self) {
@@ -208,7 +231,16 @@ impl Menubars {
 }
 
 impl WgpuApp {
+    // A type-specific renderer takes responsibility for its own interaction.
+    pub(super) fn owns_menubars(&self) -> bool {
+        self.registry()
+            .is_some_and(|registry| !registry.has_renderer_for(menubar::TYPE_NAME))
+    }
+
     fn menubar_hit(&self, point: Point) -> Option<Hit> {
+        if !self.owns_menubars() {
+            return None;
+        }
         let entry = hit_entry(&self.hit_tests, point)?;
         let id = entry.node;
         if let Some(popup) = self
@@ -254,6 +286,7 @@ impl WgpuApp {
         self.menubars.model(core.tree(), hit.node)?;
         drop(core);
         self.pointer.cancel();
+        self.last_text_field_press = None;
         self.menubars.press = Some(Press::Armed(hit));
         Some(self.update_armed_node())
     }
@@ -339,7 +372,13 @@ impl WgpuApp {
         repeat: bool,
         synthetic: bool,
     ) -> Option<bool> {
-        if !pressed || synthetic || self.ctrl_held || self.cmd_held || self.alt_held {
+        if !pressed
+            || synthetic
+            || self.ctrl_held
+            || self.cmd_held
+            || self.alt_held
+            || !self.owns_menubars()
+        {
             return None;
         }
         let key = match code {
@@ -360,8 +399,7 @@ impl WgpuApp {
         if key == Key::Escape && self.menubars.overlays.escape_target() != Some(id) {
             return None;
         }
-        let model = self.menubars.model(core.tree(), id)?;
-        let before = model.focus_target()?;
+        let before = self.menubars.model(core.tree(), id)?.focus_target()?;
         if core
             .tree()
             .is_hidden_at_viewport(id, self.scene.viewport.width)
@@ -372,8 +410,24 @@ impl WgpuApp {
         if repeat && key.is_activation() {
             return Some(false);
         }
+        // An activation after scrolling onto disabled rows can reveal the
+        // previous focus, but must never dispatch a command hidden from view.
+        let mut popup = self
+            .menubars
+            .popup
+            .as_mut()
+            .filter(|popup| popup.node == id);
+        if key.is_activation() && popup.as_mut().is_some_and(|popup| popup.reveal(before)) {
+            self.menubars.cancel_press();
+            return Some(true);
+        }
+        let model = &mut self.menubars.mounts.get_mut(&id)?.model;
         let result = model.key_down(&key);
-        let changed = model.focus_target() != Some(before);
+        let after = model.focus_target();
+        let revealed = popup
+            .zip(after)
+            .is_some_and(|(popup, focus)| popup.reveal(focus));
+        let changed = revealed || after != Some(before);
         drop(core);
         if result == MenubarKeyResult::Ignored {
             return None;

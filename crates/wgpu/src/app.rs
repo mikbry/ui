@@ -86,7 +86,7 @@ pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 #[cfg(not(target_arch = "wasm32"))]
-mod menubar;
+pub(crate) mod menubar;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_menu_list_tests.rs"]
@@ -1953,7 +1953,7 @@ impl WgpuApp {
                 let mut core_ref = core.borrow_mut();
                 self.menubars
                     .reconcile(core_ref.tree(), options.viewport.width, self.focused_node);
-                let menubar_focus = self.menubars.focus(self.focused_node);
+                let menubars = self.owns_menubars().then_some(&self.menubars);
                 // Only a live windowed Renderer can composite layer markers.
                 let preedit =
                     self.preedit
@@ -1999,10 +1999,7 @@ impl WgpuApp {
                                 false
                             }
                         },
-                        WalkPaint {
-                            preedit,
-                            menubar_focus,
-                        },
+                        WalkPaint { preedit, menubars },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     ) {
                         Ok((out, _stats)) => out,
@@ -2736,10 +2733,9 @@ impl WgpuApp {
             })
     }
 
-    /// Routes a `WindowEvent::MouseWheel` to whichever `ScrollArea` the
-    /// latched cursor sits over (#328) — see [`Self::scroll_area_at`].
-    /// Returns `true` if the stored offset actually changed, so the
-    /// caller knows to rebuild/redraw.
+    /// Routes wheel input to the Menubar popup under the cursor, otherwise
+    /// to the innermost `ScrollArea` (#328) — see [`Self::scroll_area_at`].
+    /// Returns `true` when the caller should rebuild and redraw.
     ///
     /// The *real* clamp against content/viewport length runs at the next
     /// rebuild's `apply_scroll_offsets` pass (`walker.rs`) against freshly
@@ -2752,12 +2748,6 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_wheel_to_scroll_area(&mut self, delta: MouseScrollDelta) -> bool {
         let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
-            return false;
-        };
-        if self.menubars.popup_contains(cursor) {
-            return false;
-        }
-        let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
             return false;
         };
         let wheel_delta = match delta {
@@ -2777,6 +2767,12 @@ impl WgpuApp {
             MouseScrollDelta::PixelDelta(pos) => {
                 crate::scroll::WheelDelta::Pixels(-(pos.y / self.cursor_scale_factor()) as f32)
             }
+        };
+        if let Some(changed) = self.menubars.wheel(cursor, wheel_delta) {
+            return changed;
+        }
+        let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
+            return false;
         };
         let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
         let mut state = crate::scroll::ScrollState::new(f32::MAX / 4.0, 0.0);
@@ -3338,21 +3334,22 @@ impl WgpuApp {
             tree: &mikui_runtime::AppTree,
             id: NodeId,
             walked: &HashSet<NodeId>,
+            owns_menubars: bool,
             out: &mut Vec<NodeId>,
         ) {
             let Some(node) = tree.get(id) else {
                 return;
             };
-            if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
+            if walked.contains(&id) && crate::walker::is_keyboard_focusable(node, owns_menubars) {
                 out.push(id);
             }
             for &child in &node.children {
-                visit(tree, child, walked, out);
+                visit(tree, child, walked, owns_menubars, out);
             }
         }
 
         let mut order = Vec::new();
-        visit(tree, tree.root(), &walked, &mut order);
+        visit(tree, tree.root(), &walked, self.owns_menubars(), &mut order);
         order
     }
 

@@ -591,3 +591,203 @@ fn a_hidden_or_fully_clipped_command_cannot_fire() {
     assert!(app.menubars.overlays.is_empty());
     assert!(seen.borrow().is_empty());
 }
+
+#[test]
+fn short_popup_owns_wheel_and_selects_the_last_row_without_keys() {
+    use winit::event::MouseScrollDelta::{LineDelta, PixelDelta};
+
+    let seen = Selections::default();
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("h-20")
+            .child(bar(0, &seen).class("shrink-0"))
+            .child(View::new().class("h-48 shrink-0")),
+    );
+    let area = core.tree().get(core.tree().root()).unwrap().children[0];
+    let id = core.tree().get(area).unwrap().children[0];
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.resize_scene_viewport(Size::new(148.0, 76.0));
+    let file = trigger(&app, id, 0);
+    click(&mut app, file);
+    let popup = app.menubars.popup.as_ref().unwrap();
+    assert_eq!((popup.first, popup.count), (0, 1));
+    let point = row(&app, 0);
+    assert_eq!(app.scroll_area_at(point).unwrap().0, area);
+    app.pointer
+        .update_cursor_raw(point.x.into(), point.y.into());
+    let wheel = |app: &mut WgpuApp, delta, expected| {
+        if app.apply_wheel_to_scroll_area(delta) {
+            app.rebuild_scene_from_tree();
+        }
+        let popup = app.menubars.popup.as_ref().unwrap();
+        assert_eq!(popup.first, expected);
+        assert_eq!(popup.item_at(point).unwrap().item, expected);
+        assert_eq!(
+            app.scroll_offsets.get(&area).copied().unwrap_or_default(),
+            0.0
+        );
+    };
+
+    // A round trip while held must not reactivate the original press.
+    press(&mut app, point);
+    wheel(&mut app, LineDelta(0.0, -1.0), 1);
+    wheel(&mut app, LineDelta(0.0, 1.0), 0);
+    release(&mut app, point);
+    assert!(seen.borrow().is_empty());
+
+    wheel(&mut app, LineDelta(0.0, -1.0), 1);
+    click(&mut app, point);
+    assert!(seen.borrow().is_empty());
+    let height = app.menubars.popup.as_ref().unwrap().rows.size.height;
+    let pixels = PixelDelta(winit::dpi::PhysicalPosition::new(
+        0.0,
+        -f64::from(height) / 3.0,
+    ));
+    wheel(&mut app, pixels, 1);
+    wheel(&mut app, pixels, 2);
+    wheel(&mut app, LineDelta(0.0, -1.0), 2);
+    click(&mut app, point);
+    assert_eq!(*seen.borrow(), [(0, 0, 2)]);
+    assert!(app.menubars.popup.is_none());
+}
+
+#[test]
+fn keyboard_reveals_focus_without_firing_a_scrolled_out_command() {
+    let seen = Selections::default();
+    let core = Mikui::new().child(bar(0, &seen));
+    let id = core.tree().get(core.tree().root()).unwrap().children[0];
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.resize_scene_viewport(Size::new(148.0, 76.0));
+    let file = trigger(&app, id, 0);
+    click(&mut app, file);
+    let point = row(&app, 0);
+    app.pointer
+        .update_cursor_raw(point.x.into(), point.y.into());
+    assert!(app.apply_wheel_to_scroll_area(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0)));
+    app.rebuild_scene_from_tree();
+    assert_eq!(app.menubars.popup.as_ref().unwrap().first, 1);
+    assert!(key(&mut app, KeyCode::Enter));
+    assert!(seen.borrow().is_empty());
+    assert_eq!(app.menubars.popup.as_ref().unwrap().first, 0);
+    assert!(key(&mut app, KeyCode::ArrowDown));
+    assert_eq!(app.menubars.popup.as_ref().unwrap().first, 2);
+    assert!(key(&mut app, KeyCode::Enter));
+    assert_eq!(*seen.borrow(), [(0, 0, 2)]);
+}
+
+#[test]
+fn claimed_press_separates_text_field_clicks_even_if_the_trigger_is_disabled() {
+    use mikui_core::components::TextField;
+    use std::time::Duration;
+
+    let core = Mikui::new()
+        .child(TextField::new("hello world"))
+        .child(bar(0, &Selections::default()));
+    let ids = core
+        .tree()
+        .get(core.tree().root())
+        .unwrap()
+        .children
+        .clone();
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.resize_scene_viewport(Size::new(500.0, 400.0));
+    let field = app
+        .hit_tests
+        .iter()
+        .find(|hit| hit.node == ids[0])
+        .unwrap()
+        .rect;
+    let point = field.inset(app.theme.input(true).padding).origin;
+    let disabled = trigger(&app, ids[1], 2);
+    let now = Instant::now();
+    app.handle_mouse_press(point, now);
+    release(&mut app, point);
+    assert_eq!(app.last_text_field_press.unwrap().3, 1);
+    click(&mut app, disabled);
+    app.handle_mouse_press(point, now + Duration::from_millis(50));
+    assert!(
+        app.text_field_drag.is_some(),
+        "a fresh click starts a caret drag"
+    );
+    release(&mut app, point);
+    app.handle_mouse_press(point, now + Duration::from_millis(100));
+    assert_eq!(app.last_text_field_press.unwrap().3, 2);
+    assert!(app.text_field_drag.is_none());
+    release(&mut app, point);
+}
+
+#[test]
+fn only_the_native_owner_supplies_menubar_layout_and_hits() {
+    use crate::walker::{walk_app_tree, walk_app_tree_windowed, WalkOptions};
+    use crate::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+    use std::cell::Cell;
+
+    struct Custom(Rc<Cell<usize>>);
+    impl WgpuRenderable for Custom {
+        fn type_name(&self) -> &str {
+            menubar::TYPE_NAME
+        }
+        fn render(
+            &self,
+            _: &mikui_runtime::Node,
+            _: &Value,
+            _: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
+            self.0.set(self.0.get() + 1);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    let mut core = Mikui::new().child(bar(0, &Selections::default()));
+    let id = core.tree().get(core.tree().root()).unwrap().children[0];
+    let mut registry = WgpuRendererRegistry::with_defaults();
+    let options = WalkOptions {
+        viewport: Size::new(500.0, 400.0),
+        theme: crate::WgpuTheme::default(),
+        text_system: &mikui_text::BitmapTextSystem::new(),
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        caret_visible: true,
+        focus_ring_fade_delta: 1.0,
+        scroll_offsets: &HashMap::new(),
+        hovered_node: None,
+        armed_node: None,
+        focused_node: Some(id),
+        root_backdrop: None,
+        blend_space: crate::components::BlendSpace::Linear,
+    };
+    // Canvas uses the public windowed walk, even with no cache.
+    for out in [
+        walk_app_tree(core.tree(), &registry, &options).unwrap(),
+        walk_app_tree_windowed(core.tree_mut(), &registry, &options, None)
+            .unwrap()
+            .0,
+    ] {
+        assert!(out.hit_tests.is_empty());
+        assert!(!out
+            .scene
+            .primitives
+            .iter()
+            .any(|p| matches!(p, crate::types::Primitive::Text(_))));
+        assert_eq!(
+            out.layouts
+                .iter()
+                .find(|layout| layout.node == id)
+                .unwrap()
+                .rect
+                .size
+                .height,
+            0.0
+        );
+    }
+    let renders = Rc::new(Cell::new(0));
+    registry.register(Custom(Rc::clone(&renders)));
+    walk_app_tree_windowed(core.tree_mut(), &registry, &options, None).unwrap();
+    assert_eq!(renders.get(), 1);
+    let mut app = WgpuApp::with_app_tree(core, registry);
+    app.resize_scene_viewport(options.viewport);
+    assert!(renders.get() > 1);
+    assert!(app.hit_tests.is_empty());
+    assert!(app.focus_order().is_empty());
+}

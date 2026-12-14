@@ -1,29 +1,22 @@
-#[cfg(not(target_arch = "wasm32"))]
 use mikui_core::components::menubar;
 use mikui_core::headless::{Menubar, MenubarFocus, MenubarSelection};
-#[cfg(not(target_arch = "wasm32"))]
 use mikui_core::overlay::Side;
-use mikui_runtime::NodeId;
-#[cfg(not(target_arch = "wasm32"))]
-use mikui_runtime::{AppTree, NodeKind};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 
 use crate::bridge::WgpuRenderCtx;
-use crate::components::{emit_inset_focus_ring, label, measure_label_width};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::components::{menu_rows, popover_rect, MenuRow};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::types::{rect_contains_rounded, Scene};
-use crate::types::{CornerRadii, Point, Quad, Rect, Size};
+use crate::components::{
+    emit_inset_focus_ring, label, measure_label_width, menu_rows, popover_rect, MenuRow,
+};
+use crate::scroll::{ScrollState, WheelDelta};
+use crate::types::{rect_contains_rounded, CornerRadii, Point, Quad, Rect, Scene, Size};
 use crate::WgpuTheme;
 
 use super::HitTestEntry;
 
 const TRIGGER_PADDING: f32 = 12.0;
-#[cfg(not(target_arch = "wasm32"))]
 const POPUP_GAP: f32 = 4.0;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn props(tree: &AppTree, id: NodeId) -> Option<&serde_json::Value> {
     match &tree.get(id)?.kind {
         NodeKind::Custom { type_name, props } if type_name == menubar::TYPE_NAME => Some(props),
@@ -166,7 +159,6 @@ pub(super) fn render_bar(
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Popup {
     pub node: NodeId,
     pub menu: usize,
@@ -176,10 +168,31 @@ pub(crate) struct Popup {
     pub count: usize,
     pub rows: Rect,
     row_height: f32,
+    // Preserve fractional trackpad input separately from the painted row.
+    scroll: ScrollState,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Popup {
+    pub fn wheel(&mut self, delta: WheelDelta) -> std::ops::Range<usize> {
+        self.scroll.apply_wheel(delta, self.row_height);
+        let first = (self.scroll.offset() / self.row_height).round() as usize;
+        first..first + self.count
+    }
+
+    pub fn reveal(&mut self, focus: MenubarFocus) -> bool {
+        let MenubarFocus::Item(selection) = focus else {
+            return false;
+        };
+        if selection.menu != self.menu
+            || (self.first..self.first + self.count).contains(&selection.item)
+        {
+            return false;
+        }
+        self.scroll
+            .ensure_visible(selection.item as f32 * self.row_height, self.row_height);
+        true
+    }
+
     pub fn blocker(&self) -> HitTestEntry {
         HitTestEntry {
             node: self.node,
@@ -209,7 +222,6 @@ impl Popup {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn render_popup(
     scene: &mut Scene,
     metrics: &Metrics<'_>,
@@ -244,17 +256,18 @@ pub(crate) fn render_popup(
         .floor()
         .max(1.0) as usize;
     let count = items.len().min(capacity);
-    let mut first = previous
-        .filter(|popup| popup.node == node && popup.menu == menu)
-        .map_or(0, |popup| popup.first)
-        .min(items.len() - count);
+    let previous = previous.filter(|popup| popup.node == node && popup.menu == menu);
+    let mut scroll = previous.map_or_else(ScrollState::default, |popup| popup.scroll);
+    scroll.set_extent(items.len() as f32 * row_height, count as f32 * row_height);
     let focus = model.focus_target();
-    if let Some(MenubarFocus::Item(selection)) = focus {
-        first = first.clamp(
-            selection.item.saturating_sub(count.saturating_sub(1)),
-            selection.item,
-        );
+    // Reveal on open or resize. Repeating this on every repaint would undo
+    // wheel movement through a range containing only disabled commands.
+    if previous.is_none_or(|popup| popup.count != count || popup.row_height != row_height) {
+        if let Some(MenubarFocus::Item(selection)) = focus {
+            scroll.ensure_visible(selection.item as f32 * row_height, row_height);
+        }
     }
+    let first = ((scroll.offset() / row_height).round() as usize).min(items.len() - count);
     let size = Size::new(
         width.min(viewport.width),
         (count.max(1) as f32 * row_height + vertical_padding).min(viewport.height),
@@ -301,5 +314,6 @@ pub(crate) fn render_popup(
         count,
         rows,
         row_height,
+        scroll,
     })
 }
