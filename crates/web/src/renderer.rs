@@ -79,27 +79,32 @@ impl WebRenderer {
         &self.root
     }
 
-    /// Clear the current children. A synchronous host callback may mount a
-    /// new tree at the live root, but cannot keep a departing subtree alive.
+    /// Clear the current light-DOM children. The root's own shadow tree and
+    /// new siblings mounted by synchronous host callbacks stay live.
     pub fn clear(&self) {
         let children = self.root.child_nodes();
         let departing: Vec<_> = (0..children.length())
             .filter_map(|i| children.item(i))
             .collect();
-        crate::render::dispose_windowed_collections(&self.root);
         for child in departing {
+            // Disposal crosses shadow boundaries. Start at the departing
+            // child so its scopes can return focus before disconnection.
+            let element = child.dyn_ref::<Element>();
+            if let Some(element) = element {
+                crate::render::dispose_windowed_collections(element);
+            }
             if child.parent_element().as_ref() == Some(&self.root) {
                 let _ = self.root.remove_child(&child);
             }
             // removeChild itself can dispatch blur. Retire scopes created by
             // that callback inside the departing child, never its live siblings.
-            if let Some(element) = child.dyn_ref::<Element>() {
+            if let Some(element) = element {
                 crate::render::dispose_windowed_collections(element);
             }
         }
     }
 
-    /// An explicit replacement owns the whole surface, including any
+    /// An explicit replacement owns the whole light DOM, including any
     /// intervening mount created by a focus-return handler during disposal.
     pub(crate) fn clear_for_mount(&self) {
         self.clear();

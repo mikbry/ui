@@ -60,11 +60,11 @@ A blur handler can inspect the stack, push another notification, redirect
 focus or drop the mount. The owner reconciles any changes after blur returns.
 A separate polite log announces unread additions in push order. Dropping
 or replacing the mount releases the timer, listeners, rows and log, and
-invalidates cloned handles. Clearing a surface retires mounts inside departing
-children, including mounts created during blur and those inside nested open
-or closed shadow roots. Reattaching the host cannot revive them. A mount
-created at the live root survives `WebRenderer::clear`. An explicit
-`Mikui::mount` replaces the whole surface.
+invalidates cloned handles. `WebRenderer::clear` retires mounts inside departing
+light-DOM children, including mounts created during blur and those inside nested
+open or closed shadow roots. Reattaching the host cannot revive them. Mounts in
+the renderer root's own shadow tree stay live, as do new mounts created at the
+root during removal. An explicit `Mikui::mount` replaces all light-DOM children.
 
 The [grouped showcase](../../examples/web-showcase/README.md)
 uses `Mikui::new_in` to give this example an independent mount surface.

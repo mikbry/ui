@@ -445,6 +445,45 @@ async fn blur_mounts_survive_only_on_the_live_surface() -> Result<(), JsValue> {
     Ok(())
 }
 
+#[wasm_bindgen_test]
+async fn clear_preserves_toasts_in_the_root_shadow_tree() -> Result<(), JsValue> {
+    for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
+        let outer = Host::new();
+        outer.surface.set_id("shadow-outer");
+        let renderer = mikui_web::WebRenderer::new("shadow-outer")?;
+        let (departing, _, old) = outer.mount(ToastPlacement::TopRight);
+        let shadow = outer.surface.attach_shadow(&ShadowRootInit::new(mode))?;
+        let child = Host::new();
+        let (mount, _, viewport) = child.mount(ToastPlacement::BottomRight);
+        shadow.append_child(&child.surface)?;
+        let list: HtmlElement = child.find("ol").unchecked_into();
+        list.show_popover()?;
+        let log = child.find("[role=log]");
+        viewport.push(ToastVariant::Info, "Persistent", None)?;
+        let dismiss: HtmlElement = child.find("li button:last-child").unchecked_into();
+        let timed = viewport.push(ToastVariant::Info, "Timed", Some(Duration::from_millis(50)))?;
+        dismiss.focus()?;
+
+        renderer.clear();
+        assert!(!departing.root().is_connected());
+        assert!(old.stack().is_err());
+        assert!(mount.root().is_connected());
+        assert!(list.is_connected() && log.is_connected() && dismiss.is_connected());
+        assert_eq!(shadow.active_element().unwrap(), *dismiss);
+        assert_eq!(viewport.stack()?.active().len(), 2);
+
+        wait(150).await;
+        assert_eq!(viewport.stack()?.history()[0].id, timed);
+        assert_eq!(list.child_element_count(), 1);
+        assert_eq!(log.child_element_count(), 1);
+        dismiss.click();
+        assert!(viewport.stack()?.active().is_empty());
+        assert_eq!(list.child_element_count(), 0);
+        assert_eq!(log.child_element_count(), 0);
+    }
+    Ok(())
+}
+
 async fn check_shadow_retirement(
     modes: &[ShadowRootMode],
     during_blur: bool,
