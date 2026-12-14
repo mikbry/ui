@@ -96,7 +96,7 @@ use mikui_text::FontId;
 use mikui_text::HintingMode;
 use mikui_text::{FontRegistryRevision, TextSystem};
 
-use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::render_command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 use crate::tessellation::tessellate_primitives_with_scale;
 use crate::types::ActiveTransform;
 use crate::Scene;
@@ -343,30 +343,36 @@ impl EmbeddedFrameMemory {
 
 // One exact, ordered snapshot per renderer. Cap both the GPU payload and the
 // CPU key/run list. Never retain arbitrary image, layout or vector allocations.
-const MAX_BITMAP_BUFFER_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_BITMAP_PRIMITIVES: usize = 512;
+const MAX_TRIANGLE_BUFFER_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_TRIANGLE_PRIMITIVES: usize = 512;
 const MAX_BITMAP_TEXT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug)]
-struct BitmapGeometry {
+struct TriangleGeometry {
     viewport: crate::Size,
     target_size: (u32, u32),
     revision: FontRegistryRevision,
-    primitives: Box<[crate::Primitive]>,
+    primitives: Box<[Option<crate::Primitive>]>,
     // One slot per triangle flush, even when a run emitted no vertices.
     runs: Vec<Option<(wgpu::Buffer, u32)>>,
 }
 
-impl BitmapGeometry {
-    fn eligible(scene: &Scene) -> bool {
+impl TriangleGeometry {
+    fn eligible(primitives: &[crate::Primitive]) -> bool {
         use crate::Primitive::*;
-        if scene.primitives.len() > MAX_BITMAP_PRIMITIVES {
+        if primitives.len() > MAX_TRIANGLE_PRIMITIVES {
             return false;
         }
         let mut bytes = 0;
-        for primitive in &scene.primitives {
+        let mut has_text = false;
+        for primitive in primitives {
             match primitive {
+                #[cfg(feature = "slug")]
+                SlugGlyph(_) => has_text = true,
+                #[cfg(feature = "slug")]
+                VectorPath(_) | VectorPathWithBorder { .. } => {}
                 Text(text) => {
+                    has_text |= !text.content.is_empty();
                     bytes += text.content.len();
                     if bytes > MAX_BITMAP_TEXT_BYTES {
                         return false;
@@ -388,7 +394,27 @@ impl BitmapGeometry {
                 _ => return false,
             }
         }
-        bytes > 0
+        has_text
+    }
+
+    // Both Slug lanes flush pending triangles and prepare their own draws.
+    // Preserve each boundary without retaining glyph blobs or vector paths.
+    fn triangle_input(primitive: &crate::Primitive) -> Option<&crate::Primitive> {
+        match classify_primitive(primitive) {
+            RenderLane::SlugGlyphs | RenderLane::VectorPath => None,
+            _ => Some(primitive),
+        }
+    }
+
+    fn matches(snapshot: &[Option<crate::Primitive>], primitives: &[crate::Primitive]) -> bool {
+        snapshot.len() == primitives.len()
+            && snapshot.iter().zip(primitives).all(|(cached, current)| {
+                match (cached, Self::triangle_input(current)) {
+                    (Some(a), Some(b)) => a.bitmap_key_eq(b),
+                    (None, None) => true,
+                    _ => false,
+                }
+            })
     }
 }
 
@@ -492,7 +518,7 @@ pub struct EmbeddedRenderer {
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
     #[cfg(feature = "slug")]
     slug_text_cache: SlugBlobCache,
-    bitmap_geometry: Option<BitmapGeometry>,
+    triangle_geometry: Option<TriangleGeometry>,
     last_frame_memory: EmbeddedFrameMemory,
     #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
     last_frame_slug_prepare_time: std::time::Duration,
@@ -585,7 +611,7 @@ impl EmbeddedRenderer {
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
-            bitmap_geometry: None,
+            triangle_geometry: None,
             last_frame_memory: EmbeddedFrameMemory {
                 noop_clip_mask_bytes,
                 ..Default::default()
@@ -916,26 +942,21 @@ impl EmbeddedRenderer {
             group
         };
 
-        // Slug expansion (including bitmap fallbacks) retains its own path.
-        // Match content, never addresses: immediate hosts rebuild the scene
-        // every frame and may also mutate an existing scene in place.
-        #[cfg(feature = "slug")]
-        let bitmap_lane = expanded_primitives.is_none();
-        #[cfg(not(feature = "slug"))]
-        let bitmap_lane = true;
-        let revision = if bitmap_lane && BitmapGeometry::eligible(scene) {
+        // Key after expansion so bitmap fallbacks and changes to run boundaries
+        // participate in replay. Slug draws still use this frame's primitives.
+        let revision = if TriangleGeometry::eligible(primitives) {
             text_system.bitmap_geometry_revision()
         } else {
             None
         };
-        self.bitmap_geometry.take_if(|cached| {
+        self.triangle_geometry.take_if(|cached| {
             Some(cached.revision) != revision
                 || !cached.viewport.bitmap_key_eq(&scene.viewport)
                 || cached.target_size != target_size
-                || !cached.primitives.bitmap_key_eq(primitives)
+                || !TriangleGeometry::matches(&cached.primitives, primitives)
         });
         let mut replay = self
-            .bitmap_geometry
+            .triangle_geometry
             .as_ref()
             .map(|cached| cached.runs.iter());
         let mut runs = Vec::new();
@@ -1343,18 +1364,21 @@ impl EmbeddedRenderer {
                 LaneDraw::Slug(..) => {}
             }
         }
-        if self.bitmap_geometry.is_some() {
+        if self.triangle_geometry.is_some() {
             // Every run was replayed. Keep references out of fresh allocation and upload totals.
             memory.triangle_reused_bytes = std::mem::take(&mut memory.triangle_vertex_bytes);
             memory.triangle_cache_bytes = memory.triangle_reused_bytes;
         } else if let Some(revision) = revision {
-            if (1..=MAX_BITMAP_BUFFER_BYTES).contains(&memory.triangle_vertex_bytes) {
+            if (1..=MAX_TRIANGLE_BUFFER_BYTES).contains(&memory.triangle_vertex_bytes) {
                 memory.triangle_cache_bytes = memory.triangle_vertex_bytes;
-                self.bitmap_geometry = Some(BitmapGeometry {
+                self.triangle_geometry = Some(TriangleGeometry {
                     viewport: scene.viewport,
                     target_size,
                     revision,
-                    primitives: primitives.into(),
+                    primitives: primitives
+                        .iter()
+                        .map(|p| TriangleGeometry::triangle_input(p).cloned())
+                        .collect(),
                     runs,
                 });
             }

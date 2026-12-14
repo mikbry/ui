@@ -27,27 +27,30 @@ def extract(name):
     return path
 
 
-def bitmap_fixture(slug, reuse=False):
+def profile_fixture(slug, lane="bitmap", schema=None):
     """Keep the original timings and triangle/shadow bytes for parser tests only."""
     header, *frames = slug.splitlines()
-    lines = [header + " text_lane=bitmap" + (" schema=3" if reuse else "")]
+    lines = [header + f" text_lane={lane}" + (f" schema={schema}" if schema else "")]
     for line in frames:
         row = fields(line)
         transient = int(row["triangle_vertex_bytes"]) + int(row["shadow_vertex_bytes"])
+        if lane == "bitmap":
+            row["slug_prepare_ms"] = "unavailable"
+            for key in row:
+                if key.startswith("slug_") and key.endswith("_bytes"):
+                    row[key] = 0
+        transient += int(row["slug_draw_buffer_bytes"])
+        total = transient + int(row["slug_geometry_resident_bytes"]) + 48
         row.update(transient_buffer_allocation_bytes=transient, image_vertex_bytes=0,
                    clip_mask_bytes=0, image_texture_referenced_bytes=0,
-                   noop_clip_mask_bytes=48, used_noop_clip_mask="true", ui_gpu_mem_bytes=transient + 48)
-        if reuse:
+                   noop_clip_mask_bytes=48, used_noop_clip_mask="true", ui_gpu_mem_bytes=total)
+        if schema:
             row["triangle_cache_bytes"] = row["triangle_vertex_bytes"]
             row["triangle_reused_bytes"] = 0
             if row["phase"] == "warm":
                 row["triangle_reused_bytes"] = row["triangle_vertex_bytes"]
+                row["transient_buffer_allocation_bytes"] -= int(row["triangle_vertex_bytes"])
                 row["triangle_vertex_bytes"] = 0
-                row["transient_buffer_allocation_bytes"] = row["shadow_vertex_bytes"]
-        row["slug_prepare_ms"] = "unavailable"
-        for key in row:
-            if key.startswith("slug_") and key.endswith("_bytes"):
-                row[key] = 0
         lines.append("frame_stats " + " ".join(f"{k}={v}" for k, v in row.items()))
     return "\n".join(lines)
 
@@ -74,7 +77,7 @@ def main():
         require(summary["Settings"]["cold_frames"] == 3 and summary["Settings"]["warm_frames"] == 180,
                 "incomplete Settings summary")
         slug = current.read_text()
-        bitmap = bitmap_fixture(slug)
+        bitmap = profile_fixture(slug)
         other = Path(tmp) / "bitmap.log"
         other.write_text(bitmap)
         summary = json.loads(subprocess.check_output([*command, other, other, other]))
@@ -100,7 +103,7 @@ def main():
         reject(bitmap.replace("clip_mask_bytes=0", "clip_mask_bytes=-1", 1), b"negative byte counter")
         reject(bitmap.replace("clip_mask_bytes=0", "clip_mask_bytes=1", 1), b"transient allocation sum")
         reject(bitmap.replace("ui_gpu_mem_bytes=", "ui_gpu_mem_bytes=1", 1), b"UI byte sum mismatch")
-        cached = bitmap_fixture(slug, reuse=True)
+        cached = profile_fixture(slug, schema=3)
         other.write_text(cached)
         summary = json.loads(subprocess.check_output([*command, other, other, other]))
         memory = summary["Open"]["bytes"]
@@ -113,6 +116,12 @@ def main():
                b"unexpected bitmap triangle reuse")
         reject(cached.replace("triangle_vertex_bytes=0", "triangle_vertex_bytes=1", 1),
                b"unexpected bitmap triangle reuse")
+        slug_cached = profile_fixture(slug, lane="slug", schema=4)
+        other.write_text(slug_cached)
+        subprocess.check_output([*command, other, other, other])
+        reject(slug_cached.replace("schema=4", "schema=3"), b"Slug used bitmap cache")
+        reject(slug_cached.replace("triangle_vertex_bytes=0", "triangle_vertex_bytes=1", 1),
+               b"unexpected slug triangle reuse")
         cold = fields(slug.splitlines()[1])["slug_geometry_upload_bytes"]
         upload = "slug_geometry_upload_bytes="
         reject(slug.replace(upload + cold, upload + "0", 1), b"unexpected unchanged-scene")
