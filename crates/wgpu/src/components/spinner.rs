@@ -31,7 +31,7 @@ impl WgpuRenderable for SpinnerRenderer {
             // registered under the same name owns its own motion.
             #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
             if let Some(slots) = ctx.registry.spinner_slots.borrow_mut().as_mut() {
-                slots.push((ctx.scene.primitives.len(), 10.0 * unit));
+                slots.push((ctx.scene.primitives.len(), unit));
             }
             ctx.scene.push_transform(NodeTransform {
                 pivot: center,
@@ -48,6 +48,24 @@ impl WgpuRenderable for SpinnerRenderer {
 
 // Loader2 has a 9-unit centerline radius, round caps and a one-fifth gap.
 const SWEEP: f32 = TAU * 0.8;
+const RADIUS: f32 = 9.0;
+#[cfg(feature = "slug")]
+const SEGMENTS: usize = 8;
+
+/// Bound the full turn, including the one-unit stroke on either side.
+/// Each Slug quadratic stays between its endpoint chord and the tangent
+/// control point. Bitmap samples sit directly on the centerline circle.
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub(crate) fn swept_radii(unit: f32) -> (f32, f32) {
+    #[cfg(feature = "slug")]
+    let cosine = (SWEEP / SEGMENTS as f32 / 2.0).cos();
+    #[cfg(not(feature = "slug"))]
+    let cosine = 1.0;
+    (
+        (RADIUS * cosine - 1.0) * unit,
+        (RADIUS / cosine + 1.0) * unit,
+    )
+}
 
 #[cfg(feature = "slug")]
 fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
@@ -59,13 +77,13 @@ fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
         // Slug paths use y-up coordinates. Place each quadratic control
         // point at the intersection of the two endpoint tangents.
         let point = |angle: f32, r: f32| Vec2::new(r * angle.cos(), -r * angle.sin());
-        let step = SWEEP / 8.0;
-        let mut path = vec![PathCommand::MoveTo(point(0.0, 9.0))];
-        for i in 1..=8 {
+        let step = SWEEP / SEGMENTS as f32;
+        let mut path = vec![PathCommand::MoveTo(point(0.0, RADIUS))];
+        for i in 1..=SEGMENTS {
             let end = step * i as f32;
             path.push(PathCommand::QuadTo {
-                control: point(end - step / 2.0, 9.0 / (step / 2.0).cos()),
-                to: point(end, 9.0),
+                control: point(end - step / 2.0, RADIUS / (step / 2.0).cos()),
+                to: point(end, RADIUS),
             });
         }
         Arc::new(VectorPath::new(
@@ -94,8 +112,8 @@ fn arc(scene: &mut Scene, center: Point, unit: f32, color: Color) {
     for i in 0..=48 {
         let (sin, cos) = (SWEEP * i as f32 / 48.0).sin_cos();
         let origin = Point::new(
-            center.x + unit * (9.0 * cos - 1.0),
-            center.y + unit * (9.0 * sin - 1.0),
+            center.x + unit * (RADIUS * cos - 1.0),
+            center.y + unit * (RADIUS * sin - 1.0),
         );
         scene.quad(Quad {
             rect: Rect::new(origin, Size::new(2.0 * unit, 2.0 * unit)),

@@ -290,7 +290,7 @@ pub struct WgpuRenderCtx<'a> {
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-    // Scene transform index and outer stroke radius, in paint order.
+    // Scene transform index and pixels per Spinner path unit, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,

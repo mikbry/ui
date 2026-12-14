@@ -31,11 +31,15 @@ Then open http://localhost:8000 in your browser.
 
 ## Spinner
 
-The **Feedback** card shows the default loading status and a muted
-“Saving changes” indicator. After building the showcase, run the Chrome
-check from the repository root. It checks the accessibility tree, compares
-rendered frames, switches the system motion preference and verifies that
-hiding or removing the indicators cancels both animations.
+The **Feedback** card on the main showcase page shows the default loading
+status and a muted “Saving changes” indicator. The Chrome check opens this
+grouped page. The `--spinner` flag selects the check, and the standalone
+`cargo run -p components -- spinner` preview opens a native window.
+
+After building the showcase, run the check from the repository root. It
+checks the accessibility tree, compares rendered frames, switches the
+system motion preference and verifies that hiding or removing the
+indicators cancels both animations while indeterminate Progress keeps running.
 
 ```sh
 node examples/web-showcase/check-resizable.mjs --spinner

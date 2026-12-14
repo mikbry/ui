@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use mikui_core::components::Spinner;
 use mikui_runtime::animation::{advance, reduced_motion};
 
+use crate::components::spinner::swept_radii;
 use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
 use crate::types::{
     rect_contains_rounded, ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size,
@@ -20,24 +21,20 @@ pub(super) struct Spinners {
     next: Option<Instant>,
 }
 
-// A full turn sweeps a circle. Transform its center and outer radius so a
-// rotated ancestor doesn't inflate the bounds by rotating a square.
+// Node transforms rotate and uniformly scale the entire swept ring.
 fn visible(
     pivot: Point,
-    radius: f32,
+    unit: f32,
     active: ActiveTransform,
     viewport: Rect,
     clips: &[(Rect, Option<CornerRadii>)],
 ) -> bool {
     let center = active.affine.apply(pivot);
-    let radius = radius * active.affine.a.hypot(active.affine.b);
-    if active.opacity <= 0.0 || radius <= 0.0 {
+    let (inner, outer) = swept_radii(unit * active.affine.a.hypot(active.affine.b));
+    if active.opacity <= 0.0 || outer <= 0.0 {
         return false;
     }
-    let bounds = Rect::new(
-        Point::new(center.x - radius, center.y - radius),
-        Size::new(2.0 * radius, 2.0 * radius),
-    );
+    let bounds = Rect::new(center, Size::new(0.0, 0.0)).expand(outer);
     let overlap = clips
         .iter()
         .fold(bounds.intersect(viewport), |area, (rect, _)| {
@@ -46,17 +43,38 @@ fn visible(
     if overlap.size.width <= 0.0 || overlap.size.height <= 0.0 {
         return false;
     }
-    // The point nearest each mask's center is the furthest into its
-    // rounded corner that the surviving rectangle reaches.
+    // Test the common clip, since different clips can admit disjoint
+    // parts of the ring. Its nearest point must reach the outer edge
+    // and its farthest corner must escape the hole.
+    let dx = (overlap.center().x - center.x).abs();
+    let dy = (overlap.center().y - center.y).abs();
+    let half_w = overlap.size.width * 0.5;
+    let half_h = overlap.size.height * 0.5;
+    if (dx - half_w).max(0.0).hypot((dy - half_h).max(0.0)) >= outer
+        || (dx + half_w).hypot(dy + half_h) <= inner
+    {
+        return false;
+    }
+
     clips.iter().all(|(rect, radii)| {
         let Some(radii) = radii else { return true };
+        // Expanding a rounded mask by the outer radius keeps its corner
+        // centers fixed. A square corner alone cannot reach through it.
+        let expanded = CornerRadii {
+            top_left: radii.top_left + outer,
+            top_right: radii.top_right + outer,
+            bottom_left: radii.bottom_left + outer,
+            bottom_right: radii.bottom_right + outer,
+        };
+        // The surviving rectangle must also reach inside this mask.
         let nearest = Point::new(
             rect.center().x.clamp(overlap.origin.x, overlap.width_end()),
             rect.center()
                 .y
                 .clamp(overlap.origin.y, overlap.height_end()),
         );
-        rect_contains_rounded(*rect, *radii, nearest)
+        rect_contains_rounded(rect.expand(outer), expanded, center)
+            && rect_contains_rounded(*rect, *radii, nearest)
     })
 }
 
@@ -69,7 +87,7 @@ impl Spinners {
         let mut transforms = Vec::new();
         let mut clips = Vec::new();
         let mut cursor = 0;
-        for (slot, radius) in slots {
+        for (slot, unit) in slots {
             for primitive in &scene.primitives[cursor..slot] {
                 match primitive {
                     Primitive::PushTransform(_) | Primitive::PopTransform => {
@@ -98,7 +116,7 @@ impl Spinners {
                 .copied()
                 .unwrap_or(ActiveTransform::IDENTITY);
             if let Primitive::PushTransform(t) = scene.primitives[slot] {
-                if visible(t.pivot, radius, active, viewport, &clips) {
+                if visible(t.pivot, unit, active, viewport, &clips) {
                     self.slots.push(slot);
                 }
             }
@@ -148,7 +166,16 @@ mod tests {
 
     #[test]
     fn spinner_frame_demand_follows_scaled_paint_bounds() {
-        for (scale, class, visible) in [(1.0, "", true), (2.0, "", false), (0.5, "mt-20", true)] {
+        for (scale, class, visible) in [
+            (1.0, "", true),
+            (2.0, "", false),
+            (0.5, "mt-20", true),
+            // At 1.8x the 12 px radius square overlaps the viewport by
+            // 0.8 px on both axes, but the center is 15.84 px from (0, 0).
+            (1.8, "", false),
+            // Only the outside of the stroke reaches the same corner.
+            (1.65, "", true),
+        ] {
             let mut core = Mikui::new().child(Spinner::new().class(class));
             let root = core.tree().root();
             core.tree_mut().set_scale(root, scale);
@@ -166,6 +193,37 @@ mod tests {
     }
 
     #[test]
+    fn spinner_sweep_must_reach_the_common_clip() {
+        let viewport = Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 64.0));
+        let reaches = |x, clips: &[_]| {
+            visible(
+                Point::new(x, x),
+                1.0,
+                ActiveTransform::IDENTITY,
+                viewport,
+                clips,
+            )
+        };
+        let rect = |x, y, side| Rect::new(Point::new(x, y), Size::new(side, side));
+
+        // Each scissor alone admits paint, but their shared corner misses.
+        let right = (rect(24.0, 0.0, 40.0), None);
+        let bottom = (rect(0.0, 24.0, 40.0), None);
+        assert!(reaches(16.0, &[right]));
+        assert!(reaches(16.0, &[bottom]));
+        assert!(!reaches(16.0, &[right, bottom]));
+        assert!(reaches(17.0, &[right, bottom]));
+
+        let rounded = (rect(20.0, 20.0, 24.0), Some(CornerRadii::all(12.0)));
+        assert!(!reaches(16.0, &[rounded]));
+        assert!(reaches(16.5, &[rounded]));
+
+        // A clip inside the hole stays empty at every angle.
+        assert!(!reaches(16.0, &[(rect(12.0, 12.0, 8.0), None)]));
+        assert!(reaches(16.0, &[(rect(10.0, 10.0, 12.0), None)]));
+    }
+
+    #[test]
     fn spinner_slots_respect_nested_transforms_and_clip_scopes() {
         use crate::types::NodeTransform;
         let transform = |x, y| NodeTransform {
@@ -178,7 +236,7 @@ mod tests {
         let mut slots = Vec::new();
         let mut mark = |scene: &mut Scene, x, y| {
             let slot = scene.primitives.len();
-            slots.push((slot, 1.0));
+            slots.push((slot, 0.1));
             scene.push_transform(transform(x, y));
             scene.pop_transform();
             slot
@@ -193,13 +251,18 @@ mod tests {
             CornerRadii::all(12.0),
         );
         mark(&mut scene, 1.0, 1.0); // wholly in the cut-out corner
-        scene.push_clip(Rect::new(Point::new(0.0, 0.0), Size::new(16.0, 32.0)));
+        scene.push_clip(Rect::new(Point::new(0.0, 0.0), Size::new(16.0, 24.0)));
         scene.push_transform(NodeTransform {
             rotation: TAU / 4.0,
             ..transform(16.0, 16.0)
         });
         mark(&mut scene, 8.0, 8.0); // rotates out of the left half
         let rotated = mark(&mut scene, 24.0, 24.0); // rotates into the left half
+
+        // After rotation and scale the centers lie just beyond (24, 28).
+        // Both squares overlap, but only the second stroke reaches it.
+        mark(&mut scene, 24.8, 15.2);
+        let partial = mark(&mut scene, 24.68, 15.32);
         scene.pop_transform();
         scene.pop_clip();
         scene.push_transform(NodeTransform {
@@ -221,7 +284,7 @@ mod tests {
 
         let mut spinners = Spinners::default();
         spinners.mount(slots, &mut scene, Instant::now());
-        assert_eq!(spinners.slots, [rotated, sibling, outside]);
+        assert_eq!(spinners.slots, [rotated, partial, sibling, outside]);
     }
 
     #[cfg(feature = "gpu-tests")]
