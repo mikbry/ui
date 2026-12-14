@@ -133,6 +133,15 @@ impl Combobox {
         self.menu.is_item_disabled(index)
     }
 
+    /// Highlights a visible, enabled row by its original item index.
+    pub fn highlight(&mut self, index: usize) -> bool {
+        if !self.is_item_visible(index) || self.is_item_disabled(index) {
+            return false;
+        }
+        self.menu.select_index(index);
+        true
+    }
+
     pub fn value(&self) -> Option<usize> {
         self.value
     }
@@ -241,7 +250,7 @@ impl Focusable for Combobox {
 }
 
 impl KeyboardInteractable for Combobox {
-    /// `ArrowUp`/`ArrowDown` navigate, `Enter`/`" "` confirm, `Backspace`
+    /// `ArrowUp`/`ArrowDown` navigate, `Enter` confirms, `Backspace`
     /// trims the query by one character, and any other single, non-control
     /// character is appended to it — the same typed-character convention
     /// [`super::text_edit::TextEditState::handle_key_down`] already uses,

@@ -69,8 +69,14 @@ thread_local! {
     static CLAIMED_BACKDROPS: js_sys::WeakSet = js_sys::WeakSet::new();
 }
 
-fn pointer_point(pointer: &PointerEvent) -> Point {
-    Point::new(pointer.client_x() as f32, pointer.client_y() as f32)
+fn pointer_point(pointer: &PointerEvent) -> Option<Point> {
+    // Stable web-sys MouseEvent getters truncate to i32. Keep the same
+    // subpixel precision as rect() for both popup claims and dismissal.
+    let coordinate = |key: &str| js_sys::Reflect::get(pointer, &key.into()).ok()?.as_f64();
+    Some(Point::new(
+        coordinate("clientX")? as f32,
+        coordinate("clientY")? as f32,
+    ))
 }
 
 /// A popup in this modal gets first refusal on its backdrop. The Dialog
@@ -92,7 +98,10 @@ pub(crate) fn claim_popup_backdrop(event: &Event, popup: &Element) -> bool {
     else {
         return false;
     };
-    if rect(&dialog).contains(pointer_point(pointer)) {
+    let Some(point) = pointer_point(pointer) else {
+        return false;
+    };
+    if rect(&dialog).contains(point) {
         return false;
     }
 
@@ -479,7 +488,9 @@ impl WebDialogLayer {
                         !origin.is_same_node(Some(p.dialog.as_ref()))
                             && path.any(|node| node.is_same_node(Some(p.dialog.as_ref())))
                     });
-                    let point = pointer_point(pointer);
+                    let Some(point) = pointer_point(pointer) else {
+                        return;
+                    };
                     if inside || !layer.stack.borrow().outside_press_dismisses(point, None) {
                         return;
                     }

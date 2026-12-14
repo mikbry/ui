@@ -46,7 +46,7 @@ export async function checkMenubar({ evaluate, send, origin }) {
       const target = (${expression});
       const r = target.getBoundingClientRect();
       const x = r.x + r.width / 2, y = r.y + r.height / 2;
-      const hit = document.elementFromPoint(x, y);
+      const hit = target.getRootNode().elementFromPoint(x, y);
       return { x, y, matches: target.contains(hit), hit: hit?.id || hit?.tagName };
     })()`);
     assert(matches, `${expression} is reachable at (${x}, ${y}); hit ${hit ?? 'outside the viewport'}`);
@@ -138,21 +138,115 @@ export async function checkMenubar({ evaluate, send, origin }) {
   assert.equal(await openCount(), 0, 'focus leaving the bar dismisses without stealing it');
   assert(await active('before'));
 
+  // Both controls share the grouped showcase and listen for outside presses.
+  await evaluate(`
+    window.field = document.querySelector('[role="combobox"][aria-label="Project framework"]');
+    window.list = document.getElementById(field.getAttribute('aria-controls'));
+    field.focus({ preventScroll: true });
+  `);
+  assert(await evaluate(`list?.matches('[role="listbox"]') && field.closest('.combobox').contains(list)`),
+    'Combobox controls its own listbox');
+  await key('ArrowDown');
+  await key('ArrowDown');
+  assert(await evaluate(`field.getAttribute('aria-expanded') === 'true' &&
+    document.getElementById(field.getAttribute('aria-activedescendant')) === list.children[2] &&
+    list.children[2].textContent === 'Yew'`),
+    'Combobox skips the disabled option and points to Yew');
+  assert.equal(await openCount(), 0);
+  await pointer('triggers[0]', true);
+  assert(await open(0));
+  assert(await active('row(0, 0)'));
+  assert(await evaluate(`field.getAttribute('aria-expanded') === 'false' &&
+    !field.hasAttribute('aria-activedescendant') && field.value === ''`),
+    'opening Menubar dismisses Combobox without committing its highlight');
+  await evaluate('field.focus()');
+  assert.equal(await openCount(), 0);
+  assert(await active('field'));
+
   // The Toast popover stays in the top layer while the catalogue scrolls.
-  // Its outside press must both close the menu and reach the Toast control.
   const show = 'document.querySelector("#toast-show")';
-  await center(show);
-  await pointer(show, true);
+  const showToast = async () => {
+    await center(show);
+    await pointer(show, true);
+  };
+  const minimise = 'document.querySelector("#toast-example li button:nth-of-type(2)")';
+  const minimiseToast = async committed => {
+    // Observe dismissal at the target, before blur could close either popup.
+    await evaluate(`
+      window.press = null;
+      window.nextFocus = null;
+      document.addEventListener('focusin', event => { window.nextFocus = event.target; }, { once: true });
+      ${minimise}.addEventListener('pointerdown', event => {
+        window.press = {
+          trusted: event.isTrusted, prevented: event.defaultPrevented,
+          menuClosed: menu(0).hidden, listClosed: list.parentElement.hidden, value: field.value,
+        };
+      }, { once: true });
+    `);
+    await pointer(minimise, true);
+    assert.deepEqual(await evaluate('press'), {
+      trusted: true, prevented: false, menuClosed: true, listClosed: true, value: committed,
+    }, 'Toast press closes the popup without committing the highlight');
+    assert(await evaluate(`lastClick.isTrusted && lastClick.target === ${minimise}`));
+    assert.equal(await openCount(), 0, 'Toast press leaves the Menubar closed');
+    assert(await evaluate(`nextFocus === ${minimise}`), 'focus goes directly to the Toast control');
+    assert(await active(minimise));
+    assert.equal(await evaluate(`${minimise}.textContent`), 'Restore');
+    await key('Escape');
+    assert(await active(show), 'Toast dismissal returns focus to its own trigger');
+    assert.equal((await evaluate('commands')).length, 2);
+  };
+
+  await showToast();
   await center('bar');
   await pointer('triggers[0]', true);
   assert(await open(0));
-  const minimise = 'document.querySelector("#toast-example li button:nth-of-type(2)")';
-  await pointer(minimise, true);
-  assert(await evaluate(`lastClick.isTrusted && lastClick.target === ${minimise}`));
-  assert.equal(await openCount(), 0, 'Toast press dismisses the Menubar');
-  assert(await active(minimise));
-  assert.equal(await evaluate(`${minimise}.textContent`), 'Restore');
+  await minimiseToast('');
+
+  await showToast();
+  await center('field');
+  await pointer('field', true);
+  await pointer('list.children[0]', true);
+  assert(await evaluate(`field.value === 'Leptos' && list.children[0].hasAttribute('data-committed')`));
+  await send('Input.insertText', { text: 'Ye' });
+  const filtering = `field.value === 'Ye' && field.getAttribute('aria-expanded') === 'true' &&
+    document.getElementById(field.getAttribute('aria-activedescendant')) === list.children[2]`;
+  assert(await evaluate(filtering), 'draft filter highlights Yew');
+  await minimiseToast('Leptos');
+  assert(await evaluate(`field.getAttribute('aria-expanded') === 'false' &&
+    !field.hasAttribute('aria-activedescendant') && field.value === 'Leptos' &&
+    list.querySelector('[data-committed]') === list.children[0]`));
+
+  // Preserve the open popover and its pending deadline across the move.
+  await showToast();
+  await pointer('document.querySelector("#toast-timed")', true);
+  await evaluate(`
+    const surface = document.querySelector('#toast-example');
+    const host = document.createElement('div');
+    surface.before(host);
+    window.rows = surface.querySelector('ol');
+    window.entries = surface.querySelector('[role=log]');
+    window.due = rows.firstElementChild;
+    window.survivor = rows.lastElementChild;
+    host.attachShadow({ mode: 'closed' }).moveBefore(surface, null);
+  `);
+  assert(await evaluate(`rows.matches(':popover-open') && rows.childElementCount === 2 &&
+    entries.childElementCount === 2`));
+  await center('field');
+  await pointer('field', true);
+  assert(await evaluate(filtering), 'reopening restores the draft filter');
+  assert(await evaluate('due.isConnected'));
+  const deadline = Date.now() + 6000;
+  while (await evaluate('due.isConnected') && Date.now() < deadline) await delay(25);
+  assert(await evaluate(`!due.isConnected && rows.firstElementChild === survivor &&
+    rows.childElementCount === 1 && entries.childElementCount === 1`),
+    'the timed row expires after moving into a closed shadow root');
+  assert(await active('field'));
+  assert(await evaluate(filtering), 'expiry preserves the active filter');
   await key('Escape');
-  assert(await active(show), 'Toast dismissal returns focus to its own trigger');
-  assert.equal((await evaluate('commands')).length, 2);
+  assert(await active('field'));
+  assert.equal(await evaluate('field.value'), 'Leptos');
+  await pointer('survivor.querySelector("button:last-child")', true);
+  assert(await evaluate('!rows.childElementCount && !entries.childElementCount'));
+  assert(await active(show), 'the surviving row still dismisses and restores focus');
 }

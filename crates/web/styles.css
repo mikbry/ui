@@ -773,6 +773,71 @@
     pointer-events: auto;
   }
 
+  :where(.combobox) {
+    position: relative;
+    inline-size: min(100%, 20rem);
+  }
+
+  :where(.combobox-input) {
+    inline-size: 100%;
+    box-sizing: border-box;
+  }
+
+  :where(.combobox-popup) {
+    position: absolute;
+    z-index: 1;
+    inset-inline: 0;
+    inset-block-start: calc(100% + 0.25rem);
+    padding: 0.25rem;
+    border: 1px solid var(--border, oklch(0.922 0 0));
+    border-radius: var(--radius-md, 8px);
+    background: var(--card, oklch(1 0 0));
+    color: var(--card-foreground, oklch(0.145 0 0));
+  }
+
+  :where(.combobox-list) {
+    max-block-size: 12rem;
+    overflow-y: auto;
+  }
+
+  :where(.combobox-option, .combobox-empty) {
+    padding: 0.375rem 0.5rem;
+    border-radius: var(--radius-sm, 6px);
+    overflow-wrap: anywhere;
+  }
+
+  :where(.combobox-status) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  :where(.combobox-option[data-committed]) {
+    font-weight: 600;
+  }
+
+  :where(.combobox-option[data-highlighted], .combobox-option:not([aria-disabled="true"]):hover) {
+    background: var(--accent, oklch(0.97 0 0));
+    color: var(--accent-foreground, oklch(0.205 0 0));
+  }
+
+  :where(.combobox-option[aria-disabled="true"], .combobox-empty) {
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+
+  @media (forced-colors: active) {
+    :where(.combobox-option[data-highlighted]) {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+
+    :where(.combobox-option[aria-disabled="true"]) {
+      color: GrayText;
+    }
+  }
+
   /* `Tabs`' panels are plain `View`s the bare `hidden` class on
      their own `class` toggles (`mikui_core::components::tabs::
      activate_with`'s write path) — `mikui-wgpu`/`mikui-console` both
