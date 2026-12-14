@@ -2,9 +2,8 @@
 
 Local follow-up to #797, based on `641a8baf`, 2026-12-13. The existing
 [standalone probe](../../../examples/appkit-surface-probe/README.md) adds
-`--chrome-smoke` and optional `--chrome-interactive`. No AGENTS.md was present
-in this checkout or its ancestor directories. The existing package-aware CI
-exclusions and compatible feature combinations are retained.
+`--chrome-smoke` and optional `--chrome-interactive`.
+The CI exclusions and compatible feature combinations are unchanged.
 
 The native proof reuses the non-Send/non-Sync main-thread capability,
 autorelease scopes, owned host window, typed message sends and screen/view
@@ -106,7 +105,8 @@ uses the existing allowlisted libclang reader. It checks 69 exact signatures
 on both architectures, plus geometry/version layout, enum constants and the
 SDK's material availability annotations. Generated aliases are audit-only
 artifacts; runtime FFI stays handwritten. Repeated audit output is identical.
-See [sdk-abi.json](sdk-abi.json) for header hashes and method metadata.
+The audit writes header hashes and method metadata to
+`target/676-chrome/abi/abi.json`.
 
 BOOL is bool on arm64 and signed byte on x86_64; NSInteger/NSUInteger are
 native signed/unsigned words and CGFloat is f64. NSOperatingSystemVersion
@@ -115,9 +115,9 @@ Intel, including the rectangle-plus-view conversion. NSPoint returns and
 NSRect/NSSize arguments use ordinary dispatch. Exact native dispatch runs
 on both architectures; the Intel path is not a successful no-op.
 
-[Arm64](arm64-chrome.txt) and [Rosetta](rosetta-chrome.txt) transcripts cover
-the same three native lifetimes. Rosetta reports sysctl.proc_translated = 1;
-this is translated x86_64 execution on Apple Silicon, not physical Intel.
+Arm64 and Rosetta exercised the same three native lifetimes. Rosetta reported
+`sysctl.proc_translated = 1`, confirming translated x86_64 execution on
+Apple Silicon. Physical Intel remains untested.
 The proof also compiles and runs the same native modules directly with the
 standard library alone. Portable policy/text tests, strict proof Clippy,
 #797 text smoke and native lifecycle regression tests run on both targets.
@@ -129,8 +129,8 @@ results.
 
 ## Validation and host limits
 
-The [validation ledger](validation.json) records commands and outcomes with
-checkout/toolchain paths removed. All compilations use two Cargo jobs,
+The validator writes commands, results and logs under `target/676-chrome/`.
+All compilations use two Cargo jobs,
 disabled incremental output and debug information, and compatible scoped
 targets. Workspace checks use a local clone of a matching Homebrew cache;
 architecture proof checks use the installed rustup compiler and a separate
@@ -141,19 +141,18 @@ The full 99-phase matrix has 98 successful phases. Optional WGPU
 all-feature strict Clippy fails on existing renderer dead-code and chunk
 iterator lints. An archived unchanged `641a8baf` reproduces all 28 primary
 source locations with identical codes/messages, and every affected file is
-byte-identical. See [baseline-comparison.json](baseline-comparison.json).
+byte-identical.
 No renderer changes or lint suppressions are included. Workspace/default,
 separated showcases, compatible feature combinations and the proof's strict
 Clippy pass. Existing Cargo unused-workspace-dependency warnings remain.
-Final aggregate checks are repeated for the final source; all outcomes are
-recorded in the ledger. The matrix includes
-locked offline workspace all-target tests/build/strict Clippy, release build,
+The matrix includes locked offline workspace all-target tests, builds,
+strict Clippy, release builds,
 doctests and strict no-dependency rustdoc; separated console/web/native
 showcases and Python; compatible feature, bitmap/Slug and bridge/C-binding
 suites; interpreter-linked Python parity; and compile-only optional Vulkan
 GPU tests. Browser and Vulkan execution are outside this macOS proof.
 
-A [window-only capture](window.png) succeeded during the optional 15-second
+A window-only capture succeeded during the optional 15-second
 observation. It contains only the controlled proof window, native traffic
 lights and foreground button. The captured backdrop is essentially uniform
 dark gray and does not establish visible desktop sampling, blur, foreground
@@ -169,7 +168,6 @@ cross-display transition, physical Intel or older-macOS acceptance was
 performed. General host attachment, production routing, GPU integration,
 frame projection and custom-renderer translucency remain outside this slice.
 The [G2–G5 design gates](../../design/native-windowing-676.md) remain open.
-No commits, pushes, issue comments or public records were changed.
 
 ```sh
 python3 examples/appkit-surface-probe/tools/validate_chrome.py

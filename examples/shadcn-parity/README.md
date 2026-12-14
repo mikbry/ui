@@ -108,7 +108,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
 | dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
 | combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
-| menubar | `MenuList` is a flat-list building block, not a Menubar | None | None | None | None |
+| menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
@@ -137,6 +137,11 @@ Qualifications and evidence:
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
   exercises the ordinary DOM renderer. Native WGPU, WebGPU canvas, console,
   and pinned visual comparison remain open.
+- **Menubar (#1034)** uses the [shared builder](../../crates/core/src/components/menubar.rs)
+  and [headless state](../../crates/core/src/headless/menubar.rs). The
+  [grouped web showcase check](../web-showcase/README.md#menubar-browser-check)
+  covers keyboard and pointer navigation, disabled items, activation and
+  dismissal, including focus changes between Menubar and Combobox.
 - **Building blocks excluded from component coverage:** shared headless
   [Dropdown](../../crates/core/src/headless/dropdown.rs) and
   [PopoverState / overlay bindings](../../crates/core/src/overlay.rs)

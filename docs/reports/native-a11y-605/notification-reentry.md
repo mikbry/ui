@@ -107,8 +107,6 @@ recipe separates showcases, Python and feature suites; optional Vulkan tests
 compile but need a Vulkan host for execution. Commands and full logs stay in
 ignored local output. `host-validate.py --only NAME` selects a focused row.
 
-Final results and normalized source/log/pixel hashes are recorded in
-[`notification-reentry-evidence.json`](notification-reentry-evidence.json).
 Validation on **2026-12-13** used macOS **15.7.3 (24G419)**, SDK **26.2**,
 Apple **M4 Max** Metal and Rust **1.100.1**, with the existing Intel toolchain
 under Rosetta. No dependencies, tools, stdlibs or system permissions were added.
@@ -144,19 +142,18 @@ cargo clippy --offline --locked -p mikui-wgpu --all-features \
   --all-targets --message-format json -- -D warnings
 ```
 
-The evidence records both diagnostic sets and affected-file hashes. No renderer
-fix or lint suppression is included. Intel's existing stripping-tool warning
-remains; the resulting Intel executables pass under Rosetta.
+No renderer fix or lint suppression is included. The Intel executables pass
+under Rosetta despite the existing stripping-tool warning.
 
-Regenerate after validation with:
+After both recipes finish, summarize the local results and source, log and
+pixel hashes. The [owner pilot recipe](owner-adapter.md#validation-2026-12-13)
+describes the optional review and comparison inputs.
 
 ```sh
-python3 docs/reports/native-a11y-605/owner-evidence.py --base HEAD \
+python3 docs/reports/native-a11y-605/owner-evidence.py \
   --focused target/605-reentry/focused-final \
   --workspace target/605-reentry/workspace \
-  --review target/605-reentry/review \
-  --comparison target/605-reentry/baseline/comparison.json \
-  --out docs/reports/native-a11y-605/notification-reentry-evidence.json
+  --out target/605-reentry/notification-reentry-evidence.json
 ```
 
 Promotion still requires a real owner lease and complete pre-mutation event

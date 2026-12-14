@@ -47,6 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
+mod menubar;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -732,6 +733,11 @@ fn render_node(
             if type_name == mikui_core::components::combobox::TYPE_NAME =>
         {
             combobox::render(document, id, props, node.class.raw(), owner)?
+        }
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::menubar::TYPE_NAME =>
+        {
+            menubar::render(document, node.class.raw(), id, props, owner)?
         }
         NodeKind::Custom { type_name, props } if type_name == "textarea" => {
             render_textarea(node, id, props, document, owner)?

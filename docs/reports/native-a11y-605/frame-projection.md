@@ -123,14 +123,13 @@ incremental compilation. The focused recipe tests arm64/Rosetta debug/release,
 strict all-target Clippy and bitmap-only builds separately. The workspace
 recipe separates incompatible showcases, Python and feature suites. The
 optional Vulkan/Lavapipe GPU suite is compiled, not executed on this Metal host.
-Commands, logs and PNGs stay in ignored `target/` output; no private paths are
-included in the tracked evidence.
+The focused recipe writes source and pixel hashes to
+`target/605-frames/focused/evidence.json`. Both recipes keep their commands,
+results and logs under `target/605-frames/`.
 
 ## Validation (2026-12-13)
 
-[Machine-readable evidence](frame-projection-evidence.json) records source and
-pixel SHA-256 digests, every matrix result and the exact normalized baseline
-lint diagnostics. Host: macOS **15.7.3 (24G419)**, SDK **26.2**, Apple **M4 Max**
+Host: macOS **15.7.3 (24G419)**, SDK **26.2**, Apple **M4 Max**
 Metal, Rust **1.100.1** (native Homebrew; existing rustup Intel stdlib/toolchain).
 No tools or target stdlibs were installed. The hidden window reports backing
 scale **1**; its actual child-view backing capture is **320×192**. Additional
@@ -164,20 +163,15 @@ byte-identical to base.
 **144 PNGs** have recorded digests: 90 from the five focused capture runs
 (arm64/Rosetta debug/release plus bitmap), and 54 from three extra Rosetta
 executions. These include the native view's queried backing extent as well as
-1×/2× captures, and #791's initial/focused same-scene pairs. Final logs,
-commands and pixels remain under `target/605-frames/acceptance/`; the final
-focused directory is `focused-final/`, the 76-check matrix is `workspace/`,
-and baseline comparisons, the repaired workspace Clippy gate and repeated
-Intel executions are under `post/`. All Cargo compilation uses two jobs,
+1×/2× captures, and #791's initial/focused same-scene pairs.
+All Cargo compilation uses two jobs,
 zero debug-info profile settings and no incremental compilation, in a
 serialized stream with compatible scoped caches.
 
 One exploratory Rosetta debug invocation exited with **SIGSEGV** before
 reporting checks. Its cause is **not established**. Clean isolated-cache
 uninstrumented debug/release checks and all three repetitions of the final
-Intel debug binary pass; the exploratory log remains at
-`target/605-frames/focused-final/x86_64-debug.log`, with its digest recorded in
-the evidence. The Intel compiler also emits an environment-specific
+Intel debug binary pass. The Intel compiler also emits an environment-specific
 `rust-objcopy`/`libLLVM.dylib` stripping warning; the generated executables run
 successfully. These are Rosetta results on Apple Silicon; physical Intel hardware
 acceptance remains untested.

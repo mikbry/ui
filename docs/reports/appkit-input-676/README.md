@@ -37,22 +37,20 @@ Tools SDK 26.2 / Apple Clang 17.0.0, rustup stable Rust 1.100.1.
 | Handwritten std-only FFI and generated audit metadata compilation | Passed | Passed |
 | Owned surface smoke attempt | Blocked before first drawable: `Occluded` | Blocked before first drawable: `Occluded` |
 
-Input transcripts: [arm64](arm64-input.txt) and [Rosetta](rosetta-input.txt).
 The explicit Rosetta check returned `sysctl.proc_translated = 1`. All input
 assertions and all three lifetimes ran on both architectures; no Intel ABI
 path was skipped. This is translated execution, not physical Intel acceptance.
 
-The [arm64](arm64-surface-blocked.txt) and
-[Rosetta](rosetta-surface-blocked.txt) surface retries both selected the real
-Apple M4 Max Metal adapter. At the initial acquisition, logical and backing
-bounds were 513 × 317, measured scale was 1, configured/layer drawable extent
-was 513 × 317, layer contents scale was 1 and `inLiveResize` was false.
+Both surface retries selected the Apple M4 Max Metal adapter. At the first
+acquisition, logical and backing bounds were 513 × 317 at scale 1.
+The configured layer drawable extent was 513 × 317, layer contents scale
+was 1 and `inLiveResize` was false.
 `Occluded` prevented acquiring any texture. No completed frame, resize
 presentation, visibility or physical-input acceptance is counted as passing.
 The owned windows closed/released during failure teardown.
 
 Both available screens reported scale 1 with 1920 × 1055 visible frames.
-The [Retina-required run](retina-unavailable.txt) failed explicitly with
+The Retina-required run failed explicitly with
 `Retina backing required`. No display state or synthetic scale was used.
 Retina input-coordinate accuracy, cross-display changes and visual resize
 acceptance remain blocked by the available session/hardware. Physical
@@ -79,15 +77,14 @@ Physical key constants 0/13/48/53 and Shift code 56 were checked against the
 SDK's public HIToolbox `Events.h`. Modifier masks follow `NSEvent.h`.
 
 The existing opt-in header audit tool independently extracts
-[22 selected SDK methods](ffi-methods.json) for both architectures: its original 16 plus view point conversion,
+[22 selected SDK methods](ffi-methods.json) for both architectures. These
+include the original 16 methods plus view point conversion,
 view flipping and event modifier/repeat/type/window getters. Generated aliases
 are audit artifacts only; the runtime never imports generated bindings.
-The [phase record](validation.txt) records fixture/SDK tests, repeated generation,
-metadata compilation and architecture builds. Native normal/build dependency
-trees on both macOS targets contain only `mikui-native`, with no `objc2`.
-The [additional-signature audit](abi-audit.txt) checks all six additional
-method signatures against the handwritten types, including point layout and
-both `BOOL` spellings. Repeated generation, including the checked-in selection,
+Both macOS normal/build dependency trees contain only `mikui-native`.
+The audit checks all six additional method signatures against the handwritten
+types, including point layout and both `BOOL` spellings.
+Repeated generation, including the checked-in selection,
 produced identical bytes. Generated aliases and the full handwritten native
 window module separately compiled with warnings denied on both macOS targets.
 Unsupported example entry points also compiled independently for Linux and
@@ -125,7 +122,9 @@ cargo build --locked -p mikui-wgpu --example appkit_input_probe --target x86_64-
 arch -x86_64 target/x86_64-apple-darwin/debug/examples/appkit_input_probe
 ```
 
-The full [phase record](validation.txt) lists the locked offline commands.
+Keep any runtime logs under `target/input-abi/` with the generated aliases.
+The hand-authored allowlist above tells the generator which selectors to audit.
+
 All regression phases passed: workspace all-target tests/build/strict Clippy,
 doctests and strict no-dependency rustdoc; all three separated showcases and
 Python default tests/build/strict Clippy; Python interpreter-linked parity;
@@ -144,5 +143,4 @@ claim GPU-test or browser runtime acceptance.
 Validation uses an isolated worktree target, two Cargo jobs, disabled debug
 output/incremental compilation, installed SDK/linker selection and a process-local
 Git ignore override. No shared caches or global configuration are changed.
-Existing manifest unused-dependency warnings remain visible. No commits or
-remote mutations are made.
+Existing manifest unused-dependency warnings remain visible.

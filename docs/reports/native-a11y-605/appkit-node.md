@@ -148,11 +148,9 @@ three showcases and Python, runs their tests/builds/release builds/Clippy,
 then the existing separate feature suites and interpreter-linked Python
 tests. The optional WGPU GPU suite is compiled, not executed: its Vulkan CPU
 adapter requirements are separate from this macOS AppKit proof. Local
-commands/results/logs stay under `target/605-appkit-node/`; no live shared
-gate or Cargo lock file is removed or edited. See
-[the recorded results](appkit-node-validation.txt) for exact executed commands
-and [machine-readable evidence](appkit-node-evidence.json) for SDK/header/source
-digests and per-architecture runtime output.
+commands, results and logs stay under `target/605-appkit-node/`. Inspect
+`proof-validation/abi/abi.json` there for SDK signatures and header hashes,
+and `proof-validation/results.json` for the status of each check.
 
 Final results: workspace all-target tests **3,338 passed, zero failed, five
 existing ignored**; doctests **11 passed, zero failed, eight existing ignored**.

@@ -1,11 +1,13 @@
+#[cfg(feature = "web")]
+mod combobox;
+#[cfg(feature = "web")]
+mod menubar;
+
 use mikui::prelude::*;
 use mikui_core::components::{
     Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
 };
 use mikui_core::headless::{ButtonVariant, TextVariant};
-
-#[cfg(feature = "web")]
-mod combobox;
 
 fn text_field_examples() -> View {
     let fields = View::new()
@@ -20,6 +22,20 @@ fn text_field_examples() -> View {
     #[cfg(feature = "web")]
     let fields = fields.child(combobox::example());
     fields
+}
+
+trait ShowcaseMenus {
+    fn with_menubar(self) -> Self;
+}
+
+impl ShowcaseMenus for View {
+    fn with_menubar(self) -> Self {
+        #[cfg(feature = "web")]
+        let self_with_preview = self.child(menubar::showcase());
+        #[cfg(not(feature = "web"))]
+        let self_with_preview = self;
+        self_with_preview
+    }
 }
 
 /// A 64x64 checkerboard with a distinct color pair per quadrant
@@ -139,6 +155,7 @@ pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
                                                 .class("text-xl text-muted-foreground")
                                         )
                                 )
+                                .with_menubar()
                                 .child(
                                     // Button showcase section — a real `Card` node (#270), the
                                     // first component promoted beyond `Button` per ADR 0015,

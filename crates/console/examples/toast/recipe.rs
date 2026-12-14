@@ -6,13 +6,12 @@ use crossterm::{
     style::Print,
     terminal::{Clear, ClearType},
 };
+use mikui_console::terminal_text::clip_to_columns;
 use mikui_core::headless::toast::{ToastId, ToastStack, ToastTarget, ToastVariant};
 use std::{
     io::{self, Write},
     time::{Duration, Instant},
 };
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 const ACTIVE_CAP: usize = 8;
 const VISIBLE_CAP: usize = 3;
@@ -367,14 +366,7 @@ impl Recipe {
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
-        let mut width = 0;
-        let clipped: String = text
-            .graphemes(true)
-            .take_while(|g| {
-                width += UnicodeWidthStr::width(*g);
-                width < usize::from(self.size.0)
-            })
-            .collect();
+        let clipped = clip_to_columns(&text, usize::from(self.size.0 - 1));
         queue!(output, MoveTo(0, y), Print(clipped))
     }
 }
