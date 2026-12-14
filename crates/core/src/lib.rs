@@ -83,6 +83,7 @@ pub mod prelude {
     pub use crate::image::ImageDecodeError;
 
     // Headless components (logic-only, no rendering)
+    pub use crate::headless::data_table::{DataTable, DataTableRow, PageSelection, TableSort};
     pub use crate::headless::{
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,

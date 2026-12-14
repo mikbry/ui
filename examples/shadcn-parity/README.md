@@ -112,7 +112,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
-| Data Table (recipe) | Basic `Table` exists; sorting/filtering/selection/paging orchestration is caller work | Partial | Partial | Partial | Partial |
+| Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
 
@@ -215,8 +215,48 @@ Qualifications and evidence:
   uses consistent column width hints. See
   [DOM cell tests](../../crates/web/tests/table_cells.rs), WGPU walker tests,
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
-  This does not ship a full Data Table recipe or virtualized rows;
-  [#690](https://github.com/mikbry/ui/pull/690) was unmerged at the snapshot.
+  The basic Table remains separate from the Data Table recipe. Neither
+  example virtualizes rows.
+
+### Data Table recipe
+
+The [shared payments example](../showcase-common/src/data_table.rs) uses the
+[five payments from the registry pin](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/data-table-demo.tsx).
+It shows three rows per page and disables selection of the failed payment.
+[DataTable](../../crates/core/src/headless/data_table.rs) filters email by
+case-insensitive substring, sorts with stable ties, and returns to page one
+when either changes. Selection follows payment IDs. The header checkbox
+affects only enabled rows on the current page. The count covers all filtered
+matches. Column visibility, row menus and WebGPU canvas are outside this
+recipe.
+
+- **Native WGPU** — choose Data display → Data Table in `components`.
+  Tab to the filter, page checkbox, Email button, row checkboxes and pager.
+  Space toggles a checkbox. Enter or Space activates a button. The retained
+  preview keeps row identities while updating their visibility and order.
+  Paging moves focus to the first enabled pager button. Shift+Tab returns
+  to the last enabled row on the new page.
+  The shared accessibility model exposes table roles and the sort button
+  label. It has no dedicated sort or checked property.
+- **DOM** — choose Components → Data Table in [web-showcase](../web-showcase/README.md).
+  The same keys operate native controls. The column header exposes
+  `aria-sort` and named checkboxes expose checked, mixed and disabled states.
+- **Console** — open Data display → Data Table with Enter in the normal
+  showcase. Use Up/Down to move, Space to select, `a` for this page,
+  `s` to sort and Left/Right for pages. Press `/` to edit the filter,
+  Ctrl-U to clear it and Enter or Esc to finish editing. Press `q` or Esc
+  to return to the showcase or exit the `--data-table` shortcut.
+  The retained terminal shows `[~]` for mixed and `[-]` for disabled.
+
+Run from the repository root with the web showcase built for the Chrome check.
+
+```sh
+cargo run --locked -p components -- --window-smoke data-table
+cargo run --locked -p components --no-default-features -- --window-smoke data-table
+cargo build --locked -p console-showcase
+python3 crates/console/tests/data_table_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --data-table
+```
 
 ### Example and verification routes
 

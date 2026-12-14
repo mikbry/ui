@@ -25,7 +25,10 @@ pub(super) fn mount() -> Result<(), JsValue> {
         },
         NavigationItem::Group {
             label: "Components".into(),
-            links: vec![NavigationLink::new("Sidebar", "#sidebar-showcase")],
+            links: vec![
+                NavigationLink::new("Sidebar", "#sidebar-showcase"),
+                NavigationLink::new("Data Table", "#data-table-preview"),
+            ],
         },
         NavigationItem::Link(NavigationLink::new("Showcase", "#app")),
     ];
