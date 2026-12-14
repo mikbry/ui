@@ -143,17 +143,64 @@ callback is retained. Host stack and expiry survive teardown. Visible rows are
 not live regions; read, minimise, history visibility and repaint do not replay
 announcements. Text is inserted literally and the projection adds no motion.
 
-## Remaining projection gap
+## Retained Console viewport
 
-Shared-tree integration still needs a custom-node schema. The isolated Console
-recipe now supplies terminal rows and keyboard browsing through the same core
-lifecycle, with host-owned expiry and bounded stacking; it does not lower
-through the shared tree.
-The explicit DOM seam above does not lower through `NodeKind::Custom`, so it
-does not complete #597's three-backend contract. Future integration should keep
-stable row IDs and separate announcements from history display. Decorative
-motion must respect reduced motion without changing host expiry deadlines.
-No shared App routing or walker changes are needed for this slice.
+The [Console showcase](../examples/console-showcase/src/toast.rs) mounts the
+shared `ToastViewport` Custom node with ordinary buttons and a text field.
+Run either placement from the workspace root.
+
+```sh
+cargo run --locked -p console-showcase --bin console-showcase -- --toast
+cargo run --locked -p console-showcase --bin console-showcase -- --toast --bottom-right
+```
+
+Use the arrow keys to select **Save**, **Notify for 2 seconds**, or **Send nine**.
+Press Enter to activate. B starts browsing at the newest visible notification.
+Up and Down follow the on-screen order. R marks the selected notification read,
+M toggles compact mode, and X dismisses it. Esc leaves browsing and Tab or
+Shift+Tab continues normal host traversal. Q quits from the host. A left click
+on a visible control performs the same action without entering browse mode.
+Press and release must name the same live target.
+
+```rust,no_run
+use mikui_console::{Button, Mikui, toast::{ToastPlacement, ToastVariant, ToastViewport}};
+
+let app = Mikui::new()?;
+let notifications = app.toasts();
+app.child(Button::new("Save").on_press(move || {
+    notifications.borrow_mut().push(ToastVariant::Success, "Saved", None);
+}))
+.child(ToastViewport::new(ToastPlacement::TopRight))
+.run_retained()?;
+# Ok::<(), std::io::Error>(())
+```
+
+One session owns one stack. The first visible viewport in tree order supplies
+placement without adding a layout row or focus stop. Rows overlay the page at
+the right edge, leaving the last column and bottom row free. The presenter
+restores covered content when rows move or disappear. The viewport suspends
+below 28 columns or four rows and while a context menu or alert dialog is open.
+Terminal blur or loss of the selected row on resize ends browsing. Arrivals
+and expiry leave the page selection and text editing alone.
+
+The [standalone recipe](../crates/console/examples/toast/README.md) and
+retained renderer share `ConsoleToastStack`, including eight active entries,
+up to three visible cards, stable-ID dismissal, nearest-survivor selection
+and optional absolute deadlines. Pass `Some(Instant::now() + duration)` as the
+last push argument to expire a row. The session waits for input or the earliest
+deadline, including while rows are hidden. The standalone history display,
+announcement counter and replacement action remain specific to that recipe.
+
+Run the real terminal checks after building the showcase.
+
+```sh
+cargo build --locked -p console-showcase --bin console-showcase
+python3 crates/console/tests/retained_toast_pty.py target/debug/console-showcase
+```
+
+The native WGPU and retained Console projections now use the shared viewport
+node. The DOM mount above still uses an explicit parent. Cross-backend checks
+remain tracked under [#597](https://github.com/mikbry/ui/issues/597).
 
 ## Verification
 

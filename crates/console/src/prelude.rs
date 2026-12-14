@@ -11,5 +11,5 @@ pub use crate::components::{ConsoleButton, Line};
 pub use crate::high_level::Mikui;
 pub use crate::renderer::ConsoleRenderer;
 pub use crate::sidebar::{ConsoleSidebar, SidebarArea, SidebarFocus, SidebarItem};
-pub use crate::ConsoleResizable;
+pub use crate::{ConsoleResizable, ConsoleToastStack};
 pub use mikui_core::prelude::*;

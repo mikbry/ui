@@ -6,7 +6,9 @@ use crossterm::{
     style::Print,
     terminal::{Clear, ClearType},
 };
-use mikui_core::headless::toast::{ToastId, ToastStack, ToastTarget, ToastVariant};
+use mikui_console::toast::{
+    recover_selection, ConsoleToastStack, ToastId, ToastTarget, ToastVariant,
+};
 use std::{
     io::{self, Write},
     time::{Duration, Instant},
@@ -14,13 +16,10 @@ use std::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-const ACTIVE_CAP: usize = 8;
-const VISIBLE_CAP: usize = 3;
 const EXPIRY: Duration = Duration::from_secs(2);
 
 pub(super) struct Recipe {
-    stack: ToastStack,
-    deadlines: Vec<(ToastId, Instant)>,
+    toasts: ConsoleToastStack,
     seen: Vec<ToastId>,
     selected: Option<ToastId>,
     // The host's fixed, mounted stops survive browsing. None means blurred.
@@ -35,8 +34,7 @@ pub(super) struct Recipe {
 impl Recipe {
     pub(super) fn new() -> Self {
         Self {
-            stack: ToastStack::new(),
-            deadlines: Vec::new(),
+            toasts: ConsoleToastStack::default(),
             seen: Vec::new(),
             selected: None,
             host: Some(0),
@@ -57,42 +55,20 @@ impl Recipe {
         if !self.available() {
             return Vec::new();
         }
-        let mut budget = usize::from(self.size.1 - 6);
-        self.stack
-            .active()
-            .iter()
-            .rev()
-            .take(VISIBLE_CAP)
-            .take_while(|toast| {
-                let height = if toast.minimised { 1 } else { 2 };
-                if budget < height {
-                    return false;
-                }
-                budget -= height;
-                true
-            })
+        self.toasts
+            .visible(self.size.1 - 6)
             .map(|toast| toast.id)
             .collect()
     }
 
     fn sync(&mut self, previous: &[ToastId]) {
         let visible = self.visible();
-        if let Some(id) = self.selected.filter(|id| !visible.contains(id)) {
-            // Recover only to an original visible survivor, never to a new
-            // notification. If none survives, return to the saved host stop.
-            let index = previous.iter().position(|old| *old == id).unwrap_or(0);
-            self.selected = previous
-                .iter()
-                .enumerate()
-                .filter(|(_, old)| visible.contains(old))
-                .min_by_key(|(i, _)| (i.abs_diff(index), *i < index))
-                .map(|(_, old)| *old);
-        }
+        self.selected = recover_selection(self.selected, previous, &visible);
         // A separate status observation lifetime: repaint/read/minimise and
         // history never replay notifications. Remember read arrivals silently.
         self.seen
-            .retain(|id| self.stack.active().iter().any(|t| t.id == *id));
-        for toast in self.stack.active() {
+            .retain(|id| self.toasts.stack().active().iter().any(|t| t.id == *id));
+        for toast in self.toasts.stack().active() {
             if !self.seen.contains(&toast.id) {
                 self.seen.push(toast.id);
                 if !toast.read {
@@ -101,8 +77,6 @@ impl Recipe {
                 }
             }
         }
-        self.deadlines
-            .retain(|(id, _)| self.stack.active().iter().any(|t| t.id == *id));
     }
 
     fn push(
@@ -112,44 +86,28 @@ impl Recipe {
         deadline: Option<Instant>,
     ) -> ToastId {
         let previous = self.visible();
-        if self.stack.active().len() == ACTIVE_CAP {
-            self.stack
-                .apply(ToastTarget::Dismiss(self.stack.active()[0].id));
-        }
-        let id = self.stack.push(variant, message);
-        if let Some(deadline) = deadline {
-            self.deadlines.push((id, deadline));
-        }
+        let id = self.toasts.push(variant, message, deadline);
         self.sync(&previous);
         id
     }
 
     fn apply(&mut self, target: ToastTarget) -> bool {
         let previous = self.visible();
-        let changed = self.stack.apply(target);
+        let changed = self.toasts.apply(target);
         self.sync(&previous);
         changed
     }
 
     pub(super) fn next_deadline(&self) -> Option<Instant> {
-        self.deadlines.iter().map(|(_, deadline)| *deadline).min()
+        self.toasts.next_deadline()
     }
 
     pub(super) fn expire(&mut self, now: Instant) -> bool {
         let previous = self.visible();
-        let due: Vec<_> = self
-            .deadlines
-            .iter()
-            .filter(|(_, deadline)| *deadline <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in &due {
-            if self.stack.apply(ToastTarget::Dismiss(*id)) {
-                self.expired += 1;
-            }
-        }
+        let expired = self.toasts.expire(now);
+        self.expired += expired;
         self.sync(&previous);
-        !due.is_empty()
+        expired > 0
     }
 
     pub(super) fn resize(&mut self, columns: u16, rows: u16) {
@@ -240,8 +198,8 @@ impl Recipe {
                 }
             }
             KeyCode::Char('b') => self.selected = self.visible().first().copied(),
-            KeyCode::Char('h') => self.stack.toggle_history_visible(),
-            KeyCode::Char('c') => self.stack.clear_history(),
+            KeyCode::Char('h') => self.toasts.toggle_history_visible(),
+            KeyCode::Char('c') => self.toasts.clear_history(),
             _ => {}
         }
         false
@@ -291,10 +249,10 @@ impl Recipe {
             2,
             &format!(
                 "Active:{} Unread:{} Hidden:{} History:{}",
-                self.stack.active().len(),
-                self.stack.unread_count(),
-                self.stack.active().len() - visible.len(),
-                self.stack.history().len()
+                self.toasts.stack().active().len(),
+                self.toasts.stack().unread_count(),
+                self.toasts.stack().active().len() - visible.len(),
+                self.toasts.stack().history().len()
             ),
         )?;
         self.line(
@@ -316,7 +274,8 @@ impl Recipe {
         let mut y = 5;
         for id in visible {
             let toast = self
-                .stack
+                .toasts
+                .stack()
                 .active()
                 .iter()
                 .find(|toast| toast.id == id)
@@ -339,9 +298,10 @@ impl Recipe {
                 y += 1;
             }
         }
-        if self.available() && self.stack.history_visible() {
+        if self.available() && self.toasts.stack().history_visible() {
             for toast in self
-                .stack
+                .toasts
+                .stack()
                 .history()
                 .iter()
                 .take(usize::from(self.size.1.saturating_sub(y + 1)))

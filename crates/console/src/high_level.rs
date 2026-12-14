@@ -30,6 +30,7 @@ use crate::renderer::{ConsoleRenderer, RetainedPresenter};
 
 #[cfg(test)]
 mod retained_tests;
+mod toast;
 
 /// Console backend for the shared `mikui-core` component tree.
 pub struct Mikui {
@@ -83,6 +84,7 @@ pub struct Mikui {
     /// that method's own doc for why a resize must end the edit session.
     editing: bool,
     retained_layout: Option<RetainedLayout>,
+    toast: toast::ToastOverlay,
 }
 
 impl Mikui {
@@ -98,6 +100,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            toast: toast::ToastOverlay::default(),
         })
     }
 
@@ -117,6 +120,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            toast: toast::ToastOverlay::default(),
         })
     }
 
@@ -124,6 +128,13 @@ impl Mikui {
     pub fn child(mut self, child: impl Component + 'static) -> Self {
         self.core = self.core.child(child);
         self
+    }
+
+    /// Share the session's Toast stack with ordinary action callbacks.
+    /// Add a [`crate::toast::ToastViewport`] to the tree and use [`Self::run_retained`].
+    /// The first visible viewport owns the rows. B enters local browsing.
+    pub fn toasts(&self) -> std::rc::Rc<std::cell::RefCell<crate::ConsoleToastStack>> {
+        self.toast.stack.clone()
     }
 
     pub fn run(self) -> std::io::Result<()> {
@@ -155,7 +166,11 @@ impl Mikui {
         self.build_layout();
 
         let has_scroll_area = self.has_scroll_area();
-        if self.selectables.is_empty() && !has_scroll_area && !self.has_resizable {
+        if self.selectables.is_empty()
+            && !has_scroll_area
+            && !self.has_resizable
+            && (!self.toast.mounted() || self.toast.stack.borrow().stack().active().is_empty())
+        {
             // No interactive controls at all (not even a MenuList with no
             // items) and nothing to page through either — render once
             // without the "Press q/Esc" footer and return. The footer
@@ -187,14 +202,17 @@ impl Mikui {
 
         // Each session gets its own history. Cleanup also runs after errors.
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let result = self.run_session(presenter);
+        let mut capture = toast::Capture::default();
+        let result = self.run_session(presenter, &mut capture);
+        let release = capture.set(false);
         let cleanup = self.app.renderer().leave_alt_screen();
-        result.and(cleanup)
+        result.and(release).and(cleanup)
     }
 
     fn run_session(
         &mut self,
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
+        capture: &mut toast::Capture,
     ) -> std::io::Result<()> {
         loop {
             let current_size = self.app.renderer().size();
@@ -206,13 +224,36 @@ impl Mikui {
             }
 
             if let Some(presenter) = presenter.as_mut() {
+                self.toast.expire();
                 self.render_retained(presenter, current_size)?;
+                capture.set(self.toast.has_controls())?;
+                // Persistent rows block on read. A timeout wakes this
+                // loop for one expiry pass and retained repaint.
+                if let Some(deadline) = self.toast.next_deadline() {
+                    if !event::poll(deadline.saturating_duration_since(std::time::Instant::now()))?
+                    {
+                        continue;
+                    }
+                }
             } else {
                 self.render(true)?;
             }
-
             let evt = event::read()?;
+            if self.toast.has_controls() {
+                // A resize or expiry can overtake a queued press. Never
+                // reinterpret it against a different row or the page below.
+                let stale = self.toast.expire() || self.app.renderer().size() != current_size;
+                if stale
+                    && (matches!(evt, Event::Mouse(_))
+                        || (self.toast.browsing() && matches!(evt, Event::Key(_))))
+                {
+                    self.toast.cancel_press();
+                    continue;
+                }
+            }
             match evt {
+                Event::FocusLost => self.toast.blur(),
+                Event::Mouse(mouse) => self.toast.mouse(mouse),
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
                 // on platforms that support them (Windows in particular) —
                 // without this filter, a single physical keystroke would
@@ -321,6 +362,7 @@ impl Mikui {
                     self.apply_textarea_editing_key(code);
                 }
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
+                Event::Key(key) if self.toast.key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
@@ -1256,6 +1298,9 @@ impl Mikui {
             None => self.app.clamp_selected_index(selectables.len()),
         }
 
+        if self.retained_layout.is_some() {
+            self.toast.mount(self.core.tree(), stats.toast_viewport);
+        }
         self.layout = layout;
         self.selectables = selectables;
         self.has_scroll_area = stats.scroll_area_count > 0;
@@ -1309,6 +1354,7 @@ impl Mikui {
     /// safer than tracking whether the specific field being edited
     /// survived the rebuild at the same index.
     fn handle_resize(&mut self, size: (u16, u16)) {
+        self.toast.resized();
         self.app.set_last_terminal_size(size);
         self.build_layout_following(self.selected_resize_handle());
         self.editing = false;
@@ -1334,12 +1380,24 @@ impl Mikui {
     }
 
     fn render_retained<W: std::io::Write>(
-        &self,
+        &mut self,
         presenter: &mut RetainedPresenter<W>,
         size: (u16, u16),
     ) -> std::io::Result<usize> {
         let mut frame = StyledFrame::new(size);
         self.render_content(true, size, &mut frame)?;
+        // Open menu/dialog controls keep exclusive input and paint priority.
+        if self.toast.mounted()
+            && self.selectables.iter().any(|item| match item {
+                Selectable::AlertDialogTrigger(trigger) => trigger.open,
+                Selectable::ContextMenuTrigger(trigger) => trigger.open,
+                _ => false,
+            })
+        {
+            self.toast.suspend();
+        } else {
+            self.toast.paint(&mut frame, size);
+        }
         presenter.present_spans(size, &frame.rows)
     }
 

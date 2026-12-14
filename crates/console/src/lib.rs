@@ -46,6 +46,7 @@ pub mod prelude;
 pub mod renderer;
 pub mod sheet;
 pub mod sidebar;
+pub mod toast;
 
 pub use app::ConsoleApp;
 pub use calendar::{CalendarFocus, ConsoleCalendar};
@@ -55,6 +56,7 @@ pub use components::{ConsoleButton, Line};
 pub use high_level::Mikui;
 pub use renderer::ConsoleRenderer;
 pub use sidebar::{ConsoleSidebar, SidebarArea, SidebarFocus, SidebarItem};
+pub use toast::ConsoleToastStack;
 
 // Bounded generic modal owner; independent of the legacy Sheet/alert paths.
 pub mod generic_dialog;

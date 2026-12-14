@@ -77,6 +77,9 @@ class Session:
                     values = params.split(b";")
                     self.y = int(values[0] or b"1") - 1
                     self.x = int(values[1] or b"1") - 1 if len(values) > 1 else 0
+                elif command == b"K" and params == b"2" and 0 <= self.y < self.rows:
+                    # Retained presenters clear only the damaged line.
+                    self.screen[self.y] = list(" " * self.columns)
                 elif command == b"J" and params in (b"2", b"3"):
                     self.screen = [list(" " * self.columns) for _ in range(self.rows)]
                     self.clears += 1
