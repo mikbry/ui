@@ -1503,6 +1503,7 @@ impl Mikui {
             CONTENT_START_ROW,
             split_limit,
             combobox::root_columns(size.0),
+            size.0.saturating_sub(4),
             output,
         )?;
 
@@ -1545,6 +1546,7 @@ impl Mikui {
         start: u16,
         split_limit: u16,
         columns: u16,
+        button_end: u16,
         output: &mut dyn FrameOutput,
     ) -> std::io::Result<()> {
         let editing = self.editing;
@@ -1648,11 +1650,16 @@ impl Mikui {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index
                             || self.is_item_highlighted(button.node);
-                        output.print_styled(
-                            4,
-                            current_row,
-                            dim_if(button_styled_content(button, is_selected), button.dimmed),
-                        )?;
+                        let styled = button_styled_content(button, is_selected);
+                        let x = if self.core.tree().direction(button.node)
+                            == mikui_runtime::Direction::Rtl
+                        {
+                            let cells = column_width(styled.content());
+                            usize::from(button_end).saturating_sub(cells) as u16
+                        } else {
+                            4
+                        };
+                        output.print_styled(x, current_row, dim_if(styled, button.dimmed))?;
                     }
                 }
                 Line::Menubar { node, index, .. } => {
@@ -1951,7 +1958,16 @@ impl Mikui {
     ) -> std::io::Result<()> {
         let mut pane = crate::renderer::frame::PaneRow::new(columns);
         if let Some(line) = line {
-            self.render_lines(std::slice::from_ref(line), 0, 1, columns, &mut pane)?;
+            // PaneRow subtracts the two-column text gutter, leaving
+            // two cells on either side of a Button inside the pane.
+            self.render_lines(
+                std::slice::from_ref(line),
+                0,
+                1,
+                columns,
+                columns,
+                &mut pane,
+            )?;
         }
         let visible = crate::renderer::visible_spans(&pane.spans, columns);
         let used: usize = visible

@@ -35,6 +35,13 @@ fn main() -> std::io::Result<()> {
         match arg.as_str() {
             "--combobox" => return combobox::run(&args),
             "--data-table" => return data_table::run(),
+            "--direction" => {
+                return mikui::run!(
+                    || mikui::Mikui::new()
+                        .map(|app| app.child(showcase_common::direction_section())),
+                    console
+                );
+            }
             "--item" => return item::run(),
             "--kbd" => return kbd::run(),
             "--navigation-menu" => return navigation_menu::run(),

@@ -3,6 +3,8 @@ mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 pub mod data_table;
+mod direction;
+pub use direction::{direction_preview, direction_section};
 pub mod empty;
 pub mod item;
 pub mod kbd;
@@ -63,21 +65,32 @@ fn button_group_preview() -> Card {
 
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_direction(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
     fn with_previews(self, section: Option<Card>) -> Self {
         #[cfg(any(feature = "web", feature = "console"))]
-        let self_with_preview = self.child(menubar_section());
+        let previews = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
-        let self_with_preview = self;
+        let previews = self;
+        // Keep the Console Data Table launcher immediately after Menubar.
         let previews = match section {
-            Some(card) => self_with_preview.child(card),
-            None => self_with_preview,
+            Some(card) => previews.child(card),
+            None => previews,
         };
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
         previews
+    }
+
+    // Append after the other cards so Console paging and focus order stay stable.
+    fn with_direction(self) -> Self {
+        #[cfg(any(feature = "web", feature = "console"))]
+        let preview = self.child(direction_section());
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let preview = self;
+        preview
     }
 }
 
@@ -406,6 +419,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .with_direction()
                         )
                 )
                 .child(
@@ -751,8 +765,10 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_the_document_menubar_on_web_and_console() {
-        let app = CoreMikui::new().child(View::new().with_previews(None));
+    fn grouped_showcase_adds_the_document_menubar_and_direction_on_web_and_console() {
+        use mikui_runtime::Direction::{Ltr, Rtl};
+
+        let app = CoreMikui::new().child(View::new().with_previews(None).with_direction());
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
         let group = tree.get(root.children[0]).unwrap();
@@ -762,8 +778,10 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 1);
-        let card = tree.get(group.children[0]).unwrap();
+        let [menubar, _spinner, direction] = group.children[..] else {
+            panic!("expected Menubar, Spinner and Direction");
+        };
+        let card = tree.get(menubar).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(
             column.class.raw(),
@@ -783,6 +801,19 @@ mod tests {
         assert!(props["actions"][0][1].is_object());
         assert!(props["actions"][0][2].is_null());
         assert!(props["actions"][2][0].is_null());
+
+        let card = tree.get(direction).unwrap();
+        let preview = tree.get(card.children[1]).unwrap();
+        let [ltr, rtl] = preview.children[..] else {
+            panic!("expected one order per direction");
+        };
+        assert_eq!(tree.direction_scope(ltr), Some(Ltr));
+        assert_eq!(tree.direction_scope(rtl), Some(Rtl));
+        let [_, invoice, actions] = tree.get(rtl).unwrap().children[..] else {
+            panic!("expected a heading, invoice and actions");
+        };
+        assert_eq!(tree.direction(invoice), Ltr);
+        assert_eq!(tree.direction(actions), Rtl);
     }
 
     /// #310 — the Button section must render all six `ButtonVariant`s

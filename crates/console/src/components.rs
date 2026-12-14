@@ -1331,6 +1331,7 @@ pub(crate) mod retained_layout;
 #[derive(Clone, Copy, PartialEq)]
 struct RowStyle {
     in_item: bool,
+    direction: mikui_runtime::Direction,
     opacity: f32,
     background: Option<ColorRole>,
     foreground: Option<ColorRole>,
@@ -1340,6 +1341,7 @@ impl Default for RowStyle {
     fn default() -> Self {
         Self {
             in_item: false,
+            direction: Default::default(),
             opacity: 1.0,
             background: None,
             foreground: None,
@@ -1351,6 +1353,7 @@ impl RowStyle {
     fn for_node(self, node: &mikui_runtime::Node) -> Self {
         Self {
             in_item: self.in_item || node.class.raw().starts_with("mikui-item "),
+            direction: node.local_direction().unwrap_or(self.direction),
             opacity: self.opacity * node.transform.opacity,
             // The terminal has no translucent fill. Keep the underlying
             // palette so muted descriptions stay readable.
@@ -1623,7 +1626,18 @@ fn walk_children(
                 item::push_text(layout, &t.content, stats.term_width, kind, row_style);
             }
             NodeKind::Text(t) => {
-                let content = t.content.clone();
+                // Keep Unicode in logical order. Reserve leading cells only
+                // for a known terminal width; walk_tree uses usize::MAX.
+                let content = if row_style.direction == mikui_runtime::Direction::Rtl
+                    && !node.resolved.text_center
+                    && u16::try_from(stats.term_width).is_ok()
+                {
+                    let cells = crate::terminal_text::column_width(&t.content);
+                    let pad = stats.term_width.saturating_sub(cells);
+                    format!("{}{}", " ".repeat(pad), t.content)
+                } else {
+                    t.content.clone()
+                };
                 let line = match t.variant {
                     variant if variant.heading_level().is_some() => Line::Heading(content),
                     TextVariant::Caption | TextVariant::Label => Line::Muted(content),

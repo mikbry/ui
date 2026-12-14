@@ -461,6 +461,37 @@ impl DomMount {
         WebToastViewport::bind(&slot, parent, placement, focus_return)
     }
 
+    /// Set or clear an ordinary View's local direction without remounting
+    /// its descendants. Supports the same ordinary ancestry as text edits.
+    pub fn set_direction(
+        &self,
+        id: NodeId,
+        direction: Option<mikui_runtime::Direction>,
+    ) -> Result<bool, DomUpdateError> {
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
+        let NodeKind::View(view) = &node.kind else {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        };
+        if view.aspect_ratio.is_some() {
+            return Err(DomUpdateError::UnsupportedScope(id));
+        }
+        self.check_property_path(&tree, id)?;
+        let targets = self.dom.targets.borrow();
+        let element = targets
+            .nodes
+            .get(&id)
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        if element.get_attribute("dir").as_deref() != view.direction.map(|dir| dir.as_str()) {
+            return Err(DomUpdateError::StaleBinding(id));
+        }
+        write_attributes(element, &[("dir", direction.map(|dir| dir.as_str()))])?;
+        Ok(tree.set_direction(id, direction))
+    }
+
     /// Change plain leaf Text content in the tree and its existing DOM element.
     ///
     /// Returns `false` for equal content. Missing/stale IDs, other node kinds,

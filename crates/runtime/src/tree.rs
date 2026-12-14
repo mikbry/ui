@@ -127,6 +127,17 @@ pub struct Node {
     pub transform: Transform,
 }
 
+impl Node {
+    /// The direction declared here, before inheritance. Tree walkers can
+    /// carry the enclosing scope without searching ancestors at every node.
+    pub fn local_direction(&self) -> Option<Direction> {
+        match &self.kind {
+            NodeKind::View(view) => view.direction,
+            _ => None,
+        }
+    }
+}
+
 /// The variant payload stored on a [`Node`].
 ///
 /// `Root` is a synthetic top-level container the tree always carries —
@@ -232,11 +243,32 @@ pub enum NodeKind {
     },
 }
 
+/// Inline flow, independent of the flex axis or the script of any string.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    #[default]
+    Ltr,
+    Rtl,
+}
+
+impl Direction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ltr => "ltr",
+            Self::Rtl => "rtl",
+        }
+    }
+}
+
 /// Payload for an ordinary layout container or a width-driven ratio frame.
 /// Ratio frames contain a content View positioned to fill the frame, matching
 /// the shadcn/Radix wrapper. Content cannot determine the frame's height.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewProps {
+    /// Local override. Absence inherits from the nearest enclosing scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
     /// Width-driven frame; descendants do not contribute to its height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<AspectRatioValue>,
@@ -954,6 +986,36 @@ impl AppTree {
     pub fn push_view_unchecked(&mut self, parent: NodeId, class: StyleClass) -> NodeId {
         let kind = NodeKind::View(ViewProps::default());
         self.alloc_and_attach(parent, kind, class)
+    }
+
+    /// Nearest explicit scope, including the node itself. An unscoped
+    /// paragraph can still use its host's automatic bidi detection.
+    pub fn direction_scope(&self, id: NodeId) -> Option<Direction> {
+        let mut node = self.get(id)?;
+        loop {
+            if let Some(direction) = node.local_direction() {
+                return Some(direction);
+            }
+            node = self.get(node.parent?)?;
+        }
+    }
+
+    /// Resolve logical start/end placement. Unscoped trees start on the left.
+    pub fn direction(&self, id: NodeId) -> Direction {
+        self.direction_scope(id).unwrap_or_default()
+    }
+
+    /// Change a View's scope in place, or clear it to restore inheritance.
+    pub fn set_direction(&mut self, id: NodeId, direction: Option<Direction>) -> bool {
+        let Some(NodeKind::View(props)) = self.get_mut(id).map(|node| &mut node.kind) else {
+            return false;
+        };
+        if props.direction == direction {
+            return false;
+        }
+        props.direction = direction;
+        self.touch(id);
+        true
     }
 
     /// Append a `Text` under `parent`.

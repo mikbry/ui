@@ -76,6 +76,9 @@ pub struct NodeSnapshot {
     /// has no corresponding field on `ResolvedTheme` to populate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ResolvedTheme>,
+    /// Explicit View scope only. Inherited flow follows the tree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<crate::Direction>,
     pub children: Vec<NodeSnapshot>,
 }
 
@@ -273,6 +276,7 @@ impl NodeSnapshot {
             transform: node.transform,
             layout: None,
             theme: None,
+            direction: node.local_direction(),
             children,
         }
     }
@@ -319,6 +323,18 @@ mod tests {
         tree.push_button(container, "ok", ButtonVariant::Primary, "p-6", Some(action))
             .unwrap();
         tree
+    }
+
+    #[test]
+    fn snapshot_records_only_explicit_direction_overrides() {
+        let mut tree = build_sample_tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        let before = TreeSnapshot::of(&tree).to_json();
+        tree.set_direction(view, Some(crate::Direction::Rtl));
+        let scoped = TreeSnapshot::of(&tree).to_json();
+        assert_eq!(scoped.matches(r#""direction":"rtl""#).count(), 1);
+        tree.set_direction(view, None);
+        assert_eq!(TreeSnapshot::of(&tree).to_json(), before);
     }
 
     #[test]

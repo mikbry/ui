@@ -204,3 +204,45 @@ fn nested_scroll_lazy_overlay_and_measured_view_use_the_full_walker() {
         "w-24 p-2 gap-3",
     );
 }
+
+#[test]
+fn direction_changes_keep_controls_and_nested_overrides_in_source_order() {
+    use mikui_runtime::Direction::{Ltr, Rtl};
+    let called = Rc::new(Cell::new(false));
+    let flag = called.clone();
+    let mut app = retained_app().unwrap().child(
+        View::new()
+            .child(Text::new("界 12"))
+            .child(Button::new("Start").on_press(move || flag.set(true)))
+            .child(
+                View::new()
+                    .direction(Ltr)
+                    .child(Text::new("INV"))
+                    .child(Button::new("End")),
+            ),
+    );
+    app.handle_resize((24, 16));
+    let outer = app
+        .core
+        .tree()
+        .get(app.core.tree().root())
+        .unwrap()
+        .children[0];
+    let first = app.selectables[0].id();
+    let action = app.selectables[0].on_activate();
+    app.core.tree_mut().set_direction(outer, Some(Rtl));
+    app.build_layout();
+    work(&app, 2, 2, 0);
+    uncached_matches(&mut app);
+    assert_eq!(
+        app.layout[0],
+        Line::Body(format!("{}界 12", " ".repeat(15)))
+    );
+    assert_eq!(app.layout[3], Line::Body("INV".into()));
+    assert_eq!(app.selectables[app.app.selected_index()].id(), first);
+    assert_eq!(app.selectables[0].on_activate(), action);
+    app.handle_enter();
+    assert!(called.get());
+    app.handle_resize((5, 12));
+    assert_eq!(app.layout[0], Line::Body("界 12".into()));
+}
