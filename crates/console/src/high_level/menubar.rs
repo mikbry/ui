@@ -28,13 +28,25 @@ use crate::{
 
 const MARGIN: usize = 4;
 
+struct MenubarState {
+    menus: Value,
+    model: Menubar,
+    visible: bool,
+}
+
 #[derive(Default)]
-pub(super) struct Menubars(HashMap<NodeId, (Value, Menubar)>);
+pub(super) struct Menubars(HashMap<NodeId, MenubarState>);
 
 impl Menubars {
-    pub(super) fn sync(&mut self, tree: &AppTree, layout: &[Line], focused: Option<NodeId>) {
+    pub(super) fn sync<'a>(
+        &mut self,
+        tree: &AppTree,
+        rows: impl Iterator<Item = (u16, &'a Line)>,
+        focused: Option<NodeId>,
+        size: (u16, u16),
+    ) {
         let mut previous = std::mem::take(&mut self.0);
-        for line in layout {
+        for (row, line) in rows {
             let Line::Menubar { node, .. } = line else {
                 continue;
             };
@@ -42,19 +54,31 @@ impl Menubars {
             else {
                 continue;
             };
-            let (menus, mut model) = previous
+            let mut state = previous
                 .remove(node)
-                .filter(|(menus, _)| *menus == props["menus"])
-                .unwrap_or_else(|| (props["menus"].clone(), menubar::model(props)));
-            if focused != Some(*node) {
-                model.close();
+                .filter(|state| state.menus == props["menus"])
+                .unwrap_or_else(|| MenubarState {
+                    menus: props["menus"].clone(),
+                    model: menubar::model(props),
+                    visible: false,
+                });
+            state.visible = bar_visible(row, size);
+            if focused != Some(*node) || !state.visible {
+                state.model.close();
             }
-            self.0.insert(*node, (menus, model));
+            self.0.insert(*node, state);
         }
     }
 
     pub(super) fn get(&self, node: NodeId) -> Option<&Menubar> {
-        self.0.get(&node).map(|(_, model)| model)
+        self.0.get(&node).map(|state| &state.model)
+    }
+
+    pub(super) fn visible(&self, node: NodeId) -> Option<&Menubar> {
+        self.0
+            .get(&node)
+            .filter(|state| state.visible)
+            .map(|state| &state.model)
     }
 }
 
@@ -105,7 +129,10 @@ impl Mikui {
     }
 
     pub(super) fn handle_menubar_terminal_key(&mut self, event: KeyEvent) -> bool {
-        let Some(bar) = self.selected_menubar().and_then(|id| self.menubars.get(id)) else {
+        let Some(bar) = self
+            .selected_menubar()
+            .and_then(|id| self.menubars.visible(id))
+        else {
             return false;
         };
         if event
@@ -151,13 +178,16 @@ impl Mikui {
         let Some(node) = self.selected_menubar() else {
             return false;
         };
-        let Some((_, model)) = self.menubars.0.get_mut(&node) else {
+        let Some(state) = self.menubars.0.get_mut(&node) else {
             return false;
         };
-        match model.key_down(key) {
+        if !state.visible {
+            return false;
+        }
+        match state.model.key_down(key) {
             MenubarKeyResult::Selected(selection) => {
                 if let Some(action) = menubar::action(self.core.tree(), node, selection) {
-                    let ctx = self.core.tree().actions().fire(action);
+                    let ctx = self.core.tree_mut().fire_action(action);
                     if ctx.is_dirty() {
                         self.core.tree_mut().mark_dirty();
                     }
@@ -168,7 +198,7 @@ impl Mikui {
                 self.move_menubar_cursor(backwards);
             }
             MenubarKeyResult::Handled => {}
-            _ => return model.open_menu().is_some(),
+            _ => return state.model.open_menu().is_some(),
         }
         true
     }
@@ -192,6 +222,16 @@ pub(super) fn instructions(model: &Menubar, width: usize) -> String {
     fit_to_width(instructions, width.saturating_sub(1))
 }
 
+fn content_width(width: usize) -> usize {
+    width.saturating_sub(MARGIN + 1)
+}
+
+pub(super) fn bar_visible(row: u16, (width, height): (u16, u16)) -> bool {
+    // Leave room beyond the three-cell trigger prefix and above the footer.
+    // These bounds also leave popup space above the trigger if needed.
+    content_width(usize::from(width)) > 3 && row < height.saturating_sub(1)
+}
+
 pub(super) fn render_bar(
     model: &Menubar,
     focused: bool,
@@ -200,7 +240,7 @@ pub(super) fn render_bar(
     row: u16,
     output: &mut impl FrameOutput,
 ) -> io::Result<()> {
-    let budget = width.saturating_sub(MARGIN + 1);
+    let budget = content_width(width);
     let active = model.active_menu().filter(|_| focused);
     let open = model.open_menu();
     let mut labels: Vec<_> = model
@@ -288,8 +328,7 @@ pub(super) fn render_popup(
         .min(count - visible);
 
     // Paint complete rows over the existing content in both presenters.
-    let margin = MARGIN.min(width.saturating_sub(1));
-    let budget = width.saturating_sub(margin + 1);
+    let budget = content_width(width);
     for offset in 0..visible {
         let index = start + offset;
         let item = items.get(index);
@@ -311,7 +350,7 @@ pub(super) fn render_popup(
             0,
             row + offset as u16,
             &[
-                " ".repeat(margin).reset(),
+                " ".repeat(MARGIN).reset(),
                 styled(
                     fit_to_width(&text, budget),
                     focused,

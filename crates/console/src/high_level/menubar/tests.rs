@@ -155,3 +155,71 @@ fn disabled_or_removed_bars_release_the_cursor_and_drop_open_state() {
     assert!(app.menubars.get(node).is_none());
     assert!(!screen(&app).contains("(File)"));
 }
+
+#[test]
+fn clipping_the_bar_closes_its_popup_and_blocks_activation_until_it_returns() {
+    for size in [(80, 4), (5, 24)] {
+        let (mut app, calls) = fixture();
+        app.handle_navigation_key(&Key::Down);
+        press(&mut app, KeyCode::Enter);
+        assert!(screen(&app).contains("> Open"));
+
+        app.handle_resize(size);
+        let node = app.selected_menubar().unwrap();
+        assert!(app.menubars.get(node).unwrap().open_menu().is_none());
+        let clipped = screen(&app);
+        assert!(!clipped.contains("[v File]"));
+        assert!(!clipped.contains("> Open"));
+        assert!(!clipped.contains("Esc Close"));
+
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char(' '));
+        app.handle_navigation_key(&Key::Enter);
+        assert!(calls.borrow().is_empty());
+
+        app.handle_resize((80, 24));
+        assert!(screen(&app).contains("[> File]"));
+        assert!(!screen(&app).contains("> Open"));
+        press(&mut app, KeyCode::Enter);
+        assert!(calls.borrow().is_empty());
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(*calls.borrow(), [MenubarSelection { menu: 0, item: 0 }]);
+    }
+}
+
+#[test]
+fn remote_command_from_core_receives_the_live_tree_and_refreshes_the_layout() {
+    let mut tree = AppTree::new();
+    let action = tree.actions_mut().register_remote();
+    let node = tree
+        .push_custom(
+            tree.root(),
+            menubar::TYPE_NAME,
+            json!({
+                "label": "Commands",
+                "menus": [{"label": "File", "items": [{"label": "Open"}]}],
+                "actions": [[action]],
+            }),
+            "",
+        )
+        .unwrap();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&calls);
+    tree.actions_mut().set_remote_hook(move |live_tree, id| {
+        record.borrow_mut().push(id);
+        live_tree.remove_node(node);
+    });
+
+    let core = mikui_core::components::Mikui::with_tree(tree);
+    let mut app = Mikui::from_core(core).unwrap();
+    app.handle_resize((80, 24));
+    assert!(press(&mut app, KeyCode::Enter));
+    assert!(screen(&app).contains("> Open"));
+    assert!(press(&mut app, KeyCode::Enter));
+    assert_eq!(*calls.borrow(), [action]);
+    assert!(app.core.tree().get(node).is_none());
+    assert!(app.selected_menubar().is_none());
+    assert!(!screen(&app).contains("File"));
+    assert!(!press(&mut app, KeyCode::Enter));
+    assert_eq!(*calls.borrow(), [action]);
+}

@@ -169,7 +169,7 @@ impl Mikui {
             // return (#189 round 3); a `ScrollArea`-only tree (#337) does
             // too, since PageUp/PageDown still needs the loop even with
             // zero selectables.
-            return self.render(false);
+            return self.render(false, self.app.renderer().size());
         }
 
         // Seed the cursor from a `MenuList`'s construction-time
@@ -213,10 +213,16 @@ impl Mikui {
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {
-                self.render(true)?;
+                self.render(true, current_size)?;
             }
 
-            let evt = match menubar::read_input(&mut navigation)? {
+            let input = menubar::read_input(&mut navigation)?;
+            // A key can arrive before Crossterm delivers the resize event.
+            // Discard input aimed at a Menubar drawn for the old viewport.
+            if self.selected_menubar().is_some() && self.app.renderer().size() != current_size {
+                continue;
+            }
+            let evt = match input {
                 menubar::SessionInput::Terminal(event) => event,
                 menubar::SessionInput::Navigation(key) => {
                     self.handle_navigation_key(&key);
@@ -1154,7 +1160,12 @@ impl Mikui {
             self.build_layout_pass();
         }
         let focused = self.selected_menubar();
-        self.menubars.sync(self.core.tree(), &self.layout, focused);
+        self.menubars.sync(
+            self.core.tree(),
+            content_rows(&self.layout),
+            focused,
+            self.app.last_terminal_size(),
+        );
     }
 
     fn build_layout_pass(&mut self) {
@@ -1297,22 +1308,16 @@ impl Mikui {
         self.editing = false;
     }
 
-    fn render(&self, interactive: bool) -> std::io::Result<()> {
+    fn render(&self, interactive: bool, size: (u16, u16)) -> std::io::Result<()> {
         let renderer: &ConsoleRenderer = self.app.renderer();
-        let (width, height) = renderer.size();
-        let width = width as usize;
-        let height = height as usize;
+        let (width, height) = (usize::from(size.0), usize::from(size.1));
         let (last_w, last_h) = self.app.last_terminal_size();
 
         let clear_width = width.max(last_w as usize);
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
-        self.render_content(
-            interactive,
-            (width as u16, height as u16),
-            &mut ConsoleRenderer,
-        )?;
+        self.render_content(interactive, size, &mut ConsoleRenderer)?;
         renderer.flush()
     }
 
@@ -1334,9 +1339,9 @@ impl Mikui {
     ) -> std::io::Result<()> {
         let editing = self.editing;
         let (width, height) = (usize::from(size.0), usize::from(size.1));
-        let mut current_row: u16 = 2;
+        let mut focused_menubar = None;
         let mut menubar_popup = None;
-        for line in &self.layout {
+        for (current_row, line) in content_rows(&self.layout) {
             match line {
                 Line::Heading(_)
                 | Line::Body(_)
@@ -1349,7 +1354,6 @@ impl Mikui {
                 | Line::Separator => {
                     if let Some(styled) = simple_line_styled_content(line) {
                         output.print_styled(2, current_row, styled)?;
-                        current_row += 1;
                     }
                 }
                 // #345: unlike the group above, "is this the focused
@@ -1378,7 +1382,6 @@ impl Mikui {
                         current_row,
                         scroll_indicator_styled_content(*page, *total_pages, focused),
                     )?;
-                    current_row += 1;
                 }
                 // #267: the one representable piece of the per-node
                 // transform primitive this backend has — see
@@ -1409,13 +1412,11 @@ impl Mikui {
                             current_row,
                             scroll_indicator_styled_content(*page, *total_pages, focused).dim(),
                         )?;
-                        current_row += 1;
                     } else if let Some(styled) = simple_line_styled_content(inner) {
                         output.print_styled(2, current_row, styled.dim())?;
-                        current_row += 1;
                     }
                 }
-                Line::Spacer => current_row += 1,
+                Line::Spacer => {}
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index
@@ -1425,7 +1426,6 @@ impl Mikui {
                             current_row,
                             dim_if(button_styled_content(button, is_selected), button.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Menubar {
@@ -1433,16 +1433,18 @@ impl Mikui {
                     index,
                     dimmed,
                 } => {
-                    if current_row < size.1.saturating_sub(1) {
+                    if menubar::bar_visible(current_row, size) {
                         if let Some(bar) = self.menubars.get(*node) {
                             let focused = *index == Some(self.app.selected_index());
                             menubar::render_bar(bar, focused, *dimmed, width, current_row, output)?;
-                            if focused && bar.open_menu().is_some() {
-                                menubar_popup = Some((bar, *dimmed, current_row));
+                            if focused {
+                                focused_menubar = Some(bar);
+                                if bar.open_menu().is_some() {
+                                    menubar_popup = Some((bar, *dimmed, current_row));
+                                }
                             }
                         }
                     }
-                    current_row += 1;
                 }
                 Line::MenuListItem(index) => {
                     if let Some(Selectable::MenuItem(item)) = self.selectables.get(*index) {
@@ -1472,24 +1474,19 @@ impl Mikui {
                                 dim_if(text.dark_grey(), item.dimmed),
                             )?;
                         }
-                        current_row += 1;
                     }
                 }
                 Line::TableHeaderRow(text) => {
                     output.print_styled(2, current_row, text.clone().white().bold())?;
-                    current_row += 1;
                 }
                 Line::TableRow(text) => {
                     output.print_styled(2, current_row, text.clone().white())?;
-                    current_row += 1;
                 }
                 Line::TableFooterRow(text) => {
                     output.print_styled(2, current_row, text.clone().dark_grey())?;
-                    current_row += 1;
                 }
                 Line::TableRule(text) => {
                     output.print_styled(2, current_row, text.clone().dark_grey())?;
-                    current_row += 1;
                 }
                 Line::TextField(index) => {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
@@ -1511,7 +1508,6 @@ impl Mikui {
                                 ),
                             )?;
                         }
-                        current_row += 1;
                     }
                 }
                 Line::Toggle(index) => {
@@ -1522,7 +1518,6 @@ impl Mikui {
                             current_row,
                             dim_if(toggle_styled_content(toggle, is_selected), toggle.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Checkbox(index) => {
@@ -1536,7 +1531,6 @@ impl Mikui {
                                 checkbox.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Slider(index) => {
@@ -1547,7 +1541,6 @@ impl Mikui {
                             current_row,
                             dim_if(slider_styled_content(slider, is_selected), slider.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::SegmentedSelect(index) => {
@@ -1562,7 +1555,6 @@ impl Mikui {
                                 select.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::InputOtp(index) => {
@@ -1577,7 +1569,6 @@ impl Mikui {
                                 otp.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::CommandQuery(index) => {
@@ -1592,7 +1583,6 @@ impl Mikui {
                                 query.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::ContextMenuTrigger(index) => {
@@ -1608,7 +1598,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::HoverCardTrigger(index) => {
@@ -1624,7 +1613,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::AlertDialogTrigger(index) => {
@@ -1640,7 +1628,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::DisclosureTrigger(index) => {
@@ -1656,7 +1643,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::RadioGroup(index) => {
@@ -1667,7 +1653,6 @@ impl Mikui {
                             current_row,
                             dim_if(radio_group_styled_content(group, is_selected), group.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Tabs(index) => {
@@ -1678,7 +1663,6 @@ impl Mikui {
                             current_row,
                             dim_if(tabs_styled_content(tabs, is_selected), tabs.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Select(index) => {
@@ -1689,7 +1673,6 @@ impl Mikui {
                             current_row,
                             dim_if(select_styled_content(select, is_selected), select.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Textarea(index, row) => {
@@ -1704,7 +1687,6 @@ impl Mikui {
                                 field.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
             }
@@ -1713,14 +1695,14 @@ impl Mikui {
         let instr_y = if menubar_popup.is_some() {
             height.saturating_sub(1)
         } else {
-            height.saturating_sub(1).min(current_row as usize + 2)
+            height.saturating_sub(1).min(self.layout.len() + 4)
         };
         if let Some((bar, dimmed, row)) = menubar_popup {
             menubar::render_popup(bar, dimmed, width, row, instr_y as u16, output)?;
         }
 
         if interactive {
-            let instructions = match self.selected_menubar().and_then(|id| self.menubars.get(id)) {
+            let instructions = match focused_menubar {
                 Some(bar) => menubar::instructions(bar, width),
                 None => footer_instructions(
                     editing,
@@ -1737,6 +1719,11 @@ impl Mikui {
 
         Ok(())
     }
+}
+
+// Every flattened Line occupies one terminal row after the two-row top margin.
+fn content_rows(layout: &[Line]) -> impl Iterator<Item = (u16, &Line)> {
+    (2..u16::MAX).zip(layout)
 }
 
 /// Width (in box-drawing characters, excluding the two corner glyphs) of
@@ -1904,12 +1891,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         // `walk_children` wraps a `Badge` in `Line::Dimmed` exactly like
         // `Text`/`Image` whenever its own or an ancestor's opacity drops
         // below `1.0`, and the `Line::Dimmed` arm in `render()` has no way
-        // to style a badge except through this function. Returning `None`
-        // here (as every other interactive/structural variant does) made
-        // a dimmed badge vanish *and* skip advancing `current_row` — not
-        // just render undimmed, but disappear entirely and shift every
-        // line below it upward, since `render()`'s `if let Some(styled)`
-        // guards both the print and the row-advance together.
+        // to style a badge except through this function.
         Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
         // #581: a dashed full-width row — orientation is not representable
         // here (see `Line::Separator`'s own doc), so horizontal and
