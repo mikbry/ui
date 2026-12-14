@@ -1,0 +1,15 @@
+[package]
+name = "wayland-ime-probe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mikui-core = { path = "../../crates/core" }
+tempfile = "3"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+# The scripted input method is a second client of the test compositor.
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }

@@ -41,6 +41,7 @@ members = [
     "examples/precision-canvas", # Isolated #464 live WebGPU canvas experiment
     "examples/native-window",  # Native winit + wgpu window
     "examples/appkit-surface-probe", # Isolated thin-FFI AppKit surface lease (#676)
+    "examples/wayland-ime-probe", # Opt-in text-input-v3 session fence (#676)
     "examples/native-menu-tray", # mikui-native menu bar + tray icon demo (#555)
     "examples/atoms-on-wgpu",  # Wgpu badge + dot atoms via AppTree (Sprint 5)
     "examples/native-showcase", # Cross-binding showcase on the wgpu backend (Sprint 5)
