@@ -45,6 +45,18 @@ pub fn clip_to_columns(text: &str, columns: usize) -> &str {
     prefix(text, columns, cluster_width).0
 }
 
+/// Keep the longest whole-grapheme suffix that fits before a visible caret.
+pub(crate) fn suffix_to_columns(text: &str, columns: usize) -> &str {
+    let mut remaining = column_width(text);
+    for (offset, cluster) in grapheme_indices(text) {
+        if remaining <= columns {
+            return &text[offset..];
+        }
+        remaining -= cluster_width(cluster);
+    }
+    ""
+}
+
 /// Table and sidebar layout retains its permissive emoji-join policy.
 pub(crate) fn display_width(text: &str) -> usize {
     graphemes(text).map(width::layout_cluster_width).sum()

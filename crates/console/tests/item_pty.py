@@ -57,6 +57,12 @@ def direct_item(session):
     session.finish(focus_reporting=False)
 
 
+def item_after_modifier(session):
+    session.expect("Project files", "> [Open]", "No actions yet")
+    session.finish(focus_reporting=False)
+
+
 if __name__ == "__main__":
     run(sys.argv[1], ("--item",), direct_item)
+    run(sys.argv[1], ("--fresh", "--item"), item_after_modifier)
     run(sys.argv[1], (), grouped_item)

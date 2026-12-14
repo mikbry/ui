@@ -554,6 +554,7 @@ pub enum Selectable {
     RadioGroup(ConsoleRadioGroup),
     Tabs(ConsoleTabs),
     Select(ConsoleSelect),
+    Combobox(ConsoleCombobox),
     Textarea(ConsoleTextarea),
     ResizeHandle(resizable::ConsoleResizeHandle),
 }
@@ -601,7 +602,7 @@ impl Selectable {
             Selectable::DisclosureTrigger(_) => None,
             Selectable::RadioGroup(_) => None,
             Selectable::Tabs(_) => None,
-            Selectable::Select(_) => None,
+            Selectable::Select(_) | Selectable::Combobox(_) => None,
             Selectable::Textarea(_) | Selectable::ResizeHandle(_) => None,
         }
     }
@@ -642,6 +643,7 @@ impl Selectable {
                 .map(String::as_str)
                 .unwrap_or(""),
             Selectable::Textarea(field) => &field.value,
+            Selectable::Combobox(field) => field.value.as_deref().unwrap_or(""),
             Selectable::ResizeHandle(_) => "Resize panels",
         }
     }
@@ -693,6 +695,7 @@ impl Selectable {
             Selectable::ResizeHandle(handle) => handle.scroll_area,
             Selectable::Tabs(tabs) => tabs.scroll_area,
             Selectable::Select(select) => select.scroll_area,
+            Selectable::Combobox(field) => field.scroll_area,
         }
     }
 
@@ -719,6 +722,7 @@ impl Selectable {
             Selectable::ResizeHandle(handle) => SelectableId::Node(handle.node),
             Selectable::Tabs(tabs) => SelectableId::Node(tabs.node),
             Selectable::Select(select) => SelectableId::Node(select.node),
+            Selectable::Combobox(field) => SelectableId::Node(field.node),
         }
     }
 }
@@ -848,6 +852,8 @@ pub enum Line {
     /// for why this backend's `Select` never actually opens a disclosure
     /// list, unlike `mikui-wgpu`/`mikui-web`'s own renderers for it.
     Select(usize),
+    /// One focusable field. Its result window overlays adjacent rows.
+    Combobox(usize),
     /// One row of a `Textarea` box (#581): `.0` is its
     /// [`Selectable::Textarea`]'s index in the same unified cursor space
     /// every other row shares; `.1` is this row's own 0-based position
@@ -1288,6 +1294,8 @@ pub(crate) fn materialize_windowed_areas(
     result
 }
 
+pub(crate) mod combobox;
+pub use combobox::ConsoleCombobox;
 mod item;
 mod progress;
 pub(crate) mod resizable;
@@ -1962,6 +1970,15 @@ fn walk_children(
                 }));
                 layout.push(Line::Tabs(index));
             }
+            NodeKind::Custom { type_name, props }
+                if type_name == mikui_core::components::combobox::TYPE_NAME =>
+            {
+                if let Some(field) = ConsoleCombobox::read(*child_id, props, opacity < 1.0, area_id)
+                {
+                    layout.push(Line::Combobox(selectables.len()));
+                    selectables.push(Selectable::Combobox(field));
+                }
+            }
             NodeKind::Custom { type_name, props } if type_name == "select" => {
                 let index = selectables.len();
                 selectables.push(Selectable::Select(ConsoleSelect {
@@ -2217,6 +2234,7 @@ impl Line {
             | Self::DisclosureTrigger(i)
             | Self::RadioGroup(i)
             | Self::Tabs(i)
+            | Self::Combobox(i)
             | Self::Select(i)
             | Self::Textarea(i, _) => i,
             Self::ResizeRow(row) => {

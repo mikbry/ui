@@ -375,6 +375,7 @@ cargo run -p components -- item
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
+cargo run -p components -- --check combobox
 ```
 
 The left sidebar switches the preview. Use `--check` to validate a selection

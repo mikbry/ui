@@ -50,6 +50,10 @@ pub struct MenuRow<'a> {
 /// `CornerRadii::all(side / 2.0)` renders it as a dot.
 const COMMITTED_MARKER_SIDE: f32 = 6.0;
 
+pub(crate) fn menu_row_height(theme: &WgpuTheme) -> f32 {
+    theme.body_style().line_height_px + 8.0
+}
+
 /// Paints a composed menu's panel chrome, an optional `query` line above
 /// the rows (`Combobox` only — `None` for `Dropdown`/`Select`, which have
 /// no typed filter), plus one row per `rows` entry, at `rect` (place it
@@ -77,7 +81,7 @@ pub fn menu_rows(
 ) -> Rect {
     let content = panel(scene, rect, theme.panel_compact());
     let body_style = theme.body_style();
-    let row_height = body_style.line_height_px + 8.0;
+    let row_height = menu_row_height(theme);
 
     let query_height = if query.is_some() { row_height } else { 0.0 };
     if let Some(query) = query {
