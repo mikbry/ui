@@ -4,7 +4,8 @@ This archive records evidence from PR #807 head `22d95593d9cc8952dbf08642836dfab
 
 The parent directory records reconciled integration results separately. The historical 59/78 Metal gate and 19,998 intervals must never be relabeled as measurements of the reconciled tree.
 
-Reproduce the original artifacts using the original normalizer and the
+Reproduce the [original summary](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-summary.json)
+using the historical normalizer and the
 [archived raw data](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-raw.json.gz).
 
 ```sh
