@@ -978,6 +978,12 @@
   ],
   "fullChromeGate": "blocked; no full Chrome adapter/input/pixel claim",
   "browserEvidence": "Headless Shell 159.0.8154.59, SwiftShader fallback; observed actual canvas bgra8unorm, opaque, same recorded device",
+  "captureArchive": {
+    "repository": "https://github.com/mikbry/ui",
+    "revision": "3067776141fe3ffa5cae814b86946f6a5d7d3ff4",
+    "directory": "docs/reports/checkbox-276/canvas-focus",
+    "resolution": "For each captures entry, read git show <revision>:<directory>/<manifest> and verify the raw bytes against that entry's sha256."
+  },
   "captures": {
     "legacy-bitmap": {
       "manifest": "legacy-bitmap/measurements.json",

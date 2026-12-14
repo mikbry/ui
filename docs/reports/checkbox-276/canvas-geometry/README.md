@@ -74,23 +74,23 @@ style hashes are equal before/after.
 
 Light canvas, before and after:
 
-![Light before](before-slug/webgpu-light.png)
-![Light after](after-slug/webgpu-light.png)
+[Light before](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/before-slug/webgpu-light.png)
+[Light after](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/after-slug/webgpu-light.png)
 
 Dark canvas, before and after:
 
-![Dark before](before-slug/webgpu-dark.png)
-![Dark after](after-slug/webgpu-dark.png)
+[Dark before](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/before-slug/webgpu-dark.png)
+[Dark after](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/after-slug/webgpu-dark.png)
 
 ## Guards against false parity
 
 - The pre-geometry-edit Slug capture is retained in [before-slug](before-slug/measurements.json).
   Measurement instrumentation and the default-preserving text-lane probe
   are already present in that baseline; the 16px size classes are absent.
-  A [same-bundle 18px control replay](legacy-slug/measurements.json) must
+  A [same-bundle 18px control replay](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/legacy-slug/measurements.json) must
   reproduce its per-state visual errors and paint probes exactly.
-  [Bitmap control](before-bitmap/measurements.json) and
-  [Slug](after-slug/measurements.json) / [bitmap](after-bitmap/measurements.json)
+  [Bitmap control](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/before-bitmap/measurements.json) and
+  [Slug](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/after-slug/measurements.json) / [bitmap](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/after-bitmap/measurements.json)
   candidates use the same final source and Wasm bundle, switching only
   fixture geometry and text-lane query parameters.
 - Initial painted extents are measured independently from screenshot

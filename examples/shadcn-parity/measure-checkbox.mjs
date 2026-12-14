@@ -9,7 +9,7 @@ import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs'
 import { measurePaint, assertBoxGeometry, geometryNegativeControls } from './checkbox-pixels.mjs';
 import { buildSources } from './checkbox-sources.mjs';
 
-const out = resolve(process.env.CHECKBOX_OUT ?? 'docs/reports/checkbox-276/production');
+const out = resolve(process.env.CHECKBOX_OUT ?? 'target/checkbox-parity-work/production');
 const candidate = process.env.CHECKBOX_CSS ? await readFile(process.env.CHECKBOX_CSS, 'utf8') : null;
 const canvasLane = process.env.CHECKBOX_TEXT ?? 'slug';
 assert(['slug', 'bitmap'].includes(canvasLane), 'known canvas text lane');

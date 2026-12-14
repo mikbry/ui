@@ -13,7 +13,7 @@ with React/Radix. Its source, globals and MIT license are archived with
 [public URLs and SHA-256 digests](../../../examples/sheet-dom/reference/sources.json).
 The build checks those digests. Both panes receive the same archived upstream
 light/dark variables. Compiled bundle/CSS/WASM hashes, rectangles, computed
-styles, pixels and input records are in [report.json](report.json).
+styles, pixels and input records are in [report.json](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/report.json).
 
 The panel labels are identical: “right settings” or “left settings”, “Name”,
 “Ada”, “Keep editing”, “Unavailable”, “Scrollable Sheet content” and “Close”.
@@ -73,7 +73,7 @@ The opener is reached with trusted Tab and activated/reopened with Enter.
 All 260 recorded keydown/click/wheel events across 16 pane runs have
 `isTrusted=true`. There are no synthetic DOM key/click dispatches, scripted
 focus assignments or browser error logs in the paired run. The separate
-[original semantic smoke](semantics.json) also passed its four-edge, outside
+[original semantic smoke](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/semantics.json) also passed its four-edge, outside
 press, disabled/absent/removed trigger, resize, lifecycle and traversal checks.
 
 ## Focus ring and colors
@@ -101,9 +101,9 @@ light control fill in both themes; the reference Close is transparent.
 
 | 800×600, right edge | Mikui | Reference |
 | --- | --- | --- |
-| Light | ![Mikui light](mikui-right-light-800.png) | ![Reference light](shadcn-right-light-800.png) |
-| Dark | ![Mikui dark](mikui-right-dark-800.png) | ![Reference dark](shadcn-right-dark-800.png) |
-| Dark Close crop | ![Mikui Close](mikui-right-dark-800-close.png) | ![Reference Close](shadcn-right-dark-800-close.png) |
+| Light | [Mikui light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/mikui-right-light-800.png) | [Reference light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/shadcn-right-light-800.png) |
+| Dark | [Mikui dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/mikui-right-dark-800.png) | [Reference dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/shadcn-right-dark-800.png) |
+| Dark Close crop | [Mikui Close](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/mikui-right-dark-800-close.png) | [Reference Close](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/shadcn-right-dark-800-close.png) |
 
 All 16 full screenshots and 16 Close crops are archived alongside the report,
 including both widths and both edges. Each full screenshot's digest is in

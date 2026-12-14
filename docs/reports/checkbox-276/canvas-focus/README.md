@@ -63,7 +63,7 @@ pixel and input checks also passed. Each adapter passed the independent
 verifier's 128 screenshot negative controls. The
 [repair validation record](repair-validation.json) binds these runs to
 the tested source, browser and WASM bundles, with links to the
-[Metal captures](full-chrome-metal/) and [SwiftShader captures](full-chrome-swiftshader/).
+[Metal captures](https://github.com/mikbry/ui/tree/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-focus/full-chrome-metal) and [SwiftShader captures](https://github.com/mikbry/ui/tree/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-focus/full-chrome-swiftshader).
 
 The initial SwiftShader cross-lane comparison detected a 0.0025 RGB
 mean difference for the unchecked dark candidate. Its Canvas crops were
@@ -122,8 +122,8 @@ and 16px gaps are unchanged. Existing repeat, disabled skipping/click and
 state-activation assertions pass with trusted events. Only settled states
 are measured; transition-frame parity is not established.
 
-[Light candidate](space-repeat-shell/measured-slug/webgpu-light.png) ·
-[Dark candidate](space-repeat-shell/measured-slug/webgpu-dark.png) ·
+[Light candidate](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-focus/space-repeat-shell/measured-slug/webgpu-light.png) ·
+[Dark candidate](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-focus/space-repeat-shell/measured-slug/webgpu-dark.png) ·
 [fresh per-state summary](space-repeat-shell/summary.json).
 
 ## Validation and reproduction
@@ -175,17 +175,16 @@ for lane in slug bitmap; do
   for paint in legacy measured; do
     CHECKBOX_TEXT="$lane" CHECKBOX_PAINT="$paint" CHECKBOX_GATE=1 \
       CHECKBOX_REQUIRE_GEOMETRY=1 \
-      CHECKBOX_OUT="docs/reports/checkbox-276/canvas-focus/fresh-host/$paint-$lane" \
+      CHECKBOX_OUT="target/checkbox-focus/fresh-host/$paint-$lane" \
       node examples/shadcn-parity/measure-checkbox.mjs
   done
 done
-node examples/shadcn-parity/verify-checkbox-focus.mjs docs/reports/checkbox-276/canvas-focus/fresh-host
+node examples/shadcn-parity/verify-checkbox-focus.mjs
 node examples/shadcn-parity/verify-checkbox-canvas.mjs --retained
 ```
 
-The independent verifier defaults to the fresh `space-repeat-shell/` matrix;
-pass an explicit directory for a full Chrome matrix. Earlier palette-only
-captures at this directory's root are historical. The verifier decodes all
+The independent verifier defaults to `target/checkbox-focus/fresh-host/`.
+Pass an explicit directory to verify another capture matrix. The verifier decodes all
 selected filmstrips, recomputes
 all DOM/Canvas errors, checks current source/bundle hashes and actual
 adapter/device association, preserves the strict DOM gate, checks 16px

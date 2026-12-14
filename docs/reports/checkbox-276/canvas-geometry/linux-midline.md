@@ -48,19 +48,19 @@ Its debug center is **(32,1158)**; the rounded screenshot clip is
 **(12,1138,40,40)**. Both axes have maximum RGB difference **0** from the
 white background. The entire crop is opaque RGBA **(255,255,255,255)**.
 Later canvas crops also lack midline signal in both themes. The final
-[Linux measurement](linux-chrome158/measurements.json) retains the crops,
+[Linux measurement](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/linux-chrome158/measurements.json) retains the crops,
 contrast values, viewport/scroll coordinates, all trusted input events,
 and explicit unavailable geometry results.
 
-![Linux initial unchecked crop: only background](linux-chrome158/webgpu-light-unchecked.png)
+[Linux initial unchecked crop: only background](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/linux-chrome158/webgpu-light-unchecked.png)
 
 The canvas CSS and backing dimensions are both 1280×2849, DPR 1, with
 `scrollX=scrollY=0` at measurement. The checkbox centers are (32,1158),
 (64,1158), (96,1158), (128,1158). Initial capture is unfocused; the same
 absence persists through keyboard focus and trusted activations. Slug
 buffers are nonzero and debug states respond correctly. Separate full
-viewport screenshots [before](linux-chrome158/viewport-before.png) and
-[after](linux-chrome158/viewport-after.png) the metrics override are entirely
+viewport screenshots [before](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/linux-chrome158/viewport-before.png) and
+[after](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/canvas-geometry/linux-chrome158/viewport-after.png) the metrics override are entirely
 transparent RGBA (0,0,0,0), whereas clipped captures return the page
 background. The reference/DOM screenshots capture their controls correctly.
 This establishes unusable compositor pixel evidence locally; it does not

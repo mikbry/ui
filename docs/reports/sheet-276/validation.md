@@ -68,7 +68,7 @@ cargo clippy --locked -p mikui-wgpu --all-features --all-targets -- -D warnings
 This expanded check fails on existing `dead_code` warnings for
 `build_ui_pipeline`, `build_image_pipeline` and `build_shadow_pipeline`, and
 `clippy::chunks_exact_to_as_chunks` suggestions in GPU capture/test code.
-The [complete diagnostic log](wgpu-all-features-clippy.log) retains the errors;
+The [complete diagnostic log](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/wgpu-all-features-clippy.log) retains the errors;
 only the local workspace path was replaced with `<workspace>`.
 
 `git diff --exit-code HEAD -- crates Cargo.toml Cargo.lock .github examples/shadcn-parity`

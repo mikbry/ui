@@ -73,10 +73,10 @@ versus keyup timing or transition-frame parity measurements.
 The manifests retain source revision, stylesheet/candidate and both Wasm
 hashes, pinned source/dependency-lock hashes, browser version, coordinates,
 observed state and input events:
-[baseline](baseline/measurements.json),
-[isolated candidate](candidate/measurements.json),
-[production before P2 review](production-before-p2/measurements.json),
-[final production](production/measurements.json).
+[baseline](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/baseline/measurements.json),
+[isolated candidate](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/candidate/measurements.json),
+[production before P2 review](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production-before-p2/measurements.json),
+[final production](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production/measurements.json).
 The measured [candidate CSS](candidate.css) is retained for reproduction.
 
 ### PR #756 P2 follow-up
@@ -143,15 +143,15 @@ in dark**. Every one of the 18 final state/theme comparisons passes.
 
 Light: real reference, baseline DOM, production DOM:
 
-![Light shadcn reference](production/shadcn-light.png)
-![Light baseline DOM](baseline/mikui-light.png)
-![Light production DOM](production/mikui-light.png)
+[Light shadcn reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production/shadcn-light.png)
+[Light baseline DOM](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/baseline/mikui-light.png)
+[Light production DOM](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production/mikui-light.png)
 
 Dark: real reference, baseline DOM, production DOM:
 
-![Dark shadcn reference](production/shadcn-dark.png)
-![Dark baseline DOM](baseline/mikui-dark.png)
-![Dark production DOM](production/mikui-dark.png)
+[Dark shadcn reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production/shadcn-dark.png)
+[Dark baseline DOM](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/baseline/mikui-dark.png)
+[Dark production DOM](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production/mikui-dark.png)
 
 ## WebGPU result and deliberate limit
 
@@ -163,8 +163,8 @@ advances DOM parity and does not claim complete Checkbox backend parity.
 Native Metal, other browsers, DPR >1 and custom theme overrides were not
 measured here.
 
-![Light production WebGPU](production/webgpu-light.png)
-![Dark production WebGPU](production/webgpu-dark.png)
+[Light production WebGPU](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production/webgpu-light.png)
+[Dark production WebGPU](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/checkbox-276/production/webgpu-dark.png)
 
 ## Reproduction
 
@@ -175,6 +175,7 @@ examples/shadcn-parity/build.sh
 CHECKBOX_GATE=1 node examples/shadcn-parity/measure-checkbox.mjs
 ```
 
+This writes fresh captures under `target/checkbox-parity-work/production/`.
 For an isolated candidate on a baseline build, set
 `CHECKBOX_CSS=docs/reports/checkbox-276/candidate.css` and a distinct
 `CHECKBOX_OUT`. The original production stylesheet is available at base

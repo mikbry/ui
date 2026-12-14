@@ -104,7 +104,7 @@ The missing package-aware gates then passed:
 The additional WGPU all-feature strict Clippy gate remains failing in unchanged
 GPU code: unused pipeline helpers and `chunks_exact_to_as_chunks` lints. The
 same failures are recorded in the existing
-[WGPU Clippy report](../reports/sheet-276/wgpu-all-features-clippy.log).
+[WGPU Clippy report](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/wgpu-all-features-clippy.log).
 No lint suppression or GPU source changes were added for this Console patch.
 
 Two macOS arm64 host PTY runs passed against the final frozen executable and
