@@ -306,6 +306,18 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
 
   await open('bottom');
   const outside = await center('#behind-drawer');
+  await evaluate(`window.drawerBar = recipe.mount_menubar(document.querySelector('#content-bottom'));
+    window.drawerMenu = drawerBar.querySelector('[role=menu]')`);
+  const drawerTrigger = '#content-bottom .mikui-menubar-trigger';
+  await focus(drawerTrigger);
+  await key(' ', 'Space');
+  assert(await evaluate('!drawerMenu.hidden'));
+  await mouse('mousePressed', outside);
+  assert(await evaluate('drawerMenu.hidden'), 'backdrop press dismisses only the Menubar');
+  assert(await active(drawerTrigger));
+  await mouse('mouseReleased', outside);
+  assert(await modal('bottom'), 'the same gesture leaves the Drawer open');
+  await evaluate('recipe.unmount_menubar(drawerBar)');
   await mouse('mousePressed', outside);
   await mouse('mouseReleased', outside);
   assert.equal(await stack(), 0, 'backdrop press dismisses');

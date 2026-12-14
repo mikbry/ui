@@ -2,17 +2,59 @@
 mod drawer;
 
 use mikui_core::{
+    components::{Menubar, MenubarMenu, Mikui},
     geometry::{Point, Rect, Size},
     headless::DialogCloseReason,
     overlay::{DismissOn, OverlayEntry, OverlayStack},
 };
 use mikui_runtime::NodeId;
-use mikui_web::dialog::{WebDialog, WebDialogCloseRequest, WebDialogLayer};
+use mikui_web::{
+    dialog::{WebDialog, WebDialogCloseRequest, WebDialogLayer},
+    render::{dispose_windowed_collections, render_tree, WebRendererRegistry},
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 use wasm_bindgen::{prelude::*, JsCast};
+use web_sys::Element;
+
+#[wasm_bindgen]
+pub fn mount_menubar(parent: &Element) -> Result<Element, JsValue> {
+    let destination = parent.clone();
+    let (tree, _) = Mikui::new()
+        .child(
+            Menubar::new("Fixture commands")
+                .menu(MenubarMenu::new("File").item("Open"))
+                .on_select(move |_| {
+                    let count = destination
+                        .get_attribute("data-command-count")
+                        .and_then(|value| value.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    destination
+                        .set_attribute("data-command-count", &(count + 1).to_string())
+                        .unwrap();
+                }),
+        )
+        .into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let root = render_tree(
+        &owner.borrow(),
+        &parent.owner_document().unwrap(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )?;
+    parent.append_child(&root)?;
+    Ok(root)
+}
+
+#[wasm_bindgen]
+pub fn unmount_menubar(root: &Element) {
+    dispose_windowed_collections(root);
+    root.remove();
+}
+
 struct Recipe {
     owners: Vec<Rc<WebDialog>>,
     stack: Rc<RefCell<OverlayStack>>,

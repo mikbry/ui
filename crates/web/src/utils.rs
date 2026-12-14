@@ -1,4 +1,12 @@
-use web_sys::{Document, Window};
+use wasm_bindgen::JsCast;
+use web_sys::{Document, Event, Node, Window};
+
+pub(crate) fn event_path(event: &Event) -> impl Iterator<Item = Node> {
+    event
+        .composed_path()
+        .into_iter()
+        .filter_map(|target| target.dyn_into().ok())
+}
 
 pub fn window() -> Window {
     web_sys::window().expect("no global `window` exists")

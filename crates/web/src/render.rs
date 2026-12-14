@@ -46,6 +46,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
+mod menubar;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -726,6 +727,11 @@ fn render_node(
         }
         NodeKind::Custom { type_name, props } if type_name == "select" => {
             render_select(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::menubar::TYPE_NAME =>
+        {
+            menubar::render(document, node.class.raw(), id, props, owner)?
         }
         NodeKind::Custom { type_name, props } if type_name == "textarea" => {
             render_textarea(node, id, props, document, owner)?
