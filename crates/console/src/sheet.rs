@@ -4,6 +4,7 @@
 //! validates focus-return IDs and redraws its background after closing.
 use std::io::{self, Write};
 
+use crate::terminal_text::{cluster_width, graphemes};
 use crossterm::{cursor::MoveTo, event::KeyCode, queue, style::Print};
 use mikui_core::{
     geometry::{Point, Rect, Size},
@@ -11,8 +12,6 @@ use mikui_core::{
     overlay::OverlayStack,
 };
 use mikui_runtime::NodeId;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 fn node() -> NodeId {
     NodeId::from_raw(0, 0)
@@ -141,11 +140,11 @@ impl ConsoleSheet {
             let line = lines.get(row).copied().unwrap_or("");
             let mut cells = 0;
             let mut text = String::new();
-            for cluster in line.graphemes(true) {
+            for cluster in graphemes(line) {
                 if cluster.chars().any(char::is_control) {
                     continue;
                 }
-                let next = UnicodeWidthStr::width(cluster);
+                let next = cluster_width(cluster);
                 if cells + next > width {
                     break;
                 }

@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
 };
 
+use crate::terminal_text::{cluster_width, graphemes};
 use crossterm::{
     cursor::MoveTo,
     event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
@@ -23,8 +24,6 @@ use mikui_core::{
     overlay::OverlayStack,
 };
 use mikui_runtime::NodeId;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 /// Local to this owner and successful opening life; save before validation or
 /// deferred work. Unmount/remount, reopen and another owner invalidate it.
@@ -390,11 +389,11 @@ impl ConsoleDialogLayer {
         for row in 0..rect.size.height as usize {
             let mut cells = 0;
             let mut text = String::new();
-            for cluster in lines.get(row).copied().unwrap_or("").graphemes(true) {
+            for cluster in graphemes(lines.get(row).copied().unwrap_or("")) {
                 if cluster.chars().any(char::is_control) {
                     continue;
                 }
-                let next = UnicodeWidthStr::width(cluster);
+                let next = cluster_width(cluster);
                 if cells + next > width {
                     break;
                 }

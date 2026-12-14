@@ -1,5 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use mikui_console::generic_dialog::{ConsoleDialogCloseRequest as Request, ConsoleDialogLayer};
+use mikui_console::terminal_text::column_width;
 use mikui_core::{
     geometry::{Point, Rect, Size},
     headless::{DialogCloseReason as Reason, DialogOpenReason as Open},
@@ -383,7 +384,6 @@ fn paint_clips_cells_filters_control_text_and_clears_after_close() {
 
 #[test]
 fn cell_bounds_stay_inside_tiny_and_maximum_terminal_dimensions() {
-    use unicode_width::UnicodeWidthStr;
     for viewport in [
         (0, 0),
         (1, 1),
@@ -407,7 +407,7 @@ fn cell_bounds_stay_inside_tiny_and_maximum_terminal_dimensions() {
             let column: usize = column.parse().unwrap();
             assert!(row >= 1 && row <= usize::from(viewport.1));
             assert!(column >= 1);
-            assert!(column - 1 + UnicodeWidthStr::width(content) < usize::from(viewport.0));
+            assert!(column - 1 + column_width(content) < usize::from(viewport.0));
             lines += 1;
         }
         assert_eq!(

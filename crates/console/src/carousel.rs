@@ -6,6 +6,7 @@
 //! this surface at either end; descendants keep their editing/navigation keys.
 //! No raw mode, timers, shared-tree schema or retained layout is introduced.
 
+use crate::terminal_text::{cluster_width, graphemes};
 use crossterm::{
     cursor::MoveTo,
     event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
@@ -15,8 +16,6 @@ use crossterm::{
 use mikui_core::headless::{Carousel, CarouselOrientation, Focusable, HeadlessComponent};
 use mikui_runtime::NodeId;
 use std::io::{self, Write};
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CarouselFocus {
@@ -277,16 +276,16 @@ impl ConsoleCarousel {
         for row in 0..rows - 1 {
             let mut text = String::new();
             let mut width = 0;
-            for cluster in lines
-                .get(usize::from(row))
-                .map(String::as_str)
-                .unwrap_or("")
-                .graphemes(true)
-            {
+            for cluster in graphemes(
+                lines
+                    .get(usize::from(row))
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            ) {
                 if cluster.chars().any(char::is_control) {
                     continue;
                 }
-                let cells = UnicodeWidthStr::width(cluster);
+                let cells = cluster_width(cluster);
                 if width + cells > usize::from(columns - 1) {
                     break;
                 }

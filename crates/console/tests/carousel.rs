@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use mikui_console::terminal_text::column_width;
 use mikui_console::{CarouselFocus as Focus, CarouselLine as Line, ConsoleCarousel};
 use mikui_core::headless::{Carousel, CarouselOrientation};
 use mikui_runtime::NodeId;
@@ -240,7 +241,7 @@ fn paint_clips_cells_filters_escapes_and_propagates_write_failure() {
     assert!(text.contains("界e\u{301}"));
     for row in text.split('\x1b').skip(1) {
         let (_, content) = row.split_once('H').unwrap();
-        assert_eq!(unicode_width::UnicodeWidthStr::width(content), 23);
+        assert_eq!(column_width(content), 23);
     }
     struct Broken;
     impl io::Write for Broken {

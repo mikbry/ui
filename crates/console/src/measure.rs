@@ -31,7 +31,8 @@
 use mikui_layout::{LeafMeasure, Measured};
 use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
 
-use crate::components::{display_width, sanitize_cell_text};
+use crate::components::sanitize_cell_text;
+use crate::terminal_text::display_width;
 
 /// Pixels-per-terminal-column scale — see this module's own doc for why
 /// 8 specifically. `pub(crate)` so `components.rs`'s own `push_table_
@@ -57,12 +58,10 @@ impl LeafMeasure for ConsoleMeasure {
     //
     // `content` is measured through `sanitize_cell_text` first (#274
     // review round 8) — a raw embedded control character (e.g. `\n`)
-    // has no display width of its own (`unicode-width` reports 0 for
-    // it), while the single visible space `sanitize_cell_text` turns it
-    // into — the exact text `push_table_lines` actually prints —
-    // genuinely does. Measuring the unsanitized original undercounted a
-    // multiline cell's width, silently truncating text its negotiated
-    // column had real room for.
+    // has no display width of its own. Each replacement space uses one column
+    // in the text `push_table_lines` prints. Measuring the unsanitized
+    // original undercounted a multiline cell's width and could truncate
+    // text during rendering.
     fn measure_text(
         &self,
         content: &str,

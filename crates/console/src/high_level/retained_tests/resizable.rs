@@ -1,7 +1,6 @@
 use super::*;
 use mikui_core::components::View;
 use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
-use unicode_width::UnicodeWidthStr;
 
 fn split(orientation: ResizableOrientation, rows: u16) -> ConsoleResizable {
     let model = Resizable::new(
@@ -72,7 +71,7 @@ fn horizontal_geometry_focus_constraints_and_events_use_the_retained_route() {
     );
     let handle = focus_handle(&mut app);
     let initial = row(&frame(&app, size), 3);
-    assert_eq!(initial.split_once('║').unwrap().0.width(), 22);
+    assert_eq!(column_width(initial.split_once('║').unwrap().0), 22);
     assert!(initial.contains("Right pane"));
     assert!(!initial.contains('\x1b'));
 
@@ -93,14 +92,8 @@ fn horizontal_geometry_focus_constraints_and_events_use_the_retained_route() {
         ConsoleResizable::sizes(app.core.tree(), handle),
         Some([70.0, 30.0])
     );
-    assert_eq!(
-        row(&frame(&app, size), 3)
-            .split_once('║')
-            .unwrap()
-            .0
-            .width(),
-        30
-    );
+    let resized = row(&frame(&app, size), 3);
+    assert_eq!(column_width(resized.split_once('║').unwrap().0), 30);
     assert!(app.render_retained(&mut presenter, size).unwrap() > 0);
     let changed = patch(&presenter, start);
     assert!(
@@ -131,6 +124,32 @@ fn horizontal_geometry_focus_constraints_and_events_use_the_retained_route() {
     assert!(!app.core.tree().actions().contains(action));
     assert!(!press(&mut app, KeyCode::End));
     assert_eq!(events.get(), 3);
+}
+
+#[test]
+fn horizontal_split_pads_to_the_divider_without_splitting_a_grapheme() {
+    let model = Resizable::new(
+        ResizableOrientation::Horizontal,
+        50.0,
+        PanelLimits::default(),
+        PanelLimits::default(),
+    )
+    .unwrap();
+    let mut app = retained_app().unwrap().child(ConsoleResizable::new(
+        model,
+        1,
+        Text::new("a\u{fe0f}👩‍💻"),
+        Text::new("R"),
+    ));
+
+    // The renderer counts a non-emoji base with a selector as one column.
+    // Leave the next cell blank until the whole two-column emoji fits.
+    for (width, expected) in [(9, "  a\u{fe0f} ║R "), (11, "  a\u{fe0f}👩‍💻║R  ")] {
+        let size = (width, 7);
+        app.handle_resize(size);
+        focus_handle(&mut app);
+        assert_eq!(row(&frame(&app, size), 2), expected);
+    }
 }
 
 #[test]
@@ -203,7 +222,7 @@ fn horizontal_scroll_window_registers_one_handle_and_clips_pane_controls() {
             .count(),
         1
     );
-    assert_eq!(row(&frame(&app, (7, 7)), 2).width(), 5);
+    assert_eq!(column_width(&row(&frame(&app, (7, 7)), 2)), 5);
     assert!(!app
         .selectables
         .iter()
