@@ -56,6 +56,7 @@ pub mod disclosure;
 pub mod hover_card;
 pub mod image;
 pub mod input_otp;
+pub mod kbd;
 pub mod label;
 pub mod menu_list;
 pub mod menubar;
@@ -135,6 +136,7 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use image::*;
 pub use input_otp::*;
+pub use kbd::{Kbd, KbdGroup};
 pub use label::*;
 pub use menu_list::*;
 pub use menubar::{Menubar, MenubarMenu, MenubarSelection};
@@ -233,6 +235,8 @@ impl LoweringRegistry {
         reg.register::<MenuList>();
         reg.register::<Menubar>();
         reg.register::<Badge>();
+        reg.register::<Kbd>();
+        reg.register::<KbdGroup>();
         reg.register::<Toggle>();
         reg.register::<Tooltip>();
         reg.register::<ToastViewport>();

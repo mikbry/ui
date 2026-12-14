@@ -4,7 +4,7 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     style::{StyledContent, Stylize},
 };
-use mikui::{Button, TextVariant};
+use mikui::TextVariant;
 use mikui_console::{
     components::{walk_tree_with_width, ScrollWindow},
     renderer::RetainedPresenter,
@@ -90,15 +90,7 @@ fn rows(columns: u16) -> Vec<Row> {
     rows
 }
 
-pub(super) fn launcher() -> Button {
-    Button::new("Typography").on_press(|| {
-        if let Err(error) = preview() {
-            eprintln!("Could not display Typography: {error}");
-        }
-    })
-}
-
-fn preview() -> io::Result<()> {
+pub(super) fn preview() -> io::Result<()> {
     let renderer = ConsoleRenderer::new();
     let mut output = RetainedPresenter::new(io::stdout());
     let mut offset = 0usize;

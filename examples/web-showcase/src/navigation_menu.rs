@@ -28,6 +28,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
             links: vec![
                 NavigationLink::new("Sidebar", "#sidebar-showcase"),
                 NavigationLink::new("Data Table", "#data-table-preview"),
+                NavigationLink::new("Kbd", "#kbd-preview"),
                 NavigationLink::new("Typography", "#typography-preview"),
             ],
         },

@@ -1,13 +1,14 @@
 #[cfg(feature = "web")]
 mod combobox;
 pub mod data_table;
+pub mod kbd;
+pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
 pub mod typography;
 
 use mikui::prelude::*;
-pub use mikui_core::components::Mikui as CoreMikui;
 use mikui_core::components::{
     Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
 };

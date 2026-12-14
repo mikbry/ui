@@ -41,9 +41,9 @@ for package in mikui-core mikui-runtime mikui-text mikui-web mikui-console mikui
   run "$package-features-build" cargo build --locked -p "$package" --all-features
   run "$package-features-clippy" cargo clippy --locked -p "$package" --all-features --all-targets -- -D warnings
 done
-run wgpu-no-default-test cargo test --locked -p mikui-wgpu --no-default-features
-run wgpu-no-default-build cargo build --locked -p mikui-wgpu --no-default-features
-run wgpu-no-default-clippy cargo clippy --locked -p mikui-wgpu --no-default-features --all-targets -- -D warnings
+run wgpu-no-default-test cargo test --locked -p mikui-wgpu --no-default-features --features winit
+run wgpu-no-default-build cargo build --locked -p mikui-wgpu --no-default-features --features winit
+run wgpu-no-default-clippy cargo clippy --locked -p mikui-wgpu --no-default-features --features winit --all-targets -- -D warnings
 # gpu-tests is compile-only: do not claim a Vulkan/physical GPU execution here.
 run wgpu-features-compile cargo test --locked -p mikui-wgpu --all-features --no-run
 run wgpu-features-build cargo build --locked -p mikui-wgpu --all-features

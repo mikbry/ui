@@ -1,4 +1,4 @@
-use crate::render;
+use super::render;
 use mikui::TableSort;
 use mikui_web::{document, render::dispose_windowed_collections};
 use showcase_common::data_table::{CoreMikui, Payments, Projection};

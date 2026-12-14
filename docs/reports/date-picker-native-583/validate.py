@@ -49,7 +49,7 @@ for package in ["mikui-core", "mikui-runtime", "mikui-text", "mikui-web", "mikui
 cargo("wgpu-all-features-compile", "test", ["-p", "mikui-wgpu", "--all-features", "--no-run"])
 cargo("wgpu-all-features-build", "build", ["-p", "mikui-wgpu", "--all-features"])
 cargo("wgpu-all-features-clippy", "clippy", ["-p", "mikui-wgpu", "--all-features", "--all-targets"])
-suite("wgpu-bitmap", ["-p", "mikui-wgpu", "--no-default-features"])
+suite("wgpu-bitmap", ["-p", "mikui-wgpu", "--no-default-features", "--features", "winit"])
 for feature in ["console", "web"]:
     suite("c-" + feature, ["-p", "mikui-c", "--no-default-features", "--features", feature])
 for feature in [None, "console", "web", "wgpu", "wgpu,slug"]:

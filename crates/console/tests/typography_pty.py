@@ -21,10 +21,10 @@ def exercise(session):
 
 def grouped(session):
     session.expect("GitHub")
-    session.resize(100, 26, "[File]", "Data display", "[ Typography ]")
+    session.resize(100, 26, "[File]", "Data display", "[ Kbd ]", "[ Typography ]")
     os.write(session.master, b"\x1b[B")
     session.expect("[> File]")
-    os.write(session.master, b"\t\x1b[B\r")
+    os.write(session.master, b"\t\x1b[B\x1b[B\r")
     exercise(session)
     session.resize(100, 26, "Taxing Laughter")
     os.write(session.master, b"\x1b")

@@ -57,7 +57,7 @@ impl OverlayBinding {
         );
     }
 
-    /// Call once after every [`InputRouter::route`]/`route_key_with_hits`
+    /// Call once after every `InputRouter::route`/`route_key_with_hits`
     /// call — syncs a dismissal the router decided on its own (Escape, an
     /// outside press, a non-modal Tab boundary) back onto the headless
     /// state. `Some(_)` when this binding's own entry was the one
@@ -240,22 +240,14 @@ mod tests {
         binding.open(&mut router, rect(), vec![]);
         binding.open(&mut router, rect(), vec![]);
 
-        router.route_key(
-            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
-            winit::event::ElementState::Pressed,
-            false,
-        );
+        router.route_keyboard(RouterKey::Escape, true, false, &[]);
         assert_eq!(
             router.top_modal(),
             None,
             "one Escape must fully close it, not just pop a duplicate"
         );
 
-        let after = router.route_key(
-            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::ArrowDown),
-            winit::event::ElementState::Pressed,
-            false,
-        );
+        let after = router.route_keyboard(RouterKey::Other("ArrowDown".into()), true, false, &[]);
         assert!(
             !after.routed.is_consumed(),
             "nothing is open — a stale duplicate must not still claim this key"
@@ -272,11 +264,7 @@ mod tests {
         let mut router = InputRouter::new();
         let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
         binding.open(&mut router, rect(), vec![]);
-        router.route_key(
-            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
-            winit::event::ElementState::Pressed,
-            false,
-        );
+        router.route_keyboard(RouterKey::Escape, true, false, &[]);
         assert_eq!(
             binding.sync_after_route(&mut router),
             Some(RouteDismissal {
@@ -290,11 +278,7 @@ mod tests {
         let mut router = InputRouter::new();
         let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
         router.push_modal(NodeId::from_raw(2, 0), rect(), vec![]); // unrelated dialog
-        router.route_key(
-            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
-            winit::event::ElementState::Pressed,
-            false,
-        );
+        router.route_keyboard(RouterKey::Escape, true, false, &[]);
         assert_eq!(binding.sync_after_route(&mut router), None);
     }
 
@@ -316,11 +300,7 @@ mod tests {
 
         // Escape only ever dismisses the topmost entry (`upper`) — not a
         // cascade, just two bindings sharing one router.
-        router.route_key(
-            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
-            winit::event::ElementState::Pressed,
-            false,
-        );
+        router.route_keyboard(RouterKey::Escape, true, false, &[]);
 
         assert_eq!(
             lower.sync_after_route(&mut router),
@@ -363,11 +343,7 @@ mod tests {
         lower.open(&mut router, rect(), vec![]);
         upper.open(&mut router, rect(), vec![]);
 
-        router.route_key(
-            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Tab),
-            winit::event::ElementState::Pressed,
-            false,
-        );
+        router.route_keyboard(RouterKey::Tab, true, false, &[]);
 
         assert_eq!(
             upper.sync_after_route(&mut router),

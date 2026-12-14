@@ -7,6 +7,7 @@ use std::time::Duration;
 enum Stage {
     Initial,
     Sidebar,
+    Kbd,
     Reading,
     Switch,
     Replaced,
@@ -85,12 +86,20 @@ impl Proof {
                 self.stage = Stage::Sidebar;
             }
             Stage::Sidebar => {
-                let typography = button("Typography").expect("visible sidebar button");
                 assert!(button("Button").is_none());
-                self.stage = Stage::Reading;
                 if self.grouped {
-                    assert!(press(typography));
+                    assert!(press(button("Kbd").expect("visible Kbd button")));
+                    self.stage = Stage::Kbd;
+                } else {
+                    self.stage = Stage::Reading;
                 }
+            }
+            Stage::Kbd => {
+                assert_eq!(heading(), "Kbd");
+                assert!(press(
+                    button("Typography").expect("visible Typography button")
+                ));
+                self.stage = Stage::Reading;
             }
             Stage::Reading => {
                 if self.document.read(preview) {

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
@@ -16,7 +17,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
-  { name: 'typography', label: 'Typography', check: checkTypography },
+  { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
+  { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
@@ -102,6 +104,25 @@ async function run() {
     await send('Runtime.enable');
     if (showcase) {
       await showcase.check({ evaluate, send, origin });
+      if (showcase.sample) {
+        // A fresh document exercises fragment navigation before WASM mounts.
+        await send('Emulation.setDeviceMetricsOverride', {
+          width: 1024, height: 400, deviceScaleFactor: 1, mobile: false,
+        });
+        const hash = `#${showcase.name}-preview`;
+        const navigation = await send('Page.navigate', { url: `${origin}/?direct${hash}` });
+        assert(!navigation.errorText);
+        const deadline = Date.now() + 10000;
+        while (!await evaluate(`location.search === '?direct' &&
+          !!document.querySelector('${hash}:target ${showcase.sample}')`)) {
+          assert(Date.now() < deadline, `direct ${hash} mounted`);
+          await delay(50);
+        }
+        assert(await evaluate(`document.fonts.ready.then(() => {
+          const rect = document.querySelector('${hash} ${showcase.sample}').getBoundingClientRect();
+          return rect.top >= 0 && rect.height > 0 && rect.bottom <= innerHeight;
+        })`), `direct ${hash} shows its first sample`);
+      }
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
       console.log(`PASS: ${showcase.label} on ${browser.product}`);
       return;

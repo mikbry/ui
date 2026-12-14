@@ -28,7 +28,7 @@ The existing rounded component GPU suite also checks paint order.
 
 ```sh
 cargo test --locked -p mikui-wgpu --features gpu-tests --lib app::slider_chrome_tests
-cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --lib app::slider_chrome_tests
+cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests,winit --lib app::slider_chrome_tests
 cargo test --locked -p mikui-wgpu --features gpu-tests --test rounded_component_chrome_gpu
 cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --test rounded_component_chrome_gpu
 ```
