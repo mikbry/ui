@@ -1,6 +1,8 @@
-#[cfg(feature = "web")]
+#[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 pub mod data_table;
+pub mod kbd;
+pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod native_select;
 mod progress;
@@ -23,7 +25,7 @@ fn text_field_examples() -> View {
                 .placeholder("Email")
                 .invalid(true),
         );
-    #[cfg(feature = "web")]
+    #[cfg(any(feature = "web", feature = "console"))]
     let fields = fields.child(combobox::example());
     fields
 }
@@ -42,8 +44,9 @@ impl ShowcasePreviews for View {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
         };
-        // Preserve the existing Menubar to Data Table focus order.
-        #[cfg(any(feature = "web", feature = "console"))]
+        // Keep the Menubar, Data Table and Kbd ahead of the Console inputs.
+        // Web mounts the same recipe in its own form.
+        #[cfg(feature = "console")]
         let previews = previews.child(
             Card::new().class("p-6").child(
                 View::new()
@@ -734,7 +737,10 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 2);
+        assert_eq!(
+            group.children.len(),
+            if cfg!(feature = "console") { 2 } else { 1 }
+        );
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(

@@ -31,6 +31,9 @@ Then open http://localhost:8000 in your browser.
 
 ## Native Select
 
+Choose **Components → Native Select** or open `/#native-select-preview` directly.
+Tab from the section heading to focus **Fruit**.
+
 The [shared Native Select recipe](../shadcn-parity/README.md#native-select)
 shows a required **Fruit** picker with two groups, a small **Delivery** picker
 and a disabled **Region** picker. The prompt has an empty value. Type
@@ -39,6 +42,16 @@ After building the showcase, run the trusted Chrome check from the repository ro
 
 ```sh
 node examples/dialog-dom/check.mjs --native-select
+```
+
+## Kbd
+
+Choose **Components → Kbd** to see a single key and two chords. Tab skips
+the keycaps. After building, run the keyboard and geometry check at 360 and
+1024 px from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --kbd
 ```
 
 ## Data Table

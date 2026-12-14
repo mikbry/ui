@@ -10,11 +10,41 @@ mod toast;
 use showcase_common::create_showcase_ui;
 use wasm_bindgen::prelude::*;
 
+#[cfg(target_arch = "wasm32")]
+fn render(core: showcase_common::CoreMikui) -> Result<web_sys::Element, JsValue> {
+    use mikui_web::{document, render::render_tree, WebRendererRegistry};
+    use std::{cell::RefCell, rc::Rc};
+
+    let owner = Rc::new(RefCell::new(core.into_parts().0));
+    let tree = owner.borrow();
+    render_tree(
+        &tree,
+        &document(),
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+}
+
 pub fn run_showcase() -> Result<(), JsValue> {
     web_sys::console::log_1(&"mikui: Creating web app...".into());
     mikui::run!(create_showcase_ui, web)?;
     #[cfg(target_arch = "wasm32")]
-    data_table::mount()?;
+    {
+        data_table::mount()?;
+        for (id, recipe) in [
+            ("kbd-example", showcase_common::kbd::recipe as fn() -> _),
+            (
+                "native-select-example",
+                showcase_common::native_select_examples,
+            ),
+        ] {
+            if let Some(host) = mikui_web::document().get_element_by_id(id) {
+                let preview = render(showcase_common::CoreMikui::new().child(recipe()))?;
+                host.append_child(&preview)?;
+            }
+        }
+    }
     sidebar::mount()?;
     navigation_menu::mount()
 }

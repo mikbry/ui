@@ -685,8 +685,19 @@ impl AppTree {
     ) -> Option<ActionId> {
         self.get(owner)?;
         let action = self.actions.register_local(handler);
-        self.owned_actions.entry(owner).or_default().push(action);
+        self.own_action(owner, action);
         Some(action)
+    }
+
+    /// Tie a component's private action to its node. Removing the node
+    /// unregisters the action, even when the ID lives in custom JSON props.
+    /// Use a separate registration for each owner.
+    pub fn own_action(&mut self, node: NodeId, action: ActionId) -> bool {
+        if self.get(node).is_none() || !self.actions.contains(action) {
+            return false;
+        }
+        self.owned_actions.entry(node).or_default().push(action);
+        true
     }
 
     /// Fire `id` the way real interactive dispatch does (console

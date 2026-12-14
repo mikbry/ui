@@ -2,17 +2,40 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export async function checkNativeSelect({ evaluate, send, origin }) {
-  await send('Page.navigate', { url: origin });
+  for (const direct of [false, true]) {
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: direct ? origin + '/#native-select-preview' : origin });
+    await exercise(evaluate, send, direct);
+  }
+}
+
+async function exercise(evaluate, send, direct) {
+  const key = async (key, windowsVirtualKeyCode, code = key) => {
+    const text = key === 'Enter' ? '\r' : key.length === 1 ? key : '';
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, text: type === 'keyDown' ? text : '' });
+    }
+  };
   const ready = 'document.querySelectorAll("select[data-slot=native-select]").length === 3';
   const deadline = Date.now() + 30000;
   while (!await evaluate(ready) && Date.now() < deadline) await delay(50);
   assert(await evaluate(ready), 'grouped Native Select examples mounted');
+  if (!direct) {
+    await evaluate(`window.entry = document.querySelector('#navigation-menu-example a[href="#native-select-preview"]');
+      entry.closest('.mikui-navigation-item').querySelector('button').focus()`);
+    await key('Enter', 13);
+    for (let i = 0; i < 4; i++) await key('Tab', 9);
+    assert(await evaluate('document.activeElement === entry'));
+    await key('Enter', 13);
+    assert(await evaluate('document.activeElement.id === "native-select-preview"'));
+    await key('Tab', 9);
+    assert(await evaluate('document.activeElement.name === "fruit"'));
+  }
+  assert(await evaluate('location.hash === "#native-select-preview"'));
   const setup = await evaluate(`(() => {
     const controls = [...document.querySelectorAll('select[data-slot=native-select]')];
     const [fruit, delivery, region] = controls;
-    const form = document.createElement('form');
-    fruit.parentNode.before(form);
-    controls.forEach(control => form.append(control.parentNode));
+    const form = document.querySelector('#native-select-example');
     window.fruit = fruit;
     window.changes = [];
     window.commits = [];
@@ -39,11 +62,6 @@ export async function checkNativeSelect({ evaluate, send, origin }) {
     groups: ['Orchard', 'Citrus'], disabled: ['Choose a fruit', 'Pear'],
     required: true, focused: true, data: [['delivery', 'express']],
   });
-  const key = async (key, windowsVirtualKeyCode, code = key) => {
-    for (const type of ['keyDown', 'keyUp']) {
-      await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, text: type === 'keyDown' && key.length === 1 ? key : '' });
-    }
-  };
   // Arrow keys may open a host popup on macOS. Typeahead uses the
   // focused control on each platform and must skip the disabled Pear.
   await key('a', 65, 'KeyA');

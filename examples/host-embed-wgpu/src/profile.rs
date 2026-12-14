@@ -82,7 +82,7 @@ fn profile_embedded_hud_stages() {
     assert!(period_ns.is_finite() && period_ns > 0.0);
     let text_lane = TEXT_LANE;
     println!(
-        "hud_stage_profile schema=3 mode=offscreen backend={:?} adapter={:?} text_lane={text_lane} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_before_frames={WARM_FRAMES} mutation_frames=1 warm_after_frames={WARM_FRAMES} mutation=quit_selection_cancel_to_quit cpu_tessellate_ms=unavailable cpu_pack_ms=unavailable cpu_buffer_create_ms=unavailable cpu_pass_encode_ms=unavailable gpu_cube_ms=unavailable gpu_frame_ms=unavailable",
+        "hud_stage_profile schema=4 mode=offscreen backend={:?} adapter={:?} text_lane={text_lane} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_before_frames={WARM_FRAMES} mutation_frames=1 warm_after_frames={WARM_FRAMES} mutation=quit_selection_cancel_to_quit cpu_tessellate_ms=unavailable cpu_pack_ms=unavailable cpu_buffer_create_ms=unavailable cpu_pass_encode_ms=unavailable gpu_cube_ms=unavailable gpu_frame_ms=unavailable",
         info.backend, info.name
     );
 

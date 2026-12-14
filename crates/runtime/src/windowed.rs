@@ -319,6 +319,45 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     #[test]
+    fn windowed_row_keeps_explicit_ownership_alongside_build_allocations() {
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let existing = tree.actions_mut().register_local(|_| {});
+        let allocated = Rc::new(Cell::new(None));
+        let captured = Rc::clone(&allocated);
+        tree.install_windowed_rows(
+            area,
+            WindowedRows {
+                count: 1,
+                row_height: NonZeroU32::new(24).unwrap(),
+            },
+            move |tree, row, _| {
+                assert!(tree.own_action(row, existing));
+                let child = tree.push_view(row, "")?;
+                let option = tree.register_node_action(child, |_| {}).unwrap();
+                let local = tree.actions_mut().register_local(|_| {});
+                captured.set(Some((child, option, local)));
+                Ok(())
+            },
+        );
+        tree.sync_windowed_rows(area, 0..1).unwrap();
+        let (child, option, local) = allocated.get().unwrap();
+        tree.remove_node(child).unwrap();
+        assert!(!tree.actions().contains(option));
+        assert!(tree.actions().contains(existing));
+        assert!(tree.actions().contains(local));
+
+        // Row cleanup still knows the old option ID. Its recycled slot
+        // belongs to a different generation and must survive the removal.
+        let replacement = tree.actions_mut().register_local(|_| {});
+        assert_eq!(replacement.index(), option.index());
+        tree.remove_node(area).unwrap();
+        assert!(tree.actions().contains(replacement));
+        assert!(!tree.actions().contains(existing));
+        assert!(!tree.actions().contains(local));
+    }
+
+    #[test]
     fn issue_275_focus_metadata_skips_text_only_indices_without_mounting_probes() {
         let mut tree = AppTree::new();
         let area = tree.push_scroll_area(tree.root(), "").unwrap();

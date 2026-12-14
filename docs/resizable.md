@@ -70,12 +70,12 @@ cargo run --locked -p components -- --check resizable
 cargo run --locked -p components -- --window-smoke resizable
 ```
 
-The retained app has a real-adapter rendering regression test. Add
-`--no-default-features` before `--lib` for the bitmap lane. On macOS
-both lanes require Metal.
+The retained app has a real-adapter rendering regression test. On macOS
+both the default and bitmap lanes require Metal.
 
 ```sh
 cargo test --locked -p mikui-wgpu --features offscreen --lib resizable_retained_real_adapter_readback -- --ignored
+cargo test --locked -p mikui-wgpu --no-default-features --features offscreen,winit --lib resizable_retained_real_adapter_readback -- --ignored
 ```
 
 ### Custom scene hosts
