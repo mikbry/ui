@@ -1,7 +1,11 @@
 #![cfg(target_arch = "wasm32")]
 //! The public Custom component, default DOM dispatch and retained host together.
 
-use std::time::Duration;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use mikui_runtime::NodeId;
 use mikui_web::{
@@ -9,7 +13,7 @@ use mikui_web::{
     toast::{ToastPlacement, ToastTarget, ToastVariant, ToastViewport, WebToastViewport},
     Button, DomMount, Mikui, Text, View,
 };
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
 use web_sys::{Element, HtmlElement};
@@ -249,5 +253,123 @@ fn two_viewports_in_one_mount_use_exact_nodes_and_independent_clocks() -> Result
     );
     host.surface.remove();
     assert!(bottom.apply(ToastTarget::Dismiss(saved)).is_err());
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+async fn blur_can_read_and_push_during_dismissal_and_expiry() -> Result<(), JsValue> {
+    for expire in [false, true] {
+        let host = Host::new();
+        let (_mount, _, viewport) = host.mount(ToastPlacement::TopRight);
+        let survivor = viewport.push(
+            ToastVariant::Info,
+            "Survivor",
+            Some(Duration::from_secs(60)),
+        )?;
+        let dismiss = host.find("li button:last-child");
+        let entry = host.find("[role=log] div");
+        let removed = viewport.push(
+            ToastVariant::Info,
+            "Remove",
+            expire.then_some(Duration::from_millis(50)),
+        )?;
+        let focused: HtmlElement = host.find("li button:last-child").unchecked_into();
+        let pushed = Rc::new(Cell::new(None));
+        let result = pushed.clone();
+        let nested = viewport.clone();
+        let blur = Closure::once(move || {
+            assert_eq!(nested.stack().unwrap().history()[0].id, removed);
+            assert!(!nested.apply(ToastTarget::Dismiss(removed)).unwrap());
+            let short = Some(Duration::from_millis(80));
+            let id = nested.push(ToastVariant::Info, "From blur", short).unwrap();
+            assert!(nested.apply(ToastTarget::MarkRead(id)).unwrap());
+            result.set(Some(id));
+        });
+        focused.set_onblur(Some(blur.as_ref().unchecked_ref()));
+        focused.focus()?;
+        if expire {
+            wait(150).await;
+        } else {
+            focused.click();
+            assert_eq!(host.find("li p").text_content().unwrap(), "From blur");
+            assert_eq!(host.find("[role=log]").child_element_count(), 2);
+        }
+        let pushed = pushed.get().expect("blur pushed a new toast");
+        wait(150).await;
+        let stack = viewport.stack()?;
+        assert_eq!(stack.history().len(), 2);
+        assert_eq!(stack.history()[0].id, pushed);
+        assert_eq!(stack.history()[1].id, removed);
+        assert_eq!(stack.active().len(), 1);
+        assert_eq!(stack.active()[0].id, survivor);
+        assert_eq!(host.find("[role=log] div"), entry);
+        assert_eq!(document().active_element().unwrap(), dismiss);
+        assert!(viewport.apply(ToastTarget::Dismiss(survivor))?);
+    }
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+fn blur_can_dispose_the_mount_during_a_delegated_action() -> Result<(), JsValue> {
+    let host = Host::new();
+    let (mount, _, viewport) = host.mount(ToastPlacement::TopRight);
+    viewport.push(ToastVariant::Info, "Pending", Some(Duration::from_secs(3)))?;
+    let list = host.find("ol");
+    let log = host.find("[role=log]");
+    let read: HtmlElement = host.find("li button").unchecked_into();
+    let nested = viewport.clone();
+    let blur = Closure::once(move || {
+        assert_eq!(nested.stack().unwrap().unread_count(), 0);
+        drop(mount);
+    });
+    read.set_onblur(Some(blur.as_ref().unchecked_ref()));
+    read.focus()?;
+    read.click();
+    assert!(viewport.stack().is_err());
+    assert!(!list.is_connected() && !log.is_connected());
+    assert_eq!(host.surface.child_element_count(), 0);
+    assert_ne!(document().active_element().unwrap(), *host.button);
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+fn replacing_a_mount_disposes_a_viewport_created_during_focus_return() -> Result<(), JsValue> {
+    let host = Rc::new(Host::new());
+    let (_old, _, first) = host.mount(ToastPlacement::TopRight);
+    first.push(ToastVariant::Info, "Old", None)?;
+    host.find("li button:last-child")
+        .unchecked_into::<HtmlElement>()
+        .focus()?;
+    let replacement = Rc::new(RefCell::new(None));
+    let nested = replacement.clone();
+    let inner = host.clone();
+    let focus = Closure::once(move || {
+        let (mount, _, viewport) = inner.mount(ToastPlacement::BottomRight);
+        viewport
+            .push(ToastVariant::Info, "Nested", Some(Duration::from_secs(3)))
+            .unwrap();
+        nested.replace(Some((mount, viewport, inner.find("ol"))));
+    });
+    host.button
+        .set_onfocus(Some(focus.as_ref().unchecked_ref()));
+    let (outer, _, fresh) = host.mount(ToastPlacement::TopRight);
+    host.button.set_onfocus(None);
+    let (mount, viewport, list) = replacement.take().unwrap();
+    assert_eq!(host.surface.child_element_count(), 1);
+    assert_eq!(host.surface.first_element_child().unwrap(), *outer.root());
+    assert!(first.stack().is_err());
+    assert!(!list.is_connected());
+    // Reconnect saved DOM while retaining the inner DomMount. Disconnection
+    // alone would mask leaked listeners and a still-upgradable viewport.
+    host.surface.append_child(mount.root())?;
+    host.surface.append_child(&list)?;
+    assert!(viewport.stack().is_err());
+    list.query_selector("button:last-child")?
+        .unwrap()
+        .unchecked_into::<HtmlElement>()
+        .click();
+    assert_eq!(list.child_element_count(), 1);
+    drop(mount);
+    assert!(fresh.push(ToastVariant::Info, "Fresh", None).is_ok());
     Ok(())
 }

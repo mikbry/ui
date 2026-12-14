@@ -49,8 +49,14 @@ remain. Read and minimise actions preserve deadlines. The newest three entries
 appear at the selected corner. The ninth active entry dismisses the oldest
 through the shared stack. `stack()` returns a snapshot including history.
 
+The list uses a manual HTML popover to stay in the selected viewport corner
+even inside a transformed or clipped container. It remains a DOM descendant
+of the mount, preserving local styles and Tab order.
+
 New messages leave focus in place. Escape dismisses the focused row.
 Removing that row focuses a surviving Dismiss button or the return control.
+A blur handler can inspect the stack, push another notification, redirect
+focus or drop the mount. The owner reconciles any changes after blur returns.
 A separate polite log announces unread additions in push order. Dropping
 or replacing the mount releases the timer, listeners, rows and log, and
 invalidates cloned handles. The [grouped showcase](../../examples/web-showcase/README.md)

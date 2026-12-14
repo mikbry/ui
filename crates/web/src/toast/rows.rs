@@ -92,6 +92,12 @@ impl Row {
     }
 }
 
+// Both operations can synchronously dispatch blur and focusout in Chrome.
+enum FocusLoss {
+    Remove(Element),
+    Disable(HtmlButtonElement),
+}
+
 struct Projection {
     stack: Rc<RefCell<ToastStack>>,
     root: Element,
@@ -105,42 +111,74 @@ struct Projection {
     // Chrome temporarily reports body as activeElement.
     recovery: Option<Vec<ToastId>>,
     focusing: bool,
+    losing_focus: bool,
+    disposed: bool,
 }
 
 impl Projection {
-    fn sync(&mut self) -> Result<(), JsValue> {
+    fn sync(projection: &Rc<RefCell<Self>>) -> Result<(), JsValue> {
+        loop {
+            let effect = {
+                let mut p = projection.borrow_mut();
+                if p.disposed {
+                    return Ok(());
+                }
+                // Commit each transition, even if a blur handler immediately
+                // marks a new arrival read or changes the nearest deadline.
+                p.schedule()?;
+                p.announcer.sync()?;
+                // Only the outer pass reconciles rows after blur dispatch.
+                if p.losing_focus {
+                    return Ok(());
+                }
+                let Some(effect) = p.reconcile()? else { break };
+                p.losing_focus = true;
+                effect
+            };
+            match effect {
+                FocusLoss::Remove(row) => row.remove(),
+                FocusLoss::Disable(button) => button.set_disabled(true),
+            }
+            let mut p = projection.borrow_mut();
+            p.losing_focus = false;
+            if p.root
+                .owner_document()
+                .unwrap()
+                .active_element()
+                .is_some_and(|f| f.tag_name() != "BODY" && f.tag_name() != "HTML")
+            {
+                // A blur handler explicitly redirected focus.
+                p.recovery = None;
+            }
+        }
+        Self::flush_focus(projection)
+    }
+
+    fn reconcile(&mut self) -> Result<Option<FocusLoss>, JsValue> {
         let active = {
             let stack = self.stack.borrow();
             let active = stack.active();
-            if let Some(host) = &mut self.viewport {
-                host.schedule(&stack)?;
+            if self.viewport.is_some() {
                 active[active.len().saturating_sub(viewport::VISIBLE_CAP)..].to_vec()
             } else {
                 active.to_vec()
             }
         };
         let focused = self.root.owner_document().unwrap().active_element();
-        let removed_focus = self.rows.iter().position(|row| {
-            focused.as_ref().is_some_and(|f| row.root.contains(Some(f)))
-                && !active.iter().any(|t| t.id == row.id)
-        });
         let focused_row = self
             .rows
             .iter()
             .position(|row| focused.as_ref().is_some_and(|f| row.root.contains(Some(f))));
         if let Some(index) = focused_row {
-            let needs_recovery = removed_focus.is_some()
-                || self.disabled
-                || focused
-                    .as_ref()
-                    .and_then(|f| f.dyn_ref::<HtmlButtonElement>())
-                    .is_some_and(|b| b.disabled())
-                || active.iter().any(|t| {
-                    t.id == self.rows[index].id
-                        && t.read
-                        && focused.as_ref() == Some(self.rows[index].read.as_ref())
-                });
-            if needs_recovery {
+            let row = &self.rows[index];
+            let toast = active.iter().find(|t| t.id == row.id);
+            let button = focused
+                .as_ref()
+                .and_then(|f| f.dyn_ref::<HtmlButtonElement>());
+            let disable = button.filter(|b| {
+                self.disabled || b.disabled() || (toast.is_some_and(|t| t.read) && *b == &row.read)
+            });
+            if toast.is_none() || disable.is_some() {
                 if self.disabled {
                     // Returning to the host is terminal, even if a focus handler
                     // re-enables the mount. Re-enabling never takes focus.
@@ -151,6 +189,12 @@ impl Projection {
                     // distances prefer the following (older) row.
                     order.sort_by_key(|&i| (i.abs_diff(index), i < index));
                     self.recovery = Some(order.into_iter().map(|i| self.rows[i].id).collect());
+                }
+                if toast.is_none() {
+                    return Ok(Some(FocusLoss::Remove(self.rows.remove(index).root)));
+                }
+                if let Some(button) = disable.filter(|b| !b.disabled()) {
+                    return Ok(Some(FocusLoss::Disable(button.clone())));
                 }
             }
         }
@@ -192,7 +236,7 @@ impl Projection {
                     .insert_before(&row.root, next.as_ref().map(|e| e.as_ref()))?;
             }
         }
-        self.announcer.sync()
+        Ok(None)
     }
 
     fn recovery_target(&self) -> Option<HtmlElement> {
@@ -358,6 +402,8 @@ impl WebToastStack {
                 viewport: None,
                 recovery: None,
                 focusing: false,
+                losing_focus: false,
+                disposed: false,
             })),
             listeners: Vec::new(),
         };
@@ -368,8 +414,7 @@ impl WebToastStack {
                     let expired = p.borrow_mut().expire();
                     let changed = p.borrow_mut().input(&event);
                     if changed || expired {
-                        let result = p.borrow_mut().sync();
-                        if let Err(error) = result.and_then(|()| Projection::flush_focus(&p)) {
+                        if let Err(error) = Projection::sync(&p) {
                             web_sys::console::error_1(&error);
                         }
                     }
@@ -392,8 +437,7 @@ impl WebToastStack {
     }
 
     pub fn sync(&self) -> Result<(), JsValue> {
-        self.projection.borrow_mut().sync()?;
-        Projection::flush_focus(&self.projection)
+        Projection::sync(&self.projection)
     }
 
     /// Blocks UI actions, including synthetic events; host transitions continue.
@@ -406,7 +450,12 @@ impl WebToastStack {
 impl Drop for WebToastStack {
     fn drop(&mut self) {
         let (root, focus_return) = {
-            let p = self.projection.borrow();
+            // An in-flight timeout or action may still hold the projection.
+            let mut p = self.projection.borrow_mut();
+            p.disposed = true;
+            p.recovery = None;
+            p.viewport.take();
+            p.announcer.log.remove();
             (p.root.clone(), p.focus_return.clone())
         };
         for (name, callback) in &self.listeners {

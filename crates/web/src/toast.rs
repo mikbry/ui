@@ -25,16 +25,11 @@ pub(crate) fn render(
     tree: &mikui_runtime::AppTree,
     id: mikui_runtime::NodeId,
 ) -> Result<Element, JsValue> {
-    let edge = match ToastViewport::placement(tree, id) {
-        Some(ToastPlacement::TopRight) => "top",
-        Some(ToastPlacement::BottomRight) => "bottom",
-        None => return Err(JsValue::from_str("Missing Toast viewport")),
-    };
+    ToastViewport::placement(tree, id)
+        .ok_or_else(|| JsValue::from_str("Missing Toast viewport"))?;
     let root = document.create_element("div")?;
     root.set_class_name("mikui-toast-viewport");
-    root.set_attribute("style", &format!(
-        "position:fixed;{edge}:12px;right:12px;width:min(320px,100% - 24px);z-index:50;pointer-events:none"
-    ))?;
+    root.set_attribute("style", "position:absolute;pointer-events:none")?;
     Ok(root)
 }
 

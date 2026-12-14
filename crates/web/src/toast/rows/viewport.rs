@@ -41,13 +41,12 @@ impl Host {
             let Some(projection) = weak.upgrade() else {
                 return;
             };
-            let result = {
+            {
                 let mut p = projection.borrow_mut();
                 p.viewport.as_mut().unwrap().pending = None;
                 p.expire();
-                p.sync()
-            };
-            if let Err(error) = result.and_then(|()| Projection::flush_focus(&projection)) {
+            }
+            if let Err(error) = Projection::sync(&projection) {
                 web_sys::console::error_1(&error);
             }
         }) as Box<dyn Fn()>);
@@ -101,6 +100,13 @@ impl Drop for Host {
 }
 
 impl Projection {
+    pub(super) fn schedule(&mut self) -> Result<(), JsValue> {
+        if let Some(host) = &mut self.viewport {
+            host.schedule(&self.stack.borrow())?;
+        }
+        Ok(())
+    }
+
     // A throttled tab may receive input before its queued timeout.
     pub(super) fn expire(&mut self) -> bool {
         let Some(host) = &mut self.viewport else {
@@ -142,13 +148,19 @@ impl WebToastViewport {
             return Err(JsValue::from_str("Toast viewport already bound"));
         }
         let rows = WebToastStack::new(parent, Rc::default(), focus_return)?;
-        let direction = match placement {
-            ToastPlacement::TopRight => "column",
-            ToastPlacement::BottomRight => "column-reverse",
+        let (edge, direction) = match placement {
+            ToastPlacement::TopRight => ("top", "column"),
+            ToastPlacement::BottomRight => ("bottom", "column-reverse"),
         };
-        rows.element().set_attribute("style", &format!(
-            "list-style:none;padding:0;margin:0;display:flex;flex-direction:{direction};gap:8px;max-height:calc(100dvh - 24px);overflow:auto"
+        // A manual popover paints in the browser's top layer even inside a
+        // transformed containing block. Keep DOM ancestry, Tab order and CSS
+        // inheritance intact. Removing the owned list also exits the top layer.
+        let list = rows.element().dyn_into::<HtmlElement>()?;
+        list.set_attribute("style", &format!(
+            "position:fixed;inset:auto;{edge}:12px;right:12px;width:min(320px,100% - 24px);height:auto;max-height:calc(100dvh - 24px);overflow:auto;pointer-events:none;border:0;background:transparent;color:inherit;list-style:none;padding:0;margin:0;display:flex;flex-direction:{direction};gap:8px"
         ))?;
+        list.set_popover(Some("manual"))?;
+        list.show_popover()?;
         let host = Host::new(&rows.projection)?;
         rows.projection.borrow_mut().viewport = Some(host);
         slot.set(rows)
@@ -192,26 +204,20 @@ impl WebToastViewport {
                 let deadline = host.performance.now() + duration.as_secs_f64() * 1000.0;
                 host.deadlines.push((id, deadline));
             }
-            p.sync()?;
             id
         };
-        Projection::flush_focus(&projection)?;
+        Projection::sync(&projection)?;
         Ok(id)
     }
 
     /// Dispatch by stable ID. A stale target cannot affect a replacement.
     pub fn apply(&self, target: ToastTarget) -> Result<bool, JsValue> {
         let projection = self.projection()?;
-        let changed = {
-            let mut p = projection.borrow_mut();
-            let expired = p.expire();
-            let changed = p.stack.borrow_mut().apply(target);
-            if expired || changed {
-                p.sync()?;
-            }
-            changed
-        };
-        Projection::flush_focus(&projection)?;
+        let expired = projection.borrow_mut().expire();
+        let changed = projection.borrow().stack.borrow_mut().apply(target);
+        if expired || changed {
+            Projection::sync(&projection)?;
+        }
         Ok(changed)
     }
 

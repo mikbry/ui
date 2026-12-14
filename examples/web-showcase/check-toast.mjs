@@ -40,6 +40,10 @@ export async function checkToast({ send, evaluate, origin }) {
   await until('!!document.querySelector("#toast-example [role=log]")', 'Toast mounted');
   await evaluate(`
     window.group = document.querySelector('#toast-preview');
+    window.surface = group.querySelector('#toast-example');
+    // Establish a fixed-position containing block and clip ordinary descendants.
+    surface.style.cssText = 'transform:translate(31px,47px) scale(.8);overflow:hidden;height:1px';
+    window.hostStyle = surface.style.cssText;
     window.show = document.querySelector('#toast-show');
     window.timed = document.querySelector('#toast-timed');
     window.corner = document.querySelector('#toast-corner');
@@ -53,18 +57,17 @@ export async function checkToast({ send, evaluate, origin }) {
       group.addEventListener(type, e => trusted.push([type, e.isTrusted]), true);
     }
     // Track pending host wakes without changing deadlines or faking time.
-    window.wakes = new Set();
+    window.wakes = new Map();
     const later = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
     window.setTimeout = (fn, ms, ...args) => {
-      if (ms < 2900 || ms > 3000) return later(fn, ms, ...args);
       const id = later(() => { wakes.delete(id); fn(...args); }, ms);
-      wakes.add(id);
+      wakes.set(id, ms);
       return id;
     };
     window.clearTimeout = id => { wakes.delete(id); cancel(id); };
     group.scrollIntoView({block:'center', behavior:'instant'});
   `);
-  assert(await evaluate('!log().childElementCount && !list().childElementCount'));
+  assert(await evaluate('surface.contains(list()) && surface.contains(log()) && !log().childElementCount && !list().childElementCount'));
   await click('show');
   assert(await evaluate('focused(show) && !wakes.size'));
   assert(await evaluate(`row().getBoundingClientRect().top === 12 &&
@@ -107,15 +110,47 @@ export async function checkToast({ send, evaluate, origin }) {
   await click('timed');
   await click('timed');
   assert(await evaluate(`focused(timed) && wakes.size === 1 && row().getBoundingClientRect().bottom === document.documentElement.clientHeight - 12 &&
+    row().getBoundingClientRect().right === document.documentElement.clientWidth - 12 &&
     older.getBoundingClientRect().bottom < row().getBoundingClientRect().top`));
   await click('control(2)');
   assert(await evaluate('focused(control(2)) && wakes.size === 1'));
   await evaluate('show.focus()');
   await until('row() === older && wakes.size === 0', 'unfocused expiry, no idle wake');
   assert(await evaluate('focused(show) && log().childElementCount === 1'));
+  // Stagger deadlines. The first expiry must arm just the remaining fraction
+  // of the second lifetime, even when blur synchronously adds a third timer.
   await click('timed');
+  assert(await evaluate('wakes.size === 1 && [...wakes.values()][0] > 2900 && [...wakes.values()][0] <= 3000'));
+  await evaluate('window.due = row()');
+  await delay(1100);
+  await click('timed');
+  await evaluate(`
+    window.nextRow = row();
+    const dismiss = due.querySelector('button:last-child');
+    dismiss.addEventListener('blur', () => timed.click(), {once:true});
+    dismiss.focus();
+  `);
+  await until('!due.isConnected && row() !== nextRow && nextRow.isConnected', 'reentrant expiry');
+  assert(await evaluate(`wakes.size === 1 && [...wakes.values()][0] < 2000 &&
+    focused(older.querySelector('button:last-child')) && log().childElementCount === 3`),
+    'one short wake, original survivor focus and one announcement per ID');
+  await until('!nextRow.isConnected && wakes.size === 1', 'short deadline fires before nested push');
+  assert(await evaluate('list().childElementCount === 2 && log().childElementCount === 2'));
+  await evaluate("control(2).addEventListener('blur', () => show.focus(), {once:true})");
   await click('control(2)');
-  assert(await evaluate('!wakes.size && row() === older'));
+  assert(await evaluate('focused(show) && !wakes.size && row() === older'));
+
+  // Disposing the mount from blur must cancel the other row's deadline and
+  // prevent the interrupted dismissal from recovering focus into a stale list.
+  await click('timed');
+  await evaluate(`
+    window.interrupted = list();
+    older.querySelector('button:last-child').addEventListener('blur', () => {
+      corner.dispatchEvent(new Event('change'));
+    }, {once:true});
+  `);
+  await click('older.querySelector("button:last-child")');
+  assert(await evaluate('!interrupted.isConnected && !row() && !log().childElementCount && !wakes.size'));
   await click('timed');
   await evaluate('window.stale = list(); window.oldLog = log()');
   await click('group.querySelector("summary")');
@@ -123,6 +158,7 @@ export async function checkToast({ send, evaluate, origin }) {
   const { result } = await send('Runtime.evaluate', { expression: 'stale' });
   const { listeners } = await send('DOMDebugger.getEventListeners', { objectId: result.objectId });
   assert.equal(listeners.length, 0);
+  assert(await evaluate('surface.style.cssText === hostStyle && !stale.matches(":popover-open")'));
   await click('group.querySelector("summary")');
   await until('list() && list() !== stale && !row() && !log().childElementCount', 'fresh preview');
   await click('show');

@@ -66,7 +66,8 @@ node examples/web-showcase/check-resizable.mjs --toast
 ```
 
 The check uses trusted keyboard and mouse input, inspects the Chrome
-accessibility tree, and checks geometry, focus recovery, expiry and cleanup.
+accessibility tree, and checks both corners under a transformed ancestor.
+It tracks full and partial timeouts through reentrant expiry and teardown.
 It does not verify spoken output from a screen reader.
 
 ## Resizable panels

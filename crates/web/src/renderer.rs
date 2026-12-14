@@ -81,7 +81,17 @@ impl WebRenderer {
 
     pub fn clear(&self) {
         crate::render::dispose_windowed_collections(&self.root);
-        self.root.set_inner_html("");
+        // Disposal can return focus to a host that mounts another app here.
+        // Clear wins, but every replacement must lose its scope before its
+        // wrapper goes away. Re-read the children after each callback.
+        while let Some(child) = self.root.first_child() {
+            if let Some(element) = child.dyn_ref::<Element>() {
+                crate::render::dispose_windowed_collections(element);
+            }
+            if child.parent_element().as_ref() == Some(&self.root) {
+                let _ = self.root.remove_child(&child);
+            }
+        }
     }
 
     pub fn append_child(&self, child: &Element) -> Result<(), JsValue> {
