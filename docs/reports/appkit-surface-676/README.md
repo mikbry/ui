@@ -11,7 +11,7 @@ frame per attachment and repeats three times.
 | --- | --- |
 | Native arm64 interactive execution | Three first frames submitted, presented and GPU-complete; three surface releases, child detaches and host-state preservation assertions passed |
 | Live dimensions | Logical 513 × 317, measured backing 513 × 317, scale 1; layer drawable size and acquired texture extent both 513 × 317 |
-| Visual presentation | Window-only captures inspected for all three colors below; native titlebar and content visible |
+| Visual presentation | Window-only captures inspected for teal, blue and rose; native titlebar and content visible |
 | Retina requirement | Failed explicitly: both available screens reported scale 1. No live Retina or cross-display scale-transition claim |
 | Intel architecture | Final x86_64 executable built and passed strict all-target Clippy; all three first-frame/teardown cycles passed under Rosetta |
 | Rosetta identification | `arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated` returned `1` on this arm64 host |
@@ -29,16 +29,10 @@ cargo clippy --locked -p appkit-surface-probe --target x86_64-apple-darwin --all
 arch -x86_64 target/x86_64-apple-darwin/debug/appkit-surface-probe --smoke
 ```
 
-The second command is the intentional failed Retina requirement, preserved
-in [its transcript](retina-unavailable.txt). The successful
-[arm64 transcript](arm64-live.txt) and [Rosetta transcript](intel-rosetta.txt)
-record the actual metrics and each teardown cycle. The capture tool was
-invoked with only the probe's native window number; these images contain
-the probe window, without the desktop or other applications.
-
-| Attachment 0 | Attachment 1 | Attachment 2 |
-| --- | --- | --- |
-| ![Teal first frame](arm64-teal.png) | ![Blue first frame](arm64-blue.png) | ![Rose first frame](arm64-rose.png) |
+The second command checks the Retina requirement. It failed on both
+available 1× displays. The original captures showed just the probe window,
+selected by its native window number. Keep new captures and terminal logs
+under `target/676-surface/`.
 
 This verifies a fixed-size first frame in this standalone host. It does not
 verify arbitrary external host-loop coexistence, live resize/redraw,
@@ -51,7 +45,7 @@ Locked offline checks passed with two Cargo jobs, incremental compilation
 disabled and dev/test debug output disabled. The workspace aggregate used
 `--workspace --exclude console-showcase --exclude web-showcase --exclude
 native-showcase --exclude mikui-py`; those four packages were then checked
-separately. Full phase results are in [validation.txt](validation.txt).
+separately.
 
 - Workspace `cargo test --all-targets`: 3,262 ordinary tests passed, zero
   failed, one existing profiling test ignored, plus the harness-free native

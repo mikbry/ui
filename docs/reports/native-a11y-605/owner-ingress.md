@@ -114,9 +114,9 @@ that commit. The optional all-feature tests compiled; Vulkan execution remains
 for a Vulkan host. The ledger preserves this Clippy failure and the original
 Python environment failure instead of reporting either as a green command.
 
-Final measurements, compact source/log/pixel digests and the exact baseline
-are recorded in [owner-ingress-evidence.json](owner-ingress-evidence.json).
-Full commands, logs and PNGs stay in ignored local output.
+The focused recipe writes measurements and source and pixel hashes to
+`target/605-owner-ingress/focused-negative-final/evidence.json`. Commands,
+logs and PNGs stay in the same ignored directory.
 **Physical acceptance remains open.** No physical AT, AXObserver delivery,
 cross-process traversal, visible presentation ordering or display-scale
 transition is established by these checks.

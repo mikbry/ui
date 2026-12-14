@@ -50,8 +50,6 @@ compilation. Logs, commands and pixels stay in ignored `target/` output.
 
 ## Validation (2026-12-13)
 
-[Machine-readable evidence](owner-evidence.json) records source/pixel/log hashes,
-all attempted matrix rows, the final repair check and exact-base diagnostics.
 Host: macOS **15.7.3 (24G419)**, SDK **26.2**, Apple **M4 Max** Metal, Rust
 **1.100.1** (native Homebrew, existing rustup toolchain for Intel). No tools,
 stdlibs, dependencies, advisory exceptions or system permissions were added.
@@ -91,17 +89,23 @@ The actual hidden child view again reports backing scale **1**; additional
 The Intel toolchain emits its existing `rust-objcopy`/`libLLVM.dylib` stripping
 warning, while all generated Intel executables pass under Rosetta.
 
-Final local outputs are `target/605-owner/focused-final/`, `workspace/`,
-`review/` and `baseline/`. Earlier exploratory fixture failures remain in
-separate local run directories. Regenerate the normalized tracked evidence:
+After both recipes finish, summarize the runs and hash the current sources,
+logs and pixels. The default comparison uses `HEAD` to check local changes.
+For the original #810 comparison, run on the #810 sources with
+`--base 9df2a51e` (#801). The script checks protected paths against that
+revision, including deletions. Optional `--review` and `--comparison` inputs
+take a directory of additional results and a normalized Clippy JSON file,
+respectively.
 
 ```sh
 python3 docs/reports/native-a11y-605/owner-evidence.py \
   --focused target/605-owner/focused-final \
-  --workspace target/605-owner/workspace --review target/605-owner/review \
-  --comparison target/605-owner/baseline/comparison.json \
-  --out docs/reports/native-a11y-605/owner-evidence.json
+  --workspace target/605-owner/workspace
 ```
+
+The summary goes to `target/605-owner/owner-evidence.json`. Use `--out` for a
+different local destination. Run the source lookup regression tests with
+`python3 -m unittest discover -s docs/reports/native-a11y-605`.
 
 The exact-base diagnostic comparison uses:
 
