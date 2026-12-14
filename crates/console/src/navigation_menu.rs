@@ -13,7 +13,7 @@ use mikui_core::headless::{
 };
 
 use crate::components::sanitize_cell_text;
-use crate::terminal_text::fit_to_width;
+use crate::terminal_text::fit_to_columns;
 
 /// A vertical navigation list. The host manages terminal mode, surrounding
 /// focus and link destinations. Call [`Self::resize`] with the available
@@ -161,14 +161,12 @@ impl ConsoleNavigationMenu {
         }
     }
 
-    /// Paint exactly the assigned area when visible. The host clears old
-    /// bounds on resize or hide and flushes the output.
-    pub fn paint(&self, output: &mut impl Write, x: u16, y: u16) -> io::Result<()> {
-        if !self.visible() {
-            return Ok(());
-        }
+    /// Plain, column-fitted rows for a host-owned frame. A hidden menu
+    /// yields no rows. Visible menus include blank rows up to their height.
+    pub fn rows(&self) -> impl Iterator<Item = String> + '_ {
+        let height = if self.visible() { self.size.1 } else { 0 };
         let mut visible = self.model.targets().skip(self.offset);
-        for row in 0..self.size.1 {
+        (0..height).map(move |_| {
             let text = visible
                 .next()
                 .map(|target| {
@@ -194,11 +192,15 @@ impl ConsoleNavigationMenu {
                     format!("{focus} {indent}{label}{state}{current}")
                 })
                 .unwrap_or_default();
-            queue!(
-                output,
-                MoveTo(x, y.saturating_add(row)),
-                Print(fit_to_width(&text, usize::from(self.size.0)))
-            )?;
+            fit_to_columns(&text, usize::from(self.size.0))
+        })
+    }
+
+    /// Paint exactly the assigned area when visible. The host clears old
+    /// bounds on resize or hide and flushes the output.
+    pub fn paint(&self, output: &mut impl Write, x: u16, y: u16) -> io::Result<()> {
+        for (row, text) in (0u16..).zip(self.rows()) {
+            queue!(output, MoveTo(x, y.saturating_add(row)), Print(text))?;
         }
         Ok(())
     }
@@ -233,6 +235,24 @@ mod tests {
                 "{columns} columns: {painted:?}"
             );
         }
+    }
+
+    #[test]
+    fn exact_fit_uses_terminal_columns_for_subscript_consonants() {
+        let link = NavigationLink::new("ស្ត្រី", "/direct");
+        let mut menu = ConsoleNavigationMenu::new(
+            NavigationMenu::new(vec![NavigationItem::Link(link)]),
+            false,
+        );
+        menu.resize(4, 2);
+        menu.set_focus(Some(NavigationTarget::Item(0)));
+        assert_eq!(menu.rows().collect::<Vec<_>>(), ["> ស្ត្រី", "    "]);
+        menu.resize(4, 1);
+        let mut output = Vec::new();
+        menu.paint(&mut output, 0, 0).unwrap();
+        assert!(String::from_utf8(output).unwrap().ends_with("> ស្ត្រី"));
+        menu.resize(3, 1);
+        assert!(menu.rows().next().is_none());
     }
 
     #[test]

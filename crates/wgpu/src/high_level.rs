@@ -428,6 +428,18 @@ impl Mikui {
         self
     }
 
+    /// Mount responsive navigation and main content in a native window.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_sidebar(mut self, sidebar: crate::sidebar::WgpuSidebar) -> Self {
+        if let Some(core) = self.core.take() {
+            self.core = Some(
+                core.register::<crate::sidebar::WgpuSidebar>()
+                    .child(sidebar),
+            );
+        }
+        self
+    }
+
     /// Register a custom-component renderer with the wgpu registry.
     pub fn register<T: WgpuRenderable>(mut self, component: T) -> Self {
         if let Some(registry) = self.registry.as_mut() {
@@ -460,21 +472,18 @@ impl Mikui {
     /// Calling `run` consumes the `Mikui` because winit's event loop
     /// expects exclusive ownership of the application handler.
     ///
-    /// When the `HEADLESS=1` environment variable is set, the event loop
-    /// exits after a single walk pass — the smoke-test gate (acceptance
-    /// criterion #18) routes through this so CI can validate the bridge
-    /// without a display server.
+    /// When `HEADLESS=1` is set, project one frame without initializing
+    /// the window system.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn run(self) -> Result<(), MikuiError> {
-        let event_loop = winit::event_loop::EventLoop::new()
-            .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
-
         let mut app = self.into_app();
-
         if std::env::var_os("HEADLESS").is_some() {
-            app = app.with_headless(true);
+            app.rebuild_scene_from_tree();
+            return Ok(());
         }
 
+        let event_loop = winit::event_loop::EventLoop::new()
+            .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
         event_loop
             .run_app(&mut app)
             .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))

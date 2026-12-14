@@ -59,7 +59,8 @@ lazy blur setup. These are retained measurements, not cold-compilation claims.
 
 The [archived raw records](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-raw.json.gz) retain every clock, actual pass tick,
 selected draw count and scoped allocation counter. The
-[summary](host-region-summary.json) includes all cases, controls, cold values,
+[archived summary](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-summary.json)
+includes all cases, controls, cold values,
 per-pass statistics and failed ratios. Timing uses RGBA8 UNORM with the current
 linear contract. Power, frequency, thermals and scheduler load are uncontrolled;
 software Vulkan supplies portability evidence, not a physical GPU budget.

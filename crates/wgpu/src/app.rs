@@ -73,6 +73,8 @@ use winit::event::MouseButton;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
+#[cfg(not(target_arch = "wasm32"))]
+mod toast;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
@@ -82,6 +84,8 @@ mod owner_frame_tests;
 mod appkit_accessibility;
 #[cfg(not(target_arch = "wasm32"))]
 mod navigation_menu;
+#[cfg(not(target_arch = "wasm32"))]
+mod sidebar;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(not(target_arch = "wasm32"))]
@@ -109,6 +113,17 @@ struct TextFieldPreedit {
     state: crate::text_edit::TextEditState,
     show_caret: bool,
     visible: bool,
+}
+
+/// A physical left press can outlive its hit target, or be blocked before
+/// arming one. Only a cancelled press owns an otherwise inert release.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default, PartialEq, Eq)]
+enum LeftPress {
+    #[default]
+    Idle,
+    Active,
+    Cancelled,
 }
 
 /// One `"hover_card_trigger"`'s open/close bookkeeping in [`WgpuApp::
@@ -145,8 +160,6 @@ pub struct WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     /// Keep a cancelled navigation gesture's release from behaving like an outside click.
     navigation_pointer_press: bool,
-    #[cfg(not(target_arch = "wasm32"))]
-    alt_held: bool,
     scene: Scene,
     text_system: Arc<dyn TextSystem>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
@@ -211,6 +224,14 @@ pub struct WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     resizable_input: resizable::ResizableInput,
     #[cfg(not(target_arch = "wasm32"))]
+    toasts: toast::RetainedToasts,
+    #[cfg(not(target_arch = "wasm32"))]
+    surface_suspended: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    surface_occluded: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    surface_zero_sized: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
     #[cfg(not(target_arch = "wasm32"))]
     window_title: String,
@@ -241,6 +262,8 @@ pub struct WgpuApp {
     walk_cache: WalkCache,
     #[cfg(not(target_arch = "wasm32"))]
     pointer: PointerState,
+    #[cfg(not(target_arch = "wasm32"))]
+    left_press: LeftPress,
     /// True until the freshly-created window has produced its first
     /// successfully-`Drawn` frame. While set, a `Skipped` render outcome
     /// (surface not yet ready) reschedules another redraw instead of
@@ -416,16 +439,13 @@ pub struct WgpuApp {
     /// Ctrl+A select-all on a focused `TextField`.
     #[cfg(not(target_arch = "wasm32"))]
     ctrl_held: bool,
-    /// Live Cmd/Super-key state (#329) — macOS's Command key, read from the
-    /// same `ModifiersChanged` event as `ctrl_held`. Not wired to any
-    /// shortcut of its own yet (that's still a documented follow-up,
-    /// clipboard/IME stay backend-platform concerns per #312's scope
-    /// note); tracked solely so `apply_focused_text_field_key` can treat a
-    /// Cmd-held key the same as a Ctrl-held one for insertion-suppression
-    /// purposes — macOS users hold Cmd, not Ctrl, for the shortcuts this
-    /// guards against.
+    /// Live Cmd/Super key for native shortcuts and text insertion guards.
     #[cfg(not(target_arch = "wasm32"))]
     cmd_held: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    alt_held: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    sidebar: Option<crate::sidebar::MountedSidebar>,
     /// Live scroll offset per `ScrollArea` node (#328), in logical pixels
     /// down from the top. `NodeId`s are stable across frames (the tree
     /// persists; frames re-render a dirty tree rather than rebuilding it
@@ -926,6 +946,14 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             resizable_input: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
+            toasts: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            surface_suspended: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            surface_occluded: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            surface_zero_sized: false,
+            #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
             window_title: "mikui".to_string(),
@@ -939,6 +967,8 @@ impl WgpuApp {
             walk_cache: WalkCache::new(),
             #[cfg(not(target_arch = "wasm32"))]
             pointer: PointerState::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            left_press: LeftPress::Idle,
             #[cfg(not(target_arch = "wasm32"))]
             first_paint_pending: true,
             #[cfg(not(target_arch = "wasm32"))]
@@ -978,11 +1008,13 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             navigation_pointer_press: false,
             #[cfg(not(target_arch = "wasm32"))]
-            alt_held: false,
-            #[cfg(not(target_arch = "wasm32"))]
             navigation_menus: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             cmd_held: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            alt_held: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            sidebar: None,
             #[cfg(not(target_arch = "wasm32"))]
             scroll_offsets: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1416,7 +1448,7 @@ impl WgpuApp {
     /// real OS clipboard instead of staying a pure in-memory
     /// [`crate::text_edit::TextEditState`] operation. Unset (`None`) by
     /// default on every `mikui-wgpu` consumer until it opts in —
-    /// matching [`WgpuApp::set_theme`]/[`WgpuApp::set_slug_font_id`]'s
+    /// matching [`WgpuApp::set_theme`]/`WgpuApp::set_slug_font_id`'s
     /// own "the host decides, the library ships no OS-touching default"
     /// shape, and deliberately not defaulting to
     /// [`mikui_core::platform::NoopPlatformHost`] — see the
@@ -1503,6 +1535,7 @@ impl WgpuApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.cancel_resizable_drag();
+            self.toasts.cancel();
             self.resync_viewport_for_ui_scale_change();
             self.redraw_requested = true;
         }
@@ -1744,6 +1777,7 @@ impl WgpuApp {
         if self.core.is_none() || self.registry.is_none() {
             return false;
         }
+        self.sync_sidebar();
         // #473 review follow-up: a resize (or any other rebuild) can cross
         // an `sm:`/`md:` breakpoint and hide the currently-focused
         // `TextField` — directly, or via a `hidden sm:block` ancestor —
@@ -1967,6 +2001,7 @@ impl WgpuApp {
                 let shaped_walk = self.retained_view_labels.as_ref().and_then(|request| {
                     let (width, height, os_scale) = self.last_surface_size?;
                     if self.state.is_some()
+                        || self.sidebar_modal().is_some()
                         || preedit.is_some()
                         || self.effective_scale_factor_for(os_scale) != 1.0
                         || options.viewport != Size::new(width as f32, height as f32)
@@ -2018,10 +2053,11 @@ impl WgpuApp {
                     .layouts
                     .iter()
                     .filter(|l| {
-                        matches!(
-                            core_ref.tree().get(l.node).map(|n| &n.kind),
-                            Some(NodeKind::ScrollArea(_))
-                        )
+                        self.sidebar_allows(core_ref.tree(), l.node)
+                            && matches!(
+                                core_ref.tree().get(l.node).map(|n| &n.kind),
+                                Some(NodeKind::ScrollArea(_))
+                            )
                     })
                     .map(|l| (l.node, l.rect))
                     .collect();
@@ -2034,6 +2070,8 @@ impl WgpuApp {
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
+            self.toasts
+                .paint(core.borrow().tree(), &mut self.scene, &self.theme);
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             {
                 self.shaped_view_labels = shaped_view_labels;
@@ -2109,6 +2147,7 @@ impl WgpuApp {
     /// dirty in that case, so the next frame's call retries).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn update_frame(&mut self) -> bool {
+        self.refresh_toasts(std::time::Instant::now());
         #[cfg(feature = "slug")]
         self.apply_font_preference();
         self.apply_contrast_preference();
@@ -2256,6 +2295,7 @@ impl WgpuApp {
     /// raw-scene branch; there is no tree to mark dirty.
     #[cfg(not(target_arch = "wasm32"))]
     fn queue_viewport_resize(&mut self, new_viewport: Size) {
+        self.toasts.cancel();
         self.scene.viewport = new_viewport;
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
@@ -2353,6 +2393,7 @@ impl WgpuApp {
     ///   update the viewport in place so the primitives survive.
     #[cfg(not(target_arch = "wasm32"))]
     fn resize_scene_viewport(&mut self, new_viewport: Size) {
+        self.toasts.cancel();
         if self.core.is_some() {
             self.scene = Scene::new(new_viewport);
             if let Some(core) = self.core.as_ref() {
@@ -2379,7 +2420,7 @@ impl WgpuApp {
     ///   frame of the resize pump budget (#99: the pump decays on presented
     ///   frames, not `about_to_wait` ticks). Idle afterwards.
     /// - `Skipped`: retry while `first_paint_pending` and retries remain;
-    ///   once the flag is cleared, `Skipped` is a no-op so idle frames idle.
+    ///   changed Toast coverage gets a separate delayed wake until presented.
     ///   `Skipped` never touches the resize pump — skipped frames don't burn
     ///   its budget (StoneSketch-style).
     /// - `NeedsReconfigure`: surface was reconfigured by the caller; drive
@@ -2389,11 +2430,16 @@ impl WgpuApp {
         match outcome {
             RenderOutcome::Drawn => {
                 self.presented_frame_count += 1;
+                self.present_toasts();
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
                 false
             }
             RenderOutcome::Skipped => {
+                if !self.first_paint_pending {
+                    self.toasts
+                        .skipped(self.cursor_scale_factor(), std::time::Instant::now());
+                }
                 if self.first_paint_pending && self.first_paint_skip_retries > 0 {
                     self.first_paint_skip_retries -= 1;
                     true
@@ -3027,7 +3073,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn update_hovered_node(&mut self) -> bool {
         let scale = self.cursor_scale_factor();
-        let raw_hover = self.pointer.hovered(&self.hit_tests, scale);
+        let raw_hover = self.page_hover(scale);
         let filtered_hover = raw_hover.filter(|&id| {
             let Some(core) = self.core.as_ref() else {
                 return false;
@@ -3081,7 +3127,7 @@ impl WgpuApp {
             return (false, None);
         };
         let scale = self.cursor_scale_factor();
-        let raw_hovered = self.pointer.hovered(&self.hit_tests, scale);
+        let raw_hovered = self.page_hover(scale);
         let focused_node = self.focused_node;
 
         let mut core_mut = core.borrow_mut();
@@ -3217,6 +3263,7 @@ impl WgpuApp {
     fn update_cursor_icon(&mut self) {
         let scale = self.cursor_scale_factor();
         let desired = match self.core.as_ref() {
+            _ if self.over_toast() => PointerCursor::Pointer,
             Some(core) => {
                 let core_ref = core.borrow();
                 self.pointer
@@ -3345,8 +3392,29 @@ impl WgpuApp {
             );
         }
         let mut order = Vec::new();
-        visit(tree, tree.root(), &walked, &mut order);
+        visit(
+            tree,
+            self.sidebar_modal().unwrap_or_else(|| tree.root()),
+            &walked,
+            &mut order,
+        );
         order
+    }
+
+    /// Cancel held input when focus or modal ownership changes. A delayed
+    /// release must not run click-miss handling against the new focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cancel_pending_gestures(&mut self) -> bool {
+        if self.left_press == LeftPress::Active {
+            self.left_press = LeftPress::Cancelled;
+        }
+        self.pointer.cancel();
+        self.text_field_drag = None;
+        self.text_field_click_gesture = None;
+        self.key_pressed_button = None;
+        let scroll_ended = self.end_scroll_thumb_drag();
+        let slider_ended = self.end_slider_drag();
+        self.update_armed_node() || scroll_ended || slider_ended
     }
 
     /// Apply a real `Escape` `KeyDown` — user-driven cancel. Clears the
@@ -3362,37 +3430,21 @@ impl WgpuApp {
     /// outside winit itself.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_escape_press(&mut self) -> bool {
+        if self.cancel_toast_on_escape() {
+            return true;
+        }
         if self.preedit.is_some() {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
         }
-        self.pointer.cancel();
-        // #446: Escape is a cancel for an in-progress `TextField`
-        // drag-selection too, same as the scrollbar-thumb drag just below.
-        self.text_field_drag = None;
-        // #571 follow-up: and for an in-progress word-/select-all-click
-        // gesture — `blur_focused_text_field` below already blurs the
-        // field itself, but without also clearing this, the *next*
-        // `MouseInput::Released` would still see `text_field_click_gesture`
-        // pointing at it and wrongly re-focus the field Escape just
-        // blurred.
-        self.text_field_click_gesture = None;
-        // #588: and for an in-progress keyboard Enter/Space activation
-        // press on a focused `Button` — same user-driven cancel as the
-        // mouse's armed slot just below, so a held key that's then
-        // Escaped out of never fires on whatever `KeyUp` eventually
-        // arrives.
-        self.key_pressed_button = None;
-        // #366: `cancel` also clears the armed slot — repaint a mid-press
-        // button back to idle on Escape, too. One call covers both: the
-        // mouse's `pointer.cancel()` above and the `key_pressed_button`
-        // clear just above both feed the same merge in
-        // `update_armed_node`.
-        let armed_changed = self.update_armed_node();
-        let drag_ended = self.end_scroll_thumb_drag();
-        // #580/#598: Escape also cancels an in-progress `Slider` drag,
-        // same as the scrollbar-thumb drag just above.
-        let slider_drag_ended = self.end_slider_drag();
+        if self.sidebar_modal().is_some() && !self.has_open_alert_dialog() {
+            // Only a focused disclosure inside this drawer can consume its
+            // Escape. A hover preview elsewhere must not delay dismissal.
+            if self.dismiss_drawer_navigation() || self.close_sidebar_modal() {
+                return true;
+            }
+        }
+        let gestures_cancelled = self.cancel_pending_gestures();
         // #581 review round 3: Escape also closes a focused, open
         // `"select"` without committing its highlight — the one key
         // `apply_custom_control_key_down` deliberately leaves to this
@@ -3441,10 +3493,8 @@ impl WgpuApp {
         let alert_dialog_closed = self.close_all_open_alert_dialogs();
         self.blur_focused_text_field()
             || select_closed
+            || gestures_cancelled
             || navigation_closed
-            || drag_ended
-            || slider_drag_ended
-            || armed_changed
             || context_menu_closed
             || hover_card_closed
             || alert_dialog_closed
@@ -3585,6 +3635,7 @@ impl WgpuApp {
             node_id,
         );
         if opened {
+            self.cancel_pending_gestures();
             self.blur_focused_text_field();
             let cancel_id = {
                 let core_ref = core.borrow();
@@ -3631,6 +3682,9 @@ impl WgpuApp {
             core.borrow_mut().tree_mut(),
             trigger_id,
         );
+        if closed {
+            self.cancel_pending_gestures();
+        }
         self.focused_node = Some(trigger_id);
         closed
     }
@@ -3803,11 +3857,8 @@ impl WgpuApp {
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
     /// any, and refresh [`WgpuApp::armed_node`] to match (#588 review) —
-    /// the shared half of `Escape`'s and a lost window focus's own
-    /// cancellation, so a held key that's then interrupted by either never
-    /// fires on whatever `KeyUp` eventually arrives, and the pressed
-    /// visual doesn't linger. Returns `true` if a press was actually
-    /// cancelled.
+    /// so a later `KeyUp` cannot fire it. Returns `true` if a press was
+    /// actually cancelled.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_pending_activation_key(&mut self) -> bool {
         if self.key_pressed_button.take().is_none() {
@@ -3829,6 +3880,9 @@ impl WgpuApp {
         );
         let width = self.scene.viewport.width;
         for mut gap in gaps {
+            if !self.sidebar_allows(core.borrow().tree(), gap.area) {
+                continue;
+            }
             let next = gap.next(core.borrow_mut().tree_mut(), width);
             let Some(mut target) = next else { continue };
             let original_offsets = self.scroll_offsets.clone();
@@ -4076,6 +4130,7 @@ impl WgpuApp {
             self.activate_navigation_control(id);
             self.close_context_menu_for_item(id);
             self.close_alert_dialog_if_button_is_its_own(id);
+            self.activate_sidebar(id);
             // A Toggle can mutate even without a handler or a visual arm
             // change (for example while the pointer holds the same target).
             true
@@ -4439,6 +4494,9 @@ impl WgpuApp {
                 .tree()
                 .get(id)
                 .is_some_and(|node| match &node.kind {
+                    NodeKind::Button(_) if self.sidebar_modal().is_some() => {
+                        crate::walker::is_keyboard_focusable(node)
+                    }
                     NodeKind::TextField(f) => !f.disabled,
                     NodeKind::Custom { type_name, props } => {
                         is_keyboard_focusable_custom(type_name, props)
@@ -4446,6 +4504,21 @@ impl WgpuApp {
                     _ => false,
                 })
         });
+        if let Some(sidebar) = self.sidebar.as_ref().filter(|sidebar| sidebar.is_modal()) {
+            if new_focus.is_none() {
+                // A blank click blurs an editor. Keep keyboard focus in
+                // the drawer without leaving it on the blurred field.
+                let editing = self
+                    .core
+                    .as_ref()
+                    .and_then(|core| core.borrow().tree().focused_text_field());
+                if editing.is_some() && editing == self.focused_node {
+                    self.focus_sidebar_button(sidebar.close);
+                    return true;
+                }
+                return false;
+            }
+        }
         if new_focus == self.focused_node {
             return false;
         }
@@ -5271,6 +5344,8 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
         let key_cancelled = self.cancel_pending_activation_key();
+        // A fresh press supersedes a release lost while unfocused.
+        self.left_press = LeftPress::Active;
         self.navigation_pointer_press = false;
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
@@ -5280,7 +5355,10 @@ impl WgpuApp {
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
-            return key_cancelled;
+            return self.cancel_pending_gestures() || key_cancelled;
+        }
+        if self.sidebar_outside(cursor) {
+            return self.close_sidebar_modal() || key_cancelled;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
@@ -5462,35 +5540,14 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
+        // Retire both owners before any early return or dispatch. A release
+        // can itself toggle the Sidebar or dismiss a dialog and cancel input.
         let navigation_press = std::mem::take(&mut self.navigation_pointer_press);
-        // #672 round 3 review (adversarial self-review, same class as
-        // finding #3): mirrors `handle_mouse_press`'s own gate exactly
-        // — a release matching a press this same gate already
-        // swallowed must stay just as inert, or it falls through to
-        // the ordinary click-miss path below and wipes `focused_node`
-        // off Cancel/Action via `sync_focused_node_on_click(None)`
-        // (which treats "nothing armed" exactly like any other miss).
-        // No `AlertDialog` content ever contains a `TextField` (see its
-        // own "no nested interactive surfaces" scope decision), so
-        // gating before the text-field-drag captures just below can
-        // never cut off a legitimate drag-release-outside-the-dialog
-        // completion.
-        //
-        // Review (request-changes): this early return used to leave
-        // `self.pointer`'s own armed slot untouched — a press that
-        // legitimately armed Cancel/Action *inside* the dialog, then
-        // dragged outside before releasing, left that node still armed
-        // (`handle_mouse_press`'s matching gate never re-arms anything
-        // for a press outside, so nothing else ever clears it either).
-        // A later release landing back on that same button — even one
-        // whose own press was itself swallowed by this same gate —
-        // would then see `PointerState::on_release` compare against a
-        // stale armed node and wrongly fire it. `PointerState::cancel`
-        // clears the slot without firing, the same call `Escape`/
-        // `CursorLeft` already make; `update_armed_node`'s own
-        // `bool` return (whether the pressed visual needs to clear)
-        // replaces the unconditional `false` so that redraw still
-        // happens when needed.
+        if std::mem::take(&mut self.left_press) == LeftPress::Cancelled {
+            return false;
+        }
+        // A press accepted on Cancel/Action can still drag outside the
+        // dialog. Clear its arm without firing or changing modal focus.
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             self.pointer.cancel();
             return self.update_armed_node();
@@ -5534,8 +5591,8 @@ impl WgpuApp {
             // both helpers treat any non-`TextField` node the same as
             // `None` — a slider is never a `TextField`, so passing `None`
             // directly reaches the exact same blur/clear-focus outcome.
-            let focus_changed = self.handle_text_field_focus_click(None);
             let keyboard_focus_changed = self.sync_focused_node_on_click(None);
+            let focus_changed = self.handle_text_field_focus_click(None);
             return focus_changed || keyboard_focus_changed;
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
@@ -5570,13 +5627,13 @@ impl WgpuApp {
         // release lands back on the armed node, so this only ever
         // overrides the miss case, never disagrees with a real hit.
         let focus_target = gesture_node.or(drag_node).or_else(|| click.map(|c| c.node));
-        let focus_changed = self.handle_text_field_focus_click(focus_target);
         // #388: a click's keyboard-focus consequence, independent of
         // `focus_changed`'s text-editing one above — see
         // `sync_focused_node_on_click`'s own doc for why a Button click
         // still clears a stale Tab-focus ring even though it changes
         // nothing `handle_text_field_focus_click` cares about.
         let keyboard_focus_changed = self.sync_focused_node_on_click(focus_target);
+        let focus_changed = self.handle_text_field_focus_click(focus_target);
         let Some(click) = click else {
             // Release on different node / empty space / after cancel —
             // armed slot already cleared inside `on_release`. Nothing to
@@ -5602,6 +5659,7 @@ impl WgpuApp {
         // `AccordionItem`) toggles it, same ordering as the `AlertDialog`
         // open/close calls just above.
         let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
+        let sidebar_toggled = self.activate_sidebar(click.node);
         fired
             || focus_changed
             || keyboard_focus_changed
@@ -5610,6 +5668,7 @@ impl WgpuApp {
             || alert_dialog_opened
             || alert_dialog_closed
             || disclosure_toggled
+            || sidebar_toggled
     }
 
     /// Closes every open `ContextMenu` whose trigger `clicked` isn't —
@@ -7036,6 +7095,7 @@ impl ApplicationHandler for WgpuApp {
         // `resumed` can fire more than once on Android-style lifecycles;
         // bail out if we already have a window so we don't drop the
         // current renderer.
+        self.set_surface_suspended(false);
         if self.state.is_some() {
             return;
         }
@@ -7146,7 +7206,7 @@ impl ApplicationHandler for WgpuApp {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.reset_resizable_input();
+        self.set_surface_suspended(true);
     }
 
     fn window_event(
@@ -7159,11 +7219,21 @@ impl ApplicationHandler for WgpuApp {
             .state
             .as_ref()
             .is_some_and(|state| state.window.id() == window_id);
-        if !window_matches || self.route_resizable(&event) {
+        if !window_matches || self.route_toast(&event) || self.route_resizable(&event) {
             return;
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Destroyed => {
+                self.set_surface_suspended(true);
+                self.toasts.clear_presentation();
+            }
+            WindowEvent::Occluded(occluded) => {
+                self.surface_occluded = occluded;
+                if !occluded {
+                    self.request_redraw();
+                }
+            }
             // #555: the OS flipped light/dark (System Settings, or a
             // scheduled appearance change) — winit surfaces this
             // regardless of platform; only `ThemeMode::System` acts on
@@ -7180,6 +7250,10 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             WindowEvent::Resized(size) => {
+                self.surface_zero_sized = size.width == 0 || size.height == 0;
+                if self.surface_zero_sized {
+                    return;
+                }
                 let ui_scale = self.ui_scale;
                 let new_viewport = {
                     let Some(state) = self.state.as_mut() else {
@@ -7305,8 +7379,9 @@ impl ApplicationHandler for WgpuApp {
                 // unfocused). Without this, a button the user was mid-hold
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
+                let gestures_cancelled = self.cancel_pending_gestures();
                 let navigation_closed = self.blur_navigation_menus();
-                if self.cancel_pending_activation_key() || had_preedit || navigation_closed {
+                if gestures_cancelled || had_preedit || navigation_closed {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -7347,6 +7422,15 @@ impl ApplicationHandler for WgpuApp {
                 is_synthetic,
                 ..
             } => {
+                if event.state == ElementState::Pressed
+                    && self.apply_sidebar_shortcut(&event.logical_key, event.repeat, is_synthetic)
+                {
+                    self.rebuild_scene_from_tree();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                    return;
+                }
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
                     && event.state == ElementState::Pressed
                 {
@@ -7522,10 +7606,14 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.surface_suspended || self.surface_zero_sized {
+                    return;
+                }
                 #[cfg(feature = "slug")]
                 self.apply_font_preference();
                 self.apply_contrast_preference();
                 self.sync_renderer_to_current_window_size();
+                self.refresh_toasts(std::time::Instant::now());
                 // If the tree dirtied between events, rebuild before
                 // painting — or (#351) if the caret blink phase flipped
                 // since the last rebuild: `AppTree::is_dirty` has no way
@@ -7605,20 +7693,12 @@ impl ApplicationHandler for WgpuApp {
     /// not a 60-tick swapchain-transition bridge). Cleared unconditionally
     /// every tick — a one-shot ask, not a standing need.
     ///
-    /// Also arms the caret blink's own wakeup (#351): unlike the
-    /// resize/`redraw_requested` pumps above (which ride the default
-    /// `ControlFlow::Wait` and simply request another redraw as fast as
-    /// the OS presents one), an idle window with a focused text field has
-    /// no other event to ride — nothing else would ever wake this loop
-    /// again. `on_about_to_wait_tick`'s return value is the next instant
-    /// the blink phase flips, or `None` while nothing is focused; this is
-    /// the one call site with a real `ActiveEventLoop` to arm or disarm
-    /// `ControlFlow::WaitUntil` with it, so idle-with-nothing-focused stays
-    /// true `Wait` (no periodic wakeups) while idle-with-focus wakes
-    /// exactly on each transition, never more often.
+    /// Sleep until the earliest caret transition, HoverCard transition or
+    /// Toast expiry or presentation retry. Without a deadline the window
+    /// can wait indefinitely.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let next_blink_deadline = self.on_about_to_wait_tick();
-        event_loop.set_control_flow(match next_blink_deadline {
+        let next_deadline = self.on_about_to_wait_tick();
+        event_loop.set_control_flow(match next_deadline {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
             None => ControlFlow::Wait,
         });
@@ -7626,6 +7706,40 @@ impl ApplicationHandler for WgpuApp {
 }
 
 impl WgpuApp {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_surface_suspended(&mut self, suspended: bool) {
+        if self.surface_suspended == suspended {
+            return;
+        }
+        self.surface_suspended = suspended;
+        if suspended {
+            self.toasts.suspend();
+            self.reset_resizable_input();
+        } else {
+            // Expiry can be overdue and a previously requested redraw can
+            // have been lost while the surface was unavailable.
+            self.request_redraw();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_scheduled_redraw(&mut self, now: std::time::Instant) -> bool {
+        let requested = std::mem::take(&mut self.redraw_requested);
+        if self.surface_occluded {
+            return requested;
+        }
+        // A skipped frame never consumes the resize budget. Pace the pump
+        // with the retry deadline until the surface can present again.
+        match self.toasts.retry_at {
+            Some(at) if at <= now => {
+                self.toasts.retry_at = None;
+                true
+            }
+            Some(_) => requested,
+            None => requested || self.resize_redraw_pump_armed(),
+        }
+    }
+
     /// `about_to_wait`'s actual logic, factored out so it's callable from
     /// a unit test without a live `ActiveEventLoop` (which can't be
     /// constructed outside a running winit event loop) — `about_to_wait`
@@ -7634,16 +7748,13 @@ impl WgpuApp {
     /// delegating costs nothing. See [`WgpuApp::redraw_requested`]'s doc
     /// for why this tick also doubles as that flag's sole consumer.
     ///
-    /// Returns the next instant the caret blink phase (#351) flips, or
-    /// `None` when no text field is currently focused — `about_to_wait`
-    /// arms/disarms `ControlFlow::WaitUntil` from this directly. A tick
-    /// fires for many reasons unrelated to blink (any `WindowEvent` drives
-    /// one), so this only requests a redraw / sets
-    /// `caret_blink_redraw_pending` on an actual on→off or off→on
-    /// transition versus `caret_blink_last_visible`, never merely because
-    /// a tick happened to land while a field is focused.
+    /// Returns the earliest pending wake. Only a change of blink phase
+    /// sets `caret_blink_redraw_pending`, even when other timers fire.
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
+        if self.surface_suspended || self.surface_zero_sized {
+            return None;
+        }
         #[cfg(feature = "slug")]
         self.apply_font_preference();
         self.apply_contrast_preference();
@@ -7655,8 +7766,8 @@ impl WgpuApp {
         // delayed an extra tick purely because `resize_redraw_pump_armed`
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
-        if self.resize_redraw_pump_armed()
-            || self.redraw_requested
+        let now = std::time::Instant::now();
+        if self.take_scheduled_redraw(now)
             || self.focus_ring_fade_in_progress()
             || blink_restarted_from_clipboard
         {
@@ -7664,15 +7775,12 @@ impl WgpuApp {
                 state.window.request_redraw();
             }
         }
-        self.redraw_requested = false;
-
         // #582: ticked unconditionally, before the caret-blink early
         // return just below — a `HoverCard`'s own open/close delay has
         // nothing to do with whether a text field happens to be focused,
         // so it must never be skipped by that return.
-        let now = std::time::Instant::now();
         let (hover_card_changed, hover_card_deadline) = self.update_hover_cards(now);
-        if hover_card_changed {
+        if self.refresh_toasts(now) || hover_card_changed {
             self.rebuild_scene_from_tree();
             if let Some(state) = self.state.as_ref() {
                 state.window.request_redraw();
@@ -7683,9 +7791,14 @@ impl WgpuApp {
             .core
             .as_ref()
             .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
+        let next_deadline = hover_card_deadline
+            .into_iter()
+            .chain(self.toasts.deadline())
+            .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .min();
         if !focused {
             self.caret_blink_last_visible = None;
-            return hover_card_deadline;
+            return next_deadline;
         }
 
         let elapsed = self.caret_blink_anchor.elapsed();
@@ -7698,10 +7811,7 @@ impl WgpuApp {
             }
         }
         let caret_deadline = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
-        Some(match hover_card_deadline {
-            Some(hover_deadline) => caret_deadline.min(hover_deadline),
-            None => caret_deadline,
-        })
+        Some(next_deadline.map_or(caret_deadline, |deadline| caret_deadline.min(deadline)))
     }
 }
 
@@ -13230,7 +13340,7 @@ mod tests {
         assert_eq!(app.armed_node, Some(button_id));
 
         assert!(
-            app.cancel_pending_activation_key(),
+            app.cancel_pending_gestures(),
             "losing focus mid-hold must report a change — the pressed visual unarms"
         );
         assert!(app.key_pressed_button.is_none());

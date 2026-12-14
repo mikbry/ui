@@ -1,6 +1,6 @@
 #[cfg(feature = "web")]
 mod combobox;
-#[cfg(feature = "web")]
+#[cfg(any(feature = "web", feature = "console"))]
 mod menubar;
 
 use mikui::prelude::*;
@@ -30,9 +30,9 @@ trait ShowcaseMenus {
 
 impl ShowcaseMenus for View {
     fn with_menubar(self) -> Self {
-        #[cfg(feature = "web")]
+        #[cfg(any(feature = "web", feature = "console"))]
         let self_with_preview = self.child(menubar::showcase());
-        #[cfg(not(feature = "web"))]
+        #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
         self_with_preview
     }

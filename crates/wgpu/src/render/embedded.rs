@@ -110,8 +110,8 @@ use super::shadow::{
     build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range,
 };
 use super::{
-    apply_clip_mask_primitive, apply_clip_primitive, build_clip_mask_bind_group,
-    build_clip_mask_bind_group_layout, build_ui_pipeline_clip_masked, empty_clip_mask,
+    apply_clip_mask_primitive, apply_clip_primitive, build_clip_mask_bind_group_layout,
+    build_clip_mask_bind_group_with_size, build_ui_pipeline_clip_masked, empty_clip_mask,
     gui_vertices, layer_scissor, resolved_scissor, transform_layer_rect, validate_layer_primitives,
     ClipBox, ClipMask,
 };
@@ -270,6 +270,66 @@ impl EmbeddedColorSpace {
     }
 }
 
+/// Logical GPU bytes for one embedded render call. Frame counters start
+/// at zero and reset even when no pass is encoded. Cache capacities can
+/// survive empty frames. Slug fields are zero without the Slug feature.
+///
+/// Excludes host textures, targets, layer and blur intermediates, pipeline
+/// resources, allocator padding and other in-flight frames. This is not a
+/// measurement of device residency.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EmbeddedFrameMemory {
+    /// Fresh triangle vertex buffers.
+    pub triangle_vertex_bytes: u64,
+    /// Fresh analytic shadow vertex buffers.
+    pub shadow_vertex_bytes: u64,
+    /// Fresh textured quad vertex buffers, including draws of host images.
+    pub image_vertex_bytes: u64,
+    /// Newly decoded RGBA8 textures, also included in the references below.
+    pub image_texture_allocated_bytes: u64,
+    /// Distinct decoded textures referenced by prepared draws, including
+    /// any evicted from the cache later in this call.
+    pub image_texture_referenced_bytes: u64,
+    /// All decoded textures still cached after preparation, including idle ones.
+    pub image_cache_bytes: u64,
+    /// Fresh storage buffers for nonempty rounded masks.
+    pub clip_mask_bytes: u64,
+    /// Single empty-mask storage buffer retained from construction.
+    pub noop_clip_mask_bytes: u64,
+    /// Whether any draw referenced that shared buffer this frame.
+    pub used_noop_clip_mask: bool,
+    /// Fresh Slug draw buffers, including uncached fallback geometry.
+    pub slug_draw_bytes: u64,
+    /// Curve, band and index payload written this frame.
+    pub slug_geometry_uploaded_bytes: u64,
+    /// Distinct Slug arena capacities referenced by this frame.
+    pub slug_geometry_resident_bytes: u64,
+}
+
+impl EmbeddedFrameMemory {
+    /// Fresh draw and mask buffers only. Excludes texture and arena capacity.
+    pub fn transient_buffer_bytes(&self) -> u64 {
+        self.triangle_vertex_bytes
+            + self.shadow_vertex_bytes
+            + self.image_vertex_bytes
+            + self.clip_mask_bytes
+            + self.slug_draw_bytes
+    }
+
+    /// Transient allocations plus shared resources referenced once per
+    /// allocation. Cache totals and upload traffic overlap these bytes.
+    pub fn ui_gpu_mem_bytes(&self) -> u64 {
+        self.transient_buffer_bytes()
+            + self.image_texture_referenced_bytes
+            + self.slug_geometry_resident_bytes
+            + if self.used_noop_clip_mask {
+                self.noop_clip_mask_bytes
+            } else {
+                0
+            }
+    }
+}
+
 /// Host-owned GPU and frame entry point (#175). Owns only the UI render
 /// pipeline — no instance, no adapter, no device, no queue, no surface, no
 /// window. Built once against the host's borrowed device, target format, and
@@ -370,31 +430,7 @@ pub struct EmbeddedRenderer {
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
     #[cfg(feature = "slug")]
     slug_text_cache: SlugBlobCache,
-    /// Sum of the triangle-lane vertex buffer sizes (bytes) [`render_into`](Self::render_into)
-    /// created on its most recent call — one `device.create_buffer_init` per
-    /// contiguous triangle-lane run, re-allocated every frame (see that
-    /// method's `make_triangles` closure). `0` before the first call, or
-    /// after a call that drew nothing. Exposed via
-    /// [`last_frame_ui_vertex_bytes`](Self::last_frame_ui_vertex_bytes) for a
-    /// host building a GPU-memory estimate (#263) — it does not include the
-    /// Slug lane's own GPU resources (glyph atlas / path buffers, owned by
-    /// `mikui-vector2d-wgpu`, `slug` feature only) or any driver-level
-    /// allocator overhead.
-    last_frame_ui_vertex_bytes: usize,
-    /// Analytic shadow vertex allocations, separate from triangle vertices.
-    last_frame_shadow_vertex_bytes: u64,
-    /// Sum of [`PreparedSlug::memory_bytes`](mikui_vector2d_wgpu::PreparedSlug::memory_bytes)
-    /// across every Slug-lane draw [`render_into`](Self::render_into) built
-    /// on its most recent call — the Slug-lane counterpart to
-    /// `last_frame_ui_vertex_bytes` above (#263), present only under the
-    /// `slug` feature since that's the only build where `LaneDraw::Slug`
-    /// exists at all.
-    #[cfg(feature = "slug")]
-    last_frame_slug_bytes: usize,
-    #[cfg(feature = "slug")]
-    last_frame_slug_geometry_uploaded_bytes: u64,
-    #[cfg(feature = "slug")]
-    last_frame_slug_geometry_resident_bytes: u64,
+    last_frame_memory: EmbeddedFrameMemory,
     #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
     last_frame_slug_prepare_time: std::time::Duration,
 }
@@ -415,8 +451,14 @@ impl EmbeddedRenderer {
         color_space: EmbeddedColorSpace,
     ) -> Self {
         let clip_mask_bind_group_layout = build_clip_mask_bind_group_layout(device);
-        let noop_clip_mask_bind_group =
-            build_clip_mask_bind_group(device, &clip_mask_bind_group_layout, &[], 1.0, 1.0);
+        let (noop_clip_mask_bind_group, noop_clip_mask_bytes) =
+            build_clip_mask_bind_group_with_size(
+                device,
+                &clip_mask_bind_group_layout,
+                &[],
+                1.0,
+                1.0,
+            );
         let ui_pipeline = build_ui_pipeline_clip_masked(
             device,
             target_format,
@@ -480,14 +522,10 @@ impl EmbeddedRenderer {
             slug_hinting: HintingMode::None,
             #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
-            last_frame_ui_vertex_bytes: 0,
-            last_frame_shadow_vertex_bytes: 0,
-            #[cfg(feature = "slug")]
-            last_frame_slug_bytes: 0,
-            #[cfg(feature = "slug")]
-            last_frame_slug_geometry_uploaded_bytes: 0,
-            #[cfg(feature = "slug")]
-            last_frame_slug_geometry_resident_bytes: 0,
+            last_frame_memory: EmbeddedFrameMemory {
+                noop_clip_mask_bytes,
+                ..Default::default()
+            },
             #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
             last_frame_slug_prepare_time: std::time::Duration::ZERO,
         }
@@ -507,12 +545,14 @@ impl EmbeddedRenderer {
         self.color_space
     }
 
-    /// Sum of the triangle-lane vertex buffer bytes [`render_into`](Self::render_into)
-    /// allocated on its most recent call — see the field doc on
-    /// `last_frame_ui_vertex_bytes` for exactly what this does and does not
-    /// cover. `0` before the first `render_into` call.
+    /// Last call's resource accounting, including current cache capacities.
+    pub fn last_frame_memory(&self) -> EmbeddedFrameMemory {
+        self.last_frame_memory
+    }
+
+    /// Triangle vertex bytes only, zero before the first call or on an empty frame.
     pub fn last_frame_ui_vertex_bytes(&self) -> usize {
-        self.last_frame_ui_vertex_bytes
+        self.last_frame_memory.triangle_vertex_bytes as usize
     }
 
     /// Analytic shadow vertex buffer bytes allocated on the last frame.
@@ -520,28 +560,25 @@ impl EmbeddedRenderer {
     /// Uses actual buffer sizes; excludes clip masks and driver overhead.
     /// Resets to zero on a frame without shadows, including an empty scene.
     pub fn last_frame_shadow_vertex_bytes(&self) -> u64 {
-        self.last_frame_shadow_vertex_bytes
+        self.last_frame_memory.shadow_vertex_bytes
     }
 
-    /// Sum of the Slug-lane GPU buffer bytes [`render_into`](Self::render_into)
-    /// allocated on its most recent call — see the field doc on
-    /// `last_frame_slug_bytes` for exactly what this covers. `0` before the
-    /// first call, or on a frame whose scene drew no Slug glyphs/paths.
+    /// Transient Slug draw buffers, zero before the first call or without Slug draws.
     #[cfg(feature = "slug")]
     pub fn last_frame_slug_bytes(&self) -> usize {
-        self.last_frame_slug_bytes
+        self.last_frame_memory.slug_draw_bytes as usize
     }
 
     /// Curve, band and index bytes written by Slug preparations on the last frame.
     #[cfg(feature = "slug")]
     pub fn last_frame_slug_geometry_uploaded_bytes(&self) -> u64 {
-        self.last_frame_slug_geometry_uploaded_bytes
+        self.last_frame_memory.slug_geometry_uploaded_bytes
     }
 
     /// Allocated bytes of the distinct resident Slug arenas referenced by the last frame.
     #[cfg(feature = "slug")]
     pub fn last_frame_slug_geometry_resident_bytes(&self) -> u64 {
-        self.last_frame_slug_geometry_resident_bytes
+        self.last_frame_memory.slug_geometry_resident_bytes
     }
 
     /// CPU time spent inside Slug adapter preparation on the last frame.
@@ -737,12 +774,7 @@ impl EmbeddedRenderer {
     ) {
         #[cfg(target_arch = "wasm32")]
         let _ = layer_target;
-        // Only the `slug`-gated `SlugAdapter::prepare`/`prepare_path_paints`
-        // calls below touch `queue`; an off-feature build never reaches
-        // them, so the parameter would otherwise go unused.
-        #[cfg(not(feature = "slug"))]
-        let _ = queue;
-
+        self.image_textures.begin_frame();
         #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
         let mut slug_prepare_time = std::time::Duration::ZERO;
         let (target_width, target_height) = target_size;
@@ -799,19 +831,30 @@ impl EmbeddedRenderer {
         #[cfg(not(feature = "slug"))]
         let primitives: &[crate::types::Primitive] = &scene.primitives;
 
-        // Tessellate a contiguous triangle-lane primitive range into one
-        // vertex buffer, or `None` when it yields no geometry — mirrors
-        // `Renderer::render`'s own `make_triangles` closure. Also accumulates
-        // `ui_vertex_bytes` (#263's GPU-memory estimate) into the enclosing
-        // local, committed to `self.last_frame_ui_vertex_bytes` once below —
-        // not written here directly, so this closure stays a plain capture
-        // of locals rather than `self`, next to the `self.slug_adapter`
-        // calls below it in the same loop.
-        let mut ui_vertex_bytes: usize = 0;
-        let mut make_triangles = |range: Range<usize>,
-                                  clip: super::ActiveClip,
-                                  mask: ClipMask,
-                                  transform: Option<crate::types::ActiveTransform>|
+        // Count storage at creation. A prepared group may be cloned across
+        // several draws, and the empty group is shared across frames too.
+        let clip_mask_bytes = std::cell::Cell::new(0);
+        let used_noop_clip_mask = std::cell::Cell::new(false);
+        let prepare_mask = |mask: &ClipMask| {
+            if mask.is_empty() {
+                used_noop_clip_mask.set(true);
+                return self.noop_clip_mask_bind_group.clone();
+            }
+            let (group, bytes) = build_clip_mask_bind_group_with_size(
+                device,
+                &self.clip_mask_bind_group_layout,
+                mask,
+                device_pixel_ratio,
+                device_pixel_ratio_y,
+            );
+            clip_mask_bytes.set(clip_mask_bytes.get() + bytes);
+            group
+        };
+
+        let make_triangles = |range: Range<usize>,
+                              clip: super::ActiveClip,
+                              mask: ClipMask,
+                              transform: Option<crate::types::ActiveTransform>|
          -> Option<LaneDraw> {
             let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
             let triangles = tessellate_primitives_with_scale(
@@ -829,28 +872,12 @@ impl EmbeddedRenderer {
             if vertices.is_empty() {
                 return None;
             }
-            ui_vertex_bytes += vertices.len() * std::mem::size_of::<super::Vertex>();
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("mikui-wgpu Embedded UI Vertices"),
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            // Inlined, not a `self.clip_mask_bind_group(mask)` method call
-            // — see `super::Renderer::render`'s own `make_triangles` for
-            // why (a method call captures all of `self`, conflicting with
-            // this same scope's later `&mut self.slug_text_cache`/
-            // `&mut self.slug_adapter` borrows).
-            let mask_bind_group = if mask.is_empty() {
-                self.noop_clip_mask_bind_group.clone()
-            } else {
-                build_clip_mask_bind_group(
-                    device,
-                    &self.clip_mask_bind_group_layout,
-                    &mask,
-                    device_pixel_ratio,
-                    device_pixel_ratio_y,
-                )
-            };
+            let mask_bind_group = prepare_mask(&mask);
             Some(LaneDraw::Triangles {
                 buffer,
                 vertex_count: vertices.len() as u32,
@@ -971,17 +998,7 @@ impl EmbeddedRenderer {
                         }
                         if let Some(prepared) = prepared {
                             let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
-                            let mask_bind_group = if mask.is_empty() {
-                                self.noop_clip_mask_bind_group.clone()
-                            } else {
-                                build_clip_mask_bind_group(
-                                    device,
-                                    &self.clip_mask_bind_group_layout,
-                                    &mask,
-                                    device_pixel_ratio,
-                                    device_pixel_ratio_y,
-                                )
-                            };
+                            let mask_bind_group = prepare_mask(&mask);
                             lane_draws.push(LaneDraw::Slug(
                                 prepared,
                                 clip_stack.last().copied(),
@@ -1038,17 +1055,7 @@ impl EmbeddedRenderer {
                             slug_prepare_time += prepare_start.elapsed();
                         }
                         if !prepared.is_empty() {
-                            let mask_bind_group = if mask.is_empty() {
-                                self.noop_clip_mask_bind_group.clone()
-                            } else {
-                                build_clip_mask_bind_group(
-                                    device,
-                                    &self.clip_mask_bind_group_layout,
-                                    &mask,
-                                    device_pixel_ratio,
-                                    device_pixel_ratio_y,
-                                )
-                            };
+                            let mask_bind_group = prepare_mask(&mask);
                             lane_draws.extend(prepared.into_iter().map(|draw| {
                                 LaneDraw::Slug(
                                     draw,
@@ -1091,17 +1098,7 @@ impl EmbeddedRenderer {
                             transform_stack.last(),
                         );
                         let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
-                        let mask_bind_group = if mask.is_empty() {
-                            self.noop_clip_mask_bind_group.clone()
-                        } else {
-                            build_clip_mask_bind_group(
-                                device,
-                                &self.clip_mask_bind_group_layout,
-                                &mask,
-                                device_pixel_ratio,
-                                device_pixel_ratio_y,
-                            )
-                        };
+                        let mask_bind_group = prepare_mask(&mask);
                         lane_draws.push(LaneDraw::Image {
                             buffer,
                             bind_group: bind_group.clone(),
@@ -1138,17 +1135,7 @@ impl EmbeddedRenderer {
                         );
                         if let Some(buffer) = shadow_vertex_buffer(device, &vertices) {
                             let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
-                            let mask_bind_group = if mask.is_empty() {
-                                self.noop_clip_mask_bind_group.clone()
-                            } else {
-                                build_clip_mask_bind_group(
-                                    device,
-                                    &self.clip_mask_bind_group_layout,
-                                    &mask,
-                                    device_pixel_ratio,
-                                    device_pixel_ratio_y,
-                                )
-                            };
+                            let mask_bind_group = prepare_mask(&mask);
                             lane_draws.push(LaneDraw::Shadow {
                                 buffer,
                                 vertex_count: vertices.len() as u32,
@@ -1171,17 +1158,7 @@ impl EmbeddedRenderer {
                                 };
                                 let mask =
                                     mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
-                                let mask_bind_group = if mask.is_empty() {
-                                    self.noop_clip_mask_bind_group.clone()
-                                } else {
-                                    build_clip_mask_bind_group(
-                                        device,
-                                        &self.clip_mask_bind_group_layout,
-                                        &mask,
-                                        device_pixel_ratio,
-                                        device_pixel_ratio_y,
-                                    )
-                                };
+                                let mask_bind_group = prepare_mask(&mask);
                                 lane_draws.push(LaneDraw::Backdrop {
                                     backdrop: *backdrop,
                                     transform,
@@ -1247,34 +1224,36 @@ impl EmbeddedRenderer {
                 transform_stack.last().copied(),
             ));
         }
-        self.last_frame_ui_vertex_bytes = ui_vertex_bytes;
-        self.last_frame_shadow_vertex_bytes = lane_draws
-            .iter()
-            .filter_map(|draw| match draw {
-                LaneDraw::Shadow { buffer, .. } => Some(buffer.size()),
-                _ => None,
-            })
-            .sum();
+        let mut memory = EmbeddedFrameMemory {
+            image_texture_allocated_bytes: self.image_textures.allocated_bytes,
+            image_texture_referenced_bytes: self.image_textures.referenced_bytes,
+            image_cache_bytes: self.image_textures.cached_bytes,
+            clip_mask_bytes: clip_mask_bytes.get(),
+            noop_clip_mask_bytes: self.last_frame_memory.noop_clip_mask_bytes,
+            used_noop_clip_mask: used_noop_clip_mask.get(),
+            ..Default::default()
+        };
         #[cfg(feature = "slug")]
-        {
-            let slug_draws = lane_draws.iter().filter_map(|draw| match draw {
-                LaneDraw::Slug(prepared, _, _) => Some(prepared),
-                _ => None,
-            });
-            let mut arenas = std::collections::HashSet::new();
-            self.last_frame_slug_bytes = 0;
-            self.last_frame_slug_geometry_uploaded_bytes = 0;
-            self.last_frame_slug_geometry_resident_bytes = 0;
-            for draw in slug_draws {
-                self.last_frame_slug_bytes += draw.memory_bytes() as usize;
-                self.last_frame_slug_geometry_uploaded_bytes += draw.geometry_uploaded_bytes();
-                if let Some((generation, bytes)) = draw.resident_geometry_arena() {
-                    if arenas.insert(generation) {
-                        self.last_frame_slug_geometry_resident_bytes += bytes;
+        let mut arenas = std::collections::HashSet::new();
+        for draw in &lane_draws {
+            match draw {
+                LaneDraw::Triangles { buffer, .. } => memory.triangle_vertex_bytes += buffer.size(),
+                LaneDraw::Shadow { buffer, .. } => memory.shadow_vertex_bytes += buffer.size(),
+                LaneDraw::Image { buffer, .. } => memory.image_vertex_bytes += buffer.size(),
+                LaneDraw::Backdrop { .. } => {}
+                #[cfg(feature = "slug")]
+                LaneDraw::Slug(draw, _, _) => {
+                    memory.slug_draw_bytes += draw.memory_bytes();
+                    memory.slug_geometry_uploaded_bytes += draw.geometry_uploaded_bytes();
+                    if let Some((generation, bytes)) = draw.resident_geometry_arena() {
+                        if arenas.insert(generation) {
+                            memory.slug_geometry_resident_bytes += bytes;
+                        }
                     }
                 }
             }
         }
+        self.last_frame_memory = memory;
 
         #[cfg(all(feature = "slug", not(target_arch = "wasm32")))]
         {
@@ -2461,7 +2440,7 @@ mod tests {
 
         #[test]
         fn last_frame_ui_vertex_bytes_resets_to_zero_for_an_empty_scene_after_a_nonempty_one() {
-            // `self.last_frame_ui_vertex_bytes = ui_vertex_bytes;` (in
+            // Committing the frame counters (in
             // `render_into`) runs before the `lane_draws.is_empty()` early
             // return, so a call that draws nothing must still clear the
             // previous call's count, not leave it stale.

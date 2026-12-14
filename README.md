@@ -367,12 +367,20 @@ Experience Mik/ui across different platforms and languages:
 ```bash
 cargo run -p components -- button
 cargo run -p components -- resizable
+cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
 ```
 
 The left sidebar switches the preview. Use `--check` to validate a selection
 without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+
+**Native Showcase** — run `cargo run -p native-showcase --locked` to try
+the responsive WGPU Sidebar.
+At 768 logical pixels and wider, the sidebar expands and collapses in the page
+layout. Below 768, it opens as a modal drawer. Use the sidebar button or Ctrl+B / Command+B
+while focus is inside the showcase. Escape, the close button, and a click on
+the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 ```bash
@@ -415,6 +423,10 @@ the HUD `Scene` API. Any visual regression in the HUD pipeline shows up here.
 ```bash
 cargo run -p native-window --release
 ```
+
+On macOS, `MIKUI_APPKIT=1 cargo run --locked -p native-window --release`
+opens a [retained text form in an AppKit-owned window](examples/native-window/README.md).
+The default remains the winit quad.
 
 An isolated owned-app font preference demo uses existing registered SFNT faces,
 with visible **Use plain font** and **Restore authored font** actions:

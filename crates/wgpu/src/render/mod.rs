@@ -743,23 +743,26 @@ pub enum RenderOutcome {
     NeedsReconfigure,
 }
 
-/// 2D UI renderer. Owns the wgpu device, the surface configuration, the
-/// UI pipeline, and the optional multisampled color attachment.
-///
-/// Native-only (winit-owned surface/window) — see
-/// [`embedded::EmbeddedRenderer`] for the host-owned counterpart that also
-/// builds on wasm32, and `mikui_web`'s `webgpu` feature (#277) for the
-/// wasm32 host that drives it against a browser `<canvas>`.
+/// Native renderer for a winit-owned window.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Renderer = SurfaceRenderer<'static, Arc<Window>>;
+
+/// The same renderer with a main-thread lease on an AppKit content view.
+#[cfg(target_os = "macos")]
+pub type AppKitRenderer<'window> =
+    SurfaceRenderer<'window, &'window mikui_native::appkit::AppKitWindow>;
+
+/// Shared native surface configuration, GPU resources and presentation.
+/// The surface drops before the window lease, including during unwinding.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
-pub struct Renderer {
-    /// Held so the surface lifetime stays bound to a real window — the
-    /// `Surface<'static>` we create from `Arc<Window>` borrows the window
-    /// internally.
-    _window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
+pub struct SurfaceRenderer<'window, W> {
+    surface: wgpu::Surface<'window>,
     config: wgpu::SurfaceConfiguration,
     frame: NativeFrame,
+    #[cfg(target_os = "macos")]
+    bounded_drawables: bool,
+    _window: W,
 }
 
 /// GPU state and draw dispatcher for a native window frame. The caller owns
@@ -951,6 +954,71 @@ impl Renderer {
             .create_surface(window.clone())
             .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
 
+        Self::from_surface(window, instance, surface, (width, height), transparent).await
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl<'window> AppKitRenderer<'window> {
+    /// Attach to the retained content view at its current backing extent.
+    /// Call on process main with a visible, nonempty window.
+    #[allow(unsafe_code)]
+    pub fn for_appkit(
+        window: &'window mikui_native::appkit::AppKitWindow,
+    ) -> Result<Self, MikuiError> {
+        use wgpu::rwh::{
+            AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+
+        let view = window.content_view();
+        let [width, height] = view.metrics().backing_size.map(|size| size.round() as u32);
+        if window.is_occluded() || width == 0 || height == 0 {
+            return Err(MikuiError::initialization("AppKit window unavailable"));
+        }
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        // SAFETY: AppKitWindow retains this NSView even after close. The
+        // typed lease ties surface use and destruction to that borrow and
+        // prevents sending the renderer (or its construction) off main.
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::AppKit(AppKitDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::AppKit(AppKitWindowHandle::new(view.as_raw())),
+            })
+        }
+        .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
+        let mut renderer = pollster::block_on(Self::from_surface(
+            window,
+            instance,
+            surface,
+            (width, height),
+            false,
+        ))?;
+        renderer.bounded_drawables = true;
+        enable_drawable_timeout(&renderer.surface);
+        Ok(renderer)
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn drawable_timeout_enabled(&self) -> bool {
+        // SAFETY: sample the live AppKit layer under its HAL lock.
+        let metal = unsafe { self.surface.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+        let layer = metal.render_layer().lock();
+        layer.allowsNextDrawableTimeout()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'window, W> SurfaceRenderer<'window, W> {
+    async fn from_surface(
+        window: W,
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'window>,
+        (width, height): (u32, u32),
+        transparent: bool,
+    ) -> Result<Self, MikuiError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1065,6 +1133,8 @@ impl Renderer {
         );
         Ok(Self {
             _window: window,
+            #[cfg(target_os = "macos")]
+            bounded_drawables: false,
             surface,
             config,
             frame,
@@ -1181,14 +1251,22 @@ impl Renderer {
         };
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.frame.device, &self.config);
+        self.reconfigure();
         self.frame.resize(width, height);
+    }
+
+    fn reconfigure(&self) {
+        self.surface.configure(&self.frame.device, &self.config);
+        #[cfg(target_os = "macos")]
+        if self.bounded_drawables {
+            enable_drawable_timeout(&self.surface);
+        }
     }
 
     /// Override the color this renderer clears to every frame (#549
     /// review — see this struct's own `clear_color` field doc). `color`'s
     /// alpha is ignored (forced opaque) **unless** this renderer was
-    /// constructed with `transparent: true` ([`Self::new`], #558
+    /// constructed with `transparent: true` ([`Renderer::new`], #558
     /// vibrancy review Finding 2) — in which case `color`'s own alpha is
     /// kept as given, so a caller that wants the vibrancy blur to show
     /// through an otherwise-themed clear can pass a `color` with
@@ -1216,7 +1294,7 @@ impl Renderer {
     }
 
     /// Whether this renderer's surface is *really* transparent — the
-    /// `effective_transparent` result [`Self::new`] actually settled
+    /// `effective_transparent` result [`Renderer::new`] actually settled
     /// on, never the raw request a caller may have asked for (#558
     /// vibrancy review round 10, Finding 1). Public, same as
     /// [`Self::set_clear_color`]: a direct consumer of this type (not
@@ -1260,7 +1338,7 @@ impl Renderer {
         drop(view);
         self.frame.queue.present(frame);
         if reconfigure_after_present {
-            self.surface.configure(&self.frame.device, &self.config);
+            self.reconfigure();
         }
         Ok(RenderOutcome::Drawn)
     }
@@ -3240,7 +3318,7 @@ fn vector_path_paints(
 /// wgpu#1168; winit#3644.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-fn enable_presents_with_transaction(surface: &wgpu::Surface<'static>) {
+fn enable_presents_with_transaction(surface: &wgpu::Surface<'_>) {
     // SAFETY: `as_hal` yields the live HAL surface for the current backend; we
     // only read its `CAMetalLayer` and flip one boolean property on it. We do
     // not destroy or alias any wgpu-owned resource, and the returned guard is
@@ -3255,6 +3333,23 @@ fn enable_presents_with_transaction(surface: &wgpu::Surface<'static>) {
                 .setPresentsWithTransaction(true);
         }
     }
+}
+
+// wgpu-hal 30.0.1 Metal ignores acquire_texture's timeout and disables
+// CAMetalLayer's one-second nextDrawable timeout on *every* configure.
+// Restore it for the standalone AppKit loop, including after a suboptimal
+// present. Keep acquisition on main: the HAL also queries NSWindow there.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn enable_drawable_timeout(surface: &wgpu::Surface<'_>) {
+    // SAFETY: the AppKit instance is Metal-only. We mutate only this layer
+    // property under the HAL lock, dropping both guards before acquisition.
+    let metal = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }
+        .expect("AppKit requires a Metal surface");
+    metal
+        .render_layer()
+        .lock()
+        .setAllowsNextDrawableTimeout(true);
 }
 
 /// Shared `DeviceDescriptor` for the windowed [`Renderer`] and the surfaceless
@@ -3632,6 +3727,7 @@ pub(crate) fn build_clip_mask_bind_group_layout(device: &wgpu::Device) -> wgpu::
 /// `len > 0` (the shader's own `clip_mask.len == 0u` early-out in every
 /// consuming shader never reaches a point that would divide by them), so
 /// any value is fine for the common empty-mask case.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_clip_mask_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -3639,6 +3735,18 @@ pub(crate) fn build_clip_mask_bind_group(
     dpr_x: f32,
     dpr_y: f32,
 ) -> wgpu::BindGroup {
+    build_clip_mask_bind_group_with_size(device, layout, entries, dpr_x, dpr_y).0
+}
+
+/// Return the backing storage allocation before the bind group takes
+/// ownership, including the required dummy entry for an empty mask.
+fn build_clip_mask_bind_group_with_size(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    entries: &[ClipMaskEntry],
+    dpr_x: f32,
+    dpr_y: f32,
+) -> (wgpu::BindGroup, u64) {
     let header = ClipMaskHeader {
         len: entries.len() as u32,
         dpr_x,
@@ -3660,14 +3768,15 @@ pub(crate) fn build_clip_mask_bind_group(
         contents: &contents,
         usage: wgpu::BufferUsages::STORAGE,
     });
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("mikui-wgpu Clip Mask Bind Group"),
         layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 0,
             resource: buffer.as_entire_binding(),
         }],
-    })
+    });
+    (bind_group, buffer.size())
 }
 
 /// The #511 clip-masked counterpart to [`build_ui_pipeline`] — same shader

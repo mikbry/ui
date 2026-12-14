@@ -183,34 +183,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return navigation_menu::run();
     }
 
-    let app = match mikui::Mikui::new() {
-        Ok(app) => app.child(showcase_root()),
-        Err(e) => {
-            eprintln!("Failed to create app: {}", e);
-            return Err(Box::<dyn std::error::Error>::from(e.to_string()));
-        }
-    };
-
-    // #569: a real, visible toggle control alongside F6 below — F6 alone
-    // was discoverable only via a line printed to this binary's own
-    // console log, which a user looking at just the window never sees.
-    // Native-showcase-only: `Button::on_press` is a plain `Fn()` with no
-    // `RuntimeCtx` to signal through, so the handler sets this shared
-    // flag instead (see `Mikui::theme_toggle_flag`'s doc for the full
-    // why), and only the wgpu backend has a live theme to flip — adding
-    // this to `showcase-common`'s shared tree would give console-showcase
-    // and web-showcase a button with nothing to do. A root-level sibling
-    // of the page's `ScrollArea` (appended here, after that scrollable
-    // tree is already built) rather than a header child, so it stays
-    // pinned on screen instead of scrolling away with the content.
+    let app = mikui::Mikui::new()?;
     let theme_toggle_flag = app.theme_toggle_flag();
-    let app = app.child(
-        View::new().class("border-t px-4 py-2").child(
-            Button::new("Toggle theme")
-                .variant(ButtonVariant::Outline)
-                .on_press(move || theme_toggle_flag.set(true)),
-        ),
-    );
+    let navigation = mikui_core::components::MenuList::new()
+        .class("w-full")
+        .item("Overview")
+        .item("Components")
+        .item("Settings")
+        .on_select(|index| println!("Navigation item {} activated", index + 1));
+    let content = View::new()
+        .class("flex flex-col flex-1")
+        .child(showcase_root())
+        .child(
+            View::new().class("border-t px-4 py-2").child(
+                Button::new("Toggle theme")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move || theme_toggle_flag.set(true)),
+            ),
+        );
+    let app = app.with_sidebar(mikui::WgpuSidebar::new("Navigation", navigation, content));
 
     #[cfg(feature = "slug")]
     let app = {

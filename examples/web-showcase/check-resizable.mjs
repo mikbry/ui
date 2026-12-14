@@ -582,7 +582,9 @@ async function run() {
       !handle(horizontal).hasPointerCapture(inputEvents.findLast(event => event.type === 'pointerdown').id)`));
     await mouse('mouseReleased', left);
     await evaluate('document.body.append(horizontal); handle(horizontal).focus()');
-    await key('Home');
+    // Home on a disposed handle scrolls the catalogue during the next click.
+    // Use the same key that moved the live separator above.
+    await key('ArrowRight');
     assert.equal(await value(), lastValue, 'disposed separator has no keyboard listener');
     await evaluate(`horizontal.remove(); document.querySelector('#resizable-preview summary').focus()`);
     const {x, y} = await evaluate(`(() => {
