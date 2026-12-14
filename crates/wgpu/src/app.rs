@@ -239,6 +239,8 @@ pub struct WgpuApp {
     /// redraws forever.
     #[cfg(not(target_arch = "wasm32"))]
     first_paint_skip_retries: u8,
+    #[cfg(not(target_arch = "wasm32"))]
+    presented_frame_count: u64,
     /// Resize-active redraw pump (#99). Armed to [`RESIZE_REDRAW_PUMP_TICKS`]
     /// on `Resized` + `ScaleFactorChanged`; `about_to_wait` requests redraws
     /// while armed, and successful `RenderOutcome::Drawn` frames decrement it
@@ -925,6 +927,8 @@ impl WgpuApp {
             first_paint_pending: true,
             #[cfg(not(target_arch = "wasm32"))]
             first_paint_skip_retries: FIRST_PAINT_MAX_SKIP_RETRIES,
+            #[cfg(not(target_arch = "wasm32"))]
+            presented_frame_count: 0,
             #[cfg(not(target_arch = "wasm32"))]
             resize_redraw_pending: 0,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1644,6 +1648,12 @@ impl WgpuApp {
         self.state.as_ref().map(|s| &s.renderer)
     }
 
+    /// Number of frames submitted and presented by this app's native window.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn presented_frame_count(&self) -> u64 {
+        self.presented_frame_count
+    }
+
     /// Register a GPU texture the host already created on this app's own
     /// [`WgpuApp::renderer`] device/queue — "already in VRAM" (#196) —
     /// returning the handle an `mikui_core::components::Image::from_texture`
@@ -2351,6 +2361,7 @@ impl WgpuApp {
     fn handle_render_outcome_for_redraw(&mut self, outcome: RenderOutcome) -> bool {
         match outcome {
             RenderOutcome::Drawn => {
+                self.presented_frame_count += 1;
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
                 false
@@ -12348,6 +12359,24 @@ mod tests {
             "a Drawn frame does not force another redraw"
         );
         assert!(!app.first_paint_pending, "first paint succeeded");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_drawn_outcomes_count_as_presented_frames() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert_eq!(app.presented_frame_count(), 0);
+        for (outcome, frames) in [
+            (RenderOutcome::Skipped, 0),
+            (RenderOutcome::NeedsReconfigure, 0),
+            (RenderOutcome::Drawn, 1),
+            (RenderOutcome::Skipped, 1),
+            (RenderOutcome::NeedsReconfigure, 1),
+            (RenderOutcome::Drawn, 2),
+        ] {
+            app.handle_render_outcome_for_redraw(outcome);
+            assert_eq!(app.presented_frame_count(), frames, "{outcome:?}");
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
