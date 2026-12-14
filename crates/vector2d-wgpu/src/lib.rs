@@ -383,7 +383,8 @@ fn fill_rule_code(rule: FillRule) -> u32 {
 #[derive(Debug, Clone, Copy, Pod, Zeroable, PartialEq)]
 pub(crate) struct GpuViewport {
     size: [f32; 2],
-    _pad: [f32; 2],
+    glyph_start: u32,
+    _pad: u32,
 }
 
 #[cfg(test)]
@@ -930,40 +931,54 @@ impl SlugAdapter {
     ) -> Option<PreparedSlug> {
         let geometry::UploadedBatch {
             geometry,
-            mut glyphs,
+            glyphs,
             instance_count,
             paint,
             uploaded_bytes,
+            layout,
             arena,
         } = batch?;
+        // Both bindings start at zero, avoiding device-specific offset padding.
         let viewport = GpuViewport {
             size: viewport_px,
-            _pad: [0.0, 0.0],
+            glyph_start: u32::from(layout.glyphs.start != 0),
+            _pad: 0,
         };
-        let viewport_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mikui-vector2d-wgpu Slug Viewport"),
-            contents: bytemuck::bytes_of(&viewport),
-            usage: wgpu::BufferUsages::UNIFORM,
+        let separate_viewport = (layout.glyphs.start == 0).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mikui-vector2d-wgpu Slug Viewport"),
+                contents: bytemuck::bytes_of(&viewport),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
         });
 
-        // The frame storage binding holds drawn glyphs, their coverage-only
-        // borders, then paint words.
-        let glyph_buffer = if paint.is_empty() {
-            storage_buffer(device, "Slug Instances and Paint", &glyphs)
-        } else {
-            let paint_start = glyphs.len() * geometry::GLYPH_WORDS;
-            for glyph in &mut glyphs {
-                if glyph.gradient_base != 0 {
-                    glyph.gradient_base += paint_start as u32;
-                }
+        let glyph_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Slug Instances and Paint"),
+            size: layout.bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        {
+            // Write directly to the new allocation without concatenating
+            // glyphs and gradient words into a second CPU vector.
+            let mut mapped = glyph_buffer
+                .get_mapped_range_mut(..)
+                .expect("mapped at creation");
+            if separate_viewport.is_none() {
+                mapped
+                    .slice(..layout.glyphs.start)
+                    .copy_from_slice(bytemuck::bytes_of(&viewport));
             }
-            let mut words = Vec::with_capacity((paint_start + paint.len()).next_multiple_of(4));
-            words.extend_from_slice(bytemuck::cast_slice(&glyphs));
-            words.extend_from_slice(&paint);
-            // The shader reads the binding as vec4<u32>.
-            words.resize(words.len().next_multiple_of(4), 0);
-            storage_buffer(device, "Slug Instances and Paint", &words)
-        };
+            mapped
+                .slice(layout.glyphs)
+                .copy_from_slice(bytemuck::cast_slice(&glyphs));
+            if !paint.is_empty() {
+                mapped
+                    .slice(layout.paint)
+                    .copy_from_slice(bytemuck::cast_slice(&paint));
+            }
+        }
+        glyph_buffer.unmap();
         let [curves, bands, indices] = geometry;
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -972,7 +987,11 @@ impl SlugAdapter {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: viewport_buffer.as_entire_binding(),
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: separate_viewport.as_ref().unwrap_or(&glyph_buffer),
+                        offset: 0,
+                        size: wgpu::BufferSize::new(size_of::<GpuViewport>() as u64),
+                    }),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -995,7 +1014,7 @@ impl SlugAdapter {
 
         Some(PreparedSlug {
             instance_count,
-            memory_bytes: viewport_buffer.size()
+            memory_bytes: separate_viewport.as_ref().map_or(0, wgpu::Buffer::size)
                 + glyph_buffer.size()
                 + if arena.is_some() {
                     0
@@ -1006,7 +1025,8 @@ impl SlugAdapter {
             arena,
             resources: PreparedResources::Slug {
                 bind_group,
-                _buffers: [viewport_buffer, curves, bands, indices, glyph_buffer],
+                _viewport: separate_viewport,
+                _buffers: [curves, bands, indices, glyph_buffer],
             },
         })
     }
@@ -1083,7 +1103,8 @@ pub struct PreparedSlug {
 enum PreparedResources {
     Slug {
         bind_group: wgpu::BindGroup,
-        _buffers: [wgpu::Buffer; 5],
+        _viewport: Option<wgpu::Buffer>,
+        _buffers: [wgpu::Buffer; 4],
     },
     Quadratic(quadratic_stroke::Draw),
 }
