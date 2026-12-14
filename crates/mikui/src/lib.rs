@@ -565,5 +565,7 @@ pub mod prelude {
     pub use crate::Mikui;
     #[cfg(all(feature = "wgpu", feature = "slug"))]
     pub use crate::{CompositeTextSystem, FontId};
+    #[cfg(feature = "console")]
+    pub use mikui_console::ConsoleResizable;
     pub use mikui_core::prelude::*;
 }

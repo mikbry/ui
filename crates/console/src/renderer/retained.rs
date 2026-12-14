@@ -189,7 +189,10 @@ fn append_command(output: &mut String, command: impl Command) {
         .expect("encoding a terminal command into a String cannot fail");
 }
 
-fn visible_spans(spans: &[StyledContent<String>], columns: u16) -> Vec<StyledContent<String>> {
+pub(crate) fn visible_spans(
+    spans: &[StyledContent<String>],
+    columns: u16,
+) -> Vec<StyledContent<String>> {
     // Segment the complete row so a combining sequence or ZWJ cluster split
     // across style runs still clips as one glyph. Its first scalar owns style.
     let mut text = String::new();

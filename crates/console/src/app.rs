@@ -144,6 +144,14 @@ impl ConsoleApp {
             .map(|(_, page)| *page)
     }
 
+    pub(crate) fn set_scroll_page(&mut self, area: NodeId, page: usize) {
+        if let Some(current) = self.page_for_mut(area) {
+            *current = page;
+        } else {
+            self.scroll_pages.push((area, page));
+        }
+    }
+
     fn page_for_mut(&mut self, area: NodeId) -> Option<&mut usize> {
         self.scroll_pages
             .iter_mut()
