@@ -1,3 +1,4 @@
+pub mod data_table;
 #[cfg(feature = "web")]
 mod menubar;
 

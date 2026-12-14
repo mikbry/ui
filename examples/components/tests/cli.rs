@@ -38,9 +38,20 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         );
     }
 
+    let output = run(&["--check", "data-table"]);
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "Component preview ready: data-table"
+    );
+
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
+    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n"));
     let layout = list.split_once("Layout\n").unwrap().1;
     assert!(layout
         .lines()

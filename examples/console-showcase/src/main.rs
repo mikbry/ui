@@ -1,3 +1,4 @@
+mod data_table;
 mod navigation_menu;
 mod resizable;
 mod sidebar;
@@ -5,6 +6,9 @@ mod sidebar;
 use showcase_common::create_showcase_ui;
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--data-table") {
+        return data_table::run();
+    }
     if std::env::args().any(|arg| arg == "--navigation-menu") {
         return navigation_menu::run();
     }

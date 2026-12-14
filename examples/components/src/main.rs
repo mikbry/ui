@@ -1,6 +1,11 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod catalogue;
 #[cfg(not(target_arch = "wasm32"))]
+mod data_table;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../showcase-common/src/data_table.rs"]
+pub mod payments;
+#[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -39,6 +44,9 @@ mod desktop {
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
             self.app.window_event(event_loop, id, event);
+            if let Err(error) = self.catalogue.sync(&mut self.app) {
+                eprintln!("Could not update Data Table: {error}");
+            }
             if redraw && self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() {
                 if let Some(remaining) = &mut self.smoke_redraws {
                     *remaining -= 1;
@@ -71,7 +79,7 @@ mod desktop {
         }
     }
 
-    fn renderer(core: mikui_core::components::Mikui) -> Result<WgpuApp, Box<dyn Error>> {
+    pub(super) fn renderer(core: mikui_core::components::Mikui) -> Result<WgpuApp, Box<dyn Error>> {
         let app = Mikui::from_core(core)?.with_theme_toggle(true);
         #[cfg(feature = "slug")]
         let app = {

@@ -367,6 +367,7 @@ Experience Mik/ui across different platforms and languages:
 ```bash
 cargo run -p components -- button
 cargo run -p components -- resizable
+cargo run -p components -- data-table
 cargo run -p components -- --list
 cargo run -p components -- --check button
 ```
@@ -377,6 +378,7 @@ without a window or GPU. The catalogue uses the shared shadcn parity recipes.
 **Console Showcase** - Terminal UI with crossterm
 ```bash
 cargo run --bin console-showcase
+cargo run -p console-showcase --bin console-showcase -- --data-table
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

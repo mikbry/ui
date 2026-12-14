@@ -16,6 +16,7 @@ pub struct Entry {
 enum Preview {
     Recipe(fn() -> View),
     Resizable,
+    DataTable,
 }
 
 struct Group {
@@ -71,6 +72,11 @@ static GROUPS: &[Group] = &[
         entries: &[
             recipe!("badge", "Badge", badges),
             recipe!("table", "Table", table),
+            Entry {
+                id: "data-table",
+                label: "Data Table",
+                preview: Preview::DataTable,
+            },
         ],
     },
     Group {
@@ -104,6 +110,7 @@ pub fn listing() -> String {
 
 pub struct Catalogue {
     body: NodeId,
+    data_table: Option<crate::data_table::Preview>,
     navigation: Vec<(&'static Entry, NodeId)>,
     preview: Option<(&'static Entry, NodeId)>,
 }
@@ -148,8 +155,18 @@ impl Catalogue {
                 body,
                 navigation,
                 preview: None,
+                data_table: None,
             },
         ))
+    }
+
+    pub fn sync(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
+        if let Some(table) = self.data_table.as_mut() {
+            if table.sync(&mut app.core().unwrap().borrow_mut())? {
+                app.request_redraw();
+            }
+        }
+        Ok(())
     }
 
     pub fn select(
@@ -178,6 +195,7 @@ impl Catalogue {
                 .lower_to_tree(tree, content, &registry)?;
             (preview, content)
         };
+        let mut data_table = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
                 let mut core = core.borrow_mut();
@@ -185,6 +203,11 @@ impl Catalogue {
                 recipe()
                     .lower_to_tree(core.tree_mut(), content, &registry)
                     .map(|_| ())
+                    .map_err(Into::into)
+            }
+            Preview::DataTable => {
+                crate::data_table::Preview::mount(&mut core.borrow_mut(), content)
+                    .map(|table| data_table = Some(table))
                     .map_err(Into::into)
             }
             Preview::Resizable => crate::resizable::mount(app, content),
@@ -196,6 +219,7 @@ impl Catalogue {
             tree.remove_node(preview);
             return Err(error);
         }
+        self.data_table = data_table;
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
             tree.remove_node(node);
