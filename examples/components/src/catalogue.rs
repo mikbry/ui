@@ -3,6 +3,7 @@ use mikui_core::headless::{ButtonVariant, TextVariant};
 use mikui_runtime::{ClassParseError, NodeId};
 use mikui_wgpu::WgpuApp;
 use std::error::Error;
+use std::rc::Rc;
 
 const NAV_BUTTON: &str = "w-48";
 const CURRENT_BUTTON: &str = "w-48 bg-accent text-accent-foreground";
@@ -16,6 +17,12 @@ pub struct Entry {
 enum Preview {
     Recipe(fn() -> View),
     Resizable,
+    Toast,
+}
+
+pub enum Event {
+    Select(&'static Entry),
+    ShowToast(NodeId),
 }
 
 struct Group {
@@ -78,6 +85,11 @@ static GROUPS: &[Group] = &[
         entries: &[
             recipe!("alert", "Alert", alerts),
             recipe!("skeleton", "Skeleton", skeletons),
+            Entry {
+                id: "toast",
+                label: "Toast",
+                preview: Preview::Toast,
+            },
         ],
     },
 ];
@@ -104,14 +116,15 @@ pub fn listing() -> String {
 
 pub struct Catalogue {
     body: NodeId,
+    pub toast_mount: Option<NodeId>,
+    send: Rc<dyn Fn(Event)>,
     navigation: Vec<(&'static Entry, NodeId)>,
     preview: Option<(&'static Entry, NodeId)>,
 }
 
 impl Catalogue {
-    pub fn build(
-        on_select: impl Fn(&'static Entry) + Clone + 'static,
-    ) -> Result<(Mikui, Self), ClassParseError> {
+    pub fn build(send: impl Fn(Event) + 'static) -> Result<(Mikui, Self), ClassParseError> {
+        let send: Rc<dyn Fn(Event)> = Rc::new(send);
         let mut core = Mikui::new();
         let registry = core.registry().clone();
         let tree = core.tree_mut();
@@ -132,11 +145,11 @@ impl Catalogue {
                 .lower_to_tree(tree, category, &registry)?;
 
             for entry in group.entries {
-                let on_select = on_select.clone();
+                let send = Rc::clone(&send);
                 let node = Button::new(entry.label)
                     .variant(ButtonVariant::Ghost)
                     .class(NAV_BUTTON)
-                    .on_press(move || on_select(entry))
+                    .on_press(move || send(Event::Select(entry)))
                     .lower_to_tree(tree, category, &registry)?;
                 navigation.push((entry, node));
             }
@@ -146,6 +159,8 @@ impl Catalogue {
             core,
             Self {
                 body,
+                toast_mount: None,
+                send,
                 navigation,
                 preview: None,
             },
@@ -178,6 +193,7 @@ impl Catalogue {
                 .lower_to_tree(tree, content, &registry)?;
             (preview, content)
         };
+        let mut toast_mount = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
                 let mut core = core.borrow_mut();
@@ -188,6 +204,11 @@ impl Catalogue {
                     .map_err(Into::into)
             }
             Preview::Resizable => crate::resizable::mount(app, content),
+            Preview::Toast => {
+                let send = Rc::clone(&self.send);
+                crate::toast::mount(app, content, move |mount| send(Event::ShowToast(mount)))
+                    .map(|mount| toast_mount = Some(mount))
+            }
         };
 
         let mut core = core.borrow_mut();
@@ -196,6 +217,7 @@ impl Catalogue {
             tree.remove_node(preview);
             return Err(error);
         }
+        self.toast_mount = toast_mount;
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
             tree.remove_node(node);
@@ -253,7 +275,9 @@ mod tests {
         let core = Rc::clone(app.core().unwrap());
         core.borrow().tree().actions().fire(hit.action.unwrap());
         let (_, previous) = catalogue.preview.unwrap();
-        let next = selection.take().unwrap();
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
         assert_eq!(next.id, "resizable");
         assert!(catalogue.select(&mut app, next).unwrap());
         assert!(core.borrow().tree().get(previous).is_none());
@@ -262,6 +286,56 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn toast_button_and_late_events_are_scoped_to_the_current_preview() {
+        let event = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&event);
+        let (core, mut catalogue) = Catalogue::build(move |e| sent.set(Some(e))).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let entry = find("toast").unwrap();
+        catalogue.select(&mut app, entry).unwrap();
+        assert!(app.update_frame());
+        let mount = catalogue.toast_mount.unwrap();
+        let owner = app.toast_stack(mount).unwrap();
+        assert_eq!(owner.layout().hit_regions.len(), 6);
+        assert!(owner.next_deadline().is_some());
+        {
+            let core = app.core().unwrap().borrow();
+            let action = app
+                .hit_test_entries()
+                .iter()
+                .find_map(|hit| match &core.tree().get(hit.node)?.kind {
+                    mikui_runtime::NodeKind::Button(button) if button.label == "Show toast" => {
+                        hit.action
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            core.tree().actions().fire(action);
+        }
+        let Event::ShowToast(id) = event.take().unwrap() else {
+            panic!("expected toast")
+        };
+        assert_eq!(id, mount);
+        crate::toast::show(&mut app, id);
+        assert!(app.update_frame());
+        assert_eq!(app.toast_stack(id).unwrap().stack().active().len(), 3);
+
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        assert!(app.update_frame());
+        assert!(app.toast_stack(id).is_none());
+        catalogue.select(&mut app, entry).unwrap();
+        assert!(app.update_frame());
+        crate::toast::show(&mut app, id);
+        assert!(!app.update_frame());
+        let new_mount = catalogue.toast_mount.unwrap();
+        assert_ne!(new_mount, id);
+        assert_eq!(
+            app.toast_stack(new_mount).unwrap().stack().active().len(),
+            2
+        );
     }
 
     #[test]
