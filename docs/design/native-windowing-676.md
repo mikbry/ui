@@ -224,6 +224,14 @@ edits belonging to a retired owner. Unknown provenance must not be
 relabelled as current focus; document any recovery/reset limitation.
 Real compositor traces must prove this model before claiming a fence.
 
+The [opt-in Linux probe and trace](../../examples/wayland-ime-probe/README.md)
+exercise this boundary on headless Sway with a separate scripted
+input-method-v2 client. The probe resolves real text-input-v3 serials before
+queueing and checks ownership again at the Mikui edit model. It records
+the two transfer paths, a negative control, delayed same-session edits,
+leave/reenter and atomic edits on two seats. The production winit path
+still loses this provenance.
+
 ## Fallback and migration gates
 
 Keep winit as the production compatibility adapter for Windows, X11 and
@@ -241,7 +249,7 @@ conformance until its protocol adapter passes the proof.
 | G1: dependency/ABI | Standalone native window/input graph contains no `objc2` on arm64 and Intel; audited selector ledger and architecture tests | Existing menu/tray graph checked; new backend pending |
 | G2: isolated prototype | Small opt-in WGPU window using this interface and borrowed-device renderer; owned-loop and host-loop modes; explicit teardown | Partial: standalone first-frame/surface lease proof; bounded resize fixture below awaits visible native execution; host-loop and renderer embedding pending |
 | G3: physical macOS | Matrix below on unlocked Apple Silicon and Intel hardware, oldest supported deployment OS and current OS | Pending |
-| G4: session fence | Deterministic queued-batch tests plus real Wayland compositor/input-method trace | Pending |
+| G4: session fence | Deterministic queued-batch tests plus real Wayland compositor/input-method trace | [Isolated Sway proof](../../examples/wayland-ime-probe/README.md#observed-trace) passed on two headless seats. Production migration remains in G5. |
 | G5: migration | Adapter parity on macOS/Windows/X11/Wayland, host embedding, documented rollout/rollback; review before changing defaults | Pending |
 
 For G1, isolate winit from the native-only macOS graph, including feature
