@@ -92,8 +92,14 @@ impl Row {
     }
 }
 
+// Body and the document element represent lost focus during removal.
+fn focused_control(root: &Element) -> Option<Element> {
+    crate::live_update::focused_element(root)
+        .filter(|f| f.is_connected() && f.tag_name() != "BODY" && f.tag_name() != "HTML")
+}
+
 // Both operations can synchronously dispatch blur and focusout in Chrome.
-enum FocusLoss {
+enum RowEffect {
     Remove(Element),
     Disable(HtmlButtonElement),
 }
@@ -111,42 +117,43 @@ struct Projection {
     // Chrome temporarily reports body as activeElement.
     recovery: Option<Vec<ToastId>>,
     focusing: bool,
-    losing_focus: bool,
+    applying_effect: bool,
     disposed: bool,
 }
 
 impl Projection {
     fn sync(projection: &Rc<RefCell<Self>>) -> Result<(), JsValue> {
+        // Commit each transition, even if a blur handler immediately
+        // marks a new arrival read or changes the nearest deadline.
+        let retired = {
+            let mut p = projection.borrow_mut();
+            if p.disposed {
+                return Ok(());
+            }
+            p.schedule()?;
+            p.announcer.reconcile()?
+        };
+        for entry in retired {
+            entry.remove();
+        }
         loop {
             let effect = {
                 let mut p = projection.borrow_mut();
-                if p.disposed {
-                    return Ok(());
-                }
-                // Commit each transition, even if a blur handler immediately
-                // marks a new arrival read or changes the nearest deadline.
-                p.schedule()?;
-                p.announcer.sync()?;
                 // Only the outer pass reconciles rows after blur dispatch.
-                if p.losing_focus {
+                if p.disposed || p.applying_effect {
                     return Ok(());
                 }
                 let Some(effect) = p.reconcile()? else { break };
-                p.losing_focus = true;
+                p.applying_effect = true;
                 effect
             };
             match effect {
-                FocusLoss::Remove(row) => row.remove(),
-                FocusLoss::Disable(button) => button.set_disabled(true),
+                RowEffect::Remove(row) => row.remove(),
+                RowEffect::Disable(button) => button.set_disabled(true),
             }
             let mut p = projection.borrow_mut();
-            p.losing_focus = false;
-            if p.root
-                .owner_document()
-                .unwrap()
-                .active_element()
-                .is_some_and(|f| f.tag_name() != "BODY" && f.tag_name() != "HTML")
-            {
+            p.applying_effect = false;
+            if p.recovery.is_some() && focused_control(&p.root).is_some() {
                 // A blur handler explicitly redirected focus.
                 p.recovery = None;
             }
@@ -154,7 +161,7 @@ impl Projection {
         Self::flush_focus(projection)
     }
 
-    fn reconcile(&mut self) -> Result<Option<FocusLoss>, JsValue> {
+    fn reconcile(&mut self) -> Result<Option<RowEffect>, JsValue> {
         let active = {
             let stack = self.stack.borrow();
             let active = stack.active();
@@ -164,7 +171,7 @@ impl Projection {
                 active.to_vec()
             }
         };
-        let focused = self.root.owner_document().unwrap().active_element();
+        let focused = focused_control(&self.root);
         let focused_row = self
             .rows
             .iter()
@@ -191,21 +198,23 @@ impl Projection {
                     self.recovery = Some(order.into_iter().map(|i| self.rows[i].id).collect());
                 }
                 if toast.is_none() {
-                    return Ok(Some(FocusLoss::Remove(self.rows.remove(index).root)));
+                    return Ok(Some(RowEffect::Remove(self.rows.remove(index).root)));
                 }
                 if let Some(button) = disable.filter(|b| !b.disabled()) {
-                    return Ok(Some(FocusLoss::Disable(button.clone())));
+                    return Ok(Some(RowEffect::Disable(button.clone())));
                 }
             }
         }
-        self.rows.retain(|row| {
-            if active.iter().any(|t| t.id == row.id) {
-                true
-            } else {
-                row.root.remove();
-                false
-            }
-        });
+        // Focus tells us where to recover, never whether removal can call
+        // back into the owner. Commit the ID change, release the borrow and
+        // recompute from the live stack after each synchronous DOM effect.
+        if let Some(index) = self
+            .rows
+            .iter()
+            .position(|row| !active.iter().any(|t| t.id == row.id))
+        {
+            return Ok(Some(RowEffect::Remove(self.rows.remove(index).root)));
+        }
         for (index, toast) in active.iter().rev().enumerate() {
             if !self.rows.iter().any(|row| row.id == toast.id) {
                 let row = Row::new(&self.root, toast)?;
@@ -217,9 +226,18 @@ impl Projection {
             let row = &self.rows[index];
             row.message.set_hidden(toast.minimised);
             row.compact.set_hidden(!toast.minimised);
-            row.read.set_disabled(self.disabled || toast.read);
-            row.minimise.set_disabled(self.disabled);
-            row.dismiss.set_disabled(self.disabled);
+            for (button, disabled) in [
+                (&row.read, self.disabled || toast.read),
+                (&row.minimise, self.disabled),
+                (&row.dismiss, self.disabled),
+            ] {
+                if disabled && !button.disabled() {
+                    return Ok(Some(RowEffect::Disable(button.clone())));
+                }
+                if !disabled && button.disabled() {
+                    button.set_disabled(false);
+                }
+            }
             let expanded = if toast.minimised { "false" } else { "true" };
             if row.minimise.get_attribute("aria-expanded").as_deref() != Some(expanded) {
                 row.minimise.set_text_content(Some(if toast.minimised {
@@ -271,15 +289,9 @@ impl Projection {
                 let Some(target) = target else { break };
                 target.focus()?;
                 let p = projection.borrow();
-                let focused = p.root.owner_document().unwrap().active_element();
-                // A host may deliberately focus another control. Body (or a
-                // detached target) instead means focus was lost during recovery.
-                let redirected = focused.as_ref().is_some_and(|f| {
-                    f != target.as_ref()
-                        && f.tag_name() != "BODY"
-                        && f.tag_name() != "HTML"
-                        && f.is_connected()
-                });
+                let redirected = focused_control(&p.root)
+                    .as_ref()
+                    .is_some_and(|f| f != target.as_ref());
                 if redirected || p.recovery_target().as_ref() == Some(&target) {
                     break;
                 }
@@ -317,7 +329,7 @@ impl Projection {
             {
                 return false;
             }
-            let focused = self.root.owner_document().unwrap().active_element();
+            let focused = focused_control(&self.root);
             self.rows
                 .iter()
                 .find(|row| {
@@ -402,7 +414,7 @@ impl WebToastStack {
                 viewport: None,
                 recovery: None,
                 focusing: false,
-                losing_focus: false,
+                applying_effect: false,
                 disposed: false,
             })),
             listeners: Vec::new(),
@@ -449,25 +461,26 @@ impl WebToastStack {
 
 impl Drop for WebToastStack {
     fn drop(&mut self) {
-        let (root, focus_return) = {
+        let (root, log, focus_return) = {
             // An in-flight timeout or action may still hold the projection.
             let mut p = self.projection.borrow_mut();
             p.disposed = true;
             p.recovery = None;
             p.viewport.take();
-            p.announcer.log.remove();
-            (p.root.clone(), p.focus_return.clone())
+            (
+                p.root.clone(),
+                p.announcer.log.clone(),
+                p.focus_return.clone(),
+            )
         };
         for (name, callback) in &self.listeners {
             let _ =
                 root.remove_event_listener_with_callback(name, callback.as_ref().unchecked_ref());
         }
-        let contained_focus = root
-            .owner_document()
-            .and_then(|d| d.active_element())
-            .is_some_and(|f| root.contains(Some(&f)));
+        log.remove();
+        let contained_focus = focused_control(&root).is_some_and(|f| root.contains(Some(&f)));
         root.remove();
-        if contained_focus && focus_return.is_connected() {
+        if contained_focus && focus_return.is_connected() && focused_control(&root).is_none() {
             let _ = focus_return.focus();
         }
     }

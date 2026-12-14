@@ -54,12 +54,18 @@ even inside a transformed or clipped container. It remains a DOM descendant
 of the mount, preserving local styles and Tab order.
 
 New messages leave focus in place. Escape dismisses the focused row.
-Removing that row focuses a surviving Dismiss button or the return control.
+Removing that row focuses a surviving Dismiss button or the return control,
+including when the viewport lives inside an open or closed shadow root.
 A blur handler can inspect the stack, push another notification, redirect
 focus or drop the mount. The owner reconciles any changes after blur returns.
 A separate polite log announces unread additions in push order. Dropping
 or replacing the mount releases the timer, listeners, rows and log, and
-invalidates cloned handles. The [grouped showcase](../../examples/web-showcase/README.md)
+invalidates cloned handles. Clearing a surface also retires mounts created by
+blur inside a departing child, even if the child is later reattached. A mount
+created at the live root survives `WebRenderer::clear`. An explicit
+`Mikui::mount` replaces the whole surface.
+
+The [grouped showcase](../../examples/web-showcase/README.md)
 uses `Mikui::new_in` to give this example an independent mount surface.
 
 ## Owned Dropdown action menu (#597)

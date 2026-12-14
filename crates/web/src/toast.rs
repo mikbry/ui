@@ -74,18 +74,19 @@ impl ToastAnnouncer {
     /// changes and repeated syncs never rewrite an existing entry. Removed IDs
     /// are pruned silently, bounding retained DOM to the active stack size.
     pub fn sync(&mut self) -> Result<(), JsValue> {
+        for entry in self.reconcile()? {
+            entry.remove();
+        }
+        Ok(())
+    }
+
+    // Return obsolete nodes so the interactive owner can release its
+    // projection borrow before removal dispatches synchronous host callbacks.
+    fn reconcile(&mut self) -> Result<Vec<Element>, JsValue> {
         if !self.log.is_connected() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let stack = self.stack.borrow();
-        self.entries.retain(|(id, entry)| {
-            if stack.active().iter().any(|toast| toast.id == *id) {
-                true
-            } else {
-                entry.remove();
-                false
-            }
-        });
         let document = self.log.owner_document().unwrap();
         for toast in stack.active() {
             if self.entries.iter().any(|(id, _)| *id == toast.id) {
@@ -105,7 +106,13 @@ impl ToastAnnouncer {
             // Remember read IDs too, without adding them to the live region.
             self.entries.push((toast.id, entry));
         }
-        Ok(())
+        Ok(self
+            .entries
+            .extract_if(.., |(id, _)| {
+                !stack.active().iter().any(|toast| toast.id == *id)
+            })
+            .map(|(_, entry)| entry)
+            .collect())
     }
 }
 

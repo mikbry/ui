@@ -101,7 +101,7 @@ impl Mikui {
 
     fn mount_with_capture(self, retain_controls: bool) -> Result<crate::DomMount, JsValue> {
         // Clear the loading message
-        self.app.borrow().renderer().clear();
+        self.app.borrow().renderer().clear_for_mount();
 
         self.app.borrow().mount()?;
 

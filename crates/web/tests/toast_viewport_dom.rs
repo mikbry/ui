@@ -373,3 +373,155 @@ fn replacing_a_mount_disposes_a_viewport_created_during_focus_return() -> Result
     assert!(fresh.push(ToastVariant::Info, "Fresh", None).is_ok());
     Ok(())
 }
+
+#[wasm_bindgen_test]
+async fn blur_mounts_survive_only_on_the_live_surface() -> Result<(), JsValue> {
+    for (at_root, drop_owner) in [(false, false), (true, false), (false, true)] {
+        let outer = Rc::new(Host::new());
+        let child = Rc::new(Host::new());
+        outer.surface.set_id("clear-host");
+        let renderer = mikui_web::WebRenderer::new("clear-host")?;
+        let owner = drop_owner.then(|| outer.mount(ToastPlacement::TopRight).0);
+        let parent = owner.as_ref().map_or(&outer.surface, DomMount::root);
+        parent.append_child(&child.surface)?;
+        let focused: HtmlElement = document().create_element("button")?.dyn_into()?;
+        child.surface.append_child(&focused)?;
+        let surface = if at_root {
+            outer.clone()
+        } else {
+            child.clone()
+        };
+        let saved = Rc::new(RefCell::new(None));
+        let result = saved.clone();
+        let blur = Closure::once(move || {
+            let (mount, id, viewport) = surface.mount(ToastPlacement::TopRight);
+            viewport
+                .push(ToastVariant::Info, "Timed", Some(Duration::from_millis(50)))
+                .unwrap();
+            let list = surface.find("ol");
+            let log = surface.find("[role=log]");
+            result.replace(Some((mount, id, viewport, list, log)));
+        });
+        focused.set_onblur(Some(blur.as_ref().unchecked_ref()));
+        focused.focus()?;
+        if let Some(owner) = owner {
+            drop(owner);
+        } else {
+            renderer.clear();
+        }
+        let (mount, id, viewport, list, log) = saved.take().expect("removeChild dispatched blur");
+        assert!(!child.surface.is_connected());
+        assert_eq!(list.is_connected(), at_root);
+        assert_eq!(log.is_connected(), at_root);
+        wait(150).await;
+        if at_root {
+            assert_eq!(viewport.stack()?.history().len(), 1);
+            viewport.push(ToastVariant::Success, "Live", None)?;
+            outer
+                .find("li button:last-child")
+                .unchecked_into::<HtmlElement>()
+                .click();
+            assert!(viewport.stack()?.active().is_empty());
+        } else {
+            // A leaked timeout mutates even detached rows. Reconnect everything
+            // while retaining the mount to expose stale handles and listeners.
+            assert_eq!(list.child_element_count(), 1);
+            assert!(list.parent_element().is_none() && log.parent_element().is_none());
+            outer.surface.append_child(&child.surface)?;
+            child.surface.append_child(&list)?;
+            child.surface.append_child(&log)?;
+            assert!(mount.root().is_connected());
+            assert!(viewport.stack().is_err());
+            assert!(viewport.push(ToastVariant::Info, "Stale", None).is_err());
+            assert!(mount.bind_toast_viewport(id, child.button.clone()).is_err());
+            child
+                .find("li button:last-child")
+                .unchecked_into::<HtmlElement>()
+                .click();
+            assert_eq!(list.child_element_count(), 1);
+            assert_eq!(log.child_element_count(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+async fn shadow_blur_reenters_dismissal_and_expiry_and_recovers_focus() -> Result<(), JsValue> {
+    use web_sys::{ShadowRootInit, ShadowRootMode};
+
+    for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
+        let host = Host::new();
+        let (_mount, _, viewport) = host.mount(ToastPlacement::TopRight);
+        let container = document().create_element("div")?;
+        document().body().unwrap().append_child(&container)?;
+        let shadow = container.attach_shadow(&ShadowRootInit::new(mode))?;
+        shadow.append_child(&host.surface)?;
+        host.find("ol")
+            .unchecked_into::<HtmlElement>()
+            .show_popover()?;
+        let survivor = viewport.push(ToastVariant::Info, "Survivor", None)?;
+        let dismiss: HtmlElement = host.find("li button:last-child").unchecked_into();
+        let expire = mode == ShadowRootMode::Closed;
+        let removed = viewport.push(
+            ToastVariant::Info,
+            "Remove",
+            expire.then_some(Duration::from_millis(50)),
+        )?;
+        let focused: HtmlElement = host.find("li button:last-child").unchecked_into();
+        let nested = viewport.clone();
+        let blur = Closure::once(move || {
+            assert_eq!(nested.stack().unwrap().history()[0].id, removed);
+            nested
+                .push(ToastVariant::Info, "Blur", Some(Duration::from_millis(50)))
+                .unwrap();
+        });
+        focused.set_onblur(Some(blur.as_ref().unchecked_ref()));
+        focused.focus()?;
+        assert_eq!(document().active_element().unwrap(), container);
+        assert_eq!(shadow.active_element().unwrap(), *focused);
+        if !expire {
+            focused.click();
+        }
+        wait(200).await;
+        assert_eq!(viewport.stack()?.history().len(), 2);
+        assert_eq!(shadow.active_element().unwrap(), *dismiss);
+        assert!(!focused.is_connected());
+        focused.click();
+        assert_eq!(viewport.stack()?.active()[0].id, survivor);
+        dismiss.click();
+        assert_eq!(document().active_element().unwrap(), *host.button);
+        container.remove();
+    }
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+fn unfocused_removals_allow_synchronous_host_callbacks() -> Result<(), JsValue> {
+    js_sys::Function::new_no_args(
+        "customElements.define('toast-removal-probe', class extends HTMLElement {
+            disconnectedCallback() { this.dispatchEvent(new Event('retired')); }
+        });",
+    )
+    .call0(&JsValue::UNDEFINED)?;
+    for selector in ["li", "[role=log] div"] {
+        let host = Host::new();
+        let (_mount, _, viewport) = host.mount(ToastPlacement::TopRight);
+        let id = viewport.push(ToastVariant::Info, "Remove", None)?;
+        let probe = document().create_element("toast-removal-probe")?;
+        host.find(selector).append_child(&probe)?;
+        let nested = viewport.clone();
+        let retired = Closure::once(move || {
+            assert!(nested.stack().unwrap().active().is_empty());
+            nested
+                .push(ToastVariant::Info, "Replacement", None)
+                .unwrap();
+        });
+        probe.add_event_listener_with_callback("retired", retired.as_ref().unchecked_ref())?;
+        host.button.focus()?;
+        assert!(viewport.apply(ToastTarget::Dismiss(id))?);
+        assert_eq!(host.find("li p").text_content().unwrap(), "Replacement");
+        assert_eq!(host.find("[role=log]").child_element_count(), 1);
+        assert_eq!(document().active_element().unwrap(), *host.button);
+    }
+    Ok(())
+}

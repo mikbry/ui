@@ -1288,6 +1288,8 @@ impl Drop for DomMount {
         if self.dispose_on_drop {
             crate::render::dispose_windowed_collections(&self.dom.wrapper);
             self.dom.wrapper.remove();
+            // A blur handler may have mounted inside the departing wrapper.
+            crate::render::dispose_windowed_collections(&self.dom.wrapper);
         }
     }
 }
@@ -1561,6 +1563,15 @@ fn restore_attribute(element: &Element, name: &str, value: Option<&str>) {
             None => element.remove_attribute_ns(None, name),
         };
     }
+}
+
+/// Resolve focus through open roots and any closed roots enclosing this mount.
+pub(crate) fn focused_element(element: &Element) -> Option<Element> {
+    let document = element.owner_document()?;
+    if !element.is_connected() {
+        return document.active_element();
+    }
+    active_element(&document, &shadow_ancestry(element))
 }
 
 fn shadow_ancestry(element: &Element) -> Vec<ShadowRoot> {
