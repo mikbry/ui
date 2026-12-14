@@ -31,14 +31,9 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// before either one has been lowered to the tree, so no `NodeId` for the
 /// checkbox exists yet at the point a caller would set it on the label.
 ///
-/// Web is the only backend this reaches: [`super::Checkbox`]'s own
-/// `"checkbox"` custom node already renders a real `<input
-/// type="checkbox">` (`crates/web/src/render.rs::render_checkbox`), so
-/// `for`/`id` is the browser's own native association — no ARIA needed.
-/// Native/canvas have no accessible-name story of their own to wire at
-/// all yet (see `render.rs::apply_aria_attributes`'s own doc: "the
-/// `mikui-wgpu`/native `AccessKit` half stays separately tracked, blocked
-/// on #56").
+/// The browser associates the label with the native checkbox input.
+/// The retained accessibility tree also uses the token to name the
+/// checkbox for the owned AppKit surface.
 pub struct Label {
     content: String,
     class: String,

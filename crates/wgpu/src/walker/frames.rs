@@ -8,7 +8,7 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Button/Text and the retained
+//! This supports built-in View/Card/ScrollArea/Button/Text/Checkbox and the retained
 //! Sidebar and Navigation Menu with zero rotation. Other renderers may
 //! introduce scopes. They and all rotations fail closed, including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
@@ -45,6 +45,7 @@ pub struct FrameSnapshot {
     viewport: Size,
     nodes: HashMap<NodeId, Result<Rect, FrameError>>,
     navigation_geometry: bool,
+    checkbox_geometry: bool,
     sidebar_overlay: Option<NodeId>,
 }
 impl FrameSnapshot {
@@ -66,12 +67,13 @@ impl FrameSnapshot {
         layout: &mikui_layout::LayoutResult,
         scroll: &HashMap<NodeId, ScrollAreaViewport>,
         viewport: Size,
-        navigation_geometry: bool,
+        registry: &crate::WgpuRendererRegistry,
         sidebar_overlay: Option<NodeId>,
     ) -> Self {
         let mut out = Self {
             viewport,
-            navigation_geometry,
+            navigation_geometry: registry.has_navigation_geometry(),
+            checkbox_geometry: registry.checkbox_geometry,
             sidebar_overlay,
             nodes: HashMap::new(),
         };
@@ -118,8 +120,16 @@ impl FrameSnapshot {
                 if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == MENU || type_name == CONTROL);
+            // Only the built-in leaf paints the layout box. Raw absolute
+            // overrides can move paint independently of that box.
+            let supported_checkbox = self.checkbox_geometry
+                && node.children.is_empty()
+                && matches!(&node.kind, NodeKind::Custom { type_name, props }
+                    if type_name == "checkbox" && props.is_object()
+                        && !props["x"].is_number() && !props["y"].is_number());
             if !panel
                 && !supported_navigation
+                && !supported_checkbox
                 && !matches!(
                     node.kind,
                     NodeKind::Root

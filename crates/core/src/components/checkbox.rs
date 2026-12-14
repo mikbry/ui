@@ -73,10 +73,8 @@ impl Checkbox {
     /// renders a real, native `<label for="...">`/`<input id="...">`
     /// association: a click on the caption toggles the checkbox, and a
     /// screen reader announces the label text as the checkbox's
-    /// accessible name, exactly the way plain HTML already works. A
-    /// no-op on native/canvas — see this struct's and
-    /// [`super::Label`]'s own doc for why neither has an accessible-name
-    /// story to wire this into yet.
+    /// accessible name. The retained accessibility tree uses the same
+    /// association to name the checkbox on the owned AppKit surface.
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.html_id = Some(id.into());
         self

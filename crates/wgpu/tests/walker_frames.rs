@@ -8,9 +8,16 @@ use mikui_wgpu::{bridge::WgpuRendererRegistry, theme::WgpuTheme, BlendSpace};
 use std::collections::HashMap;
 
 fn walk(tree: &AppTree, offsets: &HashMap<NodeId, f32>) -> (WalkOutput, WalkSnapshot) {
+    walk_with_registry(tree, offsets, &WgpuRendererRegistry::with_defaults())
+}
+fn walk_with_registry(
+    tree: &AppTree,
+    offsets: &HashMap<NodeId, f32>,
+    registry: &WgpuRendererRegistry,
+) -> (WalkOutput, WalkSnapshot) {
     walk_app_tree_with_snapshot(
         tree,
-        &WgpuRendererRegistry::with_defaults(),
+        registry,
         &WalkOptions {
             viewport: Size::new(400.0, 240.0),
             theme: WgpuTheme::default(),
@@ -29,6 +36,51 @@ fn walk(tree: &AppTree, offsets: &HashMap<NodeId, f32>) -> (WalkOutput, WalkSnap
         },
     )
     .unwrap()
+}
+
+#[test]
+fn checkbox_frames_require_the_builtin_renderer_and_layout_position() {
+    use mikui_wgpu::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+    struct Replacement;
+    impl WgpuRenderable for Replacement {
+        fn type_name(&self) -> &str {
+            "checkbox"
+        }
+
+        fn render(
+            &self,
+            _: &mikui_runtime::Node,
+            _: &serde_json::Value,
+            _: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    let mut tree = AppTree::new();
+    let id = tree
+        .push_custom(tree.root(), "checkbox", serde_json::json!({}), "w-8 h-8")
+        .unwrap();
+    let offsets = HashMap::new();
+    let (paint, snapshot) = walk(&tree, &offsets);
+    let frame = snapshot.frames.get(id).unwrap();
+    assert_eq!(frame, rect(&snapshot, id));
+    assert_eq!(frame.size, Size::new(32.0, 32.0));
+    assert!(paint.hit_tests[0].rect.size.width > frame.size.width);
+    let mut registry = WgpuRendererRegistry::with_defaults();
+    registry.register(Replacement);
+    assert_eq!(
+        walk_with_registry(&tree, &offsets, &registry)
+            .1
+            .frames
+            .get(id),
+        Err(FrameError::UnsupportedRenderer)
+    );
+    tree.set_custom_props(id, &serde_json::json!({"x": 20}));
+    assert_eq!(
+        walk(&tree, &offsets).1.frames.get(id),
+        Err(FrameError::UnsupportedRenderer)
+    );
 }
 fn rect(s: &WalkSnapshot, id: NodeId) -> Rect {
     let r = s.layout.get(id).unwrap();

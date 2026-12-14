@@ -360,17 +360,25 @@ failure, reciprocal hierarchy, role/name/frame, Focus and Press, duplicate
 requests, resize, same-ID tree replacement and reactivation. It then opens
 a Navigation Menu inside a ScrollArea, focuses and presses the partially
 visible link, and checks that the removed link no longer accepts Press.
-Before closing, it rechecks foreground state and the replacement button's
-identity. After close, both the retained button and the menu trigger must
-reject Press, have no parent and report empty frames.
+Alongside the menu it mounts two shared checkboxes with associated labels.
+It checks native focus, disabled action rejection, mixed → checked → unchecked
+values, callback delivery, and stable identity across a switch to 2× UI scale
+and dark high contrast. Hiding the row cancels a queued Press and clears the
+old object's value. Showing it again must create a new object.
+Before closing, the smoke rechecks foreground state and the replacement
+button's identity. After close, the retained button, menu trigger and checkbox
+must reject Press, have no parent and report empty frames.
 
 The smoke opens a second foreground window for the narrow Sidebar so each
 window closes with its own controls still published. It checks AX Focus
 and Press on **Show sidebar**, focus inside the drawer, restoration after
 **Close sidebar**, and the identity and teardown of the reopened control.
+The drawer and background share a label token. Only **Pinned** may name the
+partially clipped drawer checkbox. The fully clipped checkbox is absent,
+and the old **Alerts** background object rejects Press even after restoration.
 
-The default accessibility build uses Slug with Lato Regular. Run both text
-paths separately on macOS.
+The default accessibility build verifies Slug buffer use with Lato Regular.
+Run both text paths separately on macOS.
 
 ```sh
 cargo run --locked -p appkit-surface-probe --features accessibility --example accessibility -- --smoke
@@ -394,6 +402,25 @@ logs=$(mktemp -d)
 open -n -W --stdout "$logs/out" --stderr "$logs/err" MyApp.app --args --smoke
 cat "$logs/err"
 grep -F 'AppKit accessibility smoke passed on a presented Metal surface' "$logs/out"
+```
+
+For cross-process delivery, run the Swift observer from a terminal that
+already has Accessibility permission. It launches the same regular app
+bundle with `--smoke`, finds **Email alerts** through the window's AX tree
+at 2× UI scale, and performs two AX Press actions. Each `AXValueChanged`
+callback must identify that checkbox and report the expected value, first
+1 and then 0. The observer also checks the foreground smoke's success line.
+Run once with each build of the example in the bundle.
+
+```sh
+swift examples/appkit-surface-probe/tools/checkbox_observer.swift /path/to/MyApp.app
+```
+
+The native owner test exercises synchronous invalidation after layout and
+during a batch of value posts without requiring Accessibility permission.
+
+```sh
+cargo test --locked -p mikui-native --test macos_window_owner
 ```
 
 The reusable API is `mikui_wgpu::app::AppKitAccessibility` with the
