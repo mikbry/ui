@@ -67,6 +67,8 @@ fn terminal_width_compatibility() {
         ("ស្ត្រី", 2, 3),
         ("ស្\u{034F}ត", 1, 2),
         ("𖵪𖵪", 2, 4),
+        ("\u{16D67}\u{16D68}\u{16D67}", 2, 3),
+        ("\u{16D69}\u{16D68}\u{16D67}", 2, 3),
         ("♥︎♥️", 3, 3),
         ("⚽︎⚽️", 3, 3),
         ("1⃣1️⃣", 3, 3),
@@ -90,6 +92,38 @@ fn terminal_width_compatibility() {
         assert_eq!(column_width(text), render, "renderer width of {text:?}");
         assert_eq!(display_width(text), layout, "layout width of {text:?}");
     }
+}
+
+#[test]
+fn kirat_rai_au_forms_fit_one_column() {
+    for au in [
+        "\u{16D6A}",
+        "\u{16D63}\u{16D68}",
+        "\u{16D69}\u{16D67}",
+        "\u{16D63}\u{16D67}\u{16D67}",
+    ] {
+        let row = format!("{au}x");
+        assert_eq!(column_width(au), 1, "{au:?}");
+        assert_eq!(clip_to_columns(&row, 0), "");
+        assert_eq!(clip_to_columns(&row, 1), au);
+    }
+}
+
+#[test]
+fn joined_flags_fit_two_columns() {
+    let england = "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    let wales = "🏴\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}";
+    let joined = format!("{england}\u{200D}{wales}");
+    let numeric = "🏴\u{E0030}\u{E0030}\u{E0031}\u{E007F}\u{200D}🏴";
+    for flag in [joined.as_str(), numeric, "🇫🇷\u{200D}🏽"] {
+        let row = format!("{flag}x");
+        assert_eq!(column_width(flag), 2, "{flag:?}");
+        assert_eq!(clip_to_columns(&row, 1), "");
+        assert_eq!(clip_to_columns(&row, 2), flag);
+    }
+    assert_eq!(column_width(&format!("{england}{wales}")), 4);
+    assert_eq!(column_width("🇫\u{200D}🏽"), 3);
+    assert_eq!(column_width("🏴\u{E0067}\u{E0062}\u{E0065}\u{200D}🏴"), 4);
 }
 
 #[test]

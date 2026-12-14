@@ -12,6 +12,25 @@ fn regional_indicator(ch: char) -> bool {
     ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch)
 }
 
+// A completed subdivision tag keeps the black flag eligible for a ZWJ
+// join. Leave incomplete or malformed tags to the ordinary scalar path.
+fn consume_flag_tag(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    let mut tag = chars.clone();
+    let mut digits = 0;
+    let mut letters = 0;
+    while let Some(ch) = tag.next() {
+        match ch {
+            '\u{E0030}'..='\u{E0039}' if letters == 0 && digits < 3 => digits += 1,
+            '\u{E0061}'..='\u{E007A}' if letters < 6 => letters += 1,
+            '\u{E007F}' if matches!((digits, letters), (0, 3..=6) | (3, 0..=4)) => {
+                *chars = tag;
+                return;
+            }
+            _ => return,
+        }
+    }
+}
+
 // Subscript consonants formed by Khmer coeng add no column of their own.
 fn khmer_subscript(ch: &char) -> bool {
     matches!(
@@ -83,26 +102,28 @@ pub(crate) fn cluster_width(cluster: &str) -> usize {
         }
         // The decomposed forms of Kirat Rai AI, O and AU take the same
         // column as their precomposed vowels.
-        if ch == '\u{16D67}' {
-            match previous_kirat_vowel {
-                Some('\u{16D63}') => {
-                    previous_kirat_vowel = Some('\u{16D69}');
-                    continue;
-                }
-                Some('\u{16D67}' | '\u{16D69}') => {
-                    previous_kirat_vowel = None;
-                    continue;
-                }
-                _ => {}
+        match (previous_kirat_vowel, ch) {
+            (Some('\u{16D63}'), '\u{16D67}') => {
+                previous_kirat_vowel = Some('\u{16D69}');
+                continue;
             }
-        }
-        if !contains(ch, tables::IGNORABLE_MARKS) {
-            previous_kirat_vowel = Some(ch);
+            (Some('\u{16D67}' | '\u{16D69}'), '\u{16D67}') | (Some('\u{16D63}'), '\u{16D68}') => {
+                previous_kirat_vowel = None;
+                continue;
+            }
+            // AI is two E signs. After E or O it adds a column but leaves
+            // the same opportunity for a following E to combine.
+            (_, '\u{16D68}') => {}
+            _ if !contains(ch, tables::IGNORABLE_MARKS) => previous_kirat_vowel = Some(ch),
+            _ => {}
         }
         let mut emoji = contains(ch, tables::EMOJI_PRESENTATION) && !regional_indicator(ch);
-        if chars.peek().is_some_and(|&next| emoji_modifier(next))
-            && contains(ch, tables::EMOJI_MODIFIER_BASE)
-        {
+        if ch == '\u{1F3F4}' {
+            consume_flag_tag(&mut chars);
+        } else if chars.peek().is_some_and(|&next| {
+            (regional_indicator(ch) && regional_indicator(next))
+                || (emoji_modifier(next) && contains(ch, tables::EMOJI_MODIFIER_BASE))
+        }) {
             chars.next();
             cells = 2;
             emoji = true;
