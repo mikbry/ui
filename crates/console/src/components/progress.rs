@@ -40,6 +40,21 @@ mod tests {
     use mikui_core::components::{Mikui, Progress};
 
     #[test]
+    fn status_text_uses_the_normalized_range() {
+        for (value, expected) in [
+            (Some(-0.0), "Copy 0%"),
+            (Some(0.0), "Copy 0%"),
+            (Some(-1.0), "Copy 0%"),
+            (Some(1.0), "Copy 25%"),
+            (Some(5.0), "Copy 100%"),
+            (None, "Copy In progress"),
+        ] {
+            let props = serde_json::json!({"value": value, "max": 4, "a11y": {"name": "Copy"}});
+            assert_eq!(plain_text(&props, expected.len()), expected);
+        }
+    }
+
+    #[test]
     fn status_rows_are_inert_and_keep_the_value_on_narrow_terminals() {
         let app = Mikui::new()
             .child(Progress::new("Copy").max(4.0).value(1.0))

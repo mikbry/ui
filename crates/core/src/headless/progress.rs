@@ -13,10 +13,11 @@ impl ProgressState {
         } else {
             100.0
         };
-        Self {
-            value: value.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, max)),
-            max,
-        }
+        // clamp preserves -0.0, which would format as "-0%" in status text.
+        let value = value
+            .filter(|v| v.is_finite())
+            .map(|v| if v <= 0.0 { 0.0 } else { v.min(max) });
+        Self { value, max }
     }
 
     pub fn value(self) -> Option<f32> {
@@ -44,11 +45,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn both_signed_zeros_produce_positive_zero() {
+        for value in [-0.0, 0.0] {
+            let state = ProgressState::new(Some(value), 4.0);
+            assert_eq!(state.value().unwrap().to_bits(), 0.0_f32.to_bits());
+            assert_eq!(state.fraction().unwrap().to_bits(), 0.0_f32.to_bits());
+            assert_eq!(state.status(), "0%");
+        }
+    }
+
+    #[test]
     fn normalizes_before_computing_a_fraction() {
         for max in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let state = ProgressState::new(Some(25.0), max);
             assert_eq!(state.max(), 100.0);
             assert_eq!(state.fraction(), Some(0.25));
+            assert_eq!(state.status(), "25%");
         }
         for (value, fraction) in [(-1.0, 0.0), (0.0, 0.0), (1.0, 0.25), (4.0, 1.0), (9.0, 1.0)] {
             assert_eq!(
@@ -62,7 +74,9 @@ mod tests {
             Some(f32::INFINITY),
             Some(f32::NEG_INFINITY),
         ] {
-            assert_eq!(ProgressState::new(value, 4.0).fraction(), None);
+            let state = ProgressState::new(value, 4.0);
+            assert_eq!(state.fraction(), None);
+            assert_eq!(state.status(), "In progress");
         }
     }
 }

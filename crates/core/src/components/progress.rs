@@ -94,12 +94,16 @@ mod tests {
                     .disabled(true)
                     .class("w-48"),
             )
-            .child(Progress::new("  ").value(f32::NAN).max(-1.0));
+            .child(Progress::new("  ").value(f32::NAN).max(-1.0))
+            .child(Progress::new("Copy").value(-0.0))
+            .child(Progress::new("Sync").value(0.0));
         let tree = app.tree();
         let children = &tree.get(tree.root()).unwrap().children;
         for (index, (name, value, max, status)) in [
             ("Upload", Some(4.0), 4.0, "100%"),
             ("Progress", None, 100.0, "In progress"),
+            ("Copy", Some(0.0), 100.0, "0%"),
+            ("Sync", Some(0.0), 100.0, "0%"),
         ]
         .into_iter()
         .enumerate()
