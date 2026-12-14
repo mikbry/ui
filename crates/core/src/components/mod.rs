@@ -49,6 +49,7 @@ pub mod button;
 pub mod card;
 pub mod checkbox;
 pub mod collapsible;
+pub mod combobox;
 pub mod command;
 pub mod context_menu;
 pub mod disclosure;
@@ -103,6 +104,7 @@ pub use card::*;
 // re-exporting here.
 pub use checkbox::Checkbox;
 pub use collapsible::*;
+pub use combobox::Combobox;
 pub use command::*;
 // Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
 // share their names with `command`'s own (by design — both are the
@@ -240,6 +242,7 @@ impl LoweringRegistry {
         reg.register::<Textarea>();
         reg.register::<Tabs>();
         reg.register::<Select>();
+        reg.register::<Combobox>();
         reg.register::<Table>();
         reg.register::<Alert>();
         reg.register::<Skeleton>();

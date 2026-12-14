@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 export async function checkDataTable({ evaluate, send, origin }) {
   const key = async (key, modifiers = 0) => {
     const code = key === ' ' ? 'Space' : key;
-    const windowsVirtualKeyCode = { Space: 32, Enter: 13, Tab: 9, Backspace: 8 }[code];
+    const windowsVirtualKeyCode = { Space: 32, Enter: 13, Tab: 9, Backspace: 8, ArrowDown: 40 }[code];
     const args = { key, code, windowsVirtualKeyCode, modifiers };
     const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : '';
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...args, text, unmodifiedText: text });
@@ -118,6 +118,20 @@ export async function checkDataTable({ evaluate, send, origin }) {
   await send('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 800, deviceScaleFactor: 1, mobile: false,
   });
+  // Keep a draft open in the grouped Combobox while the table takes focus.
+  await evaluate(`window.framework = document.querySelector('[role=combobox][aria-label="Project framework"]');
+    framework.focus()`);
+  await send('Input.insertText', { text: 'Lep' });
+  await key('Enter');
+  assert(await evaluate("document.activeElement === framework && framework.value === 'Leptos'"));
+  await send('Input.insertText', { text: 'Ye' });
+  assert(await evaluate("framework.getAttribute('aria-expanded') === 'true'"));
+  await key('Tab', 8);
+  assert(await evaluate(`document.activeElement !== framework && framework.value === 'Leptos' &&
+    framework.getAttribute('aria-expanded') === 'false'`), 'Shift-Tab dismisses the draft');
+  await key('Tab');
+  assert(await evaluate('document.activeElement === framework'));
+  await key('ArrowDown');
   const point = await evaluate(`(async () => {
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
     await document.fonts.ready;
@@ -133,9 +147,15 @@ export async function checkDataTable({ evaluate, send, origin }) {
     }
     throw Error('Page checkbox did not settle');
   })()`);
+  assert(await evaluate(`document.activeElement === framework && framework.value === 'Ye' &&
+    framework.getAttribute('aria-expanded') === 'true' &&
+    document.getElementById(framework.getAttribute('aria-activedescendant')).textContent === 'Yew'`));
   for (const type of ['mousePressed', 'mouseReleased']) {
     await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
   }
-  assert(await evaluate('all().checked && !all().indeterminate'));
+  assert(await evaluate('document.activeElement === all() && all().checked && !all().indeterminate'));
+  assert(await evaluate(`framework.getAttribute('aria-expanded') === 'false' &&
+    !framework.hasAttribute('aria-activedescendant') && framework.value === 'Leptos'`),
+    'page selection dismisses the Combobox without committing its draft');
   assert.deepEqual(await selected(), ['payment-5kma53ae', 'payment-derv1ws0', 'payment-m5gr84i9']);
 }
