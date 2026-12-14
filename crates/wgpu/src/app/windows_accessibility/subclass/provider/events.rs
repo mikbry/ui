@@ -1,6 +1,6 @@
 //! Collect changes under the tree write lock. UIA delivery may synchronously
 //! reenter WM_GETOBJECT, so raise only after both tree and routes are public.
-use super::{name, string, Context, Provider};
+use super::{name, nullable, string, Context, Provider};
 use accesskit::{Action, Live};
 use accesskit_consumer::{Node, NodeId, TreeChangeHandler};
 use std::collections::HashMap;
@@ -77,7 +77,9 @@ impl<'a> Changes<'a> {
 
     fn push(&mut self, node: &Node, event: Event) {
         if let Some(provider) = self.providers.get(&node.id()) {
-            self.events.0.push((provider.to_interface(), event));
+            self.events
+                .0
+                .push((provider.to_interface::<nullable::Simple>().0, event));
         }
     }
 }

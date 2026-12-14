@@ -3,12 +3,12 @@
 //! for the fragment root itself. A successful Weak upgrade alone proves nothing.
 #![allow(non_snake_case, non_upper_case_globals)]
 
-use super::mapping;
-use accesskit::{Action, ActionHandler, ActionRequest, Live, Point, Role, TreeUpdate};
+use super::{mapping, Admissions, Providers};
+use accesskit::{Action, ActionRequest, Live, Point, Role, TreeUpdate};
 use accesskit_consumer::{FilterResult, Node, NodeId, Tree};
 use std::collections::HashMap;
 use std::ptr;
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, RwLock, Weak};
 use windows::core::{
     implement, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, HRESULT,
 };
@@ -24,22 +24,29 @@ use windows::Win32::{
 };
 
 mod events;
+mod nullable;
 use events::Changes;
 pub(super) use events::Events;
 
+type ActionHandler = dyn Fn(&Arc<Admissions>, ActionRequest) + Send + Sync;
+
 pub(super) struct Context {
     live: RwLock<Option<WindowTree>>,
-    actions: Mutex<Box<dyn ActionHandler + Send>>,
+    actions: Box<ActionHandler>,
 }
 
 struct WindowTree {
     handle: isize,
     tree: Tree,
+    generation: Option<Arc<Admissions>>,
     providers: HashMap<NodeId, ComObject<Provider>>,
 }
 
 impl Context {
-    pub(super) fn new(hwnd: HWND, actions: impl ActionHandler + Send + 'static) -> Arc<Self> {
+    pub(super) fn new(
+        hwnd: HWND,
+        actions: impl Fn(&Arc<Admissions>, ActionRequest) + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new_cyclic(|context| {
             let tree = Tree::new(mapping::empty(), false);
             let root = tree.state().root_id();
@@ -47,9 +54,10 @@ impl Context {
                 live: RwLock::new(Some(WindowTree {
                     handle: hwnd.0 as isize,
                     tree,
+                    generation: None,
                     providers: HashMap::from([(root, Provider::new(context.clone(), root))]),
                 })),
-                actions: Mutex::new(Box::new(actions)),
+                actions: Box::new(actions),
             }
         })
     }
@@ -66,27 +74,38 @@ impl Context {
         Some(
             live.providers
                 .get(&live.tree.state().root_id())?
-                .to_interface(),
+                .to_interface::<nullable::Simple>()
+                .0,
         )
     }
 
-    pub(super) fn update(self: &Arc<Self>, update: TreeUpdate) -> Events {
-        self.change(|tree, changes| tree.update_and_process_changes(update, changes))
+    pub(super) fn update(
+        self: &Arc<Self>,
+        update: TreeUpdate,
+        providers: Option<&Providers>,
+    ) -> Events {
+        self.change(|tree, changes, generation| {
+            *generation = providers.map(|p| p.admissions.clone());
+            tree.update_and_process_changes(update, changes);
+        })
     }
 
     pub(super) fn focus(self: &Arc<Self>, focused: bool) -> Events {
-        self.change(|tree, changes| {
+        self.change(|tree, changes, _| {
             tree.update_host_focus_state_and_process_changes(focused, changes)
         })
     }
 
-    fn change(self: &Arc<Self>, apply: impl FnOnce(&mut Tree, &mut Changes)) -> Events {
+    fn change(
+        self: &Arc<Self>,
+        apply: impl FnOnce(&mut Tree, &mut Changes, &mut Option<Arc<Admissions>>),
+    ) -> Events {
         let mut guard = self.live.write().unwrap_or_else(|e| e.into_inner());
         let Some(live) = guard.as_mut() else {
             return Events::default();
         };
         let mut changes = Changes::new(Arc::downgrade(self), &mut live.providers);
-        apply(&mut live.tree, &mut changes);
+        apply(&mut live.tree, &mut changes, &mut live.generation);
         changes.finish()
     }
 }
@@ -112,7 +131,8 @@ impl WindowTree {
             .providers
             .get(&node.id())
             .ok_or_else(unavailable)?
-            .to_interface())
+            .to_interface::<nullable::Fragment>()
+            .0)
     }
 }
 
@@ -121,9 +141,9 @@ fn unavailable() -> Error {
 }
 
 #[implement(
-    IRawElementProviderSimple,
-    IRawElementProviderFragment,
-    IRawElementProviderFragmentRoot,
+    nullable::Simple,
+    nullable::Fragment,
+    nullable::FragmentRoot,
     IInvokeProvider
 )]
 struct Provider {
@@ -153,8 +173,8 @@ impl Provider {
         f(live, node)
     }
 
-    fn action(&self, action: Action) -> Result<()> {
-        let request = self.resolve(|live, node| {
+    fn resolve_action(&self, action: Action) -> Result<(Arc<Admissions>, ActionRequest)> {
+        self.resolve(|live, node| {
             if node.is_disabled() || !node.data().supports_action(action) {
                 return Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into());
             }
@@ -163,21 +183,25 @@ impl Provider {
                 .state()
                 .locate_node(self.id)
                 .ok_or_else(unavailable)?;
-            Ok(ActionRequest {
-                action,
-                target_node,
-                target_tree,
-                data: None,
-            })
-        })?;
-        // Never hold the tree lock into host code. The inbox validates this
-        // exact route again and serializes the wake post with terminal close.
+            let generation = live.generation.clone().ok_or_else(unavailable)?;
+            Ok((
+                generation,
+                ActionRequest {
+                    action,
+                    target_node,
+                    target_tree,
+                    data: None,
+                },
+            ))
+        })
+    }
+
+    fn action(&self, action: Action) -> Result<()> {
+        let (generation, request) = self.resolve_action(action)?;
+        // Release the tree read lock before taking the inbox lock. Admission
+        // and the asynchronous wake are serialized with invalidation and close.
         let context = self.context.upgrade().ok_or_else(unavailable)?;
-        context
-            .actions
-            .lock()
-            .map_err(|_| unavailable())?
-            .do_action(request);
+        (context.actions)(&generation, request);
         Ok(())
     }
 }
@@ -328,7 +352,8 @@ impl IRawElementProviderFragment_Impl for Provider_Impl {
                 .providers
                 .get(&root)
                 .ok_or_else(unavailable)?
-                .to_interface())
+                .to_interface::<nullable::FragmentRoot>()
+                .0)
         })
     }
 }

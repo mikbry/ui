@@ -4,7 +4,7 @@
 
 mod provider;
 
-use super::{mapping, uia::Actions, Inbox, Providers};
+use super::{mapping, uia::Actions, Admissions, Inbox, Providers};
 use accesskit::TreeUpdate;
 use provider::Context;
 use std::cell::Cell;
@@ -41,7 +41,7 @@ impl Subclass {
         inbox: Arc<Mutex<Inbox>>,
     ) -> Option<Self> {
         // SAFETY: static, nul-terminated message name. Use an asynchronous
-        // wake so no window code runs under the mailbox or action mutex.
+        // wake so no window code runs under the inbox lock.
         let wake = unsafe { RegisterWindowMessageW(w!("mikui.windows_accessibility.redraw")) };
         if wake == 0 {
             return None;
@@ -72,7 +72,9 @@ impl Subclass {
             inbox,
             closing: Cell::new(false),
             active: Cell::new(false),
-            context: Context::new(hwnd, actions),
+            context: Context::new(hwnd, move |generation, request| {
+                actions.do_action(generation, request)
+            }),
         });
         // SAFETY: winit's Window::window_handle requires the event thread.
         // SetWindowSubclass is thread-affine and does no ref-counting. Give
@@ -100,7 +102,10 @@ impl Subclass {
             Some((tree, providers)) => (tree, Some(providers)),
             None => (mapping::empty(), None),
         };
-        let events = self.0.context.update(tree);
+        // Fence the previous generation before replacing the tree. Never
+        // nest its write lock with the inbox lock, including on teardown.
+        self.0.inbox.lock().unwrap().invalidate();
+        let events = self.0.context.update(tree, providers);
         if let Some(providers) = providers {
             self.0.inbox.lock().unwrap().publish(providers);
         }

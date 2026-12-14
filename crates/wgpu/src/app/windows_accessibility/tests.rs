@@ -70,6 +70,16 @@ fn provider(owner: &Owner, id: NativeNodeId) -> u64 {
     owner.published.as_ref().unwrap().providers.ids[&id]
 }
 
+fn generation(owner: &Owner) -> Arc<Admissions> {
+    owner
+        .published
+        .as_ref()
+        .unwrap()
+        .providers
+        .admissions
+        .clone()
+}
+
 fn find(snapshot: &NativeSnapshot, name: &str) -> NativeNodeId {
     snapshot
         .iter()
@@ -99,8 +109,12 @@ fn same_walk_bounds_actions_and_owner_dispatch() {
         .is_none());
     let inbox = owner.inbox.clone();
     let target = provider(&owner, button);
+    let current = generation(&owner);
     std::thread::spawn(move || {
-        assert!(inbox.lock().unwrap().enqueue(target, NativeAction::Focus));
+        assert!(inbox
+            .lock()
+            .unwrap()
+            .enqueue(&current, target, NativeAction::Focus));
     })
     .join()
     .unwrap();
@@ -124,7 +138,7 @@ fn same_walk_bounds_actions_and_owner_dispatch() {
         .inbox
         .lock()
         .unwrap()
-        .enqueue(target, NativeAction::Press));
+        .enqueue(&generation(&owner), target, NativeAction::Press));
     assert_eq!(calls.get(), 0);
     assert_eq!(frame(&mut owner).focus, button);
     frame(&mut owner);
@@ -144,6 +158,7 @@ fn failed_frames_fence_actions_without_committing_identity_or_stale_geometry() {
     };
     let inbox = owner.inbox.clone();
     let target = provider(&owner, button);
+    let initial = generation(&owner);
     let request = (button, NativeAction::Press);
     assert!(owner
         .turn(
@@ -151,13 +166,19 @@ fn failed_frames_fence_actions_without_committing_identity_or_stale_geometry() {
             || {},
             |_| set("hidden"),
             |_| {
-                assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+                assert!(!inbox
+                    .lock()
+                    .unwrap()
+                    .enqueue(&initial, target, NativeAction::Press));
                 false
             },
             |_, _, _, _| ()
         )
         .is_none());
-    assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+    assert!(!inbox
+        .lock()
+        .unwrap()
+        .enqueue(&initial, target, NativeAction::Press));
     set("h-12");
     assert_eq!(find(&frame(&mut owner), "Run"), button);
     assert!(owner
@@ -216,7 +237,10 @@ fn reject_stale_routes_replacement_and_teardown() {
     let target = provider(&owner, button);
     let inbox = owner.inbox.clone();
     let core = owner.app.borrow().core().unwrap().clone();
-    assert!(inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+    assert!(inbox
+        .lock()
+        .unwrap()
+        .enqueue(&generation(&owner), target, NativeAction::Press));
     core.borrow_mut()
         .tree_mut()
         .set_button_state(source, "Run", true);
@@ -226,7 +250,10 @@ fn reject_stale_routes_replacement_and_teardown() {
         .set_button_state(source, "Run", false);
     frame(&mut owner);
     let target = provider(&owner, button);
-    assert!(inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+    assert!(inbox
+        .lock()
+        .unwrap()
+        .enqueue(&generation(&owner), target, NativeAction::Press));
     let action = owner.published.as_ref().unwrap().buttons[&source].action;
     core.borrow_mut()
         .tree_mut()
@@ -239,12 +266,17 @@ fn reject_stale_routes_replacement_and_teardown() {
     *core.borrow_mut() = replacement.app.borrow().core().unwrap().take();
     let returned = find(&frame(&mut owner), "Run");
     assert_ne!(returned, button);
-    assert!(inbox
+    assert!(inbox.lock().unwrap().enqueue(
+        &generation(&owner),
+        provider(&owner, returned),
+        NativeAction::Press
+    ));
+    let current = generation(&owner);
+    drop(owner);
+    assert!(!inbox
         .lock()
         .unwrap()
-        .enqueue(provider(&owner, returned), NativeAction::Press));
-    drop(owner);
-    assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+        .enqueue(&current, target, NativeAction::Press));
     assert!(inbox.lock().unwrap().pending.is_none());
     assert_eq!(replacement_calls.get(), 0);
 }
@@ -295,8 +327,9 @@ fn complete_accesskit_updates_map_labels_focus_and_actions() {
 
     // Delay the exact request the provider constructed for this button until
     // after publishing a different handler on the same projected node.
-    use accesskit::{ActionHandler, ActionRequest};
-    let mut callback = uia::Actions {
+    use accesskit::ActionRequest;
+    let initial = generation(&owner);
+    let callback = uia::Actions {
         inbox: owner.inbox.clone(),
         wake: || true,
     };
@@ -341,9 +374,9 @@ fn complete_accesskit_updates_map_labels_focus_and_actions() {
         target_node: *new_id,
         ..request.clone()
     };
-    callback.do_action(request);
+    callback.do_action(&initial, request);
     assert!(owner.inbox.lock().unwrap().pending.is_none());
-    callback.do_action(fresh);
+    callback.do_action(&providers.admissions, fresh);
     assert_eq!(
         owner.inbox.lock().unwrap().pending,
         Some((providers.admissions[&new_id.0].0, NativeAction::Press))
@@ -356,14 +389,14 @@ fn delayed_provider_request_cannot_follow_a_rebound_button() {
     let button = find(&frame(&mut owner), "Run");
     let old = provider(&owner, button);
     let inbox = owner.inbox.clone();
-    // Model the provider dropping its read lock with target_node already set,
-    // then waiting for its ActionHandler mutex until after the next update.
+    // Delay admission after the provider has released its tree read lock.
+    let initial = generation(&owner);
     let (release, wait) = std::sync::mpsc::channel();
     let callback = std::thread::spawn(move || {
         wait.recv().unwrap();
         let mut inbox = inbox.lock().unwrap();
-        assert!(!inbox.enqueue(old, NativeAction::Press));
-        assert!(!inbox.enqueue(old, NativeAction::Focus));
+        assert!(!inbox.enqueue(&initial, old, NativeAction::Press));
+        assert!(!inbox.enqueue(&initial, old, NativeAction::Focus));
     });
 
     let replacement = Rc::new(Cell::new(0));
@@ -389,9 +422,49 @@ fn delayed_provider_request_cannot_follow_a_rebound_button() {
         .inbox
         .lock()
         .unwrap()
-        .enqueue(new, NativeAction::Press));
+        .enqueue(&generation(&owner), new, NativeAction::Press));
     frame(&mut owner);
     assert_eq!((original.get(), replacement.get()), (0, 1));
+}
+
+#[test]
+fn delayed_invoke_and_focus_cannot_cross_a_failed_frame_and_retry() {
+    for action in [NativeAction::Press, NativeAction::Focus] {
+        let (mut owner, source, calls) = fixture();
+        let button = find(&frame(&mut owner), "Run");
+        let target = provider(&owner, button);
+        let resolved = generation(&owner);
+        let inbox = owner.inbox.clone();
+        let (release, wait) = std::sync::mpsc::channel();
+        let delayed = std::thread::spawn(move || {
+            wait.recv().unwrap();
+            inbox.lock().unwrap().enqueue(&resolved, target, action)
+        });
+
+        assert!(owner
+            .turn(SIZE, || {}, |_| {}, |_| false, |_, _, _, _| ())
+            .is_none());
+        assert_eq!(find(&frame(&mut owner), "Run"), button);
+        assert_eq!(provider(&owner, button), target);
+        release.send(()).unwrap();
+        assert!(!delayed.join().unwrap());
+        assert!(owner.inbox.lock().unwrap().pending.is_none());
+        assert_eq!(frame(&mut owner).focus, NativeNodeId::WINDOW);
+        assert_eq!(calls.get(), 0);
+
+        assert!(owner
+            .inbox
+            .lock()
+            .unwrap()
+            .enqueue(&generation(&owner), target, action));
+        frame(&mut owner);
+        frame(&mut owner);
+        assert_eq!(calls.get(), u32::from(action == NativeAction::Press));
+        assert_eq!(
+            owner.app.borrow().focused_node,
+            (action == NativeAction::Focus).then_some(source)
+        );
+    }
 }
 
 #[test]
@@ -433,19 +506,19 @@ fn presentation_cannot_publish_withdrawn_or_replaced_handlers_at_the_same_revisi
         );
         assert!(result.is_none());
         assert_eq!(provider(&owner, button), old);
-        assert!(!owner
-            .inbox
-            .lock()
-            .unwrap()
-            .enqueue(old, NativeAction::Focus));
+        assert!(!owner.inbox.lock().unwrap().enqueue(
+            &generation(&owner),
+            old,
+            NativeAction::Focus
+        ));
         let next = frame(&mut owner);
         assert_eq!(next.get(button).unwrap().actions.is_empty(), !replace);
         assert_ne!(provider(&owner, button), old);
-        assert!(!owner
-            .inbox
-            .lock()
-            .unwrap()
-            .enqueue(old, NativeAction::Press));
+        assert!(!owner.inbox.lock().unwrap().enqueue(
+            &generation(&owner),
+            old,
+            NativeAction::Press
+        ));
         assert_eq!(calls.get(), 0);
     }
 }
@@ -471,7 +544,10 @@ fn destruction_during_present_cannot_reopen_ingress() {
         .lock()
         .unwrap()
         .publish(&owner.published.as_ref().unwrap().providers);
-    assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+    assert!(!inbox
+        .lock()
+        .unwrap()
+        .enqueue(&generation(&owner), target, NativeAction::Press));
     assert!(owner
         .turn(
             SIZE,

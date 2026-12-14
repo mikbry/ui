@@ -2,7 +2,11 @@ use super::super::{NativeAction, NativeNodeId};
 use super::*;
 use accesskit::{Action, Node, NodeId, Rect, Role};
 use std::cell::OnceCell;
+use std::ffi::c_void;
+use std::ptr;
 use windows::core::{Interface, HRESULT};
+use windows::Win32::Foundation::{E_POINTER, S_OK};
+use windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement};
 use windows::Win32::UI::Accessibility::*;
 
 fn hidden_window() -> HWND {
@@ -31,12 +35,22 @@ fn button_tree(id: u64) -> (TreeUpdate, Providers) {
     let mut tree = mapping::empty();
     let mut button = Node::new(Role::Button);
     button.add_action(Action::Click);
+    button.add_action(Action::Focus);
     button.set_bounds(Rect::new(0., 0., 40., 20.));
     tree.nodes[0].1.set_bounds(Rect::new(0., 0., 80., 60.));
     tree.nodes[0].1.push_child(NodeId(id));
     tree.nodes.push((NodeId(id), button));
     let providers = Providers {
-        admissions: Arc::new([(id, (NativeNodeId::from_raw(1), vec![NativeAction::Press]))].into()),
+        admissions: Arc::new(
+            [(
+                id,
+                (
+                    NativeNodeId::from_raw(1),
+                    vec![NativeAction::Press, NativeAction::Focus],
+                ),
+            )]
+            .into(),
+        ),
         ..Default::default()
     };
     (tree, providers)
@@ -146,7 +160,10 @@ fn retained_fragments_reject_queries_during_and_after_native_destruction() {
     assert_eq!(Rc::strong_count(&subclass.0), 1);
     subclass.publish(Some((tree, &providers)));
     assert!(inbox.lock().unwrap().pending.is_none());
-    assert!(!inbox.lock().unwrap().enqueue(1, NativeAction::Press));
+    assert!(!inbox
+        .lock()
+        .unwrap()
+        .enqueue(&providers.admissions, 1, NativeAction::Press));
     drop(subclass);
     assert_eq!(probe.query(), expected);
     drop(context);
@@ -160,10 +177,10 @@ fn rebinding_invalidates_the_parent_even_without_focus() {
     let context = &subclass.0.context;
     let parent = context.root().unwrap();
     let (tree, _) = button_tree(1);
-    context.update(tree.clone());
-    assert!(context.update(tree).invalidated_parents().is_empty());
+    context.update(tree.clone(), None);
+    assert!(context.update(tree, None).invalidated_parents().is_empty());
     let (rebound, _) = button_tree(2);
-    let events = context.update(rebound);
+    let events = context.update(rebound, None);
     assert_eq!(events.invalidated_parents(), [&parent]);
     events.raise(|| subclass.alive());
     // SAFETY: this test owns the window on its creating thread.
@@ -209,4 +226,138 @@ fn replacing_an_unfocused_button_retires_only_the_old_provider() {
         assert_eq!(root.FragmentRoot().unwrap_err().code(), stale);
         DestroyWindow(hwnd).unwrap();
     }
+}
+
+// The projected Rust methods start with zeroed storage and cannot distinguish
+// "wrote null" from "left untouched". Call the public ABI with a fresh sentinel.
+fn assert_null(call: impl FnOnce(*mut *mut c_void) -> HRESULT) {
+    let mut out = ptr::dangling_mut::<c_void>();
+    assert_eq!(call(&mut out), S_OK);
+    assert!(out.is_null());
+}
+
+#[test]
+fn nullable_uia_results_overwrite_uninitialized_output_slots() {
+    let hwnd = hidden_window();
+    let subclass = Subclass::install(hwnd, Weak::new(), Arc::default()).unwrap();
+    let (tree, providers) = button_tree(1);
+    subclass.publish(Some((tree, &providers)));
+    let window: IRawElementProviderFragment = subclass.0.context.root().unwrap().cast().unwrap();
+    // SAFETY: use each retained interface with its own vtable. assert_null
+    // provides writable pointer storage whose previous value must be ignored.
+    unsafe {
+        let button = window.Navigate(NavigateDirection_FirstChild).unwrap();
+        let simple: IRawElementProviderSimple = button.cast().unwrap();
+        let root = button.FragmentRoot().unwrap();
+        assert_null(|out| {
+            (button.vtable().Navigate)(button.as_raw(), NavigateDirection_NextSibling, out)
+        });
+        assert_null(|out| {
+            (simple.vtable().GetPatternProvider)(simple.as_raw(), UIA_ValuePatternId, out)
+        });
+        assert_null(|out| (simple.vtable().HostRawElementProvider)(simple.as_raw(), out));
+        assert_null(|out| (root.vtable().GetFocus)(root.as_raw(), out));
+        let rect = window.BoundingRectangle().unwrap();
+        assert_null(|out| {
+            (root.vtable().ElementProviderFromPoint)(
+                root.as_raw(),
+                rect.left - 1.,
+                rect.top - 1.,
+                out,
+            )
+        });
+        assert_eq!(
+            (root.vtable().GetFocus)(root.as_raw(), ptr::null_mut()),
+            E_POINTER
+        );
+
+        // A supported pattern still transfers an owned interface to the caller.
+        let pattern = simple.GetPatternProvider(UIA_InvokePatternId).unwrap();
+        assert_eq!(
+            pattern.cast::<IInvokeProvider>().unwrap(),
+            button.cast::<IInvokeProvider>().unwrap()
+        );
+        DestroyWindow(hwnd).unwrap();
+        let mut out = ptr::dangling_mut::<c_void>();
+        assert_eq!(
+            (root.vtable().GetFocus)(root.as_raw(), &mut out),
+            HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32)
+        );
+        assert!(out.is_null());
+    }
+}
+
+fn runtime_id(button: &IRawElementProviderFragment) -> [i32; 5] {
+    let mut parts = [0i32; 5];
+    // SAFETY: GetRuntimeId transfers a VT_I4 array for this live non-root.
+    unsafe {
+        let array = button.GetRuntimeId().unwrap();
+        assert!(!array.is_null());
+        for (index, part) in parts.iter_mut().enumerate() {
+            SafeArrayGetElement(array, &(index as i32), ptr::from_mut(part).cast()).unwrap();
+        }
+        SafeArrayDestroy(array).unwrap();
+    }
+    parts
+}
+
+#[test]
+fn resolved_invoke_and_focus_cannot_enter_the_retried_providers_inbox() {
+    let hwnd = hidden_window();
+    let inbox = Arc::new(Mutex::new(Inbox::default()));
+    let wakes = Cell::new(0);
+    let actions = Actions {
+        inbox: inbox.clone(),
+        wake: || {
+            wakes.set(wakes.get() + 1);
+            true
+        },
+    };
+    // Capture the real COM callbacks between resolution and admission.
+    let (send, delayed) = std::sync::mpsc::channel();
+    let context = Context::new(hwnd, move |generation, request| {
+        send.send((generation.clone(), request)).unwrap();
+    });
+    let window: IRawElementProviderFragment = context.root().unwrap().cast().unwrap();
+    let publish = || {
+        let (tree, providers) = button_tree(1);
+        context.update(tree, Some(&providers));
+        inbox.lock().unwrap().publish(&providers);
+        // SAFETY: the live root owns this child.
+        unsafe { window.Navigate(NavigateDirection_FirstChild) }.unwrap()
+    };
+    let request = |button: &IRawElementProviderFragment| {
+        // SAFETY: both actions are advertised by the live button.
+        unsafe {
+            button.cast::<IInvokeProvider>().unwrap().Invoke().unwrap();
+            button.SetFocus().unwrap();
+        }
+    };
+    let old = publish();
+    let id = runtime_id(&old);
+    request(&old);
+    inbox.lock().unwrap().invalidate();
+    context.update(mapping::empty(), None);
+    let current = publish();
+    assert_ne!(old, current);
+    assert_eq!(runtime_id(&current), id);
+    for _ in 0..2 {
+        let (generation, request) = delayed.try_recv().unwrap();
+        actions.do_action(&generation, request);
+        assert!(inbox.lock().unwrap().pending.is_none());
+        assert_eq!(wakes.get(), 0);
+    }
+    request(&current);
+    for expected in [NativeAction::Press, NativeAction::Focus] {
+        let (generation, request) = delayed.try_recv().unwrap();
+        actions.do_action(&generation, request);
+        assert_eq!(
+            inbox.lock().unwrap().pending.take(),
+            Some((NativeNodeId::from_raw(1), expected))
+        );
+    }
+    assert_eq!(wakes.get(), 2);
+    context.retire();
+    // SAFETY: the hidden window belongs to this test thread.
+    unsafe { DestroyWindow(hwnd) }.unwrap();
 }

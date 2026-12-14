@@ -1,5 +1,7 @@
-use super::{mapping::update, subclass::Subclass, Inbox, NativeAction, Owner, Surface, WgpuApp};
-use accesskit::{Action, ActionHandler, ActionRequest, TreeId};
+use super::{
+    mapping::update, subclass::Subclass, Admissions, Inbox, NativeAction, Owner, Surface, WgpuApp,
+};
+use accesskit::{Action, ActionRequest, TreeId};
 use mikui_runtime::NodeId as SourceId;
 use std::sync::{Arc, Mutex, Weak};
 use windows::Win32::Foundation::HWND;
@@ -24,8 +26,8 @@ pub(super) struct Actions<F> {
     pub(super) wake: F,
 }
 
-impl<F: Fn() -> bool> ActionHandler for Actions<F> {
-    fn do_action(&mut self, request: ActionRequest) {
+impl<F: Fn() -> bool> Actions<F> {
+    pub(super) fn do_action(&self, generation: &Arc<Admissions>, request: ActionRequest) {
         if request.target_tree != TreeId::ROOT || request.data.is_some() {
             return;
         }
@@ -35,7 +37,7 @@ impl<F: Fn() -> bool> ActionHandler for Actions<F> {
             _ => return,
         };
         let mut inbox = self.inbox.lock().unwrap();
-        if inbox.enqueue(request.target_node.0, action) && !(self.wake)() {
+        if inbox.enqueue(generation, request.target_node.0, action) && !(self.wake)() {
             inbox.pending = None;
         }
     }
@@ -199,7 +201,7 @@ mod tests {
     #[test]
     fn native_ingress_accepts_only_payload_free_focus_and_click_while_live() {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
-        let mut actions = Actions {
+        let actions = Actions {
             inbox: inbox.clone(),
             wake: || true,
         };
@@ -209,8 +211,6 @@ mod tests {
             target_node: NodeId(42),
             data: None,
         };
-        actions.do_action(request(Action::Click));
-        assert!(inbox.lock().unwrap().pending.is_none());
         let providers = Providers {
             admissions: Arc::new(
                 [(
@@ -224,30 +224,39 @@ mod tests {
             ),
             ..Default::default()
         };
-        inbox.lock().unwrap().publish(&providers);
-        actions.do_action(request(Action::ScrollIntoView));
-        actions.do_action(ActionRequest {
-            data: Some(ActionData::NumericValue(1.0)),
-            ..request(Action::Click)
-        });
-        actions.do_action(ActionRequest {
-            target_node: NodeId(0),
-            ..request(Action::Focus)
-        });
+        let generation = &providers.admissions;
+        actions.do_action(generation, request(Action::Click));
         assert!(inbox.lock().unwrap().pending.is_none());
-        let mut failed_post = Actions {
+        inbox.lock().unwrap().publish(&providers);
+        actions.do_action(generation, request(Action::ScrollIntoView));
+        actions.do_action(
+            generation,
+            ActionRequest {
+                data: Some(ActionData::NumericValue(1.0)),
+                ..request(Action::Click)
+            },
+        );
+        actions.do_action(
+            generation,
+            ActionRequest {
+                target_node: NodeId(0),
+                ..request(Action::Focus)
+            },
+        );
+        assert!(inbox.lock().unwrap().pending.is_none());
+        let failed_post = Actions {
             inbox: inbox.clone(),
             wake: || false,
         };
-        failed_post.do_action(request(Action::Click));
+        failed_post.do_action(generation, request(Action::Click));
         assert!(inbox.lock().unwrap().pending.is_none());
         for (action, expected) in [
             (Action::Focus, NativeAction::Focus),
             (Action::Click, NativeAction::Press),
         ] {
             inbox.lock().unwrap().publish(&providers);
-            actions.do_action(request(action));
-            actions.do_action(request(Action::Focus));
+            actions.do_action(generation, request(action));
+            actions.do_action(generation, request(Action::Focus));
             assert_eq!(
                 inbox.lock().unwrap().invalidate(),
                 Some((NativeNodeId::from_raw(7), expected))

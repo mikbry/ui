@@ -27,9 +27,9 @@ type Request = (NativeNodeId, NativeAction);
 
 type Admissions = HashMap<u64, (NativeNodeId, Vec<NativeAction>)>;
 
-// The provider creates the request under its tree lock, then releases the lock
-// BEFORE calling ActionHandler. Only the target ID crosses that boundary.
-// Keep the projected ID stable, but give a changed route a fresh provider ID.
+// Every staged frame gets a fresh admissions allocation, even if a failed
+// presentation and retry preserve all numeric IDs. Hold that allocation from
+// provider resolution through admission so its address cannot be recycled.
 #[derive(Default)]
 struct Providers {
     last: u64,
@@ -95,8 +95,14 @@ impl Inbox {
         }
     }
 
-    fn enqueue(&mut self, id: u64, action: NativeAction) -> bool {
-        let Some((target, actions)) = self.admissions.as_ref().and_then(|a| a.get(&id)) else {
+    fn enqueue(&mut self, generation: &Arc<Admissions>, id: u64, action: NativeAction) -> bool {
+        let Some(current) = &self.admissions else {
+            return false;
+        };
+        if !Arc::ptr_eq(current, generation) {
+            return false;
+        }
+        let Some((target, actions)) = current.get(&id) else {
             return false;
         };
         if self.pending.is_some() || !actions.contains(&action) {

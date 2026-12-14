@@ -45,13 +45,21 @@ window. The existing `WgpuApp` event loop and AppKit owner are unchanged.
 
 ### Provider and request lifetime
 
-The provider captures action requests under the tree read lock and
-releases it before calling the host. A callback can therefore arrive after
-another publication. A projected node keeps its AccessKit ID while the
-advertised actions and handler binding stay the same. A route change gets
-a fresh AccessKit ID even if the source and projection IDs survive. The
-inbox admits only advertised (AccessKit ID, action) pairs in the installed
-tree. An old request cannot acquire a replacement handler or occupy its slot.
+A projected node keeps its AccessKit ID while its actions and handler
+binding stay the same. A route change gets a fresh ID. A failed frame
+empties the tree and a successful retry can reuse the previous numeric
+ID. Each staged frame allocates a fresh admissions map, which also
+identifies that publication.
+
+Invoke and Focus capture a strong reference to this map under the tree
+read lock. They release the lock before entering the inbox. Under the
+inbox lock, the callback checks allocation identity with `Arc::ptr_eq`,
+checks the advertised ID and action, reserves the slot and posts the wake.
+A delayed request from a previous frame cannot occupy the slot or wake
+the window, even if the new map has identical contents. Publication fences
+the inbox, updates the tree and its map together under the write lock,
+then installs the map in the inbox. Publication and teardown release each
+lock before taking the next. UIA notifications run after both are released.
 
 The [change handler](../../../crates/wgpu/src/app/windows_accessibility/subclass/provider/events.rs)
 compares each surviving parent's ordered child IDs. Replacing a button
@@ -79,6 +87,27 @@ the HWND and all COM registrations. Even a caller already holding a strong
 context reference then finds no live window. The owner removes the
 subclass and [clears UIA's raised-event map](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiareturnrawelementprovider)
 before forwarding destruction. Later drop skips the old HWND.
+
+### Nullable COM results
+
+UIA expects `S_OK` and a null interface pointer for a missing
+[navigation target](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-irawelementproviderfragment-navigate),
+[unsupported pattern](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-irawelementprovidersimple-getpatternprovider),
+[absent focus](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-irawelementproviderfragmentroot-getfocus) or
+[missed hit test](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-irawelementproviderfragmentroot-elementproviderfrompoint).
+Only the HWND root has a [host provider](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-irawelementprovidersimple-get_hostrawelementprovider)
+in this fragment. Its virtual children return null.
+
+In the locked `windows 0.62.2` bindings the generated provider vtables
+write an interface only on `Ok`. On `Err(Error::empty())`, the locked
+`windows-result 0.4.1` returns HRESULT zero and leaves the slot untouched.
+The projected Rust caller starts with zeroed storage, which hides this bug. The
+[nullable entries](../../../crates/wgpu/src/app/windows_accessibility/subclass/provider/nullable.rs)
+reject a missing output address with `E_POINTER` and use a raw pointer
+write to initialize the slot before forwarding to the generated method.
+This avoids reading uninitialized storage or constructing a null Rust
+interface. The generated code still transfers owned interfaces on success
+and propagates failures such as `UIA_E_ELEMENTNOTAVAILABLE`.
 
 ## Manifest and policy review
 
@@ -117,8 +146,18 @@ through `DestroyWindow`. A second subclass checks the HRESULTs during
 `WM_NCDESTROY`, after the adapter invalidates the tree. The test repeats
 fragment-root, hit-test, bounds, focus, host-provider and handle queries
 after destruction and after dropping the owner and context. Other cases
-cover owner drop, stale Invoke, ID reuse after an empty frame and parent
-invalidation on unfocused replacement. These tests have not run on Windows here.
+cover owner drop, stale Invoke and parent invalidation on unfocused
+replacement. The nullable test calls all five vtable entries with a fresh
+non-null sentinel and checks both the HRESULT and the output pointer.
+The delayed callback test holds Invoke and Focus requests across an empty
+frame, compares the returned runtime ID arrays and checks that only fresh
+requests enqueue and wake. These tests have not run on Windows here.
+
+A temporary macOS probe used the three generated vtables from the locked
+bindings with stub providers returning `Error::empty()`. All five original
+entries returned `S_OK` and left the non-null sentinel unchanged. With the
+nullable wrappers, all five returned `S_OK` and wrote null. The probe used
+stand-ins for unrelated Win32 types and made no Windows API calls.
 
 A separate macOS probe with the locked AccessKit consumer compared the
 child lists of a group across two updates. An unchanged button caused no
@@ -126,15 +165,15 @@ invalidation. Replacing the button ID changed the group once, removed
 the old node and redirected the hit test to the replacement. This probe
 did not exercise COM or UIA event delivery.
 
-Using Rust 1.100.1, the locked workspace build, formatting, strict all-target
-Clippy, all-target tests and doc tests passed. The workspace group included
+Using Rust 1.100.1, the locked debug and release workspace builds, formatting,
+strict all-target Clippy, all-target tests and doc tests passed. The workspace group included
 Python and excluded the three mutually exclusive backend showcase packages
-per the root manifest. It passed 3,684 tests and 14 doc tests, with 5 tests
-and 8 doc tests ignored. This includes all seven portable Windows owner
+per the root manifest. It passed 3,685 tests and 14 doc tests, with 5 tests
+and 8 doc tests ignored. This includes all eight portable Windows owner
 tests covering delayed callbacks and presentation interleavings. Each
 showcase passed its own locked build, all-target Clippy and test run.
 The native showcase ran one test, while the console and web showcases
-had no tests. The Linux x86_64 feature check and 14 accessibility tests
+had no tests. The Linux x86_64 feature check and 15 accessibility tests
 with both owner features enabled on macOS also passed. Cargo still
 reports unused manifest dependencies.
 Workspace `cargo deny --locked --all-features check` and `cargo audit`
