@@ -1748,7 +1748,9 @@ dependencies = [
 name = "console-showcase"
 version = "0.10.0"
 dependencies = [
+ "crossterm",
  "mikui",
+ "mikui-console",
  "showcase-common",
 ]
 
@@ -3351,7 +3353,9 @@ dependencies = [
  "mikui",
  "mikui-core",
  "mikui-runtime",
+ "mikui-wgpu",
  "shadcn-parity",
+ "winit",
 ]
 
 [[package]]
