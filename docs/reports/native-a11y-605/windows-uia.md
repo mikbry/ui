@@ -9,11 +9,12 @@ window. The existing `WgpuApp` event loop and AppKit owner are unchanged.
 ## Window contract
 
 - The [window subclass](../../../crates/wgpu/src/app/windows_accessibility/subclass.rs)
-  forwards `WM_GETOBJECT` and native focus changes to the
-  [AccessKit 0.34 adapter](https://docs.rs/accesskit_windows/0.34.0/accesskit_windows/struct.Adapter.html).
-  Activation returns the complete cached tree, initially just window 0.
-  Conversion to `LRESULT` and UIA event delivery happen on the window thread
-  with the adapter borrow released, so nested messages can run safely.
+  initializes UIA before handling `WM_GETOBJECT`, returns the
+  [root provider](../../../crates/wgpu/src/app/windows_accessibility/subclass/provider.rs)
+  for the active HWND and forwards native focus changes to the AccessKit
+  consumer tree. Before the first presentation the tree contains just
+  window 0. Returning a provider and raising events can reenter the
+  window procedure. Both happen on the window thread with locks released.
 - The owner fences actions, applies validated input and reconciles state
   before `WgpuApp::update_owner_frame` finishes its walk. Use `change` for
   host changes or `invalidate` before changing the core through an alias.
@@ -44,44 +45,55 @@ window. The existing `WgpuApp` event loop and AppKit owner are unchanged.
 
 ### Provider and request lifetime
 
-AccessKit's [action implementation](https://github.com/AccessKit/accesskit/blob/c88605b96d04431f9c3c792464a0f2f253480e94/platforms/windows/src/node.rs#L916-L949)
-constructs the request under a tree read lock and releases the lock before
-calling the host. A callback can therefore arrive after a new publication.
-For each projected node we retain its AccessKit ID while the advertised
-actions and handler binding stay the same. A route change gets a fresh
-AccessKit ID even if the source and projection IDs survive. The inbox admits
-only advertised (AccessKit ID, action) pairs in the installed tree. An old
-request cannot acquire a replacement handler or occupy its slot.
+The provider captures action requests under the tree read lock and
+releases it before calling the host. A callback can therefore arrive after
+another publication. A projected node keeps its AccessKit ID while the
+advertised actions and handler binding stay the same. A route change gets
+a fresh AccessKit ID even if the source and projection IDs survive. The
+inbox admits only advertised (AccessKit ID, action) pairs in the installed
+tree. An old request cannot acquire a replacement handler or occupy its slot.
 
-The [stock subclass](https://github.com/AccessKit/accesskit/blob/c88605b96d04431f9c3c792464a0f2f253480e94/platforms/windows/src/subclass.rs)
-marks the window destroyed but retains its adapter until drop. We use
-[SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass)
-on the creating thread and hold a reference for the registration and each
-active callback. On [WM_NCDESTROY](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-ncdestroy)
-or earlier owner drop, teardown closes the inbox permanently, clears pending
-work and blocks new activations. It replaces the tree under AccessKit's
-[write lock](https://github.com/AccessKit/accesskit/blob/c88605b96d04431f9c3c792464a0f2f253480e94/platforms/windows/src/adapter.rs#L482-L490)
-with a private root at the reserved ID `u64::MAX`. This waits for active
-bounds readers and removes even the old root for providers that upgraded
-their weak context before teardown. The adapter and cached activation are
-released, the subclass is removed and
-[UIA's raised-event map is cleared](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiareturnrawelementprovider)
+The [change handler](../../../crates/wgpu/src/app/windows_accessibility/subclass/provider/events.rs)
+compares each surviving parent's ordered child IDs. Replacing a button
+changes that list even if focus stays elsewhere. After publishing the
+tree and installing the routes, the owner calls
+[UiaRaiseStructureChangedEvent](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisestructurechangedevent)
+with `ChildrenInvalidated` on that parent. Unchanged lists produce no
+structure event. Delivery stops if a callback closes the window.
+
+The [AccessKit 0.34 Windows provider](https://github.com/AccessKit/accesskit/blob/c88605b96d04431f9c3c792464a0f2f253480e94/platforms/windows/src/node.rs#L1132-L1155)
+can resolve a removed fragment's root from a still-live context. Replacing
+the tree with a private root therefore did not retire every path to the
+HWND. The attachment now owns the COM interfaces for the projected roles.
+Each call upgrades a weak reference, takes a read lock and verifies the
+calling object's identity against the live tree. This also rejects an old
+fragment if a failed frame is retried with the same numeric ID. Screen
+conversion and [host provider lookup](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiahostproviderfromhwnd)
+stay inside the read guard. Missing bounds, failed conversion and retired
+providers return `UIA_E_ELEMENTNOTAVAILABLE`.
+
+At [WM_NCDESTROY](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-ncdestroy)
+or earlier owner drop, teardown closes the inbox and takes the write lock.
+That drains current readers and removes the entire window tree, including
+the HWND and all COM registrations. Even a caller already holding a strong
+context reference then finds no live window. The owner removes the
+subclass and [clears UIA's raised-event map](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiareturnrawelementprovider)
 before forwarding destruction. Later drop skips the old HWND.
 
 ## Manifest and policy review
 
 The non-default `windows-accessibility` feature selects `mikui-a11y`,
-`accesskit 0.24.1`, `accesskit_windows 0.34.0` and `windows 0.62.2` on
-Windows. The repair adds one direct reference to the already locked
-`windows` crate for the subclass and UIA calls, including the
-`Win32_UI_Shell` bindings. Unsafe calls are confined to the subclass
-module. No new packages or policy exceptions were added.
+`accesskit 0.24.1`, `accesskit_consumer 0.38.0`, `windows 0.62.2` and
+`windows-core 0.62.2` on Windows. The consumer and COM bindings were
+already locked. All Win32 calls stay within the subclass module.
+No new packages or policy exceptions were added.
 
-Compared locked normal/build package sets against `d8de5f07` with defaults
-and with the feature enabled on x86_64 Windows GNU and MSVC, x86_64 Linux
-GNU, arm64 macOS and wasm32. All ten comparisons were unchanged. The
-Windows feature selects neither a winit accessibility wrapper nor the
-AppKit or Unix adapters.
+Compared locked normal/build graphs against `a727df36` on x86_64 Windows
+GNU and MSVC, x86_64 Linux GNU, arm64 macOS and wasm32. All five default
+graphs matched, including features. With `windows-accessibility` enabled,
+the non-Windows graphs also matched. On Windows the only package removed
+from the WGPU graph was `accesskit_windows 0.34.0`. It remains locked
+for other workspace consumers.
 
 ## Validation on Apple Silicon
 
@@ -99,31 +111,32 @@ cargo deny --manifest-path crates/wgpu/Cargo.toml --locked --target "$target" --
 
 Both library builds, feature-off checks, all-target checks, strict Clippy
 and cargo-deny passed. The fixture and Windows-only tests were cross-checked
-without linking an executable. The native teardown test creates a hidden
-window, activates AccessKit, holds its provider result and a pending action
-across `DestroyWindow`, then checks retirement before dropping the owner.
-It has not run on Windows here.
+without linking an executable. The [native tests](../../../crates/wgpu/src/app/windows_accessibility/subclass/tests.rs)
+retain the actual root and child COM interfaces and a strong context
+through `DestroyWindow`. A second subclass checks the HRESULTs during
+`WM_NCDESTROY`, after the adapter invalidates the tree. The test repeats
+fragment-root, hit-test, bounds, focus, host-provider and handle queries
+after destruction and after dropping the owner and context. Other cases
+cover owner drop, stale Invoke, ID reuse after an empty frame and parent
+invalidation on unfocused replacement. These tests have not run on Windows here.
 
-All seven portable owner tests passed with
-`cargo test --locked -p mikui-wgpu --lib windows_accessibility`. They
-include delivery after a same-node handler change, registry withdrawal or
-replacement during presentation at unchanged revision, and close during
-presentation. A separate macOS test copy ran these seven tests plus
-the mapper, action callback and an `accesskit_consumer 0.38.0` regression.
-All ten passed. An unchanged button retained its ID, rebinding removed the
-old target, and the teardown update removed both the old root and the
-current button. This copy excluded the Win32 subclass and used a test
-wake callback.
+A separate macOS probe with the locked AccessKit consumer compared the
+child lists of a group across two updates. An unchanged button caused no
+invalidation. Replacing the button ID changed the group once, removed
+the old node and redirected the hit test to the replacement. This probe
+did not exercise COM or UIA event delivery.
 
 Using Rust 1.100.1, the locked workspace build, formatting, strict all-target
 Clippy, all-target tests and doc tests passed. The workspace group included
 Python and excluded the three mutually exclusive backend showcase packages
 per the root manifest. It passed 3,684 tests and 14 doc tests, with 5 tests
-and 8 doc tests ignored. Each showcase passed its own locked build,
-all-target Clippy and test run. The native showcase ran one test, while
-the console and web showcases had no tests. The Linux x86_64 feature
-check and 14 accessibility tests with both owner features enabled on
-macOS also passed. Cargo still reports unused manifest dependencies.
+and 8 doc tests ignored. This includes all seven portable Windows owner
+tests covering delayed callbacks and presentation interleavings. Each
+showcase passed its own locked build, all-target Clippy and test run.
+The native showcase ran one test, while the console and web showcases
+had no tests. The Linux x86_64 feature check and 14 accessibility tests
+with both owner features enabled on macOS also passed. Cargo still
+reports unused manifest dependencies.
 Workspace `cargo deny --locked --all-features check` and `cargo audit`
 passed under the existing policy. Audit reported three allowed warnings
 for `rustix 1.0.8` (RUSTSEC-2026-0486) and the yanked releases
@@ -142,8 +155,11 @@ cargo build --locked -p mikui-wgpu --features windows-accessibility --example wi
 
 The [client smoke](windows-uia.ps1) checks the real provider's names,
 role, disabled state, screen bounds, focus, Invoke effect, runtime IDs,
-removal and shutdown. It requires the default debug output path or an
-explicit `-Executable`. It has not been run here.
+removal and shutdown. It focuses Rebind increment, subscribes to
+`ChildrenInvalidated` on Increment's parent and switches Increment's
+handler while it is unfocused. It checks retirement, changed runtime ID
+and the replacement handler's effect. It requires the default debug output
+path or an explicit `-Executable`. It has not been run here.
 
 For separate Narrator acceptance, launch the example with
 `cargo run --locked -p mikui-wgpu --features windows-accessibility --example windows_uia`.

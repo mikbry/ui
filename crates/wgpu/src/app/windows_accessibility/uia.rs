@@ -1,8 +1,8 @@
 use super::{mapping::update, subclass::Subclass, Inbox, NativeAction, Owner, Surface, WgpuApp};
 use accesskit::{Action, ActionHandler, ActionRequest, TreeId};
-use accesskit_windows::HWND;
 use mikui_runtime::NodeId as SourceId;
 use std::sync::{Arc, Mutex, Weak};
+use windows::Win32::Foundation::HWND;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};

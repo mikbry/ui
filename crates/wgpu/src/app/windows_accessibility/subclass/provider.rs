@@ -1,0 +1,362 @@
+//! UIA for the roles emitted by mapping. Every COM entry resolves its own
+//! provider under the same lock that retires the window, including requests
+//! for the fragment root itself. A successful Weak upgrade alone proves nothing.
+#![allow(non_snake_case, non_upper_case_globals)]
+
+use super::mapping;
+use accesskit::{Action, ActionHandler, ActionRequest, Live, Point, Role, TreeUpdate};
+use accesskit_consumer::{FilterResult, Node, NodeId, Tree};
+use std::collections::HashMap;
+use std::ptr;
+use std::sync::{Arc, Mutex, RwLock, Weak};
+use windows::core::{
+    implement, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, HRESULT,
+};
+use windows::Win32::{
+    Foundation::{E_OUTOFMEMORY, HWND, POINT},
+    Graphics::Gdi::ClientToScreen,
+    System::{
+        Com::SAFEARRAY,
+        Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement},
+        Variant::{VARIANT, VT_I4},
+    },
+    UI::Accessibility::*,
+};
+
+mod events;
+use events::Changes;
+pub(super) use events::Events;
+
+pub(super) struct Context {
+    live: RwLock<Option<WindowTree>>,
+    actions: Mutex<Box<dyn ActionHandler + Send>>,
+}
+
+struct WindowTree {
+    handle: isize,
+    tree: Tree,
+    providers: HashMap<NodeId, ComObject<Provider>>,
+}
+
+impl Context {
+    pub(super) fn new(hwnd: HWND, actions: impl ActionHandler + Send + 'static) -> Arc<Self> {
+        Arc::new_cyclic(|context| {
+            let tree = Tree::new(mapping::empty(), false);
+            let root = tree.state().root_id();
+            Self {
+                live: RwLock::new(Some(WindowTree {
+                    handle: hwnd.0 as isize,
+                    tree,
+                    providers: HashMap::from([(root, Provider::new(context.clone(), root))]),
+                })),
+                actions: Mutex::new(Box::new(actions)),
+            }
+        })
+    }
+
+    pub(super) fn retire(&self) {
+        // Drain any ongoing HWND accesses before forwarding WM_NCDESTROY.
+        // A provider already holding an Arc but still waiting to read sees None.
+        self.live.write().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    pub(super) fn root(&self) -> Option<IRawElementProviderSimple> {
+        let guard = self.live.read().ok()?;
+        let live = guard.as_ref()?;
+        Some(
+            live.providers
+                .get(&live.tree.state().root_id())?
+                .to_interface(),
+        )
+    }
+
+    pub(super) fn update(self: &Arc<Self>, update: TreeUpdate) -> Events {
+        self.change(|tree, changes| tree.update_and_process_changes(update, changes))
+    }
+
+    pub(super) fn focus(self: &Arc<Self>, focused: bool) -> Events {
+        self.change(|tree, changes| {
+            tree.update_host_focus_state_and_process_changes(focused, changes)
+        })
+    }
+
+    fn change(self: &Arc<Self>, apply: impl FnOnce(&mut Tree, &mut Changes)) -> Events {
+        let mut guard = self.live.write().unwrap_or_else(|e| e.into_inner());
+        let Some(live) = guard.as_mut() else {
+            return Events::default();
+        };
+        let mut changes = Changes::new(Arc::downgrade(self), &mut live.providers);
+        apply(&mut live.tree, &mut changes);
+        changes.finish()
+    }
+}
+
+impl WindowTree {
+    fn hwnd(&self) -> HWND {
+        HWND(self.handle as _)
+    }
+
+    fn origin(&self) -> Result<Point> {
+        let mut point = POINT::default();
+        // SAFETY: the provider holds the live read guard through conversion.
+        // A failed conversion is never treated as screen origin (0, 0).
+        if !unsafe { ClientToScreen(self.hwnd(), &mut point) }.as_bool() {
+            return Err(unavailable());
+        }
+        Ok(Point::new(point.x.into(), point.y.into()))
+    }
+
+    fn fragment(&self, node: Option<Node>) -> Result<IRawElementProviderFragment> {
+        let node = node.ok_or_else(Error::empty)?;
+        Ok(self
+            .providers
+            .get(&node.id())
+            .ok_or_else(unavailable)?
+            .to_interface())
+    }
+}
+
+fn unavailable() -> Error {
+    HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into()
+}
+
+#[implement(
+    IRawElementProviderSimple,
+    IRawElementProviderFragment,
+    IRawElementProviderFragmentRoot,
+    IInvokeProvider
+)]
+struct Provider {
+    context: Weak<Context>,
+    id: NodeId,
+}
+
+impl Provider {
+    fn new(context: Weak<Context>, id: NodeId) -> ComObject<Self> {
+        ComObject::new(Self { context, id })
+    }
+
+    fn resolve<T>(&self, f: impl FnOnce(&WindowTree, Node) -> Result<T>) -> Result<T> {
+        let context = self.context.upgrade().ok_or_else(unavailable)?;
+        let guard = context.live.read().map_err(|_| unavailable())?;
+        let live = guard.as_ref().ok_or_else(unavailable)?;
+        // An empty frame can be followed by a retry with the same ID.
+        let current = live.providers.get(&self.id).ok_or_else(unavailable)?;
+        if !ptr::eq(self, current.get()) {
+            return Err(unavailable());
+        }
+        let node = live
+            .tree
+            .state()
+            .node_by_id(self.id)
+            .ok_or_else(unavailable)?;
+        f(live, node)
+    }
+
+    fn action(&self, action: Action) -> Result<()> {
+        let request = self.resolve(|live, node| {
+            if node.is_disabled() || !node.data().supports_action(action) {
+                return Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into());
+            }
+            let (target_node, target_tree) = live
+                .tree
+                .state()
+                .locate_node(self.id)
+                .ok_or_else(unavailable)?;
+            Ok(ActionRequest {
+                action,
+                target_node,
+                target_tree,
+                data: None,
+            })
+        })?;
+        // Never hold the tree lock into host code. The inbox validates this
+        // exact route again and serializes the wake post with terminal close.
+        let context = self.context.upgrade().ok_or_else(unavailable)?;
+        context
+            .actions
+            .lock()
+            .map_err(|_| unavailable())?
+            .do_action(request);
+        Ok(())
+    }
+}
+
+fn name<'a>(node: &Node<'a>) -> Option<&'a str> {
+    if node.role() == Role::Label {
+        node.data().value()
+    } else {
+        node.data().label()
+    }
+}
+
+fn string(value: Option<&str>) -> VARIANT {
+    value.map(VARIANT::from).unwrap_or_default()
+}
+
+impl IRawElementProviderSimple_Impl for Provider_Impl {
+    fn ProviderOptions(&self) -> Result<ProviderOptions> {
+        self.resolve(|_, _| Ok(ProviderOptions_ServerSideProvider))
+    }
+
+    fn GetPatternProvider(&self, pattern: UIA_PATTERN_ID) -> Result<IUnknown> {
+        self.resolve(|_, node| {
+            if pattern == UIA_InvokePatternId && node.data().supports_action(Action::Click) {
+                self.to_interface::<IInvokeProvider>().cast()
+            } else {
+                Err(Error::empty())
+            }
+        })
+    }
+
+    fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        self.resolve(|live, node| {
+            Ok(match property {
+                UIA_ControlTypePropertyId => match node.role() {
+                    Role::Window => UIA_WindowControlTypeId,
+                    Role::Button => UIA_ButtonControlTypeId,
+                    Role::Label => UIA_TextControlTypeId,
+                    _ => UIA_GroupControlTypeId,
+                }
+                .0
+                .into(),
+                // Leave the window name to the HWND host provider.
+                UIA_NamePropertyId => string(name(&node)),
+                UIA_FullDescriptionPropertyId => string(node.data().description()),
+                UIA_IsContentElementPropertyId | UIA_IsControlElementPropertyId => true.into(),
+                UIA_IsEnabledPropertyId => (!node.is_disabled()).into(),
+                UIA_IsKeyboardFocusablePropertyId => {
+                    node.data().supports_action(Action::Focus).into()
+                }
+                UIA_HasKeyboardFocusPropertyId => node.is_focused().into(),
+                UIA_LiveSettingPropertyId => match node.live() {
+                    Live::Off => Off,
+                    Live::Polite => Polite,
+                    Live::Assertive => Assertive,
+                }
+                .0
+                .into(),
+                UIA_NativeWindowHandlePropertyId if node.is_root() => (live.handle as i32).into(),
+                _ => VARIANT::default(),
+            })
+        })
+    }
+
+    fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
+        self.resolve(|live, node| {
+            if !node.is_root() {
+                return Err(Error::empty());
+            }
+            // SAFETY: retirement cannot pass the read guard until this returns.
+            unsafe { UiaHostProviderFromHwnd(live.hwnd()) }
+        })
+    }
+}
+
+impl IRawElementProviderFragment_Impl for Provider_Impl {
+    fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
+        self.resolve(|live, node| {
+            live.fragment(match direction {
+                NavigateDirection_Parent => node.parent(),
+                NavigateDirection_NextSibling => node.following_siblings().next(),
+                NavigateDirection_PreviousSibling => node.preceding_siblings().next(),
+                NavigateDirection_FirstChild => node.children().next(),
+                NavigateDirection_LastChild => node.children().next_back(),
+                _ => None,
+            })
+        })
+    }
+
+    fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
+        self.resolve(|_, node| {
+            if node.is_root() {
+                return Ok(ptr::null_mut());
+            }
+            let id = u128::from(node.id());
+            let parts = [
+                UiaAppendRuntimeId as i32,
+                (id >> 96) as i32,
+                (id >> 64) as i32,
+                (id >> 32) as i32,
+                id as i32,
+            ];
+            // SAFETY: allocate one VT_I4 per part, write in bounds and
+            // transfer ownership to UIA only on success.
+            unsafe {
+                let array = SafeArrayCreateVector(VT_I4, 0, parts.len() as u32);
+                if array.is_null() {
+                    return Err(E_OUTOFMEMORY.into());
+                }
+                for (i, part) in parts.iter().enumerate() {
+                    if let Err(error) =
+                        SafeArrayPutElement(array, &(i as i32), ptr::from_ref(part).cast())
+                    {
+                        let _ = SafeArrayDestroy(array);
+                        return Err(error);
+                    }
+                }
+                Ok(array)
+            }
+        })
+    }
+
+    fn BoundingRectangle(&self) -> Result<UiaRect> {
+        self.resolve(|live, node| {
+            let rect = node.bounding_box().ok_or_else(unavailable)?;
+            let origin = live.origin()?;
+            Ok(UiaRect {
+                left: rect.x0 + origin.x,
+                top: rect.y0 + origin.y,
+                width: rect.width(),
+                height: rect.height(),
+            })
+        })
+    }
+
+    fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
+        self.resolve(|_, _| Ok(ptr::null_mut()))
+    }
+
+    fn SetFocus(&self) -> Result<()> {
+        self.action(Action::Focus)
+    }
+
+    fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
+        self.resolve(|live, _| {
+            let root = live.tree.state().root_id();
+            Ok(live
+                .providers
+                .get(&root)
+                .ok_or_else(unavailable)?
+                .to_interface())
+        })
+    }
+}
+
+impl IRawElementProviderFragmentRoot_Impl for Provider_Impl {
+    fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
+        self.resolve(|live, node| {
+            if !node.is_root() {
+                return Err(unavailable());
+            }
+            let origin = live.origin()?;
+            let point = Point::new(x - origin.x, y - origin.y);
+            live.fragment(node.node_at_point(point, &|_| FilterResult::Include))
+        })
+    }
+
+    fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
+        self.resolve(|live, node| {
+            if !node.is_root() {
+                return Err(unavailable());
+            }
+            live.fragment(live.tree.state().focus().filter(|n| !n.is_root()))
+        })
+    }
+}
+
+impl IInvokeProvider_Impl for Provider_Impl {
+    fn Invoke(&self) -> Result<()> {
+        self.action(Action::Click)
+    }
+}

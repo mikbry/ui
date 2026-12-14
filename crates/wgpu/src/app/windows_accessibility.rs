@@ -27,7 +27,7 @@ type Request = (NativeNodeId, NativeAction);
 
 type Admissions = HashMap<u64, (NativeNodeId, Vec<NativeAction>)>;
 
-// AccessKit creates the request under its tree lock, then releases the lock
+// The provider creates the request under its tree lock, then releases the lock
 // BEFORE calling ActionHandler. Only the target ID crosses that boundary.
 // Keep the projected ID stable, but give a changed route a fresh provider ID.
 #[derive(Default)]
@@ -62,8 +62,7 @@ impl Providers {
             let id = match retained {
                 Some(id) => id,
                 None => {
-                    // Reserve MAX for the unexposed teardown root.
-                    last = last.checked_add(1).filter(|id| *id != u64::MAX)?;
+                    last = last.checked_add(1)?;
                     last
                 }
             };
@@ -127,7 +126,7 @@ struct Surface {
 
 impl Surface {
     // Match the actual viewport used to encode the frame, including UI zoom.
-    // AccessKit adds ClientToScreen(hwnd, {0, 0}) at query time.
+    // The provider adds ClientToScreen(hwnd, {0, 0}) at query time.
     fn bounds(self, walk: &WalkSnapshot, source: Option<NodeId>) -> [f64; 4] {
         let w = f64::from(self.width);
         let h = f64::from(self.height);

@@ -14,7 +14,7 @@ fn main() {
 #[cfg(target_os = "windows")]
 mod fixture {
     use mikui_core::components::Mikui;
-    use mikui_runtime::{ButtonVariant, NodeId, TextVariant};
+    use mikui_runtime::{ActionId, ButtonVariant, NodeId, TextVariant};
     use mikui_wgpu::{
         app::WindowsAccessibility,
         render::{RenderOutcome, Renderer},
@@ -37,6 +37,7 @@ mod fixture {
         renderer: Renderer,
         count: Rc<Cell<u32>>,
         visible: Rc<Cell<bool>>,
+        increment: Rc<Cell<ActionId>>,
         button: NodeId,
         status: NodeId,
     }
@@ -58,6 +59,19 @@ mod fixture {
             let counter = count.clone();
             let increment = tree.actions_mut().register_local(move |_| {
                 counter.set(counter.get().saturating_add(1));
+            });
+            let counter = count.clone();
+            let double = tree.actions_mut().register_local(move |_| {
+                counter.set(counter.get().saturating_add(2));
+            });
+            let binding = Rc::new(Cell::new(increment));
+            let current = binding.clone();
+            let rebind = tree.actions_mut().register_local(move |_| {
+                current.set(if current.get() == increment {
+                    double
+                } else {
+                    increment
+                });
             });
             let visible = Rc::new(Cell::new(true));
             let show = visible.clone();
@@ -90,6 +104,14 @@ mod fixture {
                 true,
             )
             .unwrap();
+            tree.push_button(
+                group,
+                "Rebind increment",
+                ButtonVariant::Secondary,
+                "",
+                Some(rebind),
+            )
+            .unwrap();
             let status = tree
                 .push_text(group, "Count 0", TextVariant::Body, "")
                 .unwrap();
@@ -107,6 +129,7 @@ mod fixture {
                 renderer,
                 count,
                 visible,
+                increment: binding,
                 button,
                 status,
             }
@@ -125,6 +148,12 @@ mod fixture {
                 |app| {
                     let mut core = app.core().unwrap().borrow_mut();
                     let tree = core.tree_mut();
+                    tree.set_button_props(
+                        self.button,
+                        "Increment",
+                        ButtonVariant::Primary,
+                        Some(self.increment.get()),
+                    );
                     tree.set_class(self.button, if self.visible.get() { "" } else { "hidden" })
                         .unwrap();
                     tree.set_text(self.status, &format!("Count {}", self.count.get()));

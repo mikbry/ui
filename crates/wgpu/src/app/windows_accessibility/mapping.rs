@@ -19,8 +19,8 @@ pub(super) fn update(
             _ => Role::GenericContainer,
         };
         let mut node = Node::new(role);
-        // UIA takes the window title from the HWND. A Label's accessible
-        // name comes from its value in the locked Windows adapter.
+        // UIA takes the window title from the HWND. AccessKit labels
+        // expose their value as the accessible name.
         if let Some(name) = &projected.name {
             if role == Role::Label {
                 node.set_value(name.as_str());
@@ -59,14 +59,7 @@ pub(super) fn update(
 }
 
 pub(super) fn empty() -> TreeUpdate {
-    root_only(NodeId(NativeNodeId::WINDOW.value()))
-}
-
-pub(super) fn retired() -> TreeUpdate {
-    root_only(NodeId(u64::MAX))
-}
-
-fn root_only(root: NodeId) -> TreeUpdate {
+    let root = NodeId(NativeNodeId::WINDOW.value());
     TreeUpdate {
         nodes: vec![(root, Node::new(Role::Window))],
         tree: Some(Tree::new(root)),

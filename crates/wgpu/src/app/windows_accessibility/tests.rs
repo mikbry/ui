@@ -293,7 +293,7 @@ fn complete_accesskit_updates_map_labels_focus_and_actions() {
     assert_eq!(empty.nodes.len(), 1);
     assert!(empty.nodes[0].1.children().is_empty());
 
-    // Delay the exact request AccessKit constructed for this button until
+    // Delay the exact request the provider constructed for this button until
     // after publishing a different handler on the same projected node.
     use accesskit::{ActionHandler, ActionRequest};
     let mut callback = uia::Actions {
@@ -356,7 +356,7 @@ fn delayed_provider_request_cannot_follow_a_rebound_button() {
     let button = find(&frame(&mut owner), "Run");
     let old = provider(&owner, button);
     let inbox = owner.inbox.clone();
-    // Model AccessKit dropping its read lock with target_node already set,
+    // Model the provider dropping its read lock with target_node already set,
     // then waiting for its ActionHandler mutex until after the next update.
     let (release, wait) = std::sync::mpsc::channel();
     let callback = std::thread::spawn(move || {
