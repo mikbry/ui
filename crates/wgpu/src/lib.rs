@@ -106,6 +106,7 @@ pub mod render_command;
 pub mod renderer;
 pub mod scroll;
 pub mod sheet;
+pub mod sidebar;
 pub mod text_edit;
 pub mod theme;
 #[cfg(not(target_arch = "wasm32"))]

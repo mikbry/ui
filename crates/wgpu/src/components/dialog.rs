@@ -19,7 +19,7 @@ use crate::types::{CornerRadii, Point, Quad, Rect, Scene, TextStyle};
 use super::{panel, titled_panel};
 
 /// Full-viewport dimming scrim, drawn first so the panel composites on top.
-fn backdrop(scene: &mut Scene, style: &DialogStyle) {
+pub(crate) fn backdrop(scene: &mut Scene, style: &DialogStyle) {
     let viewport_rect = Rect::new(Point::new(0.0, 0.0), scene.viewport);
     scene.quad(Quad {
         rect: viewport_rect,

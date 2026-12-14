@@ -27,6 +27,24 @@ the modal, detaches the navigation, and restores the button's attributes.
 See the [Web Showcase](../examples/web-showcase/README.md#sidebar-browser-check)
 for left and right examples and the Chromium interaction probe.
 
+## Native WGPU
+
+Install a `mikui_wgpu::sidebar::WgpuSidebar` with `Mikui::with_sidebar`.
+Below 768 logical pixels, the panel opens as a modal drawer. Opening moves
+focus to **Close sidebar**. When a nested Navigation Menu disclosure has
+focus, Escape closes the disclosure and returns focus to its trigger.
+The next Escape closes the drawer and restores focus to **Show sidebar**.
+
+The opt-in macOS `AppKitAccessibility` owner routes Press on the toggle and
+Close buttons through the same Sidebar state as keyboard and pointer input.
+While the drawer is active, only the panel and its supported descendants
+are published. Run the foreground AppKit check on an unlocked Mac to verify
+focus, Press, reopening and teardown on a presented Metal surface.
+
+```sh
+cargo run --locked -p appkit-surface-probe --features accessibility --example accessibility -- --smoke
+```
+
 ## Console
 
 Run the Sidebar in the grouped Console Showcase. Add `--right` to dock it

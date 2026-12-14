@@ -131,6 +131,23 @@ impl WgpuApp {
         self.apply_navigation_outcome(index, outcome)
     }
 
+    pub(super) fn dismiss_drawer_navigation(&mut self) -> bool {
+        let (Some(node), Some(core)) = (self.focused_node, &self.core) else {
+            return false;
+        };
+        if !self.sidebar_allows(core.borrow().tree(), node) {
+            return false;
+        }
+        let Some(index) = self.navigation_menu_index(node) else {
+            return false;
+        };
+        let outcome = self.navigation_menus[index].key(node, NavigationKey::Escape);
+        if outcome.handled {
+            self.cancel_pending_gestures();
+        }
+        self.apply_navigation_outcome(index, outcome)
+    }
+
     pub(super) fn dismiss_navigation_menus(&mut self) -> bool {
         let Some(core) = &self.core else { return false };
         let mut core = core.borrow_mut();
