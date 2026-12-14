@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
+import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -10,9 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const sidebar = process.argv.includes('--sidebar');
-const target = resolve(root, sidebar ? 'target/sidebar-dom-browser' : 'target/dialog-dom-browser');
+const menubar = process.argv.includes('--menubar');
+const showcase = sidebar || menubar;
+const target = resolve(root, menubar ? 'target/menubar-dom-browser' : sidebar ? 'target/sidebar-dom-browser' : 'target/dialog-dom-browser');
 await mkdir(target, { recursive: true });
-const files = sidebar ? {
+const files = showcase ? {
   '/': ['examples/web-showcase/index.html', 'text/html'],
   '/dist/styles.css': ['examples/web-showcase/dist/styles.css', 'text/css'],
   '/themes.css': ['examples/web-showcase/themes.css', 'text/css'],
@@ -50,7 +53,7 @@ async function run() {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: sidebar });
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: showcase });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     return result.type === 'bigint' ? BigInt(result.unserializableValue.slice(0,-1)) : result.value;
   };
@@ -88,10 +91,10 @@ async function run() {
     const browser = await send('Browser.getVersion');
     await send('Page.enable');
     await send('Runtime.enable');
-    if (sidebar) {
-      await checkSidebar({ evaluate, send, origin });
+    if (showcase) {
+      await (menubar ? checkMenubar : checkSidebar)({ evaluate, send, origin });
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
-      console.log(`PASS: responsive Sidebar on ${browser.product}`);
+      console.log(`PASS: ${menubar ? 'Menubar' : 'responsive Sidebar'} on ${browser.product}`);
       return;
     }
     const navigation = await send('Page.navigate', { url: origin });
