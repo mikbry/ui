@@ -47,6 +47,9 @@ All three original invocations passed with 122 frames each.
 [Replay the original 366 frames](../measurement-history.md#replay-the-hud-captures)
 to verify the published results. By default the script reads the three full
 logs above. It also accepts three explicit log paths in process order.
+The current host adds a separate `Settings` scene between `Open` and
+`QuitConfirm`, giving 183 frames per run. Use the same scene set in all
+three runs. The tables below describe the original two-scene capture.
 
 The standard-library [summarizer](summarize.py) checks the configuration,
 complete ordered frame sequences, cold/warm labels, advancing raw timestamp

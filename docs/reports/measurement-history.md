@@ -26,13 +26,15 @@ git show "$revision:docs/reports/$record" > "target/report-history/$record"
 
 ## Replay the HUD captures
 
-Run [the replay check](embedded-budget-230/check-history.sh) from the repository
+Run [the replay check](embedded-budget-230/check-history.py) from the repository
 root. It exercises both current summarizers on the original 366 baseline
 and 244 stage frames without requiring a GPU.
 The outputs go to `target/report-history/embedded-budget-230/`, separate
 from fresh captures. The check compares the baseline JSON against its
-original digest and the stage JSON against the published file.
+original digest and the stage JSON against the published file. It also
+tests the current three-scene format with temporary synthetic Settings rows
+and checks that mixed runs and duplicate frames fail.
 
 ```sh
-sh docs/reports/embedded-budget-230/check-history.sh
+python3 docs/reports/embedded-budget-230/check-history.py
 ```
