@@ -21,7 +21,7 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct ResizableInput {
-    press: Option<(NodeId, ResizePointer)>,
+    pub(super) press: Option<(NodeId, ResizePointer)>,
     cursor_device: Option<DeviceId>,
     modifiers: ModifiersState,
     keys: HashMap<PhysicalKey, NodeId>,

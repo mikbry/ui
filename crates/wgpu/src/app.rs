@@ -73,6 +73,8 @@ use winit::event::MouseButton;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
+#[cfg(not(target_arch = "wasm32"))]
+mod toast;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
@@ -221,6 +223,14 @@ pub struct WgpuApp {
     registry: Option<WgpuRendererRegistry>,
     #[cfg(not(target_arch = "wasm32"))]
     resizable_input: resizable::ResizableInput,
+    #[cfg(not(target_arch = "wasm32"))]
+    toasts: toast::RetainedToasts,
+    #[cfg(not(target_arch = "wasm32"))]
+    surface_suspended: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    surface_occluded: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    surface_zero_sized: bool,
     #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -936,6 +946,14 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             resizable_input: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
+            toasts: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            surface_suspended: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            surface_occluded: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            surface_zero_sized: false,
+            #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
             window_title: "mikui".to_string(),
@@ -1517,6 +1535,7 @@ impl WgpuApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.cancel_resizable_drag();
+            self.toasts.cancel();
             self.resync_viewport_for_ui_scale_change();
             self.redraw_requested = true;
         }
@@ -2051,6 +2070,8 @@ impl WgpuApp {
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
+            self.toasts
+                .paint(core.borrow().tree(), &mut self.scene, &self.theme);
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             {
                 self.shaped_view_labels = shaped_view_labels;
@@ -2126,6 +2147,7 @@ impl WgpuApp {
     /// dirty in that case, so the next frame's call retries).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn update_frame(&mut self) -> bool {
+        self.refresh_toasts(std::time::Instant::now());
         #[cfg(feature = "slug")]
         self.apply_font_preference();
         self.apply_contrast_preference();
@@ -2273,6 +2295,7 @@ impl WgpuApp {
     /// raw-scene branch; there is no tree to mark dirty.
     #[cfg(not(target_arch = "wasm32"))]
     fn queue_viewport_resize(&mut self, new_viewport: Size) {
+        self.toasts.cancel();
         self.scene.viewport = new_viewport;
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
@@ -2370,6 +2393,7 @@ impl WgpuApp {
     ///   update the viewport in place so the primitives survive.
     #[cfg(not(target_arch = "wasm32"))]
     fn resize_scene_viewport(&mut self, new_viewport: Size) {
+        self.toasts.cancel();
         if self.core.is_some() {
             self.scene = Scene::new(new_viewport);
             if let Some(core) = self.core.as_ref() {
@@ -2396,7 +2420,7 @@ impl WgpuApp {
     ///   frame of the resize pump budget (#99: the pump decays on presented
     ///   frames, not `about_to_wait` ticks). Idle afterwards.
     /// - `Skipped`: retry while `first_paint_pending` and retries remain;
-    ///   once the flag is cleared, `Skipped` is a no-op so idle frames idle.
+    ///   changed Toast coverage gets a separate delayed wake until presented.
     ///   `Skipped` never touches the resize pump — skipped frames don't burn
     ///   its budget (StoneSketch-style).
     /// - `NeedsReconfigure`: surface was reconfigured by the caller; drive
@@ -2406,11 +2430,16 @@ impl WgpuApp {
         match outcome {
             RenderOutcome::Drawn => {
                 self.presented_frame_count += 1;
+                self.present_toasts();
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
                 false
             }
             RenderOutcome::Skipped => {
+                if !self.first_paint_pending {
+                    self.toasts
+                        .skipped(self.cursor_scale_factor(), std::time::Instant::now());
+                }
                 if self.first_paint_pending && self.first_paint_skip_retries > 0 {
                     self.first_paint_skip_retries -= 1;
                     true
@@ -3044,7 +3073,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn update_hovered_node(&mut self) -> bool {
         let scale = self.cursor_scale_factor();
-        let raw_hover = self.pointer.hovered(&self.hit_tests, scale);
+        let raw_hover = self.page_hover(scale);
         let filtered_hover = raw_hover.filter(|&id| {
             let Some(core) = self.core.as_ref() else {
                 return false;
@@ -3098,7 +3127,7 @@ impl WgpuApp {
             return (false, None);
         };
         let scale = self.cursor_scale_factor();
-        let raw_hovered = self.pointer.hovered(&self.hit_tests, scale);
+        let raw_hovered = self.page_hover(scale);
         let focused_node = self.focused_node;
 
         let mut core_mut = core.borrow_mut();
@@ -3234,6 +3263,7 @@ impl WgpuApp {
     fn update_cursor_icon(&mut self) {
         let scale = self.cursor_scale_factor();
         let desired = match self.core.as_ref() {
+            _ if self.over_toast() => PointerCursor::Pointer,
             Some(core) => {
                 let core_ref = core.borrow();
                 self.pointer
@@ -3400,6 +3430,9 @@ impl WgpuApp {
     /// outside winit itself.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_escape_press(&mut self) -> bool {
+        if self.cancel_toast_on_escape() {
+            return true;
+        }
         if self.preedit.is_some() {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
@@ -7062,6 +7095,7 @@ impl ApplicationHandler for WgpuApp {
         // `resumed` can fire more than once on Android-style lifecycles;
         // bail out if we already have a window so we don't drop the
         // current renderer.
+        self.set_surface_suspended(false);
         if self.state.is_some() {
             return;
         }
@@ -7172,7 +7206,7 @@ impl ApplicationHandler for WgpuApp {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.reset_resizable_input();
+        self.set_surface_suspended(true);
     }
 
     fn window_event(
@@ -7185,11 +7219,21 @@ impl ApplicationHandler for WgpuApp {
             .state
             .as_ref()
             .is_some_and(|state| state.window.id() == window_id);
-        if !window_matches || self.route_resizable(&event) {
+        if !window_matches || self.route_toast(&event) || self.route_resizable(&event) {
             return;
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Destroyed => {
+                self.set_surface_suspended(true);
+                self.toasts.clear_presentation();
+            }
+            WindowEvent::Occluded(occluded) => {
+                self.surface_occluded = occluded;
+                if !occluded {
+                    self.request_redraw();
+                }
+            }
             // #555: the OS flipped light/dark (System Settings, or a
             // scheduled appearance change) — winit surfaces this
             // regardless of platform; only `ThemeMode::System` acts on
@@ -7206,6 +7250,10 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             WindowEvent::Resized(size) => {
+                self.surface_zero_sized = size.width == 0 || size.height == 0;
+                if self.surface_zero_sized {
+                    return;
+                }
                 let ui_scale = self.ui_scale;
                 let new_viewport = {
                     let Some(state) = self.state.as_mut() else {
@@ -7558,10 +7606,14 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.surface_suspended || self.surface_zero_sized {
+                    return;
+                }
                 #[cfg(feature = "slug")]
                 self.apply_font_preference();
                 self.apply_contrast_preference();
                 self.sync_renderer_to_current_window_size();
+                self.refresh_toasts(std::time::Instant::now());
                 // If the tree dirtied between events, rebuild before
                 // painting — or (#351) if the caret blink phase flipped
                 // since the last rebuild: `AppTree::is_dirty` has no way
@@ -7641,20 +7693,12 @@ impl ApplicationHandler for WgpuApp {
     /// not a 60-tick swapchain-transition bridge). Cleared unconditionally
     /// every tick — a one-shot ask, not a standing need.
     ///
-    /// Also arms the caret blink's own wakeup (#351): unlike the
-    /// resize/`redraw_requested` pumps above (which ride the default
-    /// `ControlFlow::Wait` and simply request another redraw as fast as
-    /// the OS presents one), an idle window with a focused text field has
-    /// no other event to ride — nothing else would ever wake this loop
-    /// again. `on_about_to_wait_tick`'s return value is the next instant
-    /// the blink phase flips, or `None` while nothing is focused; this is
-    /// the one call site with a real `ActiveEventLoop` to arm or disarm
-    /// `ControlFlow::WaitUntil` with it, so idle-with-nothing-focused stays
-    /// true `Wait` (no periodic wakeups) while idle-with-focus wakes
-    /// exactly on each transition, never more often.
+    /// Sleep until the earliest caret transition, HoverCard transition or
+    /// Toast expiry or presentation retry. Without a deadline the window
+    /// can wait indefinitely.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let next_blink_deadline = self.on_about_to_wait_tick();
-        event_loop.set_control_flow(match next_blink_deadline {
+        let next_deadline = self.on_about_to_wait_tick();
+        event_loop.set_control_flow(match next_deadline {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
             None => ControlFlow::Wait,
         });
@@ -7662,6 +7706,40 @@ impl ApplicationHandler for WgpuApp {
 }
 
 impl WgpuApp {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_surface_suspended(&mut self, suspended: bool) {
+        if self.surface_suspended == suspended {
+            return;
+        }
+        self.surface_suspended = suspended;
+        if suspended {
+            self.toasts.suspend();
+            self.reset_resizable_input();
+        } else {
+            // Expiry can be overdue and a previously requested redraw can
+            // have been lost while the surface was unavailable.
+            self.request_redraw();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_scheduled_redraw(&mut self, now: std::time::Instant) -> bool {
+        let requested = std::mem::take(&mut self.redraw_requested);
+        if self.surface_occluded {
+            return requested;
+        }
+        // A skipped frame never consumes the resize budget. Pace the pump
+        // with the retry deadline until the surface can present again.
+        match self.toasts.retry_at {
+            Some(at) if at <= now => {
+                self.toasts.retry_at = None;
+                true
+            }
+            Some(_) => requested,
+            None => requested || self.resize_redraw_pump_armed(),
+        }
+    }
+
     /// `about_to_wait`'s actual logic, factored out so it's callable from
     /// a unit test without a live `ActiveEventLoop` (which can't be
     /// constructed outside a running winit event loop) — `about_to_wait`
@@ -7670,16 +7748,13 @@ impl WgpuApp {
     /// delegating costs nothing. See [`WgpuApp::redraw_requested`]'s doc
     /// for why this tick also doubles as that flag's sole consumer.
     ///
-    /// Returns the next instant the caret blink phase (#351) flips, or
-    /// `None` when no text field is currently focused — `about_to_wait`
-    /// arms/disarms `ControlFlow::WaitUntil` from this directly. A tick
-    /// fires for many reasons unrelated to blink (any `WindowEvent` drives
-    /// one), so this only requests a redraw / sets
-    /// `caret_blink_redraw_pending` on an actual on→off or off→on
-    /// transition versus `caret_blink_last_visible`, never merely because
-    /// a tick happened to land while a field is focused.
+    /// Returns the earliest pending wake. Only a change of blink phase
+    /// sets `caret_blink_redraw_pending`, even when other timers fire.
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
+        if self.surface_suspended || self.surface_zero_sized {
+            return None;
+        }
         #[cfg(feature = "slug")]
         self.apply_font_preference();
         self.apply_contrast_preference();
@@ -7691,8 +7766,8 @@ impl WgpuApp {
         // delayed an extra tick purely because `resize_redraw_pump_armed`
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
-        if self.resize_redraw_pump_armed()
-            || self.redraw_requested
+        let now = std::time::Instant::now();
+        if self.take_scheduled_redraw(now)
             || self.focus_ring_fade_in_progress()
             || blink_restarted_from_clipboard
         {
@@ -7700,15 +7775,12 @@ impl WgpuApp {
                 state.window.request_redraw();
             }
         }
-        self.redraw_requested = false;
-
         // #582: ticked unconditionally, before the caret-blink early
         // return just below — a `HoverCard`'s own open/close delay has
         // nothing to do with whether a text field happens to be focused,
         // so it must never be skipped by that return.
-        let now = std::time::Instant::now();
         let (hover_card_changed, hover_card_deadline) = self.update_hover_cards(now);
-        if hover_card_changed {
+        if self.refresh_toasts(now) || hover_card_changed {
             self.rebuild_scene_from_tree();
             if let Some(state) = self.state.as_ref() {
                 state.window.request_redraw();
@@ -7719,9 +7791,14 @@ impl WgpuApp {
             .core
             .as_ref()
             .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
+        let next_deadline = hover_card_deadline
+            .into_iter()
+            .chain(self.toasts.deadline())
+            .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .min();
         if !focused {
             self.caret_blink_last_visible = None;
-            return hover_card_deadline;
+            return next_deadline;
         }
 
         let elapsed = self.caret_blink_anchor.elapsed();
@@ -7734,10 +7811,7 @@ impl WgpuApp {
             }
         }
         let caret_deadline = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
-        Some(match hover_card_deadline {
-            Some(hover_deadline) => caret_deadline.min(hover_deadline),
-            None => caret_deadline,
-        })
+        Some(next_deadline.map_or(caret_deadline, |deadline| caret_deadline.min(deadline)))
     }
 }
 

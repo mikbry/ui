@@ -2,6 +2,8 @@
 mod catalogue;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
+#[cfg(not(target_arch = "wasm32"))]
+mod toast;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
@@ -16,7 +18,7 @@ mod desktop {
         window::WindowId,
     };
 
-    use crate::catalogue::{self, Catalogue, Entry};
+    use crate::catalogue::{self, Catalogue, Entry, Event};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Mode {
@@ -25,13 +27,64 @@ mod desktop {
         WindowSmoke,
     }
 
+    enum Smoke {
+        Redraws(u8),
+        PendingToast(&'static Entry),
+        Toast(crate::toast::WindowSmoke),
+    }
+
     struct Desktop {
         app: WgpuApp,
         catalogue: Catalogue,
-        smoke_redraws: Option<u8>,
+        smoke: Option<Smoke>,
     }
 
-    impl ApplicationHandler<&'static Entry> for Desktop {
+    impl Desktop {
+        fn smoke_redraw(&mut self) -> Result<bool, Box<dyn Error>> {
+            match &mut self.smoke {
+                Some(Smoke::Toast(smoke)) => {
+                    let presented = self.app.presented_frame_count();
+                    smoke.redraw(&mut self.app, &mut self.catalogue, presented)
+                }
+                Some(Smoke::Redraws(remaining))
+                    if self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() =>
+                {
+                    *remaining -= 1;
+                    if *remaining != 0 {
+                        self.app.request_redraw();
+                    }
+                    Ok(*remaining == 0)
+                }
+                _ => Ok(false),
+            }
+        }
+
+        fn prepare_wait(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+            // Start the smoke deadline on the tick that can arm WaitUntil.
+            // Cold window and GPU setup can outlast the notification itself.
+            if let Some(Smoke::PendingToast(entry)) = self.smoke {
+                self.catalogue.select(&mut self.app, entry)?;
+            }
+            self.app.about_to_wait(event_loop);
+            let flow = event_loop.control_flow();
+            match &self.smoke {
+                Some(Smoke::PendingToast(_)) => {
+                    self.smoke = Some(Smoke::Toast(crate::toast::WindowSmoke::start(
+                        &self.app,
+                        &self.catalogue,
+                        flow,
+                    )?));
+                }
+                Some(Smoke::Toast(smoke)) => {
+                    event_loop.set_control_flow(smoke.next_wake(flow, std::time::Instant::now())?);
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+    }
+
+    impl ApplicationHandler<Event> for Desktop {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             self.app.resumed(event_loop);
         }
@@ -39,16 +92,15 @@ mod desktop {
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
             self.app.window_event(event_loop, id, event);
-            if redraw && self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() {
-                if let Some(remaining) = &mut self.smoke_redraws {
-                    *remaining -= 1;
-                    if *remaining == 0 {
-                        event_loop.exit();
-                    } else {
-                        self.app.request_redraw();
-                    }
-                }
+            if !redraw {
+                return;
             }
+            match self.smoke_redraw() {
+                Ok(false) => return,
+                Ok(true) => self.smoke = None,
+                Err(error) => eprintln!("{error}"),
+            }
+            event_loop.exit();
         }
 
         fn suspended(&mut self, event_loop: &ActiveEventLoop) {
@@ -56,10 +108,17 @@ mod desktop {
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-            self.app.about_to_wait(event_loop);
+            if let Err(error) = self.prepare_wait(event_loop) {
+                eprintln!("{error}");
+                event_loop.exit();
+            }
         }
 
-        fn user_event(&mut self, _event_loop: &ActiveEventLoop, entry: &'static Entry) {
+        fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: Event) {
+            let entry = match event {
+                Event::Select(entry) => entry,
+                Event::ShowToast(mount) => return crate::toast::show(&mut self.app, mount),
+            };
             // Process changes on the owner after the original button action
             // releases its immutable tree borrow.
             let result = self.catalogue.select(&mut self.app, entry);
@@ -116,23 +175,28 @@ mod desktop {
             println!("Component preview ready: {}", entry.id);
             return Ok(());
         }
-        let event_loop = EventLoop::<&'static Entry>::with_user_event().build()?;
+        let event_loop = EventLoop::<Event>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();
         let (core, mut catalogue) = Catalogue::build(move |entry| {
             let _ = proxy.send_event(entry);
         })?;
         let mut app = renderer(core)?;
-        catalogue.select(&mut app, entry)?;
+        let smoke = if mode == Mode::WindowSmoke && entry.id == "toast" {
+            Some(Smoke::PendingToast(entry))
+        } else {
+            catalogue.select(&mut app, entry)?;
+            (mode == Mode::WindowSmoke).then_some(Smoke::Redraws(3))
+        };
         let mut desktop = Desktop {
             app,
             catalogue,
-            smoke_redraws: (mode == Mode::WindowSmoke).then_some(3),
+            smoke,
         };
         event_loop.run_app(&mut desktop)?;
-        if let Some(remaining) = desktop.smoke_redraws {
-            if remaining != 0 {
-                return Err("component window did not finish its redraw smoke".into());
-            }
+        if desktop.smoke.is_some() {
+            return Err("component window smoke did not finish".into());
+        }
+        if mode == Mode::WindowSmoke && entry.id != "toast" {
             println!("Component window redrew three times: {}", entry.id);
         }
         Ok(())
