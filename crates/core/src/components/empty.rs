@@ -7,6 +7,10 @@ use super::{Button, Component, LowerToTree, LoweringRegistry, Text, View};
 /// The header and content are ordinary views. Only the controls supplied by
 /// the caller participate in focus and activation.
 ///
+/// When lowering directly into a retained tree, release the mutable tree
+/// borrow before dropping the builder. A failed build keeps discarded
+/// handlers alive until then so their destructors can read the live tree.
+///
 /// ```
 /// use mikui_core::prelude::*;
 ///
@@ -23,6 +27,7 @@ pub struct Empty {
     content: View,
     actions: View,
     class: String,
+    retired: Vec<(AppTree, View)>,
 }
 
 impl Empty {
@@ -34,6 +39,7 @@ impl Empty {
             content: View::new().class("flex flex-col items-center gap-4 max-w-96"),
             actions: View::new().class("flex flex-wrap items-center justify-center gap-2"),
             class: String::new(),
+            retired: Vec::new(),
         }
     }
 
@@ -126,7 +132,11 @@ impl LowerToTree for Empty {
         // including custom controls whose actions aren't owned by a Button.
         let (result, retired) =
             tree.edit_nodes(|draft| root.lower_to_tree(draft, parent, registry));
-        drop(retired);
+        // The caller owns the live tree borrow. Keep both registered handlers
+        // and unvisited controls with the builder across that borrow.
+        if result.is_err() {
+            self.retired.push((retired, root));
+        }
         result
     }
 }

@@ -54,13 +54,19 @@ impl LowerToTree for View {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
-        let children = std::mem::take(&mut self.children);
         let style = StyleClass::from_str(class);
         // Validate eagerly so showcase typos surface at construction.
         let _ = style.parse()?;
         let id = tree.push_view_unchecked(parent, style);
-        for child in children {
-            registry.lower_boxed(child, tree, id)?;
+        let mut children = std::mem::take(&mut self.children).into_iter();
+        while let Some(mut child) = children.next() {
+            if let Err(error) = registry.lower(&mut *child, tree, id) {
+                // Let the enclosing builder retire the failed child and
+                // unvisited siblings together with any staged handlers.
+                self.children.push(child);
+                self.children.extend(children);
+                return Err(error);
+            }
         }
         Ok(id)
     }

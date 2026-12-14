@@ -284,6 +284,9 @@ impl LoweringRegistry {
 
     /// Lower a boxed builder value into `tree` under `parent`.
     ///
+    /// This consumes and drops the builder even on error. Use [`Self::lower`]
+    /// when a retained tree borrow must end before the builder is dropped.
+    ///
     /// The handler downcasts `&mut dyn Component` to the concrete type, so
     /// the box can move data out of internal fields (e.g. `View::children`)
     /// via `std::mem::take` rather than consuming the box itself.
@@ -304,10 +307,25 @@ impl LoweringRegistry {
         tree: &mut AppTree,
         parent: NodeId,
     ) -> Result<NodeId, ClassParseError> {
-        let any_ref: &dyn Any = &*boxed;
+        self.lower(&mut *boxed, tree, parent)
+    }
+
+    /// Lower a type-erased builder without taking ownership of it.
+    ///
+    /// When lowering into a retained tree, keep the builder alive until the
+    /// mutable borrow ends. A failed [`Empty`] can own discarded callbacks
+    /// whose destructors read that same tree. As with [`Self::lower_boxed`],
+    /// lowering may consume builder fields even on error.
+    pub fn lower(
+        &self,
+        component: &mut dyn Component,
+        tree: &mut AppTree,
+        parent: NodeId,
+    ) -> Result<NodeId, ClassParseError> {
+        let any_ref: &dyn Any = component;
         let type_id = any_ref.type_id();
         if let Some(handler) = self.handlers.get(&type_id) {
-            handler(&mut *boxed, tree, parent, self)
+            handler(component, tree, parent, self)
         } else {
             Err(ClassParseError::UnknownToken(format!(
                 "<unregistered component type {type_id:?}>"

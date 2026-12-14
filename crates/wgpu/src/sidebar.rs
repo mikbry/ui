@@ -18,6 +18,8 @@ const MOBILE_WIDTH: f32 = 288.0;
 /// One window-level Sidebar with retained navigation and main content.
 /// Install it with `Mikui::with_sidebar` or lower it as the sole Sidebar
 /// directly under the AppTree root. Window width is measured in logical pixels.
+/// When lowering directly, release the tree borrow before dropping the
+/// sidebar so failed children can safely release their callbacks.
 pub struct WgpuSidebar {
     label: String,
     side: SidebarSide,
@@ -68,8 +70,9 @@ impl LowerToTree for WgpuSidebar {
         let main = tree.push_view(scope, "flex flex-col flex-1")?;
         let toolbar = tree.push_view(main, "shrink-0 p-3")?;
         sidebar_button("Toggle sidebar").lower_to_tree(tree, toolbar, registry)?;
-        if let Some(content) = self.content.take() {
-            registry.lower_boxed(content, tree, main)?;
+        if let Some(content) = self.content.as_deref_mut() {
+            registry.lower(content, tree, main)?;
+            self.content = None;
         }
         if self.side == SidebarSide::Right {
             self.lower_panel(tree, scope, registry)?;
@@ -105,8 +108,9 @@ impl WgpuSidebar {
         let scroll = ScrollArea::new()
             .class("flex-1")
             .lower_to_tree(tree, panel, registry)?;
-        if let Some(navigation) = self.navigation.take() {
-            registry.lower_boxed(navigation, tree, scroll)?;
+        if let Some(navigation) = self.navigation.as_deref_mut() {
+            registry.lower(navigation, tree, scroll)?;
+            self.navigation = None;
         }
         Ok(())
     }
