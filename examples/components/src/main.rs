@@ -31,6 +31,7 @@ mod desktop {
         app: WgpuApp,
         catalogue: Catalogue,
         smoke_redraws: Option<u8>,
+        pending_toast_smoke: Option<&'static Entry>,
         saw_toast_deadline: bool,
     }
 
@@ -42,6 +43,9 @@ mod desktop {
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
             self.app.window_event(event_loop, id, event);
+            if self.pending_toast_smoke.is_some() {
+                return;
+            }
             if redraw && self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() {
                 if let Some(remaining) = &mut self.smoke_redraws {
                     // Leave the final Toast frame to the app's scheduled wake.
@@ -69,6 +73,15 @@ mod desktop {
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            // Start the smoke deadline on the tick that can arm WaitUntil.
+            // Cold window and GPU setup can outlast the notification itself.
+            if let Some(entry) = self.pending_toast_smoke.take() {
+                if let Err(error) = self.catalogue.select(&mut self.app, entry) {
+                    eprintln!("Could not open Toast preview: {error}");
+                    event_loop.exit();
+                    return;
+                }
+            }
             self.app.about_to_wait(event_loop);
             if self.smoke_redraws.is_some() && !self.saw_toast_deadline {
                 if let Some(deadline) = self
@@ -153,11 +166,16 @@ mod desktop {
             let _ = proxy.send_event(entry);
         })?;
         let mut app = renderer(core)?;
-        catalogue.select(&mut app, entry)?;
+        let pending_toast_smoke =
+            (mode == Mode::WindowSmoke && entry.id == "toast").then_some(entry);
+        if pending_toast_smoke.is_none() {
+            catalogue.select(&mut app, entry)?;
+        }
         let mut desktop = Desktop {
             app,
             catalogue,
             smoke_redraws: (mode == Mode::WindowSmoke).then_some(3),
+            pending_toast_smoke,
             saw_toast_deadline: false,
         };
         event_loop.run_app(&mut desktop)?;
