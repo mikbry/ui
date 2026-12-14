@@ -29,12 +29,13 @@ await new Promise(done => server.listen(0, '127.0.0.1', done));
 try {
   for (const scenario of ['late', 'missing', 'failure', 'absent', 'blank']) {
     const start = performance.now();
+    // The late-mount case is the CI job's first real Chrome launch.
     const page = withPage(`http://127.0.0.1:${server.address().port}/${scenario}/shadcn.html`, async cdp => {
       assert.equal(scenario, 'late', `${scenario} must never report a passing blank reference`);
       assert.deepEqual(await evaluate(cdp, `[...document.querySelectorAll('#checkbox-reference [data-slot=checkbox]')]
         .map(e => [e.getAttribute('aria-checked'), e.disabled, e.getBoundingClientRect().width > 0])`),
       [['false', false, true], ['true', false, true], ['mixed', false, true], ['false', true, true]]);
-    });
+    }, { coldStart: scenario === 'late' });
     if (scenario === 'late') {
       await page;
       assert(performance.now() - start >= delayMs, 'wait for the actual late React commit');

@@ -46,13 +46,15 @@ else {
   // Flood unused stdout as well as stderr; neither may block startup.
   process.stdout.write('o'.repeat(256 * 1024));
   process.stderr.write('x'.repeat(64 * 1024) + '\\nstartup tail sentinel\\n');
-  if (mode === 'cdp-hang' || mode === 'cdp-exit' || mode === 'ws-hang') {
+  if (mode === 'late-port' || mode === 'cdp-hang' || mode === 'cdp-exit' || mode === 'ws-hang') {
     const server = createServer((req, res) => {
+      if (mode === 'late-port') res.end('[]');
       if (mode === 'ws-hang') res.end(JSON.stringify([{ type:'page',
         webSocketDebuggerUrl:'ws://127.0.0.1:' + server.address().port + '/devtools/page/fake' }]));
     });
     server.on('upgrade', () => {});
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(0, '127.0.0.1', async () => {
+      if (mode === 'late-port') await new Promise(done => setTimeout(done, 11000));
       writeFileSync(profile + '/DevToolsActivePort', String(server.address().port) + '\\n');
       if (mode === 'cdp-exit') setTimeout(() => process.exit(24), 500);
     });
@@ -67,7 +69,10 @@ async function run(mode, expected, maxMs) {
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
     import { withPage, closeServer } from ${JSON.stringify(measure)};
     setTimeout(() => process.exit(98), 20000).unref();
-    try { await withPage('http://127.0.0.1:1/unreachable', () => { throw Error('callback must not run'); }); }
+    try {
+      await withPage('http://127.0.0.1:1/unreachable', () => { throw Error('callback must not run'); },
+        { coldStart: process.env.LAUNCH_MODE === 'late-port' });
+    }
     catch (error) { console.error(error.message); process.exitCode = 1; }
     finally { closeServer(); }
   `], { env: { ...process.env, CHROME_BIN: mode === 'spawn' ? join(root, 'missing-chrome') : fake,
@@ -86,7 +91,7 @@ async function run(mode, expected, maxMs) {
   assert(elapsed < maxMs, `${mode} took ${Math.round(elapsed)}ms (limit ${maxMs}ms): ${output}`);
   assert.equal(signal, null, `${mode} hung: ${output}`);
   assert.equal(code, 1, output);
-  if (['timeout', 'cdp-hang', 'ws-hang'].includes(mode)) {
+  if (['timeout', 'late-port', 'cdp-hang', 'ws-hang'].includes(mode)) {
     assert(performance.now() - start >= 10000, 'do not fail before the real startup deadline');
   }
   for (const pattern of expected) assert.match(output, pattern);
@@ -113,6 +118,8 @@ try {
   await run('signal', [/Chrome exited before CDP was ready/, /signal=SIGTERM/, /signal sentinel/], 5000);
   await run('timeout', [/DevToolsActivePort within 10s/, /exitCode=null signal=null/,
     /stderr \(last 16384 of \d+ bytes\)/, /startup tail sentinel/], 18000);
+  // Reach CDP on the original cold launch, then reject the empty target list.
+  await run('late-port', [/no page target: \[\]/, /startup tail sentinel/], 18000);
   await run('cdp-exit', [/Chrome exited before CDP was ready/, /exitCode=24/, /startup tail sentinel/], 5000);
   await run('cdp-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 15000);
   await run('ws-hang', [/could not open a CDP WebSocket within 10s/, /startup tail sentinel/], 15000);

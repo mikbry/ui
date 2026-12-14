@@ -622,11 +622,25 @@ pub fn button(
 /// it with, rather than reimplementing the same ring geometry a second
 /// time.
 pub(crate) fn emit_focus_ring(scene: &mut Scene, rect: Rect, corner_radius: f32, color: Color) {
+    emit_focus_ring_with_radii(scene, rect, CornerRadii::all(corner_radius), color);
+}
+
+pub(crate) fn emit_focus_ring_with_radii(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    color: Color,
+) {
     let outset = FOCUS_RING_HALO_WIDTH_PX;
     scene.quad(Quad {
         rect: rect.expand(outset),
         fill: Color::TRANSPARENT,
-        corner_radii: CornerRadii::all(corner_radius + outset),
+        corner_radii: CornerRadii {
+            top_left: radii.top_left + outset,
+            top_right: radii.top_right + outset,
+            bottom_left: radii.bottom_left + outset,
+            bottom_right: radii.bottom_right + outset,
+        },
         stroke: Some(Stroke {
             color,
             width: FOCUS_RING_HALO_WIDTH_PX,

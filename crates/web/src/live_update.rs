@@ -103,7 +103,11 @@ fn check_native_control_ancestry(tree: &AppTree, target: NodeId) -> Result<(), D
         // and Toast viewports only manage their own elements.
         if !matches!(
             &node.kind,
-            NodeKind::Root | NodeKind::View(mikui_runtime::ViewProps { aspect_ratio: None })
+            NodeKind::Root
+                | NodeKind::View(mikui_runtime::ViewProps {
+                    aspect_ratio: None,
+                    ..
+                })
         ) || node.children.iter().any(|child| {
             matches!(tree.get(*child).map(|node| &node.kind),
                     Some(NodeKind::Custom { type_name, .. })
@@ -870,7 +874,10 @@ impl DomMount {
                 && !matches!(
                     &node.kind,
                     NodeKind::Root
-                        | NodeKind::View(mikui_runtime::ViewProps { aspect_ratio: None })
+                        | NodeKind::View(mikui_runtime::ViewProps {
+                            aspect_ratio: None,
+                            ..
+                        })
                 )
             {
                 return Err(DomUpdateError::UnsupportedScope(id));
@@ -1200,7 +1207,11 @@ impl DomMount {
             let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
             if !matches!(
                 &node.kind,
-                NodeKind::Root | NodeKind::View(mikui_runtime::ViewProps { aspect_ratio: None })
+                NodeKind::Root
+                    | NodeKind::View(mikui_runtime::ViewProps {
+                        aspect_ratio: None,
+                        ..
+                    })
             ) || node.children.iter().any(|id| {
                 matches!(
                     tree.get(*id).map(|n| &n.kind),

@@ -240,6 +240,10 @@ pub struct ViewProps {
     /// Width-driven frame; descendants do not contribute to its height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<AspectRatioValue>,
+    /// Connected Button children. An empty label denotes an unnamed group.
+    /// The flex direction determines which edges join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_group: Option<String>,
 }
 
 /// Positive width:height parts, valid even when deserialized from a tree.
