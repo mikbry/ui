@@ -1078,6 +1078,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
+        if type_name == crate::components::navigation_menu::retained::MENU {
+            return crate::components::navigation_menu::retained::measure(
+                props,
+                style,
+                _max_width_px,
+            );
+        }
         if type_name == "menu_list" {
             let menu = mikui_core::components::menu_list::model(props);
             let body = self.theme.body_style();
@@ -1971,6 +1978,13 @@ pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
 }
 
 pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
+    if type_name == crate::components::navigation_menu::retained::CONTROL {
+        return props["a11y"]["focusable"] == true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if type_name == crate::components::resizable::retained::TYPE_NAME {
+        return true;
+    }
     if type_name == "menu_list" {
         return mikui_core::components::menu_list::model(props)
             .selected_index()
@@ -2535,6 +2549,12 @@ fn walk_app_tree_inner_with_snapshot(
             (&*tree, layout, overlay)
         }
     };
+    crate::components::navigation_menu::retained::place_controls(
+        tree,
+        &mut layout_result,
+        options.focused_node,
+        options.viewport.width,
+    );
     // A command highlight can move without revising either item button.
     let highlighted_node = options
         .focused_node
@@ -2693,6 +2713,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &layout_result,
                 &scroll_viewports,
                 options.viewport,
+                registry.has_navigation_geometry(),
             ),
             layout: layout_result,
             focused_node: options.focused_node,
@@ -2752,6 +2773,15 @@ fn walk_children(
             continue;
         }
         let rect = node_rect(layout.geometry, node.id);
+        if rect.is_none()
+            && crate::components::navigation_menu::retained::props(
+                node,
+                crate::components::navigation_menu::retained::CONTROL,
+            )
+            .is_some()
+        {
+            continue;
+        }
         // Overlays and descendants recursed into without a container layout
         // use the parent content edge and running flow position.
         ctx.content_x = rect.map(|r| r.origin.x).unwrap_or(container_content_x);

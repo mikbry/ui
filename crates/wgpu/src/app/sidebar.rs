@@ -678,6 +678,60 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_resize_consumes_a_navigation_menu_release_exactly_once() {
+        use crate::components::WgpuNavigationMenu;
+        use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu};
+
+        let Fixture {
+            mut app,
+            nav,
+            trigger,
+            nav_calls,
+            background_calls,
+            ..
+        } = fixture(SidebarSide::Left, 768.0, true);
+        let core = app.core().unwrap().clone();
+        let parent = core.borrow().tree().get(nav).unwrap().parent.unwrap();
+        let calls = nav_calls.clone();
+        let menu = app
+            .mount_navigation_menu(
+                parent,
+                "Project links",
+                "",
+                WgpuNavigationMenu::new(
+                    NavigationMenu::new(vec![NavigationItem::Link(NavigationLink::new(
+                        "Home", "/home",
+                    ))]),
+                    false,
+                ),
+                move |_, _, _| calls.set(calls.get() + 1),
+            )
+            .unwrap();
+        app.rebuild_scene_from_tree();
+        let link = core.borrow().tree().get(menu).unwrap().children[0];
+        app.set_focused_node(Some(link));
+        let point = rect(&app, link).unwrap().center();
+        app.handle_mouse_press(point, Instant::now());
+        assert_eq!(app.pointer.armed(), Some(link));
+        assert!(app.navigation_pointer_press);
+
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        assert_eq!(app.pointer.armed(), None);
+        assert_eq!(app.focused_node, Some(trigger));
+        assert!(!app.handle_mouse_release(point));
+        assert_eq!(app.focused_node, Some(trigger));
+        assert_eq!(nav_calls.get(), 0);
+        assert_eq!(background_calls.get(), 0);
+
+        // Neither the physical press nor the menu should own another release.
+        assert!(app.handle_mouse_release(point));
+        assert_eq!(app.focused_node, None);
+        app.resize_scene_viewport(Size::new(768.0, 420.0));
+        click(&mut app, link);
+        assert_eq!(nav_calls.get(), 1);
+    }
+
+    #[test]
     fn resize_after_cursor_exit_owns_exactly_one_release() {
         let Fixture {
             mut app,

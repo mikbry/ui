@@ -17,6 +17,7 @@ pub(super) fn ansi_matches(
         app.app.scroll_pages(),
         size.1,
         usize::from(size.0),
+        None,
     );
     let old_layout = std::mem::replace(&mut app.layout, layout);
     let old_selectables = std::mem::replace(&mut app.selectables, selectables);
@@ -384,6 +385,7 @@ pub(super) fn uncached_matches(app: &mut Mikui) {
         app.app.scroll_pages(),
         size.1,
         usize::from(size.0),
+        None,
     );
     assert_eq!(app.layout, layout);
     assert_eq!(format!("{:?}", app.selectables), format!("{selectables:?}"));
