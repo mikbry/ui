@@ -7,6 +7,142 @@ use mikui_wgpu::walker::{walk_app_tree_with_snapshot, WalkOptions, WalkOutput, W
 use mikui_wgpu::{bridge::WgpuRendererRegistry, theme::WgpuTheme, BlendSpace};
 use std::collections::HashMap;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod owner_focus {
+    use super::*;
+    use mikui_core::components::{Mikui, ScrollArea, TextField};
+    use mikui_wgpu::WgpuApp;
+    use std::{cell::RefCell, rc::Rc};
+
+    fn editor() -> (Rc<RefCell<WgpuApp>>, NodeId) {
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(tree.root(), "Jo", "Name", "w-40 h-10", false, false, None)
+            .unwrap();
+        let app = WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        );
+        (Rc::new(RefCell::new(app)), field)
+    }
+
+    fn frame(app: &Rc<RefCell<WgpuApp>>, change: impl FnOnce()) -> WalkSnapshot {
+        let (_, walk) = WgpuApp::update_owner_frame(app, || {}, change);
+        let walk = walk.unwrap();
+        assert_eq!(walk.focused_node, app.borrow().focused_node());
+        walk
+    }
+
+    #[test]
+    fn host_focus_reaches_the_first_owner_walk() {
+        let (app, field) = editor();
+        let core = app.borrow().core().unwrap().clone();
+        let walk = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().focus_text_field(field));
+        });
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+        assert_eq!(walk.focused_node, Some(field));
+        let retired = frame(&app, || {
+            core.borrow_mut().tree_mut().remove_node(field).unwrap();
+        });
+        assert_eq!(retired.focused_node, None);
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+    }
+
+    #[test]
+    fn layout_retires_windowed_editor_focus_in_the_same_owner_walk() {
+        let core = Mikui::new().child(
+            ScrollArea::windowed(1, std::num::NonZeroU32::new(40).unwrap(), |_| {
+                TextField::new("Jo").placeholder("Name")
+            })
+            .class("w-80 h-24"),
+        );
+        let area = core.tree().get(core.tree().root()).unwrap().children[0];
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let core = app.borrow().core().unwrap().clone();
+        frame(&app, || {});
+        let first_field = || {
+            let core = core.borrow();
+            let tree = core.tree();
+            let row = tree.mounted_windowed_rows(area)[0].1;
+            tree.get(row).unwrap().children[0]
+        };
+        let field = first_field();
+        let focused = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().focus_text_field(field));
+        });
+        assert_eq!(focused.focused_node, Some(field));
+        assert!(focused.frames.get(field).is_ok());
+
+        let retired = frame(&app, || {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            assert!(tree.set_windowed_count(area, 0));
+            // The row is still live until this frame's layout runs.
+            assert_eq!(tree.focused_text_field(), Some(field));
+            assert!(tree.get(field).is_some());
+        });
+        assert!(core.borrow().tree().get(field).is_none());
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        assert!(retired.layout.get(field).is_none());
+        assert_eq!(retired.frames.get(field), Err(FrameError::MissingLayout));
+        assert_eq!(retired.focused_node, None);
+
+        let restored = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().set_windowed_count(area, 1));
+        });
+        assert_ne!(first_field(), field);
+        assert_eq!(restored.focused_node, None);
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+    }
+
+    #[test]
+    fn host_blur_clears_the_keyboard_focused_editor_in_the_same_walk() {
+        let (app, field) = editor();
+        let core = app.borrow().core().unwrap().clone();
+        frame(&app, || {});
+        let focused = frame(&app, || assert!(app.borrow_mut().focus_node(field)));
+        assert_eq!(focused.focused_node, Some(field));
+        let blurred = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().blur_text_field())
+        });
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        assert_eq!(blurred.focused_node, None);
+    }
+
+    #[test]
+    fn tab_continues_from_the_host_editor_and_keeps_button_focus() {
+        let (app, field) = editor();
+        let core = app.borrow().core().unwrap().clone();
+        let button = {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let action = tree.actions_mut().register_local(|_| {});
+            tree.push_button(
+                tree.root(),
+                "Next",
+                ButtonVariant::Primary,
+                "w-40 h-10",
+                Some(action),
+            )
+            .unwrap()
+        };
+        frame(&app, || {});
+        let tab = || frame(&app, || assert!(app.borrow_mut().apply_tab_press(false)));
+        for _ in 0..2 {
+            let focused = frame(&app, || {
+                assert!(core.borrow_mut().tree_mut().focus_text_field(field));
+            });
+            assert_eq!(focused.focused_node, Some(field));
+            assert_eq!(tab().focused_node, Some(button));
+            assert_eq!(core.borrow().tree().focused_text_field(), None);
+        }
+    }
+}
+
 fn walk(tree: &AppTree, offsets: &HashMap<NodeId, f32>) -> (WalkOutput, WalkSnapshot) {
     walk_with_registry(tree, offsets, &WgpuRendererRegistry::with_defaults())
 }
@@ -36,6 +172,21 @@ fn walk_with_registry(
         },
     )
     .unwrap()
+}
+
+#[test]
+fn text_field_frame_follows_layout_and_rejects_unsupported_transforms() {
+    let mut tree = AppTree::new();
+    let field = tree
+        .push_text_field(tree.root(), "Jo", "Name", "w-40 h-10", false, false, None)
+        .unwrap();
+    let (_, snapshot) = walk(&tree, &HashMap::new());
+    assert_eq!(snapshot.frames.get(field), Ok(rect(&snapshot, field)));
+    tree.set_rotation(field, 0.1);
+    assert_eq!(
+        walk(&tree, &HashMap::new()).1.frames.get(field),
+        Err(FrameError::UnsupportedRotation)
+    );
 }
 
 #[test]
