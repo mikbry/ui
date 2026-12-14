@@ -271,7 +271,17 @@ impl WebNavigationMenu {
             Ok(())
         })?;
         owner.listen(&root, "focusin", |p, event| {
-            p.model.borrow_mut().focus_changed(p.event_target(event));
+            let target = p.event_target(event);
+            // Mouse focus precedes click. Collapsing an inline panel here
+            // would move the pressed control out from under the pointer.
+            if let Some(NavigationTarget::Item(index)) = target {
+                if p.model.borrow().layout() == NavigationLayout::Vertical
+                    && p.items[index].matches(":active")?
+                {
+                    return Ok(());
+                }
+            }
+            p.model.borrow_mut().focus_changed(target);
             p.sync(NavigationOutcome::default())
         })?;
         owner.listen(&root, "focusout", |p, event| {

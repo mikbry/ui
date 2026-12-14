@@ -91,6 +91,9 @@ export async function checkNavigationMenu({ evaluate, send, origin }) {
   assert(await evaluate("location.hash === '#navigation-menu-showcase'"));
   assert(!await expanded(learn));
 
+  // Wait for the anchor's smooth scroll before sampling pointer coordinates.
+  await until(() => evaluate(`${q('#navigation-menu-showcase')}.getBoundingClientRect().top === 0`),
+    'navigation anchor scroll settles');
   const outside = { x: 2, y: 2 };
   await move(await center(learn));
   assert(await expanded(learn));
@@ -119,6 +122,30 @@ export async function checkNavigationMenu({ evaluate, send, origin }) {
   assert(await active(learn));
   await move(await center(components));
   assert(!await expanded(components), 'compact layout ignores mouse hover');
+  await click(await center(learn));
+  assert(await expanded(learn));
+  const point = await center(components);
+  await move(point);
+  await evaluate(`window.menuPress = [];
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      ${q(components)}.addEventListener(type, event => {
+        if (event.isTrusted) menuPress.push(event.type);
+      }, { once: true });
+    }`);
+  const press = { ...point, button: 'left', clickCount: 1 };
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...press });
+  assert(await active(components), 'pointer press focuses the next trigger');
+  assert(await expanded(learn), 'focus during a press keeps the inline panel in place');
+  assert.deepEqual(await center(components), point, 'pressed trigger stays under the pointer');
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...press });
+  assert.deepEqual(await evaluate('menuPress'), ['pointerdown', 'pointerup', 'click']);
+  assert(!await expanded(learn));
+  assert(await expanded(components));
+  await key('Tab');
+  assert(await active(`${nav} a[href="#sidebar-showcase"]`));
+  await key('Tab');
+  assert(await active(direct));
+  assert(!await expanded(components), 'ordinary compact focus changes still dismiss');
   const touch = await center(components);
   await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch] });
   await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
