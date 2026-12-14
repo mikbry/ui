@@ -1,6 +1,6 @@
 // The macOS Metal presentation, AppKit text input, and native vibrancy
-// bridges allow unsafe code locally and document their safety requirements
-// at the call sites. `deny` permits those scoped allows; `forbid` would not.
+// bridges and the Windows UIA subclass allow unsafe code locally and document
+// their safety requirements at the call sites.
 #![deny(unsafe_code)]
 //! WGPU backend for mikui.
 //! Renders `mikui-runtime::AppTree` data and low-level `Scene` primitive streams
