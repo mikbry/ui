@@ -119,6 +119,34 @@ impl AccessTree {
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
     }
+
+    /// Restrict a snapshot to nodes exposed by a renderer before allocating
+    /// native IDs. Overflowing children can remain visible when their parent
+    /// is clipped. Lift them to the nearest retained ancestor in source order.
+    pub fn retain(&mut self, mut include: impl FnMut(&AccessNode) -> bool) {
+        let mut parents = HashMap::new();
+        let mut focus = 0;
+        self.order.retain(|&id| {
+            let node = self.nodes.get_mut(&id).expect("preorder node");
+            let parent = node.parent.and_then(|id| parents[&id]);
+            if !include(node) {
+                parents.insert(id, parent);
+                self.nodes.remove(&id);
+                return false;
+            }
+            parents.insert(id, Some(id));
+            node.parent = parent;
+            node.children.clear();
+            if node.focusable {
+                node.focus_order = Some(focus);
+                focus += 1;
+            }
+            if let Some(parent) = parent {
+                self.nodes.get_mut(&parent).unwrap().children.push(id);
+            }
+            true
+        });
+    }
 }
 
 /// Build the accessibility tree for `tree`, using `layout`'s already-
@@ -651,6 +679,30 @@ mod tests {
             .push_button(view, "Save", ButtonVariant::Primary, "", Some(action))
             .unwrap();
         (tree, view, text, button)
+    }
+
+    #[test]
+    fn retaining_rendered_nodes_lifts_children_and_rebuilds_focus_order() {
+        let (mut tree, view, text, button) = build_view_text_button_tree();
+        let group = tree.push_view(view, "").unwrap();
+        let action = tree.actions_mut().register_local(|_| {});
+        let last = tree
+            .push_button(group, "Last", ButtonVariant::Primary, "", Some(action))
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let mut access = compute_accessibility_tree(&tree, &layout);
+        access.retain(|node| node.id != group && node.id != button);
+        assert_projection(
+            &access,
+            &[
+                (view, None, &[text, last]),
+                (text, Some(view), &[]),
+                (last, Some(view), &[]),
+            ],
+        );
+        assert_eq!(access.get(last).unwrap().focus_order, Some(0));
+        access.retain(|node| node.id != view);
+        assert_projection(&access, &[(text, None, &[]), (last, None, &[])]);
     }
 
     #[test]

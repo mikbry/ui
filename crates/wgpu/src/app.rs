@@ -84,6 +84,13 @@ mod appkit_accessibility;
 mod navigation_menu;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
+#[cfg(any(
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+mod windows_accessibility;
+#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
+pub use windows_accessibility::WindowsAccessibility;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
