@@ -121,7 +121,7 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
     let initial = frame(&app, None, || {
         app.borrow_mut().set_surface_size(400, 240, 1.0)
     });
-    let checkbox = *initial.checkboxes.keys().next().unwrap();
+    let checkbox = *initial.values.keys().next().unwrap();
     let trigger = named(&initial, "File").id;
     let press = |plan: &Plan, id| {
         let request = plan.published.resolve_action(&app.borrow(), id, Press);
@@ -130,16 +130,84 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
     let opened = frame(&app, Some(&initial), || press(&initial, trigger));
     let command = named(&opened, "Open").id;
     assert_eq!(opened.focus, Some(command));
-    assert_eq!(opened.checkboxes[&checkbox], None);
+    assert_eq!(opened.values[&checkbox], AccessibilityValue::Checkbox(None));
     let toggled = frame(&app, Some(&opened), || press(&opened, checkbox));
     assert_eq!(toggled.focus, Some(checkbox));
-    assert_eq!(toggled.checkboxes[&checkbox], Some(true));
+    assert_eq!(
+        toggled.values[&checkbox],
+        AccessibilityValue::Checkbox(Some(true))
+    );
     assert_eq!(named(&toggled, "File").id, trigger);
     assert!(toggled.published.menus.popup.is_none());
     assert!(toggled
         .published
         .resolve_action(&app.borrow(), command, Press)
         .is_none());
+}
+
+#[test]
+fn editor_and_menu_exchange_focus_without_reviving_commands_or_composition() {
+    use mikui_core::components::TextField;
+    use winit::event::Ime;
+
+    let core = Mikui::new()
+        .child(TextField::new("Jo").placeholder("Name"))
+        .child(
+            Menubar::new("Commands")
+                .menu(MenubarMenu::new("File").item("Open"))
+                .on_select(|_| panic!("focus dispatched a menu command")),
+        );
+    let field = core.tree().get(core.tree().root()).unwrap().children[0];
+    let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    )));
+    let core = app.borrow().core().unwrap().clone();
+    let initial = frame(&app, None, || {
+        app.borrow_mut().set_surface_size(400, 240, 1.0);
+        assert!(core.borrow_mut().tree_mut().focus_text_field(field));
+    });
+    let editor = named(&initial, "Name").id;
+    let trigger = named(&initial, "File").id;
+    assert_eq!(initial.focus, Some(editor));
+    let dispatch = |plan: &Plan, id, action| {
+        let request = plan.published.resolve_action(&app.borrow(), id, action);
+        assert!(dispatch_action(&app, request));
+    };
+    let opened = frame(&app, Some(&initial), || {
+        {
+            let mut app = app.borrow_mut();
+            app.ime_target = Some(field);
+            app.apply_text_field_ime(Ime::Enabled);
+            assert!(app.apply_text_field_ime(Ime::Preedit("仮".into(), None)));
+        }
+        dispatch(&initial, trigger, Press);
+    });
+    let command = named(&opened, "Open").id;
+    assert_eq!(opened.focus, Some(command));
+    assert_eq!(
+        opened.values[&editor],
+        AccessibilityValue::TextField("Jo".into())
+    );
+    assert_eq!(core.borrow().tree().focused_text_field(), None);
+    assert!(app.borrow().preedit.is_none());
+    let restored = frame(&app, Some(&opened), || dispatch(&opened, editor, Focus));
+    assert_eq!(restored.focus, Some(editor));
+    assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+    assert!(restored.published.menus.popup.is_none());
+    assert!(opened
+        .published
+        .resolve_action(&app.borrow(), command, Press)
+        .is_none());
+    assert!(!app
+        .borrow_mut()
+        .apply_text_field_ime(Ime::Commit("late".into())));
+    let tabbed = frame(&app, Some(&restored), || {
+        assert!(app.borrow_mut().apply_tab_press(false));
+    });
+    assert_eq!(tabbed.focus, Some(trigger));
+    assert_eq!(tabbed.values, initial.values);
+    assert_eq!(core.borrow().tree().focused_text_field(), None);
 }
 
 #[test]

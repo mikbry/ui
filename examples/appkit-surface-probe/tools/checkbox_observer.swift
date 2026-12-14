@@ -17,14 +17,14 @@ func read(_ element: AXUIElement, _ key: String) -> AnyObject? {
     return value
 }
 
-func checkbox(_ element: AXUIElement) -> AXUIElement? {
-    if read(element, kAXRoleAttribute) as? String == kAXCheckBoxRole,
-       read(element, kAXTitleAttribute) as? String == "Email alerts" ||
-       read(element, kAXDescriptionAttribute) as? String == "Email alerts" {
+func control(_ element: AXUIElement, role: String, name: String) -> AXUIElement? {
+    if read(element, kAXRoleAttribute) as? String == role,
+       read(element, kAXTitleAttribute) as? String == name ||
+       read(element, kAXDescriptionAttribute) as? String == name {
         return element
     }
     for child in read(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-        if let result = checkbox(child) { return result }
+        if let result = control(child, role: role, name: name) { return result }
     }
     return nil
 }
@@ -63,11 +63,35 @@ guard let pid = probePID else {
 }
 let app = AXUIElementCreateApplication(pid)
 let windows = read(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-guard let target = windows.compactMap(checkbox).first else {
+func find(_ role: String, _ name: String) -> AXUIElement? {
+    windows.compactMap { control($0, role: role, name: name) }.first
+}
+guard let target = find(kAXCheckBoxRole, "Email alerts") else {
     fputs("AX observer: missing Email alerts checkbox\n", stderr)
     exit(1)
 }
 require(read(target, kAXValueAttribute) as? Int == 0, "expected unchecked")
+guard let field = find(kAXTextFieldRole, "Recipient") else {
+    fputs("AX observer: missing Recipient text field\n", stderr)
+    exit(1)
+}
+require(read(field, kAXValueAttribute) as? String == "José", "wrong committed text")
+require(read(field, kAXFocusedAttribute) as? Bool == false, "unexpected initial text focus")
+for (attribute, expected) in [(kAXFocusedAttribute, true), (kAXValueAttribute, false)] {
+    var settable = DarwinBoolean(false)
+    let status = AXUIElementIsAttributeSettable(field, attribute as CFString, &settable)
+    require(status == .success && settable.boolValue == expected,
+            "unexpected write access for \(attribute): \(status), \(settable)")
+}
+let focus = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+require(focus == .success, "AX focus request failed: \(focus)")
+let focusDeadline = Date().addingTimeInterval(5)
+while read(field, kAXFocusedAttribute) as? Bool != true && Date() < focusDeadline {
+    Thread.sleep(forTimeInterval: 0.02)
+}
+require(read(field, kAXFocusedAttribute) as? Bool == true, "text field did not gain focus")
+require(read(target, kAXFocusedAttribute) as? Bool == false, "checkbox retained focus")
+print("AXTextField Recipient: José, AXFocused at 2x")
 let observation = Observation(target)
 var observer: AXObserver?
 let event = kAXValueChangedNotification as CFString
@@ -93,6 +117,8 @@ for expected in [[1], [1, 0]] {
     require(observation.values == expected,
             "expected \(expected), received \(observation.values)")
 }
+require(read(field, kAXFocusedAttribute) as? Bool == false, "text field retained focus")
+require(read(field, kAXValueAttribute) as? String == "José", "checkbox press changed text")
 AXObserverRemoveNotification(observer!, target, event)
 print("AXObserver received AXValueChanged on Email alerts: \(observation.values)")
 try Data().write(to: directory.appendingPathComponent("done"))

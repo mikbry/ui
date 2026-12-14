@@ -8,7 +8,7 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Button/Text/Checkbox and the retained
+//! This supports built-in View/Card/ScrollArea/Button/Text/TextField/Checkbox and the retained
 //! Sidebar, Menubar and Navigation Menu with zero rotation. Other renderers may
 //! introduce scopes. They and all rotations fail closed, including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
@@ -146,6 +146,7 @@ impl FrameSnapshot {
                         | NodeKind::ScrollArea(_)
                         | NodeKind::Button(_)
                         | NodeKind::Text(_)
+                        | NodeKind::TextField(_)
                 )
             {
                 return Err(FrameError::UnsupportedRenderer);

@@ -1,5 +1,7 @@
 #[path = "smoke/menubar.rs"]
 mod menubar;
+#[path = "text_field.rs"]
+mod text_field;
 
 use super::native::{frame, sel_registerName, send0, send1, Application, Bool, Frame, Id, Pool};
 use super::{tree, Surface};
@@ -122,12 +124,16 @@ pub(super) fn exercise(
     assert!(!result.action_applied && result.presented && result.published);
     assert_eq!(unsafe { children(roots[0]) }[1], button.0);
 
+    let editor = text_field::exercise(window, owner, surface, button.0);
+    assert_eq!(count.get(), 1);
     assert!(press(button.0));
     let (replacement, same_id) = tree("Replacement");
     assert_eq!(button_id, same_id);
     let result = owner.update(
         |app| {
             *app.core().unwrap().borrow_mut().tree_mut() = replacement;
+            app.set_ui_scale(1.0);
+            app.set_theme(mikui_wgpu::WgpuTheme::light());
         },
         |app| surface.present(app),
     );
@@ -141,6 +147,11 @@ pub(super) fn exercise(
         "Replacement"
     );
     button.assert_detached();
+    editor.assert_detached();
+    assert!(unsafe { send0::<Id>(editor.0, c"accessibilityValue") }.is_null());
+    window.take_redraw_request();
+    unsafe { send1::<_, ()>(editor.0, c"setAccessibilityFocused:", Bool::from(true)) };
+    assert!(!window.take_redraw_request(), "retired editor queued Focus");
     assert!(!press(new_button.0));
 
     assert!(owner.set_enabled(false));
@@ -208,7 +219,9 @@ fn close_window(
 }
 
 fn sidebar(application: &Application) {
-    use mikui_core::components::{Button, Checkbox, Label, Menubar, MenubarMenu, ScrollArea, View};
+    use mikui_core::components::{
+        Button, Checkbox, Label, Menubar, MenubarMenu, ScrollArea, TextField, View,
+    };
     use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
     use std::rc::Rc;
 
@@ -264,6 +277,7 @@ fn sidebar(application: &Application) {
                 .child(Button::new("Background").on_press(|| {}))
                 .child(Checkbox::new().id("shared"))
                 .child(Label::new("Alerts").for_id("shared"))
+                .child(TextField::new("Draft").placeholder("Title"))
                 .child(Menubar::new("Page").menu(MenubarMenu::new("Edit").item("Undo"))),
         ))
         .into_app();
@@ -284,16 +298,32 @@ fn sidebar(application: &Application) {
     let background = only_checkbox(view, "Alerts");
     let background_button = button(view, "Background");
     let edit = menubar::find(view, "AXMenuBarItem", "Edit");
+    let title = menubar::find(view, "AXTextField", "Title");
+    let focus_title =
+        || unsafe { send1::<_, ()>(title.0, c"setAccessibilityFocused:", Bool::from(true)) };
+    focus_title();
+    redraw();
+    assert!(focused(title.0));
     assert!(press(edit.0));
     redraw();
     let undo = menubar::find(view, "AXMenuItem", "Undo");
-    assert!(focused(undo.0));
+    assert!(focused(undo.0) && !focused(title.0));
     assert!(!press(undo.0), "there is no registered command handler");
+    focus_title();
+    redraw();
+    assert!(focused(title.0));
+    assert_eq!(unsafe { text(title.0, c"accessibilityValue") }, "Draft");
+    undo.assert_detached();
+    assert!(press(edit.0));
+    redraw();
+    let reopened = menubar::find(view, "AXMenuItem", "Undo");
+    assert!(focused(reopened.0) && !focused(title.0));
+    assert_ne!(reopened.0, undo.0);
     let show = button(view, "Show sidebar");
     unsafe { send1::<_, ()>(show.0, c"setAccessibilityFocused:", Bool::from(true)) };
     redraw();
     assert!(focused(show.0));
-    undo.assert_detached();
+    reopened.assert_detached();
     assert!(press(show.0));
     redraw();
     let close = button(view, "Close sidebar");
@@ -301,6 +331,7 @@ fn sidebar(application: &Application) {
     show.assert_detached();
     background.assert_detached();
     background_button.assert_detached();
+    title.assert_detached();
     edit.assert_detached();
     let pinned = only_checkbox(view, "Pinned");
     let clipped = unsafe { frame(pinned.0) };
@@ -368,7 +399,7 @@ fn checkboxes(
     owner: &mut AppKitAccessibility<'_>,
     surface: &mut Surface<'_>,
 ) -> Retained {
-    use mikui_core::components::{Checkbox, Label, LowerToTree, View};
+    use mikui_core::components::{Checkbox, Label, LowerToTree, TextField, View};
     use std::rc::Rc;
 
     let view = window.content_view().as_raw().as_ptr();
@@ -394,7 +425,12 @@ fn checkboxes(
                 .child(alerts)
                 .child(Label::new("Alerts").for_id("alerts"))
                 .child(Checkbox::new().id("locked").checked(true).disabled(true))
-                .child(Label::new("Locked").for_id("locked"));
+                .child(Label::new("Locked").for_id("locked"))
+                .child(
+                    TextField::new("José")
+                        .placeholder("Recipient")
+                        .class("w-24"),
+                );
             let mut core = core.borrow_mut();
             let registry = core.registry().clone();
             let tree = core.tree_mut();
@@ -408,7 +444,8 @@ fn checkboxes(
     let row_id = id.unwrap();
     let group = unsafe { Retained::new(children(view)[2]) };
     let controls = unsafe { children(group.0) };
-    assert_eq!(controls.len(), 4);
+    assert_eq!(controls.len(), 5);
+    let recipient = unsafe { Retained::new(controls[4]) };
     let checkbox = unsafe { Retained::new(controls[0]) };
     let disabled = controls[2];
     let initial = unsafe { frame(checkbox.0) };
@@ -479,6 +516,17 @@ fn checkboxes(
         Bool::from(true)
     );
     assert_eq!(unsafe { frame(checkbox.0) }.width, 2.0 * initial.width);
+    unsafe {
+        assert_eq!(children(group.0)[4], recipient.0);
+        assert_eq!(text(recipient.0, c"accessibilityRole"), "AXTextField");
+        send1::<_, ()>(recipient.0, c"setAccessibilityFocused:", Bool::from(true));
+    }
+    let result = owner.redraw(|app| surface.present(app));
+    assert!(result.action_applied && result.presented && result.published);
+    assert_eq!(
+        unsafe { send0::<Bool>(recipient.0, c"isAccessibilityFocused") },
+        Bool::from(true)
+    );
     for (before, after) in [(2, 1), (1, 0)] {
         assert!(press(checkbox.0));
         assert!(!press(checkbox.0));
@@ -487,6 +535,11 @@ fn checkboxes(
         assert!(result.action_applied && result.presented && result.published);
         assert_eq!(unsafe { children(group.0)[0] }, checkbox.0);
         assert_eq!(checkbox_value(checkbox.0), after);
+        assert_eq!(
+            unsafe { send0::<Bool>(recipient.0, c"isAccessibilityFocused") },
+            Bool::from(false)
+        );
+        assert_eq!(unsafe { text(recipient.0, c"accessibilityValue") }, "José");
     }
     assert_eq!(changes.take(), [true, false]);
 
@@ -514,9 +567,15 @@ fn checkboxes(
         assert!(!result.action_applied && result.presented && result.published);
     };
     set_row("hidden");
+    recipient.assert_detached();
+    assert!(unsafe { send0::<Id>(recipient.0, c"accessibilityValue") }.is_null());
     checkbox.assert_detached();
     assert!(unsafe { send0::<Id>(checkbox.0, c"accessibilityValue") }.is_null());
     set_row(ROW_CLASS);
+    let new_field = unsafe { children(children(view)[2])[4] };
+    assert_ne!(new_field, recipient.0);
+    assert_eq!(unsafe { text(new_field, c"accessibilityValue") }, "José");
+    recipient.assert_detached();
     let returned = unsafe { Retained::new(children(children(view)[2])[0]) };
     assert_ne!(returned.0, checkbox.0);
     assert_eq!(checkbox_value(returned.0), 0);

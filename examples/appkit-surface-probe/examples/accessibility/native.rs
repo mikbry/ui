@@ -39,6 +39,36 @@ pub(super) unsafe fn send1<A, R>(object: Id, selector: &CStr, value: A) -> R {
     send(object, sel_registerName(selector.as_ptr()), value)
 }
 
+#[repr(C)]
+struct Range(usize, usize);
+
+/// Replace the current selection with a one-character composition.
+pub(super) unsafe fn mark_text(responder: Id) {
+    let mark: unsafe extern "C" fn(Id, Sel, Id, Range, Range) =
+        std::mem::transmute(objc_msgSend as *const ());
+    let value = send1(class(c"NSString"), c"stringWithUTF8String:", c"仮".as_ptr());
+    mark(
+        responder,
+        sel_registerName(c"setMarkedText:selectedRange:replacementRange:".as_ptr()),
+        value,
+        Range(1, 0),
+        Range(isize::MAX as usize, 0),
+    );
+}
+
+/// Deliver a normal NSTextInputClient commit to the current native responder.
+pub(super) unsafe fn insert_text(responder: Id, text: &CStr) {
+    let insert: unsafe extern "C" fn(Id, Sel, Id, Range) =
+        std::mem::transmute(objc_msgSend as *const ());
+    let value = send1(class(c"NSString"), c"stringWithUTF8String:", text.as_ptr());
+    insert(
+        responder,
+        sel_registerName(c"insertText:replacementRange:".as_ptr()),
+        value,
+        Range(isize::MAX as usize, 0), // NSNotFound uses the current selection.
+    );
+}
+
 pub(super) struct Pool(Id);
 
 impl Pool {

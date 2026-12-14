@@ -46,9 +46,9 @@ impl TextField {
     /// `<label for="...">` associates with this field, and how
     /// autofill/test automation targets it reliably. This is also what
     /// [`Component::id`] returns for this field (#564). `mikui-web` sets
-    /// the real HTML attribute; `mikui-wgpu`/`mikui-console` carry the
-    /// value but have no DOM to attach it to, so it's a documented no-op
-    /// there.
+    /// the real HTML attribute. The retained accessibility tree matches
+    /// this token to [`super::Label::for_id`] before falling back to the
+    /// placeholder.
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.id = Some(id.into());
         self
