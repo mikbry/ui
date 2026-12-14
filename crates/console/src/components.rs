@@ -23,12 +23,11 @@
 //! row selected" is decided once, at render time, from that one cursor —
 //! never baked into a `Line` at walk time.
 
+use crate::terminal_text::{display_width, fit_to_width};
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
     TextVariant,
 };
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthChar;
 
 /// Console-side projection of a runtime `Button` node.
 ///
@@ -2592,8 +2591,7 @@ fn push_table_lines(
 /// content the exact same way before measuring it — unsanitized, a
 /// `"first\nsecond"` cell measured 2 columns narrower than its actually-
 /// printed `"first second"` (the embedded `\n` has no display width of
-/// its own, `unicode-width` reports `None`/0 for every control
-/// character, unlike the single visible space it becomes once
+/// its own, unlike the single visible space it becomes once
 /// sanitized), silently truncating text `push_table_lines`'s own
 /// negotiated column had genuine room for.
 pub(crate) fn sanitize_cell_text(s: &str) -> String {
@@ -2617,72 +2615,6 @@ fn clamp_line_width(s: String, max_width: usize) -> String {
     }
 }
 
-/// `s`'s true terminal display width (#274 review round 5) — `widths[i]`'s
-/// own column negotiation, `fit_to_width`'s truncation, and this clamp's
-/// own fits-already check must all agree on exactly how wide a string
-/// is, the same "one shared measurement, not several that can drift"
-/// discipline `TableColumnPlan` already enforces for the px-based
-/// backends (#274 review round 4's P1).
-///
-/// Review round 6: measuring by raw `char` at all — even with round 5's
-/// ad hoc variation-selector peeking — still measures one *codepoint* at
-/// a time, not the one *grapheme cluster* (UAX #29) a terminal actually
-/// paints as a single glyph. A ZWJ-joined sequence (`👩‍💻`, three
-/// codepoints) or a skin-tone-modified emoji (`👍🏽`, two codepoints)
-/// both undercounted (and could get split mid-cluster by truncation) the
-/// same way a bare variation-selector pair did before round 5. Summing
-/// [`unicode_segmentation`]'s own extended grapheme clusters, each
-/// scored by [`grapheme_width`], covers every one of these at once.
-pub(crate) fn display_width(s: &str) -> usize {
-    s.graphemes(true).map(grapheme_width).sum()
-}
-
-/// One extended grapheme cluster's terminal display width (#274 review
-/// round 6, generalized in round 7). A cluster of exactly one codepoint
-/// is just that codepoint's own [`UnicodeWidthChar::width`]. A
-/// multi-codepoint cluster is either: an explicit text-presentation
-/// selector (`U+FE0E`) forcing narrow (1); an emoji-forming join (a
-/// trailing variation selector `U+FE0F`, a `U+200D` ZWJ joining two
-/// emoji, a skin-tone modifier, or a flag's regional-indicator pair,
-/// every terminal this project targets paints as one double-width
-/// glyph, regardless of what its individual codepoints would sum to);
-/// or anything else — a bare combining accent, *or* a script like Thai
-/// or Devanagari where a "combining" vowel sign still carries its own
-/// nonzero display width (round 7: `"กำ"`/`"का"` each form one grapheme
-/// cluster but measure 2 columns, not 1 — round 6's version kept only
-/// the base codepoint's own width here and silently dropped every
-/// trailing one, assuming every non-emoji multi-codepoint cluster was a
-/// zero-width accent on a base, which isn't true in general). Summing
-/// every codepoint's own `UnicodeWidthChar::width` (equivalent to
-/// `UnicodeWidthStr::width` on the whole cluster) covers both: a
-/// truly zero-width accent contributes 0 either way, and a
-/// nonzero-width combining mark now actually counts.
-fn grapheme_width(g: &str) -> usize {
-    let mut chars = g.chars();
-    let Some(first) = chars.next() else {
-        return 0;
-    };
-    if chars.clone().next().is_none() {
-        return UnicodeWidthChar::width(first).unwrap_or(0);
-    }
-    if g.contains('\u{FE0E}') {
-        return 1;
-    }
-    let is_emoji_join = |c: char| {
-        c == '\u{200D}'
-            || c == '\u{FE0F}'
-            || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
-            || ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
-    };
-    if chars.any(is_emoji_join) {
-        2
-    } else {
-        g.chars()
-            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
-            .sum()
-    }
-}
-
 /// Render one row's cells, each padded/truncated to its negotiated column
 /// width, joined by [`TABLE_COLUMN_SEPARATOR`].
 fn format_table_row(cells: &[String], widths: &[usize]) -> String {
@@ -2703,36 +2635,6 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
         Line::Dimmed(inner) => fit_ratio_line(inner, width),
         _ => {}
     }
-}
-
-/// Pad `s` with trailing spaces up to exactly `width` display columns, or
-/// truncate it to `width` columns with a trailing `…` if it's wider —
-/// always returns a string exactly `width` display columns wide (`""` if
-/// `width` is `0`).
-pub(crate) fn fit_to_width(s: &str, width: usize) -> String {
-    let natural = display_width(s);
-    if natural <= width {
-        return format!("{s}{}", " ".repeat(width - natural));
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let keep = width - 1;
-    let mut truncated = String::new();
-    let mut used = 0usize;
-    // #274 review round 6: truncate whole grapheme clusters, never a
-    // cluster's own codepoints individually — splitting a ZWJ sequence
-    // or a skin-tone pair mid-cluster would leave a dangling joiner or
-    // modifier with no base to attach to. See `display_width`'s own doc.
-    for g in s.graphemes(true) {
-        let gw = grapheme_width(g);
-        if used + gw > keep {
-            break;
-        }
-        truncated.push_str(g);
-        used += gw;
-    }
-    format!("{truncated}{}…", " ".repeat(keep - used))
 }
 
 /// Flatten an arbitrary `TableCell` subtree into one display string (#274)
@@ -4976,7 +4878,7 @@ mod tests {
     fn table_cells_with_an_emoji_variation_selector_never_exceed_the_terminal_width() {
         // #274 review round 5: a base glyph followed by an emoji
         // variation selector (`U+FE0F`) measured as 1 display column
-        // under plain per-codepoint `UnicodeWidthStr::width` (the base's
+        // when summing the scalar widths (the base's
         // own narrow width, plus 0 for the selector), but every terminal
         // this project targets paints that pair as a double-width emoji
         // glyph. `fit_to_width` truncated `"♥️abc"` to `"♥️…"` in a
@@ -5036,8 +4938,7 @@ mod tests {
         // width -- but Thai's "กำ" (KO KAI + SARA AM) and Devanagari's
         // "का" (KA + vowel sign AA) each form one grapheme cluster
         // whose *second* codepoint still carries its own nonzero
-        // display width under `unicode-width`'s own tables, same as
-        // plain `UnicodeWidthStr::width` already reports for them.
+        // display width in the terminal width tables.
         // Dropping it undercounted both as 1 column instead of 2,
         // letting fitted rows drift past the terminal width.
         assert_eq!(display_width("กำ"), 2);

@@ -119,10 +119,10 @@ then run `shasum -a 256 -c SHA256SUMS` and
 or repository checkout is needed for that execution. `--serve` is available for
 manual inspection but supplies no automated AX result.
 
-The prepared archive is about 2.9 MiB. Its digest is retained in
-[`bundle.sha256`](bundle.sha256); [`host-SHA256SUMS`](host-SHA256SUMS) records
-the seven content digests. Extraction, every checksum, all five allowlisted
-loopback assets/MIME types and an unknown-route 404 were verified locally.
+The original archive was about 2.9 MiB. The [historical records](../measurement-history.md)
+include its digest, seven content digests and the browser result. Extraction,
+every checksum, all five allowlisted loopback assets/MIME types and an
+unknown-route 404 were verified locally.
 The bundler rejects embedded home/worktree paths; the remapped WASM passed that
 guard. These artifact checks do not execute the browser assertions.
 
@@ -132,8 +132,7 @@ Full system Chrome 158.0.8127.108 passed the exact path-remapped bundle on an
 unrestricted macOS host. Each scale recorded 42 accessibility snapshots and 121
 trusted events. Both semantic negative controls removed the live invalid state
 and were rejected, then passed again after restoration. The final bundle
-checksums matched before and after the run. The [browser status](browser-status.json)
-records the measured results and archive digest. The reproduction above writes
+checksums matched before and after the run. The reproduction above writes
 the full accessibility snapshots and event records to the local target directory.
 The probe sends the Enter text payload required
 for native Chromium button activation. This run covers browser AX output and
@@ -159,8 +158,8 @@ Optional Bevy/game embedding and interpreter-linked Python parity are outside
 this DOM coverage change; their feature suites are not claimed here.
 
 Validation: **68 commands passed; one optional GPU-feature strict Clippy command
-failed**. [`validation.json`](validation.json) retains the compact per-command
-results; [`validate.sh`](validate.sh) is the exact reproducible matrix.
+failed**. Run [`validate.sh`](validate.sh) to repeat the matrix. The
+[historical validation log](../measurement-history.md) lists each result.
 Rust 1.100.1 / Clippy 0.1.100, macOS arm64; no concurrent heavy jobs.
 
 | Scope (all Cargo commands locked) | Result |

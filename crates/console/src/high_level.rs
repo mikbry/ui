@@ -27,6 +27,7 @@ use crate::components::{
 };
 use crate::renderer::frame::{FrameOutput, StyledFrame};
 use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
+use crate::terminal_text::column_width;
 
 #[cfg(test)]
 mod retained_tests;
@@ -1839,14 +1840,15 @@ impl Mikui {
         columns: u16,
         spans: &mut Vec<StyledContent<String>>,
     ) -> std::io::Result<()> {
-        use unicode_width::UnicodeWidthStr;
-
         let mut pane = crate::renderer::frame::PaneRow::new(columns);
         if let Some(line) = line {
             self.render_lines(std::slice::from_ref(line), 0, 1, &mut pane)?;
         }
         let visible = crate::renderer::visible_spans(&pane.spans, columns);
-        let used: usize = visible.iter().map(|span| span.content().width()).sum();
+        let used: usize = visible
+            .iter()
+            .map(|span| column_width(span.content()))
+            .sum();
         spans.extend(visible);
         if used < usize::from(columns) {
             spans.push(crossterm::style::style(

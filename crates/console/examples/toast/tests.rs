@@ -1,4 +1,5 @@
 use super::*;
+use mikui_console::terminal_text::column_width;
 
 const ACTIVE_CAP: usize = ConsoleToastStack::ACTIVE_CAP;
 const VISIBLE_CAP: usize = ConsoleToastStack::VISIBLE_CAP;
@@ -252,6 +253,21 @@ fn status_observation_does_not_replay_on_read_history_resize_or_paint() {
 }
 
 #[test]
+fn resizing_clips_the_announcement_at_whole_clusters_without_replaying_it() {
+    let mut recipe = ready();
+    recipe.push(ToastVariant::Info, "e\u{301}👩🏽‍💻", None);
+    let prefix = "Announcements:1 Latest:Info e\u{301}";
+    for (columns, suffix) in [(31, ""), (32, "👩🏽‍💻"), (31, "")] {
+        recipe.resize(columns, 9);
+        let mut bytes = Vec::new();
+        recipe.paint(&mut bytes).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains(&format!("{prefix}{suffix}\x1b")));
+        assert_eq!(recipe.announcements, 1);
+    }
+}
+
+#[test]
 fn independent_owner_has_no_stale_actions_deadlines_or_announcements() {
     let mut first = ready();
     let now = Instant::now();
@@ -297,7 +313,7 @@ fn emitted_rows_are_cell_bounded_sanitized_and_errors_propagate() {
             assert!(y.parse::<u16>().unwrap() < rows);
             let end = tail.find('\x1b').unwrap_or(tail.len());
             let line = &tail[..end];
-            assert!(UnicodeWidthStr::width(line) < usize::from(columns));
+            assert!(column_width(line) < usize::from(columns));
             remaining = &tail[end..];
         }
     }

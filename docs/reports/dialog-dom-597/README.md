@@ -47,9 +47,11 @@ not changed. No AGENTS.md was present in this worktree or its readable parents.
 
 Two fresh Chrome 158 processes on macOS arm64 passed all ten scenario groups
 using the locked Rust/WASM build and matching wasm-bindgen version.
-[Source and package checksums and test results](host-chrome.json) bind both runs
-to the same inputs. A capture listener records cancellation after native event
-dispatch. The CDP driver sends the Shift bit for reverse Tab and preserves WASM
+Each run recorded 47 events, including 44 trusted events, 26 of which had
+their default action prevented. The
+[historical checksums and test results](../measurement-history.md) bind both
+runs to the same inputs. A capture listener records cancellation after
+native event dispatch. The CDP driver sends the Shift bit for reverse Tab and preserves WASM
 generation values as JavaScript BigInts.
 
 The harness exercises native Enter and Space opening, both Tab directions,
@@ -60,6 +62,6 @@ Chrome accessibility roles and names, narrow viewport bounds and teardown.
 The report counts trusted browser input separately from host API and mutation
 checks. Physical assistive technology was outside this browser fixture.
 
-The coding sandbox denied access to a Chrome startup library. Both retained
+The coding sandbox denied access to a Chrome startup library. Both
 passing runs used full Chrome directly on the same host. See the [fixture
 instructions](../../../examples/dialog-dom/README.md) to reproduce them.

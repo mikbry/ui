@@ -69,14 +69,6 @@ not count as rendering evidence. Removing the font recipe while still saving
 Plain fails the font assertion and retains painted serif glyphs (negative
 control passed).
 
-Authored at 1×:
-
-![Authored decorative font](1280-1-authored.png)
-
-Plain at 1×, keyboard focus on the same action:
-
-![System plain face and focused action](1280-1-plain-focus.png)
-
 At the same viewport and zoom, the paragraph's line boxes change from four
 to five lines in three cases and the downstream action moves by the added
 line height. It restores the exact authored line-width sequence on reversal.
@@ -90,10 +82,6 @@ horizontal overflow occurs in these cases.
 | 1280 | 2 | 4 → 5 | 288 → 360 | 1198 → 1270 |
 | 360 | 1 | 4 → 5 | 144 → 180 | 599 → 635 |
 | 360 | 2 | 12 → 12 | 864 → 864 | 2226 → 2226 |
-
-Narrow evidence: [authored 1×](360-1-authored.png),
-[plain/focus 1×](360-1-plain-focus.png),
-[authored 2×](360-2-authored.png), [plain/focus 2×](360-2-plain-focus.png).
 
 The single-line input retains normal browser horizontal text scrolling at
 360/2× (scroll width 100 CSS px, client width 88 CSS px for the edited value).
@@ -138,12 +126,11 @@ host launch constraints. The probe uses no npm dependency or remote browser.
 It closes the loopback server and its temporary Chrome profile on completion.
 `--serve` prints an interactive loopback URL.
 
-[Measurements](measurements.json) retain 27 selected states plus the
-missing-recipe negative control. All 12 generated screenshots remain in
-`target/plain-font-probe`; six are retained here. The
-[source hash record](source-sha256.json) identifies executable inputs and the
-unchanged pinned-font fixture. [Validation](validation.json) records commands,
-exit statuses and the supplemental limitation below.
+The probe writes `measurements.json` and 12 screenshots under
+`target/plain-font-probe/`. The [historical records](../measurement-history.md)
+cover 27 selected states, the missing-recipe negative control, six authored
+and focused plain-font screenshots, source and fixture hashes, commands and
+exit statuses.
 
 ## Validation and limits
 

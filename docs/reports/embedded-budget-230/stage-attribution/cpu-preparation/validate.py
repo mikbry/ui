@@ -57,7 +57,7 @@ def main():
     env = os.environ.copy()
     env.update(CARGO_BUILD_JOBS="2", CARGO_INCREMENTAL="0",
                CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0", CARGO_PROFILE_RELEASE_DEBUG="0",
-               CARGO_TARGET_DIR=str(ROOT / ".cpu-attribution-local/target-control"),
+               CARGO_TARGET_DIR=str(ROOT / "target/cpu-attribution/target-control"),
                TMPDIR=str(output / "tmp"), WGPU_BACKEND="metal")
     results = []
     for index, command in enumerate(commands(), 1):

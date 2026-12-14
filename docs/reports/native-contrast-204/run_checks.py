@@ -13,8 +13,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
-REPORT = ROOT / "docs/reports/native-contrast-204/validation.json"
 LOGS = ROOT / "target/native-contrast-validation"
+REPORT = LOGS / "validation.json"
 LOGS.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, CARGO_BUILD_JOBS="2", CARGO_INCREMENTAL="0",
            CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")

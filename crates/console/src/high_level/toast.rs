@@ -1,5 +1,6 @@
 //! A floating viewport in the retained frame. The page keeps its selection.
 use crate::renderer::{frame::StyledFrame, visible_spans};
+use crate::terminal_text::column_width;
 use crate::toast::{
     recover_selection, ConsoleToastStack, ToastId, ToastPlacement, ToastTarget, ToastViewport,
 };
@@ -11,7 +12,6 @@ use crossterm::{
 };
 use mikui_runtime::{AppTree, NodeId};
 use std::{cell::RefCell, rc::Rc, time::Instant};
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Default)]
 pub(super) struct ToastOverlay {
@@ -271,7 +271,10 @@ impl ToastOverlay {
 // leaves a blank cell. Use the presenter's own sanitizer and grapheme rules.
 fn prefix(spans: &[StyledContent<String>], width: u16) -> Vec<StyledContent<String>> {
     let mut visible = visible_spans(spans, width);
-    let used: usize = visible.iter().map(|span| span.content().width()).sum();
+    let used: usize = visible
+        .iter()
+        .map(|span| column_width(span.content()))
+        .sum();
     if used < usize::from(width) {
         visible.push(style(" ".repeat(usize::from(width) - used)));
     }

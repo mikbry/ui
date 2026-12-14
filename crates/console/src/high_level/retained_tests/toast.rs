@@ -3,7 +3,6 @@ use crate::toast::{ToastPlacement, ToastTarget, ToastVariant, ToastViewport};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use mikui_core::components::{AlertDialog, View};
 use std::time::{Duration, Instant};
-use unicode_width::UnicodeWidthStr;
 
 const SIZE: (u16, u16) = (80, 12);
 
@@ -230,10 +229,39 @@ fn unicode_titles_are_sanitized_and_whole_controls_fit_the_reserved_cells() {
         if app.toast.has_controls() {
             assert!(lines[0].contains("界👩‍💻e\u{301}"));
             assert!(!lines[0].chars().any(char::is_control));
-            assert!(lines[0].width() < size.0 as usize);
+            assert!(column_width(&lines[0]) < size.0 as usize);
             assert!(lines[1].trim_end().ends_with("X Dismiss"));
         }
     }
+}
+
+#[test]
+fn compact_unicode_title_keeps_dismiss_aligned_with_its_hit_target() {
+    let mut app = retained_app().unwrap().child(ToastViewport::default());
+    app.handle_resize((28, 4));
+    let stack = app.toasts();
+    let id = stack
+        .borrow_mut()
+        .push(ToastVariant::Info, "e\u{301}界👩🏽‍💻a界", None);
+    stack.borrow_mut().apply(ToastTarget::ToggleMinimise(id));
+
+    // The last wide glyph cannot fit in the one cell before the controls.
+    let lines = paint(&mut app);
+    let (prefix, _) = lines[0].split_once("[X]").unwrap();
+    assert!(prefix.ends_with("e\u{301}界👩🏽‍💻a [R] [M] "));
+    assert_eq!(column_width(prefix), 23);
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.toast.mouse(MouseEvent {
+            kind,
+            column: 23,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+    }
+    assert_eq!(stack.borrow().stack().history()[0].id, id);
 }
 
 #[test]

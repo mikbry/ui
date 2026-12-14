@@ -486,7 +486,7 @@ sessions and migration remain pending. That first-frame evidence did not
 complete G2–G5 or justify changing production routing.
 
 The [surface verification record](../reports/appkit-surface-676/README.md)
-contains arm64 window-only captures and runtime transcripts. On Apple M4
+summarizes the arm64 captures and runtime checks. On Apple M4
 Max/macOS 15.7.3, all three first frames and teardown cycles passed at the
 session's actual scale 1. Both available screens reported scale 1;
 `--require-retina` failed explicitly. Live Retina acceptance remains open.

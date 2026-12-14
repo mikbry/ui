@@ -61,7 +61,7 @@ def main():
                 continue
             # Cargo's path-package artifact names can collide across source
             # copies. Never share a target directory between these two roots.
-            env["CARGO_TARGET_DIR"] = str(ROOT / f".cpu-attribution-local/target-{mode}")
+            env["CARGO_TARGET_DIR"] = str(ROOT / f"target/cpu-attribution/target-{mode}")
             command = ["cargo", "test", "--release", "--locked", "-p", "host-embed-wgpu"]
             if lane == "bitmap":
                 command.append("--no-default-features")

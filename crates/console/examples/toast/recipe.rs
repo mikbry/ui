@@ -6,6 +6,7 @@ use crossterm::{
     style::Print,
     terminal::{Clear, ClearType},
 };
+use mikui_console::terminal_text::clip_to_columns;
 use mikui_console::toast::{
     recover_selection, ConsoleToastStack, ToastId, ToastTarget, ToastVariant,
 };
@@ -13,8 +14,6 @@ use std::{
     io::{self, Write},
     time::{Duration, Instant},
 };
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 const EXPIRY: Duration = Duration::from_secs(2);
 
@@ -327,14 +326,7 @@ impl Recipe {
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
-        let mut width = 0;
-        let clipped: String = text
-            .graphemes(true)
-            .take_while(|g| {
-                width += UnicodeWidthStr::width(*g);
-                width < usize::from(self.size.0)
-            })
-            .collect();
+        let clipped = clip_to_columns(&text, usize::from(self.size.0 - 1));
         queue!(output, MoveTo(0, y), Print(clipped))
     }
 }
