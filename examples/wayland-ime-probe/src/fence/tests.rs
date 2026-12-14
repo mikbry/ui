@@ -121,6 +121,64 @@ fn mismatched_done_blocks_cursor_before_delivery_and_drains_in_order() {
 }
 
 #[test]
+fn rejected_matching_done_flushes_after_a_mismatched_edit() {
+    check_rejected_matching_done(1);
+}
+
+#[test]
+fn rejected_matching_done_flushes_after_a_matching_edit() {
+    check_rejected_matching_done(2);
+}
+
+fn check_rejected_matching_done(first_serial: u32) {
+    let mut ui = seat();
+    ui.move_cursor(10);
+    let first = ui.commit_text(first_serial, "🙂");
+    // One byte removes the advertised A, but splits the queued emoji.
+    ui.receive(Event::DeleteSurroundingText {
+        before_length: 1,
+        after_length: 0,
+    });
+    let last = ui.done(2);
+    assert_eq!(ui.apply(first), Applied);
+    let before = ui.field(A).clone();
+    assert_eq!(before.text(), "A🙂");
+    ui.move_cursor(30);
+    assert_eq!(ui.wire.0.len(), 2);
+    assert_eq!(ui.wire.0.last(), Some(&(Update, "A".into(), 10)));
+
+    assert_eq!(ui.apply(last), Invalid);
+    assert_eq!(ui.field(A), &before);
+    assert_eq!(ui.wire.0.last(), Some(&(Update, "A🙂".into(), 30)));
+    assert_eq!(ui.serial, 3);
+    ui.move_cursor(40);
+    assert_eq!(ui.wire.0.last(), Some(&(Update, "A🙂".into(), 40)));
+    assert_eq!(ui.serial, 4);
+}
+
+#[test]
+fn rejected_mismatch_and_unrelated_batches_cannot_release_a_hold() {
+    let mut ui = seat();
+    ui.focus(Some(B));
+    ui.move_cursor(10);
+    let first = ui.commit_text(3, "🙂");
+    assert_eq!(ui.apply(first), Applied);
+    ui.receive(Event::DeleteSurroundingText {
+        before_length: 1,
+        after_length: 0,
+    });
+    for (serial, expected) in [(3, Invalid), (1, Retired), (2, Disabled), (99, Unknown)] {
+        let batch = ui.done(serial);
+        assert_eq!(ui.apply(batch), expected);
+        ui.move_cursor(20);
+        assert_eq!(ui.serial, 4);
+    }
+    let current = ui.done(4);
+    assert_eq!(ui.apply(current), Applied);
+    assert_eq!(ui.wire.0.last(), Some(&(Update, "B🙂".into(), 20)));
+}
+
+#[test]
 fn earlier_match_cannot_release_a_later_mismatch() {
     let mut ui = seat();
     ui.move_cursor(10);

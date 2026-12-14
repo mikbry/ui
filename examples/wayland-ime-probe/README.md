@@ -47,9 +47,10 @@ advertised seat. Use it only with an isolated compositor.
 - At `Done`, the adapter takes the double-buffered edits and resolves the
   serial before queuing. A mismatch in the active session immediately holds
   outgoing updates, including cursor moves before UI delivery. The UI applies
-  batches in order and rechecks ownership. Only a valid matching batch at the
-  end of the session's queue can flush the latest text and rectangle. A focus
-  reset discards the hold and the next enable sends a fresh snapshot.
+  batches in order and rechecks ownership. A matching `Done` that drains
+  the session's queue releases the hold even if its edit fails. The update
+  carries the last valid surrounding text and the latest cursor rectangle.
+  A focus reset discards the hold and the next enable sends a fresh snapshot.
 - Delivery stages the
   [protocol sequence](https://wayland.app/protocols/text-input-unstable-v3#zwp_text_input_v3:event:done)
   on a copy. The field keeps its full text. Before inserting preedit, the
@@ -78,11 +79,14 @@ Input-method-v2 counts its own done events separately.
 | Delayed same-session edit | Done 9 inserted `+`. Updates 10 and 11 preceded Done 9 carrying `!`. The cursor moved from x=24 to 36 before delivery. Two Done 11 batches carried `?` and `.`. | The model contained `B新新+!` while the method still saw `B新新+`. No request sent x=36. Update 12 sent `B新新+!?.` and x=48 after both batches. |
 | Leave and reenter | Queued Done 12, switched to another toplevel, disabled at 13, returned and enabled B at 14 | Retired `late` despite the same field name. Done 14 inserted `🙂`. Update 15. |
 | Atomic edit | Done 15 deleted four bytes, committed `中` and marked `文` | Model ended in `中文`. Update 16 excluded the preedit. Disable 17 removed only the marked text. |
-| Long field | Enable A 18, then two commits of 500 emoji each. Disable 21, re-enable 22, disable 23. | A retained 4,001 bytes. Update 20 and enable 22 each delivered 1,000 emoji (4,000 bytes) with cursor and anchor at byte 4,000. |
+| Rejected delete after a delayed edit | Enable A 18, update 19, then Done 18 appended `🙂` and Done 19 requested a one-byte deletion | The deletion would split the emoji. Update 20 sent `A🙂` at x=72 with both offsets at byte 5. Update 21 moved to x=84. A four-byte deletion restored `A` at 22. |
+| Rejected delete after a matching edit | Two Done 22 batches carried the same emoji and one-byte deletion | Update 23 sent `A🙂` at x=72 after rejection. Update 24 moved to x=84. A four-byte deletion restored `A` at 25. |
+| Long field | Two commits of 500 emoji each. Disable 28, re-enable 29, disable 30. | A retained 4,001 bytes. Update 27 and enable 29 each delivered 1,000 emoji (4,000 bytes) with cursor and anchor at byte 4,000. |
 
-Running the two new scenarios separately against the fence from `d9e9c845`
+Running the delayed edit and long field against the fence from `d9e9c845`
 reproduced the extra x=36 request and the length assertion on the second
-emoji commit.
+emoji commit. Against `e3dd85d5`, both rejected-delete scenarios preserved
+`A🙂` in the field but left the input method at `A` without the x=72 update.
 
 The deterministic Linux tests additionally exercise counter wrap, eviction,
 unknown and disabled serials, crossed seat tokens, malformed ranges and

@@ -343,17 +343,21 @@ impl<W: Wire> Fence<W> {
         self.queued -= 1;
         // A cursor update may also have advanced the serial since receipt.
         self.deferred |= batch.serial != self.serial;
-        let Some(surrounding) = batch.edits.edit(&mut self.fields[*session as usize]) else {
-            return Outcome::Invalid;
+        let outcome = match batch.edits.edit(&mut self.fields[*session as usize]) {
+            Some(surrounding) => {
+                self.deferred |= self.surrounding != surrounding;
+                self.surrounding = surrounding;
+                Outcome::Applied
+            }
+            None => Outcome::Invalid,
         };
-        // Flush only the final snapshot and geometry after ordered delivery.
-        self.deferred |= self.surrounding != surrounding;
-        self.surrounding = surrounding;
+        // Even a rejected edit drains its Done. Flush the last valid snapshot
+        // and latest geometry only when a current Done finishes the queue.
         if self.deferred && self.queued == 0 && batch.serial == self.serial {
             self.deferred = false;
             self.send(Change::Update);
         }
-        Outcome::Applied
+        outcome
     }
 }
 

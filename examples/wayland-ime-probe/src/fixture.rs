@@ -239,6 +239,10 @@ impl Fixture {
     fn submit(&mut self, text: &str) -> Result<()> {
         assert!(self.probe.active);
         self.probe.method.commit_string(text.into());
+        self.commit_method()
+    }
+
+    fn commit_method(&mut self) -> Result<()> {
         self.probe.method.commit(self.probe.method_serial);
         self.ime.roundtrip(&mut self.probe)?;
         Ok(())
@@ -289,6 +293,45 @@ impl Fixture {
         );
         self.sync()?;
         assert!(self.probe.queued.is_empty());
+        Ok(())
+    }
+
+    fn rejected_delete(&mut self, delayed: bool) -> Result<()> {
+        println!("rejected matching delete delayed={delayed}");
+        self.submit("🙂")?;
+        if delayed {
+            // Advance the serial while the emoji Done is still unread.
+            self.probe.fence.move_cursor(60);
+        }
+        self.sync()?;
+        let before = self.probe.method_serial;
+        assert_eq!(self.probe.surrounding, "A");
+        self.probe.method.delete_surrounding_text(1, 0);
+        self.commit_method()?;
+        self.sync()?;
+        self.deliver(Outcome::Applied);
+        assert_eq!(self.probe.fence.field(A).text(), "A🙂");
+        self.probe.fence.move_cursor(72);
+        self.sync()?;
+        assert_eq!(self.probe.method_serial, before);
+        assert_eq!(self.probe.surrounding, "A");
+
+        self.deliver(Outcome::Invalid);
+        assert_eq!(self.probe.fence.field(A).text(), "A🙂");
+        self.sync()?;
+        assert_eq!(self.probe.method_serial, before + 1);
+        assert_eq!(self.probe.surrounding, "A🙂");
+        self.probe.fence.move_cursor(84);
+        self.sync()?;
+        assert_eq!(self.probe.method_serial, before + 2);
+
+        // Restore A using the full emoji now advertised to the method.
+        self.probe.method.delete_surrounding_text(4, 0);
+        self.commit_method()?;
+        self.sync()?;
+        self.deliver(Outcome::Applied);
+        self.sync()?;
+        assert_eq!(self.probe.surrounding, "A");
         Ok(())
     }
 }
@@ -401,8 +444,11 @@ fn run_seat(name: u32) -> Result<()> {
     fixture.focus(None)?;
     assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!?.中");
 
-    println!("bounded surrounding text on update and re-enable");
     fixture.focus(Some(A))?;
+    fixture.rejected_delete(true)?;
+    fixture.rejected_delete(false)?;
+
+    println!("bounded surrounding text on update and re-enable");
     let chunk = "🙂".repeat(500);
     for _ in 0..2 {
         fixture.submit(&chunk)?;
