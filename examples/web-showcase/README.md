@@ -29,6 +29,17 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Data Table
+
+Choose **Components → Data Table** and press Tab to reach the email filter.
+The [Payments recipe](../shadcn-parity/README.md#data-table-recipe) supports
+sorting, page selection and keyboard paging. Run the Chrome check from the
+repository root after building the showcase.
+
+```sh
+node examples/dialog-dom/check.mjs --data-table
+```
+
 ## Sidebar browser check
 
 The grouped showcase includes a left workspace Sidebar and a right project

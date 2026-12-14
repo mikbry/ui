@@ -1,3 +1,4 @@
+pub mod data_table;
 #[cfg(any(feature = "web", feature = "console"))]
 mod menubar;
 
@@ -7,17 +8,20 @@ use mikui_core::components::{
 };
 use mikui_core::headless::{ButtonVariant, TextVariant};
 
-trait ShowcaseMenus {
-    fn with_menubar(self) -> Self;
+trait ShowcasePreviews {
+    fn with_previews(self, section: Option<Card>) -> Self;
 }
 
-impl ShowcaseMenus for View {
-    fn with_menubar(self) -> Self {
+impl ShowcasePreviews for View {
+    fn with_previews(self, section: Option<Card>) -> Self {
         #[cfg(any(feature = "web", feature = "console"))]
         let self_with_preview = self.child(menubar::showcase());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        self_with_preview
+        match section {
+            Some(card) => self_with_preview.child(card),
+            None => self_with_preview,
+        }
     }
 }
 
@@ -48,6 +52,11 @@ const CHECKERBOARD_PNG: &[u8] = &[
 
 // Create the common showcase UI structure
 pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
+    create_showcase_ui_with_section(None)
+}
+
+/// Place a backend-owned interactive preview alongside the shared cards.
+pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, MikuiError> {
     Ok(Mikui::new()?
         .child(
             // #328: wrapped in a `ScrollArea` instead of a plain `View` —
@@ -138,7 +147,7 @@ pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
                                                 .class("text-xl text-muted-foreground")
                                         )
                                 )
-                                .with_menubar()
+                                .with_previews(section)
                                 .child(
                                     // Button showcase section — a real `Card` node (#270), the
                                     // first component promoted beyond `Button` per ADR 0015,
