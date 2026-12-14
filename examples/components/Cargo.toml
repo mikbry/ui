@@ -19,5 +19,9 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 showcase-common = { path = "../showcase-common", default-features = false }
 winit = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+mikui-native = { path = "../../crates/native" }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["appkit-accessibility"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 mikui-a11y = { path = "../../crates/a11y" }

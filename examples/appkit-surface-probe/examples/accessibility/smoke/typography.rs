@@ -1,28 +1,8 @@
 //! Read the catalogue recipe through the actual AppKit child arrays.
-use super::{
-    children, frame, press, sel_registerName, send0, send1, text, Bool, Id, Retained, Surface,
-};
+use super::super::ax::Document;
+use super::{children, Id, Retained, Surface};
 use mikui_core::components::LowerToTree;
 use mikui_wgpu::app::AppKitAccessibility;
-
-const NAMES: [&str; 22] = [
-    "Taxing Laughter: The Joke Tax Chronicles",
-    "The People of the Kingdom",
-    "The Joke Tax",
-    "People stopped telling jokes",
-    "The king, seeing how much happier his subjects were, realized the error of his ways and repealed the joke tax.",
-    r#""After all," he said, "everyone enjoys a good joke, so it's only fair that they should pay for the privilege.""#,
-    "King's Treasury", "People's happiness",
-    "Empty", "Overflowing", "Modest", "Satisfied", "Full", "Ecstatic",
-    "- 1st level of puns: 5 gold coins",
-    "- 2nd level of jokes: 10 gold coins",
-    "- 3rd level of one-liners : 20 gold coins",
-    "@radix-ui/react-alert-dialog",
-    "A modal dialog that interrupts the user with important content and expects a response.",
-    "Are you absolutely sure?",
-    "Email address",
-    "Enter your email address.",
-];
 
 pub(super) fn exercise(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &mut Surface<'_>) {
     let mut route = None;
@@ -44,57 +24,9 @@ pub(super) fn exercise(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &
     assert!(result.presented && result.published);
     let (group, scroll) = route.unwrap();
     let preview = unsafe { Retained::new(children(view)[1]) };
-    let viewport = unsafe { frame(preview.0) };
-    let mut read = 0;
-    let mut retained = Vec::new();
-    // Adjacent viewports overlap. Each must contain a contiguous slice of
-    // the document, and the same visible leaf must keep its native object.
+    let mut document = Document::default();
     for _ in 0..20 {
-        let mut previous = None;
-        for leaf in unsafe { children(preview.0) } {
-            unsafe {
-                assert_eq!(send0::<Id>(leaf, c"accessibilityParent"), preview.0);
-                let bounds = frame(leaf);
-                assert!(bounds.height > 0.0 && bounds.y >= viewport.y);
-                assert!(bounds.y + bounds.height <= viewport.y + viewport.height);
-                assert!(!press(leaf));
-                assert_eq!(
-                    send1::<_, Bool>(
-                        leaf,
-                        c"isAccessibilitySelectorAllowed:",
-                        sel_registerName(c"setAccessibilityFocused:".as_ptr())
-                    ),
-                    Bool::from(false)
-                );
-                let role = text(leaf, c"accessibilityRole");
-                let name = match role.as_str() {
-                    "AXHeading" => text(leaf, c"accessibilityLabel"),
-                    "AXStaticText" => text(leaf, c"accessibilityValue"),
-                    _ => panic!("unexpected role {role}"),
-                };
-                let index = NAMES
-                    .iter()
-                    .position(|&n| n == name)
-                    .unwrap_or_else(|| panic!("unexpected text {name}"));
-                assert_eq!(role == "AXHeading", index < 4);
-                if index < 4 {
-                    let level: Id = send0(leaf, c"accessibilityValue");
-                    assert_eq!(send0::<i32>(level, c"intValue"), index as i32 + 1);
-                }
-                if let Some(last) = previous {
-                    assert_eq!(index, last + 1);
-                }
-                previous = Some(index);
-                assert!(index <= read, "missing {}", NAMES[read]);
-                if index == read {
-                    retained.push(Retained::new(leaf));
-                    read += 1;
-                } else {
-                    assert_eq!(retained[index].0, leaf);
-                }
-            }
-        }
-        if read == NAMES.len() {
+        if document.read(preview.0) {
             break;
         }
         let result = owner.update(
@@ -103,8 +35,7 @@ pub(super) fn exercise(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &
         );
         assert!(result.presented && result.published);
     }
-    assert_eq!(read, NAMES.len());
-    retained[0].assert_detached();
+    document.assert_complete();
     let result = owner.update(
         |app| {
             app.core()
@@ -119,11 +50,6 @@ pub(super) fn exercise(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &
     assert!(result.presented && result.published);
     assert_eq!(unsafe { children(view) }.len(), 1);
     preview.assert_detached();
-    for leaf in retained {
-        leaf.assert_detached();
-        for selector in [c"accessibilityLabel", c"accessibilityValue"] {
-            assert!(unsafe { send0::<Id>(leaf.0, selector) }.is_null());
-        }
-    }
+    document.assert_removed();
     println!("AppKit Typography passed all 22 names, heading levels, reading order and removal");
 }

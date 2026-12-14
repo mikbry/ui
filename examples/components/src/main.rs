@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod appkit;
 #[cfg(not(target_arch = "wasm32"))]
 mod catalogue;
 #[cfg(not(target_arch = "wasm32"))]
@@ -186,6 +188,14 @@ mod desktop {
             }
             println!("Component preview ready: {}", entry.id);
             return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        if mode == Mode::Window {
+            if let Some(smoke) =
+                crate::appkit::selection(std::env::var("MIKUI_APPKIT").ok().as_deref())
+            {
+                return crate::appkit::run(entry, smoke);
+            }
         }
         let event_loop = EventLoop::<Event>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();

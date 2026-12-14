@@ -180,7 +180,12 @@ impl AppKitApplication {
             if from_objc_bool(send0(app, sel("isRunning"))) {
                 return Err("AppKit application already running");
             }
-            if !from_objc_bool(send1(app, sel("setActivationPolicy:"), 0_isize)) {
+            // LaunchServices may already have launched a regular application.
+            // AppKit can reject a redundant change to the current policy.
+            const REGULAR: isize = 0;
+            if send0::<isize>(app, sel("activationPolicy")) != REGULAR
+                && !from_objc_bool(send1(app, sel("setActivationPolicy:"), REGULAR))
+            {
                 return Err("AppKit rejected regular activation policy");
             }
             LAUNCHED.set(true);

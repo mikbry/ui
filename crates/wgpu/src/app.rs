@@ -2260,6 +2260,86 @@ impl WgpuApp {
         (result, if rebuilt { snapshot } else { None })
     }
 
+    /// Deliver primary pointer, scroll and keyboard navigation input inside
+    /// an owned AppKit frame update. Pass None on key-window loss to cancel
+    /// held gestures. The host owns the session and native event dispatch.
+    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    pub fn apply_appkit_input(
+        &mut self,
+        session: &mikui_native::appkit::AppKitInputSession<'_>,
+        snapshot: Option<&mikui_native::appkit::AppKitInputSnapshot>,
+    ) {
+        use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
+
+        let Some(snapshot) = snapshot else {
+            self.cancel_pending_gestures();
+            self.handle_cursor_left();
+            return;
+        };
+        if !session.accepts(snapshot) {
+            return;
+        }
+        let input = snapshot.input();
+        let position = match input {
+            AppKitInput::PointerMoved { position }
+            | AppKitInput::PointerButton {
+                position,
+                button: 0,
+                ..
+            }
+            | AppKitInput::Scroll { position, .. } => position,
+            AppKitInput::Key {
+                code,
+                pressed,
+                repeat,
+            } if !snapshot.modifiers().command() => {
+                match code {
+                    48 if pressed && !repeat => {
+                        self.apply_tab_press(snapshot.modifiers().shift());
+                    }
+                    36 | 49 | 76 => {
+                        let key = match code {
+                            36 => KeyCode::Enter,
+                            49 => KeyCode::Space,
+                            _ => KeyCode::NumpadEnter,
+                        };
+                        self.route_activation_key(PhysicalKey::Code(key), pressed, repeat, false);
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            _ => return,
+        };
+        // The host-owned app has no winit backing scale. AppKit already
+        // supplies logical points, leaving only the UI zoom to apply.
+        let [x, y] = position.logical;
+        self.pointer.update_cursor_raw(x, y);
+        let cursor = crate::Point::new(x as f32 / self.ui_scale, y as f32 / self.ui_scale);
+        match input {
+            AppKitInput::PointerMoved { .. } => {
+                self.update_scroll_thumb_drag(cursor);
+                self.update_hovered_node();
+            }
+            AppKitInput::PointerButton { pressed: true, .. } => {
+                self.handle_mouse_press(cursor, std::time::Instant::now());
+            }
+            AppKitInput::PointerButton { pressed: false, .. } => {
+                self.handle_mouse_release(cursor);
+            }
+            AppKitInput::Scroll { delta, .. } => {
+                if let Some((id, _)) = self.scroll_area_at(cursor) {
+                    let distance = match delta {
+                        AppKitScrollDelta::Lines([_, y]) => y as f32 * WHEEL_LINE_HEIGHT_PX,
+                        AppKitScrollDelta::Points([_, y]) => y as f32 / self.ui_scale,
+                    };
+                    self.scroll_area_by(id, -distance);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Schedule a repaint from an owner-thread event handler, including a
     /// host's winit user-event handler after applying application data with
     /// tracked tree setters. Repeated requests coalesce until `about_to_wait`.

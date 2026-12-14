@@ -379,6 +379,20 @@ cargo run -p components -- --check button
 The left sidebar switches the preview. Use `--check` to validate a selection
 without a window or GPU. The catalogue uses the shared shadcn parity recipes.
 
+On macOS, set `MIKUI_APPKIT=1` to open the grouped catalogue or a direct
+preview with the owned AppKit accessibility bridge. Scroll the sidebar to
+**Data display → Typography**, or open it directly with the second command.
+
+```sh
+MIKUI_APPKIT=1 cargo run --locked -p components
+MIKUI_APPKIT=1 cargo run --locked -p components -- typography
+```
+
+The opt-in host supports sidebar clicks, Tab and Enter or Space, scrolling
+and native accessibility actions. The default window still uses winit.
+See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
+for the foreground macOS tests.
+
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
 At 768 logical pixels and wider, the sidebar expands and collapses in the page

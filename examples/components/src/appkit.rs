@@ -1,0 +1,223 @@
+//! Opt-in host for the same retained catalogue as the default desktop loop.
+#[path = "../../appkit-surface-probe/examples/accessibility/ax.rs"]
+mod ax;
+mod smoke;
+
+use crate::catalogue::{Catalogue, Entry, Event};
+use mikui_native::appkit::{
+    AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSession, AppKitInputSnapshot,
+    AppKitWindow,
+};
+use mikui_native::{
+    install_menu_bar, poll_actions, KeyEquivalent, Menu, MenuBar, MenuItem, Modifiers,
+};
+use mikui_wgpu::app::AppKitAccessibility;
+use mikui_wgpu::render::AppKitRenderer;
+use mikui_wgpu::{RenderOutcome, WgpuApp};
+use std::cell::RefCell;
+use std::error::Error;
+use std::rc::Rc;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+pub(super) fn selection(value: Option<&str>) -> Option<bool> {
+    match value {
+        Some("1") => Some(false),
+        Some("smoke") => Some(true),
+        _ => None,
+    }
+}
+
+pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
+    let application = AppKitApplication::launch()?;
+    let quit = MenuItem::new(1, "Quit Components")
+        .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));
+    install_menu_bar(&MenuBar::new().menu(Menu::new("Components").item(quit)));
+    let window = AppKitWindow::new("Mik/ui Components", [100.0; 2], [900.0, 480.0]);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let pending = Rc::clone(&events);
+    let wake = application.wake_handle();
+    let (core, mut catalogue) = Catalogue::build(move |event| {
+        pending.borrow_mut().push(event);
+        wake.request_redraw();
+    })?;
+    let mut app = crate::desktop::renderer(core)?;
+    catalogue.select(&mut app, entry)?;
+    let mut owner = AppKitAccessibility::new(&window, app);
+    if !owner.set_enabled(true) {
+        return Err("could not attach Components accessibility".into());
+    }
+    let mut host = Host {
+        window: &window,
+        owner,
+        catalogue,
+        events,
+        renderer: None,
+        session: window.input_session(),
+        input: Vec::new(),
+        retry: false,
+        proof: smoke.then(|| smoke::Proof::new(entry)),
+    };
+    let mut result = Ok(());
+    application.run(&window, |event| {
+        if poll_actions().contains(&1) {
+            window.close();
+        } else if let Err(error) = host.handle(event) {
+            result = Err(error);
+            window.close();
+        }
+    });
+    result?;
+    host.owner.set_enabled(false);
+    if let Some(proof) = host.proof {
+        proof.finish(&window);
+    }
+    Ok(())
+}
+
+struct Host<'a> {
+    window: &'a AppKitWindow,
+    owner: AppKitAccessibility<'a>,
+    catalogue: Catalogue,
+    events: Rc<RefCell<Vec<Event>>>,
+    renderer: Option<AppKitRenderer<'a>>,
+    session: AppKitInputSession<'a>,
+    input: Vec<Option<AppKitInputSnapshot>>,
+    retry: bool,
+    proof: Option<smoke::Proof>,
+}
+
+impl Host<'_> {
+    fn handle(&mut self, event: AppKitEvent<'_>) -> Result<()> {
+        if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
+            if self.session.focus_lost() {
+                self.input.clear();
+                self.input.push(None);
+                self.window.request_redraw();
+            }
+        } else {
+            if !self.session.is_active() {
+                self.session.focus_gained();
+                self.window.request_redraw();
+            }
+            if let AppKitEvent::BeforeDispatch(native) = &event {
+                if let Some(snapshot) = native.snapshot(&self.session) {
+                    if matches!(
+                        snapshot.input(),
+                        AppKitInput::Key {
+                            pressed: true,
+                            repeat: false,
+                            ..
+                        }
+                    ) {
+                        self.session.claim_keyboard();
+                    }
+                    self.input.push(Some(snapshot));
+                    self.window.request_redraw();
+                }
+            }
+        }
+        if !matches!(event, AppKitEvent::BeforeWaiting) || self.window.is_occluded() {
+            return Ok(());
+        }
+        let fresh = self.window.take_redraw_request();
+        if !fresh && !self.retry {
+            return Ok(());
+        }
+        self.retry = false;
+        let [w, h] = self
+            .window
+            .content_view()
+            .metrics()
+            .backing_size
+            .map(|size| size.round() as u32);
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        if self.renderer.is_none() {
+            self.renderer = Some(AppKitRenderer::for_appkit(self.window)?);
+        }
+        let renderer = self.renderer.as_mut().unwrap();
+        if renderer.size() != (w, h) {
+            renderer.resize(w, h);
+        }
+        let mut outcome = Ok(RenderOutcome::Skipped);
+        let present = |app: &WgpuApp| {
+            #[cfg(feature = "slug")]
+            {
+                renderer.set_slug_font(app.slug_font_id());
+                renderer.set_slug_font_bold(app.slug_font_id_bold());
+                renderer.set_slug_font_medium(app.slug_font_id_medium());
+            }
+            outcome = renderer.render(app.scene(), app.text_system().as_ref());
+            matches!(outcome, Ok(RenderOutcome::Drawn))
+        };
+
+        // Drain callbacks only after dispatch releases the tree. AX requests
+        // enter through redraw, never through an unvalidated action id.
+        let events = self.events.take();
+        let scroll = self.proof.as_mut().and_then(smoke::Proof::take_scroll);
+        let mut changed = Ok(());
+        let frame = if events.is_empty() && scroll.is_none() {
+            self.owner.redraw_with_input(
+                |app| {
+                    for snapshot in self.input.drain(..) {
+                        app.apply_appkit_input(&self.session, snapshot.as_ref());
+                    }
+                    changed = self.catalogue.sync(app).map_err(Into::into);
+                },
+                present,
+            )
+        } else {
+            // Queued pointer and key events were captured against the outgoing
+            // preview. Do not replay them on the newly selected controls.
+            let cancel = !self.input.is_empty();
+            self.input.clear();
+            let apply = |app: &mut WgpuApp| -> Result<()> {
+                if cancel {
+                    app.apply_appkit_input(&self.session, None);
+                }
+                for event in events {
+                    match event {
+                        Event::Select(next) => {
+                            self.catalogue.select(app, next)?;
+                        }
+                        Event::ShowToast(mount) => crate::toast::show(app, mount),
+                    }
+                }
+                if let Some((pane, delta)) = scroll {
+                    assert!(app.scroll_area_by(app.scroll_area_ids()[pane], delta));
+                }
+                self.catalogue.sync(app)?;
+                Ok(())
+            };
+            self.owner.update(|app| changed = apply(app), present)
+        };
+        changed?;
+        if outcome? == RenderOutcome::NeedsReconfigure {
+            renderer.resize(w, h);
+        }
+        if !frame.published && fresh {
+            self.retry = true;
+            self.window.wake_for_retry();
+        }
+        if let Some(proof) = &mut self.proof {
+            if frame.published && self.window.is_key() && self.events.borrow().is_empty() {
+                proof.observe(self.window);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_explicit_values_select_the_owned_host() {
+        for value in [None, Some("0"), Some("other")] {
+            assert_eq!(super::selection(value), None);
+        }
+        assert_eq!(super::selection(Some("1")), Some(false));
+        assert_eq!(super::selection(Some("smoke")), Some(true));
+    }
+}

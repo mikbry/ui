@@ -245,7 +245,8 @@ strong run to demonstrate inline emphasis.
 
 - **Native WGPU** — choose **Data display → Typography**. The preview has its
   own scroll range. The shared accessibility tree carries heading levels,
-  names and table roles. The [AppKit owner](../appkit-surface-probe/README.md#owned-wgpu-accessibility)
+  names and table roles. With `MIKUI_APPKIT=1` on macOS, the
+  [AppKit owner](../appkit-surface-probe/README.md#owned-wgpu-accessibility)
   exposes visible headings and static text, including cells in row order.
   Slug uses Lato Italic for the quote. Bitmap retains
   size, spacing and indentation with its single face.
@@ -268,6 +269,20 @@ cargo run --locked -p components --no-default-features -- --window-smoke typogra
 cargo build --locked -p console-showcase
 python3 crates/console/tests/typography_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --typography
+```
+
+On an unlocked macOS desktop, run both text paths separately. Each test
+launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
+then with `typography`. Keep the window in front. The grouped run presses
+the visible Typography sidebar button through AppKit. Both runs read the
+four heading levels and all 22 labels or values through native child arrays,
+check clipped frames and reading order while scrolling, switch back to
+Button and check retained elements after removal and close. These checks
+cover in-process AppKit queries and actions. VoiceOver output is unverified.
+
+```sh
+cargo test --locked -p components --test cli -- --ignored --nocapture
+cargo test --locked -p components --no-default-features --test cli -- --ignored --nocapture
 ```
 
 ### Data Table recipe
