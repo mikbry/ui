@@ -50,11 +50,26 @@ fn fixture() -> (WgpuApp, Vec<NodeId>, Selections) {
 }
 
 fn key(app: &mut WgpuApp, code: KeyCode) -> bool {
-    let result = app.route_menubar_key(PhysicalKey::Code(code), true, false, false);
+    let result = app.route_overlay_key(PhysicalKey::Code(code), true, false, false);
     if result == Some(true) {
         app.rebuild_scene_from_tree();
     }
     result.is_some()
+}
+
+fn escape(app: &mut WgpuApp, pressed: bool, repeat: bool, synthetic: bool) -> bool {
+    let changed = app
+        .route_overlay_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            pressed,
+            repeat,
+            synthetic,
+        )
+        .expect("the dismissal sequence is consumed");
+    if changed {
+        app.rebuild_scene_from_tree();
+    }
+    changed
 }
 
 fn tab(app: &mut WgpuApp, reverse: bool) {
@@ -184,20 +199,6 @@ fn held_escape_cannot_dismiss_the_drawer_after_its_popup() {
     assert!(key(&mut app, KeyCode::ArrowDown));
     assert!(app.menubars.popup.is_some());
 
-    let escape = |app: &mut WgpuApp, pressed, repeat, synthetic| {
-        let changed = app
-            .route_overlay_key(
-                PhysicalKey::Code(KeyCode::Escape),
-                pressed,
-                repeat,
-                synthetic,
-            )
-            .expect("the dismissal sequence is consumed");
-        if changed {
-            app.rebuild_scene_from_tree();
-        }
-        changed
-    };
     assert!(escape(&mut app, true, false, false));
     assert!(app.menubars.popup.is_none());
     assert!(!escape(&mut app, true, true, false));
@@ -345,7 +346,7 @@ fn native_focus_roves_and_tab_traverses_each_bar_once() {
         Some(MenubarFocus::Trigger(0))
     );
     assert_eq!(
-        app.route_menubar_key(PhysicalKey::Code(KeyCode::Space), true, true, false),
+        app.route_overlay_key(PhysicalKey::Code(KeyCode::Space), true, true, false),
         Some(false)
     );
 
@@ -465,8 +466,8 @@ fn shortcuts_synthetic_presses_and_releases_cannot_select_a_command() {
     let file = trigger(&app, ids[1], 0);
     click(&mut app, file);
     let enter = PhysicalKey::Code(KeyCode::Enter);
-    assert_eq!(app.route_menubar_key(enter, false, false, false), None);
-    assert_eq!(app.route_menubar_key(enter, true, false, true), None);
+    assert_eq!(app.route_overlay_key(enter, false, false, false), None);
+    assert_eq!(app.route_overlay_key(enter, true, false, true), None);
     for (ctrl, cmd, alt) in [
         (true, false, false),
         (false, true, false),
@@ -1066,3 +1067,5 @@ fn only_the_native_owner_supplies_menubar_layout_and_hits() {
     assert!(app.hit_tests.is_empty());
     assert!(app.focus_order().is_empty());
 }
+
+mod coexistence;

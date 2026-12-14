@@ -28,7 +28,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for id in ["resizable", "menubar"] {
+    for id in ["resizable", "menubar", "toast"] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{:?}", output);
@@ -43,7 +43,11 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
-    for (group, id) in [("Actions\n", "  menubar"), ("Layout\n", "  resizable")] {
+    for (group, id) in [
+        ("Actions\n", "  menubar"),
+        ("Layout\n", "  resizable"),
+        ("Feedback\n", "  toast"),
+    ] {
         assert!(list
             .split_once(group)
             .unwrap()

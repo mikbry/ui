@@ -350,6 +350,9 @@ impl WgpuApp {
         let Some(id) = self.menubars.popup.as_ref().map(|popup| popup.node) else {
             return false;
         };
+        if self.over_toast() {
+            return false;
+        }
         let Some(hit) = self.menubar_hit(point).filter(|hit| hit.node == id) else {
             return false;
         };
@@ -414,11 +417,26 @@ impl WgpuApp {
         repeat: bool,
         synthetic: bool,
     ) -> Option<bool> {
-        self.route_menubar_key(code, pressed, repeat, synthetic)
-            .or_else(|| {
-                (pressed && code == PhysicalKey::Code(KeyCode::Escape))
-                    .then(|| self.apply_escape_press())
-            })
+        if code != PhysicalKey::Code(KeyCode::Escape) {
+            return self.route_menubar_key(code, pressed, repeat, synthetic);
+        }
+        // Keep ownership through key-up even if focus or modifiers change.
+        // One press can cancel a Toast gesture, close a popup or dismiss
+        // the drawer, but must never reach the next layer on repeat.
+        if !pressed {
+            return std::mem::take(&mut self.menubars.escape_held).then_some(false);
+        }
+        if self.menubars.escape_held || repeat || synthetic {
+            return Some(false);
+        }
+        self.menubars.escape_held = true;
+        if self.cancel_toast_on_escape() {
+            return Some(true);
+        }
+        let changed = self
+            .route_menubar_key(code, pressed, repeat, synthetic)
+            .unwrap_or_else(|| self.apply_escape_press());
+        Some(changed)
     }
 
     /// A focused bar owns one host tab stop. Its shared model supplies the
@@ -430,16 +448,6 @@ impl WgpuApp {
         repeat: bool,
         synthetic: bool,
     ) -> Option<bool> {
-        // Keep ownership through key-up, even if focus or modifiers change
-        // after dismissal. A repeat must never fall through to the drawer.
-        if code == PhysicalKey::Code(KeyCode::Escape) {
-            if !pressed {
-                return std::mem::take(&mut self.menubars.escape_held).then_some(false);
-            }
-            if self.menubars.escape_held || repeat || synthetic {
-                return Some(false);
-            }
-        }
         if !pressed
             || synthetic
             || self.ctrl_held
@@ -499,9 +507,6 @@ impl WgpuApp {
         drop(core);
         if result == MenubarKeyResult::Ignored {
             return None;
-        }
-        if key == Key::Escape {
-            self.menubars.escape_held = true;
         }
         if changed {
             self.menubars.cancel_press();

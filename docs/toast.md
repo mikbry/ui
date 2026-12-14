@@ -6,12 +6,12 @@
 re-export the same types. The follow-up DOM announcement adapter described below
 uses that lifecycle directly, without conversion or a second state machine.
 
-## Coverage audit (2026-12-13)
+## Coverage audit (2026-12-14)
 
 | Surface | Before this slice | After this slice |
 | --- | --- | --- |
 | Core | Shared lifecycle from #720 | Same `ToastStack`, `ToastId`, `ToastTarget`, `Toast`, and `ToastVariant`; no new schema |
-| WGPU | Immediate `toast_stack` and `toast_history`, severity theme tokens, hit targets | Same renderer and public paths, consuming core state |
+| WGPU | Immediate `toast_stack` and `toast_history`, severity theme tokens, hit targets | Retained Custom viewport in `WgpuApp`, using the same renderer and core state |
 | DOM | Accessible announcement adapter from #733 | Owned interactive `WebToastStack`, composing the same announcer |
 | Console | No Toast projection or input adapter | Bounded caller-owned [Console recipe](../crates/console/examples/toast/README.md), using the same lifecycle |
 
@@ -23,7 +23,7 @@ source is ahead of the tracker's original coverage snapshot:
 | --- | --- | --- |
 | Tooltip | Shared controlled `"tooltip"` custom node and headless `TooltipState`; WGPU atom, DOM projection/binding, console description rows | Integrated host input ownership still varies by backend; see [Tooltip contract](tooltip.md) |
 | Menu | Shared headless menu/overlay primitives, flat `MenuList`, limited `ContextMenu` and bounded DOM/WGPU/Console Dropdown recipes | Menubar, nested menus and integrated shared-tree projection |
-| Toast | Shared core lifecycle, WGPU stack/history, DOM announcement/interactive mount and bounded Console recipe | Custom-node lowering and integrated three-backend component |
+| Toast | Shared core lifecycle, WGPU stack/history, DOM announcement/interactive mount and bounded Console recipe | Shared-tree DOM and Console projections and cross-backend checks |
 
 The shared overlay dependency [#271](https://github.com/mikbry/ui/issues/271)
 is closed. This in-flow Toast list has no anchored placement or modal dismissal
@@ -40,7 +40,7 @@ the region fills. History is ordered by dismissal, most recent first. Dismissal
 marks a row read and clears its minimised state. A captured action addresses a
 stable ID, never a row index. Clearing history does not recycle IDs.
 
-There is no built-in expiry clock or scheduler. The host-embed WGPU example
+The core stack has no built-in expiry clock or scheduler. The host-embed WGPU example
 owns its periodic toast creation timer; that cadence and its tests are unchanged.
 Hosts can also retain an ID for their own expiry timer and dispatch `Dismiss`.
 Repeated/late dismissal is harmless. No timer ownership moves into a renderer.
@@ -51,6 +51,82 @@ The WGPU renderer has no Toast live-announcement adapter. The Console recipe
 exposes visible announcement/expiry status without moving unrelated host focus;
 spoken terminal accessibility remains unverified. Neither the core lifecycle
 nor the projections change timing based on reduced motion.
+
+## Native retained viewport
+
+Lower `ToastViewport` into the app tree and retain the returned `NodeId`.
+Call `WgpuApp::push_toast` on the owner thread once the tree borrow has ended.
+The first push binds a `WgpuToastStack` to that tree and node generation.
+An invalid mount returns `None`. Read the projection with `toast_stack(mount)`.
+Before queuing a host action, call `stack.action(target)` on that owner.
+Pass the returned `WgpuToastAction` to `app.apply_toast(action)` when the
+queue drains. Removal or tree replacement invalidates the action even if
+the replacement has the same mount and row IDs.
+
+```rust,ignore
+let mount = ToastViewport::new(ToastPlacement::BottomRight)
+    .lower_to_tree(core.tree_mut(), parent, &registry)?;
+let mut app = mikui_wgpu::Mikui::from_core(core)?.into_app();
+let deadline = Instant::now() + Duration::from_secs(4);
+let id = app.push_toast(mount, ToastVariant::Success, "Changes saved", Some(deadline)).unwrap();
+let action = app.toast_stack(mount).unwrap().action(ToastTarget::Dismiss(id));
+// Later, on the owner thread
+app.apply_toast(action);
+```
+
+Rows float above the page outside scroll clips. The newest of up to eight
+active rows sits at the configured top-right or bottom-right edge. At most
+three rows paint. Overlapping mounts paint in first-use order. A primary
+click marks a row read, minimises or restores it, or dismisses it without
+moving keyboard or text focus. The press and release must match the owner,
+target, placement and bounds. Active drags keep their capture. A presented
+row covers the pointer targets of a page Menubar popup without moving its
+keyboard focus. Escape cancels a held Toast gesture before it can dismiss
+the popup. Release Escape before pressing it again to dismiss the popup.
+
+An open retained AlertDialog or modal Sidebar drawer suppresses Toast paint
+and hits, even if it opens during a Toast press. Deadlines still run, and
+only surviving rows return when the modal closes. Inside the drawer, Escape
+closes an open Menubar popup first. Holding Escape leaves the drawer open.
+Release and press it again to close the drawer and refocus the Sidebar toggle.
+
+The native window routes pointer input against the last successfully
+presented frame. Rebuilding the scene, skipping a frame or reconfiguring
+the surface leaves this coverage in place. A row that expired, moved or
+unmounted still blocks clicks through its old pixels until the next
+presentation. Only a hit that also matches the current layout can activate.
+A cancelled gesture consumes its release even after a replacement frame.
+
+The winit loop wakes at the earliest Toast, caret or HoverCard deadline.
+Embedded hosts drive expiry with `update_frame()`. Hidden viewports keep their
+deadlines. Removing a viewport drops its state and timers on the next update.
+The standalone owner and `InputRouter::route_with_toast` remain available
+to hosts that manage their own window.
+
+Run `cargo run --locked -p components -- toast` to try the preview. It includes
+a persistent row, a four-second notification, a text field and a button to
+repeat the notification. Run the window smoke on an unlocked desktop with
+the window in the foreground in both text configurations.
+
+```sh
+cargo run --locked -p components -- --window-smoke toast
+cargo run --locked -p components --no-default-features -- --window-smoke toast
+```
+
+The smoke verifies the app's scheduled wake and reports three distinct
+`WgpuApp::presented_frame_count()` values. The first frame paints both rows.
+After expiry the persistent row remains and the timed row moves to history.
+The smoke then switches to Button inside the event loop and waits for a new
+presentation with the Toast viewport unmounted. Skipped redraws cannot
+advance these checks. The smoke fails if the rows never appear before
+expiry or if the remaining presentations stall.
+
+The separate offscreen GPU readback checks pixels without presenting a window.
+
+```sh
+cargo test --locked -p mikui-wgpu --features offscreen --lib retained_toast_real_adapter_readback -- --ignored --nocapture
+cargo test --locked -p mikui-wgpu --no-default-features --features offscreen --lib retained_toast_real_adapter_readback -- --ignored --nocapture
+```
 
 ## DOM announcement lifecycle
 
@@ -145,7 +221,7 @@ announcements. Text is inserted literally and the projection adds no motion.
 
 ## Remaining projection gap
 
-Shared-tree integration still needs a custom-node schema. The isolated Console
+The native app consumes the shared `ToastViewport` Custom node. The isolated Console
 recipe now supplies terminal rows and keyboard browsing through the same core
 lifecycle, with host-owned expiry and bounded stacking; it does not lower
 through the shared tree.
@@ -153,7 +229,6 @@ The explicit DOM seam above does not lower through `NodeKind::Custom`, so it
 does not complete #597's three-backend contract. Future integration should keep
 stable row IDs and separate announcements from history display. Decorative
 motion must respect reduced motion without changing host expiry deadlines.
-No shared App routing or walker changes are needed for this slice.
 
 ## Verification
 

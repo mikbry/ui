@@ -70,6 +70,8 @@
 //! [`mikui_console`]: https://docs.rs/mikui-console
 
 pub mod app;
+#[cfg(target_os = "macos")]
+pub mod appkit;
 pub mod bridge;
 pub mod builder;
 pub mod components;

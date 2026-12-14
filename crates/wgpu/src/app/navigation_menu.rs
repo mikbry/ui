@@ -219,9 +219,7 @@ impl WgpuApp {
             return false;
         }
         let Some(core) = &self.core else { return false };
-        let hovered = self
-            .pointer
-            .hovered(&self.hit_tests, self.cursor_scale_factor());
+        let hovered = self.page_hover(self.cursor_scale_factor());
         let mut core = core.borrow_mut();
         let tree = core.tree_mut();
         let mut changed = false;

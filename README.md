@@ -368,6 +368,7 @@ Experience Mik/ui across different platforms and languages:
 cargo run -p components -- button
 cargo run -p components -- menubar
 cargo run -p components -- resizable
+cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
 ```
@@ -423,6 +424,10 @@ the HUD `Scene` API. Any visual regression in the HUD pipeline shows up here.
 ```bash
 cargo run -p native-window --release
 ```
+
+On macOS, `MIKUI_APPKIT=1 cargo run --locked -p native-window --release`
+opens a [retained text form in an AppKit-owned window](examples/native-window/README.md).
+The default remains the winit quad.
 
 An isolated owned-app font preference demo uses existing registered SFNT faces,
 with visible **Use plain font** and **Restore authored font** actions:

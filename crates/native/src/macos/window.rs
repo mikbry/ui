@@ -12,12 +12,14 @@ use std::rc::Rc;
 use std::sync::Once;
 
 mod accessibility;
+mod application;
 mod keys;
 mod text_input;
 pub use accessibility::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
     AccessibilityRole,
 };
+pub use application::{AppKitApplication, AppKitEvent, AppKitEventRef, AppKitWake};
 pub use text_input::{
     AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
     AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
@@ -49,6 +51,8 @@ const MAX_FRAME_COORDINATE: f64 = 32_767.0;
 #[derive(Default)]
 struct Events {
     redraw: Cell<bool>,
+    resigned: Cell<bool>,
+    driver: Cell<Option<application::DriverRef>>,
     closed: Cell<bool>,
     accessibility: RefCell<std::rc::Weak<accessibility::Publication>>,
     key_session: Cell<Option<AppKitInputSessionId>>,
@@ -107,7 +111,10 @@ extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
 }
 
 extern "C" fn resigned_key(_observer: Id, _selector: Sel, notification: Id) {
-    with_window_events(notification, Events::deactivate_input);
+    with_window_events(notification, |events| {
+        events.resigned.set(true);
+        events.deactivate_input();
+    });
 }
 
 extern "C" fn will_close(_observer: Id, _selector: Sel, notification: Id) {
