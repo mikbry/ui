@@ -88,10 +88,17 @@ mod navigation_menu;
 mod sidebar;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
+#[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
+mod linux_accessibility;
 #[cfg(any(
     all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
     all(test, not(target_arch = "wasm32"))
 ))]
+mod retained_accessibility;
+#[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
+pub use linux_accessibility::LinuxAccessibility;
+#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 mod windows_accessibility;
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 pub use windows_accessibility::WindowsAccessibility;

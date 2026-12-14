@@ -481,6 +481,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-test-${{ matrix.leg.name }}-
             ${{ runner.os }}-cargo-test-
+      - name: Install system headers for the opt-in AT-SPI bridge
+        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-wgpu-compile'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libatspi2.0-dev
       - name: Run test leg (macOS workspace-default also excludes mikui-py — see clippy job doc comment)
         run: |
           set -euo pipefail
@@ -489,6 +494,12 @@ jobs:
             args="$args --exclude mikui-py"
           fi
           cargo test $args --locked
+      - name: Run retained accessibility tests without a display
+        if: runner.os == 'Linux' && matrix.leg.name == 'mikui-wgpu-compile'
+        run: |
+          cargo test --locked -p mikui-wgpu --all-features --lib accessibility
+          # The adapter must supply its own winit shell with Slug disabled.
+          cargo build --locked -p mikui-wgpu --no-default-features --features linux-accessibility --example linux_atspi
 
   windows-uia:
     # #605: these tests own hidden HWNDs and call the COM providers directly.
