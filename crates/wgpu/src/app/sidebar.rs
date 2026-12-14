@@ -1,0 +1,592 @@
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+use winit::keyboard::Key;
+
+use super::WgpuApp;
+use crate::sidebar::{contains, MountedSidebar};
+use crate::{types::rect_contains, Point};
+
+impl WgpuApp {
+    pub(super) fn sync_sidebar(&mut self) {
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        let removed = self
+            .sidebar
+            .as_ref()
+            .is_some_and(|sidebar| core.borrow().tree().get(sidebar.panel).is_none());
+        if removed {
+            self.sidebar = None;
+            self.cancel_sidebar_gestures();
+            let stale_focus = self
+                .focused_node
+                .is_some_and(|id| core.borrow().tree().get(id).is_none());
+            if stale_focus {
+                self.blur_focused_text_field();
+                self.set_focused_node(None);
+            }
+        }
+        let (was_modal, was_in_panel, changed) = {
+            let core = core.borrow();
+            let tree = core.tree();
+            let mounted = self.sidebar.is_none();
+            if mounted {
+                self.sidebar = MountedSidebar::find(tree);
+            }
+            let Some(sidebar) = &mut self.sidebar else {
+                return;
+            };
+            let was_modal = sidebar.is_modal();
+            let was_in_panel = self
+                .focused_node
+                .is_some_and(|id| contains(tree, sidebar.panel, id));
+            let changed = sidebar.update_mode(self.scene.viewport.width) || mounted;
+            (was_modal, was_in_panel, changed)
+        };
+        if !changed {
+            return;
+        }
+        let sidebar = self.sidebar.as_ref().expect("mounted Sidebar");
+        sidebar.project(core.borrow_mut().tree_mut());
+        let target = if sidebar.is_modal() && !was_in_panel {
+            Some(sidebar.close)
+        } else if (was_in_panel && !sidebar.is_open())
+            || (was_modal && self.focused_node == Some(sidebar.close))
+        {
+            Some(sidebar.trigger)
+        } else {
+            None
+        };
+        self.cancel_sidebar_gestures();
+        if let Some(target) = target {
+            self.focus_sidebar_button(target);
+        }
+    }
+
+    pub(super) fn sidebar_modal(&self) -> Option<NodeId> {
+        self.sidebar
+            .as_ref()
+            .filter(|sidebar| sidebar.is_modal())
+            .map(|sidebar| sidebar.panel)
+    }
+
+    pub(super) fn sidebar_allows(&self, tree: &AppTree, id: NodeId) -> bool {
+        self.sidebar_modal()
+            .is_none_or(|panel| contains(tree, panel, id))
+    }
+
+    pub(super) fn sidebar_outside(&self, cursor: Point) -> bool {
+        self.sidebar_modal().is_some_and(|panel| {
+            self.layouts
+                .iter()
+                .find(|layout| layout.node == panel)
+                .is_some_and(|layout| !rect_contains(layout.rect, cursor))
+        })
+    }
+
+    pub(super) fn activate_sidebar(&mut self, node: NodeId) -> bool {
+        let Some(sidebar) = self.sidebar.as_ref() else {
+            return false;
+        };
+        if node == sidebar.trigger || (sidebar.is_modal() && node == sidebar.close) {
+            return self.toggle_sidebar();
+        }
+        false
+    }
+
+    pub(super) fn close_sidebar_modal(&mut self) -> bool {
+        self.sidebar_modal().is_some() && self.toggle_sidebar()
+    }
+
+    fn toggle_sidebar(&mut self) -> bool {
+        let Some(core) = self.core.clone() else {
+            return false;
+        };
+        let Some(sidebar) = &mut self.sidebar else {
+            return false;
+        };
+        let was_modal = sidebar.is_modal();
+        let target = {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            if !button_available(tree, sidebar.trigger, self.scene.viewport.width) && !was_modal {
+                return false;
+            }
+            let focus_in_panel = self
+                .focused_node
+                .is_some_and(|id| contains(tree, sidebar.panel, id));
+            sidebar.toggle();
+            sidebar.project(tree);
+            if sidebar.is_modal() {
+                Some(sidebar.close)
+            } else if was_modal
+                || (!sidebar.is_open() && focus_in_panel)
+                || self.focused_node.is_none()
+            {
+                Some(sidebar.trigger)
+            } else {
+                None
+            }
+        };
+        self.cancel_sidebar_gestures();
+        if let Some(target) = target {
+            self.focus_sidebar_button(target);
+        }
+        true
+    }
+
+    fn cancel_sidebar_gestures(&mut self) {
+        self.pointer.cancel();
+        self.text_field_drag = None;
+        self.text_field_click_gesture = None;
+        self.end_scroll_thumb_drag();
+        self.end_slider_drag();
+        self.cancel_pending_activation_key();
+        self.update_armed_node();
+    }
+
+    fn focus_sidebar_button(&mut self, id: NodeId) {
+        let target = self.core.as_ref().and_then(|core| {
+            button_available(core.borrow().tree(), id, self.scene.viewport.width).then_some(id)
+        });
+        self.blur_focused_text_field();
+        self.set_focused_node(target);
+        self.invalidate_focus_paint();
+    }
+
+    pub(super) fn apply_sidebar_shortcut(
+        &mut self,
+        key: &Key,
+        repeat: bool,
+        synthetic: bool,
+    ) -> bool {
+        let (Some(sidebar), Some(core), Some(focus)) =
+            (&self.sidebar, &self.core, self.focused_node)
+        else {
+            return false;
+        };
+        if repeat
+            || synthetic
+            || self.shift_held
+            || self.alt_held
+            || self.ctrl_held == self.cmd_held
+            || self.preedit.is_some()
+            || !matches!(key, Key::Character(value) if value.eq_ignore_ascii_case("b"))
+        {
+            return false;
+        }
+        let eligible = {
+            let core = core.borrow();
+            let tree = core.tree();
+            contains(tree, sidebar.scope, focus)
+                && self.sidebar_allows(tree, focus)
+                && !tree.is_hidden_at_viewport(focus, self.scene.viewport.width)
+                && tree.get(focus).is_some_and(|node| match &node.kind {
+                    NodeKind::TextField(_) => false,
+                    NodeKind::Custom { type_name, .. } => !matches!(
+                        type_name.as_str(),
+                        "textarea" | "input_otp" | "command_query"
+                    ),
+                    _ => true,
+                })
+                && mikui_core::components::alert_dialog::open_trigger_ids(tree).is_empty()
+                && mikui_core::components::open_trigger_ids(tree).is_empty()
+        };
+        eligible && self.toggle_sidebar()
+    }
+}
+
+fn button_available(tree: &AppTree, id: NodeId, width: f32) -> bool {
+    tree.get(id)
+        .is_some_and(crate::walker::is_keyboard_focusable)
+        && !tree.is_hidden_at_viewport(id, width)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc, time::Instant};
+
+    use mikui_core::components::{Button, ScrollArea, TextField, View};
+    use mikui_core::headless::SidebarSide;
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    use super::*;
+    use crate::{sidebar::WgpuSidebar, Primitive, Rect, Size};
+
+    struct Fixture {
+        app: WgpuApp,
+        trigger: NodeId,
+        close: NodeId,
+        panel: NodeId,
+        nav: NodeId,
+        background: NodeId,
+        editor: NodeId,
+        outside: NodeId,
+        nav_calls: Rc<Cell<usize>>,
+        background_calls: Rc<Cell<usize>>,
+    }
+
+    fn fixture(side: SidebarSide, width: f32, default_open: bool) -> Fixture {
+        let nav_calls = Rc::new(Cell::new(0));
+        let nav_count = nav_calls.clone();
+        let background_calls = Rc::new(Cell::new(0));
+        let background_count = background_calls.clone();
+        let mut app = crate::Mikui::new()
+            .unwrap()
+            .child(Button::new("Outside scope").on_press(|| {}))
+            .with_sidebar(
+                WgpuSidebar::new(
+                    "Navigation",
+                    Button::new("Projects").on_press(move || nav_count.set(nav_count.get() + 1)),
+                    ScrollArea::new().class("flex-1").child(
+                        View::new()
+                            .class("flex flex-col p-4 gap-4")
+                            .child(Button::new("Background").on_press(move || {
+                                background_count.set(background_count.get() + 1);
+                            }))
+                            .child(TextField::new("").placeholder("Search")),
+                    ),
+                )
+                .side(side)
+                .default_open(default_open),
+            )
+            .into_app();
+        app.resize_scene_viewport(Size::new(width, 420.0));
+        let sidebar = app.sidebar.as_ref().unwrap();
+        let (trigger, close, panel) = (sidebar.trigger, sidebar.close, sidebar.panel);
+        let core = app.core().unwrap().clone();
+        let core = core.borrow();
+        let tree = core.tree();
+        let button = |label: &str| {
+            tree.nodes()
+                .find_map(|node| match &node.kind {
+                    NodeKind::Button(props) if props.label == label => Some(node.id),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let editor = tree
+            .nodes()
+            .find(|node| matches!(node.kind, NodeKind::TextField(_)))
+            .unwrap()
+            .id;
+        Fixture {
+            app,
+            trigger,
+            close,
+            panel,
+            nav: button("Projects"),
+            background: button("Background"),
+            outside: button("Outside scope"),
+            editor,
+            nav_calls,
+            background_calls,
+        }
+    }
+
+    fn rect(app: &WgpuApp, id: NodeId) -> Option<Rect> {
+        app.layouts
+            .iter()
+            .find(|layout| layout.node == id)
+            .map(|layout| layout.rect)
+    }
+
+    fn press(app: &mut WgpuApp, id: NodeId, key: KeyCode) {
+        let key = PhysicalKey::Code(key);
+        app.set_focused_node(Some(id));
+        assert_eq!(
+            app.route_activation_key(key, true, false, false),
+            Some(true)
+        );
+        assert_eq!(
+            app.route_activation_key(key, false, false, false),
+            Some(true)
+        );
+        app.rebuild_scene_from_tree();
+    }
+
+    fn click(app: &mut WgpuApp, id: NodeId) {
+        let point = rect(app, id).unwrap().center();
+        app.handle_mouse_press(point, Instant::now());
+        assert!(app.handle_mouse_release(point));
+        app.rebuild_scene_from_tree();
+    }
+
+    #[cfg(feature = "gpu-tests")]
+    #[test]
+    fn native_gpu_composites_sidebar_and_scrim_and_clears_them_on_close() {
+        use crate::{capture_scene_rgba, OffscreenRenderer};
+
+        let Fixture {
+            mut app, trigger, ..
+        } = fixture(SidebarSide::Right, 640.0, true);
+        let backends = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::PRIMARY
+        };
+        let gpu = OffscreenRenderer::with_backends(backends, 640, 420).unwrap();
+        #[cfg(feature = "slug")]
+        let font = {
+            use std::sync::Arc;
+            let mut fonts = crate::CompositeTextSystem::new();
+            let id = fonts
+                .register_sfnt_face(
+                    Arc::from(
+                        include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf")
+                            .as_slice(),
+                    ),
+                    0,
+                )
+                .unwrap();
+            app.set_text_system(Arc::new(fonts));
+            app.set_slug_font_id(Some(id));
+            app.rebuild_scene_from_tree();
+            Some(id)
+        };
+        #[cfg(not(feature = "slug"))]
+        let font = None;
+        let capture = |app: &WgpuApp| {
+            capture_scene_rgba(&gpu, app.scene(), app.text_system().as_ref(), font).unwrap()
+        };
+        let closed = capture(&app);
+        press(&mut app, trigger, KeyCode::Enter);
+        let open = capture(&app);
+        let backdrop = 4 * (410 * 640 + 16);
+        let panel = 4 * (410 * 640 + 630);
+        assert_ne!(open[backdrop..backdrop + 4], closed[backdrop..backdrop + 4]);
+        assert_ne!(open[panel..panel + 4], open[backdrop..backdrop + 4]);
+        assert!(app.apply_escape_press());
+        app.rebuild_scene_from_tree();
+        let restored = capture(&app);
+        assert_eq!(
+            restored[backdrop..backdrop + 4],
+            closed[backdrop..backdrop + 4]
+        );
+        assert_eq!(restored[panel..panel + 4], closed[panel..panel + 4]);
+    }
+
+    #[test]
+    fn desktop_collapse_releases_layout_and_retains_navigation_on_both_edges() {
+        for side in [SidebarSide::Left, SidebarSide::Right] {
+            let Fixture {
+                mut app,
+                trigger,
+                panel,
+                nav,
+                background,
+                ..
+            } = fixture(side, 900.0, true);
+            let wide = rect(&app, panel).unwrap();
+            let main = app
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .get(background)
+                .unwrap()
+                .parent
+                .unwrap();
+            let with_panel = rect(&app, main).unwrap();
+            assert_eq!(wide.size.width, 256.0);
+            assert_eq!(
+                wide.origin.x,
+                if side == SidebarSide::Left {
+                    0.0
+                } else {
+                    644.0
+                }
+            );
+            assert!(app.focus_order().contains(&nav));
+
+            click(&mut app, trigger);
+            assert!(rect(&app, panel).is_none());
+            assert!(!app.focus_order().contains(&nav));
+            assert!(!app.hit_test_entries().iter().any(|hit| hit.node == nav));
+            assert_eq!(
+                rect(&app, main).unwrap().size.width - with_panel.size.width,
+                wide.size.width
+            );
+            assert_eq!(app.focused_node, Some(trigger));
+
+            press(&mut app, trigger, KeyCode::Space);
+            assert_eq!(rect(&app, panel), Some(wide));
+            assert!(rect(&app, nav).is_some());
+        }
+    }
+
+    #[test]
+    fn narrow_drawer_overlays_and_traps_pointer_and_keyboard() {
+        let Fixture {
+            mut app,
+            trigger,
+            close,
+            panel,
+            nav,
+            background,
+            nav_calls,
+            background_calls,
+            ..
+        } = fixture(SidebarSide::Right, 640.0, true);
+        let main = rect(&app, background).unwrap();
+        assert!(rect(&app, panel).is_none());
+        press(&mut app, trigger, KeyCode::Enter);
+
+        let drawer = rect(&app, panel).unwrap();
+        assert_eq!(
+            drawer,
+            Rect::new(Point::new(352.0, 0.0), Size::new(288.0, 420.0))
+        );
+        assert_eq!(rect(&app, background), Some(main));
+        assert_eq!(app.focused_node, Some(close));
+        assert!(app.scene().primitives.iter().any(|primitive| {
+            matches!(primitive, Primitive::Quad(quad) if quad.rect.size == app.scene().viewport
+                && quad.fill == app.theme.dialog().backdrop)
+        }));
+        let order = app.focus_order();
+        assert_eq!(order.first(), Some(&close));
+        assert_eq!(order.last(), Some(&nav));
+        assert!(app.scroll_area_ids().iter().all(|id| order.contains(id)));
+        assert!(!app
+            .hit_test_entries()
+            .iter()
+            .any(|hit| hit.node == background));
+        assert!(app
+            .hit_test_entries()
+            .iter()
+            .all(|hit| hit.clip_rect.is_some()));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(nav));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(close));
+        click(&mut app, nav);
+        assert_eq!(nav_calls.get(), 1);
+        assert_eq!(app.focused_node, Some(nav));
+
+        let backdrop = main.center();
+        assert!(app.handle_mouse_press(backdrop, Instant::now()));
+        app.rebuild_scene_from_tree();
+        assert!(!app.handle_mouse_release(backdrop));
+        assert_eq!(background_calls.get(), 0);
+        assert_eq!(app.focused_node, Some(trigger));
+        assert!(rect(&app, panel).is_none());
+
+        press(&mut app, trigger, KeyCode::Space);
+        assert!(app.apply_escape_press());
+        app.rebuild_scene_from_tree();
+        assert_eq!(app.focused_node, Some(trigger));
+        press(&mut app, trigger, KeyCode::Enter);
+        click(&mut app, close);
+        assert!(rect(&app, panel).is_none());
+        assert_eq!(app.focused_node, Some(trigger));
+    }
+
+    #[test]
+    fn breakpoint_preserves_the_two_open_states_and_visible_navigation_focus() {
+        let Fixture {
+            mut app,
+            trigger,
+            panel,
+            nav,
+            ..
+        } = fixture(SidebarSide::Left, 768.0, true);
+        app.set_focused_node(Some(nav));
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        assert_eq!(app.focused_node, Some(trigger));
+        assert!(rect(&app, panel).is_none());
+
+        press(&mut app, trigger, KeyCode::Enter);
+        app.set_focused_node(Some(nav));
+        app.resize_scene_viewport(Size::new(768.0, 420.0));
+        assert!(app.sidebar_modal().is_none());
+        assert_eq!(app.focused_node, Some(nav));
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        assert_eq!(app.sidebar_modal(), Some(panel));
+        assert_eq!(app.focused_node, Some(nav));
+
+        app.apply_escape_press();
+        app.rebuild_scene_from_tree();
+        app.resize_scene_viewport(Size::new(768.0, 420.0));
+        press(&mut app, trigger, KeyCode::Enter);
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        press(&mut app, trigger, KeyCode::Enter);
+        app.resize_scene_viewport(Size::new(768.0, 420.0));
+        assert_eq!(app.focused_node, Some(trigger));
+        assert!(rect(&app, nav).is_none());
+    }
+
+    #[test]
+    fn closing_after_trigger_removal_does_not_restore_stale_focus() {
+        let Fixture {
+            mut app,
+            trigger,
+            panel,
+            ..
+        } = fixture(SidebarSide::Left, 640.0, true);
+        press(&mut app, trigger, KeyCode::Enter);
+        let core = app.core().unwrap().clone();
+        core.borrow_mut().tree_mut().remove_node(trigger);
+        assert!(app.update_frame());
+        assert_eq!(app.sidebar_modal(), Some(panel));
+        assert!(app.apply_escape_press());
+        app.rebuild_scene_from_tree();
+        assert_eq!(app.focused_node, None);
+        assert!(rect(&app, panel).is_none());
+    }
+
+    #[test]
+    fn removing_an_open_sidebar_unmounts_the_modal_and_releases_background_input() {
+        let Fixture {
+            mut app,
+            trigger,
+            outside,
+            ..
+        } = fixture(SidebarSide::Left, 640.0, true);
+        press(&mut app, trigger, KeyCode::Enter);
+        let scope = app.sidebar.as_ref().unwrap().scope;
+        app.core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .remove_node(scope);
+        assert!(app.update_frame());
+        assert!(app.sidebar.is_none());
+        assert_eq!(app.focused_node, None);
+        assert_eq!(app.focus_order(), [outside]);
+        assert!(app.hit_test_entries().iter().any(|hit| hit.node == outside));
+    }
+
+    #[test]
+    fn shortcut_is_scoped_and_leaves_editor_and_modified_keys_alone() {
+        let Fixture {
+            mut app,
+            trigger,
+            nav,
+            editor,
+            outside,
+            ..
+        } = fixture(SidebarSide::Left, 900.0, false);
+        let key = Key::Character("B".into());
+        app.ctrl_held = true;
+        for id in [editor, outside] {
+            app.set_focused_node(Some(id));
+            assert!(!app.apply_sidebar_shortcut(&key, false, false));
+        }
+        app.set_focused_node(Some(trigger));
+        assert!(!app.apply_sidebar_shortcut(&key, true, false));
+        assert!(!app.apply_sidebar_shortcut(&key, false, true));
+        app.alt_held = true;
+        assert!(!app.apply_sidebar_shortcut(&key, false, false));
+        app.alt_held = false;
+        app.cmd_held = true;
+        assert!(!app.apply_sidebar_shortcut(&key, false, false));
+        app.ctrl_held = false;
+        assert!(app.apply_sidebar_shortcut(&key, false, false));
+        app.rebuild_scene_from_tree();
+        assert!(rect(&app, nav).is_some());
+        app.set_focused_node(Some(nav));
+        assert!(app.apply_sidebar_shortcut(&key, false, false));
+        app.rebuild_scene_from_tree();
+        assert!(rect(&app, nav).is_none());
+        assert_eq!(app.focused_node, Some(trigger));
+    }
+}

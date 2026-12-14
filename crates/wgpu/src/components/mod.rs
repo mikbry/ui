@@ -79,6 +79,7 @@ mod chip_group;
 mod collection;
 mod counter_chip;
 mod dialog;
+pub(crate) use dialog::backdrop as dialog_backdrop;
 mod dot;
 mod image;
 mod info_list;

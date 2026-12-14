@@ -373,6 +373,13 @@ cargo run -p components -- --check button
 The left sidebar switches the preview. Use `--check` to validate a selection
 without a window or GPU. The catalogue uses the shared shadcn parity recipes.
 
+**Native Showcase** — run `cargo run -p native-showcase --locked` to try
+the responsive WGPU Sidebar.
+At 768 logical pixels and wider, the sidebar expands and collapses in the page
+layout. Below 768, it opens as a modal drawer. Use the sidebar button or Ctrl+B / Command+B
+while focus is inside the showcase. Escape, the close button, and a click on
+the backdrop dismiss the drawer and return focus to the sidebar button.
+
 **Console Showcase** - Terminal UI with crossterm
 ```bash
 cargo run --bin console-showcase

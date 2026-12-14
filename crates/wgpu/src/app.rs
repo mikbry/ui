@@ -77,6 +77,8 @@ mod owner_frame_tests;
 
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 mod appkit_accessibility;
+#[cfg(not(target_arch = "wasm32"))]
+mod sidebar;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(not(target_arch = "wasm32"))]
@@ -400,16 +402,15 @@ pub struct WgpuApp {
     /// Ctrl+A select-all on a focused `TextField`.
     #[cfg(not(target_arch = "wasm32"))]
     ctrl_held: bool,
-    /// Live Cmd/Super-key state (#329) — macOS's Command key, read from the
-    /// same `ModifiersChanged` event as `ctrl_held`. Not wired to any
-    /// shortcut of its own yet (that's still a documented follow-up,
-    /// clipboard/IME stay backend-platform concerns per #312's scope
-    /// note); tracked solely so `apply_focused_text_field_key` can treat a
-    /// Cmd-held key the same as a Ctrl-held one for insertion-suppression
-    /// purposes — macOS users hold Cmd, not Ctrl, for the shortcuts this
-    /// guards against.
+    /// Live Cmd/Super key for native shortcuts and text insertion guards.
     #[cfg(not(target_arch = "wasm32"))]
     cmd_held: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    alt_held: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    sidebar: Option<crate::sidebar::MountedSidebar>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sidebar_swallow_release: bool,
     /// Live scroll offset per `ScrollArea` node (#328), in logical pixels
     /// down from the top. `NodeId`s are stable across frames (the tree
     /// persists; frames re-render a dirty tree rather than rebuilding it
@@ -957,6 +958,12 @@ impl WgpuApp {
             ctrl_held: false,
             #[cfg(not(target_arch = "wasm32"))]
             cmd_held: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            alt_held: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            sidebar: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            sidebar_swallow_release: false,
             #[cfg(not(target_arch = "wasm32"))]
             scroll_offsets: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1711,6 +1718,7 @@ impl WgpuApp {
         if self.core.is_none() || self.registry.is_none() {
             return false;
         }
+        self.sync_sidebar();
         // #473 review follow-up: a resize (or any other rebuild) can cross
         // an `sm:`/`md:` breakpoint and hide the currently-focused
         // `TextField` — directly, or via a `hidden sm:block` ancestor —
@@ -1934,6 +1942,7 @@ impl WgpuApp {
                 let shaped_walk = self.retained_view_labels.as_ref().and_then(|request| {
                     let (width, height, os_scale) = self.last_surface_size?;
                     if self.state.is_some()
+                        || self.sidebar_modal().is_some()
                         || preedit.is_some()
                         || self.effective_scale_factor_for(os_scale) != 1.0
                         || options.viewport != Size::new(width as f32, height as f32)
@@ -1985,10 +1994,11 @@ impl WgpuApp {
                     .layouts
                     .iter()
                     .filter(|l| {
-                        matches!(
-                            core_ref.tree().get(l.node).map(|n| &n.kind),
-                            Some(NodeKind::ScrollArea(_))
-                        )
+                        self.sidebar_allows(core_ref.tree(), l.node)
+                            && matches!(
+                                core_ref.tree().get(l.node).map(|n| &n.kind),
+                                Some(NodeKind::ScrollArea(_))
+                            )
                     })
                     .map(|l| (l.node, l.rect))
                     .collect();
@@ -3294,7 +3304,12 @@ impl WgpuApp {
         }
 
         let mut order = Vec::new();
-        visit(tree, tree.root(), &walked, &mut order);
+        visit(
+            tree,
+            self.sidebar_modal().unwrap_or_else(|| tree.root()),
+            &walked,
+            &mut order,
+        );
         order
     }
 
@@ -3313,6 +3328,9 @@ impl WgpuApp {
     fn apply_escape_press(&mut self) -> bool {
         if self.preedit.is_some() {
             self.reset_native_text_field_ime(self.ime_target);
+            return true;
+        }
+        if self.close_sidebar_modal() {
             return true;
         }
         self.pointer.cancel();
@@ -3772,6 +3790,9 @@ impl WgpuApp {
         );
         let width = self.scene.viewport.width;
         for mut gap in gaps {
+            if !self.sidebar_allows(core.borrow().tree(), gap.area) {
+                continue;
+            }
             let next = gap.next(core.borrow_mut().tree_mut(), width);
             let Some(mut target) = next else { continue };
             let original_offsets = self.scroll_offsets.clone();
@@ -4010,6 +4031,7 @@ impl WgpuApp {
             }
             self.close_context_menu_for_item(id);
             self.close_alert_dialog_if_button_is_its_own(id);
+            self.activate_sidebar(id);
             // A Toggle can mutate even without a handler or a visual arm
             // change (for example while the pointer holds the same target).
             true
@@ -4363,6 +4385,9 @@ impl WgpuApp {
                 .tree()
                 .get(id)
                 .is_some_and(|node| match &node.kind {
+                    NodeKind::Button(_) if self.sidebar_modal().is_some() => {
+                        crate::walker::is_keyboard_focusable(node)
+                    }
                     NodeKind::TextField(f) => !f.disabled,
                     NodeKind::Custom { type_name, props } => {
                         is_keyboard_focusable_custom(type_name, props)
@@ -4370,6 +4395,9 @@ impl WgpuApp {
                     _ => false,
                 })
         });
+        if new_focus.is_none() && self.sidebar_modal().is_some() {
+            return false;
+        }
         if new_focus == self.focused_node {
             return false;
         }
@@ -5195,6 +5223,10 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
         let key_cancelled = self.cancel_pending_activation_key();
+        self.sidebar_swallow_release = self.sidebar_outside(cursor);
+        if self.sidebar_swallow_release {
+            return self.close_sidebar_modal() || key_cancelled;
+        }
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
@@ -5380,6 +5412,9 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
+        if std::mem::take(&mut self.sidebar_swallow_release) {
+            return false;
+        }
         // #672 round 3 review (adversarial self-review, same class as
         // finding #3): mirrors `handle_mouse_press`'s own gate exactly
         // — a release matching a press this same gate already
@@ -5514,6 +5549,7 @@ impl WgpuApp {
         // `AccordionItem`) toggles it, same ordering as the `AlertDialog`
         // open/close calls just above.
         let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
+        let sidebar_toggled = self.activate_sidebar(click.node);
         fired
             || focus_changed
             || keyboard_focus_changed
@@ -5522,6 +5558,7 @@ impl WgpuApp {
             || alert_dialog_opened
             || alert_dialog_closed
             || disclosure_toggled
+            || sidebar_toggled
     }
 
     /// Closes every open `ContextMenu` whose trigger `clicked` isn't —
@@ -7245,6 +7282,7 @@ impl ApplicationHandler for WgpuApp {
                 // `cmd_held` (macOS's Command/Super key) so insertion
                 // suppression also covers Cmd-modified keys.
                 self.shift_held = modifiers.state().shift_key();
+                self.alt_held = modifiers.state().alt_key();
                 self.ctrl_held = modifiers.state().control_key();
                 self.cmd_held = modifiers.state().super_key();
             }
@@ -7253,6 +7291,15 @@ impl ApplicationHandler for WgpuApp {
                 is_synthetic,
                 ..
             } => {
+                if event.state == ElementState::Pressed
+                    && self.apply_sidebar_shortcut(&event.logical_key, event.repeat, is_synthetic)
+                {
+                    self.rebuild_scene_from_tree();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                    return;
+                }
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
                     && event.state == ElementState::Pressed
                 {

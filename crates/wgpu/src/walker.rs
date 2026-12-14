@@ -1720,6 +1720,9 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
         let NodeKind::Custom { type_name, props } = &node.kind else {
             return None;
         };
+        if type_name == crate::sidebar::PANEL {
+            return Some(mikui_layout::Insets::default());
+        }
         let insets = self
             .registry
             .renderer_for(type_name)?
@@ -1740,6 +1743,7 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
 /// (`false`, or the prop absent) keeps ordinary flow behavior.
 fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
     match type_name {
+        crate::sidebar::PANEL => crate::sidebar::is_mobile(type_name, props),
         "tooltip" | mikui_core::components::ToastViewport::TYPE_NAME => true,
         "badge" => props
             .get("overlay")
@@ -2512,20 +2516,23 @@ fn walk_app_tree_inner_with_snapshot(
         registry,
         labels,
     };
-    let (tree, mut layout_result) = match source {
+    let (tree, mut layout_result, sidebar_overlay) = match source {
         WalkTree::Read(tree) => (
             tree,
             mikui_layout::compute_layout(tree, viewport, &registered_measure),
+            None,
         ),
         WalkTree::Write(tree) => {
-            let layout = mikui_layout::compute_windowed_layout(
+            let overlay = crate::sidebar::overlay(tree, viewport);
+            let layout = mikui_layout::flex::compute_windowed_layout_with_overlay(
                 tree,
                 viewport,
                 &registered_measure,
                 options.scroll_offsets,
+                overlay,
             )
             .map_err(|error| MikuiError::Rendering(error.to_string()))?;
-            (&*tree, layout)
+            (&*tree, layout, overlay)
         }
     };
     // A command highlight can move without revising either item button.
@@ -2645,6 +2652,38 @@ fn walk_app_tree_inner_with_snapshot(
             }
             result?;
         }
+
+        if let Some((id, _)) = sidebar_overlay {
+            if let (Some(panel), Some(rect)) = (tree.get(id), node_rect(&layout_result, id)) {
+                crate::components::dialog_backdrop(ctx.scene, &options.theme.dialog());
+                ctx.hits.clear();
+                ctx.scene.push_clip(rect);
+                let result = render_view(
+                    tree,
+                    panel,
+                    &mut ctx,
+                    &WalkLayout {
+                        geometry: &layout_result,
+                        text_measure: &measure,
+                        labels,
+                    },
+                    rect,
+                    &mut layouts,
+                    None,
+                    &mut stats,
+                );
+                ctx.scene.pop_clip();
+                result?;
+                ctx.hits.retain_mut(|hit| {
+                    let clip = hit
+                        .clip_rect
+                        .map_or(rect, |existing| rect.intersect(existing));
+                    hit.clip_rect = Some(clip);
+                    let overlap = clip.intersect(hit.rect);
+                    overlap.size.width > 0.0 && overlap.size.height > 0.0
+                });
+            }
+        }
     }
 
     if let Some(snapshot) = snapshot {
@@ -2706,7 +2745,10 @@ fn walk_children(
         // pass for a `hidden sm:block` node once the viewport is wide
         // enough to show it — the same "layout and paint must agree"
         // discipline #437 established for `Input`'s font size.
-        if node.resolved.at_viewport(ctx.viewport_width).hidden {
+        if node.resolved.at_viewport(ctx.viewport_width).hidden
+            || matches!(&node.kind, NodeKind::Custom { type_name, props }
+                if crate::sidebar::is_mobile(type_name, props))
+        {
             continue;
         }
         let rect = node_rect(layout.geometry, node.id);
@@ -2935,6 +2977,16 @@ fn walk_node_dispatch(
             )?;
         }
         NodeKind::View(_) => render_view(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::Custom { type_name, .. } if type_name == crate::sidebar::PANEL => render_view(
             tree,
             node,
             ctx,

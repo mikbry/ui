@@ -277,7 +277,7 @@ pub fn compute_layout_with_viewport(
     viewport_width: f32,
     measure: &dyn LeafMeasure,
 ) -> LayoutResult {
-    layout_tree(LayoutTree::Read(tree), root, viewport_width, measure)
+    layout_tree(LayoutTree::Read(tree), root, viewport_width, measure, None)
         .expect("read-only layout cannot build rows")
 }
 
@@ -288,11 +288,24 @@ pub fn compute_windowed_layout(
     measure: &dyn LeafMeasure,
     offsets: &HashMap<NodeId, f32>,
 ) -> Result<LayoutResult, mikui_runtime::ClassParseError> {
+    compute_windowed_layout_with_overlay(tree, viewport, measure, offsets, None)
+}
+
+/// Resolve the main tree and one out-of-flow overlay in the same viewport.
+/// The overlay must be excluded from ordinary flow by the measurer.
+pub fn compute_windowed_layout_with_overlay(
+    tree: &mut AppTree,
+    viewport: Size,
+    measure: &dyn LeafMeasure,
+    offsets: &HashMap<NodeId, f32>,
+    overlay: Option<(NodeId, Rect)>,
+) -> Result<LayoutResult, mikui_runtime::ClassParseError> {
     layout_tree(
         LayoutTree::Write(tree, offsets),
         viewport,
         viewport.width,
         measure,
+        overlay,
     )
 }
 
@@ -315,6 +328,7 @@ fn layout_tree(
     root: Size,
     viewport_width: f32,
     measure: &dyn LeafMeasure,
+    overlay: Option<(NodeId, Rect)>,
 ) -> Result<LayoutResult, mikui_runtime::ClassParseError> {
     let root_id = source.tree().root();
     let viewport_width = viewport_width.max(0.0);
@@ -334,6 +348,22 @@ fn layout_tree(
     // the `mikui-wgpu` walker, which starts painting from `root.children`.
     for (child_id, origin, child) in &computed.children {
         flatten(*child_id, child, *origin, &mut result);
+    }
+    if let Some((id, rect)) = overlay {
+        let mut computed = layout_subtree_inner(
+            source.tree(),
+            measure,
+            viewport_width,
+            id,
+            rect.size.width,
+            Some(rect.size.height),
+            true,
+            true,
+        );
+        if source.tree().has_windowed_rows() {
+            expand_windows(&mut source, measure, viewport_width, id, &mut computed)?;
+        }
+        flatten(id, &computed, rect.origin, &mut result);
     }
     Ok(result)
 }
