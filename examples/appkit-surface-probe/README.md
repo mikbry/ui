@@ -357,7 +357,12 @@ the visible counter. Omitting `--enable` leaves the native child lease off.
 Run the same executable with `--smoke` to check in-process AppKit queries and
 callbacks on a presented surface. It covers the default-off state, presentation
 failure, reciprocal hierarchy, role/name/frame, Focus and Press, duplicate
-requests, resize, same-ID tree replacement, reactivation and close.
+requests, resize, same-ID tree replacement and reactivation. It then opens
+a Navigation Menu inside a ScrollArea, focuses and presses the partially
+visible link, and checks that the removed link no longer accepts Press.
+Before closing, it rechecks foreground state and the replacement button's
+identity. After close, both the retained button and the menu trigger must
+reject Press, have no parent and report empty frames.
 
 Use an unlocked desktop and keep the window in front during the smoke. A
 direct launch requests regular activation policy when needed. A regular
@@ -365,6 +370,8 @@ LaunchServices bundle skips the redundant policy change. The smoke logs
 the initial and post-launch policies (regular is 0) and pumps AppKit for
 up to five seconds for an active application and a key, visible, unoccluded
 window. A timeout reports those states and fails before presentation.
+A locked session leaves foreground acceptance outstanding even when the
+native lease tests and offscreen Metal readbacks pass.
 For a bundled build, capture the child's output and check the final success
 message. The launcher's exit status alone cannot confirm presentation or
 native actions. This check does not exercise VoiceOver.

@@ -280,6 +280,109 @@ mod appkit {
         assert_eq!(after_explicit_request, 1);
     }
 
+    unsafe fn check_navigation_roles(window: &AppKitWindow) {
+        let view = window.content_view().as_raw().as_ptr();
+        let attachment = AccessibilityAttachment::attach(window).unwrap();
+        let node = |id, parent, role, name: &str, focusable| AccessibilityNode {
+            id,
+            parent,
+            role,
+            name: Some(name.into()),
+            help: None,
+            bounds: [20.0, 30.0, 100.0, 40.0],
+            enabled: true,
+            focusable,
+            pressable: focusable,
+        };
+        let landmark = node(
+            1,
+            None,
+            AccessibilityRole::Navigation,
+            "Main navigation",
+            false,
+        );
+        let mut trigger = node(
+            2,
+            Some(1),
+            AccessibilityRole::Disclosure { expanded: true },
+            "Learn",
+            true,
+        );
+        let link = node(
+            3,
+            Some(1),
+            AccessibilityRole::Link { current: true },
+            "Documentation",
+            true,
+        );
+        assert!(attachment.publish(
+            attachment.generation().unwrap(),
+            vec![landmark.clone(), trigger.clone(), link],
+            Some(3)
+        ));
+        trigger.role = AccessibilityRole::Disclosure { expanded: false };
+        let closed_menu = vec![landmark, trigger];
+        let first = |parent| query::<Id>(query(parent, c"accessibilityChildren"), c"firstObject");
+        let press =
+            |object| query::<Bool>(object, c"accessibilityPerformPress") != Bool::from(false);
+        let landmark = first(view);
+        let trigger = query::<Id>(first(landmark), c"retain");
+        let link = query::<Id>(query(landmark, c"accessibilityChildren"), c"lastObject");
+        let link = query::<Id>(link, c"retain");
+        let property = |object, selector| {
+            let value: Id = query(object, selector);
+            CStr::from_ptr(query(value, c"UTF8String"))
+        };
+        assert_eq!(
+            property(landmark, c"accessibilitySubrole"),
+            c"AXLandmarkNavigation"
+        );
+        assert_eq!(property(trigger, c"accessibilityRole"), c"AXButton");
+        assert_eq!(property(link, c"accessibilityRole"), c"AXLink");
+        assert_eq!(
+            query::<Bool>(trigger, c"isAccessibilityExpanded"),
+            Bool::from(true)
+        );
+        assert_eq!(
+            query::<Bool>(link, c"isAccessibilityFocused"),
+            Bool::from(true)
+        );
+        assert!(press(link));
+        assert_eq!(
+            attachment.take_action(),
+            Some((3, AccessibilityAction::Press))
+        );
+
+        // Collapsing retires the link but keeps the disclosure alive and focused.
+        attachment.invalidate();
+        assert!(attachment.publish(attachment.generation().unwrap(), closed_menu, Some(2)));
+        assert_eq!(first(view), landmark);
+        assert_eq!(first(landmark), trigger);
+        assert_eq!(query::<Id>(trigger, c"accessibilityParent"), landmark);
+        assert_eq!(
+            query::<Bool>(trigger, c"isAccessibilityExpanded"),
+            Bool::from(false)
+        );
+        assert_eq!(
+            query::<Bool>(trigger, c"isAccessibilityFocused"),
+            Bool::from(true)
+        );
+        assert!(query::<Id>(link, c"accessibilityParent").is_null());
+        assert!(!press(link));
+        query::<()>(link, c"release");
+
+        assert!(press(trigger));
+        window.close();
+        assert!(attachment.take_action().is_none());
+        assert!(first(view).is_null());
+        assert!(query::<Id>(trigger, c"accessibilityParent").is_null());
+        assert!(!press(trigger));
+        query::<()>(trigger, c"release");
+        println!(
+            "macos_window_owner: navigation focus, link removal and disclosure teardown passed"
+        );
+    }
+
     pub fn run() {
         assert!(std::thread::spawn(|| {
             std::panic::catch_unwind(|| AppKitWindow::new("Worker", [0.0, 0.0], [400.0, 300.0]))
@@ -386,7 +489,10 @@ mod appkit {
         assert!(replacement.take_redraw_request());
         let accessibility_window =
             AppKitWindow::new("Owned AX lease", [100.0, 100.0], [400.0, 240.0]);
-        unsafe { check_accessibility_lease(&accessibility_window, &replacement) };
+        unsafe {
+            check_accessibility_lease(&accessibility_window, &replacement);
+            check_navigation_roles(&replacement);
+        }
         println!("macos_window_owner: lifecycle, backing metrics and redraw checks passed");
     }
 }
