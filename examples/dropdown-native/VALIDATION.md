@@ -96,7 +96,8 @@ passed using the installed rustup toolchain and target, with the same Rust
 ## Nested Dropdown
 
 Run the grouped showcase's Dropdown selector with `--window-smoke` for
-three normal surface redraws in each text mode:
+three presented surface frames in each text mode. The count advances after a
+successful surface submission and present.
 
 ```sh
 cargo run --locked -p native-showcase -- --component=dropdown --window-smoke
@@ -108,3 +109,28 @@ the child with owned AppKit key objects, selecting a child leaf using
 owned pointer objects, and reading back child chrome, label, and highlight
 pixels. Its Slug run compares the same scene with bitmap text to verify
 that the Slug font is actually selected.
+
+The resize regression models `RedrawRequested` updating the app's viewport
+before `Resized` arrives. With the old host behavior the pending release
+confirmed the armed child leaf at its previous position. The updated host
+rebuilds the dropdown at the new viewport before the release, keeps the child
+open, and accepts a fresh click on the moved row across a same-size redraw.
+
+### PR #1029 resize and presentation verification
+
+Base: `e0dd40153b85d7fc1522bea9c1641e3188475e63`. On 2026-12-14, the new
+resize regression failed against the original event handling by returning
+the stale child action. The fixed Slug and bitmap recipe suites each passed
+25 tests, including the resize regression and the zero-frame exit check.
+
+Locked workspace all-target tests, doctests, builds, and strict Clippy
+passed with the backend-pinned showcases run separately. The all-target
+tests passed on the host, including the WGPU presentation-counter regression
+and the existing AppKit titlebar and vibrancy tests. Cargo emitted existing
+unused-dependency manifest warnings.
+
+Both Metal readback commands reported `AdapterUnavailable` in the sandbox.
+Both grouped window commands stalled during AppKit startup with notification
+and XPC connection errors and were stopped. Approval requests to rerun
+outside the sandbox failed. Successful Metal readback and native window
+presents for this revision still require a GUI-enabled Metal session.

@@ -72,8 +72,9 @@ reuses the established owned-AppKit-window/NSEvent decoder fixture unchanged.
 It checks keyboard/pointer behavior across three windows, rejects foreign
 window events, and captures the resulting projection. Events are constructed
 AppKit objects; they are not hardware input or globally posted events. Focus
-loss is an explicit lifecycle call. The interactive smoke separately exercises
-three redraws through the normal winit/WGPU surface.
+loss is an explicit lifecycle call. The window smoke requires three presented
+frames through the normal winit/WGPU surface and returns an error if the loop
+exits before reaching that count or the ten-second deadline expires.
 
 This recipe has no editable text or composition target. Physical input and
 IME composition are not established by this recipe or its acceptance proof.

@@ -1,22 +1,41 @@
 use crate::{Action, Recipe};
 use mikui_core::input::Key;
 use mikui_wgpu::{input_router::router_key_from_winit, Point, Scene, Size, WgpuApp};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key as WinitKey, ModifiersState, NamedKey},
     window::WindowId,
 };
+
+const WINDOW_SMOKE_FRAMES: u64 = 3;
+const WINDOW_SMOKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Host {
     app: WgpuApp,
     recipe: Recipe,
     modifiers: ModifiersState,
     actions: usize,
-    smoke_frames: Option<u32>,
+    smoke_deadline: Option<Instant>,
 }
 impl Host {
+    fn new(mut recipe: Recipe, smoke_deadline: Option<Instant>) -> Self {
+        let app =
+            create_app(recipe.scene(Size::new(640.0, 360.0))).with_window_title("Native Dropdown");
+        Self {
+            app,
+            recipe,
+            modifiers: ModifiersState::empty(),
+            actions: 0,
+            smoke_deadline,
+        }
+    }
+
     fn dispatch(&mut self, action: Option<Action>) {
         if let Some(action) = action {
             // Router/menu borrows have ended; callbacks may now update mounts.
@@ -30,10 +49,42 @@ impl Host {
             .set_scene(self.recipe.scene(self.app.scene().viewport));
         self.app.request_redraw();
     }
+
+    fn finish_window_event(&mut self, redraw: bool, previous_viewport: Size) {
+        // A redraw can discover a new window size before winit delivers Resized.
+        // Rebuild hits and cancel the old press before the next input event.
+        if !redraw || self.app.scene().viewport != previous_viewport {
+            self.rebuild();
+        }
+    }
+
+    fn check_window_smoke(&self) -> io::Result<()> {
+        if self.smoke_deadline.is_some() {
+            let frames = self.app.presented_frame_count();
+            if frames < WINDOW_SMOKE_FRAMES {
+                return Err(io::Error::other(format!(
+                    "Dropdown window smoke exited after {frames} of {WINDOW_SMOKE_FRAMES} required presented frames"
+                )));
+            }
+            println!("Dropdown native: {frames} surface frames presented");
+        }
+        Ok(())
+    }
 }
 impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.app.resumed(event_loop);
+        if self.smoke_deadline.is_some() {
+            if let Some(renderer) = self.app.renderer() {
+                let adapter = renderer.device().adapter_info();
+                println!(
+                    "Dropdown window adapter: {} ({:?}), MSAA {}x",
+                    adapter.name,
+                    adapter.backend,
+                    renderer.sample_count()
+                );
+            }
+        }
         self.rebuild();
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -99,24 +150,26 @@ impl ApplicationHandler for Host {
         }
         self.dispatch(action);
         let redraw = matches!(event, WindowEvent::RedrawRequested);
+        let previous_viewport = self.app.scene().viewport;
         self.app.window_event(event_loop, id, event);
-        if redraw {
-            if let Some(frames) = &mut self.smoke_frames {
-                *frames += 1;
-                assert!(self.app.renderer().is_some());
-                if *frames >= 3 {
-                    println!("Dropdown native: three normal surface redraws passed");
-                    event_loop.exit();
-                } else {
-                    self.app.request_redraw();
-                }
+        self.finish_window_event(redraw, previous_viewport);
+        if redraw && self.smoke_deadline.is_some() {
+            if self.app.presented_frame_count() >= WINDOW_SMOKE_FRAMES {
+                event_loop.exit();
+            } else {
+                self.app.request_redraw();
             }
-        } else {
-            self.rebuild();
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.app.about_to_wait(event_loop);
+        if let Some(deadline) = self.smoke_deadline {
+            if Instant::now() >= deadline {
+                event_loop.exit();
+            } else {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            }
+        }
     }
 }
 /// Build the same font configuration for the surface and offscreen host.
@@ -136,17 +189,72 @@ pub fn create_app(scene: Scene) -> WgpuApp {
     WgpuApp::new(scene)
 }
 
-pub fn run(mut recipe: Recipe) -> Result<(), Box<dyn std::error::Error>> {
-    let app =
-        create_app(recipe.scene(Size::new(640.0, 360.0))).with_window_title("Native Dropdown");
-    EventLoop::new()?.run_app(&mut Host {
-        app,
-        recipe,
-        modifiers: ModifiersState::empty(),
-        actions: 0,
-        smoke_frames: std::env::args()
-            .any(|arg| arg == "--window-smoke")
-            .then_some(0),
-    })?;
+pub fn run(recipe: Recipe) -> Result<(), Box<dyn std::error::Error>> {
+    let deadline = std::env::args()
+        .any(|arg| arg == "--window-smoke")
+        .then(|| Instant::now() + WINDOW_SMOKE_TIMEOUT);
+    let mut host = Host::new(recipe, deadline);
+    EventLoop::new()?.run_app(&mut host)?;
+    host.check_window_smoke()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redraw_resize_cancels_child_press_before_release() {
+        let mut host = Host::new(Recipe::nested(), None);
+        let viewport = host.app.scene().viewport;
+        let trigger = host.recipe.trigger_rect(0).unwrap().center();
+        host.recipe.pointer_move(trigger);
+        host.recipe.pointer(true);
+        assert_eq!(host.recipe.pointer(false).1, None);
+        host.rebuild();
+        let branch = host.recipe.row_rect(0, 1).unwrap().center();
+        host.recipe.pointer_move(branch);
+        host.recipe.pointer(true);
+        assert_eq!(host.recipe.pointer(false).1, None);
+        host.rebuild();
+
+        let child = host.recipe.submenu_row_rect(0, 0).unwrap().center();
+        host.recipe.pointer_move(child);
+        assert_eq!(host.recipe.pointer(true), (true, None));
+
+        // WgpuApp discovers the new viewport during RedrawRequested, while
+        // winit still has not delivered Resized to the dropdown host.
+        let mut scene = host.app.scene().clone();
+        scene.viewport = Size::new(560.0, 260.0);
+        host.app.set_scene(scene);
+        host.finish_window_event(true, viewport);
+
+        assert_eq!(host.recipe.pointer(false), (true, None));
+        assert_eq!(host.recipe.active_submenu(0), Some(1));
+        let moved_child = host.recipe.submenu_row_rect(0, 0).unwrap().center();
+        assert_ne!(moved_child, child);
+        host.recipe.pointer_move(moved_child);
+        assert_eq!(host.recipe.pointer(true), (true, None));
+        host.finish_window_event(true, host.app.scene().viewport);
+        assert_eq!(
+            host.recipe.pointer(false),
+            (
+                true,
+                Some(Action {
+                    mount: 0,
+                    owner: Some(1),
+                    index: 0
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn window_smoke_fails_on_exit_without_presenting() {
+        let host = Host::new(Recipe::nested(), Some(Instant::now()));
+        let error = host.check_window_smoke().unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("0 of 3 required presented frames"));
+    }
 }
