@@ -1,0 +1,519 @@
+//! Opt-in AppKit host for retained, single-line text fields.
+//!
+//! The standalone example owns application policy. This adapter borrows its
+//! window and pairs the last presented hit list with the native input session.
+use crate::components::glyph_offsets;
+use crate::input_router::appkit::AppKitInputRouter;
+use crate::render::AppKitRenderer;
+use crate::walker::{walk_app_tree_windowed_with_preedit, PreeditPaint};
+use crate::{
+    text_field_caret_hit, BlendSpace, HitTestEntry, RenderOutcome, Size, TextEditState, WalkCache,
+    WalkOptions, WgpuRendererRegistry, WgpuTheme,
+};
+use mikui_core::error::MikuiError;
+use mikui_native::appkit::{
+    AppKitEvent, AppKitInput, AppKitTextCaret, AppKitTextInputError, AppKitTextState, AppKitWindow,
+    WindowMetrics,
+};
+use mikui_runtime::{AppTree, NodeId, NodeKind};
+use mikui_text::{BitmapTextSystem, FontId};
+use std::ops::Range;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Geometry {
+    extent: (u32, u32),
+    scale: f64,
+}
+
+impl Geometry {
+    fn read(metrics: WindowMetrics) -> Option<Self> {
+        let [w, h] = metrics.backing_size.map(|size| size.round() as u32);
+        let scale = metrics.scale_factor;
+        (w > 0 && h > 0 && scale.is_finite() && scale > 0.0).then_some(Self {
+            extent: (w, h),
+            scale,
+        })
+    }
+
+    fn viewport(self, zoom: f64) -> Size {
+        let factor = self.scale * zoom;
+        Size::new(
+            (self.extent.0 as f64 / factor) as f32,
+            (self.extent.1 as f64 / factor) as f32,
+        )
+    }
+}
+
+/// A retained tree, its native editor and the surface presenting it.
+/// Intended for text-field forms. Other controls have no action dispatch.
+pub struct AppKitTextWindow<'window> {
+    window: &'window AppKitWindow,
+    input: AppKitInputRouter<'window>,
+    renderer: Option<AppKitRenderer<'window>>,
+    tree: AppTree,
+    registry: WgpuRendererRegistry,
+    cache: WalkCache,
+    text: BitmapTextSystem,
+    preview: Option<TextEditState>,
+    hits: Vec<HitTestEntry>,
+    geometry: Option<Geometry>,
+    zoom: f64,
+    retries: u8,
+}
+
+impl<'window> AppKitTextWindow<'window> {
+    /// Mount an initially unfocused form. Layout and input use the same zoom.
+    pub fn new(window: &'window AppKitWindow, mut tree: AppTree, ui_scale: f64) -> Self {
+        tree.blur_text_field();
+        let mut input = AppKitInputRouter::new(window);
+        input.focus_lost();
+        Self {
+            window,
+            input,
+            renderer: None,
+            tree,
+            registry: WgpuRendererRegistry::with_defaults(),
+            cache: WalkCache::new(),
+            text: BitmapTextSystem::new(),
+            preview: None,
+            hits: Vec::new(),
+            geometry: None,
+            zoom: if ui_scale.is_finite() && ui_scale > 0.0 {
+                ui_scale.clamp(0.5, 3.0)
+            } else {
+                1.0
+            },
+            retries: 0,
+        }
+    }
+
+    pub fn tree(&self) -> &AppTree {
+        &self.tree
+    }
+
+    pub fn hit_test_entries(&self) -> &[HitTestEntry] {
+        &self.hits
+    }
+
+    /// Configured drawable size in backing pixels.
+    pub fn surface_size(&self) -> Option<(u32, u32)> {
+        self.renderer.as_ref().map(AppKitRenderer::size)
+    }
+
+    /// Drive from AppKitApplication::run. Returns true only after a submitted
+    /// and presented frame. No acquisition while idle, closed or occluded.
+    pub fn handle(&mut self, event: AppKitEvent<'_>) -> Result<bool, MikuiError> {
+        if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
+            self.input.focus_lost();
+            self.blur();
+        } else {
+            if !self.input.session().is_active() {
+                self.input.focus_gained();
+                self.window.request_redraw();
+            }
+            if self.tree.focused_text_field().is_some() && self.input.text_input().is_none() {
+                self.blur();
+            }
+            self.drain_edits()?;
+        }
+        let event = match event {
+            AppKitEvent::BeforeWaiting => return self.draw(),
+            AppKitEvent::BeforeDispatch(event) => event,
+            _ => return Ok(false),
+        };
+        let Some(snapshot) = event.snapshot(self.input.session()) else {
+            return Ok(false);
+        };
+        let Some(outcome) = self.input.route(&snapshot, &self.hits, self.zoom) else {
+            return Ok(false);
+        };
+        match snapshot.input() {
+            AppKitInput::PointerButton {
+                button: 0,
+                pressed: false,
+                position,
+            } => {
+                let target = outcome.click.map(|click| click.node);
+                self.focus(target, Some((position.logical[0] / self.zoom) as f32))?;
+            }
+            AppKitInput::Key {
+                pressed: true,
+                repeat: false,
+                code,
+            } if !snapshot.modifiers().command() && self.preview.is_none() => {
+                self.key(code, snapshot.modifiers().shift())?;
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    fn blur(&mut self) {
+        self.input.blur_text_input();
+        if self.preview.take().is_some() {
+            self.tree.mark_dirty();
+        }
+        if self.tree.blur_text_field() {
+            self.window.request_redraw();
+        }
+    }
+
+    fn key(&mut self, code: u16, shift: bool) -> Result<(), MikuiError> {
+        if code == 48 {
+            // Tab
+            let fields = self
+                .hits
+                .iter()
+                .filter(|hit| {
+                    !hit.disabled
+                        && matches!(
+                            self.tree.get(hit.node).map(|node| &node.kind),
+                            Some(NodeKind::TextField(_))
+                        )
+                })
+                .map(|hit| hit.node);
+            let current = self.tree.focused_text_field();
+            let next = if shift {
+                tab_target(fields.rev(), current)
+            } else {
+                tab_target(fields, current)
+            };
+            return self.focus(next, None);
+        }
+        if code == 53 {
+            // Escape without marked text
+            self.blur();
+            return Ok(());
+        }
+        // Printable text comes only from NSTextInputClient.
+        let apply: fn(&mut TextEditState, bool) = match code {
+            51 => |edit, _| edit.backspace(),
+            117 => |edit, _| edit.delete(),
+            123 => TextEditState::move_left,
+            124 => TextEditState::move_right,
+            115 => TextEditState::move_home,
+            119 => TextEditState::move_end,
+            _ => return Ok(()),
+        };
+        let Some(node) = self.tree.focused_text_field() else {
+            return Ok(());
+        };
+        let Some(mut edit) = field(&self.tree, node) else {
+            return Ok(());
+        };
+        apply(&mut edit, shift);
+        if let Some(session) = self.input.text_input() {
+            session
+                .update(session.version(), edit.text(), selection(&edit))
+                .map_err(input_error)?;
+            self.store(node, &edit);
+        }
+        Ok(())
+    }
+
+    fn focus(&mut self, target: Option<NodeId>, x: Option<f32>) -> Result<(), MikuiError> {
+        let Some((node, mut edit)) =
+            target.and_then(|id| field(&self.tree, id).map(|edit| (id, edit)))
+        else {
+            self.blur();
+            return Ok(());
+        };
+        let Some(geometry) = self.geometry else {
+            return Ok(());
+        };
+        let width = geometry.viewport(self.zoom).width;
+        if let Some(x) = x {
+            if let Some((_, value, caret)) = text_field_caret_hit(
+                &self.tree,
+                &self.hits,
+                &self.text,
+                FontId::BITMAP,
+                &WgpuTheme::default(),
+                width,
+                Some(node),
+                x,
+            ) {
+                edit = TextEditState::from_parts(value, caret, None);
+            }
+        }
+        let Some(caret) = self.caret(&self.hits, node, &edit, width) else {
+            return Ok(());
+        };
+        if self.tree.focused_text_field() == Some(node) && self.preview.is_none() {
+            if let Some(session) = self.input.text_input() {
+                session
+                    .update(session.version(), edit.text(), selection(&edit))
+                    .map_err(input_error)?;
+            }
+        } else {
+            self.blur();
+            self.input
+                .focus_text_input(node, edit.text(), selection(&edit), caret)
+                .map_err(input_error)?;
+            self.tree.focus_text_field(node);
+        }
+        self.store(node, &edit);
+        Ok(())
+    }
+
+    fn store(&mut self, node: NodeId, edit: &TextEditState) {
+        self.tree
+            .set_text_field_value(node, edit.text(), edit.caret(), edit.anchor());
+        self.window.request_redraw();
+    }
+
+    fn drain_edits(&mut self) -> Result<(), MikuiError> {
+        while let Some(routed) = self.input.pending_text_edit() {
+            if self.tree.focused_text_field() != Some(routed.node) {
+                self.blur();
+                break;
+            }
+            let edit = visible_edit(&routed.edit.state);
+            if edit.is_composing() {
+                self.preview = Some(edit);
+                self.tree.mark_dirty();
+                self.window.request_redraw();
+            } else {
+                if self.preview.take().is_some() {
+                    self.tree.mark_dirty();
+                }
+                self.store(routed.node, &edit);
+            }
+            if !self.input.acknowledge_text_edit(routed.edit.version) {
+                return Err(MikuiError::generic("AppKit edit lost its focus generation"));
+            }
+        }
+        Ok(())
+    }
+
+    fn caret(
+        &self,
+        hits: &[HitTestEntry],
+        node: NodeId,
+        edit: &TextEditState,
+        width: f32,
+    ) -> Option<AppKitTextCaret> {
+        let style = WgpuTheme::default().input_for_viewport(true, width);
+        let rect = hits
+            .iter()
+            .find(|hit| hit.node == node)?
+            .rect
+            .inset(style.padding);
+        let offsets = glyph_offsets(&self.text, edit.text(), FontId::BITMAP, &style.text_style);
+        let x = offsets[edit.text()[..edit.caret()].chars().count()].min(rect.size.width);
+        let points = |v: f32| v as f64 * self.zoom;
+        Some(AppKitTextCaret {
+            position: [points(rect.origin.x + x), points(rect.origin.y)],
+            size: [self.zoom, points(rect.size.height.max(1.0))],
+        })
+    }
+
+    fn draw(&mut self) -> Result<bool, MikuiError> {
+        if self.window.is_occluded() || !self.window.take_redraw_request() {
+            return Ok(false);
+        }
+        let Some(geometry) = Geometry::read(self.window.content_view().metrics()) else {
+            return Ok(false);
+        };
+        let viewport = geometry.viewport(self.zoom);
+        let theme = WgpuTheme::default();
+        let focused_node = self.tree.focused_text_field();
+        let options = WalkOptions {
+            viewport,
+            theme,
+            text_system: &self.text,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &Default::default(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node,
+            root_backdrop: Some(theme.tokens.surface),
+            blend_space: BlendSpace::Linear,
+        };
+        let preview = focused_node
+            .zip(self.preview.as_ref())
+            .map(|(node, state)| PreeditPaint {
+                node,
+                state,
+                show_caret: true,
+            });
+        let (output, _) = walk_app_tree_windowed_with_preedit(
+            &mut self.tree,
+            &self.registry,
+            &options,
+            Some(&mut self.cache),
+            true,
+            preview,
+        )?;
+        let (width, height) = geometry.extent;
+        if self.renderer.is_none() {
+            self.renderer = Some(AppKitRenderer::for_appkit(self.window)?);
+        }
+        let renderer = self.renderer.as_mut().expect("initialized above");
+        if renderer.size() != geometry.extent
+            || self.geometry.is_some_and(|old| old.scale != geometry.scale)
+        {
+            renderer.resize(width, height);
+        }
+        match renderer.render(&output.scene, &self.text)? {
+            RenderOutcome::Drawn => self.retries = 0,
+            outcome => {
+                if outcome == RenderOutcome::NeedsReconfigure {
+                    renderer.resize(width, height);
+                }
+                // A persistently unavailable drawable must not spin the loop.
+                if self.retries < 3 {
+                    self.retries += 1;
+                    self.window.request_redraw();
+                }
+                return Ok(false);
+            }
+        }
+        self.tree.clear_dirty();
+        self.geometry = Some(geometry);
+        self.hits = output.hit_tests;
+        if let Some((node, session)) = focused_node.zip(self.input.text_input()) {
+            let committed = field(&self.tree, node);
+            let caret = self
+                .preview
+                .as_ref()
+                .or(committed.as_ref())
+                .and_then(|edit| self.caret(&self.hits, node, edit, viewport.width));
+            if let Some(caret) = caret {
+                session.set_caret(caret).map_err(input_error)?;
+            } else {
+                self.blur();
+            }
+        }
+        Ok(true)
+    }
+
+    /// Wait for submitted GPU work before diagnostics or teardown.
+    pub fn wait_for_gpu(&self) -> Result<(), MikuiError> {
+        if let Some(renderer) = &self.renderer {
+            renderer
+                .device()
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_secs(5)),
+                })
+                .map_err(|e| MikuiError::rendering(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
+fn tab_target(mut fields: impl Iterator<Item = NodeId>, current: Option<NodeId>) -> Option<NodeId> {
+    let first = fields.next()?;
+    if current != Some(first) && !fields.any(|id| Some(id) == current) {
+        return Some(first);
+    }
+    Some(fields.next().unwrap_or(first))
+}
+
+fn input_error(error: AppKitTextInputError) -> MikuiError {
+    MikuiError::generic(format!("AppKit text input: {error:?}"))
+}
+
+fn field(tree: &AppTree, node: NodeId) -> Option<TextEditState> {
+    match &tree.get(node)?.kind {
+        NodeKind::TextField(field) if !field.disabled => Some(TextEditState::from_parts(
+            &field.value,
+            field.caret,
+            field.anchor,
+        )),
+        _ => None,
+    }
+}
+
+fn selection(edit: &TextEditState) -> Range<usize> {
+    edit.selection()
+        .map_or(edit.caret()..edit.caret(), |(a, b)| a..b)
+}
+
+// The native state already includes the replacement. Select that exact run
+// before applying it as a preview, leaving the committed tree untouched.
+fn visible_edit(state: &AppKitTextState) -> TextEditState {
+    if let Some(mark) = &state.marked {
+        let mut edit = TextEditState::from_parts(&state.text, mark.end, Some(mark.start));
+        edit.set_composing_with_cursor_range(
+            &state.text[mark.clone()],
+            Some((
+                state.selection.start - mark.start,
+                state.selection.end - mark.start,
+            )),
+        );
+        edit
+    } else {
+        TextEditState::from_parts(
+            &state.text,
+            state.selection.end,
+            Some(state.selection.start),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale_only_changes_relayout_and_zero_extent_suspends() {
+        let mut metrics = WindowMetrics {
+            logical_size: [600.0, 360.0],
+            backing_size: [1200.0, 720.0],
+            scale_factor: 2.0,
+            in_live_resize: true,
+        };
+        let retina = Geometry::read(metrics).unwrap();
+        assert_eq!(retina.extent, (1200, 720));
+        assert_eq!(retina.viewport(1.5), Size::new(400.0, 240.0));
+        metrics.scale_factor = 1.0;
+        metrics.logical_size = metrics.backing_size;
+        let standard = Geometry::read(metrics).unwrap();
+        assert_ne!(standard, retina);
+        assert_eq!(standard.viewport(1.5), Size::new(800.0, 480.0));
+        for size in [[0.0, 720.0], [1200.0, 0.0]] {
+            metrics.backing_size = size;
+            assert_eq!(Geometry::read(metrics), None);
+        }
+    }
+
+    #[test]
+    fn tab_starts_at_an_edge_and_wraps_in_both_directions() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let c = NodeId::from_raw(3, 0);
+        let order = [a, b, c];
+        for (current, forward, reverse) in [(None, a, c), (Some(a), b, c), (Some(c), a, b)] {
+            assert_eq!(tab_target(order.into_iter(), current), Some(forward));
+            assert_eq!(tab_target(order.into_iter().rev(), current), Some(reverse));
+        }
+        assert_eq!(tab_target([].into_iter(), None), None);
+    }
+
+    #[test]
+    fn marked_utf8_replacement_is_painted_once_with_its_selected_clause() {
+        let mut document = AppKitTextState {
+            text: "a😀中文b".into(),
+            marked: Some(5..11),
+            selection: 5..8,
+        };
+        let preview = visible_edit(&document);
+        assert_eq!(preview.text(), document.text);
+        assert_eq!(preview.composing(), Some((5, 11)));
+        assert_eq!(preview.composing_selection(), Some((5, 8)));
+        assert_eq!(preview.caret(), 8);
+        document.marked = None;
+        let committed = visible_edit(&document);
+        assert!(!committed.is_composing());
+        assert_eq!(selection(&committed), document.selection);
+        document.selection = 11..11;
+        assert_eq!(selection(&visible_edit(&document)), 11..11);
+    }
+}

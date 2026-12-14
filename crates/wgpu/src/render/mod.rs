@@ -743,23 +743,24 @@ pub enum RenderOutcome {
     NeedsReconfigure,
 }
 
-/// 2D UI renderer. Owns the wgpu device, the surface configuration, the
-/// UI pipeline, and the optional multisampled color attachment.
-///
-/// Native-only (winit-owned surface/window) — see
-/// [`embedded::EmbeddedRenderer`] for the host-owned counterpart that also
-/// builds on wasm32, and `mikui_web`'s `webgpu` feature (#277) for the
-/// wasm32 host that drives it against a browser `<canvas>`.
+/// Native renderer for a winit-owned window.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Renderer = SurfaceRenderer<'static, Arc<Window>>;
+
+/// The same renderer with a main-thread lease on an AppKit content view.
+#[cfg(target_os = "macos")]
+pub type AppKitRenderer<'window> =
+    SurfaceRenderer<'window, &'window mikui_native::appkit::AppKitWindow>;
+
+/// Shared native surface configuration, GPU resources and presentation.
+/// The surface drops before the window lease, including during unwinding.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
-pub struct Renderer {
-    /// Held so the surface lifetime stays bound to a real window — the
-    /// `Surface<'static>` we create from `Arc<Window>` borrows the window
-    /// internally.
-    _window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
+pub struct SurfaceRenderer<'window, W> {
+    surface: wgpu::Surface<'window>,
     config: wgpu::SurfaceConfiguration,
     frame: NativeFrame,
+    _window: W,
 }
 
 /// GPU state and draw dispatcher for a native window frame. The caller owns
@@ -951,6 +952,57 @@ impl Renderer {
             .create_surface(window.clone())
             .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
 
+        Self::from_surface(window, instance, surface, (width, height), transparent).await
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl<'window> AppKitRenderer<'window> {
+    /// Attach to the retained content view at its current backing extent.
+    /// Call on process main with a visible, nonempty window.
+    #[allow(unsafe_code)]
+    pub fn for_appkit(
+        window: &'window mikui_native::appkit::AppKitWindow,
+    ) -> Result<Self, MikuiError> {
+        use wgpu::rwh::{
+            AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+
+        let view = window.content_view();
+        let [width, height] = view.metrics().backing_size.map(|size| size.round() as u32);
+        if window.is_occluded() || width == 0 || height == 0 {
+            return Err(MikuiError::initialization("AppKit window unavailable"));
+        }
+        let instance = wgpu::Instance::default();
+        // SAFETY: AppKitWindow retains this NSView even after close. The
+        // typed lease ties surface use and destruction to that borrow and
+        // prevents sending the renderer (or its construction) off main.
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::AppKit(AppKitDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::AppKit(AppKitWindowHandle::new(view.as_raw())),
+            })
+        }
+        .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
+        pollster::block_on(Self::from_surface(
+            window,
+            instance,
+            surface,
+            (width, height),
+            false,
+        ))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'window, W> SurfaceRenderer<'window, W> {
+    async fn from_surface(
+        window: W,
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'window>,
+        (width, height): (u32, u32),
+        transparent: bool,
+    ) -> Result<Self, MikuiError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1188,7 +1240,7 @@ impl Renderer {
     /// Override the color this renderer clears to every frame (#549
     /// review — see this struct's own `clear_color` field doc). `color`'s
     /// alpha is ignored (forced opaque) **unless** this renderer was
-    /// constructed with `transparent: true` ([`Self::new`], #558
+    /// constructed with `transparent: true` ([`Renderer::new`], #558
     /// vibrancy review Finding 2) — in which case `color`'s own alpha is
     /// kept as given, so a caller that wants the vibrancy blur to show
     /// through an otherwise-themed clear can pass a `color` with
@@ -1216,7 +1268,7 @@ impl Renderer {
     }
 
     /// Whether this renderer's surface is *really* transparent — the
-    /// `effective_transparent` result [`Self::new`] actually settled
+    /// `effective_transparent` result [`Renderer::new`] actually settled
     /// on, never the raw request a caller may have asked for (#558
     /// vibrancy review round 10, Finding 1). Public, same as
     /// [`Self::set_clear_color`]: a direct consumer of this type (not
@@ -3240,7 +3292,7 @@ fn vector_path_paints(
 /// wgpu#1168; winit#3644.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-fn enable_presents_with_transaction(surface: &wgpu::Surface<'static>) {
+fn enable_presents_with_transaction(surface: &wgpu::Surface<'_>) {
     // SAFETY: `as_hal` yields the live HAL surface for the current backend; we
     // only read its `CAMetalLayer` and flip one boolean property on it. We do
     // not destroy or alias any wgpu-owned resource, and the returned guard is

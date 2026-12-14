@@ -7,3 +7,8 @@ license.workspace = true
 
 [dependencies]
 mikui-wgpu = { path = "../../crates/wgpu" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mikui-core = { path = "../../crates/core" }
+mikui-native = { path = "../../crates/native" }
+mikui-runtime = { path = "../../crates/runtime" }
