@@ -19,6 +19,7 @@ use std::io::{self, stdout, Write};
 
 pub(crate) mod frame;
 mod retained;
+pub(crate) use retained::visible_spans;
 pub use retained::RetainedPresenter;
 
 /// Console output surface.

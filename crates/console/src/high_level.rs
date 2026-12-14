@@ -16,9 +16,10 @@ use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole, NodeId, NodeKind, TextFieldProps};
 
 use crate::app::ConsoleApp;
+use crate::components::resizable::{self, ConsoleResizable, ResizeKey, ResizeRow};
 use crate::components::retained_layout::RetainedLayout;
 use crate::components::{
-    materialize_windowed_areas, walk_tree_with_width, ConsoleAlertDialogTrigger,
+    materialize_windowed_areas, walk_tree_with_size, ConsoleAlertDialogTrigger,
     ConsoleBadgeVariant, ConsoleCheckbox, ConsoleCommandQuery, ConsoleContextMenuTrigger,
     ConsoleDisclosureTrigger, ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleRadioGroup,
     ConsoleSegmentedSelect, ConsoleSelect, ConsoleSlider, ConsoleTabs, ConsoleToggle, Line,
@@ -46,6 +47,7 @@ pub struct Mikui {
     /// (#337 review follow-up) rather than re-derived from `self.layout`'s
     /// `Line`s on demand.
     has_scroll_area: bool,
+    has_resizable: bool,
     /// How many top-level `ScrollArea`s the last `build_layout()` walked
     /// (#345) — `has_scroll_area` alone can't tell "one" from "several,"
     /// but Tab/Shift-Tab (scroll-focus cycling) and the footer's own hint
@@ -87,10 +89,11 @@ impl Mikui {
     pub fn new() -> std::io::Result<Self> {
         Ok(Self {
             app: ConsoleApp::new()?,
-            core: mikui_core::components::Mikui::new(),
+            core: mikui_core::components::Mikui::new().register::<ConsoleResizable>(),
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
+            has_resizable: false,
             scroll_area_count: 0,
             scroll_area_ids: Vec::new(),
             editing: false,
@@ -105,10 +108,11 @@ impl Mikui {
     pub fn from_core(core: mikui_core::components::Mikui) -> std::io::Result<Self> {
         Ok(Self {
             app: ConsoleApp::new()?,
-            core,
+            core: core.register::<ConsoleResizable>(),
             layout: Vec::new(),
             selectables: Vec::new(),
             has_scroll_area: false,
+            has_resizable: false,
             scroll_area_count: 0,
             scroll_area_ids: Vec::new(),
             editing: false,
@@ -151,7 +155,7 @@ impl Mikui {
         self.build_layout();
 
         let has_scroll_area = self.has_scroll_area();
-        if self.selectables.is_empty() && !has_scroll_area {
+        if self.selectables.is_empty() && !has_scroll_area && !self.has_resizable {
             // No interactive controls at all (not even a MenuList with no
             // items) and nothing to page through either — render once
             // without the "Press q/Esc" footer and return. The footer
@@ -317,6 +321,7 @@ impl Mikui {
                     self.apply_textarea_editing_key(code);
                 }
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
+                Event::Key(key) if self.handle_resize_handle_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -1105,6 +1110,27 @@ impl Mikui {
         }
     }
 
+    fn selected_resize_handle(&self) -> Option<NodeId> {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::ResizeHandle(handle)) => Some(handle.node),
+            _ => None,
+        }
+    }
+
+    fn handle_resize_handle_key(&mut self, key: KeyEvent) -> bool {
+        let Some(node) = self.selected_resize_handle() else {
+            return false;
+        };
+        match resizable::resize_key(self.core.tree_mut(), node, key) {
+            ResizeKey::Ignored => false,
+            ResizeKey::Consumed => true,
+            ResizeKey::Changed => {
+                self.build_layout_following(Some(node));
+                true
+            }
+        }
+    }
+
     /// Whether the current layout contains a `ScrollArea` (#337). Review
     /// follow-up: this used to re-derive the answer on demand by scanning
     /// `self.layout` for a bare `Line::ScrollIndicator` — but `#267` can
@@ -1123,7 +1149,11 @@ impl Mikui {
     }
 
     fn build_layout(&mut self) {
-        self.build_layout_pass();
+        self.build_layout_following(None);
+    }
+
+    fn build_layout_following(&mut self, resize_focus: Option<NodeId>) {
+        self.build_layout_pass(resize_focus);
         // #582: every `HoverCard` trigger's own `open` is derived purely
         // from selection, so it must be re-synced after *every*
         // `build_layout` call, not just a specific key handler — see
@@ -1135,11 +1165,11 @@ impl Mikui {
         // selectable index the trigger itself (or anything above it)
         // occupies.
         if self.sync_hover_cards() {
-            self.build_layout_pass();
+            self.build_layout_pass(resize_focus);
         }
     }
 
-    fn build_layout_pass(&mut self) {
+    fn build_layout_pass(&mut self, resize_focus: Option<NodeId>) {
         // Use the size already sampled by the session (or resize event),
         // keeping projection and output on the same viewport.
         let (width, height) = self.app.last_terminal_size();
@@ -1173,6 +1203,7 @@ impl Mikui {
                 self.app.scroll_pages(),
                 height,
                 width as usize,
+                resize_focus,
             )
         });
         let area_ids: Vec<mikui_runtime::NodeId> = stats
@@ -1184,6 +1215,9 @@ impl Mikui {
         // one — `clamp_scroll_page` alone would let a non-focused area's
         // page run away) and the focus itself, in case the tree's own
         // `ScrollArea`s shrank or shuffled out from under it.
+        if let Some((area, page)) = stats.resize_focus_page {
+            self.app.set_scroll_page(area, page);
+        }
         self.app.clamp_all_scroll_pages(&stats.total_pages_per_area);
         self.app.clamp_focused_scroll_area(&area_ids);
 
@@ -1206,8 +1240,8 @@ impl Mikui {
         // A removed/hidden retained leaf must not lend its edit session to the
         // control selected by the positional fallback, including a new field
         // in a recycled arena slot. Surviving identities retain their state.
-        // Keep the established scroll/container fallback behavior unchanged.
-        if retained_rows && exact_match.is_none() {
+        // A shrinking split can also clip the selected field out of its pane.
+        if (retained_rows || self.has_resizable || stats.has_resizable) && exact_match.is_none() {
             self.stop_editing();
         }
         let same_area_match = exact_match.or_else(|| {
@@ -1225,6 +1259,7 @@ impl Mikui {
         self.layout = layout;
         self.selectables = selectables;
         self.has_scroll_area = stats.scroll_area_count > 0;
+        self.has_resizable = stats.has_resizable;
         self.scroll_area_count = stats.scroll_area_count;
         self.scroll_area_ids = area_ids;
     }
@@ -1275,7 +1310,7 @@ impl Mikui {
     /// survived the rebuild at the same index.
     fn handle_resize(&mut self, size: (u16, u16)) {
         self.app.set_last_terminal_size(size);
-        self.build_layout();
+        self.build_layout_following(self.selected_resize_handle());
         self.editing = false;
     }
 
@@ -1314,11 +1349,45 @@ impl Mikui {
         size: (u16, u16),
         output: &mut impl FrameOutput,
     ) -> std::io::Result<()> {
-        let editing = self.editing;
         let (width, height) = (usize::from(size.0), usize::from(size.1));
-        let mut current_row: u16 = 2;
-        for line in &self.layout {
+        let split_limit = size.1.saturating_sub(u16::from(interactive));
+        let current_row = self.render_lines(&self.layout, 2, split_limit, output)?;
+
+        if interactive {
+            let instructions = match self.selectables.get(self.app.selected_index()) {
+                Some(Selectable::ResizeHandle(handle)) => resize_footer(handle.orientation, width),
+                _ => footer_instructions(
+                    self.editing,
+                    self.selected_is_textarea(),
+                    !self.selectables.is_empty(),
+                    self.selected_is_adjustable(),
+                    self.has_scroll_area(),
+                    self.scroll_area_count,
+                    width,
+                ),
+            };
+            let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
+            output.print_footer(instr_y as u16, &instructions)?;
+        }
+
+        Ok(())
+    }
+
+    fn render_lines(
+        &self,
+        lines: &[Line],
+        mut current_row: u16,
+        split_limit: u16,
+        output: &mut dyn FrameOutput,
+    ) -> std::io::Result<u16> {
+        let editing = self.editing;
+        for line in lines {
             match line {
+                Line::ResizeRow(row) if current_row < split_limit => {
+                    self.render_resize_row(row, current_row, output)?;
+                    current_row += 1;
+                }
+                Line::ResizeRow(_) => {}
                 Line::Heading(_)
                 | Line::Body(_)
                 | Line::Muted(_)
@@ -1674,23 +1743,80 @@ impl Mikui {
                 }
             }
         }
+        Ok(current_row)
+    }
 
-        if interactive {
-            let instructions = footer_instructions(
-                editing,
-                self.selected_is_textarea(),
-                !self.selectables.is_empty(),
-                self.selected_is_adjustable(),
-                self.has_scroll_area(),
-                self.scroll_area_count,
-                width,
-            );
-            let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
-            output.print_footer(instr_y as u16, &instructions)?;
+    fn render_resize_row(
+        &self,
+        row: &ResizeRow,
+        y: u16,
+        output: &mut dyn FrameOutput,
+    ) -> std::io::Result<()> {
+        let mut spans = Vec::new();
+        if let Some((index, true)) = row.divider {
+            spans.push(divider_style(
+                "─",
+                row.columns[0],
+                self.app.selected_index() == index,
+                true,
+            ));
+        } else {
+            self.render_resize_pane(row.primary.as_deref(), row.columns[0], &mut spans)?;
+            if let Some((index, false)) = row.divider {
+                spans.push(divider_style(
+                    "│",
+                    1,
+                    self.app.selected_index() == index,
+                    false,
+                ));
+                self.render_resize_pane(row.secondary.as_deref(), row.columns[1], &mut spans)?;
+            }
         }
+        output.print_spans(2, y, &spans)
+    }
 
+    fn render_resize_pane(
+        &self,
+        line: Option<&Line>,
+        columns: u16,
+        spans: &mut Vec<StyledContent<String>>,
+    ) -> std::io::Result<()> {
+        use unicode_width::UnicodeWidthStr;
+
+        let mut pane = crate::renderer::frame::PaneRow::new(columns);
+        if let Some(line) = line {
+            self.render_lines(std::slice::from_ref(line), 0, 1, &mut pane)?;
+        }
+        let visible = crate::renderer::visible_spans(&pane.spans, columns);
+        let used: usize = visible.iter().map(|span| span.content().width()).sum();
+        spans.extend(visible);
+        if used < usize::from(columns) {
+            spans.push(crossterm::style::style(
+                " ".repeat(usize::from(columns) - used),
+            ));
+        }
         Ok(())
     }
+}
+
+fn divider_style(glyph: &str, width: u16, selected: bool, vertical: bool) -> StyledContent<String> {
+    let mut line = glyph.repeat(usize::from(width));
+    if selected {
+        let marker = if vertical { '═' } else { '║' };
+        line = marker.to_string().repeat(usize::from(width));
+        line.black().on_white().bold()
+    } else {
+        line.dark_grey()
+    }
+}
+
+fn resize_footer(orientation: mikui_core::headless::ResizableOrientation, width: usize) -> String {
+    use mikui_core::headless::ResizableOrientation;
+    let hint = match orientation {
+        ResizableOrientation::Horizontal => "←→: Resize | ↑↓: Select | Home/End: Limits | q: Quit",
+        ResizableOrientation::Vertical => "↑↓: Resize | ←→: Select | Home/End: Limits | q: Quit",
+    };
+    hint.chars().take(width.saturating_sub(1)).collect()
 }
 
 /// Width (in box-drawing characters, excluding the two corner glyphs) of
@@ -1765,6 +1891,7 @@ fn build_layout_for_height(
     scroll_pages: &[(mikui_runtime::NodeId, usize)],
     height: u16,
     width: usize,
+    resize_focus: Option<NodeId>,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
     // Every row (including a `Table`'s) prints starting at the same
     // left-margin `x` offset `render()` uses (2) — budget a `Table`'s
@@ -1775,7 +1902,7 @@ fn build_layout_for_height(
     let table_width = width.saturating_sub(4);
     let mut probe_layout = Vec::new();
     let mut probe_selectables = Vec::new();
-    let probe_stats = walk_tree_with_width(
+    let probe_stats = walk_tree_with_size(
         tree,
         &mut probe_layout,
         &mut probe_selectables,
@@ -1785,6 +1912,8 @@ fn build_layout_for_height(
             ..ScrollWindow::default()
         },
         table_width,
+        usize::from(height).saturating_sub(3),
+        None,
     );
     let non_scroll_lines = probe_layout
         .len()
@@ -1802,7 +1931,15 @@ fn build_layout_for_height(
     if let Err(error) = materialize_windowed_areas(tree, &scroll, &probe_stats) {
         eprintln!("mikui-console: could not build collection rows: {error}");
     }
-    let stats = walk_tree_with_width(tree, &mut layout, &mut selectables, scroll, table_width);
+    let stats = walk_tree_with_size(
+        tree,
+        &mut layout,
+        &mut selectables,
+        scroll,
+        table_width,
+        usize::from(height).saturating_sub(3),
+        resize_focus,
+    );
     (layout, selectables, stats)
 }
 
@@ -1901,7 +2038,8 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::HoverCardTrigger(_)
         | Line::AlertDialogTrigger(_)
         | Line::DisclosureTrigger(_)
-        | Line::Dimmed(_) => None,
+        | Line::Dimmed(_)
+        | Line::ResizeRow(_) => None,
     }
 }
 
@@ -4970,7 +5108,7 @@ mod tests {
             ));
         let tree = core.tree_mut();
         let area = tree.get(tree.root()).unwrap().children[1];
-        let (first, _, stats) = build_layout_for_height(tree, &[], 24, 80);
+        let (first, _, stats) = build_layout_for_height(tree, &[], 24, 80, None);
         let mounted = tree.mounted_windowed_rows(area).len();
         let pages = 10_003_usize.div_ceil(mounted);
         assert!(mounted < 24);
@@ -4979,7 +5117,7 @@ mod tests {
         assert_eq!(stats.total_scroll_content_lines, 10_003);
         assert_eq!(stats.total_pages_per_area, [(area, pages)]);
 
-        let (last, _, stats) = build_layout_for_height(tree, &[(area, usize::MAX)], 24, 80);
+        let (last, _, stats) = build_layout_for_height(tree, &[(area, usize::MAX)], 24, 80, None);
         let tail = tree.mounted_windowed_rows(area).len();
         assert_eq!(built.get(), mounted + tail);
         assert!(last.contains(&Line::Body("Row 10002".into())));
@@ -5020,7 +5158,7 @@ mod tests {
 
         let height: u16 = 24;
         let (layout, _selectables, _stats) =
-            build_layout_for_height(app.core.tree_mut(), &[], height, 80);
+            build_layout_for_height(app.core.tree_mut(), &[], height, 80, None);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of

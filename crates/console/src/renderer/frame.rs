@@ -78,3 +78,36 @@ impl FrameOutput for StyledFrame {
         Ok(())
     }
 }
+
+/// Captures a projected pane row, using the ordinary left margin as its origin.
+pub(crate) struct PaneRow {
+    columns: u16,
+    pub spans: Vec<StyledContent<String>>,
+}
+
+impl PaneRow {
+    pub fn new(columns: u16) -> Self {
+        Self {
+            columns,
+            spans: Vec::new(),
+        }
+    }
+}
+
+impl FrameOutput for PaneRow {
+    fn print_spans(
+        &mut self,
+        col: u16,
+        _row: u16,
+        spans: &[StyledContent<String>],
+    ) -> io::Result<()> {
+        self.spans.clear();
+        let indent = col.saturating_sub(2).min(self.columns.saturating_sub(1));
+        if indent > 0 {
+            self.spans
+                .push(ContentStyle::new().apply(" ".repeat(usize::from(indent))));
+        }
+        self.spans.extend_from_slice(spans);
+        Ok(())
+    }
+}

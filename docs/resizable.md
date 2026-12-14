@@ -38,8 +38,27 @@ lets each panel scroll its own overflow.
 
 The shadcn/ui recipe supports arbitrary panel groups and additional options.
 Mikui's bounded API covers two panes with percentage sizing. Automatic
-persistence, collapsible panels, multiple dividers in a group, and native
-WGPU or Console projections are outside this delivery.
+persistence, collapsible panels, and multiple dividers in a group are outside
+this scope. The native WGPU projection is tracked in #583.
 
 Both orientations are available in the normal
 [web showcase](../examples/web-showcase/README.md).
+
+## Console
+
+Use `ConsoleResizable::new(model, rows, primary, secondary)` with the Console
+`Mikui` entry point. Each pane accepts a component subtree. The row count is a
+preferred height, including the divider row in a vertical split. Console
+rounds the model's percentages to terminal cells, then clips content to each
+pane. Child nodes and edited values survive divider and terminal resizes.
+
+- Select the divider with the ordinary Console navigation keys. A side-by-side
+  split takes Left and Right when focused. A stacked split takes Up and Down.
+  The other axis moves focus to the neighboring controls. Home and End reach
+  the effective bounds from both panels.
+- `.on_resize(callback)` runs after each keyboard change to the shares. A
+  terminal resize reflows the panes with the existing shares. Hosts with tree
+  access can read the shares with `ConsoleResizable::sizes(tree, node)`.
+- Dividers use the same frame output in `run()` and `run_retained()`. Run
+  `cargo run --locked -p console-showcase --bin console-showcase -- --resizable`
+  for both orientations and an editable pane.
