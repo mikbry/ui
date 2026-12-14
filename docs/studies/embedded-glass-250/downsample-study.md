@@ -238,13 +238,13 @@ cargo test --release --locked -p mikui-wgpu --features gpu-tests --lib compare_d
 for run in 1 2 3; do
   cargo test --release --locked -p mikui-wgpu --features gpu-tests --lib profile_downsample_host_glass -- --ignored --nocapture --test-threads=1 > "timing-$run.log" 2>&1
 done
-python3 docs/studies/embedded-glass-250/summarize-downsample.py --output docs/studies/embedded-glass-250 quality.log timing-1.log timing-2.log timing-3.log
+python3 docs/studies/embedded-glass-250/summarize-downsample.py --output target/downsample-reproduced quality.log timing-1.log timing-2.log timing-3.log
 ```
 
 The [normalizer](summarize-downsample.py) rejects incomplete/duplicate matrices,
 missing/duplicate frames, unsuccessful experiments, changed quality limits,
 incorrect alternating order, invalid GPU intervals and incorrect scratch
-accounting. It preserves all samples in [downsample-raw.json.gz](downsample-raw.json.gz)
+accounting. It preserves all samples in [the archived raw artifact](https://github.com/mikbry/ui/blob/ebf7fa6acc1fea1c1aeffb9cee30d3f72e02c5b4/docs/studies/embedded-glass-250/downsample-raw.json.gz)
 and produces [downsample-summary.json](downsample-summary.json) with region metrics, cold/warm timing summaries and
 explicit decision flags. The summary records the SHA-256 of the decompressed
 raw JSON. No build paths or nonpublic refs are needed to reproduce this study.
@@ -253,10 +253,12 @@ combination) and 9,858 Metal timing intervals. The
 [validation manifest](downsample-validation.json) records commands, result
 totals, source/log hashes and the separate pre-existing Clippy failures.
 
-Regenerate the summary from the included raw measurements without GPU access:
+Regenerate the summary from the archived raw measurements without GPU access:
 
 ```sh
-python3 docs/studies/embedded-glass-250/summarize-downsample.py --from-raw docs/studies/embedded-glass-250/downsample-raw.json.gz --output target/downsample-reproduced
+mkdir -p target/embedded-glass-250
+git show ebf7fa6acc1fea1c1aeffb9cee30d3f72e02c5b4:docs/studies/embedded-glass-250/downsample-raw.json.gz > target/embedded-glass-250/downsample-raw.json.gz
+python3 docs/studies/embedded-glass-250/summarize-downsample.py --from-raw target/embedded-glass-250/downsample-raw.json.gz --output target/downsample-reproduced
 ```
 
 Local verification reproduced both artifacts byte-for-byte from the raw gzip,
