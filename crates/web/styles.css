@@ -12,6 +12,31 @@
    instead of drifting from it independently; `crates/web/src/lib.rs`'s
    `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
 @layer mikui-defaults {
+  :where(.kbd, .kbd-group) {
+    display: inline-flex;
+    width: fit-content;
+    align-items: center;
+    gap: 0.25rem;
+    pointer-events: none;
+    user-select: none;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+
+  :where(.kbd) {
+    box-sizing: border-box;
+    justify-content: center;
+    height: 1.25rem;
+    min-width: 1.25rem;
+    padding-inline: 0.25rem;
+    border-radius: var(--radius-sm, 0.25rem);
+    background-color: var(--muted, oklch(0.97 0 0));
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+  }
+
   /* #534: `color-scheme` was never declared anywhere in this file, so a
      page rendering the dark theme (`.dark` on `<body>`, `WebApp`'s own
      toggle — see `:where(.dark .text-field)` below) still got the

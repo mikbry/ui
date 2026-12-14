@@ -653,6 +653,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "alert" => {
             render_alert(node, props, document)?
         }
+        NodeKind::Custom { type_name, props }
+            if matches!(type_name.as_str(), "kbd" | "kbd_group") =>
+        {
+            render_kbd(node, props, type_name == "kbd_group", document)?
+        }
         NodeKind::Custom { type_name, props } if type_name == "progress" => {
             progress::render(node, props, document)?
         }
@@ -818,6 +823,11 @@ fn render_node(
     // real role/attributes the renderer already set. Built-in nodes use
     // the shared semantics, except Aspect Ratio's plain layout Views.
     let apply_generic_aria = match &node.kind {
+        // Native accessibility uses the static-text hint. The semantic kbd
+        // already exposes its text and must not gain even tabindex="-1".
+        NodeKind::Custom { type_name, .. } if matches!(type_name.as_str(), "kbd" | "kbd_group") => {
+            false
+        }
         // Keep native progress semantics, including no tabindex even on click.
         NodeKind::Custom { type_name, .. } if type_name == "progress" => false,
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
@@ -1823,6 +1833,38 @@ mod merge_style_tests {
             "color: red;   opacity:0.5;"
         );
     }
+}
+
+fn render_kbd(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    group: bool,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    use mikui_core::components::kbd;
+    let slot = if group { "kbd-group" } else { "kbd" };
+    let el = document.create_element("kbd")?;
+    el.set_attribute("data-slot", slot)?;
+    el.set_class_name(format!("{slot} {}", node.class.raw()).trim_end());
+    if !group {
+        el.set_text_content(kbd::labels(props).next());
+        return Ok(el);
+    }
+    for (index, label) in kbd::labels(props).enumerate() {
+        if index > 0 {
+            if let Some(separator) = kbd::separator(props) {
+                let span = document.create_element("span")?;
+                span.set_text_content(Some(separator));
+                el.append_child(&span)?;
+            }
+        }
+        let cap = document.create_element("kbd")?;
+        cap.set_attribute("data-slot", "kbd")?;
+        cap.set_class_name("kbd");
+        cap.set_text_content(Some(label));
+        el.append_child(&cap)?;
+    }
+    Ok(el)
 }
 
 /// Render a `"badge"` `NodeKind::Custom` node (#580) as a `<span>` carrying

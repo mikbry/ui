@@ -1206,6 +1206,16 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(24.0);
             return Measured::new(track_width + label_width, height);
         }
+        if matches!(type_name, "kbd" | "kbd_group") {
+            let size = crate::components::kbd::layout(
+                props,
+                self.theme,
+                self.text_system,
+                self.text_faces().for_weight(FontWeight::Medium),
+                |_, _, _, _, _| {},
+            );
+            return Measured::new(size.width, size.height);
+        }
         if type_name == "badge" {
             // #654: real-glyph-measured label width/height, against the
             // same `size`-resolved `WgpuTheme::badge_label_metrics`
@@ -3237,9 +3247,19 @@ fn walk_node_dispatch(
             let content_origin = layout.geometry.custom_content_origin(node.id);
             let inherited_colors =
                 content_origin.map(|_| (ctx.current_foreground, ctx.current_background));
+            // Keycaps use the medium face for every run, including separators.
+            // Give the renderer the same face that measured this chord.
+            let regular = ctx.slug_font_id;
+            if matches!(type_name.as_str(), "kbd" | "kbd_group") {
+                ctx.slug_font_id = layout
+                    .text_measure
+                    .text_faces()
+                    .for_weight(FontWeight::Medium);
+            }
             let outcome = ctx
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;
+            ctx.slug_font_id = regular;
             if matches!(outcome, WgpuRenderOutcome::RecurseChildren) {
                 let content_x = if let Some(origin) = content_origin {
                     ctx.cursor_y = origin.y;

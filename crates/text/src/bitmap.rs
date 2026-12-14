@@ -456,7 +456,7 @@ pub fn is_fallback_glyph(bits: &[u8; 7]) -> bool {
 /// [`normalize_bitmap_char`] for how those two still render), the œ/Œ and
 /// æ/Æ ligatures (Latin Extended-A — the only characters from that block
 /// this table needs), Spanish inverted punctuation, guillemets, curly quotes,
-/// and ellipsis. Latin-1 Supplement coverage is exhaustively checked by
+/// ellipsis and common keyboard symbols. Latin-1 Supplement coverage is exhaustively checked by
 /// `latin1_supplement_letters_have_no_fallback_glyph` in this module's
 /// tests, which iterates every codepoint in the block and asserts none of
 /// them render [`FALLBACK_GLYPH`] (after [`normalize_bitmap_char`], which
@@ -468,6 +468,16 @@ pub fn is_fallback_glyph(bits: &[u8; 7]) -> bool {
 #[rustfmt::skip]
 pub fn bitmap_glyph(character: char) -> [u8; 7] {
     match character {
+        // Keyboard legends also used by Slug's per-glyph bitmap fallback.
+        '⌘' => [0b11011, 0b11011, 0b01110, 0b01010, 0b01110, 0b11011, 0b11011],
+        '⇧' => [0b00100, 0b01010, 0b10001, 0b11011, 0b01010, 0b01010, 0b01110],
+        '⌥' => [0b00000, 0b11011, 0b01000, 0b00100, 0b00010, 0b00011, 0b00000],
+        '⌃' => [0b00000, 0b00100, 0b01010, 0b10001, 0b00000, 0b00000, 0b00000],
+        '↵' | '⏎' => [0b00000, 0b00001, 0b00101, 0b01001, 0b11111, 0b01000, 0b00100],
+        '←' => [0b00000, 0b00100, 0b01000, 0b11111, 0b01000, 0b00100, 0b00000],
+        '→' => [0b00000, 0b00100, 0b00010, 0b11111, 0b00010, 0b00100, 0b00000],
+        '↑' => [0b00100, 0b01110, 0b10101, 0b00100, 0b00100, 0b00100, 0b00000],
+        '↓' => [0b00000, 0b00100, 0b00100, 0b00100, 0b10101, 0b01110, 0b00100],
         'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
         'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
         'C' => [0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111],
@@ -764,6 +774,18 @@ pub fn cache_key_for(ch: char, font_size_px: f32) -> GlyphCacheKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_symbols_have_distinct_visible_glyphs() {
+        let mut seen = std::collections::HashSet::new();
+        for ch in "⌘⇧⌥⌃↵←→↑↓".chars() {
+            let bits = bitmap_glyph(normalize_bitmap_char(ch));
+            assert!(
+                !is_fallback_glyph(&bits) && bits != [0; 7] && seen.insert(bits),
+                "{ch}"
+            );
+        }
+    }
 
     #[test]
     fn wrap_text_lines_truncates_and_ellipsizes() {
