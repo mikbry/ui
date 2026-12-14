@@ -1,12 +1,13 @@
 # Primary Button pointer drag smoke (#276)
 
-This is the historical #717 discrepancy capture. The current
-`measure-button-drag.mjs` also checks held re-entry and asserts idle paint
-outside; its default output is `docs/reports/button-drag-276-fixed` so a
-regression run preserves this baseline.
+This is the historical #717 discrepancy capture. The
+[#731 regression run](../button-drag-276-fixed/README.md) checks held
+re-entry and asserts idle paint outside. It measured zero WebGPU drag-out
+difference in both themes.
+Its default output is `target/button-drag-276-fixed/`.
 
 Ran in Chrome 158 at a forced 1280 × 800 CSS-pixel viewport, DPR 1.
-The [measurements](measurements.json) contain 36 samples across all six pane
+The [measurements](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/measurements.json) contain 36 samples across all six pane
 and theme combinations.
 
 This bounds one unmeasured interaction on an already shipped component:
@@ -30,17 +31,41 @@ The full workspace test run passed these existing walker tests.
 
 ## Reproduce
 
-From the repository root, with Node 22+, wasm-pack and Chrome available:
+Use the [#717 harness](https://github.com/mikbry/ui/blob/7e194a0c70ec761d65af234065475d66a47328ab/examples/shadcn-parity/measure-button-drag.mjs)
+and the pre-fix renderer together. The archived `sourceRevision` records
+the checkout before the harness was committed. At #717 the vendored
+shadcn Button used the Tailwind lockfile in `examples/web-showcase`.
+The separate `examples/shadcn-parity/reference` package arrived with #756.
+
+Run from the repository root with Node 22+, Rust with the
+`wasm32-unknown-unknown` target, wasm-pack and WebGPU-capable Chrome.
+The temporary worktree keeps the historical build separate and writes
+the results to `target/button-drag-276/` in the original checkout.
 
 ```sh
-npm ci --prefix examples/web-showcase
-examples/shadcn-parity/build.sh
-node examples/shadcn-parity/measure-button-drag.mjs
+(
+  set -e
+  root=$PWD
+  baseline=$(mktemp -d)
+  git worktree add --detach "$baseline" 7e194a0c70ec761d65af234065475d66a47328ab
+  trap 'git -C "$root" worktree remove "$baseline"' EXIT
+  cd "$baseline"
+  npm ci --prefix examples/web-showcase
+  CARGO_TARGET_DIR="$baseline/target" examples/shadcn-parity/build.sh
+  BUTTON_DRAG_OUT="$root/target/button-drag-276" node --input-type=module -e '
+    await import("./examples/shadcn-parity/measure-button-drag.mjs")
+    process.exit()
+  '
+)
 ```
+
+The historical harness can leave Node waiting on Chrome pipes. The
+explicit exit runs only after the harness finishes writing the report.
+An assertion failure rejects the import and exits nonzero.
 
 `CHROME_BIN` selects another Chrome executable, `CHROME_EXTRA_ARGS` passes
 space-separated browser flags, and `BUTTON_DRAG_OUT` selects the output
-directory. A failed run exits nonzero and records an incomplete result.
+directory. A failed measurement records an incomplete result.
 The existing HTTP/CDP harness is reused without modification.
 
 The intended matrix is light/dark × pinned shadcn DOM/mikui DOM/WebGPU
@@ -87,9 +112,9 @@ WebGPU retains the held fill while the pointer is outside. Pinned shadcn
 and Mikui DOM return to the idle fill during that interval. All panes
 restore idle fill after outside release.
 
-Contact sheets: [shadcn light](shadcn-light.png), [shadcn dark](shadcn-dark.png),
-[Mikui DOM light](mikui-light.png), [Mikui DOM dark](mikui-dark.png),
-[WebGPU light](webgpu-light.png), [WebGPU dark](webgpu-dark.png).
+Contact sheets: [shadcn light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/shadcn-light.png), [shadcn dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/shadcn-dark.png),
+[Mikui DOM light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/mikui-light.png), [Mikui DOM dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/mikui-dark.png),
+[WebGPU light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/webgpu-light.png), [WebGPU dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/webgpu-dark.png).
 
 Native WGPU walker tests passed. No native visual/input capture or console
 measurement was performed.
@@ -100,6 +125,9 @@ are unverified by this smoke. Mobile recipe #711, focus capture #706 and
 Carousel #583 are outside this patch.
 
 ## Local validation
+
+Rerunning #717 in Chrome 158.0.8127.108 reproduced all 36 archived
+samples and all six contact sheets byte for byte.
 
 The [validation manifest](validation.json) records successful commands.
 Full locked workspace tests (including doctests), build, and strict
