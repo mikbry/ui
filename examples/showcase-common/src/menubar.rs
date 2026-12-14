@@ -4,7 +4,11 @@ use mikui_core::headless::TextVariant;
 pub(super) fn showcase() -> Card {
     Card::new().class("p-6").child(
         View::new()
-            .class("flex flex-col items-start gap-4")
+            .class(if cfg!(feature = "web") {
+                "flex flex-col items-start gap-4"
+            } else {
+                "flex flex-col gap-4"
+            })
             .child(Text::new("Menubar").variant(TextVariant::Heading2))
             .child(
                 Menubar::new("Document commands")

@@ -28,26 +28,22 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for args in [&["resizable"][..], &["--check", "resizable"][..]] {
-        let output = run(args);
-        assert!(output.status.success(), "{:?}", output);
-        assert!(output.stderr.is_empty(), "{:?}", output);
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout).trim(),
-            "Component preview ready: resizable"
-        );
+    for id in ["resizable", "data-table", "toast"] {
+        for args in [&[id][..], &["--check", id][..]] {
+            let output = run(args);
+            assert!(output.status.success(), "{output:?}");
+            assert!(output.stderr.is_empty(), "{output:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).trim(),
+                format!("Component preview ready: {id}")
+            );
+        }
     }
-
-    let output = run(&["--check", "toast"]);
-    assert!(output.status.success(), "{:?}", output);
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        "Component preview ready: toast"
-    );
 
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
+    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n"));
     assert!(list
         .split_once("Feedback\n")
         .unwrap()

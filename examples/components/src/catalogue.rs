@@ -17,6 +17,7 @@ pub struct Entry {
 enum Preview {
     Recipe(fn() -> View),
     Resizable,
+    DataTable,
     Toast,
 }
 
@@ -78,6 +79,11 @@ static GROUPS: &[Group] = &[
         entries: &[
             recipe!("badge", "Badge", badges),
             recipe!("table", "Table", table),
+            Entry {
+                id: "data-table",
+                label: "Data Table",
+                preview: Preview::DataTable,
+            },
         ],
     },
     Group {
@@ -116,6 +122,7 @@ pub fn listing() -> String {
 
 pub struct Catalogue {
     body: NodeId,
+    data_table: Option<crate::data_table::Preview>,
     pub toast_mount: Option<NodeId>,
     send: Rc<dyn Fn(Event)>,
     navigation: Vec<(&'static Entry, NodeId)>,
@@ -159,12 +166,22 @@ impl Catalogue {
             core,
             Self {
                 body,
+                data_table: None,
                 toast_mount: None,
                 send,
                 navigation,
                 preview: None,
             },
         ))
+    }
+
+    pub fn sync(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
+        if let Some(table) = self.data_table.as_mut() {
+            if table.sync(app)? {
+                app.request_redraw();
+            }
+        }
+        Ok(())
     }
 
     pub fn select(
@@ -193,6 +210,7 @@ impl Catalogue {
                 .lower_to_tree(tree, content, &registry)?;
             (preview, content)
         };
+        let mut data_table = None;
         let mut toast_mount = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
@@ -201,6 +219,11 @@ impl Catalogue {
                 recipe()
                     .lower_to_tree(core.tree_mut(), content, &registry)
                     .map(|_| ())
+                    .map_err(Into::into)
+            }
+            Preview::DataTable => {
+                crate::data_table::Preview::mount(&mut core.borrow_mut(), content)
+                    .map(|table| data_table = Some(table))
                     .map_err(Into::into)
             }
             Preview::Resizable => crate::resizable::mount(app, content),
@@ -217,6 +240,7 @@ impl Catalogue {
             tree.remove_node(preview);
             return Err(error);
         }
+        self.data_table = data_table;
         self.toast_mount = toast_mount;
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
@@ -323,11 +347,36 @@ mod tests {
         assert!(app.update_frame());
         assert_eq!(app.toast_stack(id).unwrap().stack().active().len(), 3);
 
-        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        let core = Rc::clone(app.core().unwrap());
+        let sidebar_entry = |catalogue: &Catalogue, label: &str| {
+            let (_, node) = catalogue
+                .navigation
+                .iter()
+                .find(|(entry, _)| entry.label == label)
+                .unwrap();
+            let core = core.borrow();
+            let mikui_runtime::NodeKind::Button(button) = &core.tree().get(*node).unwrap().kind
+            else {
+                panic!("expected sidebar button")
+            };
+            core.tree().actions().fire(button.on_press.unwrap());
+            let Event::Select(next) = event.take().unwrap() else {
+                panic!("expected selection")
+            };
+            next
+        };
+        let table = sidebar_entry(&catalogue, "Data Table");
+        assert_eq!(table.id, "data-table");
+        catalogue.select(&mut app, table).unwrap();
         assert!(app.update_frame());
+        assert!(catalogue.data_table.is_some());
+        assert!(catalogue.toast_mount.is_none());
         assert!(app.toast_stack(id).is_none());
-        catalogue.select(&mut app, entry).unwrap();
+        let toast = sidebar_entry(&catalogue, "Toast");
+        assert_eq!(toast.id, entry.id);
+        catalogue.select(&mut app, toast).unwrap();
         assert!(app.update_frame());
+        assert!(catalogue.data_table.is_none());
         crate::toast::show(&mut app, id);
         assert!(!app.update_frame());
         let new_mount = catalogue.toast_mount.unwrap();

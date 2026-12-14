@@ -3910,9 +3910,24 @@ impl WgpuApp {
         None
     }
 
-    /// Move [`WgpuApp::focused_node`] to the next (`shift == false`) or
+    /// Current keyboard location. A retained host can capture it before
+    /// replacing a subtree and restore focus to the corresponding new stop.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn focused_node(&self) -> Option<NodeId> {
+        self.focused_node
+    }
+
+    /// Move keyboard focus to a Tab stop in the current layout. After changing
+    /// the tree, call [`Self::update_frame`] first. Returns whether the host
+    /// needs to redraw. Disabled, unmounted and out-of-scope targets are ignored.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn focus_node(&mut self, node: NodeId) -> bool {
+        self.focus_order().contains(&node) && self.focus_tab_stop(node)
+    }
+
+    /// Move keyboard focus to the next (`shift == false`) or
     /// previous (`shift == true`, i.e. Shift+Tab) entry in
-    /// [`WgpuApp::focus_order`], wrapping at both ends — ordinary browser
+    /// the current focus order, wrapping at both ends — ordinary browser
     /// Tab behavior (#388). Also syncs the tree's own `TextField` focus
     /// (#312): landing on a `TextField` *or* a `"textarea"` `Custom` node
     /// (#581 round 3) focuses it for typing exactly the way a click would
@@ -3929,7 +3944,7 @@ impl WgpuApp {
     /// that re-scrolls the node into view (#388 review follow-up), and
     /// `false` only when even that is a no-op.
     #[cfg(not(target_arch = "wasm32"))]
-    fn apply_tab_press(&mut self, shift: bool) -> bool {
+    pub fn apply_tab_press(&mut self, shift: bool) -> bool {
         // #588: Tab explicitly moves focus — cancel any in-flight keyboard
         // Enter/Space activation press the same way Escape already cancels
         // a mouse press ([`crate::pointer::PointerState::cancel`]), rather
@@ -3967,6 +3982,11 @@ impl WgpuApp {
             };
             order[next]
         };
+        self.focus_tab_stop(new_focus) || armed_changed
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn focus_tab_stop(&mut self, new_focus: NodeId) -> bool {
         if Some(new_focus) == self.focused_node {
             // #388 review follow-up: this is the single-focusable-entry
             // wrap-around case (Tab lands back on the node that's already
@@ -3978,7 +3998,7 @@ impl WgpuApp {
             // changed anything rather than unconditionally returning
             // `false`, so a caller that only redraws on `true` doesn't miss
             // the scroll.
-            return self.scroll_into_view(new_focus) || armed_changed;
+            return self.scroll_into_view(new_focus);
         }
         if self.set_focused_node(Some(new_focus)) {
             // #581 review round 8: closing the select focus just left

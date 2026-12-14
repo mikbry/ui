@@ -367,6 +367,7 @@ Experience Mik/ui across different platforms and languages:
 ```bash
 cargo run -p components -- button
 cargo run -p components -- resizable
+cargo run -p components -- data-table
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
@@ -383,12 +384,20 @@ while focus is inside the showcase. Escape, the close button, and a click on
 the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
+
+Open **Data display → Data Table** with Enter. Press Esc to return to the
+showcase. The `--data-table` shortcut opens the same preview directly.
+
 ```bash
-cargo run --bin console-showcase
+cargo run -p console-showcase --bin console-showcase
+cargo run -p console-showcase --bin console-showcase -- --data-table
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
+
+Choose **Components → Data Table** in the [web showcase](examples/web-showcase/README.md).
+
 ```bash
 cd examples/web-showcase
 wasm-pack build --target web
