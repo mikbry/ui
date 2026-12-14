@@ -28,7 +28,14 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for id in ["resizable", "data-table", "menubar", "progress", "toast"] {
+    for id in [
+        "resizable",
+        "data-table",
+        "menubar",
+        "native-select",
+        "progress",
+        "toast",
+    ] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{output:?}");
@@ -46,6 +53,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     assert!(list.contains("Data display\n  badge\n  table\n  data-table\n"));
     for (group, id) in [
         ("Actions\n", "  menubar"),
+        ("Inputs\n", "  native-select"),
         ("Layout\n", "  resizable"),
         ("Feedback\n", "  progress"),
         ("Feedback\n", "  toast"),

@@ -29,6 +29,18 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Native Select
+
+The [shared Native Select recipe](../shadcn-parity/README.md#native-select)
+shows a required **Fruit** picker with two groups, a small **Delivery** picker
+and a disabled **Region** picker. The prompt has an empty value. Type
+`p` on the focused Fruit control to skip disabled Pear and select Plum.
+After building the showcase, run the trusted Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --native-select
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.

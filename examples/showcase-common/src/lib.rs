@@ -2,8 +2,10 @@
 mod combobox;
 pub mod data_table;
 mod menubar;
+mod native_select;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
+pub use native_select::native_select_examples;
 
 use mikui::prelude::*;
 use mikui_core::components::{
@@ -36,10 +38,21 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        match section {
+        let previews = match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
-        }
+        };
+        // Preserve the existing Menubar to Data Table focus order.
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews.child(
+            Card::new().class("p-6").child(
+                View::new()
+                    .class("flex flex-col gap-4")
+                    .child(Text::new("Native Select").variant(TextVariant::Heading2))
+                    .child(native_select_examples()),
+            ),
+        );
+        previews
     }
 }
 
@@ -721,7 +734,7 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 1);
+        assert_eq!(group.children.len(), 2);
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(

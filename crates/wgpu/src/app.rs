@@ -4519,28 +4519,33 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let highlighted = {
+        let (trigger_height, highlighted) = {
+            use mikui_core::components::select::{rows, Row};
             let core_ref = core.borrow();
-            match core_ref.tree().get(select_id).map(|node| &node.kind) {
-                Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
-                    let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-                    if !open {
-                        return false;
-                    }
-                    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0);
-                    props
-                        .get("highlighted")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(selected)
-                }
-                _ => return false,
+            let Some(NodeKind::Custom { type_name, props }) =
+                core_ref.tree().get(select_id).map(|node| &node.kind)
+            else {
+                return false;
+            };
+            if type_name != "select" || props["open"] != true {
+                return false;
             }
+            let highlight = props["highlighted"]
+                .as_u64()
+                .or_else(|| props["selected"].as_u64())
+                .unwrap_or_default() as usize;
+            let Some(row) = rows(props)
+                .position(|row| matches!(row, Row::Option { index, .. } if index == highlight))
+            else {
+                return false;
+            };
+            (crate::components::select::trigger_height(props), row)
         };
         let option_rect = crate::types::Rect::new(
             crate::types::Point::new(
                 select_rect.origin.x,
                 select_rect.origin.y
-                    + crate::components::SELECT_TRIGGER_HEIGHT_PX
+                    + trigger_height
                     + highlighted as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
             ),
             Size::new(
@@ -4907,33 +4912,20 @@ impl WgpuApp {
                 }
                 _ => return false,
             },
-            "select" => match physical_key {
-                PhysicalKey::Code(KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
-                    if !repeat =>
-                {
-                    if is_open {
-                        mikui_core::components::select::confirm(
-                            core.borrow_mut().tree_mut(),
-                            focused,
-                        )
-                    } else {
-                        mikui_core::components::select::open(core.borrow_mut().tree_mut(), focused)
-                    }
-                }
-                PhysicalKey::Code(KeyCode::ArrowDown) => {
-                    mikui_core::components::select::highlight_next(
-                        core.borrow_mut().tree_mut(),
-                        focused,
-                    )
-                }
-                PhysicalKey::Code(KeyCode::ArrowUp) => {
-                    mikui_core::components::select::highlight_previous(
-                        core.borrow_mut().tree_mut(),
-                        focused,
-                    )
-                }
-                _ => return false,
-            },
+            "select" => {
+                let key =
+                    match physical_key {
+                        PhysicalKey::Code(
+                            KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter,
+                        ) if !repeat => "Enter",
+                        PhysicalKey::Code(KeyCode::ArrowDown) => "ArrowDown",
+                        PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
+                        PhysicalKey::Code(KeyCode::Home) if is_open => "Home",
+                        PhysicalKey::Code(KeyCode::End) if is_open => "End",
+                        _ => return false,
+                    };
+                mikui_core::components::select::key_down(core.borrow_mut().tree_mut(), focused, key)
+            }
             _ => return false,
         };
         if let Some(action_id) = action_id {
@@ -9732,6 +9724,59 @@ mod tests {
         assert_eq!(selected(&app), 2);
         assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Home), false));
         assert_eq!(selected(&app), 0);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_select_headings_and_disabled_rows_are_inert_in_the_retained_list() {
+        use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = Rc::clone(&seen);
+        let core = CoreMikui::new().child(
+            Select::native("Fruit")
+                .small(true)
+                .placeholder("Choose")
+                .group(
+                    "Orchard",
+                    [
+                        SelectOption::new("a", "Apple"),
+                        SelectOption::new("p", "Pear").disabled(true),
+                    ],
+                )
+                .group("Citrus", [SelectOption::new("o", "Orange")])
+                .on_change(move |i| record.borrow_mut().push(i)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+        let key = |app: &mut WgpuApp, code| {
+            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(code), false))
+        };
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::End);
+        assert!(app.apply_escape_press());
+        assert_eq!(app.focused_node, Some(id));
+        assert!(seen.borrow().is_empty());
+        key(&mut app, KeyCode::ArrowDown);
+        let rect = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == id)
+            .unwrap()
+            .rect;
+        assert_eq!(rect.size.height, 32.0 + 5.0 * 32.0);
+        for row in [0, 2, 3, 4] {
+            let point =
+                crate::types::Point::new(rect.center().x, rect.origin.y + 48.0 + row as f32 * 32.0);
+            app.handle_mouse_press(point, std::time::Instant::now());
+            app.handle_mouse_release(point);
+            assert_eq!(app.select_is_open(id), row != 4);
+        }
+        assert_eq!(*seen.borrow(), [2]);
+        assert_eq!(app.focused_node, Some(id));
     }
 
     /// #581 review round 3: a focused, closed `select` opens on

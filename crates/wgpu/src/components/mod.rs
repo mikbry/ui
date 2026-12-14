@@ -103,7 +103,7 @@ pub(crate) mod input_toast_chrome_tests;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
-mod select;
+pub(crate) mod select;
 mod skeleton;
 // `pub(crate)`, not private: `walker.rs`'s own test for the real `Card`
 // node's elevation shadow (#481) needs `shadow::layer_count_for` to compute

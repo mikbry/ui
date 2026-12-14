@@ -191,7 +191,7 @@ impl KeyboardActivation {
     }
 }
 use crate::theme::WgpuTheme;
-use crate::types::{rect_contains, rect_contains_rounded, Point, Rect, Size};
+use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
 use crate::walker::HitTestEntry;
 
 /// Pointer-state machine. One instance owned by `WgpuApp`; updated each
@@ -576,27 +576,27 @@ pub fn dispatch_custom_click(
         // `"radio_group"`'s own vertical-stack resolution above, just
         // offset past the trigger.
         "select" => {
-            let trigger_bottom = hit_rect.origin.y + crate::components::SELECT_TRIGGER_HEIGHT_PX;
+            use mikui_core::components::select::{self, Row};
+            let NodeKind::Custom { props, .. } = &tree.get(node)?.kind else {
+                return None;
+            };
+            let trigger_bottom =
+                hit_rect.origin.y + crate::components::select::trigger_height(props);
             if cursor.y < trigger_bottom {
-                mikui_core::components::select::toggle(tree, node)
+                select::toggle(tree, node)
             } else {
-                let option_count = match tree.get(node).map(|n| &n.kind) {
-                    Some(NodeKind::Custom { props, .. }) => props
-                        .get("options")
-                        .and_then(|v| v.as_array())
-                        .map(|a| a.len())
-                        .unwrap_or(0),
-                    _ => 0,
-                };
-                let list_rect = Rect::new(
-                    Point::new(hit_rect.origin.x, trigger_bottom),
-                    Size::new(
-                        hit_rect.size.width,
-                        (hit_rect.origin.y + hit_rect.size.height - trigger_bottom).max(0.0),
-                    ),
-                );
-                let index = row_index_at(list_rect, cursor.y, option_count);
-                mikui_core::components::select::select(tree, node, index)
+                let row = ((cursor.y - trigger_bottom)
+                    / crate::components::SELECT_OPTION_ROW_HEIGHT_PX)
+                    as usize;
+                let target = select::rows(props).nth(row);
+                match target {
+                    Some(Row::Option {
+                        index,
+                        disabled: false,
+                        ..
+                    }) if props["open"] == true => select::select(tree, node, index),
+                    _ => None,
+                }
             }
         }
         // #580/#598: click-to-position for a `Slider` — the only

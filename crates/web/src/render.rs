@@ -3571,15 +3571,16 @@ fn render_select(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let options: Vec<String> = props
-        .get("options")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
-    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let disabled = props
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    use mikui_core::components::select::{self, Row};
+    let native = props["option_meta"].is_array();
+    let selected = select::selected_index(props);
+    let default = if native {
+        props["default_selected"].as_u64().map(|i| i as usize)
+    } else {
+        selected
+    };
+    let disabled = props["disabled"] == true;
+    let placeholder = props["placeholder"].as_str();
 
     let select = document
         .create_element("select")?
@@ -3592,54 +3593,158 @@ fn render_select(
     select.set_class_name(&class);
     select.set_disabled(disabled);
 
-    for (index, option) in options.iter().enumerate() {
-        let option_el = document
+    select.set_required(props["required"] == true);
+    if let Some(name) = props["name"].as_str() {
+        select.set_name(name);
+    }
+    if let Some(label) = props["label"].as_str() {
+        select.set_attribute("aria-label", label)?;
+    }
+    if let Some(prompt) = placeholder {
+        let option = document
             .create_element("option")?
             .dyn_into::<web_sys::HtmlOptionElement>()?;
-        option_el.set_value(&index.to_string());
-        option_el.set_text(option);
-        option_el.set_selected(index == selected);
-        select.append_child(&option_el)?;
+        option.set_attribute("data-slot", "native-select-option")?;
+        option.set_value("");
+        option.set_text(prompt);
+        option.set_disabled(true);
+        option.set_default_selected(default.is_none());
+        option.set_selected(selected.is_none());
+        select.append_child(&option)?;
+    }
+
+    let mut group = None;
+    for row in select::rows(props) {
+        match row {
+            Row::Group(label) => {
+                let element = document.create_element("optgroup")?;
+                element.set_attribute("label", label)?;
+                element.set_attribute("data-slot", "native-select-optgroup")?;
+                select.append_child(&element)?;
+                group = Some(element);
+            }
+            Row::Option {
+                index,
+                label,
+                disabled,
+            } => {
+                let option = document
+                    .create_element("option")?
+                    .dyn_into::<web_sys::HtmlOptionElement>()?;
+                let meta = &props["option_meta"][index];
+                if native {
+                    option.set_attribute("data-slot", "native-select-option")?;
+                }
+                if meta["group"].is_null() {
+                    group = None;
+                }
+                if let Some(value) = meta["value"].as_str() {
+                    option.set_value(value);
+                } else {
+                    option.set_value(&index.to_string());
+                }
+                option.set_text(label);
+                option.set_disabled(disabled);
+                option.set_default_selected(default == Some(index));
+                option.set_selected(selected == Some(index));
+                group
+                    .as_ref()
+                    .unwrap_or(select.as_ref())
+                    .append_child(&option)?;
+            }
+        }
     }
 
     if !disabled {
         let owner = Rc::clone(owner);
-        let node_index = id.index();
-        let node_generation = id.generation();
+        let offset = i32::from(placeholder.is_some());
+        // A form may only become an ancestor after the tree is mounted.
+        let mut reset_listener = None;
         let onchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            let Some(target) = event.target() else {
+            let Some(target) = event
+                .target()
+                .and_then(|el| el.dyn_into::<web_sys::HtmlSelectElement>().ok())
+            else {
                 return;
             };
-            let Ok(target) = target.dyn_into::<web_sys::HtmlSelectElement>() else {
+            if target.disabled() {
                 return;
+            }
+            if native && reset_listener.is_none() {
+                if let Ok(Some(form)) = target.closest("form") {
+                    reset_listener = select_reset_listener(&owner, id, &form).ok();
+                }
+            }
+            // selectedIndex counts options (including the prompt), never
+            // optgroups. Form values are opaque, even when they look numeric.
+            let action = {
+                let Ok(mut tree) = owner.try_borrow_mut() else {
+                    return;
+                };
+                let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind)
+                else {
+                    return;
+                };
+                let index = usize::try_from(target.selected_index() - offset).ok();
+                let Some(index) = index.filter(|&i| {
+                    props["options"].get(i).is_some() && props["option_meta"][i]["disabled"] != true
+                }) else {
+                    target.set_selected_index(
+                        select::selected_index(props).map_or(offset - 1, |i| i as i32 + offset),
+                    );
+                    return;
+                };
+                select::select(&mut tree, id, index)
             };
-            let Ok(index) = target.value().parse::<usize>() else {
-                return;
-            };
-            sync_select(&owner, node_index, node_generation, index);
+            if let Some(action) = action {
+                fire_action(&owner, action.index(), action.generation());
+            }
         }) as Box<dyn FnMut(_)>);
-        select.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-        windowed::keep_listener(onchange);
+        windowed::listen_for_element(&select, &select, "change", false, onchange)?;
     }
 
-    Ok(select.into())
+    if !native {
+        return Ok(select.into());
+    }
+    select.set_attribute("data-slot", "native-select")?;
+    select.set_attribute(
+        "data-size",
+        if props["small"] == true {
+            "sm"
+        } else {
+            "default"
+        },
+    )?;
+    let wrapper = document.create_element("div")?;
+    wrapper.set_attribute("data-slot", "native-select-wrapper")?;
+    wrapper.append_child(&select)?;
+    let icon = document.create_element("span")?;
+    icon.set_attribute("data-slot", "native-select-icon")?;
+    icon.set_attribute("aria-hidden", "true")?;
+    wrapper.append_child(&icon)?;
+    Ok(wrapper)
 }
 
-/// Drive `mikui_core::components::select::select` for the `"select"`
-/// node at `(index, generation)` in `owner`, then fire whichever action
-/// it returns — the `onchange` half of [`render_select`]'s write-back,
-/// mirroring [`sync_radio_group`].
-fn sync_select(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32, option_index: usize) {
-    let id = NodeId::from_raw(index, generation);
-    let action = mikui_core::components::select::select(&mut owner.borrow_mut(), id, option_index);
-    let Some(action_id) = action else {
-        return;
-    };
-    let mut ctx = owner.borrow().actions().fire(action_id);
-    if ctx.is_dirty() {
-        owner.borrow_mut().mark_dirty();
-    }
-    ctx.drain_emitted();
+fn select_reset_listener(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    form: &Element,
+) -> Result<windowed::AttachedListener, JsValue> {
+    let owner = Rc::downgrade(owner);
+    let reset = Closure::wrap(Box::new(move |event: web_sys::Event| {
+        let owner = owner.clone();
+        // Wait for the cancelable reset event to finish. A form reset
+        // changes the selected option without dispatching a change event.
+        let restore = Closure::once_into_js(move || {
+            if !event.default_prevented() {
+                if let Some(tree) = owner.upgrade() {
+                    mikui_core::components::select::reset(&mut tree.borrow_mut(), id);
+                }
+            }
+        });
+        crate::utils::window().queue_microtask(restore.unchecked_ref());
+    }) as Box<dyn FnMut(_)>);
+    windowed::AttachedListener::attach(form, "reset", false, reset)
 }
 
 /// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real
