@@ -48,7 +48,10 @@
 use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
-use mikui_runtime::{access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId};
+use mikui_runtime::{
+    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId, NodeKind,
+    TextVariant,
+};
 
 pub mod native;
 
@@ -142,7 +145,43 @@ pub fn compute_accessibility_tree(tree: &AppTree, layout: &LayoutResult) -> Acce
             visit(tree, layout, child, None, &mut out, &mut focus_counter);
         }
     }
+    associate_checkbox_labels(tree, &mut out);
     out
+}
+
+fn associate_checkbox_labels(tree: &AppTree, access: &mut AccessTree) {
+    // Resolve only included labels, in document order, regardless of which
+    // sibling came first. Rebuild names each walk so hidden labels disappear.
+    let mut labels = HashMap::<&str, String>::new();
+    for &id in &access.order {
+        let Some(NodeKind::Text(text)) = tree.get(id).map(|node| &node.kind) else {
+            continue;
+        };
+        if text.variant == TextVariant::Label && !text.content.trim().is_empty() {
+            if let Some(token) = text.for_id.as_deref().filter(|s| !s.is_empty()) {
+                labels
+                    .entry(token)
+                    .and_modify(|name| name.push(' '))
+                    .or_default()
+                    .push_str(text.content.trim());
+            }
+        }
+    }
+    if labels.is_empty() {
+        return;
+    }
+    for node in access
+        .nodes
+        .values_mut()
+        .filter(|node| matches!(node.role, AccessRole::Checkbox(_)) && node.name.is_none())
+    {
+        if let Some(NodeKind::Custom { props, .. }) = tree.get(node.id).map(|node| &node.kind) {
+            node.name = props["id"]
+                .as_str()
+                .and_then(|token| labels.get(token))
+                .cloned();
+        }
+    }
 }
 
 /// Visit `id` and its descendants, pre-order. Returns `true` if `id` got
@@ -343,6 +382,7 @@ fn resolve_aria_attributes(
         // explicit `role="text"` is non-standard ARIA.
         AccessRole::StaticText => None,
         AccessRole::Button => Some("button"),
+        AccessRole::Checkbox(_) => Some("checkbox"),
         AccessRole::Navigation => Some("navigation"),
         AccessRole::Link => Some("link"),
         AccessRole::TextField => Some("textbox"),
@@ -651,6 +691,43 @@ mod tests {
             .push_button(view, "Save", ButtonVariant::Primary, "", Some(action))
             .unwrap();
         (tree, view, text, button)
+    }
+
+    #[test]
+    fn checkbox_names_follow_only_included_labels_with_the_matching_token() {
+        use mikui_runtime::{AccessChecked, StyleClass};
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let label = |tree: &mut AppTree, text: &str, token: &str| {
+            tree.push_text_with_for_id_unchecked(
+                root,
+                text,
+                TextVariant::Label,
+                StyleClass::default(),
+                Some(token.to_owned()),
+            )
+        };
+        let first = label(&mut tree, "Email", "alerts");
+        label(&mut tree, "Unrelated", "other");
+        let control = tree
+            .push_custom(root, "checkbox", serde_json::json!({"id":"alerts"}), "")
+            .unwrap();
+        let last = label(&mut tree, "alerts", "alerts");
+        let project = |tree: &AppTree| {
+            let layout = compute_layout(tree, Size::new(400.0, 300.0), &FakeMeasure);
+            let access = compute_accessibility_tree(tree, &layout);
+            access.get(control).unwrap().clone()
+        };
+        let node = project(&tree);
+        assert_eq!(node.name.as_deref(), Some("Email alerts"));
+        assert_eq!(node.focus_order, Some(0));
+        assert_eq!(node.role, AccessRole::Checkbox(AccessChecked::Unchecked));
+        assert_eq!(aria_attributes(&node).role, Some("checkbox"));
+        tree.set_text(first, "Push");
+        tree.set_class(last, "hidden").unwrap();
+        assert_eq!(project(&tree).name.as_deref(), Some("Push"));
+        tree.remove_node(first).unwrap();
+        assert_eq!(project(&tree).name, None);
     }
 
     #[test]

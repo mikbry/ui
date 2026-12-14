@@ -81,7 +81,8 @@ pub use props::{
     TextVariant, TextVariantParseError,
 };
 pub use semantics::{
-    access_semantics, custom_has_explicit_access_hint, AccessAction, AccessRole, AccessSemantics,
+    access_semantics, custom_has_explicit_access_hint, AccessAction, AccessChecked, AccessRole,
+    AccessSemantics,
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,

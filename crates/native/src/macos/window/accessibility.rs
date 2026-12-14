@@ -14,10 +14,12 @@ use std::sync::OnceLock;
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     static NSAccessibilityButtonRole: Id;
+    static NSAccessibilityCheckBoxRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
+    static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
     fn NSAccessibilityFrameInView(view: Id, frame: NSRect) -> NSRect;
     fn NSAccessibilityPostNotification(target: Id, notification: Id);
@@ -41,12 +43,24 @@ pub enum AccessibilityRole {
     Group,
     StaticText,
     Button,
+    /// `None` represents the mixed state.
+    Checkbox {
+        checked: Option<bool>,
+    },
     Navigation,
-    Disclosure { expanded: bool },
-    Link { current: bool },
+    Disclosure {
+        expanded: bool,
+    },
+    Link {
+        current: bool,
+    },
 }
 
 impl AccessibilityRole {
+    fn checkbox_value_changed(self, next: Self) -> bool {
+        matches!((self, next), (Self::Checkbox { checked: before }, Self::Checkbox { checked: after }) if before != after)
+    }
+
     fn is_container(self) -> bool {
         matches!(self, Self::Group | Self::Navigation)
     }
@@ -316,6 +330,13 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
         AccessibilityAction::Focus
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
+    } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr()) {
+        // A checkbox's cached AX value can only change through publication.
+        return to_objc_bool(with_element(object, |_, state, id| {
+            state.nodes.iter().any(|node| {
+                node.id == id && !matches!(node.role, AccessibilityRole::Checkbox { .. })
+            })
+        }));
     } else {
         return to_objc_bool(true);
     };
@@ -593,12 +614,22 @@ impl<'window> AccessibilityAttachment<'window> {
                         NSAccessibilityGroupRole
                     }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
+                    AccessibilityRole::Checkbox { .. } => NSAccessibilityCheckBoxRole,
                     AccessibilityRole::Button | AccessibilityRole::Disclosure { .. } => {
                         NSAccessibilityButtonRole
                     }
                     AccessibilityRole::Link { .. } => NSAccessibilityLinkRole,
                 };
                 send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
+                if let AccessibilityRole::Checkbox { checked } = node.role {
+                    // AX uses numeric 0/1/2 for off/on/mixed.
+                    let value: Id = send1(
+                        class("NSNumber"),
+                        sel("numberWithInt:"),
+                        checked.map_or(2, i32::from),
+                    );
+                    send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
+                }
                 if node.role == AccessibilityRole::Navigation {
                     send1::<_, ()>(
                         object,
@@ -676,6 +707,15 @@ impl<'window> AccessibilityAttachment<'window> {
         state.nodes = nodes;
         state.focus = focus;
         state.geometry = Some(ticket.geometry);
+        let changed_values: Vec<_> = state
+            .announced
+            .iter()
+            .filter_map(|node| {
+                node.role
+                    .checkbox_value_changed(*roles.get(&node.id)?)
+                    .then_some(node.id)
+            })
+            .collect();
         let layout_changed = state.announce_layout();
         drop(state);
         if layout_changed {
@@ -683,7 +723,20 @@ impl<'window> AccessibilityAttachment<'window> {
                 NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification)
             };
         }
-        let current = self.review(&ticket);
+        let mut current = self.review(&ticket);
+        for id in changed_values {
+            if !current {
+                break;
+            }
+            let target = {
+                let state = self.publication.state.borrow();
+                Element(unsafe { send0(state.elements[&id].0, sel("retain")) })
+            };
+            unsafe {
+                NSAccessibilityPostNotification(target.0, NSAccessibilityValueChangedNotification)
+            };
+            current = self.review(&ticket);
+        }
         if current {
             let focus_notification = {
                 let mut state = self.publication.state.borrow_mut();
@@ -727,6 +780,22 @@ impl Drop for AccessibilityAttachment<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_transition_between_checkbox_values_needs_a_value_notification() {
+        let mixed = AccessibilityRole::Checkbox { checked: None };
+        let on = AccessibilityRole::Checkbox {
+            checked: Some(true),
+        };
+        let off = AccessibilityRole::Checkbox {
+            checked: Some(false),
+        };
+        assert!(mixed.checkbox_value_changed(on));
+        assert!(on.checkbox_value_changed(off));
+        assert!(off.checkbox_value_changed(mixed));
+        assert!(!on.checkbox_value_changed(on));
+        assert!(!AccessibilityRole::Button.checkbox_value_changed(on));
+    }
 
     #[test]
     fn unchanged_layout_and_focus_are_announced_once_after_an_empty_turn() {
