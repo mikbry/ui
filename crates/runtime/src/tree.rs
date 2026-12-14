@@ -352,9 +352,8 @@ pub struct TextFieldProps {
     /// `TextField`'s `Component::id()` override returns (#564) — one
     /// value, not two separate concepts. `None` renders no `id` attribute
     /// at all (`mikui-web`'s `render_text_field` never calls `set_id`).
-    /// `mikui-wgpu`/`mikui-console` have no DOM to attach it to, so they
-    /// carry the field but never read it — a documented no-op, not a
-    /// missing capability, per the cross-platform parity gate (#51 §2).
+    /// The retained accessibility tree uses the same token to resolve
+    /// the field's name from included labels.
     #[serde(default)]
     pub id: Option<String>,
 }
