@@ -18,7 +18,7 @@ pub struct AppKitWindowId(isize);
 pub struct AppKitInputSessionId(u64);
 
 impl AppKitInputSessionId {
-    fn next() -> Self {
+    pub(super) fn next() -> Self {
         // Only the AppKit main thread can create or use an input attachment.
         thread_local! {
             static NEXT: Cell<u64> = const { Cell::new(1) };
@@ -39,6 +39,10 @@ impl AppKitInputSessionId {
 pub struct AppKitModifiers(usize);
 
 impl AppKitModifiers {
+    pub(super) fn from_bits(bits: usize) -> Self {
+        Self(bits)
+    }
+
     /// The original `NSEventModifierFlags`, including device-specific flags.
     pub fn bits(self) -> usize {
         self.0
@@ -115,6 +119,7 @@ pub struct AppKitInputSnapshot {
     session: AppKitInputSessionId,
     modifiers: AppKitModifiers,
     input: AppKitInput,
+    text_key_continuation: bool,
 }
 
 impl AppKitInputSnapshot {
@@ -133,6 +138,12 @@ impl AppKitInputSnapshot {
     pub fn input(&self) -> AppKitInput {
         self.input
     }
+
+    /// A repeat or release of a physical press claimed by a native editor.
+    /// This survives a router reset even when its original editor has retired.
+    pub fn is_text_key_continuation(&self) -> bool {
+        self.text_key_continuation
+    }
 }
 
 /// A main-thread input attachment to an owned window.
@@ -142,10 +153,18 @@ impl AppKitInputSnapshot {
 /// the event. The host chooses which events to offer and owns native dispatch.
 /// Call [Self::focus_lost] when the window resigns key or the input target is
 /// disabled, and [Self::focus_gained] when it should accept input again.
-/// Use [Self::accepts] when delivering queued snapshots.
+/// Use [Self::accepts] when delivering queued snapshots. Retire any owned
+/// text receiver before suspending or dropping the attachment, since either
+/// can release host responders retained for keyboard dispatch.
 pub struct AppKitInputSession<'window> {
     window: &'window AppKitWindow,
     active: Option<AppKitInputSessionId>,
+}
+
+impl Drop for AppKitInputSession<'_> {
+    fn drop(&mut self) {
+        self.focus_lost();
+    }
 }
 
 impl AppKitWindow {
@@ -160,10 +179,24 @@ impl AppKitWindow {
 }
 
 impl AppKitInputSession<'_> {
-    /// Suspend input and invalidate all snapshots from this focus session.
+    /// Associate subsequent native key presses with this attachment. Call
+    /// when installing an editor or routing a new press before native dispatch.
+    /// This leaves the owners of already held keys unchanged.
+    pub fn claim_keyboard(&self) {
+        if let Some(session) = self.active {
+            self.window.claim_keyboard(session);
+        }
+    }
+
+    /// Suspend input, release this attachment's host key targets and
+    /// invalidate its snapshots.
     /// Returns whether a session was active.
     pub fn focus_lost(&mut self) -> bool {
-        self.active.take().is_some()
+        let Some(session) = self.active.take() else {
+            return false;
+        };
+        self.window.reset_keyboard(session);
+        true
     }
 
     /// Resume input with a fresh identity. Repeated gain calls are idempotent.
@@ -171,6 +204,11 @@ impl AppKitInputSession<'_> {
         if !self.window.is_closed() {
             self.active.get_or_insert_with(AppKitInputSessionId::next);
         }
+    }
+
+    /// Whether the host has enabled input for this open window.
+    pub fn is_active(&self) -> bool {
+        self.active.is_some() && !self.window.is_closed()
     }
 
     /// Whether this snapshot still belongs to the active window and session.
@@ -232,12 +270,18 @@ impl AppKitInputSession<'_> {
             12 => AppKitInput::ModifiersChanged,
             _ => return None,
         };
-        let modifiers = AppKitModifiers(unsafe { send0(event, sel("modifierFlags")) });
+        let modifiers = AppKitModifiers::from_bits(unsafe { send0(event, sel("modifierFlags")) });
+        let text_key_continuation = matches!(
+            input,
+            AppKitInput::Key { code, pressed, repeat }
+                if (!pressed || repeat) && self.window.text_owns_key(code)
+        );
         Some(AppKitInputSnapshot {
             window,
             session,
             modifiers,
             input,
+            text_key_continuation,
         })
     }
 
