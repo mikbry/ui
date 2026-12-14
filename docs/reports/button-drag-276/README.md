@@ -6,7 +6,7 @@ outside; its default output is `docs/reports/button-drag-276-fixed` so a
 regression run preserves this baseline.
 
 Ran in Chrome 158 at a forced 1280 × 800 CSS-pixel viewport, DPR 1.
-The [measurements](measurements.json) contain 36 samples across all six pane
+The [measurements](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/measurements.json) contain 36 samples across all six pane
 and theme combinations.
 
 This bounds one unmeasured interaction on an already shipped component:
@@ -35,7 +35,7 @@ From the repository root, with Node 22+, wasm-pack and Chrome available:
 ```sh
 npm ci --prefix examples/web-showcase
 examples/shadcn-parity/build.sh
-node examples/shadcn-parity/measure-button-drag.mjs
+BUTTON_DRAG_OUT=target/button-drag-276 node examples/shadcn-parity/measure-button-drag.mjs
 ```
 
 `CHROME_BIN` selects another Chrome executable, `CHROME_EXTRA_ARGS` passes
@@ -87,9 +87,9 @@ WebGPU retains the held fill while the pointer is outside. Pinned shadcn
 and Mikui DOM return to the idle fill during that interval. All panes
 restore idle fill after outside release.
 
-Contact sheets: [shadcn light](shadcn-light.png), [shadcn dark](shadcn-dark.png),
-[Mikui DOM light](mikui-light.png), [Mikui DOM dark](mikui-dark.png),
-[WebGPU light](webgpu-light.png), [WebGPU dark](webgpu-dark.png).
+Contact sheets: [shadcn light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/shadcn-light.png), [shadcn dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/shadcn-dark.png),
+[Mikui DOM light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/mikui-light.png), [Mikui DOM dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/mikui-dark.png),
+[WebGPU light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/webgpu-light.png), [WebGPU dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276/webgpu-dark.png).
 
 Native WGPU walker tests passed. No native visual/input capture or console
 measurement was performed.
