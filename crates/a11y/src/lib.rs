@@ -391,6 +391,7 @@ fn resolve_aria_attributes(
         AccessRole::StaticText => None,
         AccessRole::Button => Some("button"),
         AccessRole::Checkbox(_) => Some("checkbox"),
+        AccessRole::ProgressBar => Some("progressbar"),
         AccessRole::Navigation => Some("navigation"),
         AccessRole::Link => Some("link"),
         AccessRole::TextField => Some("textbox"),
@@ -1192,6 +1193,18 @@ mod tests {
         assert_eq!(from_semantics.label, Some("Delete".to_string()));
         assert_eq!(from_semantics.disabled, Some(true));
         assert_eq!(from_semantics.tabindex, Some(-1));
+    }
+
+    #[test]
+    fn progress_bar_keeps_its_name_and_role_without_a_tab_stop() {
+        let aria = aria_attributes_for_semantics(&AccessSemantics {
+            role: AccessRole::ProgressBar,
+            name: Some("Upload".into()),
+            ..Default::default()
+        });
+        assert_eq!(aria.role, Some("progressbar"));
+        assert_eq!(aria.label.as_deref(), Some("Upload"));
+        assert_eq!(aria.tabindex, Some(-1));
     }
 
     #[test]
