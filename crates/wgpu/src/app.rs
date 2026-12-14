@@ -322,7 +322,7 @@ pub struct WgpuApp {
     ///
     /// `None` until [`WgpuApp::set_platform_host`] is called (a real
     /// clipboard is an embedding-host decision, same as
-    /// [`WgpuApp::set_theme`]'s theme or `WgpuApp::set_slug_font_id`'s
+    /// [`WgpuApp::set_theme`]'s theme or [`WgpuApp::set_slug_font_id`]'s
     /// font — `mikui-wgpu` ships no OS-touching implementation of its
     /// own) — deliberately **not**
     /// [`mikui_core::platform::NoopPlatformHost`]: that default always

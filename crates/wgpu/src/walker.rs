@@ -1088,13 +1088,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         type_name: &str,
         props: &serde_json::Value,
         style: &ResolvedStyle,
-        max_width_px: Option<f32>,
+        _max_width_px: Option<f32>,
     ) -> Measured {
         if type_name == crate::components::navigation_menu::retained::MENU {
             return crate::components::navigation_menu::retained::measure(
                 props,
                 style,
-                max_width_px,
+                _max_width_px,
             );
         }
         if type_name == "menu_list" {
@@ -1364,7 +1364,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             } else {
                 std::borrow::Cow::Borrowed(label)
             };
-            return self.measure_button(&label, ButtonVariant::Ghost, style, max_width_px);
+            return self.measure_button(&label, ButtonVariant::Ghost, style, _max_width_px);
         }
 
         if type_name == "separator" {

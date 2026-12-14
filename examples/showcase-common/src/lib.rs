@@ -687,6 +687,34 @@ mod tests {
     use mikui_core::components::Mikui as CoreMikui;
     use mikui_runtime::NodeKind;
 
+    #[test]
+    fn grouped_showcase_adds_the_document_menubar_only_on_web() {
+        let app = CoreMikui::new().child(View::new().with_menubar());
+        let tree = app.tree();
+        let root = tree.get(tree.root()).unwrap();
+        let group = tree.get(root.children[0]).unwrap();
+        if !cfg!(feature = "web") {
+            // The retained native showcase inserts its own section.
+            assert!(group.children.is_empty());
+            return;
+        }
+
+        assert_eq!(group.children.len(), 1);
+        let card = tree.get(group.children[0]).unwrap();
+        let column = tree.get(card.children[0]).unwrap();
+        assert_eq!(column.class.raw(), "flex flex-col items-start gap-4");
+        let bar = tree.get(column.children[1]).unwrap();
+        let NodeKind::Custom { type_name, props } = &bar.kind else {
+            panic!("expected the document Menubar");
+        };
+        assert_eq!(type_name, mikui_core::components::menubar::TYPE_NAME);
+        assert_eq!(props["label"], "Document commands");
+        assert_eq!(props["menus"][0]["items"][1]["label"], "Open");
+        assert!(props["actions"][0][1].is_object());
+        assert!(props["actions"][0][2].is_null());
+        assert!(props["actions"][2][0].is_null());
+    }
+
     /// #310 — the Button section must render all six `ButtonVariant`s
     /// (primary/secondary/destructive/outline/ghost/link) plus a disabled
     /// state, side by side, inside a `Card`. Lowers into a backend-free
