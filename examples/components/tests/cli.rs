@@ -28,6 +28,25 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
+    for args in [&["resizable"][..], &["--check", "resizable"][..]] {
+        let output = run(args);
+        assert!(output.status.success(), "{:?}", output);
+        assert!(output.stderr.is_empty(), "{:?}", output);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "Component preview ready: resizable"
+        );
+    }
+
+    let output = run(&["--list"]);
+    assert!(output.status.success(), "{:?}", output);
+    let list = String::from_utf8(output.stdout).unwrap();
+    let layout = list.split_once("Layout\n").unwrap().1;
+    assert!(layout
+        .lines()
+        .take_while(|line| line.starts_with("  "))
+        .any(|line| line == "  resizable"));
+
     let output = run(&["not-a-component"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("--list"));

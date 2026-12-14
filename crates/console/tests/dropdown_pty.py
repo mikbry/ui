@@ -51,15 +51,17 @@ def selection(s):
     idle(s)
     s.step(b"dqo", "> Duplicate", "Trigger disabled:false")  # overlay owns host shortcuts
     s.step(b"\x1b[B", "> Reopen", absent=("> Delete",))
+    s.step(b"\x1b[B", "> View >")
     s.step(b"\x1b[B", "> Duplicate")  # wrap, skip disabled
+    s.step(b"\x1b[A", "> View >")
     s.step(b"\x1b[A", "> Reopen")
     s.step(b"\x1b[A", "> Duplicate")
     s.step(b"\x1b[1;5B", "> Duplicate")  # Ctrl+Down cannot move the highlight
-    s.step(b"\r", "Host:trigger Actions:1 Last:Some(0)", absent=("Duplicate", "Reopen"))
+    s.step(b"\r", "Host:trigger Actions:1 Last:Some(Root(0))", absent=("Duplicate", "Reopen"))
     s.step(b" \x1b", "Host:trigger Actions:1", absent=("Duplicate",))
     s.step(b"\t", "Host:after Actions:1")
     s.step(b"o", "> Duplicate")  # host open from a different host control
-    s.step(b" ", "Host:after Actions:2 Last:Some(0)", absent=("Duplicate",))
+    s.step(b" ", "Host:after Actions:2 Last:Some(Root(0))", absent=("Duplicate",))
     finish(s)
 
 
@@ -79,7 +81,7 @@ def dismissal_and_disabled(s):
 
 def reentry_resize(s):
     s.expect("Host:before Actions:0")
-    s.step(b"o\x1b[B\r", "> Reopen", "Host:menu Actions:1 Last:Some(2)")
+    s.step(b"o\x1b[B\r", "> Reopen", "Host:menu Actions:1 Last:Some(Root(2))")
     # A host callback reopened after cleanup; one Escape closes the new life.
     s.step(b"\x1b", "Host:before Actions:1", absent=("Reopen",))
     s.step(b"o", "> Reopen")
@@ -89,7 +91,7 @@ def reentry_resize(s):
     s.step(b"o\r", "Host:before Actions:1", absent=("Reopen",))
     s.resize(1, 1, absent=("Reopen", "Duplicate"))
     s.resize(80, 12, "Host:before Actions:1", absent=("Reopen",))
-    s.step(b"o\x1b[A ", "Host:before Actions:2 Last:Some(0)", absent=("Duplicate",))
+    s.step(b"o\x1b[A ", "Host:before Actions:2 Last:Some(Root(0))", absent=("Duplicate",))
     finish(s)
     # Reuse the same PTY and require fresh state and a functioning input route.
     s.start()
@@ -104,6 +106,37 @@ def error_cleanup(s):
     s.start()
     s.expect("Host:before Actions:0")
     s.step(b"\t \r", "Host:trigger Actions:1", absent=("Duplicate",))
+    finish(s)
+
+
+def nested_navigation(s):
+    s.expect("Host:before Actions:0")
+    s.step(b"\t\r\x1b[A", "> View >", absent=("Details",))
+    s.step(b"\x1b[C", "> View >", "> Details", "Preview (disabled)", "Actions:0")
+    idle(s)
+    s.step(b"\x1b[B", "> Compact", absent=("> Preview",))
+    s.step(b"\x1b[B", "> Details")
+    s.step(b"\x1b[A", "> Compact")
+    s.resize(42, 9, "> View >", "> Compact", "Preview (disabled)")
+    s.resize(28, 9, "View", "> Compact", "Preview (disabled)", absent=("Duplicate", "View >"))
+    s.step(b"\x1b[D", "> View >", "Actions:0", absent=("Details", "Compact"))
+    s.step(b"\x1b[C\x1b[B", "> Compact", absent=("Duplicate",))
+    s.resize(60, 16, "> View >", "> Compact")
+    s.step(b"\x1b[D", "> View >", "Actions:0", absent=("Details", "Compact"))
+    s.step(b"\r", "> Details", "Actions:0")
+    s.step(b"\x1b", "> View >", "Actions:0", absent=("Details", "Compact"))
+    s.step(b"\x1b", "Host:trigger Actions:0", absent=("View >", "Details"))
+
+    s.step(b"\r \x1b[B", "> Compact", "Actions:0")
+    s.step(b" ", "Host:trigger Actions:1 Last:Some(View(2))", absent=("View >", "Compact"))
+    s.step(b"\r\x1b[C", "> Details", "Actions:1")
+    s.step(b"\t", "Host:after Actions:1", absent=("View >", "Details"))
+    s.step(b"o\x1b[C", "> Details", "Actions:1")
+    s.step(b"\x1b[O", "Host:none Actions:1", absent=("View >", "Details"))
+    s.step(b"\x1b[Io\x1b[C", "> Details")
+    s.resize(27, 9, "Host:none Actions:1", "Need 28x9", absent=("View >", "Details"))
+    s.resize(80, 12, "Host:none Actions:1", absent=("View >", "Details"))
+    s.step(b"o\x1b[C\r", "Host:none Actions:2 Last:Some(View(0))", absent=("View >", "Details"))
     finish(s)
 
 
@@ -126,5 +159,6 @@ if __name__ == "__main__":
     run(binary, [], selection)
     run(binary, [], dismissal_and_disabled)
     run(binary, [], reentry_resize)
+    run(binary, [], nested_navigation)
     run(binary, ["--fail-after-input"], error_cleanup)
     print("PASS: real PTY input, idle/no-input negative, resize, reentry and terminal restoration")

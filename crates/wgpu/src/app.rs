@@ -71,6 +71,9 @@ use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::MouseButton;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod resizable;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
 mod owner_frame_tests;
@@ -197,6 +200,8 @@ pub struct WgpuApp {
     core: Option<Rc<RefCell<mikui_core::components::Mikui>>>,
     registry: Option<WgpuRendererRegistry>,
     #[cfg(not(target_arch = "wasm32"))]
+    resizable_input: resizable::ResizableInput,
+    #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
     #[cfg(not(target_arch = "wasm32"))]
     window_title: String,
@@ -239,6 +244,8 @@ pub struct WgpuApp {
     /// redraws forever.
     #[cfg(not(target_arch = "wasm32"))]
     first_paint_skip_retries: u8,
+    #[cfg(not(target_arch = "wasm32"))]
+    presented_frame_count: u64,
     /// Resize-active redraw pump (#99). Armed to [`RESIZE_REDRAW_PUMP_TICKS`]
     /// on `Resized` + `ScaleFactorChanged`; `about_to_wait` requests redraws
     /// while armed, and successful `RenderOutcome::Drawn` frames decrement it
@@ -908,6 +915,8 @@ impl WgpuApp {
             core: None,
             registry: None,
             #[cfg(not(target_arch = "wasm32"))]
+            resizable_input: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
             window_title: "mikui".to_string(),
@@ -925,6 +934,8 @@ impl WgpuApp {
             first_paint_pending: true,
             #[cfg(not(target_arch = "wasm32"))]
             first_paint_skip_retries: FIRST_PAINT_MAX_SKIP_RETRIES,
+            #[cfg(not(target_arch = "wasm32"))]
+            presented_frame_count: 0,
             #[cfg(not(target_arch = "wasm32"))]
             resize_redraw_pending: 0,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1476,6 +1487,7 @@ impl WgpuApp {
         self.ui_scale = ui_scale;
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.cancel_resizable_drag();
             self.resync_viewport_for_ui_scale_change();
             self.redraw_requested = true;
         }
@@ -1642,6 +1654,12 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn renderer(&self) -> Option<&Renderer> {
         self.state.as_ref().map(|s| &s.renderer)
+    }
+
+    /// Number of frames submitted and presented by this app's native window.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn presented_frame_count(&self) -> u64 {
+        self.presented_frame_count
     }
 
     /// Register a GPU texture the host already created on this app's own
@@ -1994,6 +2012,9 @@ impl WgpuApp {
                     .collect();
                 (out, scroll_areas)
             };
+            registry
+                .resizable
+                .reconcile(core.borrow().tree(), &output.layouts);
             // Clear dirty after the walk completes so a future action
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
@@ -2351,6 +2372,7 @@ impl WgpuApp {
     fn handle_render_outcome_for_redraw(&mut self, outcome: RenderOutcome) -> bool {
         match outcome {
             RenderOutcome::Drawn => {
+                self.presented_frame_count += 1;
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
                 false
@@ -4135,8 +4157,9 @@ impl WgpuApp {
     /// in `self.layouts` — lands fully inside each one's viewport (#388
     /// review follow-up): ordinary browser `Tab`-into-a-scrolled-container
     /// behavior, so a Tab-focused control never sits off screen painting a
-    /// ring nobody can see. For MenuList, use the effective enabled row,
-    /// since the composite's full box can exceed the viewport. A no-op
+    /// ring nobody can see. Use the effective enabled row for MenuList
+    /// and the divider for Resizable, since their full boxes can exceed
+    /// the viewport. A no-op
     /// (returns `false`) when `target` has no
     /// `ScrollArea` ancestor, is already fully visible in all of them, or
     /// its rect isn't known yet (no rebuild has run).
@@ -4169,7 +4192,16 @@ impl WgpuApp {
             if let Some(NodeKind::Custom { type_name, props }) =
                 core.tree().get(target).map(|node| &node.kind)
             {
-                if type_name == "menu_list" {
+                if type_name == crate::components::resizable::retained::TYPE_NAME {
+                    let Some(divider) = self
+                        .registry
+                        .as_ref()
+                        .and_then(|registry| registry.resizable.divider_rect(target))
+                    else {
+                        return false;
+                    };
+                    target_rect = divider;
+                } else if type_name == "menu_list" {
                     let Some(index) =
                         mikui_core::components::menu_list::model(props).selected_index()
                     else {
@@ -7057,6 +7089,10 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.reset_resizable_input();
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -7067,7 +7103,7 @@ impl ApplicationHandler for WgpuApp {
             .state
             .as_ref()
             .is_some_and(|state| state.window.id() == window_id);
-        if !window_matches {
+        if !window_matches || self.route_resizable(&event) {
             return;
         }
         match event {
@@ -12348,6 +12384,24 @@ mod tests {
             "a Drawn frame does not force another redraw"
         );
         assert!(!app.first_paint_pending, "first paint succeeded");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_drawn_outcomes_count_as_presented_frames() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert_eq!(app.presented_frame_count(), 0);
+        for (outcome, frames) in [
+            (RenderOutcome::Skipped, 0),
+            (RenderOutcome::NeedsReconfigure, 0),
+            (RenderOutcome::Drawn, 1),
+            (RenderOutcome::Skipped, 1),
+            (RenderOutcome::NeedsReconfigure, 1),
+            (RenderOutcome::Drawn, 2),
+        ] {
+            app.handle_render_outcome_for_redraw(outcome);
+            assert_eq!(app.presented_frame_count(), frames, "{outcome:?}");
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
