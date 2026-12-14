@@ -49,7 +49,11 @@ fn shared_navigation_skips_disabled_wraps_and_confirms_once_with_focus_return() 
     assert_eq!(r.selected(0), Some(2));
     assert_eq!(
         tap(&mut r, "Space", Some(Key::Space)),
-        Some(Action { mount: 0, index: 2 })
+        Some(Action {
+            mount: 0,
+            owner: None,
+            index: 2
+        })
     );
     assert!(!r.is_open(0) && !r.overlay_open());
     assert!(r.focus_is_trigger(0));
@@ -96,7 +100,14 @@ fn pointer_disabled_rows_drag_outside_and_outside_dismiss_use_router_capture() {
         .is_consumed());
     assert_eq!(r.pointer(false), (true, None));
     assert!(!r.gesture_owned());
-    assert_eq!(click(&mut r, row), Some(Action { mount: 0, index: 2 }));
+    assert_eq!(
+        click(&mut r, row),
+        Some(Action {
+            mount: 0,
+            owner: None,
+            index: 2
+        })
+    );
     assert!(r.focus_is_trigger(0));
     click(&mut r, trigger);
     let host = r.rect(r.after).unwrap().center();
@@ -207,7 +218,11 @@ fn blur_with_a_missing_release_allows_a_fresh_activation_but_never_a_repeat() {
         );
         assert_eq!(
             tap(&mut r, name, Some(logical)),
-            Some(Action { mount: 0, index: 0 })
+            Some(Action {
+                mount: 0,
+                owner: None,
+                index: 0
+            })
         );
         assert!(r.focus_is_trigger(0) && !r.overlay_open());
     }
@@ -236,7 +251,11 @@ fn a_physical_activation_key_without_logical_content_never_acts() {
     );
     assert_eq!(
         tap(&mut r, "Enter", Some(Key::Enter)),
-        Some(Action { mount: 0, index: 0 })
+        Some(Action {
+            mount: 0,
+            owner: None,
+            index: 0
+        })
     );
 }
 
@@ -311,7 +330,14 @@ fn covered_mount_never_acts_and_deferred_callback_can_reenter_after_close() {
         r.scene(Size::new(640.0, 360.0));
     }
     let action = tap(&mut r.borrow_mut(), "Enter", Some(Key::Enter)).unwrap();
-    assert_eq!(action, Action { mount: 1, index: 0 });
+    assert_eq!(
+        action,
+        Action {
+            mount: 1,
+            owner: None,
+            index: 0
+        }
+    );
     assert!(r.borrow().is_open(0));
     assert!(!r.borrow().is_open(1));
     // A real callback can borrow again, remove the covered mount and rebuild.
@@ -402,4 +428,280 @@ fn changing_another_mount_preserves_the_active_gesture_then_own_teardown_disarms
     click(&mut r, other);
     assert!(r.is_open(1));
     assert_eq!(r.selected(1), Some(0));
+}
+
+fn child_action(mount: usize, owner: usize, index: usize) -> Action {
+    Action {
+        mount,
+        owner: Some(owner),
+        index,
+    }
+}
+
+#[test]
+fn nested_keyboard_restores_the_owner_and_confirms_the_child_once() {
+    let mut r = Recipe::nested();
+    open(&mut r);
+    tap(&mut r, "ArrowDown", Some(Key::Down));
+    assert_eq!(tap(&mut r, "ArrowRight", Some(Key::Right)), None);
+    assert_eq!(r.active_submenu(0), Some(1));
+    let first = r.mounts[0].active_popup().unwrap().rows[0];
+    assert_eq!(r.focus, Some(first));
+    tap(&mut r, "ArrowUp", Some(Key::Up)); // wraps past the disabled row
+    assert_eq!(r.mounts[0].selected_row().unwrap().index, 2);
+    tap(&mut r, "ArrowLeft", Some(Key::Left));
+    assert_eq!(r.focus, Some(r.mounts[0].rows[1]));
+    assert_eq!(r.active_submenu(0), None);
+
+    let enter = Some(Key::Enter);
+    assert_eq!(
+        key(&mut r, "Enter", enter.clone(), true, false, false),
+        (true, None)
+    );
+    assert_eq!(r.focus, Some(first)); // reopening resets child selection
+    assert_eq!(
+        key(&mut r, "Enter", enter.clone(), true, true, false),
+        (true, None)
+    );
+    key(&mut r, "Enter", enter, false, false, false);
+    r.scene(r.viewport);
+    assert_eq!(
+        key(&mut r, "Escape", None, true, false, false),
+        (true, None)
+    );
+    for repeat in [false, true] {
+        assert_eq!(
+            key(&mut r, "Escape", None, true, repeat, false),
+            (true, None)
+        );
+    }
+    assert!(r.is_open(0));
+    assert_eq!(r.focus, Some(r.mounts[0].rows[1]));
+    key(&mut r, "Escape", None, false, false, false);
+
+    tap(&mut r, "Space", Some(Key::Space));
+    tap(&mut r, "ArrowDown", Some(Key::Down));
+    let action = tap(&mut r, "Enter", Some(Key::Enter)).unwrap();
+    assert_eq!(action, child_action(0, 1, 2));
+    assert_eq!(r.action_label(action), "Shared");
+    assert!(!r.overlay_open() && r.focus_is_trigger(0));
+    assert!(r.submenu_row_rect(0, 2).is_none());
+}
+
+#[test]
+fn nested_pointer_routes_complete_gestures_to_the_correct_list() {
+    let mut r = Recipe::nested();
+    let trigger = r.trigger_rect(0).unwrap().center();
+    click(&mut r, trigger);
+    let branch = r.row_rect(0, 1).unwrap().center();
+    r.pointer_move(branch);
+    assert_eq!(r.selected(0), Some(1));
+    assert_eq!(r.active_submenu(0), None);
+    assert_eq!(click(&mut r, branch), None);
+
+    let first = r.submenu_row_rect(0, 0).unwrap().center();
+    let disabled = r.submenu_row_rect(0, 1).unwrap().center();
+    let last = r.submenu_row_rect(0, 2).unwrap().center();
+    r.pointer_move(last);
+    assert_eq!(r.mounts[0].selected_row().unwrap().index, 2);
+    assert_eq!(click(&mut r, disabled), None);
+    assert_eq!(click(&mut r, branch), None);
+    r.pointer_move(first);
+    r.pointer(true);
+    r.pointer_move(last);
+    assert_eq!(r.pointer(false), (true, None));
+    assert_eq!(click(&mut r, last), Some(child_action(0, 1, 2)));
+
+    click(&mut r, trigger);
+    click(&mut r, branch);
+    let root_leaf = r.row_rect(0, 2).unwrap().center();
+    r.pointer_move(root_leaf);
+    assert_eq!(r.active_submenu(0), Some(1));
+    assert_eq!(
+        click(&mut r, root_leaf),
+        Some(Action {
+            mount: 0,
+            owner: None,
+            index: 2,
+        })
+    );
+}
+
+#[test]
+fn nested_tab_follows_the_branch_and_leaves_through_the_host() {
+    let mut r = Recipe::nested();
+    open(&mut r);
+    tap(&mut r, "ArrowDown", Some(Key::Down));
+    tap(&mut r, "ArrowRight", Some(Key::Right));
+    tap(&mut r, "Tab", None);
+    assert_eq!(r.mounts[0].selected_row().unwrap().index, 2);
+    tap(&mut r, "Tab", None);
+    assert_eq!(r.active_submenu(0), None);
+    assert_eq!(r.selected(0), Some(2));
+    tap(&mut r, "Tab", None);
+    assert!(!r.overlay_open() && r.focus_is_trigger(1));
+
+    tap(&mut r, "Enter", Some(Key::Enter));
+    tap(&mut r, "ArrowDown", Some(Key::Down));
+    tap(&mut r, "ArrowRight", Some(Key::Right));
+    for down in [true, false] {
+        assert!(key(&mut r, "Tab", None, down, false, true).0);
+    }
+    assert_eq!(r.active_submenu(1), None);
+    assert_eq!(r.focus, Some(r.mounts[1].rows[1]));
+}
+
+#[test]
+fn child_placement_and_dismissal_follow_both_panel_boundaries() {
+    let mut r = Recipe::nested();
+    let size = Size::new(560.0, 260.0);
+    r.scene(size);
+    for mount in 0..2 {
+        let trigger = r.trigger_rect(mount).unwrap().center();
+        click(&mut r, trigger);
+        if mount == 1 {
+            let disabled = r.row_rect(mount, 2).unwrap().center();
+            assert_eq!(click(&mut r, disabled), None);
+            assert_eq!(r.active_submenu(mount), None);
+        }
+        let branch = r.row_rect(mount, 1).unwrap().center();
+        click(&mut r, branch);
+        let root = r.panel_rect(mount);
+        let child = r.submenu_panel_rect(mount).unwrap();
+        assert_eq!(child.origin.x > root.origin.x, mount == 0);
+        assert!(child.origin.x >= 0.0 && child.origin.x + child.size.width <= size.width);
+        assert!(child.origin.y >= 0.0 && child.origin.y + child.size.height <= size.height);
+        let padding = Point::new(child.center().x, child.origin.y + 2.0);
+        assert_eq!(click(&mut r, padding), None);
+        assert_eq!(r.active_submenu(mount), Some(1));
+        let gap = if mount == 0 {
+            root.origin.x + root.size.width + 2.0
+        } else {
+            child.origin.x + child.size.width + 2.0
+        };
+        assert_eq!(click(&mut r, Point::new(gap, child.center().y)), None);
+        assert!(!r.overlay_open() && r.focus_is_trigger(mount));
+    }
+}
+
+#[test]
+fn nested_teardown_cancels_stale_child_releases() {
+    let mut r = Recipe::nested();
+    open(&mut r);
+    tap(&mut r, "ArrowDown", Some(Key::Down));
+    tap(&mut r, "ArrowRight", Some(Key::Right));
+    let child = r.submenu_row_rect(0, 0).unwrap().center();
+    r.pointer_move(child);
+    assert_eq!(r.pointer(true), (true, None));
+    tap(&mut r, "Escape", None);
+    tap(&mut r, "ArrowRight", Some(Key::Right));
+    assert_eq!(r.pointer(false), (true, None));
+    assert_eq!(r.active_submenu(0), Some(1));
+
+    r.pointer_move(child);
+    assert!(r.pointer(true).0);
+    r.scene(Size::new(560.0, 260.0));
+    assert_eq!(r.pointer(false), (true, None));
+    assert_eq!(r.active_submenu(0), Some(1));
+
+    let moved = r.submenu_row_rect(0, 0).unwrap().center();
+    r.pointer_move(moved);
+    assert!(r.pointer(true).0);
+    r.set_visible(0, false);
+    r.set_visible(0, true);
+    assert_eq!(r.pointer(false), (true, None));
+    assert!(!r.overlay_open());
+
+    open(&mut r);
+    tap(&mut r, "ArrowRight", Some(Key::Right)); // root reopens on its last row
+    assert_eq!(r.active_submenu(0), Some(1));
+    r.focus_lost();
+    assert!(!r.overlay_open() && r.active_submenu(0).is_none() && r.focus.is_none());
+}
+
+#[test]
+fn unavailable_child_rows_are_inert() {
+    for child in [
+        MenuList::builder().build(),
+        MenuList::builder().item_disabled("Unavailable").build(),
+    ] {
+        let mut r = Recipe::from_models([
+            Dropdown::builder().submenu("Branch", child).build(),
+            Dropdown::builder().build(),
+        ]);
+        open(&mut r);
+        tap(&mut r, "ArrowRight", Some(Key::Right));
+        assert_eq!(r.active_submenu(0), Some(0));
+        assert_eq!(r.focus, Some(r.mounts[0].active_popup().unwrap().node));
+        assert_eq!(tap(&mut r, "Enter", Some(Key::Enter)), None);
+        assert!(r.is_open(0));
+        tap(&mut r, "Escape", None);
+        assert_eq!(r.focus, Some(r.mounts[0].rows[0]));
+        tap(&mut r, "Escape", None);
+        assert!(!r.overlay_open() && r.focus_is_trigger(0));
+    }
+}
+
+#[test]
+fn switching_branches_then_dispatching_a_child_action_allows_host_reentry() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let recipe = Rc::new(RefCell::new(Recipe::from_models([
+        Dropdown::builder()
+            .submenu("First", MenuList::builder().item("Same index").build())
+            .submenu("Second", MenuList::builder().item("Second child").build())
+            .build(),
+        Dropdown::builder().item("Other mount").build(),
+    ])));
+    let action = {
+        let mut r = recipe.borrow_mut();
+        open(&mut r);
+        tap(&mut r, "ArrowRight", Some(Key::Right));
+        let other_branch = r.row_rect(0, 1).unwrap().center();
+        assert_eq!(click(&mut r, other_branch), None);
+        assert_eq!(r.active_submenu(0), Some(1));
+        tap(&mut r, "Enter", Some(Key::Enter)).unwrap()
+    };
+    let dispatch = move |action| {
+        let mut r = recipe.borrow_mut();
+        assert!(!r.overlay_open());
+        assert_eq!(action, child_action(0, 1, 0));
+        assert_eq!(r.action_label(action), "Second child");
+        r.set_visible(0, false);
+        let trigger = r.trigger_rect(1).unwrap().center();
+        click(&mut r, trigger);
+        assert!(r.is_open(1));
+    };
+    dispatch(action);
+}
+
+#[test]
+fn nested_scene_paints_branch_and_child_labels_only_while_visible() {
+    use mikui_wgpu::Primitive;
+
+    fn has_label(scene: &Scene, label: &str) -> bool {
+        scene
+            .primitives
+            .iter()
+            .any(|item| matches!(item, Primitive::Text(text) if text.content == label))
+    }
+
+    let mut r = Recipe::nested();
+    open(&mut r);
+    let root = r.scene(r.viewport);
+    assert!(has_label(&root, "Move to") && has_label(&root, ">"));
+    assert!(!has_label(&root, "Personal"));
+
+    tap(&mut r, "ArrowDown", Some(Key::Down));
+    tap(&mut r, "ArrowRight", Some(Key::Right));
+    let child = r.scene(r.viewport);
+    assert!(has_label(&child, "Personal") && has_label(&child, "Team (disabled)"));
+    assert!(!has_label(&child, "Editors"));
+    let app = crate::create_app(child);
+    #[cfg(feature = "slug")]
+    assert!(app.slug_font_id().is_some());
+    assert!(has_label(app.scene(), "Personal"));
+
+    tap(&mut r, "Escape", None);
+    assert!(!has_label(&r.scene(r.viewport), "Personal"));
 }
