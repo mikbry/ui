@@ -6,8 +6,9 @@ use std::sync::{Arc, Weak};
 use mikui_vector2d::VectorPathKey;
 
 use super::{
-    encode_path, pad_one, storage_buffer, GpuBand, GpuCurve, GpuGlyph, LineCap, LineJoin,
-    PathPaint, PlacedSlugGlyph, PlacedStroke, PlacedVectorPath, SlugGlyph, Stroke, VectorPath,
+    encode_path, pad_one, storage_buffer, GpuBand, GpuCurve, GpuGlyph, GpuViewport, LineCap,
+    LineJoin, PathPaint, PlacedSlugGlyph, PlacedStroke, PlacedVectorPath, SlugGlyph, Stroke,
+    VectorPath,
 };
 use crate::gradient::MappedGradient;
 
@@ -20,7 +21,6 @@ const ARENA_CAPACITY: GeometrySize = GeometrySize {
     bands: 8192,
     indices: 32768,
 };
-pub(super) const GLYPH_WORDS: usize = size_of::<GpuGlyph>() / size_of::<u32>();
 
 /// Geometry cache usage for one adapter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -138,9 +138,7 @@ impl GeometryCache {
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
         let paint_in_indices = !batch.paint.is_empty()
-            && ((batch.glyphs.len() * GLYPH_WORDS + batch.paint.len()).next_multiple_of(4)
-                * size_of::<u32>()) as u64
-                > binding_limit;
+            && frame_bytes(&batch.glyphs, &batch.paint) as u64 > binding_limit;
         if (replace || paint_in_indices) && self.arena.is_some() {
             batch = Batch::pack(placements, dpr, None);
             start = GeometrySize::default();
@@ -191,14 +189,55 @@ impl GeometryCache {
             }
             (batch.streams.upload(device), None)
         };
+        let layout = FrameLayout::new(&mut batch.glyphs, &batch.paint, binding_limit);
         Some(UploadedBatch {
             geometry,
             glyphs: batch.glyphs,
             instance_count: batch.instance_count,
             paint: batch.paint,
             uploaded_bytes,
+            layout,
             arena,
         })
+    }
+}
+
+// The shader reads storage as vec4<u32>, including the final partial paint word group.
+fn frame_bytes(glyphs: &[GpuGlyph], paint: &[u32]) -> usize {
+    (size_of_val(glyphs) + size_of_val(paint)).next_multiple_of(16)
+}
+
+/// Byte ranges in one immutable draw buffer. The uniform can share its
+/// prefix without changing the device limit for glyphs and gradient data.
+pub(super) struct FrameLayout {
+    pub glyphs: std::ops::Range<usize>,
+    pub paint: std::ops::Range<usize>,
+    pub bytes: u64,
+}
+
+impl FrameLayout {
+    fn new(glyphs: &mut [GpuGlyph], paint: &[u32], binding_limit: u64) -> Self {
+        let payload = frame_bytes(glyphs, paint);
+        let header = if (payload + size_of::<GpuViewport>()) as u64 <= binding_limit {
+            size_of::<GpuViewport>()
+        } else {
+            0
+        };
+        let paint_start = header + size_of_val(glyphs);
+        // Fallback gradients in the index stream already have absolute
+        // offsets and leave the frame paint slice empty.
+        if !paint.is_empty() {
+            for glyph in glyphs {
+                if glyph.gradient_base != 0 {
+                    glyph.gradient_base += (paint_start / size_of::<u32>()) as u32;
+                }
+            }
+        }
+        Self {
+            glyphs: header..paint_start,
+            paint: paint_start..paint_start + size_of_val(paint),
+            bytes: (header + payload) as u64,
+        }
     }
 }
 
@@ -208,6 +247,7 @@ pub(super) struct UploadedBatch {
     pub instance_count: u32,
     pub paint: Vec<u32>,
     pub uploaded_bytes: u64,
+    pub layout: FrameLayout,
     pub arena: Option<ArenaAllocation>,
 }
 
@@ -656,6 +696,35 @@ impl<'a> From<&'a PlacedStroke> for PathPlacement<'a> {
 mod tests {
     use super::*;
     use crate::{Bounds, DashPattern, FillRule, PathCommand, Vec2};
+
+    #[test]
+    fn frame_layout_preserves_paint_offsets_at_the_binding_limit() {
+        use bytemuck::Zeroable;
+        // Two drawn glyphs and one coverage-only border. Padding the last
+        // paint word makes this 352 bytes before the optional viewport.
+        let mut glyphs = [GpuGlyph::zeroed(); 3];
+        glyphs[0].border_glyph = 2;
+        glyphs[1].gradient_base = 1;
+        let mut shared = glyphs;
+        let layout = FrameLayout::new(&mut shared, &[9], 368);
+        assert_eq!(layout.glyphs, 16..352);
+        assert_eq!(layout.paint, 352..356);
+        assert_eq!(layout.bytes, 368);
+        assert_eq!(shared[0], glyphs[0]);
+        assert_eq!(shared[1].gradient_base, 89);
+
+        let layout = FrameLayout::new(&mut glyphs, &[9], 364);
+        assert_eq!(layout.glyphs, 0..336);
+        assert_eq!(layout.paint, 336..340);
+        assert_eq!(layout.bytes, 352);
+        assert_eq!(glyphs[1].gradient_base, 85);
+
+        glyphs[1].paint_in_indices = 1;
+        let layout = FrameLayout::new(&mut glyphs, &[], 352);
+        assert_eq!(layout.glyphs, 16..352);
+        assert!(layout.paint.is_empty());
+        assert_eq!(glyphs[1].gradient_base, 85);
+    }
 
     fn fill() -> PlacedVectorPath {
         PlacedVectorPath {
