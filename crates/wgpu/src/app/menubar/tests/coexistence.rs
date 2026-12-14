@@ -325,3 +325,59 @@ fn gpu_drawer_popup_suppresses_toast_until_focus_returns_to_page() {
         })
     );
 }
+
+#[test]
+fn combobox_result_covers_the_trigger_then_returns_input_to_the_bar() {
+    use mikui_core::components::Combobox;
+
+    let seen = Selections::default();
+    let choices = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&choices);
+    let core = Mikui::new()
+        .child(
+            Combobox::new("Fruit")
+                .item("Apple")
+                .item("Pear")
+                .on_select(move |i| log.borrow_mut().push(i)),
+        )
+        .child(bar(0, &seen));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.resize_scene_viewport(Size::new(500., 360.));
+    let order = app.focus_order();
+    let (editor, menu) = (order[0], order[1]);
+    let mut file = trigger(&app, menu, 0);
+    let strip = hit_entry(&app.hit_tests, file).unwrap().rect;
+    let field = app
+        .hit_tests
+        .iter()
+        .find(|h| h.node == editor)
+        .unwrap()
+        .rect
+        .center();
+    click(&mut app, field);
+    assert_eq!(app.focused_node, Some(editor));
+    // The trigger center may be in the popup padding. Exercise the part
+    // of the trigger that actually overlaps the first result.
+    let popup = hit_entry(&app.hit_tests, file).unwrap();
+    assert!(popup.disabled);
+    let mut first = popup.rect.inset(app.theme.panel_compact().padding);
+    first.size.height = crate::components::menu_row_height(&app.theme);
+    let overlap = first.intersect(strip);
+    assert!(overlap.size.height > 0., "{first:?} {strip:?}");
+    file.y = overlap.center().y;
+    click(&mut app, file);
+    assert_eq!(*choices.borrow(), [0]);
+    assert!(app.menubars.popup.is_none());
+    assert_eq!(app.focused_node, Some(editor));
+
+    click(&mut app, file);
+    assert!(app.menubars.is_open(Some(menu)));
+    assert_eq!(app.focused_node, Some(menu));
+    click(&mut app, field);
+    assert!(app.menubars.popup.is_none());
+    assert_eq!(app.focused_node, Some(editor));
+    hold_and_release_escape(&mut app);
+    assert_eq!(hit_entry(&app.hit_tests, file).unwrap().node, menu);
+    assert_eq!(*choices.borrow(), [0]);
+    assert!(seen.borrow().is_empty());
+}

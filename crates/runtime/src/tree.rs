@@ -784,6 +784,17 @@ impl AppTree {
         &mut self.actions
     }
 
+    /// Tie a component's private action to its node. Removing the node
+    /// unregisters the action, even when the ID lives in custom JSON props.
+    /// Use a separate registration for each owner.
+    pub fn own_action(&mut self, node: NodeId, action: ActionId) -> bool {
+        if self.get(node).is_none() || !self.actions.contains(action) {
+            return false;
+        }
+        self.own_actions(node, [action]);
+        true
+    }
+
     /// Fire `id` the way real interactive dispatch does (console
     /// `activate_selected` today — web/wgpu register every action locally
     /// and never reach the remote-hook branch below, so they still use
@@ -2998,6 +3009,37 @@ mod tests {
             tree.actions().get(action).is_none(),
             "the button's action must be unregistered on node removal"
         );
+    }
+
+    #[test]
+    fn single_and_bulk_action_ownership_survive_rollback_and_reject_stale_ids() {
+        let mut tree = AppTree::new();
+        let node = tree.push_view(tree.root(), "").unwrap();
+        let single = tree.actions_mut().register_remote();
+        let other = tree.actions_mut().register_remote();
+        assert!(tree.own_action(node, single));
+        tree.own_actions(node, [other]);
+
+        let mut retired = Retired::default();
+        let result = retired.edit(&mut tree, |draft| {
+            draft.remove_node(node).unwrap();
+            Err::<(), _>(())
+        });
+        assert!(result.is_err());
+        assert!(tree.actions().contains(single));
+        assert!(tree.actions().contains(other));
+        tree.remove_node(node).unwrap();
+        assert!(!tree.actions().contains(single));
+        assert!(!tree.actions().contains(other));
+
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        let live = tree.actions_mut().register_remote();
+        assert_eq!(node.index(), replacement.index());
+        assert_eq!(other.index(), live.index());
+        assert!(!tree.own_action(node, live));
+        assert!(!tree.own_action(replacement, other));
+        tree.remove_node(replacement).unwrap();
+        assert!(tree.actions().contains(live));
     }
 
     #[test]

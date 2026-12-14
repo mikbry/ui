@@ -375,6 +375,7 @@ cargo run -p components -- kbd
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
+cargo run -p components -- --check combobox
 ```
 
 Select a component in the left sidebar to switch the preview. Below 640 logical

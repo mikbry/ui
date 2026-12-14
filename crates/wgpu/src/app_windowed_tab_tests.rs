@@ -168,6 +168,43 @@ fn reverse_tab_keeps_its_position_when_the_probe_removes_the_focused_sibling() {
 }
 
 #[test]
+fn reverse_tab_past_a_failed_empty_row_retires_the_composing_combobox() {
+    use mikui_core::components::Combobox;
+
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let (area, victim) = empty_collection(&app, true, Edit::Remove);
+    let owner = app.core().unwrap().clone();
+    let registry = owner.borrow().registry().clone();
+    let root = owner.borrow().tree().root();
+    let combo = Combobox::new("Filter")
+        .item("One")
+        .on_select(|_| panic!("retired option fired"))
+        .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
+        .unwrap();
+    button(&app, "After");
+    assert!(app.update_frame());
+    let editor = owner.borrow().tree().get(combo).unwrap().children[0];
+    assert!(app.focus_node(editor));
+    app.rebuild_scene_from_tree();
+    assert!(app.combobox_key(KeyCode::ArrowDown.into(), false, false));
+    app.rebuild_scene_from_tree();
+    app.ime_target = Some(editor);
+    app.apply_text_field_ime(Ime::Enabled);
+    assert!(app.apply_text_field_ime(Ime::Preedit("a".into(), Some((0, 1)))));
+
+    victim.set(Some(combo));
+    assert!(app.apply_tab_press(true));
+    assert!(owner.borrow().tree().get(editor).is_none());
+    assert_eq!(app.focused_node(), Some(area));
+    assert_eq!(owner.borrow().tree().focused_text_field(), None);
+    assert!(app.preedit.is_none());
+    assert!(!app.apply_text_field_ime(Ime::Commit("queued".into())));
+    assert!(app.update_frame());
+    assert_eq!(app.focused_node(), Some(area));
+    assert!(!app.hit_test_entries().iter().any(|hit| hit.node == editor));
+}
+
+#[test]
 fn reverse_tab_continues_the_same_gap_when_probe_retirement_shrinks_it() {
     let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
     let owner = app.core().unwrap().clone();
