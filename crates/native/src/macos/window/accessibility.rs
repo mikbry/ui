@@ -6,7 +6,7 @@ use crate::macos::{
     AutoreleasePool, Id, NSRect, ObjcBool, Sel,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ptr;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 extern "C" {
     static NSAccessibilityButtonRole: Id;
     static NSAccessibilityCheckBoxRole: Id;
+    static NSAccessibilityComboBoxRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
     static NSAccessibilityMenuBarRole: Id;
@@ -73,6 +74,15 @@ pub struct AccessibilityNode {
     pub pressable: bool,
 }
 
+/// Additional native roles for elements in one accessibility frame.
+#[derive(Default)]
+pub struct AccessibilityControls {
+    /// Button IDs and their checked values. A missing value means mixed.
+    pub checkboxes: HashMap<u64, Option<bool>>,
+    /// Non-pressable disclosure IDs for searchable combo box editors.
+    pub comboboxes: HashSet<u64>,
+}
+
 struct Element(Id);
 impl Drop for Element {
     fn drop(&mut self) {
@@ -97,6 +107,7 @@ struct State {
     // Layout can be announced before reentry interrupts a batch. Keep the
     // value baseline independent so a retry posts only the undelivered suffix.
     checkboxes: HashMap<u64, Option<bool>>,
+    comboboxes: HashSet<u64>,
     delivered_values: HashMap<u64, Option<bool>>,
     geometry: Option<Geometry>,
     announced_geometry: Option<Geometry>,
@@ -331,9 +342,9 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
     } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr()) {
-        // A checkbox's cached AX value can only change through publication.
+        // A control's cached AX value can only change through publication.
         return to_objc_bool(with_element(object, |_, state, id| {
-            !state.checkboxes.contains_key(&id)
+            !state.checkboxes.contains_key(&id) && !state.comboboxes.contains(&id)
         }));
     } else {
         return to_objc_bool(true);
@@ -579,12 +590,36 @@ impl<'window> AccessibilityAttachment<'window> {
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
+        self.publish_with_roles(
+            ticket,
+            nodes,
+            focus,
+            AccessibilityControls {
+                checkboxes,
+                ..Default::default()
+            },
+            bars,
+            popup,
+        )
+    }
+
+    /// Publish menu, checkbox and combo box roles together. Combo box editors
+    /// expose their disclosure's expanded state and cannot also be menu triggers.
+    pub fn publish_with_roles(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        controls: AccessibilityControls,
+        bars: &[u64],
+        popup: Option<u64>,
+    ) -> bool {
         // Notification callbacks can invalidate or detach this candidate.
         // Keep its element transaction exclusive until that reentry is reviewed.
         let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
             return false;
         };
-        let published = self.publish_candidate(ticket, nodes, focus, checkboxes, bars, popup);
+        let published = self.publish_candidate(ticket, nodes, focus, controls, bars, popup);
         self.publication
             .state
             .borrow_mut()
@@ -597,13 +632,17 @@ impl<'window> AccessibilityAttachment<'window> {
         ticket: AccessibilityGeneration,
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
-        checkboxes: HashMap<u64, Option<bool>>,
+        controls: AccessibilityControls,
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
         if !self.is_current(&ticket) {
             return false;
         }
+        let AccessibilityControls {
+            checkboxes,
+            comboboxes,
+        } = controls;
         let _pool = AutoreleasePool::new();
         let view = self.publication.view;
         let mut state = self.publication.state.borrow_mut();
@@ -615,6 +654,8 @@ impl<'window> AccessibilityAttachment<'window> {
         for node in &nodes {
             let [_, _, width, height] = node.bounds;
             if node.id == 0
+                || (comboboxes.contains(&node.id)
+                    && (node.pressable || node.parent.is_some_and(|id| bars.contains(&id))))
                 || !node.bounds.iter().all(|v| v.is_finite())
                 || width <= 0.0
                 || height <= 0.0
@@ -633,6 +674,9 @@ impl<'window> AccessibilityAttachment<'window> {
         if checkboxes
             .keys()
             .any(|id| roles.get(id) != Some(&AccessibilityRole::Button))
+            || comboboxes
+                .iter()
+                .any(|id| !matches!(roles.get(id), Some(AccessibilityRole::Disclosure { .. })))
         {
             return false;
         }
@@ -677,6 +721,9 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
                     AccessibilityRole::Button if checkboxes.contains_key(&node.id) => {
                         NSAccessibilityCheckBoxRole
+                    }
+                    AccessibilityRole::Disclosure { .. } if comboboxes.contains(&node.id) => {
+                        NSAccessibilityComboBoxRole
                     }
                     AccessibilityRole::Button | AccessibilityRole::Disclosure { .. } => {
                         NSAccessibilityButtonRole
@@ -778,7 +825,9 @@ impl<'window> AccessibilityAttachment<'window> {
                 (*state.delivered_values.get(&node.id)? != checked).then_some((node.id, checked))
             })
             .collect();
-        let layout_changed = state.announce_layout(checkboxes);
+        let role_changed = state.comboboxes != comboboxes;
+        state.comboboxes = comboboxes;
+        let layout_changed = state.announce_layout(checkboxes) || role_changed;
         drop(state);
         if layout_changed {
             unsafe {

@@ -293,6 +293,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
+    pub(crate) combobox_geometry: bool,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
@@ -307,6 +308,7 @@ impl WgpuRendererRegistry {
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
+            combobox_geometry: false,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
             #[cfg(test)]
@@ -336,6 +338,8 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
+        #[cfg(not(target_arch = "wasm32"))]
+        registry.register(crate::app::combobox::Renderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
         registry.register(builtins::SkeletonRenderer);
@@ -366,6 +370,11 @@ impl WgpuRendererRegistry {
             "checkbox" => {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            mikui_core::components::combobox::TYPE_NAME => {
+                self.combobox_geometry =
+                    TypeId::of::<T>() == TypeId::of::<crate::app::combobox::Renderer>()
             }
             MENU => self.navigation_geometry[0] = TypeId::of::<T>() == TypeId::of::<MenuRenderer>(),
             CONTROL => {

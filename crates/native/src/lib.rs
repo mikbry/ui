@@ -81,11 +81,12 @@ pub mod appkit {
         AppKitModifiers, AppKitPointerPosition, AppKitScrollDelta, AppKitWindowId,
     };
     pub use crate::macos::window::{
-        AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
-        AccessibilityRole, AppKitApplication, AppKitContentView, AppKitEvent, AppKitEventRef,
-        AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
-        AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
-        AppKitWake, AppKitWindow, WindowMetrics,
+        AccessibilityAction, AccessibilityAttachment, AccessibilityControls,
+        AccessibilityGeneration, AccessibilityNode, AccessibilityRole, AppKitApplication,
+        AppKitContentView, AppKitEvent, AppKitEventRef, AppKitTextCaret, AppKitTextEdit,
+        AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration, AppKitTextInputError,
+        AppKitTextInputSession, AppKitTextState, AppKitTextVersion, AppKitWake, AppKitWindow,
+        WindowMetrics,
     };
 }
 
