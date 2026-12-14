@@ -7,11 +7,15 @@ use crossterm::{
         MouseEventKind,
     },
     execute, queue,
-    style::Print,
+    style::{style, Print},
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use mikui::{NavigationItem, NavigationLink, NavigationMenu};
-use mikui_console::ConsoleNavigationMenu;
+use mikui_console::{
+    renderer::RetainedPresenter, terminal_text::column_width, ConsoleNavigationMenu,
+};
+
+const TITLE: &str = "Navigation Menu  (q quits)";
 
 struct Terminal;
 
@@ -57,19 +61,36 @@ pub(super) fn run() -> io::Result<()> {
     let _terminal = Terminal;
     let mut output = io::stdout();
     execute!(output, EnterAlternateScreen, Hide, EnableMouseCapture)?;
+    let mut presenter = std::env::args()
+        .any(|arg| arg == "--retained")
+        .then(|| RetainedPresenter::new(io::stdout()));
     let (mut width, mut height) = terminal::size()?;
     let mut destination = String::new();
     loop {
         menu.resize(width.saturating_sub(1), height.saturating_sub(2));
-        queue!(output, Clear(ClearType::All), MoveTo(0, 0))?;
-        if width > 25 {
-            queue!(output, Print("Navigation Menu  (q quits)"))?;
+        let title = if column_width(TITLE) < usize::from(width) {
+            TITLE
+        } else {
+            ""
+        };
+        let footer = (height >= 2 && column_width(&destination) < usize::from(width))
+            .then_some(destination.as_str());
+        if let Some(presenter) = &mut presenter {
+            let mut rows = vec![style(title.to_owned())];
+            rows.extend(menu.rows().map(style));
+            rows.resize(usize::from(height), style(String::new()));
+            if let (Some(row), Some(text)) = (rows.last_mut(), footer) {
+                *row = style(text.to_owned());
+            }
+            presenter.present((width, height), &rows)?;
+        } else {
+            queue!(output, Clear(ClearType::All), MoveTo(0, 0), Print(title))?;
+            menu.paint(&mut output, 0, 1)?;
+            if let Some(text) = footer {
+                queue!(output, MoveTo(0, height - 1), Print(text))?;
+            }
+            output.flush()?;
         }
-        menu.paint(&mut output, 0, 1)?;
-        if usize::from(width) > destination.len() && height >= 2 {
-            queue!(output, MoveTo(0, height - 1), Print(&destination))?;
-        }
-        output.flush()?;
 
         let outcome = match event::read()? {
             Event::Key(key)

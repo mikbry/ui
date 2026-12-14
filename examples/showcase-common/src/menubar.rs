@@ -18,6 +18,9 @@ pub(super) fn showcase() -> Card {
                     .menu(MenubarMenu::new("Share").disabled(true).item("Copy link"))
                     .menu(MenubarMenu::new("View").item("Zoom in").item("Zoom out"))
                     .on_select(|selection| {
+                        #[cfg(feature = "console")]
+                        println!("Menu {}, item {}", selection.menu, selection.item);
+                        #[cfg(feature = "web")]
                         web_sys::console::log_1(
                             &format!("Menu {}, item {}", selection.menu, selection.item).into(),
                         );
