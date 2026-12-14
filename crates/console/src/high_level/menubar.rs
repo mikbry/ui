@@ -26,7 +26,7 @@ use crate::{
     components::{Line, Selectable},
     overlay::to_core_key,
     renderer::frame::FrameOutput,
-    terminal_text::{display_width, fit_to_width},
+    terminal_text::{column_width, fit_to_columns},
 };
 
 const MARGIN: usize = 4;
@@ -273,7 +273,7 @@ impl Mikui {
         });
         if let Some((node, state, item)) = popup {
             let left = state.layout.left;
-            if (left..left + display_width(&item.text)).contains(&column) {
+            if (left..left + column_width(&item.text)).contains(&column) {
                 if let Some(selection) = state.model.press_item(item.selection) {
                     self.dispatch_menubar(node, selection);
                 }
@@ -358,7 +358,7 @@ pub(super) fn instructions(model: &Menubar, width: usize) -> String {
     } else {
         "←→ Select menu | ↑↓ / Enter Open | Tab Leave | q Quit"
     };
-    fit_to_width(instructions, width.saturating_sub(1))
+    fit_to_columns(instructions, width.saturating_sub(1))
 }
 
 struct Trigger {
@@ -393,10 +393,10 @@ fn triggers(state: &MenubarState, focused: bool) -> impl Iterator<Item = Trigger
     // Keep the focused trigger visible on narrow terminals.
     let mut start = 0;
     if let Some(active) = active {
-        let mut required = display_width(&labels[active]);
+        let mut required = column_width(&labels[active]);
         start = active;
         while start > 0 {
-            required += display_width(&labels[start - 1]) + 1;
+            required += column_width(&labels[start - 1]) + 1;
             if required > budget {
                 break;
             }
@@ -414,13 +414,13 @@ fn triggers(state: &MenubarState, focused: bool) -> impl Iterator<Item = Trigger
             if left >= end {
                 return None;
             }
-            let length = display_width(&label).min(end - left);
+            let length = column_width(&label).min(end - left);
             let columns = left..left + length;
             left += length + 1;
             Some(Trigger {
                 menu,
                 columns,
-                text: fit_to_width(&label, length),
+                text: fit_to_columns(&label, length),
             })
         })
 }
@@ -524,7 +524,7 @@ pub(super) fn render_popup(
             &[
                 " ".repeat(left).reset(),
                 styled(
-                    fit_to_width(&item.text, budget),
+                    fit_to_columns(&item.text, budget),
                     item.focused,
                     state.layout.dimmed || item.disabled,
                 ),

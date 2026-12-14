@@ -131,6 +131,21 @@ def remote(binary, *args):
     print("PASS: pointer-only remote dispatch, clipping and restoration", args or "retained")
 
 
+def keyboard(binary, *args):
+    session = Session(binary, *args)
+    try:
+        session.expect("Before", "[File]", "Opened 0")
+        step(session, b"\x1b[B", "[> File]")
+        step(session, b"\r", "[v File]", "- Save", "> Open")
+        step(session, b"\x1b", "[> File]", "Opened 0", absent=("> Open",))
+        step(session, b"\r ", "[> File]", "Opened 1", absent=("> Open",))
+        step(session, b"\t", "[File]", "Opened 1")
+        finish(session)
+    finally:
+        session.close()
+    print("PASS: keyboard dispatch, Escape and Tab", args or "retained")
+
+
 def main(binary):
     session = Session(binary)
     try:
@@ -179,6 +194,8 @@ if __name__ == "__main__":
     main(os.path.abspath(sys.argv[1]))
     if len(sys.argv) > 2:
         fixture = os.path.abspath(sys.argv[2])
+        keyboard(fixture)
+        keyboard(fixture, "--fresh")
         late_mount(fixture)
         late_mount(fixture, "--fresh")
         remote(fixture)

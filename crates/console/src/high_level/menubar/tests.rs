@@ -237,7 +237,7 @@ fn position(app: &Mikui, label: &str) -> (u16, u16) {
         .enumerate()
         .find_map(|(row, line)| {
             let (before, _) = line.split_once(label)?;
-            Some((display_width(before) as u16, row as u16))
+            Some((column_width(before) as u16, row as u16))
         })
         .unwrap_or_else(|| panic!("missing {label} in {}", screen(app)))
 }
@@ -245,6 +245,28 @@ fn position(app: &Mikui, label: &str) -> (u16, u16) {
 fn click(app: &mut Mikui, label: &str) {
     let (column, row) = position(app, label);
     app.handle_menubar_click(column, row);
+}
+
+#[test]
+fn trigger_and_popup_hits_follow_painted_columns_for_joined_labels() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&calls);
+    let mut app = Mikui::new().unwrap().child(Button::new("Before")).child(
+        Menubar::new("Tools")
+            .menu(MenubarMenu::new("ស្ត្រី").item("First"))
+            .menu(MenubarMenu::new("Edit").item("ស្ត្រី"))
+            .on_select(move |item| record.borrow_mut().push(item)),
+    );
+    // The Khmer subscript adds no cell. Both triggers fit exactly, with
+    // a one-column gap and the last terminal column reserved for autowrap.
+    app.handle_resize((16, 12));
+    assert!(screen(&app).contains("[ស្ត្រី] [Edit]"));
+    click(&mut app, "[Edit]");
+    let (x, y) = position(&app, "> ស្ត្រី");
+    app.handle_menubar_click(x + 4, y);
+    assert!(calls.borrow().is_empty());
+    app.handle_menubar_click(x + 3, y);
+    assert_eq!(*calls.borrow(), [MenubarSelection { menu: 1, item: 0 }]);
 }
 
 #[test]
