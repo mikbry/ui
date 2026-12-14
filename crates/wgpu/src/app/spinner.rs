@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 use mikui_core::components::Spinner;
 use mikui_runtime::animation::{advance, reduced_motion};
 
-use crate::types::{Primitive, Scene};
+use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
+use crate::types::{
+    rect_contains_rounded, ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size,
+};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
@@ -17,13 +20,93 @@ pub(super) struct Spinners {
     next: Option<Instant>,
 }
 
+// A full turn sweeps a circle. Transform its center and outer radius so a
+// rotated ancestor doesn't inflate the bounds by rotating a square.
+fn visible(
+    pivot: Point,
+    radius: f32,
+    active: ActiveTransform,
+    viewport: Rect,
+    clips: &[(Rect, Option<CornerRadii>)],
+) -> bool {
+    let center = active.affine.apply(pivot);
+    let radius = radius * active.affine.a.hypot(active.affine.b);
+    if active.opacity <= 0.0 || radius <= 0.0 {
+        return false;
+    }
+    let bounds = Rect::new(
+        Point::new(center.x - radius, center.y - radius),
+        Size::new(2.0 * radius, 2.0 * radius),
+    );
+    let overlap = clips
+        .iter()
+        .fold(bounds.intersect(viewport), |area, (rect, _)| {
+            area.intersect(*rect)
+        });
+    if overlap.size.width <= 0.0 || overlap.size.height <= 0.0 {
+        return false;
+    }
+    // The point nearest each mask's center is the furthest into its
+    // rounded corner that the surviving rectangle reaches.
+    clips.iter().all(|(rect, radii)| {
+        let Some(radii) = radii else { return true };
+        let nearest = Point::new(
+            rect.center().x.clamp(overlap.origin.x, overlap.width_end()),
+            rect.center()
+                .y
+                .clamp(overlap.origin.y, overlap.height_end()),
+        );
+        rect_contains_rounded(*rect, *radii, nearest)
+    })
+}
+
 impl Spinners {
-    pub(super) fn mount(&mut self, slots: Vec<usize>, scene: &mut Scene, now: Instant) {
-        if slots.is_empty() {
+    pub(super) fn mount(&mut self, slots: Vec<(usize, f32)>, scene: &mut Scene, now: Instant) {
+        // Slots arrive in paint order. Advance once through the scene up to
+        // the last marker, retaining only indices for subsequent ticks.
+        self.slots.clear();
+        let viewport = Rect::new(Point::new(0.0, 0.0), scene.viewport);
+        let mut transforms = Vec::new();
+        let mut clips = Vec::new();
+        let mut cursor = 0;
+        for (slot, radius) in slots {
+            for primitive in &scene.primitives[cursor..slot] {
+                match primitive {
+                    Primitive::PushTransform(_) | Primitive::PopTransform => {
+                        apply_transform_primitive(primitive, &mut transforms);
+                    }
+                    Primitive::PushClip(rect) => {
+                        clips.push((transform_clip_rect(*rect, transforms.last()), None));
+                    }
+                    Primitive::PushClipRounded(rect, radii) => {
+                        clips.push((
+                            transform_clip_rect(*rect, transforms.last()),
+                            Some(transform_clip_radii(*radii, transforms.last())),
+                        ));
+                    }
+                    // TextField selection passes inherit the logical clip.
+                    Primitive::PushSelectionPass(..) => clips.push((viewport, None)),
+                    Primitive::PopClip => {
+                        clips.pop();
+                    }
+                    _ => {}
+                }
+            }
+            cursor = slot;
+            let active = transforms
+                .last()
+                .copied()
+                .unwrap_or(ActiveTransform::IDENTITY);
+            if let Primitive::PushTransform(t) = scene.primitives[slot] {
+                if visible(t.pivot, radius, active, viewport, &clips) {
+                    self.slots.push(slot);
+                }
+            }
+        }
+        if self.slots.is_empty() {
             *self = Self::default();
             return;
         }
-        self.slots = slots;
         self.sample(scene, now);
     }
 
@@ -62,6 +145,84 @@ mod tests {
     use super::*;
     use crate::{WgpuApp, WgpuRendererRegistry, WgpuTheme};
     use mikui_core::components::{Mikui, View};
+
+    #[test]
+    fn spinner_frame_demand_follows_scaled_paint_bounds() {
+        for (scale, class, visible) in [(1.0, "", true), (2.0, "", false), (0.5, "mt-20", true)] {
+            let mut core = Mikui::new().child(Spinner::new().class(class));
+            let root = core.tree().root();
+            core.tree_mut().set_scale(root, scale);
+            let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+            app.set_surface_size(64, 64, 1.0);
+            assert!(app.update_frame());
+            assert_eq!(app.spinners.deadline().is_some(), visible, "scale {scale}");
+            let later = Instant::now() + FRAME;
+            assert_eq!(
+                app.spinners.tick(&mut app.scene, later),
+                visible,
+                "scale {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn spinner_slots_respect_nested_transforms_and_clip_scopes() {
+        use crate::types::NodeTransform;
+        let transform = |x, y| NodeTransform {
+            pivot: Point::new(x, y),
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+        };
+        let mut scene = Scene::new(Size::new(64.0, 64.0));
+        let mut slots = Vec::new();
+        let mut mark = |scene: &mut Scene, x, y| {
+            let slot = scene.primitives.len();
+            slots.push((slot, 1.0));
+            scene.push_transform(transform(x, y));
+            scene.pop_transform();
+            slot
+        };
+        scene.push_transform(NodeTransform {
+            scale: 0.5,
+            ..transform(32.0, 32.0)
+        });
+        // The clip lands at (16, 16)..(32, 32). Only the child rotates.
+        scene.push_clip_rounded(
+            Rect::new(Point::new(0.0, 0.0), Size::new(32.0, 32.0)),
+            CornerRadii::all(12.0),
+        );
+        mark(&mut scene, 1.0, 1.0); // wholly in the cut-out corner
+        scene.push_clip(Rect::new(Point::new(0.0, 0.0), Size::new(16.0, 32.0)));
+        scene.push_transform(NodeTransform {
+            rotation: TAU / 4.0,
+            ..transform(16.0, 16.0)
+        });
+        mark(&mut scene, 8.0, 8.0); // rotates out of the left half
+        let rotated = mark(&mut scene, 24.0, 24.0); // rotates into the left half
+        scene.pop_transform();
+        scene.pop_clip();
+        scene.push_transform(NodeTransform {
+            opacity: 0.0,
+            ..transform(16.0, 16.0)
+        });
+        mark(&mut scene, 16.0, 16.0);
+        scene.pop_transform();
+        scene.push_transform(NodeTransform {
+            scale: 0.0,
+            ..transform(16.0, 16.0)
+        });
+        mark(&mut scene, 16.0, 16.0);
+        scene.pop_transform();
+        let sibling = mark(&mut scene, 24.0, 16.0);
+        scene.pop_clip();
+        scene.pop_transform();
+        let outside = mark(&mut scene, 48.0, 48.0);
+
+        let mut spinners = Spinners::default();
+        spinners.mount(slots, &mut scene, Instant::now());
+        assert_eq!(spinners.slots, [rotated, sibling, outside]);
+    }
 
     #[cfg(feature = "gpu-tests")]
     #[test]

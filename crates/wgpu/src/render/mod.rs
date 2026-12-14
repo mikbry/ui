@@ -415,25 +415,21 @@ pub(crate) fn apply_clip_mask_primitive(
     let ancestor_mask = || mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
     match primitive {
         crate::types::Primitive::PushClipRounded(rect, radii) => {
-            let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
-            let screen_rect = match transform {
-                Some(t) => t.affine.transform_rect_bounds(*rect),
-                None => *rect,
-            };
+            let screen_rect = transform_clip_rect(*rect, transform);
+            let radii = transform_clip_radii(*radii, transform);
             let center = [
                 (screen_rect.origin.x + screen_rect.width_end()) * 0.5,
                 (screen_rect.origin.y + screen_rect.height_end()) * 0.5,
             ];
             let half_size = [screen_rect.size.width * 0.5, screen_rect.size.height * 0.5];
-            let scaled_radius = |r: f32| r * node_scale;
             let entry = ClipMaskEntry {
                 center,
                 half_size,
                 radii: [
-                    scaled_radius(radii.top_left),
-                    scaled_radius(radii.top_right),
-                    scaled_radius(radii.bottom_right),
-                    scaled_radius(radii.bottom_left),
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
                 ],
             };
             let mut entries = (*ancestor_mask()).clone();
@@ -2727,18 +2723,6 @@ pub(crate) fn apply_clip_primitive(
             .copied()
             .unwrap_or(LogicalEdges::UNBOUNDED)
     };
-    // #267: a clip pushed inside an active rotation/scale scope must
-    // narrow against where its rect *actually* lands on screen, not its
-    // own untransformed logical coordinates — otherwise a scaled
-    // `ScrollArea`/`TextField` clips its (correctly scaled) content
-    // against a stale, unscaled box. `transform_rect_bounds` is exact
-    // under a pure scale; under rotation it is the documented
-    // axis-aligned-bounding-box fallback (see its own doc comment) since
-    // a GPU scissor rect can never itself be rotated.
-    let transform_rect = |rect: Rect| match transform {
-        Some(transform) => transform.affine.transform_rect_bounds(rect),
-        None => rect,
-    };
     match primitive {
         // #511: `PushClipRounded`'s rectangular containment narrows
         // `clip_stack`/`clip_logical_stack` exactly like `PushClip` —
@@ -2749,7 +2733,7 @@ pub(crate) fn apply_clip_primitive(
         // one function).
         crate::types::Primitive::PushClip(rect)
         | crate::types::Primitive::PushClipRounded(rect, _) => {
-            let rect = transform_rect(*rect);
+            let rect = transform_clip_rect(*rect, transform);
             let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(rect));
             let physical = if narrowed_logical.is_empty() {
                 PhysEdges::EMPTY
@@ -2761,7 +2745,7 @@ pub(crate) fn apply_clip_primitive(
             clip_logical_stack.push(narrowed_logical);
         }
         crate::types::Primitive::PushSelectionPass(highlight, pass) => {
-            let highlight = transform_rect(*highlight);
+            let highlight = transform_clip_rect(*highlight, transform);
             let snapped = snap_highlight(highlight, device_pixel_ratio_x, device_pixel_ratio_y);
             clip_stack.push(selection_pass_box(*pass, ancestor_physical(), snapped));
             clip_logical_stack.push(ancestor_logical());
@@ -2774,6 +2758,28 @@ pub(crate) fn apply_clip_primitive(
             "classify_primitive routes only PushClip/PushSelectionPass/PushClipRounded/PopClip \
              to RenderLane::Clip"
         ),
+    }
+}
+
+/// Resolve a clip at its push, before descendants introduce more transforms.
+/// GPU scissors use the axis-aligned bounding box under rotation (#267).
+pub(crate) fn transform_clip_rect(
+    rect: Rect,
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Rect {
+    transform.map_or(rect, |t| t.affine.transform_rect_bounds(rect))
+}
+
+pub(crate) fn transform_clip_radii(
+    radii: CornerRadii,
+    transform: Option<&crate::types::ActiveTransform>,
+) -> CornerRadii {
+    let scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+    CornerRadii {
+        top_left: radii.top_left * scale,
+        top_right: radii.top_right * scale,
+        bottom_right: radii.bottom_right * scale,
+        bottom_left: radii.bottom_left * scale,
     }
 }
 
@@ -2856,10 +2862,7 @@ pub(crate) fn resolved_scissor(
 /// warnings` (CI's own wasm32 lane) treats as a hard failure.
 /// A [`Primitive::PushLayer`] marker's own `rect`, mapped into the space
 /// its child geometry actually renders in (#533 review P1) — the
-/// `Transform`-lane counterpart of [`apply_clip_primitive`]'s own
-/// `transform_rect` closure, extracted as a named, independently-tested
-/// function because (unlike that closure) this one has exactly one call
-/// site but no cheap way to exercise it short of a full GPU render.
+/// layer scissor follows the same transform as a pushed clip.
 ///
 /// `marker.rect` is always recorded in the pushing node's own
 /// untransformed logical space — scene construction never bakes an
@@ -2876,10 +2879,7 @@ pub(crate) fn resolved_scissor(
 /// scale, the documented axis-aligned-bounding-box fallback under
 /// rotation (a GPU scissor can never itself be rotated).
 fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTransform>) -> Rect {
-    match transform {
-        Some(t) => t.affine.transform_rect_bounds(rect),
-        None => rect,
-    }
+    transform_clip_rect(rect, transform)
 }
 
 /// Enforces flat, balanced, backdrop-free layer spans as documented by

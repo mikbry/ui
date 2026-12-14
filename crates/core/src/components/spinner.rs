@@ -6,7 +6,9 @@ use serde_json::json;
 use super::{Component, LowerToTree, LoweringRegistry};
 
 /// An indeterminate loading status. Hide or remove the node when work finishes.
-/// The name is available to assistive technology and shown as text on Console.
+/// The DOM exposes a named status. The opt-in AppKit adapter exposes the name
+/// as nonfocusable static text. Neither guarantees a spoken announcement.
+/// Console displays the name as text.
 #[derive(Default)]
 pub struct Spinner {
     label: String,

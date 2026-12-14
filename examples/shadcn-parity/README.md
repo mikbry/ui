@@ -245,11 +245,12 @@ maps to `Spinner::new()`, a passive 16 px status named “Loading”.
 Use `.label("Saving changes")` for a task-specific name. Hide the node
 or remove it when work finishes.
 
-DOM uses the default component stylesheet and the inherited foreground.
-Native WGPU uses the same one-second turn with Slug and bitmap. AppKit
-exposes the name as nonfocusable static text. Reduced motion keeps the
-arc still. Console displays the name and adds dots when
-space permits. The opt-in canvas shares the static WGPU drawing only.
+DOM exposes a named status and uses the inherited foreground. Native WGPU
+uses the same one-second turn with Slug and bitmap. Reduced motion keeps
+the arc still. The opt-in AppKit adapter exposes the name as nonfocusable
+static text. Screen readers decide whether to announce it. Console displays
+the name and adds dots when space permits. The opt-in canvas shares the
+static WGPU drawing only.
 
 Open **Feedback → Spinner** in the catalogue. The window checks exercise
 presentation, reduced motion and preview replacement. The [Chrome check](../web-showcase/README.md#spinner)

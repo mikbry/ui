@@ -31,9 +31,7 @@ impl WgpuRenderable for SpinnerRenderer {
             // registered under the same name owns its own motion.
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(slots) = ctx.registry.spinner_slots.borrow_mut().as_mut() {
-                if visible(ctx, node, center, 10.0 * unit) {
-                    slots.push(ctx.scene.primitives.len());
-                }
+                slots.push((ctx.scene.primitives.len(), 10.0 * unit));
             }
             ctx.scene.push_transform(NodeTransform {
                 pivot: center,
@@ -46,28 +44,6 @@ impl WgpuRenderable for SpinnerRenderer {
         }
         Ok(WgpuRenderOutcome::ChildrenHandled)
     }
-}
-
-// Hidden subtrees are already skipped by the walker. Also drop frame demand
-// for transparent ancestors and indicators scrolled out of their viewports.
-#[cfg(not(target_arch = "wasm32"))]
-fn visible(ctx: &WgpuRenderCtx<'_>, node: &Node, center: Point, radius: f32) -> bool {
-    let mut bounds = Rect::new(
-        Point::new(center.x - radius, center.y - radius),
-        Size::new(2.0 * radius, 2.0 * radius),
-    );
-    let mut ancestor = Some(node);
-    while let Some(current) = ancestor {
-        if current.transform.opacity == 0.0 || current.transform.scale == 0.0 {
-            return false;
-        }
-        if let Some(clip) = ctx.scroll_viewports.get(&current.id) {
-            bounds = bounds.intersect(clip.rect);
-        }
-        ancestor = current.parent.and_then(|id| ctx.tree.get(id));
-    }
-    let clipped = bounds.intersect(Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport));
-    clipped.size.width > 0.0 && clipped.size.height > 0.0
 }
 
 // Loader2 has a 9-unit centerline radius, round caps and a one-fifth gap.
