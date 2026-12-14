@@ -1,0 +1,134 @@
+use mikui_core::error::MikuiError;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use mikui_runtime::{AppTree, ClassParseError, Node, NodeId};
+
+use super::WgpuResizable;
+use crate::{
+    CornerRadii, HitTestEntry, Insets, Point, Rect, Scene, WgpuRenderCtx, WgpuRenderOutcome,
+    WgpuRenderable, WgpuTheme,
+};
+
+pub(crate) const TYPE_NAME: &str = "resizable";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResizePointer {
+    Mouse(winit::event::DeviceId),
+    Touch(winit::event::DeviceId, u64),
+}
+
+type PaintPanel = dyn Fn(&mut Scene, &WgpuTheme, usize, Rect);
+
+struct Mount {
+    split: WgpuResizable<ResizePointer>,
+    paint: Box<PaintPanel>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct MountedResizables(Rc<RefCell<HashMap<NodeId, Mount>>>);
+
+impl MountedResizables {
+    pub(crate) fn mount(
+        &self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        class: impl Into<String>,
+        split: WgpuResizable<ResizePointer>,
+        paint: impl Fn(&mut Scene, &WgpuTheme, usize, Rect) + 'static,
+    ) -> Result<NodeId, ClassParseError> {
+        let id = tree.push_custom(parent, TYPE_NAME, serde_json::Value::Null, class)?;
+        self.0.borrow_mut().insert(
+            id,
+            Mount {
+                split,
+                paint: Box::new(paint),
+            },
+        );
+        Ok(id)
+    }
+
+    pub(crate) fn sizes(&self, id: NodeId) -> Option<[f64; 2]> {
+        self.0
+            .borrow()
+            .get(&id)
+            .map(|mount| mount.split.model().sizes())
+    }
+
+    pub(crate) fn with_split(
+        &self,
+        id: NodeId,
+        f: impl FnOnce(&mut WgpuResizable<ResizePointer>) -> bool,
+    ) -> bool {
+        self.0
+            .borrow_mut()
+            .get_mut(&id)
+            .is_some_and(|mount| f(&mut mount.split))
+    }
+
+    pub(crate) fn reconcile(&self, tree: &AppTree, hits: &[HitTestEntry]) {
+        self.0.borrow_mut().retain(|id, mount| {
+            if tree.get(*id).is_none() {
+                return false;
+            }
+            if !hits.iter().any(|hit| hit.node == *id) {
+                mount.split.unmount();
+            }
+            true
+        });
+    }
+}
+
+impl WgpuRenderable for MountedResizables {
+    fn type_name(&self) -> &str {
+        TYPE_NAME
+    }
+
+    fn container_insets(&self, _node: &Node, _props: &serde_json::Value) -> Option<Insets> {
+        Some(Insets::all(0.0))
+    }
+
+    fn render(
+        &self,
+        node: &Node,
+        _props: &serde_json::Value,
+        ctx: &mut WgpuRenderCtx<'_>,
+    ) -> Result<WgpuRenderOutcome, MikuiError> {
+        if let (Some(size), Some(mount)) =
+            (ctx.resolved_size, self.0.borrow_mut().get_mut(&node.id))
+        {
+            let bounds = Rect::new(Point::new(ctx.content_x, ctx.cursor_y), size);
+            let mut clip = Rect::new(Point::new(0.0, 0.0), ctx.scene.viewport);
+            let mut parent = node.parent;
+            while let Some(ancestor) = parent.and_then(|id| ctx.tree.get(id)) {
+                if let Some(viewport) = ctx.scroll_viewports.get(&ancestor.id) {
+                    clip = clip.intersect(viewport.rect);
+                }
+                parent = ancestor.parent;
+            }
+            mount.split.set_bounds(bounds, clip);
+            mount.split.set_focused(ctx.focused_node == Some(node.id));
+            mount
+                .split
+                .paint(ctx.scene, ctx.theme, |scene, index, panel| {
+                    (mount.paint)(scene, ctx.theme, index, panel);
+                });
+            if let Some(rect) = mount
+                .split
+                .regions()
+                .and_then(|regions| regions.divider_hit)
+            {
+                ctx.hits.push(HitTestEntry {
+                    node: node.id,
+                    rect,
+                    action: None,
+                    disabled: false,
+                    corner_radii: CornerRadii::all(0.0),
+                    clip_rect: None,
+                    rounded_clip: None,
+                    value_rect: None,
+                });
+            }
+        }
+        Ok(WgpuRenderOutcome::ChildrenHandled)
+    }
+}

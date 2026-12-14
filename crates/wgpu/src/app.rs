@@ -71,6 +71,9 @@ use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::MouseButton;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod resizable;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_owner_frame_tests.rs"]
 mod owner_frame_tests;
@@ -196,6 +199,8 @@ pub struct WgpuApp {
     /// original `scene` field is rendered verbatim.
     core: Option<Rc<RefCell<mikui_core::components::Mikui>>>,
     registry: Option<WgpuRendererRegistry>,
+    #[cfg(not(target_arch = "wasm32"))]
+    resizable_input: resizable::ResizableInput,
     #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -908,6 +913,8 @@ impl WgpuApp {
             core: None,
             registry: None,
             #[cfg(not(target_arch = "wasm32"))]
+            resizable_input: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
             window_title: "mikui".to_string(),
@@ -1476,6 +1483,7 @@ impl WgpuApp {
         self.ui_scale = ui_scale;
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.cancel_resizable_drag();
             self.resync_viewport_for_ui_scale_change();
             self.redraw_requested = true;
         }
@@ -1994,6 +2002,9 @@ impl WgpuApp {
                     .collect();
                 (out, scroll_areas)
             };
+            registry
+                .resizable
+                .reconcile(core.borrow().tree(), &output.hit_tests);
             // Clear dirty after the walk completes so a future action
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
@@ -7057,6 +7068,10 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.reset_resizable_input();
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -7067,7 +7082,7 @@ impl ApplicationHandler for WgpuApp {
             .state
             .as_ref()
             .is_some_and(|state| state.window.id() == window_id);
-        if !window_matches {
+        if !window_matches || self.route_resizable(&event) {
             return;
         }
         match event {

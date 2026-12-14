@@ -93,7 +93,7 @@ mod panel;
 mod popover;
 mod progress_bar;
 mod radio_group;
-mod resizable;
+pub(crate) mod resizable;
 mod rounded_chrome;
 
 #[cfg(test)]

@@ -5,6 +5,9 @@ use mikui_core::headless::{Resizable, ResizableOrientation};
 use super::button::emit_focus_ring;
 use crate::{rect_contains, Color, CornerRadii, Point, Quad, Rect, Scene, Size, WgpuTheme};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod retained;
+
 const DIVIDER_EXTENT: f32 = 24.0;
 
 /// Panel layout and visible hit regions, all in logical pixels.

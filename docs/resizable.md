@@ -43,33 +43,47 @@ Both orientations are available in the normal
 
 ## Native WGPU
 
+Mount a split with `WgpuApp::mount_resizable` under a parent in the
+retained tree and give it a height through its layout class. The panel
+callback receives each visible panel's full bounds and paints within its
+clip. It can reuse content state across frames. Use `resizable_sizes` to
+read the current shares, including a drag preview. Removing the node
+releases its retained state.
+
+The app's native window includes each divider in its Tab order. Drag with
+a mouse or touch, or use the focused divider's axis arrows, Home and End.
+A release commits the drag. Cancellation, focus loss and changes to
+layout geometry roll back the preview. The divider takes 24 logical pixels
+and the committed shares divide the space left over. Horizontal RTL
+reverses placement, drag direction and Left/Right while keeping the
+callback's panel order primary then secondary.
+
+Open the horizontal, vertical and horizontal RTL previews from **Layout**
+in the component catalogue or launch the selection directly.
+
+```sh
+cargo run --locked -p components -- resizable
+cargo run --locked -p components -- --check resizable
+cargo run --locked -p components -- --window-smoke resizable
+```
+
+The retained app has a real-adapter rendering regression test. Add
+`--no-default-features` before `--lib` for the bitmap lane. On macOS
+both lanes require Metal.
+
+```sh
+cargo test --locked -p mikui-wgpu --features offscreen --lib resizable_retained_real_adapter_readback -- --ignored
+```
+
+### Custom scene hosts
+
 Retain a `mikui_wgpu::components::WgpuResizable<P>` alongside the two
 panel contents. `P` identifies the pointer for the lifetime of its gesture.
-The host sets the group's logical bounds and effective ancestor clip, then
-calls `paint` with a callback for the visible panels. The callback receives
-the full panel bounds. Use `regions().panel_clips` to clip descendant hits
-to the same visible area used by paint.
+Set logical bounds and the effective ancestor clip before painting or
+routing input. Use `regions().panel_clips` to clip descendant hits to
+the same visible area used by paint.
 
-- Use the visible divider in the host's focus order. The focused divider
-  handles its axis arrows, Home and End. The host handles Tab, modifiers,
-  and ownership of matching key releases.
-- Offer primary presses to the divider before overlapping descendant hits.
-  An accepted pointer keeps moving the divider outside its hit region.
-  Release commits the split. Cancellation, focus loss, a geometry change,
-  or unmount rolls back an unfinished drag.
-- Convert physical coordinates to logical pixels with the same OS and UI
-  scale used by the scene. The divider takes 24 logical pixels along the
-  main axis. The shared percentages divide the remaining space and persist
-  across viewport resizes.
-- Horizontal RTL reverses placement, drag direction and Left/Right. The
-  content callback always receives primary then secondary in logical order.
-
-Run both orientations in a native window using
-`cargo run -p mikui-wgpu --locked --example resizable`. Pass `-- --rtl`
-or `-- --ui-scale=1.25` to exercise those settings.
-
-Test the example's real-adapter readback with
-`cargo test -p mikui-wgpu --locked --example resizable --features offscreen -- --ignored`.
-Add `--no-default-features` for the bitmap lane. On macOS, both tests
-require Metal. Pass `-- --window-smoke` to the window example for its
-redraw check.
+Include the visible divider in the host's focus order and offer it
+primary presses ahead of overlapping descendants. Keep delivering the
+owner's moves and release outside the split and report capture
+cancellation. Route unmodified keys while the divider has focus.
