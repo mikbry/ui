@@ -752,7 +752,15 @@
     overflow-wrap: anywhere;
   }
 
-  :where(.combobox-option[aria-selected="true"]) {
+  :where(.combobox-status) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  :where(.combobox-option[data-committed]) {
     font-weight: 600;
   }
 

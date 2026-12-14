@@ -19,10 +19,11 @@ impl DeferredListeners {
     }
 }
 
-struct AttachedListener {
+pub(super) struct AttachedListener {
     target: web_sys::EventTarget,
     event: &'static str,
     callback: js_sys::Function,
+    capture: bool,
     _listener: DomListener,
 }
 
@@ -39,16 +40,30 @@ impl AttachedListener {
                 .as_ref()
                 .unchecked_ref::<js_sys::Function>()
                 .clone(),
+            capture: false,
             _listener: Box::new(listener),
         }
+    }
+
+    pub(super) fn capture<T: AsRef<JsValue> + 'static>(
+        target: &web_sys::EventTarget,
+        event: &'static str,
+        listener: T,
+    ) -> Result<Self, JsValue> {
+        let mut attached = Self::new(target, event, listener);
+        target.add_event_listener_with_callback_and_bool(event, &attached.callback, true)?;
+        attached.capture = true;
+        Ok(attached)
     }
 }
 
 impl Drop for AttachedListener {
     fn drop(&mut self) {
-        let _ = self
-            .target
-            .remove_event_listener_with_callback(self.event, &self.callback);
+        let _ = self.target.remove_event_listener_with_callback_and_bool(
+            self.event,
+            &self.callback,
+            self.capture,
+        );
     }
 }
 

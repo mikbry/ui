@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use mikui_core::components::{Combobox, Mikui};
 use mikui_web::render::{dispose_windowed_collections, render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_test::*;
 use web_sys::{Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, KeyboardEventInit};
 
@@ -43,8 +43,14 @@ fn set_query(input: &HtmlInputElement, query: &str) {
 }
 
 fn key(input: &HtmlInputElement, key: &str) -> bool {
+    keydown(input, key, false, 0)
+}
+
+fn keydown(input: &HtmlInputElement, key: &str, composing: bool, code: u32) -> bool {
     let init = KeyboardEventInit::new();
     init.set_key(key);
+    init.set_is_composing(composing);
+    init.set_key_code(code);
     init.set_bubbles(true);
     init.set_cancelable(true);
     let event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
@@ -64,6 +70,7 @@ fn assert_focused(input: &HtmlInputElement) {
     assert_eq!(document().active_element().as_ref(), Some(input.as_ref()));
 }
 
+#[track_caller]
 fn assert_closed(input: &HtmlInputElement) {
     assert_eq!(
         input.get_attribute("aria-expanded").as_deref(),
@@ -125,7 +132,12 @@ fn keyboard_navigation_and_native_input_keep_focus_and_commit_by_original_index(
     assert!(!key(&input, " "));
     set_query(&input, "d P");
     assert_eq!(active(&input).as_deref(), Some("Red Pear"));
-    assert!(find(&list, "[aria-selected='true']").has_attribute("hidden"));
+    assert_eq!(
+        find(&list, "[aria-selected='true']")
+            .text_content()
+            .as_deref(),
+        Some("Red Pear")
+    );
     assert!(hits.borrow().is_empty());
     assert!(key(&input, "Enter"));
     assert_eq!(*hits.borrow(), [2]);
@@ -140,6 +152,96 @@ fn keyboard_navigation_and_native_input_keep_focus_and_commit_by_original_index(
     assert_focused(&input);
     assert!(!key(&input, "Enter"));
     assert_eq!(*hits.borrow(), [2]);
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn aria_selection_follows_the_active_suggestion_without_committing() {
+    let root = mount(
+        Mikui::new().child(
+            Combobox::new("Fruit")
+                .item("Apple")
+                .item_disabled("Apricot")
+                .item("Pear")
+                .value(0),
+        ),
+    );
+    let input = input(&root, "Fruit");
+    input.click();
+    assert!(key(&input, "ArrowDown"));
+    assert_eq!(active(&input).as_deref(), Some("Pear"));
+    let selected = "[role='option'][aria-selected='true']";
+    assert_eq!(root.query_selector_all(selected).unwrap().length(), 1);
+    let pear = find(&root, selected);
+    assert_eq!(
+        Some(pear.id()),
+        input.get_attribute("aria-activedescendant")
+    );
+    assert!(pear.has_attribute("data-highlighted"));
+    assert_eq!(
+        find(&root, "[data-committed]").text_content().as_deref(),
+        Some("Apple")
+    );
+    set_query(&input, "Apr");
+    assert_eq!(active(&input), None);
+    assert!(root.query_selector(selected).unwrap().is_none());
+    assert!(key(&input, "Escape"));
+    assert_eq!(input.value(), "Apple");
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn ime_keys_leave_navigation_confirmation_and_dismissal_to_the_browser() {
+    let root = mount(Mikui::new().child(Combobox::new("Fruit").item("Apple").item("Pear")));
+    let input = input(&root, "Fruit");
+    for (composing, code) in [(true, 0), (false, 229)] {
+        assert!(!keydown(&input, "ArrowDown", composing, code));
+        assert_closed(&input);
+        set_query(&input, "a");
+        for key in ["ArrowDown", "ArrowUp", "Enter", "Escape"] {
+            assert!(!keydown(&input, key, composing, code));
+            assert_eq!(active(&input).as_deref(), Some("Apple"));
+            assert_eq!(input.value(), "a");
+        }
+        assert!(key(&input, "Escape"));
+        assert_eq!(input.value(), "");
+    }
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn no_results_updates_an_existing_exposed_status_region() {
+    let root = mount(
+        Mikui::new().child(
+            Combobox::new("Fruit")
+                .item("Apple")
+                .empty_message("No fruit"),
+        ),
+    );
+    let input = input(&root, "Fruit");
+    let status = find(&root, "[role='status']");
+    assert!(status
+        .closest("[hidden], [aria-hidden='true']")
+        .unwrap()
+        .is_none());
+    assert_eq!(status.text_content().as_deref(), Some(""));
+    set_query(&input, "x");
+    assert_eq!(find(&root, "[role='status']"), status);
+    assert_eq!(status.text_content().as_deref(), Some("No fruit"));
+    let message = find(&root, ".combobox-empty");
+    assert!(!message.has_attribute("hidden"));
+    assert_eq!(
+        message.get_attribute("aria-hidden").as_deref(),
+        Some("true")
+    );
+    assert_eq!(message.text_content(), status.text_content());
+    set_query(&input, "Ap");
+    assert!(message.has_attribute("hidden"));
+    assert_eq!(status.text_content().as_deref(), Some(""));
+    set_query(&input, "x");
+    assert_eq!(status.text_content().as_deref(), Some("No fruit"));
+    assert!(key(&input, "Escape"));
+    assert_eq!(status.text_content().as_deref(), Some(""));
     dispose(root);
 }
 
@@ -238,6 +340,37 @@ fn separate_mounts_have_unique_aria_ids_and_disabled_inputs_stay_closed() {
     dispose(second);
 }
 
+fn stopped_press(target: &Element) {
+    let stop = Closure::<dyn Fn(Event)>::new(|event: Event| event.stop_propagation());
+    target
+        .add_event_listener_with_callback("pointerdown", stop.as_ref().unchecked_ref())
+        .unwrap();
+    let pointer = web_sys::MouseEventInit::new();
+    pointer.set_bubbles(true);
+    pointer.set_composed(true);
+    pointer.set_cancelable(true);
+    let press =
+        web_sys::MouseEvent::new_with_mouse_event_init_dict("pointerdown", &pointer).unwrap();
+    assert!(target.dispatch_event(&press).unwrap());
+    target
+        .remove_event_listener_with_callback("pointerdown", stop.as_ref().unchecked_ref())
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+fn outside_press_dismisses_even_when_the_target_stops_propagation() {
+    let root = mount(Mikui::new().child(Combobox::new("Fruit").item("Apple")));
+    let input = input(&root, "Fruit");
+    input.focus().unwrap();
+    input.click();
+    stopped_press(&input);
+    assert_eq!(active(&input).as_deref(), Some("Apple"));
+    stopped_press(&root);
+    assert_closed(&input);
+    assert_focused(&input);
+    dispose(root);
+}
+
 #[wasm_bindgen_test]
 fn inside_pointer_events_survive_closed_shadow_retargeting() {
     let doc = document();
@@ -249,18 +382,14 @@ fn inside_pointer_events_survive_closed_shadow_retargeting() {
         ))
         .unwrap();
     let root = mount(Mikui::new().child(Combobox::new("Inside").item("One")));
+    let input = input(&root, "Inside");
+    // The host can move an already open projection into a closed tree.
+    input.click();
     shadow.append_child(&root).unwrap();
 
-    let input = input(&root, "Inside");
     input.focus().unwrap();
-    input.click();
     let option: HtmlElement = find(&root, "[role='option']").dyn_into().unwrap();
-    let pointer = web_sys::MouseEventInit::new();
-    pointer.set_bubbles(true);
-    pointer.set_composed(true);
-    let press =
-        web_sys::MouseEvent::new_with_mouse_event_init_dict("pointerdown", &pointer).unwrap();
-    option.dispatch_event(&press).unwrap();
+    stopped_press(&option);
     assert_eq!(
         input.get_attribute("aria-expanded").as_deref(),
         Some("true")
@@ -268,6 +397,12 @@ fn inside_pointer_events_survive_closed_shadow_retargeting() {
     option.click();
     assert_eq!(input.value(), "One");
     assert_eq!(shadow.active_element().as_ref(), Some(input.as_ref()));
+    input.click();
+    stopped_press(&root);
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
     dispose(root);
     host.remove();
 }
