@@ -49,8 +49,8 @@ use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId, NodeKind,
-    TextVariant,
+    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot, NodeId,
+    NodeKind, TextVariant,
 };
 
 pub mod native;
@@ -86,6 +86,16 @@ pub struct AccessNode {
     pub bounds: Rect,
 }
 
+/// Associations scoped to a projected Field control or FieldSet. Every
+/// referenced node is present in the same snapshot. A validation error
+/// container follows any help text in `described_by`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldRelations<Id> {
+    pub labelled_by: Option<Id>,
+    pub described_by: Vec<Id>,
+    pub invalid: bool,
+}
+
 /// Flattened, `NodeId`-keyed accessibility tree — the output of
 /// [`compute_accessibility_tree`]. Mirrors [`mikui_layout::LayoutResult`]'s
 /// own shape (a pre-order `Vec` for deterministic iteration, a map for
@@ -95,9 +105,15 @@ pub struct AccessNode {
 pub struct AccessTree {
     order: Vec<NodeId>,
     nodes: HashMap<NodeId, AccessNode>,
+    fields: HashMap<NodeId, FieldRelations<NodeId>>,
 }
 
 impl AccessTree {
+    /// Label, description and validation references for a control or set.
+    pub fn field_relations(&self, id: NodeId) -> Option<&FieldRelations<NodeId>> {
+        self.fields.get(&id)
+    }
+
     pub fn get(&self, id: NodeId) -> Option<&AccessNode> {
         self.nodes.get(&id)
     }
@@ -213,6 +229,9 @@ fn associate_labels(tree: &AppTree, access: &mut AccessTree) {
             {
                 props["id"].as_str()
             }
+            (AccessRole::ComboBox | AccessRole::Textarea, Some(NodeKind::Custom { props, .. })) => {
+                props["id"].as_str()
+            }
             // A real label takes precedence over the placeholder fallback.
             (AccessRole::TextField, Some(NodeKind::TextField(field))) => field.id.as_deref(),
             _ => continue,
@@ -221,6 +240,66 @@ fn associate_labels(tree: &AppTree, access: &mut AccessTree) {
             node.name = Some(name.clone());
         }
     }
+}
+
+/// Resolve only parts included in this projection. A set's legend names
+/// the group, while help and errors describe its individual controls.
+fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
+    let mut label = None;
+    let mut control = None;
+    let mut described_by = Vec::new();
+    let mut description = Vec::new();
+    let children = &out.nodes[&root].children;
+    let content = children
+        .iter()
+        .find(|&&id| tree.get(id).unwrap().field == Some(FieldSlot::Content));
+    let parts = children
+        .iter()
+        .chain(content.into_iter().flat_map(|id| &out.nodes[id].children));
+    for &id in parts {
+        let part = &out.nodes[&id];
+        match tree.get(id).unwrap().field {
+            Some(FieldSlot::Legend { .. } | FieldSlot::Label) => label = Some(id),
+            Some(FieldSlot::Control) => control = Some(id),
+            Some(FieldSlot::Description) => {
+                described_by.push(id);
+                description.extend(part.name.as_deref());
+            }
+            Some(FieldSlot::Error) => {
+                described_by.push(id);
+                description.extend(
+                    part.children
+                        .iter()
+                        .filter_map(|msg| out.nodes[msg].name.as_deref()),
+                );
+            }
+            _ => {}
+        }
+    }
+    let text = description.join(" ");
+    let name = label.and_then(|id| out.nodes[&id].name.clone());
+    out.nodes.get_mut(&root).unwrap().name = name.clone();
+    let target = control.unwrap_or(root);
+    let node = out.nodes.get_mut(&target).unwrap();
+    if name.is_some() {
+        node.name = name;
+    }
+    if !text.is_empty() {
+        node.description = Some(text);
+    }
+    let invalid = match &tree.get(target).unwrap().kind {
+        NodeKind::TextField(input) => input.invalid,
+        NodeKind::Custom { props, .. } => props["invalid"] == true,
+        _ => false,
+    };
+    out.fields.insert(
+        target,
+        FieldRelations {
+            labelled_by: label,
+            described_by,
+            invalid,
+        },
+    );
 }
 
 /// Visit `id` and its descendants, pre-order. Returns `true` if `id` got
@@ -279,6 +358,12 @@ fn visit(
         .get_mut(&id)
         .expect("just inserted above")
         .children = children;
+    if matches!(
+        node.field,
+        Some(FieldSlot::Set { .. } | FieldSlot::Field { .. })
+    ) {
+        associate_field_parts(tree, out, id);
+    }
     true
 }
 
@@ -425,7 +510,9 @@ fn resolve_aria_attributes(
         AccessRole::ProgressBar => Some("progressbar"),
         AccessRole::Navigation => Some("navigation"),
         AccessRole::Link => Some("link"),
-        AccessRole::TextField => Some("textbox"),
+        AccessRole::TextField | AccessRole::Textarea => Some("textbox"),
+        AccessRole::ComboBox => Some("combobox"),
+        AccessRole::RadioGroup => Some("radiogroup"),
         AccessRole::Image => Some("img"),
         // #274: a `Table`'s own ARIA table model — `table`/`rowgroup`/
         // `row`/`columnheader`/`rowheader`/`cell`, mirroring

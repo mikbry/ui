@@ -1,6 +1,8 @@
 #[cfg(feature = "web")]
 mod combobox;
 pub mod data_table;
+mod field;
+pub use field::field_example;
 mod menubar;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
@@ -36,6 +38,13 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
+        #[cfg(feature = "console")]
+        let self_with_preview = self_with_preview.child(
+            Card::new()
+                .class("p-6")
+                .child(Text::new("Field").variant(TextVariant::Heading2))
+                .child(field_example()),
+        );
         match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
@@ -721,7 +730,10 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 1);
+        assert_eq!(
+            group.children.len(),
+            if cfg!(feature = "console") { 2 } else { 1 }
+        );
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(

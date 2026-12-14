@@ -53,6 +53,7 @@ pub mod combobox;
 pub mod command;
 pub mod context_menu;
 pub mod disclosure;
+pub mod field;
 pub mod hover_card;
 pub mod image;
 pub mod input_otp;
@@ -133,6 +134,7 @@ pub use hover_card::{
 // names that every backend calls them through the fully-qualified
 // `mikui_core::components::disclosure::` path instead.
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
+pub use field::*;
 pub use image::*;
 pub use input_otp::*;
 pub use label::*;
@@ -225,6 +227,9 @@ impl LoweringRegistry {
         reg.register::<AspectRatio>();
         reg.register::<Text>();
         reg.register::<Label>();
+        reg.register::<Field>();
+        reg.register::<FieldGroup>();
+        reg.register::<FieldSet>();
         reg.register::<Button>();
         reg.register::<Card>();
         reg.register::<ScrollArea>();

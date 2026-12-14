@@ -98,7 +98,11 @@ impl Default for Checkbox {
     }
 }
 
-impl Component for Checkbox {}
+impl Component for Checkbox {
+    fn id(&self) -> Option<&str> {
+        self.html_id.as_deref()
+    }
+}
 
 impl LowerToTree for Checkbox {
     fn lower_to_tree(
@@ -113,30 +117,30 @@ impl LowerToTree for Checkbox {
         let disabled = self.disabled;
         let html_id = self.html_id.take();
         let on_change = self.on_change.take();
+        tree.push_custom_with_actions(parent, "checkbox", class, |actions| {
+            let on_check_action: Option<ActionId> = on_change.as_ref().map(|handler| {
+                let handler = Rc::clone(handler);
+                actions.register_local(move |ctx| {
+                    handler(true);
+                    ctx.mark_dirty();
+                })
+            });
+            let on_uncheck_action: Option<ActionId> = on_change.map(|handler| {
+                actions.register_local(move |ctx| {
+                    handler(false);
+                    ctx.mark_dirty();
+                })
+            });
 
-        let on_check_action: Option<ActionId> = on_change.as_ref().map(|handler| {
-            let handler = Rc::clone(handler);
-            tree.actions_mut().register_local(move |ctx| {
-                handler(true);
-                ctx.mark_dirty();
+            json!({
+                "checked": checked,
+                "indeterminate": indeterminate,
+                "disabled": disabled,
+                "id": html_id,
+                "on_check_action": on_check_action,
+                "on_uncheck_action": on_uncheck_action,
             })
-        });
-        let on_uncheck_action: Option<ActionId> = on_change.map(|handler| {
-            tree.actions_mut().register_local(move |ctx| {
-                handler(false);
-                ctx.mark_dirty();
-            })
-        });
-
-        let props = json!({
-            "checked": checked,
-            "indeterminate": indeterminate,
-            "disabled": disabled,
-            "id": html_id,
-            "on_check_action": on_check_action,
-            "on_uncheck_action": on_uncheck_action,
-        });
-        tree.push_custom(parent, "checkbox", props, class)
+        })
     }
 }
 

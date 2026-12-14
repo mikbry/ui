@@ -1923,15 +1923,8 @@ fn resize_footer(orientation: mikui_core::headless::ResizableOrientation, width:
     hint.chars().take(width.saturating_sub(1)).collect()
 }
 
-/// Width (in box-drawing characters, excluding the two corner glyphs) of
-/// the horizontal rule [`Line::CardTop`]/[`Line::CardBottom`] render as the
-/// console's native "card" border primitive (#270). A plain fixed-width
-/// row, not a measurement of the card's actual content — the console
-/// backend has no per-row width tracking today (every other row prints at
-/// a fixed `x` offset too, see `render()`), so this is the same kind of
-/// "good enough to read as boxed" choice `button_styled_content`'s `[ ]`
-/// bracketing already makes for a button.
-const CARD_BORDER_WIDTH: usize = 40;
+/// Maximum width of a card border, including both corners.
+pub(crate) const CARD_BORDER_WIDTH: usize = 40;
 
 const CONTENT_START_ROW: u16 = 2;
 
@@ -2091,8 +2084,8 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
             foreground,
         } => simple_line_styled_content(line)
             .map(|styled| apply_color_roles(styled, *background, *foreground)),
-        Line::CardTop => Some(card_border_row(true).dark_grey()),
-        Line::CardBottom => Some(card_border_row(false).dark_grey()),
+        Line::CardTop => Some(card_border_row(true, CARD_BORDER_WIDTH).dark_grey()),
+        Line::CardBottom => Some(card_border_row(false, CARD_BORDER_WIDTH).dark_grey()),
         // Documented stub (#196): no sixel/kitty-graphics support here, so
         // an `Image` node's terminal-native visual cue is a bracketed
         // placeholder carrying its dimensions, same bracketing idiom
@@ -2269,12 +2262,12 @@ fn dim_if(content: StyledContent<String>, dimmed: bool) -> StyledContent<String>
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
 /// `└────┘` for the bottom.
-fn card_border_row(top: bool) -> String {
+pub(crate) fn card_border_row(top: bool, width: usize) -> String {
+    if width < 2 {
+        return "─".repeat(width);
+    }
     let (left, right) = if top { ('┌', '┐') } else { ('└', '┘') };
-    format!(
-        "{left}{}{right}",
-        "─".repeat(CARD_BORDER_WIDTH.saturating_sub(2))
-    )
+    format!("{left}{}{right}", "─".repeat(width - 2))
 }
 
 /// Decide the styled text for one `Button` row.
@@ -3083,6 +3076,7 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
         // button's label.
         ColorRole::Accent => Color::Blue,
         ColorRole::AccentForeground => Color::White,
+        ColorRole::Destructive => Color::Red,
         // `ColorRole` is `#[non_exhaustive]`.
         _ => Color::White,
     }
@@ -3619,8 +3613,8 @@ mod tests {
     /// top/bottom rule with matching corner glyphs.
     #[test]
     fn card_border_row_renders_matching_corners() {
-        let top = card_border_row(true);
-        let bottom = card_border_row(false);
+        let top = card_border_row(true, CARD_BORDER_WIDTH);
+        let bottom = card_border_row(false, CARD_BORDER_WIDTH);
         assert!(top.starts_with('┌') && top.ends_with('┐'));
         assert!(bottom.starts_with('└') && bottom.ends_with('┘'));
         assert_eq!(top.chars().count(), bottom.chars().count());

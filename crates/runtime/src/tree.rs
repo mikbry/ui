@@ -125,6 +125,47 @@ pub struct Node {
     pub resolved: ResolvedStyle,
     #[serde(default)]
     pub transform: Transform,
+    /// Optional composition metadata. Field parts remain ordinary layout,
+    /// text and control nodes with their original event handlers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<FieldSlot>,
+}
+
+/// Layout of the label and control within a Field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldOrientation {
+    #[default]
+    Vertical,
+    Horizontal,
+    /// Stack below the medium container breakpoint (28rem).
+    Responsive,
+}
+
+/// Semantic parts of the shared Field composition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldSlot {
+    Set {
+        disabled: bool,
+    },
+    Legend {
+        compact: bool,
+    },
+    Group,
+    Field {
+        orientation: FieldOrientation,
+        disabled: bool,
+        invalid: bool,
+    },
+    Content,
+    Control,
+    Label,
+    Title,
+    Description,
+    Error,
+    Message,
+    Separator,
 }
 
 /// The variant payload stored on a [`Node`].
@@ -467,7 +508,7 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    pub(crate) row_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
+    node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -539,7 +580,7 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
-            row_actions: self.row_actions.clone(),
+            node_actions: self.node_actions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -550,7 +591,7 @@ impl AppTree {
             std::mem::swap(&mut self.epoch, &mut draft.epoch);
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
-            std::mem::swap(&mut self.row_actions, &mut draft.row_actions);
+            std::mem::swap(&mut self.node_actions, &mut draft.node_actions);
             self.actions.swap_allocations(&mut draft.actions);
         }
         (result, draft)
@@ -561,7 +602,7 @@ impl AppTree {
         let mut tree = Self {
             identity: std::sync::Arc::new(()),
             collections: Default::default(),
-            row_actions: Default::default(),
+            node_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -1182,6 +1223,23 @@ impl AppTree {
         Ok(self.alloc_and_attach(parent, kind, style))
     }
 
+    /// Build a custom leaf whose newly registered callbacks are released
+    /// with the leaf. Validate the class before allocating any callbacks.
+    pub fn push_custom_with_actions(
+        &mut self,
+        parent: NodeId,
+        type_name: impl Into<String>,
+        class: impl Into<String>,
+        props: impl FnOnce(&mut ActionRegistry) -> serde_json::Value,
+    ) -> Result<NodeId, ClassParseError> {
+        let id = self.push_custom(parent, type_name, serde_json::Value::Null, class)?;
+        let value = self.with_owned_actions(id, |tree| props(tree.actions_mut()));
+        if let NodeKind::Custom { props, .. } = &mut self.get_mut(id).expect("just inserted").kind {
+            *props = value;
+        }
+        Ok(id)
+    }
+
     // ---- in-place mutation for already-built nodes (#177) ----
     //
     // An embedding host that ticks the tree every frame (a HUD health
@@ -1646,6 +1704,23 @@ impl AppTree {
         removed
     }
 
+    // Nested scopes (for example a checkbox in a windowed row) assign
+    // each new action to its innermost owner. Borrowed ids are untouched.
+    pub(crate) fn with_owned_actions<T>(
+        &mut self,
+        node: NodeId,
+        build: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.actions.scoped_allocations.replace(Vec::new());
+        let result = build(self);
+        let actions =
+            std::mem::replace(&mut self.actions.scoped_allocations, previous).unwrap_or_default();
+        if !actions.is_empty() {
+            self.node_actions.entry(node).or_default().extend(actions);
+        }
+        result
+    }
+
     /// Post-order free of `id` and every descendant: children first, then
     /// `id`'s own slot. Does **not** touch `id`'s entry in its parent's
     /// `children` list — the caller ([`AppTree::remove_node`]) does that
@@ -1657,7 +1732,7 @@ impl AppTree {
         for row in self.take_parked_windowed_rows(id) {
             self.free_subtree(row);
         }
-        if let Some(actions) = self.row_actions.remove(&id) {
+        if let Some(actions) = self.node_actions.remove(&id) {
             for action in actions {
                 self.actions.remove(action);
             }
@@ -1707,6 +1782,7 @@ impl AppTree {
                 kind,
                 class,
                 resolved,
+                field: None,
                 transform: Transform::default(),
             });
             id
@@ -1723,6 +1799,7 @@ impl AppTree {
                     kind,
                     class,
                     resolved,
+                    field: None,
                     transform: Transform::default(),
                 }),
                 own_revision: 0,

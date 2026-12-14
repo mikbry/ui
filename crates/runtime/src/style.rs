@@ -503,6 +503,7 @@ pub enum ColorRole {
     MutedForeground,
     Accent,
     AccentForeground,
+    Destructive,
 }
 
 /// Parse failure surfaced by [`StyleClass::parse`]'s `Result` signature.
@@ -613,6 +614,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "rounded-lg" => out.rounded_lg = true,
         "bg-card" => out.background = Some(ColorRole::Card),
         "text-card-foreground" => out.foreground = Some(ColorRole::CardForeground),
+        "text-destructive" => out.foreground = Some(ColorRole::Destructive),
         "text-foreground" => out.foreground = Some(ColorRole::Foreground),
         "text-muted-foreground" => out.foreground = Some(ColorRole::MutedForeground),
         "bg-accent" => out.background = Some(ColorRole::Accent),

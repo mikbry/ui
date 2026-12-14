@@ -366,6 +366,7 @@ Experience Mik/ui across different platforms and languages:
 
 ```bash
 cargo run -p components -- button
+cargo run -p components -- field
 cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
@@ -377,6 +378,11 @@ cargo run -p components -- --check button
 
 The left sidebar switches the preview. Use `--check` to validate a selection
 without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+
+Choose **Inputs → Field** for the [Profile recipe](examples/shadcn-parity/README.md#field-recipe).
+The same controls appear under **Components → Field** in the browser and in
+the Console showcase's **Field** card. Edit the multiline bio, choose a
+language, change visibility and toggle the weekly digest.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
@@ -393,6 +399,7 @@ showcase. The `--data-table` shortcut opens the same preview directly.
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --field
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

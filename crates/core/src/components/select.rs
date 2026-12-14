@@ -20,6 +20,7 @@ pub struct Select {
     options: Vec<String>,
     selected: usize,
     disabled: bool,
+    html_id: Option<String>,
     class: String,
     on_change: Option<Rc<dyn Fn(usize)>>,
 }
@@ -30,6 +31,7 @@ impl Select {
             options: Vec::new(),
             selected: 0,
             disabled: false,
+            html_id: None,
             class: String::new(),
             on_change: None,
         }
@@ -45,6 +47,12 @@ impl Select {
     /// `SelectBuilder::build`'s own clamp.
     pub fn selected(mut self, index: usize) -> Self {
         self.selected = index;
+        self
+    }
+
+    /// Stable DOM id for the select.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.html_id = Some(id.into());
         self
     }
 
@@ -82,7 +90,11 @@ impl Default for Select {
     }
 }
 
-impl Component for Select {}
+impl Component for Select {
+    fn id(&self) -> Option<&str> {
+        self.html_id.as_deref()
+    }
+}
 
 impl LowerToTree for Select {
     fn lower_to_tree(
@@ -95,38 +107,42 @@ impl LowerToTree for Select {
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
         let on_change = self.on_change.take();
-
-        // One action per possible *committed* index — mirroring
-        // `SegmentedSelect::lower_to_tree`'s own `option_actions`, read
-        // back by `activate_with` once `confirm` resolves which index
-        // actually won.
-        let option_actions: Vec<Option<ActionId>> = (0..options.len())
-            .map(|index| {
-                on_change.as_ref().map(|handler| {
-                    let handler = Rc::clone(handler);
-                    tree.actions_mut().register_local(move |ctx| {
-                        handler(index);
-                        ctx.mark_dirty();
+        tree.push_custom_with_actions(parent, "select", class, |actions| {
+            // One action per possible *committed* index — mirroring
+            // `SegmentedSelect::lower_to_tree`'s own `option_actions`, read
+            // back by `activate_with` once `confirm` resolves which index
+            // actually won.
+            let option_actions: Vec<Option<ActionId>> = (0..options.len())
+                .map(|index| {
+                    on_change.as_ref().map(|handler| {
+                        let handler = Rc::clone(handler);
+                        actions.register_local(move |ctx| {
+                            handler(index);
+                            ctx.mark_dirty();
+                        })
                     })
                 })
-            })
-            .collect();
+                .collect();
 
-        let selected = if options.is_empty() {
-            0
-        } else {
-            self.selected.min(options.len() - 1)
-        };
+            let selected = if options.is_empty() {
+                0
+            } else {
+                self.selected.min(options.len() - 1)
+            };
 
-        let props = json!({
-            "options": options,
-            "selected": selected,
-            "open": false,
-            "highlighted": selected,
-            "disabled": disabled,
-            "option_actions": option_actions,
-        });
-        tree.push_custom(parent, "select", props, class)
+            let mut props = json!({
+                "options": options,
+                "selected": selected,
+                "open": false,
+                "highlighted": selected,
+                "disabled": disabled,
+                "option_actions": option_actions,
+            });
+            if let Some(id) = self.html_id.take() {
+                props["id"] = id.into();
+            }
+            props
+        })
     }
 }
 

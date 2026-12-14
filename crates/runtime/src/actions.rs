@@ -80,7 +80,7 @@ pub struct ActionRegistry {
     /// Indices of removed slots, available for reuse by the next
     /// `register_local_action`/`register_remote` call (#83).
     free: Vec<u32>,
-    pub(crate) row_allocations: Option<Vec<ActionId>>,
+    pub(crate) scoped_allocations: Option<Vec<ActionId>>,
     /// Optional hook [`fire`](Self::fire) calls for a live *remote* slot
     /// (#562) — see [`set_remote_hook`](Self::set_remote_hook).
     remote_hook: RefCell<Option<RemoteHook>>,
@@ -99,7 +99,7 @@ impl ActionRegistry {
         Self {
             slots: self.slots.clone(),
             free: self.free.clone(),
-            row_allocations: self.row_allocations.clone(),
+            scoped_allocations: self.scoped_allocations.clone(),
             // Dispatch hooks belong to the live owner, never the draft.
             remote_hook: RefCell::new(None),
         }
@@ -108,7 +108,7 @@ impl ActionRegistry {
     pub(crate) fn swap_allocations(&mut self, other: &mut Self) {
         std::mem::swap(&mut self.slots, &mut other.slots);
         std::mem::swap(&mut self.free, &mut other.free);
-        std::mem::swap(&mut self.row_allocations, &mut other.row_allocations);
+        std::mem::swap(&mut self.scoped_allocations, &mut other.scoped_allocations);
     }
 
     pub fn new() -> Self {
@@ -197,7 +197,7 @@ impl ActionRegistry {
                 generation: 0,
             }
         };
-        if let Some(record) = &mut self.row_allocations {
+        if let Some(record) = &mut self.scoped_allocations {
             record.push(id);
         }
         id

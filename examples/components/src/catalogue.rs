@@ -56,6 +56,11 @@ static GROUPS: &[Group] = &[
         name: "Inputs",
         entries: &[
             recipe!("input", "Input", inputs),
+            Entry {
+                id: "field",
+                label: "Field",
+                preview: Preview::Recipe(showcase_common::field_example),
+            },
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),

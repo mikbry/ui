@@ -36,7 +36,7 @@
 //! }
 //! ```
 //!
-//! The shared `"checkbox"` uses its live control props for role, state and
+//! The shared checkbox, textarea, select and radio group use live props for role, state and
 //! actions. For other custom components an absent/malformed hint falls back
 //! to [`AccessRole::Generic`], no name, not focusable, no actions — the
 //! same "still participates, reserves no special treatment" posture
@@ -112,6 +112,12 @@ pub enum AccessRole {
     Checkbox(AccessChecked),
     /// Non-interactive progress toward completion of a task.
     ProgressBar,
+    /// A select trigger with a single choice.
+    ComboBox,
+    /// One keyboard stop for mutually exclusive choices.
+    RadioGroup,
+    /// A multiline editable text control.
+    Textarea,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -175,7 +181,7 @@ struct CustomAccessHint {
     actions: Vec<AccessAction>,
 }
 
-/// Derive a node's accessibility semantics from its `kind` alone (#68).
+/// Derive a node's accessibility semantics from its kind and composition (#68).
 /// This is the one place every backend/adapter should read role/name/
 /// action metadata from — never re-deriving a button's role from its
 /// `NodeKind` tag independently.
@@ -185,9 +191,18 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             role: AccessRole::Window,
             ..Default::default()
         },
-        NodeKind::View(_) => AccessSemantics {
-            role: AccessRole::Generic,
-            ..Default::default()
+        NodeKind::View(_) => match node.field {
+            Some(crate::FieldSlot::Set { disabled } | crate::FieldSlot::Field { disabled, .. }) => {
+                AccessSemantics {
+                    role: AccessRole::Group,
+                    disabled,
+                    ..Default::default()
+                }
+            }
+            _ => AccessSemantics {
+                role: AccessRole::Generic,
+                ..Default::default()
+            },
         },
         NodeKind::Card(_) => AccessSemantics {
             role: AccessRole::Group,
@@ -298,6 +313,28 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
                     vec![AccessAction::Press]
                 },
                 ..custom_access_semantics(props)
+            }
+        }
+        NodeKind::Custom { type_name, props }
+            if matches!(type_name.as_str(), "select" | "radio_group" | "textarea")
+                && props.is_object()
+                && !custom_has_explicit_access_hint(props) =>
+        {
+            let disabled = props["disabled"] == true;
+            let (role, name) = match type_name.as_str() {
+                "select" => (AccessRole::ComboBox, None),
+                "radio_group" => (AccessRole::RadioGroup, None),
+                _ => (
+                    AccessRole::Textarea,
+                    props["placeholder"].as_str().and_then(non_empty),
+                ),
+            };
+            AccessSemantics {
+                role,
+                name,
+                disabled,
+                focusable: !disabled,
+                ..Default::default()
             }
         }
         NodeKind::Custom { props, .. } => custom_access_semantics(props),

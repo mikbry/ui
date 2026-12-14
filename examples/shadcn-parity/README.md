@@ -113,7 +113,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, button-group, chart, direction, empty, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| field | [Profile](#field-recipe) uses `Field`, `FieldSet` and `FieldGroup` with five control types | Yes | Yes | None | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
@@ -236,6 +237,47 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Field recipe
+
+The [pinned Field source](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/field.tsx)
+defines a set with a legend, a group and individual fields. The
+[shared builders](../../crates/core/src/components/field.rs) compose these
+from ordinary views, labels, text, separators and controls. As in the
+[pinned demo](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/field-demo.tsx),
+each Field wraps a control. Use `TextField`, `Textarea`, `Select`, `RadioGroup`
+or `Checkbox`. The control keeps its own state and callbacks. An explicit
+control ID is preserved. Otherwise the Field generates one. Disabling a set
+disables its descendants. Distinct nonblank errors appear in order and mark
+the control invalid. The application supplies the validation messages.
+
+The [Profile example](../showcase-common/src/field.rs) stacks the Display
+name label below 448 logical pixels of available width (28rem in the
+browser). Email uses vertical layout and Weekly digest uses horizontal
+layout. Focus skips the disabled Plan. After Email, focus moves through
+Bio, Language, Visibility and Weekly digest.
+
+- **Native** — Choose **Inputs → Field** or run `cargo run -p components -- field`.
+  Add `--no-default-features` before `--` for bitmap. Tab between controls.
+  Press Enter to open Language, Down to highlight French and Enter to commit.
+  Right changes Visibility and Space toggles Weekly digest.
+- **DOM** — Choose **Components → Field** or open `#field-preview`. Native
+  labels target inputs, the textarea and the select. Visibility names the
+  radio group through `aria-labelledby`. Each option keeps its own label.
+  Help and errors use `aria-describedby`. The [Chrome check](../web-showcase/check-field.mjs)
+  covers names, descriptions, label activation and keyboard interaction.
+- **Console** — Open the Field card or run
+  `cargo run -p console-showcase --bin console-showcase -- --field`.
+  Use Page Up and Page Down on short terminals. Up and Down move between
+  controls. Enter edits Bio, Enter inserts a newline, and Escape ends editing.
+  Left and Right cycle choices. Space toggles Weekly digest. Console stacks
+  the rows and wraps supporting text for every orientation.
+
+The [retained accessibility tree](../../crates/a11y/src/lib.rs) and
+[native snapshot](../../crates/a11y/src/native.rs) expose `field_relations`
+for projected controls and sets. The references use IDs from that snapshot.
+Coverage here excludes pixel comparison, platform screen-reader verification
+and WebGPU canvas.
 
 ### Data Table recipe
 

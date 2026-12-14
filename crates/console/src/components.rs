@@ -25,8 +25,8 @@
 
 use crate::terminal_text::{display_width, fit_to_width};
 use mikui_runtime::{
-    ActionId, AppTree, ButtonVariant, ColorRole, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
-    TextVariant,
+    ActionId, AppTree, ButtonVariant, ColorRole, FieldSlot, NodeId, NodeKind, ResolvedStyle,
+    TableSectionKind, TextVariant,
 };
 
 /// Console-side projection of a runtime `Button` node.
@@ -1363,6 +1363,28 @@ fn dim_if_transparent(line: Line, opacity: f32) -> Line {
     }
 }
 
+// Field copy stays next to its control. Prefer word boundaries and split
+// long tokens only at grapheme boundaries, before scroll pagination.
+fn field_lines(text: &str, width: usize, style: RowStyle, layout: &mut Vec<Line>) {
+    for line in text.lines() {
+        let mut rest = line.trim();
+        while !rest.is_empty() {
+            let fit = crate::terminal_text::clip_to_columns(rest, width);
+            if fit.is_empty() {
+                break;
+            }
+            let end =
+                if fit.len() == rest.len() || rest[fit.len()..].starts_with(char::is_whitespace) {
+                    fit.len()
+                } else {
+                    fit.rfind(char::is_whitespace).unwrap_or(fit.len())
+                };
+            layout.push(style.apply(Line::Body(rest[..end].trim_end().to_owned())));
+            rest = rest[end..].trim_start();
+        }
+    }
+}
+
 /// `ancestor_style.opacity` is the product of every ancestor's
 /// own `node.transform.opacity` already walked through on the way here
 /// (`1.0` at the root, same as an untransformed tree always produced
@@ -1422,6 +1444,9 @@ fn walk_children(
                     stats,
                     row_style,
                 );
+                if matches!(node.field, Some(FieldSlot::Field { .. })) {
+                    layout.push(Line::Spacer);
+                }
                 if props.aspect_ratio.is_some() {
                     // Reuse the shared engine, including ancestor width,
                     // padding, max-width and row shrink. Existing wrappers
@@ -1550,7 +1575,19 @@ fn walk_children(
                 // children — a faded `Card` used to keep its border at
                 // full brightness while every child inside it correctly
                 // dimmed.
-                layout.push(row_style.apply(Line::CardTop));
+                // Keep the frame on one row even on narrow pages. A wrapped
+                // corner otherwise overwrites the next label or page indicator.
+                let width = stats.term_width;
+                let border = |top| {
+                    if width < crate::high_level::CARD_BORDER_WIDTH {
+                        Line::Muted(crate::high_level::card_border_row(top, width))
+                    } else if top {
+                        Line::CardTop
+                    } else {
+                        Line::CardBottom
+                    }
+                };
+                layout.push(row_style.apply(border(true)));
                 walk_children(
                     tree,
                     &node.children,
@@ -1561,7 +1598,47 @@ fn walk_children(
                     stats,
                     row_style,
                 );
-                layout.push(row_style.apply(Line::CardBottom));
+                layout.push(row_style.apply(border(false)));
+            }
+            NodeKind::Text(t) if node.field.is_some() => {
+                field_lines(&t.content, stats.term_width, row_style, layout);
+            }
+            // Disabled Field controls are visible, but do not consume a
+            // cursor position or participate in editing.
+            NodeKind::TextField(f) if node.field == Some(FieldSlot::Control) && f.disabled => {
+                let value = cell_display_text(tree, *child_id);
+                let marker = if f.invalid { "*" } else { "" };
+                field_lines(
+                    &format!("[{value}]{marker} (disabled)"),
+                    stats.term_width,
+                    row_style,
+                    layout,
+                );
+            }
+            NodeKind::Custom { type_name, props }
+                if node.field == Some(FieldSlot::Control) && props["disabled"] == true =>
+            {
+                let value = match type_name.as_str() {
+                    "checkbox" if props["indeterminate"] == true => "~",
+                    "checkbox" if props["checked"] == true => "x",
+                    "checkbox" => " ",
+                    "textarea" => props["value"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .or_else(|| props["placeholder"].as_str())
+                        .unwrap_or(""),
+                    _ => props["selected"]
+                        .as_u64()
+                        .and_then(|i| props["options"][i as usize].as_str())
+                        .unwrap_or(""),
+                };
+                let marker = if props["invalid"] == true { "*" } else { "" };
+                field_lines(
+                    &format!("[{value}]{marker} (disabled)"),
+                    stats.term_width,
+                    row_style,
+                    layout,
+                );
             }
             NodeKind::Text(t) => {
                 let content = t.content.clone();
@@ -1672,7 +1749,14 @@ fn walk_children(
                 }
             }
             NodeKind::Custom { type_name, .. } if type_name == "separator" => {
-                layout.push(dim_if_transparent(Line::Separator, opacity));
+                let line = if node.field == Some(FieldSlot::Separator) {
+                    Line::Muted(
+                        "─".repeat(stats.term_width.min(crate::high_level::CARD_BORDER_WIDTH)),
+                    )
+                } else {
+                    Line::Separator
+                };
+                layout.push(dim_if_transparent(line, opacity));
             }
             NodeKind::Custom { type_name, props } if type_name == "toggle" => {
                 let index = selectables.len();
@@ -2832,6 +2916,114 @@ mod tests {
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn narrow_field_card_and_separator_fit_the_available_columns() {
+        use mikui_core::components::{Card, Field, FieldGroup};
+        let app = Mikui::new().child(
+            Card::new().child(
+                FieldGroup::new()
+                    .child(Field::new("Name", TextField::new("")))
+                    .separator(),
+            ),
+        );
+        let mut lines = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            8,
+        );
+        assert_eq!(lines.first(), Some(&Line::Muted("┌──────┐".into())));
+        assert!(lines.contains(&Line::Muted("────────".into())));
+        assert_eq!(lines.last(), Some(&Line::Muted("└──────┘".into())));
+    }
+
+    #[test]
+    fn fields_keep_one_stop_per_live_control_and_show_disabled_values() {
+        use mikui_core::components::{Field, FieldGroup, FieldSet, RadioGroup, Select, Textarea};
+        let group = || {
+            FieldGroup::new()
+                .child(Field::new("Bio", Textarea::new("About").rows(2)))
+                .child(Field::new("Language", Select::new().option("French")))
+                .child(Field::new(
+                    "Visibility",
+                    RadioGroup::new().option("Private").selected(0),
+                ))
+        };
+        let app = Mikui::new()
+            .child(FieldSet::new("Read only", group()).disabled(true))
+            .child(group());
+        for width in [24, 80] {
+            let mut rows = Vec::new();
+            let mut stops = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut stops,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(matches!(
+                stops.as_slice(),
+                [
+                    Selectable::Textarea(_),
+                    Selectable::Select(_),
+                    Selectable::RadioGroup(_)
+                ]
+            ));
+            for value in ["About", "French", "Private"] {
+                assert!(rows.contains(&Line::Body(format!("[{value}] (disabled)"))));
+            }
+        }
+    }
+
+    #[test]
+    fn fields_wrap_help_before_pagination_and_skip_disabled_controls() {
+        use mikui_core::components::{Checkbox, Field, FieldGroup, FieldSet};
+        let app = Mikui::new().child(FieldSet::new(
+            "Profile",
+            FieldGroup::new()
+                .child(
+                    Field::new("Email", TextField::new("x"))
+                        .description("Check the domain name")
+                        .errors(["Required"]),
+                )
+                .child(Field::new("Locked", Checkbox::new().checked(true)).disabled(true))
+                .child(Field::new("Digest", Checkbox::new())),
+        ));
+        for width in [12, 72] {
+            let mut lines = Vec::new();
+            let mut controls = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut lines,
+                &mut controls,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(
+                matches!(controls.as_slice(), [Selectable::TextField(input), Selectable::Checkbox(_)] if input.invalid)
+            );
+            assert!(
+                lines.contains(&Line::Body("[x]".into()))
+                    || lines.contains(&Line::Body("[x] (disabled)".into()))
+            );
+            let copy = lines
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Colored { line, .. } => match line.as_ref() {
+                        Line::Body(s) => Some(s.as_str()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(copy.iter().all(|s| display_width(s) <= width));
+            assert!(copy.join(" ").contains("Check the domain name Required"));
+        }
+    }
 
     #[test]
     fn windowed_pages_inherit_colors_and_opacity_after_eviction() {

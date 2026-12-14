@@ -283,13 +283,7 @@ impl AppTree {
         build: &BuildRow,
     ) -> (NodeId, Result<(), ClassParseError>) {
         let row = self.push_view_unchecked(area, StyleClass::default());
-        let previous = self.actions_mut().row_allocations.replace(Vec::new());
-        let result = build(self, row, index);
-        let actions = std::mem::replace(&mut self.actions_mut().row_allocations, previous)
-            .unwrap_or_default();
-        if !actions.is_empty() {
-            self.row_actions.insert(row, actions);
-        }
+        let result = self.with_owned_actions(row, |tree| build(tree, row, index));
         (row, result)
     }
 
@@ -345,6 +339,50 @@ mod tests {
         assert_eq!(*built.borrow(), [0, 1, 2, 999_999]);
         assert_eq!(tree.mounted_windowed_rows(area), mounted);
         assert_eq!(tree.nodes().count(), 5);
+    }
+
+    #[test]
+    fn custom_control_and_windowed_row_have_independent_action_lifetimes() {
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let shared = tree.actions_mut().register_local(|_| {});
+        let ids = Rc::new(RefCell::new(Vec::new()));
+        let allocated = ids.clone();
+        tree.install_windowed_rows(
+            area,
+            WindowedRows {
+                count: 1,
+                row_height: NonZeroU32::new(24).unwrap(),
+            },
+            move |tree, row, _| {
+                allocated
+                    .borrow_mut()
+                    .push(tree.actions_mut().register_local(|_| {}));
+                tree.push_custom_with_actions(row, "control", "", |actions| {
+                    let own = actions.register_local(|_| {});
+                    allocated.borrow_mut().push(own);
+                    serde_json::json!([shared, own])
+                })?;
+                allocated
+                    .borrow_mut()
+                    .push(tree.actions_mut().register_local(|_| {}));
+                Ok(())
+            },
+        );
+        tree.sync_windowed_rows(area, 0..1).unwrap();
+        let row = tree.mounted_windowed_rows(area)[0].1;
+        let leaf = tree.get(row).unwrap().children[0];
+        let [before, own, after] = ids.borrow()[..] else {
+            panic!()
+        };
+        tree.remove_node(leaf);
+        assert!(!tree.actions().contains(own));
+        assert!(tree.actions().contains(before) && tree.actions().contains(after));
+        let replacement = tree.actions_mut().register_local(|_| {});
+        tree.remove_node(area);
+        assert!(!tree.actions().contains(before) && !tree.actions().contains(after));
+        assert!(tree.actions().contains(shared));
+        assert!(tree.actions().contains(replacement));
     }
 
     #[test]

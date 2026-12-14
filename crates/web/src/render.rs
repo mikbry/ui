@@ -39,8 +39,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use mikui_runtime::{
-    AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeId, NodeKind, RuntimeSignal,
-    TableCellKind, TableSectionKind, TextVariant,
+    AppTree, ButtonVariant, FieldOrientation, FieldSlot, ImageFit, ImageFormat, ImageSource,
+    NodeId, NodeKind, RuntimeSignal, TableCellKind, TableSectionKind, TextVariant,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -343,10 +343,21 @@ fn render_node(
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(props) => {
-            let el = document.create_element("div")?;
+            let tag = match node.field {
+                Some(FieldSlot::Set { .. }) => "fieldset",
+                _ => "div",
+            };
+            let el = document.create_element(tag)?;
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
+            let list = if node.field == Some(FieldSlot::Error) && node.children.len() > 1 {
+                let list = document.create_element("ul")?;
+                el.append_child(&list)?;
+                Some(list)
+            } else {
+                None
+            };
             // Review (#672 round 4): `aria-controls` linking a disclosure
             // trigger (`Collapsible`/`AccordionItem`) to its own content
             // `View`. Must happen here, in the parent's own children loop
@@ -386,7 +397,7 @@ fn render_node(
                 if custom_type == "disclosure_trigger" {
                     pending_disclosure_trigger = Some(child.clone());
                 }
-                el.append_child(&child)?;
+                list.as_ref().unwrap_or(&el).append_child(&child)?;
             }
             // #581 review round 6: a no-op for every `View` except the
             // one wrapping a `"tabs"` bar plus its panels — see
@@ -416,21 +427,20 @@ fn render_node(
             el
         }
         NodeKind::Text(t) => {
-            // `Label` (#581) is the one `TextVariant` that gets a
-            // different *tag*, not just different styling — every other
-            // variant renders a `<p>` regardless of its own value (a
-            // pre-existing gap this issue doesn't otherwise touch: no
-            // other variant maps to a distinct element or class here).
-            // `TextVariant::Label` maps to a real `<label>` so the
-            // element carries correct semantics on its own. `for_id`
-            // (#581 review round 9) sets the matching real `for`
-            // attribute — see `mikui_core::components::Label::for_id`'s
-            // own doc for the full rationale and why this is the one
-            // backend it reaches.
-            let tag = if t.variant == TextVariant::Label {
-                "label"
-            } else {
-                "p"
+            let tag = match node.field {
+                Some(FieldSlot::Legend { .. }) => "legend",
+                Some(FieldSlot::Title) => "div",
+                Some(FieldSlot::Label) if t.for_id.is_none() => "span",
+                Some(FieldSlot::Message)
+                    if node
+                        .parent
+                        .and_then(|id| tree.get(id))
+                        .is_some_and(|parent| parent.children.len() > 1) =>
+                {
+                    "li"
+                }
+                _ if t.variant == TextVariant::Label => "label",
+                _ => "p",
             };
             let el = document.create_element(tag)?;
             if let Some(class) = plain_class_attribute(node.class.raw()) {
@@ -836,8 +846,18 @@ fn render_node(
         }
         _ => true,
     };
+    if let NodeKind::Custom { type_name, props } = &node.kind {
+        if matches!(type_name.as_str(), "select" | "textarea" | "radio_group") {
+            if let Some(id) = props["id"].as_str() {
+                element.set_id(id);
+            }
+        }
+    }
     if apply_generic_aria {
         apply_aria_attributes(&element, node)?;
+    }
+    if let Some(slot) = node.field {
+        apply_field_part(&element, slot)?;
     }
     // Review (#672 round 4): an `AlertDialog`'s content `View` had no
     // dialog semantics at all — a screen reader could announce "Cancel"
@@ -1453,6 +1473,87 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
         }
     }
     Ok(())
+}
+
+/// Children are already rendered, so associations can use the actual input
+/// and its existing id. No synthetic click handlers or extra tab stops.
+fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
+    let name = match slot {
+        FieldSlot::Set { disabled } => {
+            if disabled {
+                element.set_attribute("disabled", "")?;
+            }
+            "field-set"
+        }
+        FieldSlot::Legend { compact } => {
+            element.set_attribute("data-variant", if compact { "label" } else { "legend" })?;
+            "field-legend"
+        }
+        FieldSlot::Group => "field-group",
+        FieldSlot::Field {
+            orientation,
+            disabled,
+            invalid,
+        } => {
+            element.set_attribute("role", "group")?;
+            element.set_attribute(
+                "data-orientation",
+                match orientation {
+                    FieldOrientation::Vertical => "vertical",
+                    FieldOrientation::Horizontal => "horizontal",
+                    FieldOrientation::Responsive => "responsive",
+                },
+            )?;
+            if disabled {
+                element.set_attribute("data-disabled", "true")?;
+            }
+            if invalid {
+                element.set_attribute("data-invalid", "true")?;
+            }
+            if let Some(input) = element.query_selector("[data-slot=field-control]")? {
+                // A radiogroup has no native label target. Keep its own
+                // option labels intact and name the group by its caption.
+                if input.get_attribute("role").as_deref() == Some("radiogroup") {
+                    if let Some(caption) = element.query_selector("[data-slot=field-label]")? {
+                        let id = format!("mikui-field-label-{}", input.id());
+                        caption.set_id(&id);
+                        input.set_attribute("aria-labelledby", &id)?;
+                    }
+                    if disabled {
+                        input.set_attribute("aria-disabled", "true")?;
+                    }
+                }
+                if invalid {
+                    input.set_attribute("aria-invalid", "true")?;
+                }
+                let mut refs = Vec::new();
+                for part in ["description", "error"] {
+                    if let Some(text) =
+                        element.query_selector(&format!("[data-slot=field-{part}]"))?
+                    {
+                        let id = format!("mikui-field-{part}-{}", input.id());
+                        text.set_id(&id);
+                        refs.push(id);
+                    }
+                }
+                if !refs.is_empty() {
+                    input.set_attribute("aria-describedby", &refs.join(" "))?;
+                }
+            }
+            "field"
+        }
+        FieldSlot::Content => "field-content",
+        FieldSlot::Label | FieldSlot::Title => "field-label",
+        FieldSlot::Description => "field-description",
+        FieldSlot::Error => {
+            element.set_attribute("role", "alert")?;
+            "field-error"
+        }
+        FieldSlot::Separator => "field-separator",
+        FieldSlot::Control => "field-control",
+        FieldSlot::Message => return Ok(()),
+    };
+    element.set_attribute("data-slot", name)
 }
 
 /// Append `css` to `existing`'s own `style` attribute value rather than

@@ -107,6 +107,45 @@
     to { background-position: right; }
   }
 
+  :where([data-slot="field-set"], [data-slot="field-group"], [data-slot="field"],
+         [data-slot="field-content"], [data-slot="field-error"]) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  :where([data-slot="field-group"]) {
+    container-type: inline-size;
+    gap: 1.75rem;
+  }
+  :where([data-slot="field-legend"]) { margin-bottom: 0.75rem; font-weight: 500; }
+  :where([data-slot="field-label"]) { font-size: 0.875rem; font-weight: 500; }
+  :where([data-slot="field-content"]) { flex: 1 1 auto; gap: 0.5rem; }
+  :where([data-slot="field-description"], [data-slot="field-error"]) {
+    font-size: 0.875rem;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+  :where([data-slot="field-error"], [data-slot="field"][data-invalid] [data-slot="field-label"]) {
+    color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where([data-slot="field-error"]) { gap: 0.25rem; }
+  :where([data-slot="field-error"] ul) { list-style: disc; padding-left: 1rem; }
+  :where([data-slot="field"] p) { margin: 0; }
+  :where([data-slot="field-control"]:is(input[type="text"], textarea, select)) {
+    width: 100%; min-width: 0; box-sizing: border-box;
+  }
+  :where([data-slot="field-control"][aria-invalid="true"]) {
+    border-color: var(--destructive);
+  }
+  :where([data-slot="field"], [data-slot="field-legend"]) { overflow-wrap: anywhere; }
+  :where([data-slot="field"][data-orientation="horizontal"]) { flex-direction: row; }
+  @container (min-width: 28rem) {
+    :where([data-slot="field"][data-orientation="responsive"]) { flex-direction: row; }
+  }
+
   :where(.mikui-menubar) {
     display: inline-flex;
     align-items: center;

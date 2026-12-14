@@ -993,3 +993,64 @@ fn checkbox_with_no_id_gets_no_id_attribute() {
         .expect("a checkbox input element");
     assert_eq!(checkbox.get_attribute("id"), None);
 }
+
+#[wasm_bindgen_test]
+fn field_validation_and_disabled_state_target_the_whole_control() {
+    use mikui_core::components::{Field, FieldGroup, FieldSet, RadioGroup, Select, Textarea};
+    let fields = FieldGroup::new()
+        .child(Field::new("Details", Textarea::default()).errors(["Short", "Short"]))
+        .child(Field::new("Country", Select::new().option("France")).invalid(true))
+        .child(
+            Field::new("Mode", RadioGroup::new().option("One").option("Two"))
+                .description("Pick a mode")
+                .errors(["Required"]),
+        );
+    let wrapper = render(CoreMikui::new().child(FieldSet::new("Settings", fields).disabled(true)));
+    let find = |selector: &str| wrapper.query_selector(selector).unwrap().unwrap();
+    assert!(find("fieldset").has_attribute("disabled"));
+    for selector in ["textarea", "select"] {
+        let control = find(selector);
+        assert!(control.has_attribute("disabled"));
+        assert_eq!(
+            control.get_attribute("aria-invalid").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            find(&format!("label[for='{}']", control.id())).tag_name(),
+            "LABEL"
+        );
+    }
+    let radio = find("[role=radiogroup]");
+    assert_eq!(radio.get_attribute("aria-invalid").as_deref(), Some("true"));
+    assert_eq!(
+        radio.get_attribute("aria-disabled").as_deref(),
+        Some("true")
+    );
+    assert!(!radio.has_attribute("tabindex"));
+    let caption = document()
+        .get_element_by_id(&radio.get_attribute("aria-labelledby").unwrap())
+        .unwrap();
+    assert_eq!(caption.text_content().as_deref(), Some("Mode"));
+    assert!(!caption.has_attribute("for"));
+    assert!(wrapper
+        .query_selector("input:not(:disabled), input[aria-invalid], input[aria-describedby]")
+        .unwrap()
+        .is_none());
+    let descriptions = radio.get_attribute("aria-describedby").unwrap();
+    let messages = descriptions
+        .split_whitespace()
+        .map(|id| {
+            document()
+                .get_element_by_id(id)
+                .unwrap()
+                .text_content()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(messages, ["Pick a mode", "Required"]);
+    assert_eq!(
+        find("[role=alert]").text_content().as_deref(),
+        Some("Short")
+    );
+    wrapper.remove();
+}

@@ -29,6 +29,20 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Field
+
+Choose **Components → Field** or visit `#field-preview`. Click a label
+to focus its text input, textarea or select, or to toggle the checkbox.
+Tab skips the disabled plan and stops once on the Visibility radio group.
+Use the arrow keys to change the selected option.
+The [Profile recipe](../shadcn-parity/README.md#field-recipe) shows a
+responsive label, help text and multiple errors. After building, run the
+Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --field
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.
