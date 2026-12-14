@@ -43,8 +43,9 @@ processes × two text lanes × two DPRs × two radii/content fixtures × three p
 layouts. Every selected comparison passes at least 20% lower warm GPU median
 and nearest-rank p95. The other 84 eligible comparisons include 42 failures;
 1080p and odd near-1080 mixed cases therefore provide negative timing controls.
-The [compact manifest](4k-qualification.json) references the existing artifact
-hashes and case indices; no copy of raw timing data or duplicate log is added.
+The [compact manifest](4k-qualification.json) records the hashes and case
+indices for the [archived reconciled timings](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz)
+and their [summary](reconciled/host-region-summary.json).
 The worst selected median ratio is 0.751821 and the worst p95 ratio is 0.763311
 (regional/full-frame). These are the prior actual-pass GPU intervals; the new
 entry point adds no GPU work beyond that same measured candidate.
@@ -82,13 +83,18 @@ allows hosts to evaluate it explicitly without silently changing existing users.
 
 ## Reproduction
 
-Run from the repository root. Use a shared nonblocking `--gate` path when other
-heavy local validation is active, and compatible scoped native/Linux caches.
+Run in a detached worktree at the measured PR #827 head so the evidence phase
+has the original qualification source and archived #807 input. Use a shared
+nonblocking `--gate` path when other heavy local validation is active, and
+compatible scoped native/Linux caches.
 Defaults use `target/4k-native` and the separate named Linux volume. Every Cargo
 command is locked, with two jobs and disabled debug information/incremental
 compilation. No existing caches are deleted.
 
 ```sh
+git fetch origin refs/pull/827/head
+git worktree add --detach ../embedded-glass-250-4k 8ed82af5fbbf7eaf7ccce6eaca1b1377827cb017
+cd ../embedded-glass-250-4k
 python3 docs/studies/embedded-glass-250/validate-4k.py normal
 python3 docs/studies/embedded-glass-250/validate-4k.py metal
 python3 docs/studies/embedded-glass-250/validate-4k.py lavapipe

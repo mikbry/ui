@@ -2,7 +2,7 @@
 
 **Integration provenance:** the measurements and completed-validation totals
 below belong to pre-integration PR #807 head `22d95593`, not the resolved
-merge with main `241ac4a2` (including #806). Byte-preserved originals are in
+merge with main `241ac4a2` (including #806). The original evidence is indexed in
 [historical-22d95593](historical-22d95593/README.md).
 [Reconciliation status](reconciliation.md) and its
 [source/evidence manifest](reconciliation-validation.json) record the current
@@ -67,7 +67,7 @@ and benefits the subsequent candidate through pipeline caching. First-call
 CPU encode is also order dependent (114.724–120.441 / 2.799–3.024 ms), including
 lazy blur setup. These are retained measurements, not cold-compilation claims.
 
-The [raw records](host-region-raw.json.gz) retain every clock, actual pass tick,
+The [archived raw records](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/host-region-raw.json.gz) retain every clock, actual pass tick,
 selected draw count and scoped allocation counter. The
 [summary](host-region-summary.json) includes all cases, controls, cold values,
 per-pass statistics and failed ratios. Timing uses RGBA8 UNORM with the current
@@ -195,8 +195,10 @@ records all effective commands, exit codes, test totals and source/log hashes.
 Its commands normalize source/cache paths and retain no private checkout refs.
 
 ```sh
-python3 docs/studies/embedded-glass-250/summarize-host-region.py --output docs/studies/embedded-glass-250 metal-quality-slug.log metal-quality-bitmap.log lavapipe.log metal-timing-1.log metal-timing-2.log metal-timing-3.log
-python3 docs/studies/embedded-glass-250/summarize-host-region.py --from-raw docs/studies/embedded-glass-250/host-region-raw.json.gz --self-test --output target/host-region-reproduced
+python3 docs/studies/embedded-glass-250/summarize-host-region.py --output target/host-region-reproduced metal-quality-slug.log metal-quality-bitmap.log lavapipe.log metal-timing-1.log metal-timing-2.log metal-timing-3.log
+mkdir -p target/embedded-glass-250
+git show cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc:docs/studies/embedded-glass-250/host-region-raw.json.gz > target/embedded-glass-250/host-region-raw.json.gz
+python3 docs/studies/embedded-glass-250/summarize-host-region.py --from-raw target/embedded-glass-250/host-region-raw.json.gz --self-test --output target/host-region-reproduced
 cargo fmt --all -- --check
 git diff --check
 ```

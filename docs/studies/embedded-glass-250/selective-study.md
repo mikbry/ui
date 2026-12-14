@@ -118,7 +118,7 @@ M4 Max / Metal (timestamp period 1 ns). The table shows the range across runs
 of each run's warm statistic, in milliseconds, for the scene source. Alpha
 sources, all four radii, empty controls, paired ratios, first-use values and
 every CPU/setup/completion interval remain in the
-[raw artifact](selective-raw.json.gz) and
+[archived raw artifact](https://github.com/mikbry/ui/blob/4313e136f168654e256a821249bb0e732dc00eb3/docs/studies/embedded-glass-250/selective-raw.json.gz) and
 [normalized summary](selective-summary.json).
 
 | Physical target | Radius / layout | Full GPU median | Selective GPU median | Full GPU p95 | Selective GPU p95 |
@@ -221,9 +221,12 @@ Run the same focused suites and quality experiment in both feature lanes.
 Do not interpret software Vulkan timings as physical GPU performance.
 
 ```sh
-python3 docs/studies/embedded-glass-250/summarize-downsample.py --candidate selective --output docs/studies/embedded-glass-250 metal-quality-slug.log metal-quality-bitmap.log vulkan.log metal-timing-1.log metal-timing-2.log metal-timing-3.log
-python3 docs/studies/embedded-glass-250/summarize-downsample.py --candidate selective --from-raw docs/studies/embedded-glass-250/selective-raw.json.gz --output target/selective-reproduced
-python3 docs/studies/embedded-glass-250/summarize-downsample.py --from-raw docs/studies/embedded-glass-250/downsample-raw.json.gz --output target/downsample-reproduced
+python3 docs/studies/embedded-glass-250/summarize-downsample.py --candidate selective --output target/selective-reproduced metal-quality-slug.log metal-quality-bitmap.log vulkan.log metal-timing-1.log metal-timing-2.log metal-timing-3.log
+mkdir -p target/embedded-glass-250
+git show 4313e136f168654e256a821249bb0e732dc00eb3:docs/studies/embedded-glass-250/selective-raw.json.gz > target/embedded-glass-250/selective-raw.json.gz
+git show ebf7fa6acc1fea1c1aeffb9cee30d3f72e02c5b4:docs/studies/embedded-glass-250/downsample-raw.json.gz > target/embedded-glass-250/downsample-raw.json.gz
+python3 docs/studies/embedded-glass-250/summarize-downsample.py --candidate selective --from-raw target/embedded-glass-250/selective-raw.json.gz --output target/selective-reproduced
+python3 docs/studies/embedded-glass-250/summarize-downsample.py --from-raw target/embedded-glass-250/downsample-raw.json.gz --output target/downsample-reproduced
 cargo fmt --all -- --check
 git diff --check
 ```

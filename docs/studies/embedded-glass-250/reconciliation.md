@@ -52,10 +52,15 @@ and their normalizer rejects all 18 corruption checks.
 
 ## Reproduction
 
-Use compatible local Cargo caches and the existing shared heavy-validation
-gate. Compiler logs are written under `target/region-evidence/reconciled/`.
+Use a detached worktree at the reconciled PR #807 head for the original source
+and archived inputs consumed by the `artifacts` phase. Use compatible local
+Cargo caches and the existing shared heavy-validation gate for compilation.
+Compiler logs are written under `target/region-evidence/reconciled/`.
 
 ```sh
+git fetch origin refs/pull/807/head
+git worktree add --detach ../embedded-glass-250-reconciliation b3389ff5703be6d0ea20b82a0b2c198db215c86d
+cd ../embedded-glass-250-reconciliation
 python3 docs/studies/embedded-glass-250/validate-reconciled.py heavy \
   --gate "$REGION_HEAVY_GATE" \
   --native-cache "$REGION_NATIVE_CACHE" \
@@ -68,8 +73,9 @@ python3 docs/studies/embedded-glass-250/summarize-host-region.py \
   target/region-evidence/reconciled/heavy-lavapipe-quality-*.log
 ```
 
-The [reconciled raw timings](reconciled/host-region-raw.json.gz) and
-[summary](reconciled/host-region-summary.json) retain the hardware samples,
-actual pass ticks, paired order and all adapter quality cases. The
+The [reconciled raw timings](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz)
+retain the hardware samples, actual pass ticks, paired order and all adapter
+quality cases. The [summary](reconciled/host-region-summary.json) records the
+per-case statistics and gate results. The
 [historical archive](historical-22d95593/README.md) preserves the initial
 59 of 78 result and its 19,998 intervals with their original provenance.
