@@ -51,14 +51,23 @@ pub(crate) fn display_width(text: &str) -> usize {
 }
 
 pub(crate) fn fit_to_width(text: &str, columns: usize) -> String {
-    let natural = display_width(text);
+    fit(text, columns, width::layout_cluster_width)
+}
+
+/// Pad or ellipsize a painted row using the same cells as the presenter.
+pub(crate) fn fit_to_columns(text: &str, columns: usize) -> String {
+    fit(text, columns, cluster_width)
+}
+
+fn fit(text: &str, columns: usize, width: fn(&str) -> usize) -> String {
+    let natural: usize = graphemes(text).map(width).sum();
     if natural <= columns {
         return format!("{text}{}", " ".repeat(columns - natural));
     }
     if columns == 0 {
         return String::new();
     }
-    let (clipped, used) = prefix(text, columns - 1, width::layout_cluster_width);
+    let (clipped, used) = prefix(text, columns - 1, width);
     format!("{clipped}{}…", " ".repeat(columns - 1 - used))
 }
 

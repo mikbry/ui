@@ -42,9 +42,12 @@ cargo run --locked -p appkit-surface-probe --features accessibility --example ac
 
 ```sh
 cargo run --locked -p console-showcase --bin console-showcase -- --navigation-menu
+cargo run --locked -p console-showcase --bin console-showcase -- --navigation-menu --retained
 ```
 
-After building the Console Showcase, run its real PTY regression.
+The retained presenter uses the same fitted rows as direct painting through
+`ConsoleNavigationMenu::rows`. Run the real PTY regression for both presenters
+after building the Console Showcase.
 
 ```sh
 python3 crates/console/tests/navigation_menu_pty.py target/debug/console-showcase

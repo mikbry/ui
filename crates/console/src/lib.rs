@@ -1,4 +1,6 @@
-#![forbid(unsafe_code)]
+// Only the Windows console input mode bindings allow unsafe code locally.
+#![cfg_attr(not(windows), forbid(unsafe_code))]
+#![cfg_attr(windows, deny(unsafe_code))]
 //! # mikui-console — terminal/TUI backend for mikui
 //!
 //! `mikui-console` is one of the *backend crates* of the mikui workspace. It
