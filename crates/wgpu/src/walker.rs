@@ -1981,7 +1981,7 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
     if type_name == crate::components::navigation_menu::retained::CONTROL {
         return props["a11y"]["focusable"] == true;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     if type_name == crate::components::resizable::retained::TYPE_NAME {
         return true;
     }

@@ -14,6 +14,6 @@ slug = ["mikui-wgpu/slug"]
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
 shadcn-parity = { path = "../shadcn-parity", default-features = false, features = ["native-screenshot"] }
 winit = { workspace = true }
