@@ -19,6 +19,7 @@ pub struct Entry {
 
 enum Preview {
     Recipe(fn() -> View),
+    InputGroup,
     Resizable,
     Toast,
 }
@@ -59,9 +60,7 @@ static GROUPS: &[Group] = &[
             Entry {
                 id: "input-group",
                 label: "Input Group",
-                preview: Preview::Recipe(|| {
-                    input_group::input_groups(|name| println!("Input Group: {name}"))
-                }),
+                preview: Preview::InputGroup,
             },
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
@@ -124,9 +123,69 @@ pub fn listing() -> String {
     list
 }
 
+// The sidebar leaves less room than the standalone showcase. Reflow the
+// existing controls in place so resize preserves focus and edits.
+struct InputGroupPreview {
+    content: NodeId,
+    textarea: NodeId,
+}
+
+impl InputGroupPreview {
+    fn mount(core: &mut Mikui, content: NodeId) -> Result<Self, ClassParseError> {
+        use mikui_core::components::input_group::slot_parent;
+        use mikui_runtime::NodeKind;
+
+        let registry = core.registry().clone();
+        let tree = core.tree_mut();
+        let recipe = input_group::input_groups(|name| println!("Input Group: {name}"))
+            .lower_to_tree(tree, content, &registry)?;
+        let mut textarea = None;
+        let mut rows = Vec::new();
+        for node in tree.nodes() {
+            let Some((group, inline)) = slot_parent(tree, node) else {
+                continue;
+            };
+            if group.parent != Some(recipe) {
+                continue;
+            }
+            match &node.kind {
+                NodeKind::View(_) if !inline => rows.push(node.id),
+                NodeKind::Custom { type_name, .. } if type_name == "textarea" => {
+                    textarea = Some(node.id)
+                }
+                _ => {}
+            }
+        }
+        for row in rows {
+            tree.set_class(row, "flex flex-col sm:flex-row items-center gap-2")?;
+        }
+        let preview = Self {
+            content,
+            textarea: textarea.expect("draft editor in the Input Group recipe"),
+        };
+        preview.fit(core, true)?;
+        Ok(preview)
+    }
+
+    // Only direction and visibility support sm: overrides. The native
+    // textarea's fixed 240px default otherwise widens every sibling group.
+    fn fit(&self, core: &mut Mikui, narrow: bool) -> Result<(), ClassParseError> {
+        let (padding, area) = if narrow {
+            ("flex flex-col gap-6 p-1", "flex-1 w-20")
+        } else {
+            ("flex flex-col gap-6 p-8", "flex-1")
+        };
+        let tree = core.tree_mut();
+        tree.set_class(self.content, padding)?;
+        tree.set_class(self.textarea, area)?;
+        Ok(())
+    }
+}
+
 pub struct Catalogue {
     body: NodeId,
     pub toast_mount: Option<NodeId>,
+    input_group: Option<InputGroupPreview>,
     send: Rc<dyn Fn(Event)>,
     navigation: Vec<(&'static Entry, NodeId)>,
     preview: Option<(&'static Entry, NodeId)>,
@@ -170,11 +229,21 @@ impl Catalogue {
             Self {
                 body,
                 toast_mount: None,
+                input_group: None,
                 send,
                 navigation,
                 preview: None,
             },
         ))
+    }
+
+    pub fn fit_input_group(&self, app: &WgpuApp) {
+        if let Some(preview) = &self.input_group {
+            let narrow = app.scene().viewport.width < mikui_runtime::BREAKPOINT_SM_PX;
+            preview
+                .fit(&mut app.core().unwrap().borrow_mut(), narrow)
+                .expect("static preview classes");
+        }
     }
 
     pub fn select(
@@ -204,6 +273,7 @@ impl Catalogue {
             (preview, content)
         };
         let mut toast_mount = None;
+        let mut input_group = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
                 let mut core = core.borrow_mut();
@@ -213,6 +283,9 @@ impl Catalogue {
                     .map(|_| ())
                     .map_err(Into::into)
             }
+            Preview::InputGroup => InputGroupPreview::mount(&mut core.borrow_mut(), content)
+                .map(|preview| input_group = Some(preview))
+                .map_err(Into::into),
             Preview::Resizable => crate::resizable::mount(app, content),
             Preview::Toast => {
                 let send = Rc::clone(&self.send);
@@ -228,6 +301,7 @@ impl Catalogue {
             return Err(error);
         }
         self.toast_mount = toast_mount;
+        self.input_group = input_group;
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
             tree.remove_node(node);
@@ -312,6 +386,74 @@ mod tests {
             NodeKind::TextField(field) if field.id.as_deref() == Some("project-name")));
         for id in [prefix.id, editor] {
             assert!(app.hit_test_entries().iter().any(|hit| hit.node == id));
+        }
+    }
+
+    #[test]
+    fn input_group_controls_fit_the_visible_preview() {
+        use mikui_core::components::input_group::slot_parent;
+        use mikui_runtime::NodeKind;
+        use mikui_wgpu::Rect;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue
+            .select(&mut app, find("input-group").unwrap())
+            .unwrap();
+        let project = app.core().unwrap().borrow().tree().nodes().find(|node| {
+            matches!(&node.kind, NodeKind::TextField(field) if field.id.as_deref() == Some("project-name"))
+        }).unwrap().id;
+        for width in [390, 640, 320, 1024, 360] {
+            if width == 360 {
+                let value = "long project name ".repeat(10);
+                app.core()
+                    .unwrap()
+                    .borrow_mut()
+                    .tree_mut()
+                    .set_text_field_value(project, &value, value.len(), None);
+            }
+            app.set_surface_size(width, 800, 1.0);
+            catalogue.fit_input_group(&app);
+            assert!(app.update_frame());
+            let viewport = Rect::new(Point::new(0.0, 0.0), app.scene().viewport);
+            assert_eq!(viewport.size.width, width as f32);
+            let core = app.core().unwrap().borrow();
+            let tree = core.tree();
+            let hits = app.hit_test_entries();
+            let mut actions = Vec::new();
+            let mut editors = 0;
+            for node in tree.nodes().filter(|n| slot_parent(tree, n).is_some()) {
+                if matches!(node.kind, NodeKind::View(_)) {
+                    continue;
+                }
+                let hit = hits.iter().find(|h| h.node == node.id).unwrap();
+                let clip = viewport.intersect(hit.clip_rect.unwrap());
+                let rect = hit.rect;
+                assert!(rect.size.width > 0.0 && rect.size.height > 0.0);
+                assert!(rect.origin.x >= clip.origin.x && rect.origin.y >= clip.origin.y);
+                assert!(
+                    rect.width_end() <= clip.width_end(),
+                    "{width}: {rect:?} outside {clip:?}"
+                );
+                assert!(rect.height_end() <= clip.height_end());
+                if !hit.disabled {
+                    let click = hit_test(hits, rect.center()).unwrap();
+                    assert_eq!(click.node, node.id);
+                    if let NodeKind::Button(button) = &node.kind {
+                        tree.actions().fire(click.action.unwrap());
+                        actions.push(button.label.as_str());
+                    } else if matches!(node.kind, NodeKind::TextField(_) | NodeKind::Custom { .. })
+                    {
+                        assert!(rect.size.width >= 64.0);
+                        if matches!(node.kind, NodeKind::Custom { .. }) && width >= 640 {
+                            assert!(rect.size.width >= 240.0);
+                        }
+                        editors += 1;
+                    }
+                }
+            }
+            assert_eq!(editors, 2);
+            assert_eq!(actions, ["Check", "Send"]);
         }
     }
 

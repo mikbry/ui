@@ -36,7 +36,15 @@ def input_group(session):
                     return
         raise AssertionError((keys, expected, session.transcript[start:]))
 
+    session.resize(40, 20, "https://[Project name].dev", "[ Check ]", "[ Send ]")
     step("\r", "Type to edit")
+    step("abcdefghijklmnopqrstuvwxyz0123456789", "https://[qrstuvwxyz0123456789█].dev")
+    step("\x1b[H", "https://[█abcdefghijklmnopqrst].dev")
+    step("\x1b[C" * 17, "https://[hijklmnopq█rstuvwxyz0].dev")
+    step("\x1b[F", "https://[qrstuvwxyz0123456789█].dev")
+    step("界", "https://[stuvwxyz0123456789界█].dev")
+    step("\x01", "https://[stuvwxyz0123456789界█].dev")
+    assert "[ Check ]" in session.text and "[ Send ]" in session.text
     step("café", "https://[café█].dev")
     step("\t", "[café]", "[ Check ]")
     step("\r\t", "Message")
@@ -47,7 +55,7 @@ def input_group(session):
     step("\x1b[B", "[archive]")
     step("\r\x1b[B", "[ Edit ]")  # Enter cannot start editing archive.
     os.write(session.master, b"\r")
-    session.resize(40, 20, "line1", "line2", "[archive]")
+    session.resize(80, 24, "line1", "line2", "[archive]")
     assert "https://[café].dev".encode() in re.sub(
         rb"\x1b\[[0-9;?]*[A-Za-z]", b"", session.transcript.split(b"\x1b[2J")[-1])
     session.finish(focus_reporting=False)

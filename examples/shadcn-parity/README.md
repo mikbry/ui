@@ -130,10 +130,14 @@ Qualifications and evidence:
     use their own focus and activation paths. See the [Chrome check](../web-showcase/README.md#input-group)
     and run `cargo test --locked -p mikui-wgpu --lib input_group` with and
     without `--no-default-features` for Slug and bitmap. For a live window,
-    run `cargo run --locked -p components -- input-group`.
+    run `cargo run --locked -p components -- input-group`. Below 640 logical
+    pixels the native catalogue stacks the inline slots. Run
+    `cargo test --locked -p components input_group` in both text lanes to
+    check the visible hit bounds and action targets after resizing.
   - `cargo run --locked -p console-showcase -- --input-group` uses retained
     terminal output. Inline text flanks the editor, stacked text and actions
-    occupy separate rows. Enter starts editing, Esc ends editing and Enter
+    occupy separate rows. The editor scrolls by terminal cells to keep the
+    caret visible between the add-ons. Enter starts editing, Esc ends editing and Enter
     inserts a newline in the textarea. Tab and Shift-Tab skip disabled
     controls. In scroll areas Tab retains its scroll switching behavior.
     Activate with Enter or Space and quit with q to see the action log.

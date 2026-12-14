@@ -91,6 +91,9 @@ mod desktop {
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
+            if redraw {
+                self.catalogue.fit_input_group(&self.app);
+            }
             self.app.window_event(event_loop, id, event);
             if !redraw {
                 return;
@@ -130,7 +133,7 @@ mod desktop {
         }
     }
 
-    fn renderer(core: mikui_core::components::Mikui) -> Result<WgpuApp, Box<dyn Error>> {
+    pub(super) fn renderer(core: mikui_core::components::Mikui) -> Result<WgpuApp, Box<dyn Error>> {
         let app = Mikui::from_core(core)?.with_theme_toggle(true);
         #[cfg(feature = "slug")]
         let app = {
@@ -169,6 +172,7 @@ mod desktop {
             let (core, mut catalogue) = Catalogue::build(|_| {})?;
             let mut app = renderer(core)?;
             catalogue.select(&mut app, entry)?;
+            catalogue.fit_input_group(&app);
             if !app.update_frame() || app.scene().primitives.is_empty() {
                 return Err("component scene could not be built".into());
             }
