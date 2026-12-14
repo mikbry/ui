@@ -44,7 +44,7 @@ def commands(mode):
                    *([] if action == "test" else ["--all-targets"]),
                    *(["--", "-D", "warnings"] if action == "clippy" else [])]
         variants = [["-p", p] for p in ("console-showcase", "web-showcase", "native-showcase", "mikui-py")]
-        variants += [["-p", "mikui-wgpu", "--no-default-features"]]
+        variants += [["-p", "mikui-wgpu", "--no-default-features", "--features", "winit"]]
         variants += [["-p", p, *features] for p, features in (
             ("atoms-on-wgpu", ["--features", "slug"]),
             ("atoms-on-wgpu", ["--no-default-features"]),

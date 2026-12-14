@@ -203,8 +203,9 @@ cargo run --locked -p mikui-wgpu --example generic_dialog -- --drawer --window-s
 cargo run --locked -p mikui-wgpu --features offscreen --example generic_dialog -- --drawer --offscreen-smoke
 ```
 
-Pass `--no-default-features` before the argument separator for the bitmap
-lane. The smoke modes use scripted winit events. The window mode checks
+Pass `--no-default-features --features winit` before the argument separator
+for the bitmap lane. Keep `--features offscreen` for the offscreen smoke.
+The smoke modes use scripted winit events. The window mode checks
 redraws and focus restoration across all four edges. The offscreen mode adds
 scrim readback. The normal preview accepts input from the native window.
 

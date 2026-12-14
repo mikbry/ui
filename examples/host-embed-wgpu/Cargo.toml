@@ -48,7 +48,7 @@ required-features = ["input-coordinate-probe"]
 # the `slug` feature above) can't turn Slug off, since `mikui-wgpu` would
 # still bring it in via its own default (#323). This crate's own `slug`
 # feature forward is the only path to turning it on.
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
 mikui-text = { path = "../../crates/text" }
 # Only for the `#[cfg(test)]` CPU proof that HUD text actually routes through
 # the Slug lane (`SlugBlobCache`/`SlugConfig`) — optional, forwarded by `slug`

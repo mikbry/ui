@@ -1,6 +1,6 @@
 //! Host-owned GPU and frame — the borrowed-resources entry point (#175).
 //!
-//! [`Renderer`] is the winit-owned "standalone" shell (ADR
+//! `Renderer` is the winit-owned "standalone" shell (ADR
 //! 0006/0007): it creates its own `wgpu::Instance`, requests its own adapter
 //! / device / queue, negotiates its own `Surface` from an `Arc<Window>`, and
 //! owns the per-frame command encoder and submission end-to-end.
@@ -24,7 +24,7 @@
 //! [`EmbeddedRenderer::render_into`](crate::EmbeddedRenderer::render_into)
 //! to also drive the Slug vector-glyph lane (`slug` feature, ADR 0007) and
 //! `Primitive::VectorPath`, the same ordered command-classification +
-//! lane-flush shape [`super::Renderer::render`] already implements (see
+//! lane-flush shape [`crate::render::SurfaceRenderer::render`] already implements (see
 //! [`crate::render_command`]). #259 completes the component-text half of
 //! that: under `slug`, `EmbeddedRenderer::set_slug_font` selects a
 //! registered Slug face for every component `Primitive::Text` to route
@@ -40,7 +40,7 @@
 //!
 //! ## Color space
 //!
-//! The standalone [`Renderer`] always composites into a linear intermediate
+//! The standalone `Renderer` always composites into a linear intermediate
 //! target and defers the sRGB encode to a separate present pass (ADR 0006
 //! §"Color space + blending"), because the final surface format is picked by
 //! `Renderer::new` itself. `EmbeddedRenderer` has no such freedom — the
@@ -663,7 +663,7 @@ impl EmbeddedRenderer {
     /// through exactly one [`Primitive::Text`](crate::Primitive::Text) seam)
     /// should route through the Slug lane against, or `None` to keep the
     /// bitmap lane as the sole path — mirrors
-    /// [`super::Renderer::set_slug_font`]. Per glyph/run that still can't be
+    /// [`super::SurfaceRenderer::set_slug_font`]. Per glyph/run that still can't be
     /// drawn as Slug falls back to the bitmap lane automatically; the widget
     /// as a whole always renders.
     #[cfg(feature = "slug")]
@@ -696,7 +696,7 @@ impl EmbeddedRenderer {
     }
 
     /// Select the grid-fitting mode component text is laid out under on the
-    /// Slug lane (#261) — mirrors [`super::Renderer::set_slug_hinting`].
+    /// Slug lane (#261) — mirrors [`super::SurfaceRenderer::set_slug_hinting`].
     /// `HintingMode::None` (the default) keeps every existing host's render
     /// output byte-identical; opting into `Light` grid-fits glyph outlines
     /// for every subsequent frame.
@@ -707,7 +707,7 @@ impl EmbeddedRenderer {
 
     /// Register a host-owned texture already in VRAM on this renderer's own
     /// borrowed [`Self::target_format`]-independent `device` (#321) —
-    /// mirrors [`super::Renderer::register_texture`]; see that method's own
+    /// mirrors [`super::SurfaceRenderer::register_texture`]; see that method's own
     /// doc for the view-shape and color-space requirements
     /// (`D2`/non-multisampled/filterable-float, an sRGB-or-`*Srgb`-
     /// reinterpretation format). Returns the
@@ -722,7 +722,7 @@ impl EmbeddedRenderer {
     }
 
     /// Drop a previously-registered texture's bind group (#321) — mirrors
-    /// [`super::Renderer::unregister_texture`]. A no-op if `handle` was
+    /// [`super::SurfaceRenderer::unregister_texture`]. A no-op if `handle` was
     /// never registered or was already unregistered.
     pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
         self.image_textures.unregister_host_texture(handle.0);
@@ -737,7 +737,7 @@ impl EmbeddedRenderer {
     /// upload this frame's Slug glyph / vector-path GPU resources — see
     /// `mikui_vector2d_wgpu::SlugAdapter::prepare`.
     ///
-    /// Drives the same ordered command stream [`super::Renderer::render`]
+    /// Drives the same ordered command stream [`super::SurfaceRenderer::render`]
     /// does (#234, see [`crate::render_command`]): triangle-lane primitives
     /// (UI shapes, bitmap text, borders) and Slug-lane primitives
     /// (`Primitive::SlugGlyph` / `Primitive::VectorPath`, `slug` feature
@@ -748,7 +748,7 @@ impl EmbeddedRenderer {
     /// explicitly supply a sampleable host snapshot.
     ///
     /// `target_size` is the physical-pixel size of `view`'s underlying
-    /// texture, used (like [`super::Renderer::render`]) to derive the
+    /// texture, used (like [`super::SurfaceRenderer::render`]) to derive the
     /// physical-pixels-per-logical-pixel ratio against `scene.viewport`
     /// (logical pixels, ADR 0006 §"Viewport units contract") for text/bitmap
     /// device-pixel snapping. The host, not this renderer, owns resize — it
