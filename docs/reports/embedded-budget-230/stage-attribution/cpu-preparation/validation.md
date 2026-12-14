@@ -199,7 +199,7 @@ same result directory from the repository root:
 
 ```sh
 study=docs/reports/embedded-budget-230/stage-attribution/cpu-preparation
-capture=.cpu-attribution-local/capture-new
+capture=target/cpu-attribution/capture-new
 python3 "$study/summarize.py" "$capture" > "$capture/summary.json"
 python3 "$study/check.py" "$capture"
 ```

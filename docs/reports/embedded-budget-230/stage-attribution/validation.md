@@ -14,8 +14,8 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEAS
 
 The two ignored release profiles ran alone before validation, with
 `WGPU_BACKEND=metal` and `--test-threads=1`. Both passed; all 244 same-frame
-timestamp pairs advanced. The standard-library parser reproduced the checked-in
-summary from both extracted rows and full Cargo logs. Negative inputs rejected
+timestamp pairs advanced. The standard-library parser reproduced the [historical
+summary](../../measurement-history.md#replay-the-hud-captures) from both extracted rows and full Cargo logs. Negative inputs rejected
 missing/duplicate frames, incorrect phase labels, CPU/byte sum errors,
 nonfinite timings, stale ticks, mismatched GPU durations, unavailable HUD data,
 and unexpected warm Slug geometry uploads. The previous #745 parser still

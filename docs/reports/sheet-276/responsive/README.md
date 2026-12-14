@@ -64,13 +64,13 @@ still differ.
 
 | 800×600, right edge | Mikui responsive recipe | Pinned shadcn |
 | --- | --- | --- |
-| Light | ![Mikui light](mikui-right-light-800.png) | ![Reference light](shadcn-right-light-800.png) |
-| Dark | ![Mikui dark](mikui-right-dark-800.png) | ![Reference dark](shadcn-right-dark-800.png) |
-| Dark focused Close | ![Mikui Close](mikui-right-dark-800-close.png) | ![Reference Close](shadcn-right-dark-800-close.png) |
+| Light | [Mikui light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/mikui-right-light-800.png) | [Reference light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/shadcn-right-light-800.png) |
+| Dark | [Mikui dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/mikui-right-dark-800.png) | [Reference dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/shadcn-right-dark-800.png) |
+| Dark focused Close | [Mikui Close](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/mikui-right-dark-800-close.png) | [Reference Close](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/shadcn-right-dark-800-close.png) |
 
 All 16 full screenshots and 16 Close crops are retained. Their hashes, computed
 styles, rectangles, wheel outcomes and trusted-input records are in
-[report.json](report.json).
+[report.json](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/report.json).
 All 484 recorded keydown/click/wheel events in the paired run are trusted.
 
 ## Preserved behavior and remaining differences
@@ -102,8 +102,8 @@ The host's ring remains keyboard-only (`:focus-visible`); upstream uses
 would change initial focus and the public traversal contract. Top/bottom remain
 fixed extent; no content-height, motion, Drawer or other-backend parity is claimed.
 
-[Original fixed smoke](semantics-fixed.json) and
-[responsive smoke](semantics-responsive.json) both pass all existing four-edge
+[Original fixed smoke](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/semantics-fixed.json) and
+[responsive smoke](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/semantics-responsive.json) both pass all existing four-edge
 cases: trusted pointer/keyboard, editing, outside dismissal/no click-through,
 Tab/Shift+Tab wrap, native traversal comparisons, disabled/absent/removed
 triggers, resize/scroll, reopen, focus restoration and drop/listener/ARIA cleanup.

@@ -60,7 +60,7 @@ screen acceptance also remain open under #203.
 
 ## Locked validation
 
-All [102 recorded commands](commands.txt) returned exit status zero.
+All 102 commands in the [historical run](../measurement-history.md) returned exit status zero.
 Formatting and diff whitespace checks passed.
 
 Workspace all-target tests passed: 3,437 passed, zero failed, five ignored.

@@ -16,7 +16,8 @@ import subprocess
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--capture', action='append', required=True)
 parser.add_argument('--ledger', action='append', required=True)
-parser.add_argument('--out', type=Path, default=Path('docs/studies/precision-464'))
+parser.add_argument('--out', type=Path, default=Path('target/precision-464/card'),
+                    help='export directory (default: %(default)s)')
 parser.add_argument('--check', action='store_true', help='verify existing exports without writing')
 args = parser.parse_args()
 root = Path.cwd()

@@ -54,10 +54,9 @@ verified; assistive-technology interoperability remains unclaimed.
 ## Validation
 
 Exact commands, including environment and unsuccessful launch/package attempts,
-are recorded in [commands.txt](commands.txt). Full local logs and machine-readable
-exit codes live under `target/date-picker-583/validation/`; the sequential runner
-and matrix are `target/date-picker-583/{validate.py,full.json}`. Native and WASM
-artifacts use this worktree's scoped cache with the installed stable Rust
+are available in the [historical command log](../measurement-history.md).
+The original run kept logs, exit codes and its local runner under
+`target/date-picker-583/`. Native and WASM builds used stable Rust
 1.100.1, two Cargo jobs, two test threads, no incremental compilation and no
 dev/test/release debug information. The shared validation gate serializes Cargo
 against other repository work. Backend-pinned showcases run separately. Feature

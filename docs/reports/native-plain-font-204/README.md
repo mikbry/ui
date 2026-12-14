@@ -141,6 +141,7 @@ physical keyboard/VoiceOver session. Focus and scaled pointer dispatch are
 executed through the real app's input helpers in the CPU integration test.
 
 ```sh
+MIKUI_PLAIN_FONT_CAPTURE_DIR="$PWD/target/native-plain-font-validation" \
 cargo test -p mikui-wgpu --locked --features offscreen --lib \
   app::plain_font::tests::metal_readback_changes_both_text_lanes_and_restores_pixels \
   -- --ignored --nocapture
@@ -148,8 +149,8 @@ cargo test -p mikui-wgpu --locked --features offscreen --lib \
 
 The Metal test is explicitly ignored in ordinary test runs so a displayless
 or non-Metal host is not silently required to provide this adapter. Running
-it explicitly fails on adapter/readback errors. Set
-`MIKUI_PLAIN_FONT_CAPTURE_DIR` to an absolute directory to retain PNGs.
+it explicitly fails on adapter/readback errors. Omit
+`MIKUI_PLAIN_FONT_CAPTURE_DIR` to run the assertions without saving PNGs.
 The test adds no font/image/rendering dependency.
 
 ## Unsupported fonts and fallback boundaries
@@ -181,9 +182,8 @@ boundary, and the existing bitmap renderer/fonts remain unchanged.
 
 ## Validation and scope
 
-All **51 distinct commands passed**. Exact commands/results are recorded in
-[`validation.json`](validation.json), with input hashes in
-[`source-sha256.json`](source-sha256.json). Focused output comes from the test
+All **51 distinct commands passed**. The [historical records](../measurement-history.md)
+include exact commands, results and input hashes. Focused output comes from the test
 commands above. Keep logs and optional readback captures under
 `target/native-plain-font-validation`.
 The isolated Cargo target uses two build jobs, no incremental compilation and
