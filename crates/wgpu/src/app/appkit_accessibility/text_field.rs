@@ -70,6 +70,61 @@ mod tests {
     }
 
     #[test]
+    fn ax_focus_repairs_a_matching_keyboard_stop_after_host_blur() {
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(tree.root(), "Jo", "Name", "w-40 h-12", false, false, None)
+            .unwrap();
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let core = app.borrow().core().unwrap().clone();
+        WgpuApp::update_owner_frame(&app, || {}, || {});
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(app.borrow_mut().focus_node(field));
+                assert!(core.borrow_mut().tree_mut().blur_text_field());
+                assert_eq!(app.borrow().focused_node(), Some(field));
+                assert!(dispatch_action(&app, Some(Dispatch::Focus(field))));
+                assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+            },
+        );
+        let focused = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let id = focused.nodes[0].id;
+        assert_eq!(focused.focus, Some(id));
+        assert_eq!(app.borrow().text_field_ime_target().unwrap().0, field);
+
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(core.borrow_mut().tree_mut().blur_text_field());
+            },
+        );
+        let blurred = plan(&app.borrow(), Some(&focused.published), walk.unwrap()).unwrap();
+        assert_eq!(blurred.focus, None);
+        assert_eq!(blurred.values, focused.values);
+        assert_eq!(app.borrow().text_field_ime_target(), None);
+        let action =
+            blurred
+                .published
+                .resolve_action(&app.borrow(), id, AccessibilityAction::Focus);
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(dispatch_action(&app, action));
+            },
+        );
+        let restored = plan(&app.borrow(), Some(&blurred.published), walk.unwrap()).unwrap();
+        assert_eq!(restored.focus, Some(id));
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+    }
+
+    #[test]
     fn ax_focus_activates_the_editor_for_keys_and_preserves_a_live_composition() {
         use winit::{event::Ime, keyboard::KeyCode};
         use AccessibilityAction::{Focus, Press};

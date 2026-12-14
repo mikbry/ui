@@ -330,7 +330,11 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
     match action {
         Some(Dispatch::Focus(node)) => {
             let mut app = app.borrow_mut();
-            if app.focused_node != Some(node) {
+            if app.focused_node == Some(node) {
+                // The host can move the editor independently of keyboard
+                // focus. Repair only that handoff, preserving live preedit.
+                app.handle_text_field_focus_click(Some(node));
+            } else {
                 app.focus_tab_stop(node);
             }
         }

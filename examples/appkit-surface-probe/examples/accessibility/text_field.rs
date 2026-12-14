@@ -136,6 +136,42 @@ pub(super) fn exercise(
     let result = owner.redraw(|app| present(app, &mut input, surface));
     assert!(result.action_applied && result.presented && result.published);
     assert!(focused(field.0) && !focused(button));
+    let node = input.router().focused_text_node().unwrap();
+    let blur = |app: &mut mikui_wgpu::WgpuApp| {
+        assert!(app
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .blur_text_field());
+    };
+    let result = owner.update(blur, |app| present(app, &mut input, surface));
+    assert!(result.presented && result.published);
+    assert!(!focused(field.0) && !focused(button));
+    assert!(input.text_input().is_none());
+
+    let result = owner.update(
+        |app| {
+            assert!(app
+                .core()
+                .unwrap()
+                .borrow_mut()
+                .tree_mut()
+                .focus_text_field(node));
+        },
+        |app| present(app, &mut input, surface),
+    );
+    assert!(result.presented && result.published);
+    assert!(focused(field.0) && !focused(button));
+    assert_eq!(input.router().focused_text_node(), Some(node));
+    let result = owner.update(blur, |app| present(app, &mut input, surface));
+    assert!(result.presented && result.published);
+    assert!(!focused(field.0) && input.text_input().is_none());
+    request(field.0);
+    let result = owner.redraw(|app| present(app, &mut input, surface));
+    assert!(result.action_applied && result.presented && result.published);
+    assert!(focused(field.0) && !focused(button));
+    assert_eq!(input.router().focused_text_node(), Some(node));
     let version = input.text_input().unwrap().version();
     let responder = unsafe { Retained::new(send0(window.as_raw().as_ptr(), c"firstResponder")) };
     unsafe { native::mark_text(responder.0) };

@@ -56,8 +56,11 @@ available. A control-kind change establishes a fresh value baseline.
 
 The field offers Focus only when enabled, visible and in the current keyboard
 order. The owner applies the same focus transition as Tab, including the
-retained editing target and caret. The host manages its native input session
-from that target. Repeated Focus preserves composition. AX cannot press the
+retained editing target and caret. When a host focuses or blurs a built-in
+TextField through AppTree, the owner reconciles keyboard focus before painting
+and publishing that frame. The host manages its native input session from the
+editing target. AX Focus restores a missing editing target even when keyboard
+focus already matches. Repeated Focus preserves composition. AX cannot press the
 field, replace text, set its value or change the selection.
 
 The [foreground example](../../examples/appkit-surface-probe/README.md#owned-wgpu-accessibility)

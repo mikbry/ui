@@ -7,6 +7,92 @@ use mikui_wgpu::walker::{walk_app_tree_with_snapshot, WalkOptions, WalkOutput, W
 use mikui_wgpu::{bridge::WgpuRendererRegistry, theme::WgpuTheme, BlendSpace};
 use std::collections::HashMap;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod owner_focus {
+    use super::*;
+    use mikui_core::components::Mikui;
+    use mikui_wgpu::WgpuApp;
+    use std::{cell::RefCell, rc::Rc};
+
+    fn editor() -> (Rc<RefCell<WgpuApp>>, NodeId) {
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(tree.root(), "Jo", "Name", "w-40 h-10", false, false, None)
+            .unwrap();
+        let app = WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        );
+        (Rc::new(RefCell::new(app)), field)
+    }
+
+    fn frame(app: &Rc<RefCell<WgpuApp>>, change: impl FnOnce()) -> WalkSnapshot {
+        let (_, walk) = WgpuApp::update_owner_frame(app, || {}, change);
+        let walk = walk.unwrap();
+        assert_eq!(walk.focused_node, app.borrow().focused_node());
+        walk
+    }
+
+    #[test]
+    fn host_focus_reaches_the_first_owner_walk() {
+        let (app, field) = editor();
+        let core = app.borrow().core().unwrap().clone();
+        let walk = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().focus_text_field(field));
+        });
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+        assert_eq!(walk.focused_node, Some(field));
+        let retired = frame(&app, || {
+            core.borrow_mut().tree_mut().remove_node(field).unwrap();
+        });
+        assert_eq!(retired.focused_node, None);
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+    }
+
+    #[test]
+    fn host_blur_clears_the_keyboard_focused_editor_in_the_same_walk() {
+        let (app, field) = editor();
+        let core = app.borrow().core().unwrap().clone();
+        frame(&app, || {});
+        let focused = frame(&app, || assert!(app.borrow_mut().focus_node(field)));
+        assert_eq!(focused.focused_node, Some(field));
+        let blurred = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().blur_text_field())
+        });
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        assert_eq!(blurred.focused_node, None);
+    }
+
+    #[test]
+    fn tab_continues_from_the_host_editor_and_keeps_button_focus() {
+        let (app, field) = editor();
+        let core = app.borrow().core().unwrap().clone();
+        let button = {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let action = tree.actions_mut().register_local(|_| {});
+            tree.push_button(
+                tree.root(),
+                "Next",
+                ButtonVariant::Primary,
+                "w-40 h-10",
+                Some(action),
+            )
+            .unwrap()
+        };
+        frame(&app, || {});
+        let tab = || frame(&app, || assert!(app.borrow_mut().apply_tab_press(false)));
+        for _ in 0..2 {
+            let focused = frame(&app, || {
+                assert!(core.borrow_mut().tree_mut().focus_text_field(field));
+            });
+            assert_eq!(focused.focused_node, Some(field));
+            assert_eq!(tab().focused_node, Some(button));
+            assert_eq!(core.borrow().tree().focused_text_field(), None);
+        }
+    }
+}
+
 fn walk(tree: &AppTree, offsets: &HashMap<NodeId, f32>) -> (WalkOutput, WalkSnapshot) {
     walk_with_registry(tree, offsets, &WgpuRendererRegistry::with_defaults())
 }

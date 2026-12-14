@@ -1813,6 +1813,9 @@ impl WgpuApp {
         if unavailable_focus {
             self.blur_focused_text_field();
         }
+        if snapshot.is_some() {
+            self.reconcile_owner_text_field_focus();
+        }
         self.sync_native_text_field_ime();
         self.reconcile_keyboard_activation();
         // #588 review follow-up: the same idea, generalized to
@@ -3913,6 +3916,34 @@ impl WgpuApp {
             }
         }
         None
+    }
+
+    // A host can focus or blur a built-in editor through AppTree alone.
+    // Align keyboard focus before painting so the walk, caret and IME agree.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reconcile_owner_text_field_focus(&mut self) {
+        let Some(core) = &self.core else { return };
+        let focus = {
+            let core = core.borrow();
+            let tree = core.tree();
+            let editor = tree.focused_text_field().filter(|&id| {
+                matches!(
+                    tree.get(id).map(|node| &node.kind),
+                    Some(NodeKind::TextField(_))
+                )
+            });
+            editor.or_else(|| {
+                self.focused_node.filter(|&id| {
+                    tree.get(id)
+                        .is_some_and(|node| !matches!(node.kind, NodeKind::TextField(_)))
+                })
+            })
+        };
+        if focus != self.focused_node {
+            self.set_focused_node(focus);
+            self.focus_ring_fade_anchor = None;
+            self.invalidate_focus_paint();
+        }
     }
 
     /// Current keyboard location. A retained host can capture it before

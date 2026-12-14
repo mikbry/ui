@@ -29,6 +29,21 @@ test excluded a custom password editor even with a TextField role hint.
 The probe drives the native text responder directly. Physical keyboard,
 input-source and VoiceOver testing across P0 screens remain open under #204.
 
+## Host focus and blur
+
+At `39f00976`, Slug and bitmap both reproduced two failures through
+`WgpuApp::update_owner_frame`. Calling `AppTree::focus_text_field` left the
+first walk unfocused. Calling `AppTree::blur_text_field` after
+`WgpuApp::focus_node` left the walk focused on the blurred field. A separate
+dispatch test reproduced AX Focus skipping the missing editor when the
+keyboard target already matched.
+
+After the repair, the foreground probe in both renderers observed AX focus
+and native input follow host focus and blur. AX Focus restored the input
+session after blur, and a repeated request preserved marked text. Both
+observers still received exactly `[1, 0]`. One Slug launch lost foreground
+activation at the second window. A fresh run passed both windows.
+
 ## Reproduction
 
 Run from the repository root in an unlocked macOS session with Accessibility
@@ -41,12 +56,12 @@ export PATH="$HOME/.cargo/bin:$PATH"
 export RUSTUP_TOOLCHAIN=1.97.1 CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
 cargo test --locked -p mikui-native --test macos_window_owner
-cargo test --locked -p mikui-wgpu --test walker_frames
 out=$(mktemp -d)
 git show 3e0a5c5f:examples/appkit-surface-probe/tools/checkbox_observer.swift > "$out/landed_checkbox_observer.swift"
 for lane in slug bitmap; do
   flags=()
   if [[ $lane == bitmap ]]; then flags=(--no-default-features); fi
+  cargo test --locked -p mikui-wgpu --features appkit-accessibility "${flags[@]}" --test walker_frames
   cargo test --locked -p mikui-wgpu --features appkit-accessibility "${flags[@]}" --lib appkit_accessibility
   cargo clippy --locked -p mikui-wgpu --features appkit-accessibility "${flags[@]}" --all-targets -- -D warnings
   cargo clippy --locked -p appkit-surface-probe --features accessibility "${flags[@]}" --all-targets -- -D warnings
@@ -71,10 +86,10 @@ done
 ## Workspace validation
 
 With Rust 1.97.1, the locked workspace passed formatting, strict Clippy,
-debug and release builds. The all-target run reported 3,760 passed and
+debug and release builds. The all-target run reported 3,763 passed and
 6 ignored. Doctests reported 14 passed and 8 ignored. Slug and bitmap
-each passed 12 focused WGPU tests, 5 example tests and strict Clippy for
-both the WGPU crate and probe. All 5 walker frame tests passed.
+each passed 13 focused WGPU tests, 8 walker frame tests, 5 example tests
+and strict Clippy for both the WGPU crate and probe.
 
 Console, web and native showcases each passed the separate build, strict
 Clippy, all-target test and release commands. Console and native each
@@ -91,6 +106,7 @@ cargo build "${workspace[@]}"
 cargo clippy "${workspace[@]}" --all-targets -- -D warnings
 cargo test "${workspace[@]}" --all-targets
 cargo test "${workspace[@]}" --doc
+RUSTDOCFLAGS="-D warnings" cargo doc "${workspace[@]}" --no-deps
 cargo build "${workspace[@]}" --release
 for package in console-showcase web-showcase native-showcase; do
   cargo build --locked -p "$package"
