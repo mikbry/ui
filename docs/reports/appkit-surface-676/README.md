@@ -3,7 +3,7 @@
 Recorded 2026-12-12 from base `26614e61`, after #710/#718/#730, on Apple
 Silicon (Apple M4 Max), macOS 15.7.3 (24G419), Command Line Tools SDK 26.2,
 rustup stable Rust 1.100.1, locked WGPU 30.0.1. The
-[standalone probe](../../../examples/appkit-surface-probe/README.md) creates
+[standalone probe at #747](https://github.com/mikbry/ui/blob/59421ca297bc0cc5a942fdaa1542d48b732b2194/examples/appkit-surface-probe/README.md) creates
 a thin-FFI-owned native host window, attaches a child surface, presents one
 frame per attachment and repeats three times.
 
@@ -11,7 +11,7 @@ frame per attachment and repeats three times.
 | --- | --- |
 | Native arm64 interactive execution | Three first frames submitted, presented and GPU-complete; three surface releases, child detaches and host-state preservation assertions passed |
 | Live dimensions | Logical 513 × 317, measured backing 513 × 317, scale 1; layer drawable size and acquired texture extent both 513 × 317 |
-| Visual presentation | Window-only captures inspected for all three colors below; native titlebar and content visible |
+| Visual presentation | Window-only captures inspected for teal, blue and rose; native titlebar and content visible |
 | Retina requirement | Failed explicitly: both available screens reported scale 1. No live Retina or cross-display scale-transition claim |
 | Intel architecture | Final x86_64 executable built and passed strict all-target Clippy; all three first-frame/teardown cycles passed under Rosetta |
 | Rosetta identification | `arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated` returned `1` on this arm64 host |
@@ -19,26 +19,61 @@ frame per attachment and repeats three times.
 | Native FFI isolation | `src/appkit.rs` compiled as a standard-library-only module with `rustc --emit=metadata -D warnings` on both macOS architectures |
 | Dependency boundary | Both normal/build trees for `mikui-native` contain only that crate. The probe's binding paths are WGPU/Metal-side (`wgpu-hal`, `raw-window-metal`, platform framework bindings, `objc2` 0.6.4); no windowing binding path was added |
 
-Commands for the live results:
+## Reproduce the fixed-size run
+
+The [current probe](../../../examples/appkit-surface-probe/README.md) also
+exercises resize. The [original captures and transcripts](https://github.com/mikbry/ui/tree/59421ca297bc0cc5a942fdaa1542d48b732b2194/docs/reports/appkit-surface-676)
+belong to the public #747 source and lockfile. Start at the repository root
+in a foreground macOS session with Metal, Rosetta and a Rust toolchain
+with both Darwin targets.
+Keep the same shell for the following commands. Each run gets a fresh
+directory under ignored `target/676-surface/`.
 
 ```sh
-cargo run --locked -p appkit-surface-probe -- --interactive
-cargo run --locked -p appkit-surface-probe -- --interactive --require-retina
-cargo build --locked -p appkit-surface-probe --target x86_64-apple-darwin
-cargo clippy --locked -p appkit-surface-probe --target x86_64-apple-darwin --all-targets -- -D warnings
-arch -x86_64 target/x86_64-apple-darwin/debug/appkit-surface-probe --smoke
+rev=59421ca297bc0cc5a942fdaa1542d48b732b2194
+mkdir -p target/676-surface
+out=$(mktemp -d "$PWD/target/676-surface/run.XXXXXX")
+(
+  set -eo pipefail
+  git archive "$rev" | tar -x -C "${out:?}"
+  cd "$out"
+  export CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR="$out/target"
+  cargo run --locked -p appkit-surface-probe -- --interactive
+  cargo build --locked -p appkit-surface-probe --target x86_64-apple-darwin
+  cargo clippy --locked -p appkit-surface-probe --target x86_64-apple-darwin --all-targets -- -D warnings
+  arch -x86_64 target/x86_64-apple-darwin/debug/appkit-surface-probe --smoke
+  cargo run --locked -p appkit-surface-probe -- --interactive --require-retina
+)
 ```
 
-The second command is the intentional failed Retina requirement, preserved
-in [its transcript](retina-unavailable.txt). The successful
-[arm64 transcript](arm64-live.txt) and [Rosetta transcript](intel-rosetta.txt)
-record the actual metrics and each teardown cycle. The capture tool was
-invoked with only the probe's native window number; these images contain
-the probe window, without the desktop or other applications.
+Expect one `submitted=1 presented=1 GPU-complete` line and one teardown
+per round (0, 1, 2). The final command checks the Retina requirement.
+It failed on both available 1× displays.
 
-| Attachment 0 | Attachment 1 | Attachment 2 |
-| --- | --- | --- |
-| ![Teal first frame](arm64-teal.png) | ![Blue first frame](arm64-blue.png) | ![Rose first frame](arm64-rose.png) |
+For fresh window-only captures, rerun the pinned interactive binary.
+Each color stays visible for five seconds. The loop uses the window
+number printed by this invocation. Inspect the resulting PNGs for the
+titlebar and solid fill. An unavailable drawable leaves presentation unverified.
+
+```sh
+(
+  set -eo pipefail
+  cd "${out:?run the pinned build first}"
+  window=
+  target/debug/appkit-surface-probe --interactive | tee arm64-live.log |
+  while IFS= read -r line; do
+    case "$line" in
+      "surface_probe host windowNumber="*) window=${line##*=}; continue ;;
+      "surface_probe round 0:"*"GPU-complete") color=teal ;;
+      "surface_probe round 1:"*"GPU-complete") color=blue ;;
+      "surface_probe round 2:"*"GPU-complete") color=rose ;;
+      *) continue ;;
+    esac
+    sleep 1
+    screencapture -x -o -l"${window:?missing probe window number}" "arm64-$color.png"
+  done
+)
+```
 
 This verifies a fixed-size first frame in this standalone host. It does not
 verify arbitrary external host-loop coexistence, live resize/redraw,
@@ -51,7 +86,7 @@ Locked offline checks passed with two Cargo jobs, incremental compilation
 disabled and dev/test debug output disabled. The workspace aggregate used
 `--workspace --exclude console-showcase --exclude web-showcase --exclude
 native-showcase --exclude mikui-py`; those four packages were then checked
-separately. Full phase results are in [validation.txt](validation.txt).
+separately.
 
 - Workspace `cargo test --all-targets`: 3,262 ordinary tests passed, zero
   failed, one existing profiling test ignored, plus the harness-free native

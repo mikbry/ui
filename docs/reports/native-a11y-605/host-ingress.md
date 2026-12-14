@@ -144,10 +144,10 @@ python3 docs/reports/native-a11y-605/validate.py \
 ```
 
 Both recipes use locked/offline Cargo resolution, two jobs, no debug info or
-incremental compilation, and reuse one Cargo output directory. Neither
-cleans unrelated build output or modifies live shared gates. The focused
-recipe executes arm64 and Rosetta x86_64 in debug/release, checks both targets
-with strict all-target Clippy, and separately exercises bitmap-only builds.
+incremental compilation, and reuse one Cargo output directory.
+The focused recipe runs debug and release builds on arm64 and Rosetta
+x86_64, checks both with strict all-target Clippy and exercises bitmap-only
+builds separately.
 The existing workspace recipe separates showcases/Python and feature suites,
 including tests, builds, release builds, strict Clippy and warning-denied docs.
 The Vulkan/Lavapipe GPU test suite is compiled, not executed on this Metal host.
@@ -176,10 +176,9 @@ Focus/Press and same-scene pixel checks; strict all-target Clippy passes on
 both. The bitmap-only capture/lint checks pass separately. **Thirty** PNGs
 (initial/focused × three sessions × five runs) have recorded SHA-256 digests.
 
-The [command/results record](host-ingress-validation.txt) and
-[compact machine-readable evidence](host-ingress-evidence.json) record the
-focused results, toolchains, exact callback encodings, SDK/header/source
-digests and pixel hashes. Full logs and PNGs for this fix round remain under `target/605-host/fix-round/`.
+The focused recipe writes source and pixel hashes to
+`target/605-host/fix-round/focused/evidence.json`. The same directory holds
+the SDK audit, callback checks, per-step logs and PNGs.
 The focused recipe uses Homebrew Rust 1.100.1 for native builds and the
 already-installed rustup stable 1.100.1 toolchain with Intel stdlib for
 x86_64. It installs nothing. Rosetta executes the Intel binary on the same

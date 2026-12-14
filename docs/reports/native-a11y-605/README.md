@@ -6,7 +6,7 @@ without an adapter dependency. It preserves the dependency decision and
 production/physical-AT gates in this earlier #763 report. Reproduce the new
 proof with `python3 docs/reports/native-a11y-605/appkit-node-validate.py`.
 
-2026-12-12, against `0254eb5e` (full revision in `evidence.json`).
+2026-12-12, against `0254eb5e8b36f31297f42d0cd139eaf82e52630e`.
 Disposition: **report and reproducible dependency fixtures; no platform adapter
 candidate**. Continue the existing public
 [#605](https://github.com/mikbry/ui/issues/605). No production manifest,
@@ -50,7 +50,7 @@ archives identify revision
 [`6d0a5fef`](https://github.com/AccessKit/accesskit/tree/6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8).
 Common 0.25.2 identifies
 [`f3026222`](https://github.com/AccessKit/accesskit/tree/f3026222559c7f5f46d8f25cb7404de68eb149f0).
-The corresponding older revisions are preserved in `evidence.json`.
+Run `vet.py` to extract the corresponding older revisions from the locked archives.
 
 | Package | Workspace lock / isolated baseline | Current fixture | License | Declared Rust floor, baseline → current |
 | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ family to expose password contents. Text editing/password support is outside
 the proposed initial button/text/group boundary in either implementation.
 
 All 18 selected AccessKit-family archives across the two fixtures are checked
-against their independent Cargo.lock SHA-256 checksums. `evidence.json` records
+against their independent Cargo.lock SHA-256 checksums. `vet.py` records
 the checksums, published VCS paths/revisions, package features and absence of
 custom Cargo build targets. This verifies package identity and declared build
 surface, not every unsafe implementation. Android's `embedded-dex` includes
@@ -105,8 +105,9 @@ observed. This is metadata evidence, not a platform MSRV build.
 Every row is based on `cargo tree --locked -e normal,build`, its feature tree,
 and `cargo metadata --locked --filter-platform TARGET`. Both Darwin
 architectures are inspected independently. These are dependency resolution
-checks, **not cross compilation or OS execution**. See `evidence.json` for
-complete selected package/version sets and additions relative to Cargo.lock.
+checks, **not cross compilation or OS execution**. See the generated
+`target/605-vetting/summary.json` for selected package versions and
+additions relative to Cargo.lock.
 
 | Target / fixture selection | Baseline → current observations | Decision |
 | --- | --- | --- |
@@ -396,23 +397,26 @@ python3 docs/reports/native-a11y-605/validate.py
 `vet.py --offline` reproduces against already fetched packages and the local
 advisory DB; freshness must then be stated separately. Online mode refreshes
 the DB. Both fixtures have independent `[workspace]` sections and checked-in
-locks. Every reproduction command uses `--locked`; initial fixture resolution
-was the only unlocked operation. Root Cargo.lock and deny/audit hashes are
-recorded and checked for preservation. Policy failures are kept in the
-output and summarized, not waived. Neither script sends any public update.
+locks. Each manifest pins one AccessKit family and its optional features.
+The minimal `src/main.rs` files give Cargo a binary target for dependency
+resolution. Keep the two lockfiles to reproduce exact versions and verify
+archive checksums. After initial resolution, Cargo runs with `--locked`.
+`vet.py` compares hashes before and after the run to verify that the root
+lockfile and policy files stayed unchanged. It reports policy failures in
+the summary.
 
 Generated `target/605-vetting/` contains exact commands, full forward/feature
-trees, filtered metadata and full policy/audit diagnostics. The checked-in
-`evidence.json` retains portable package sets, target policy results and
+trees, filtered metadata and full policy/audit diagnostics.
+Its `summary.json` retains portable package sets, target policy results and
 archive provenance. `target/605-validation/` retains host logs and command
 results. Validation uses two build jobs, debug info zero in dev/test/release,
 and incremental compilation disabled. Primary backend showcases and Python
 run separately to preserve the workspace's mutually exclusive feature rules.
 
 All **55 host validation steps passed** on macOS 15.7.3 arm64, Rust/Cargo
-1.100.1. Exact commands, individual exit codes and test totals are retained
-in [`validation.json`](validation.json); the reproducer's generated command
-matrix was compared against every executed command.
+1.100.1. The generated command matrix matched the executed commands.
+For a new run, inspect `commands.json`, `results.json` and the per-step logs
+in `target/605-validation/`.
 
 | Check | Result |
 | --- | --- |

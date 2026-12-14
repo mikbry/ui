@@ -3,9 +3,7 @@
 Local implementation against `a391275526d870b25987c242bf17c94fba0471fd`,
 2026-12-13 (Europe/Paris). This advances the prototype gates in
 [ADR 0017](../../architecture/0017-macos-native-windowing-and-input.md),
-without a production backend switch or public issue update. No AGENTS.md
-was present in the worktree or its ancestor directories. The existing CI
-package exclusions and separated backend feature conventions were followed.
+without a production backend switch. CI checks the backends separately.
 
 The [standalone probe](../../../examples/appkit-surface-probe/README.md)
 adds `--text-smoke`. Its default `surface` feature preserves the WGPU
@@ -108,8 +106,8 @@ all 17 installed callback encodings on arm64 and x86_64. Compile-time public
 SDK assertions also check Objective-C runtime entry-point types, NSRange
 size/alignment/field offsets, NSNotFound and BOOL. Generated aliases are
 audit artifacts and never enter the runtime build. Repeated generation is
-byte-identical. The public evidence includes SDK header hashes and method
-metadata in [sdk-abi.json](sdk-abi.json).
+byte-identical. The audit writes SDK header hashes and method metadata
+to `target/676-text/abi/abi.json`.
 
 NSRange is a 16-byte integer aggregate returned normally on both targets.
 NSPoint/NSSize contain f64 components; NSRect is 32 bytes. Intel sends of
@@ -118,7 +116,6 @@ returning rectangles use the target C ABI. BOOL is bool on arm64 and i8 on
 x86_64. Actual native selector dispatch exercises these differences under
 Rosetta, rather than skipping the Intel implementation.
 
-Native transcripts: [arm64](arm64-text.txt), [x86_64 under Rosetta](rosetta-text.txt).
 The Rosetta check reports `sysctl.proc_translated = 1`. Each architecture runs
 the ordinary standalone executable, the text-only executable, and a direct
 standard-library-only compilation of the same native modules. Portable model
@@ -134,7 +131,7 @@ native runtime/ABI evidence uses the current toolchain on both architectures.
 
 ## Regression matrix and remaining acceptance
 
-The [validation ledger](validation.json) records every phase and exit code.
+The validator writes logs and per-phase results under `target/676-text/`.
 The reproducible matrix covers locked offline workspace all-target tests,
 build, release build, strict Clippy, doctests and strict no-dependency rustdoc.
 Console/web/native showcases and Python default tests/build/release/Clippy
@@ -147,18 +144,14 @@ reported separately from the required workspace strict Clippy result.
 The optional all-feature WGPU strict Clippy command fails on existing
 renderer dead-code and chunk-iterator lints. An archived unchanged base
 reproduces all 26 diagnostic locations; all affected files are byte-identical
-to the base. See [baseline-comparison.json](baseline-comparison.json).
+to the base.
 The workspace/default strict Clippy and this proof's default/text-only strict
 Clippy checks pass. No renderer lint suppressions or unrelated source changes
 are included.
 
 All runs use two Cargo jobs, disabled incremental output/debug information,
-the installed SDK/linker, and task-scoped targets. Compatible cache files
-were cloned into this task's target; another checkout's cache is never a
-build destination. Toolchain-specific targets stay separate. Raw logs remain
-under ignored target directories. The checked-in evidence contains no private
-checkout paths. No commits, pushes, issue comments or other public changes
-were made.
+the installed SDK/linker, and task-scoped targets.
+Toolchain-specific targets stay separate.
 
 Actual physical keyboard/IME input (including real CJK composition and
 Character Viewer), human candidate appearance, painted marked text, automatic

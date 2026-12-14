@@ -152,8 +152,8 @@ window changes, apart from the existing standalone process launch policy.
 
 With surface disabled, the handwritten proof links only the local native crate.
 The installed-SDK audit checks both arm64 and Intel rectangle-return ABIs.
-Runtime transcripts, the window-only capture, regression results and actual
-host limitations are in the [chrome proof record](../../docs/reports/appkit-chrome-676/README.md).
+The [chrome proof record](../../docs/reports/appkit-chrome-676/README.md)
+summarizes the window capture, regression results and host limitations.
 Scale-1 geometry, native getters and captures do not establish physical input,
 Retina, desktop sampling or visible vibrancy. Accessibility frame projection
 #605, rendering #250, production routing and arbitrary host loops stay separate.

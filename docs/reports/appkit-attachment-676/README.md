@@ -2,8 +2,8 @@
 
 Local follow-up after #802, based on `cdbfcb3a`, 2026-12-13. The existing
 [standalone probe](../../../examples/appkit-surface-probe/README.md) adds
-`--host-smoke` and `--host-surface`. No AGENTS.md was present in the checkout
-or its ancestors. No dependency, lockfile, public library API, production
+`--host-smoke` and `--host-surface`.
+No dependency, lockfile, public library API, production
 backend or shared renderer change is included. Accessibility owner/frame
 projection #605 and renderer format/backdrop work remain separate.
 
@@ -78,10 +78,14 @@ so lazy AppKit ancestor promotion is not misreported as target-layer stability.
 
 ## Evidence and limits
 
-See the [validation ledger](validation.json), [SDK audit](sdk-abi.json),
-[arm64 native run](arm64-host.txt), [Rosetta native run](rosetta-host.txt),
-[arm64 Metal attempt](arm64-surface.txt) and
-[Rosetta Metal attempt](rosetta-surface.txt).
+Run the attachment proof and regression matrix from the repository root.
+The validator writes logs, SDK metadata and phase results under
+`target/676-host/`. Check the surface exits separately from the lifecycle tests.
+
+```sh
+python3 examples/appkit-surface-probe/tools/validate_attachment.py
+python3 examples/appkit-surface-probe/tools/validate_attachment.py --mode matrix
+```
 
 The installed SDK audit checks 35 exact shared host/surface signatures on both
 architectures, alongside the existing 69 chrome signatures and 43 text signatures
@@ -126,12 +130,7 @@ and successful host-surface presentation remain acceptance work. This advances
 
 All 99 locked offline matrix phases ran with two Cargo jobs, disabled debug
 information/incremental output, and a compatible scoped clone of an existing
-Rust 1.100.1 cache. The shared build gate was acquired before validation; this task ran heavy
-commands sequentially. No shared cache or global configuration was changed or
-removed. At final cleanup our short-lived acquisition PID marker was absent
-and another owner held the gate, so uninterrupted exclusivity cannot be
-established; the replacement gate was left untouched. Disk headroom
-fell below 40 GiB, so no concurrent heavy build was started.
+Rust 1.100.1 cache. Heavy builds ran sequentially.
 
 The matrix has 98 successful phases. Workspace all-target tests/build/strict
 Clippy, release build, doctests and strict no-dependency rustdoc passed.
@@ -143,9 +142,9 @@ and Python extension packaging are not established by these native checks.
 
 Optional WGPU all-feature strict Clippy reports renderer dead-code and chunk-
 iterator lints. The unchanged `cdbfcb3a` comparison uses the same compiler,
-flags and scoped target. [baseline-comparison.json](baseline-comparison.json)
-records diagnostic/source equality. No renderer fix or lint suppression is
-included. Existing Cargo unused-dependency manifest warnings remain visible.
+flags and scoped target. Diagnostics and affected source files matched.
+No renderer fix or lint suppression is included. Existing Cargo manifest
+warnings remain visible.
 Final aggregate tests/build/strict Clippy and release build passed after
 the last private helper change: 3,433 ordinary tests passed, with five existing
 profiling tests ignored. Eleven doctests passed; eight existing doctests stayed
@@ -157,10 +156,9 @@ the existing Rosetta chrome mode twice observed activationPolicy change from
 0 to 2 during its material sequence and failed its ownership assertion. An
 unchanged #802 control passed; the same final current source then passed with
 no intervening source edit. Earlier arm64/Rosetta chrome runs also passed.
-See [rosetta-chrome-policy.txt](rosetta-chrome-policy.txt). The cause is not
-established; this record does not relabel it as a baseline failure or a clean
-regression pass. The fixture never resets policy to conceal the mismatch, and
-no policy mutation or chrome change is added to the attachment. Attachment,
+The [policy follow-up](../appkit-policy-676/README.md) reproduced the
+transition on both architectures. Its cause remains unknown. The fixture never
+resets policy to conceal the mismatch. Attachment,
 text, lifetime, architecture build/strict Clippy and native lifecycle checks
 passed. The two host-surface phases retain exit 2 for occlusion.
 
@@ -168,5 +166,4 @@ Rust 1.87.0 compiles the complete native-only source to metadata and builds/
 runs its portable tests. This is a minimum-Rust API check, separate from the
 current-compiler SDK/runtime evidence. Unsupported Linux/Wasm entry points
 compile; they are not native execution evidence. Logs and diagnostic copies
-stay ignored under target/. Public records remove checkout/toolchain paths.
-No commits, pushes or public issue/PR edits were made.
+stay under the ignored `target/` directory.

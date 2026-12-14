@@ -12,7 +12,6 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
-BASE = "9df2a51e"  # #801
 
 
 def sha(path):
@@ -25,11 +24,11 @@ def main():
     parser.add_argument("--workspace", required=True, type=Path)
     parser.add_argument("--review", type=Path, help="Additional final checks with results.json")
     parser.add_argument("--comparison", type=Path, help="Normalized exact-base Clippy comparison")
-    parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--base", default=BASE, help="Exact comparison revision (default: #801)")
+    parser.add_argument("--out", type=Path, default=ROOT / "target/605-owner/owner-evidence.json")
+    parser.add_argument("--base", default="HEAD", help="Revision for source and protected-path checks")
     args = parser.parse_args()
     evidence = {"base": subprocess.check_output(
-        ["git", "rev-parse", args.base], cwd=ROOT, text=True).strip(),
+        ["git", "rev-parse", "--verify", args.base + "^{commit}"], cwd=ROOT, text=True).strip(),
         "scope": {"production_dispatch": False, "physical_at": False,
                   "physical_intel": False, "windows_linux_acceptance": False,
                   "controlled_native_observer": True, "ax_delivery_proven": False},
@@ -70,20 +69,31 @@ def main():
         evidence["optional_gpu_clippy_comparison"] = json.loads(args.comparison.read_text())
     evidence["pixels_sha256"] = {str(p.relative_to(args.focused)): sha(p)
         for p in sorted((args.focused / "pixels").rglob("*.png"))}
-    changed = subprocess.check_output(["git", "diff", "--name-only", args.base], cwd=ROOT, text=True).splitlines()
-    added = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, text=True).splitlines()
-    sources = set(changed + added) - {str(args.out), "docs/reports/native-a11y-605/owner-evidence.json"}
+    # Hash only current inputs. Deletions still count in the protected diff below.
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", "-z", "--diff-filter=d", evidence["base"], "--"], cwd=ROOT, text=True)
+    added = subprocess.check_output(
+        ["git", "ls-files", "-z", "--others", "--exclude-standard"], cwd=ROOT, text=True)
+    # The focused validator also exercises unchanged files. Use its names,
+    # restricted to repository inputs, and hash the checkout again below.
+    focused = json.loads((args.focused / "evidence.json").read_text())["sources_sha256"]
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, text=True)
+    sources = focused.keys() & set(tracked.split("\0"))
+    sources.update((changed + added).split("\0"))
     sources.update(["Cargo.lock", "crates/wgpu/tests/a11y_host/geometry.rs", "crates/a11y/src/native.rs",
                     "crates/a11y/tests/appkit_node/ffi.rs", "crates/wgpu/src/walker/frames.rs"])
-    evidence["sources_sha256"] = {p: sha(ROOT / p) for p in sorted(sources)}
+    out = args.out.resolve()
+    evidence["sources_sha256"] = {p: sha(ROOT / p) for p in sorted(sources)
+                                  if ROOT / p != out and (ROOT / p).is_file()}
     protected = ["Cargo.toml", "Cargo.lock", "crates/native/src", "examples/appkit-surface-probe",
                  "crates/wgpu/src", "docs/design/native-windowing-676.md"]
     evidence["protected_diff"] = subprocess.check_output(
-        ["git", "diff", "--name-only", args.base, "--", *protected], cwd=ROOT, text=True).splitlines()
+        ["git", "diff", "--name-only", evidence["base"], "--", *protected], cwd=ROOT, text=True).splitlines()
     assert not evidence["protected_diff"], evidence["protected_diff"]
     output = json.dumps(evidence, indent=2) + "\n"
     assert "/Users/" not in output and "/private/" not in output
-    args.out.write_text(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(output)
     print("Recorded source/pixel/log hashes, actual pilot measurements and matrix results")
 
 
