@@ -162,6 +162,7 @@ pub(crate) fn overlay(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct MountedSidebar {
+    tree: std::sync::Weak<()>,
     pub scope: NodeId,
     pub panel: NodeId,
     pub trigger: NodeId,
@@ -189,6 +190,7 @@ impl MountedSidebar {
             SidebarSide::Left
         };
         Some(Self {
+            tree: tree.identity(),
             scope: scope.id,
             panel: panel.id,
             trigger: *toolbar.children.first()?,
@@ -197,6 +199,14 @@ impl MountedSidebar {
             default_open,
             suspended: false,
         })
+    }
+
+    pub fn is_live(&self, tree: &AppTree) -> bool {
+        self.tree.ptr_eq(&tree.identity()) && tree.get(self.panel).is_some()
+    }
+
+    pub fn owns_button(&self, node: NodeId) -> bool {
+        node == self.trigger || (self.is_modal() && node == self.close)
     }
 
     pub fn is_modal(&self) -> bool {

@@ -3404,11 +3404,12 @@ impl WgpuApp {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
         }
-        if self.sidebar_modal().is_some()
-            && !self.has_open_alert_dialog()
-            && self.close_sidebar_modal()
-        {
-            return true;
+        if self.sidebar_modal().is_some() && !self.has_open_alert_dialog() {
+            // Only a focused disclosure inside this drawer can consume its
+            // Escape. A hover preview elsewhere must not delay dismissal.
+            if self.dismiss_drawer_navigation() || self.close_sidebar_modal() {
+                return true;
+            }
         }
         let gestures_cancelled = self.cancel_pending_gestures();
         // #581 review round 3: Escape also closes a focused, open

@@ -2714,6 +2714,7 @@ fn walk_app_tree_inner_with_snapshot(
                 &scroll_viewports,
                 options.viewport,
                 registry.has_navigation_geometry(),
+                sidebar_overlay.map(|(panel, _)| panel),
             ),
             layout: layout_result,
             focused_node: options.focused_node,

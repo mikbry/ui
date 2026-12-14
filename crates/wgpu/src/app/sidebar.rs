@@ -14,7 +14,7 @@ impl WgpuApp {
         let removed = self
             .sidebar
             .as_ref()
-            .is_some_and(|sidebar| core.borrow().tree().get(sidebar.panel).is_none());
+            .is_some_and(|sidebar| !sidebar.is_live(core.borrow().tree()));
         if removed {
             self.sidebar = None;
             self.cancel_pending_gestures();
@@ -104,7 +104,7 @@ impl WgpuApp {
         let Some(sidebar) = self.sidebar.as_ref() else {
             return false;
         };
-        if node == sidebar.trigger || (sidebar.is_modal() && node == sidebar.close) {
+        if sidebar.owns_button(node) {
             return self.toggle_sidebar();
         }
         false
@@ -678,6 +678,73 @@ mod tests {
     }
 
     #[test]
+    fn escape_dismisses_the_focused_disclosure_before_the_drawer() {
+        use crate::components::WgpuNavigationMenu;
+        use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu};
+
+        for side in [SidebarSide::Left, SidebarSide::Right] {
+            let Fixture {
+                mut app,
+                trigger,
+                panel,
+                nav,
+                ..
+            } = fixture(side, 640.0, true);
+            let core = app.core().unwrap().clone();
+            let parent = core.borrow().tree().get(nav).unwrap().parent.unwrap();
+            let menu = app
+                .mount_navigation_menu(
+                    parent,
+                    "Project links",
+                    "",
+                    WgpuNavigationMenu::new(
+                        NavigationMenu::new(vec![NavigationItem::Group {
+                            label: "Learn".into(),
+                            links: vec![NavigationLink::new("Documentation", "/docs")],
+                        }]),
+                        false,
+                    ),
+                    |_, _, _| panic!("Escape must not activate a link"),
+                )
+                .unwrap();
+            let [disclosure, link]: [NodeId; 2] = core
+                .borrow()
+                .tree()
+                .get(menu)
+                .unwrap()
+                .children
+                .clone()
+                .try_into()
+                .unwrap();
+            press(&mut app, trigger, KeyCode::Enter);
+            for focus_link in [false, true] {
+                press(&mut app, disclosure, KeyCode::Enter);
+                assert!(app.focus_order().contains(&link));
+                if focus_link {
+                    assert!(app.apply_tab_press(false));
+                    assert_eq!(app.focused_node, Some(link));
+                    let point = rect(&app, link).unwrap().center();
+                    app.handle_mouse_press(point, Instant::now());
+                    assert_eq!(app.pointer.armed(), Some(link));
+                    assert!(app.apply_escape_press());
+                    assert!(!app.handle_mouse_release(point));
+                } else {
+                    assert!(app.apply_escape_press());
+                }
+                app.rebuild_scene_from_tree();
+                assert_eq!(app.sidebar_modal(), Some(panel));
+                assert_eq!(app.focused_node, Some(disclosure));
+                assert!(!app.focus_order().contains(&link));
+                assert!(rect(&app, link).is_none());
+            }
+            assert!(app.apply_escape_press());
+            app.rebuild_scene_from_tree();
+            assert_eq!(app.sidebar_modal(), None);
+            assert_eq!(app.focused_node, Some(trigger));
+        }
+    }
+
+    #[test]
     fn sidebar_resize_consumes_a_navigation_menu_release_exactly_once() {
         use crate::components::WgpuNavigationMenu;
         use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu};
@@ -1004,6 +1071,28 @@ mod tests {
         app.rebuild_scene_from_tree();
         assert_eq!(app.focused_node, None);
         assert!(rect(&app, panel).is_none());
+    }
+
+    #[test]
+    fn replacing_the_tree_retires_the_drawer_even_when_panel_ids_match() {
+        let Fixture {
+            mut app,
+            trigger,
+            panel,
+            ..
+        } = fixture(SidebarSide::Left, 640.0, true);
+        press(&mut app, trigger, KeyCode::Enter);
+        assert_eq!(app.sidebar_modal(), Some(panel));
+        let replacement = fixture(SidebarSide::Left, 640.0, true);
+        assert_eq!(replacement.panel, panel);
+        let core = app.core().unwrap().clone();
+        let other = replacement.app.core().unwrap().clone();
+        std::mem::swap(core.borrow_mut().tree_mut(), other.borrow_mut().tree_mut());
+        app.rebuild_scene_from_tree();
+        assert!(app.sidebar_modal().is_none());
+        assert!(rect(&app, panel).is_none());
+        press(&mut app, trigger, KeyCode::Enter);
+        assert_eq!(app.sidebar_modal(), Some(panel));
     }
 
     #[test]
