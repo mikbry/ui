@@ -368,6 +368,7 @@ Experience Mik/ui across different platforms and languages:
 cargo run -p components -- button
 cargo run -p components -- menubar
 cargo run -p components -- progress
+cargo run -p components -- slider
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
@@ -391,7 +392,8 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 Open **Data display → Data Table** with Enter. Press Esc to return to the
 showcase. The `--data-table` shortcut opens the same preview directly.
 Choose **Data display → Kbd** for [keyboard labels](examples/shadcn-parity/README.md#kbd-recipe)
-or use `--kbd`.
+or use `--kbd`. Page down to **Inputs → Slider** or open `--slider` directly.
+Use Left and Right to adjust the enabled slider.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase

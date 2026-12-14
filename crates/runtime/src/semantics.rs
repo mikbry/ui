@@ -112,6 +112,8 @@ pub enum AccessRole {
     Checkbox(AccessChecked),
     /// Non-interactive progress toward completion of a task.
     ProgressBar,
+    /// An adjustable single-value numeric range.
+    Slider,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -297,6 +299,17 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
                 } else {
                     vec![AccessAction::Press]
                 },
+                ..custom_access_semantics(props)
+            }
+        }
+        NodeKind::Custom { type_name, props } if type_name == "slider" && props.is_object() => {
+            let disabled = props["disabled"] == true;
+            AccessSemantics {
+                role: AccessRole::Slider,
+                disabled,
+                focusable: !disabled,
+                // Adjusting a value is never a Press action.
+                actions: Vec::new(),
                 ..custom_access_semantics(props)
             }
         }
@@ -536,6 +549,9 @@ mod tests {
         let variant = U32Deserializer::<Error>::new(17);
         assert_eq!(AccessRole::deserialize(variant).unwrap(), ProgressBar);
         assert_eq!(serde_json::to_value(ProgressBar).unwrap(), "progress_bar");
+        let variant = U32Deserializer::<Error>::new(18);
+        assert_eq!(AccessRole::deserialize(variant).unwrap(), Slider);
+        assert_eq!(serde_json::to_value(Slider).unwrap(), "slider");
     }
 
     #[test]

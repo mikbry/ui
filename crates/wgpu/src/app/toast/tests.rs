@@ -341,9 +341,9 @@ fn retained_toast_masks_a_covered_page_button_but_keeps_existing_drags() {
     assert!(pointer(&mut app, point, Released));
     assert_eq!(app.pointer.armed(), None);
     assert_eq!(app.hovered_node, None);
-    app.slider_drag = Some(button);
+    app.slider_drag = Some((button, 0.0));
     assert!(!pointer(&mut app, point, Released));
-    assert_eq!(app.slider_drag, Some(button));
+    assert_eq!(app.slider_drag, Some((button, 0.0)));
     app.slider_drag = None;
     assert!(pointer(&mut app, point, Pressed));
     app.set_surface_size(325, 210, 1.0);

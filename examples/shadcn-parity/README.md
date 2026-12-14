@@ -95,7 +95,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 |---|---|---|---|---|---|
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
-| slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
+| [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
+| switch | `Toggle` | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
@@ -183,9 +184,9 @@ Qualifications and evidence:
   the old tracker rows saying these components are absent are obsolete.
 - **Form controls:** `Toggle` supplies checked/disabled switch behavior;
   `SegmentedSelect` supplies single selection, not the full Toggle Group
-  multiple-selection API. Native and canvas Toggle/Slider/SegmentedSelect
-  have pointer handling but are absent from their Tab-focus allowlists;
-  do not infer keyboard completeness from their shared state machines.
+  multiple-selection API. Native Slider supports pointer and keyboard input.
+  Canvas Slider still has pointer handling only. Toggle and SegmentedSelect
+  coverage is tracked separately.
   DOM Select uses a native `<select>`, rather
   than reproducing a Radix popup. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
@@ -237,6 +238,37 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Slider recipe
+
+The [shared example](../showcase-common/src/slider.rs) uses the single-thumb
+values in the [pinned fixture](shadcn.html). Both ranges run from 0 to 100
+in steps of one. The first starts at 60 and the disabled one stays at 30.
+
+- **Native WGPU** — choose **Inputs → Slider** or run `cargo run -p components -- slider`.
+  Tab or click to focus. Arrows adjust by one step, Page Up and Page Down
+  by ten steps, and Home and End reach the endpoints. The 6 px track and
+  16 px thumb share a 24 px target at default spacing. The thumb and focus
+  halo stay inside the control. Slug and bitmap use the same geometry.
+- **DOM** — choose **Components → Slider**. Both controls use native range
+  inputs. The pinned shadcn pane is a static geometry reference. Its thumb
+  shadow and browser-specific range styling are outside this comparison.
+- **Console** — page down to **Inputs → Slider** or use `--slider`.
+  Left and Right adjust the enabled row. Up and Down navigate.
+
+The catalogue and Chrome checks cover a 360 × 240 viewport. The PTY checks
+both launch paths at 40 × 12. Build the [web showcase](../web-showcase/README.md)
+before running the Chrome check.
+
+```sh
+cargo test --locked -p components slider
+cargo test --locked -p components --no-default-features slider
+cargo test --locked -p mikui-wgpu --features slug,gpu-tests --lib slider
+cargo test --locked -p mikui-wgpu --no-default-features --features winit,gpu-tests --lib slider
+cargo build --locked -p console-showcase
+python3 crates/console/tests/slider_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --slider
+```
 
 ### Kbd recipe
 

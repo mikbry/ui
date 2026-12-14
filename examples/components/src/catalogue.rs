@@ -59,7 +59,11 @@ static GROUPS: &[Group] = &[
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),
-            recipe!("slider", "Slider", sliders),
+            Entry {
+                id: "slider",
+                label: "Slider",
+                preview: Preview::Recipe(showcase_common::slider::recipe),
+            },
             recipe!("textarea", "Textarea", textareas),
         ],
     },
@@ -214,8 +218,8 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1")
                 .lower_to_tree(tree, self.body, &registry)?;
-            // Leave room for all four keycaps beside the fixed sidebar at 360px.
-            let class = if entry.id == "kbd" {
+            // Leave room for the slider and keycaps beside the fixed sidebar at 360px.
+            let class = if matches!(entry.id, "kbd" | "slider") {
                 "flex flex-col gap-6 px-2 py-8"
             } else {
                 "flex flex-col gap-6 p-8"
@@ -441,6 +445,46 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn grouped_slider_keeps_both_tracks_inside_the_narrow_preview() {
+        use mikui_runtime::interact::{press, Selector};
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(360, 240, 1.0);
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        assert!(app.update_frame());
+        press(
+            app.core().unwrap().borrow().tree(),
+            Selector::Label("Slider"),
+        )
+        .unwrap();
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
+        assert_eq!(next.id, "slider");
+        catalogue.select(&mut app, next).unwrap();
+        assert!(app.update_frame());
+        let sliders: Vec<_> = app
+            .hit_test_entries()
+            .iter()
+            .filter(|hit| hit.value_rect.is_some())
+            .cloned()
+            .collect();
+        assert_eq!(sliders.len(), 2);
+        for (index, hit) in sliders.iter().enumerate() {
+            assert!(hit.rect.origin.x > 224.0 && hit.rect.width_end() < 360.0);
+            assert!(hit.rect.size.width > 90.0 && hit.rect.height_end() < 240.0);
+            assert_eq!(hit.disabled, index == 1);
+            assert_eq!(app.focus_node(hit.node), !hit.disabled);
+        }
+        assert_eq!(app.focused_node(), Some(sliders[0].node));
+        catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
+        assert!(app.update_frame());
+        assert_eq!(app.focused_node(), None);
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;
+pub mod slider;
 pub use menubar::{document_menubar, menubar_section};
 
 use mikui::prelude::*;
@@ -38,10 +39,19 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        match section {
+        let previews = match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
-        }
+        };
+        #[cfg(feature = "console")]
+        let previews = previews.child(
+            Card::new()
+                .class("p-6")
+                .child(Text::new("Inputs").variant(TextVariant::Heading2))
+                .child(Text::new("Slider").variant(TextVariant::Label))
+                .child(slider::recipe()),
+        );
+        previews
     }
 }
 

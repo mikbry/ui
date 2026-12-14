@@ -37,6 +37,11 @@ pub fn run_showcase() -> Result<(), JsValue> {
             let preview = render(core)?;
             host.append_child(&preview)?;
         }
+        if let Some(host) = mikui_web::document().get_element_by_id("slider-example") {
+            let core = showcase_common::CoreMikui::new().child(showcase_common::slider::recipe());
+            let preview = render(core)?;
+            host.append_child(&preview)?;
+        }
     }
     sidebar::mount()?;
     navigation_menu::mount()

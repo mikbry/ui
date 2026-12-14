@@ -25,6 +25,12 @@ fn data_display() -> Card {
 }
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--slider") {
+        return mikui_console::Mikui::new()?
+            .child(Text::new("Slider"))
+            .child(showcase_common::slider::recipe())
+            .run_retained();
+    }
     if std::env::args().nth(1).as_deref() == Some("--kbd") {
         return kbd::run();
     }
