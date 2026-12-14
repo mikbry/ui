@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     io,
     sync::mpsc::{Receiver, TryRecvError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crossterm::{
@@ -143,36 +143,49 @@ pub(super) enum SessionInput {
     Navigation(Key),
 }
 
-pub(super) fn read_input(navigation: &mut Option<NavigationReceiver>) -> io::Result<SessionInput> {
-    // Crossterm enables motion and release reports along with presses.
-    // Consume those here without repainting the full screen for every move.
+// Only a connected controller needs periodic polling. Use the same
+// absolute deadline across ignored reports and channel disconnects.
+pub(super) fn read_input(
+    navigation: &mut Option<NavigationReceiver>,
+    deadline: Option<Instant>,
+    held_press: bool,
+) -> io::Result<Option<SessionInput>> {
     loop {
-        match read_event(navigation)? {
-            SessionInput::Terminal(Event::Mouse(mouse))
-                if mouse.kind != MouseEventKind::Down(MouseButton::Left) => {}
-            input => return Ok(input),
+        let remaining = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        if remaining == Some(Duration::ZERO) {
+            return Ok(None);
         }
-    }
-}
-
-fn read_event(navigation: &mut Option<NavigationReceiver>) -> io::Result<SessionInput> {
-    while let Some(receiver) = navigation {
-        // Device polling and bindings belong to the host. A short wait on
-        // terminal input also lets this loop service the host's channel.
-        if event::poll(Duration::ZERO)? {
-            return event::read().map(SessionInput::Terminal);
-        }
-        match receiver.try_recv() {
-            Ok(key) => return Ok(SessionInput::Navigation(key)),
-            Err(TryRecvError::Disconnected) => *navigation = None,
-            Err(TryRecvError::Empty) => {
-                if event::poll(Duration::from_millis(16))? {
-                    return event::read().map(SessionInput::Terminal);
+        if let Some(receiver) = navigation {
+            if !event::poll(Duration::ZERO)? {
+                match receiver.try_recv() {
+                    Ok(key) => return Ok(Some(SessionInput::Navigation(key))),
+                    Err(TryRecvError::Disconnected) => {
+                        *navigation = None;
+                        continue;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+                let tick = Duration::from_millis(16);
+                if !event::poll(remaining.map_or(tick, |wait| wait.min(tick)))? {
+                    continue;
                 }
             }
+        } else if let Some(wait) = remaining {
+            if !event::poll(wait)? {
+                return Ok(None);
+            }
         }
+        let event = event::read()?;
+        // Motion and orphan releases should not repaint the legacy screen.
+        // A held Toast control needs its release or drag cancellation.
+        if !held_press
+            && matches!(event, Event::Mouse(mouse)
+            if mouse.kind != MouseEventKind::Down(MouseButton::Left))
+        {
+            continue;
+        }
+        return Ok(Some(SessionInput::Terminal(event)));
     }
-    event::read().map(SessionInput::Terminal)
 }
 
 impl Mikui {
@@ -185,6 +198,12 @@ impl Mikui {
     /// stays available.
     pub fn run_with_menubar_input(self, input: Receiver<Key>) -> io::Result<()> {
         self.run_with_output(false, Some(input))
+    }
+
+    /// Run with retained rows and the same host-forwarded keys as
+    /// [`Self::run_with_menubar_input`].
+    pub fn run_retained_with_menubar_input(self, input: Receiver<Key>) -> io::Result<()> {
+        self.run_with_output(true, Some(input))
     }
 
     // A scroll window or clipped split can omit the entire row from layout.
@@ -242,6 +261,7 @@ impl Mikui {
     // Pointer and controller navigation must respect the same focus scopes.
     fn menubar_input_blocked(&self) -> bool {
         self.editing
+            || self.toast.browsing()
             || match self.selectables.get(self.app.selected_index()) {
                 Some(Selectable::ContextMenuTrigger(trigger)) => trigger.open,
                 Some(Selectable::AlertDialogTrigger(trigger)) => trigger.open,

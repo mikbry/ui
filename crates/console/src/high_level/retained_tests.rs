@@ -4,6 +4,7 @@ mod insertion;
 mod layout;
 mod removal;
 mod resizable;
+mod toast;
 mod views;
 use mikui_core::components::{Button, ScrollArea, Text, TextField, Toggle};
 use std::{

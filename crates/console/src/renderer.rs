@@ -9,8 +9,6 @@
 //! describe *what* should appear without caring about ANSI escapes,
 //! cursor positioning, or raw-mode toggles.
 
-#[cfg(not(windows))]
-use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     execute,
@@ -21,10 +19,12 @@ use std::io::{self, stdout, Write};
 
 pub(crate) mod frame;
 mod retained;
+mod session;
 #[cfg(any(windows, test))]
 mod windows_mouse;
 pub(crate) use retained::visible_spans;
 pub use retained::RetainedPresenter;
+pub(crate) use session::TerminalSession;
 
 /// Console output surface.
 ///
@@ -33,69 +33,6 @@ pub use retained::RetainedPresenter;
 /// the crate can move data through a single seam.
 #[derive(Debug, Default)]
 pub struct ConsoleRenderer;
-
-/// Restore the terminal on unwind as well as on a normal or failed return.
-pub(crate) struct TerminalSession {
-    pub(crate) input: InputMode,
-    active: bool,
-}
-
-impl TerminalSession {
-    pub(crate) fn leave(&mut self) -> io::Result<()> {
-        self.active = false;
-        #[cfg(windows)]
-        {
-            restore_terminal(&mut stdout(), || self.input.restore())
-        }
-        #[cfg(not(windows))]
-        {
-            self.input
-                .set_mouse(false)
-                .and(ConsoleRenderer.leave_alt_screen())
-        }
-    }
-}
-
-impl Drop for TerminalSession {
-    fn drop(&mut self) {
-        if self.active {
-            let _ = self.leave();
-        }
-    }
-}
-
-#[cfg(windows)]
-pub(crate) type InputMode = windows_mouse::Capture<std::fs::File>;
-
-/// Owned by one interactive session. Most Console trees never request mouse
-/// reports, so their terminal modes and native text selection stay untouched.
-#[cfg(not(windows))]
-#[derive(Default)]
-pub(crate) struct InputMode {
-    enabled: bool,
-}
-
-#[cfg(not(windows))]
-impl InputMode {
-    pub(crate) fn set_mouse(&mut self, enabled: bool) -> io::Result<()> {
-        self.set_with(&mut stdout(), enabled)
-    }
-
-    fn set_with(&mut self, output: &mut impl Write, enabled: bool) -> io::Result<()> {
-        if self.enabled == enabled {
-            return Ok(());
-        }
-        // Even a partial enable needs a matching disable on the error path.
-        if enabled {
-            self.enabled = true;
-            execute!(output, EnableMouseCapture)?;
-        } else {
-            execute!(output, DisableMouseCapture)?;
-            self.enabled = false;
-        }
-        Ok(())
-    }
-}
 
 impl ConsoleRenderer {
     pub fn new() -> Self {
@@ -108,30 +45,9 @@ impl ConsoleRenderer {
         size().unwrap_or((80, 24))
     }
 
-    pub(crate) fn enter_session(&self) -> io::Result<TerminalSession> {
-        #[cfg(windows)]
-        let input = InputMode::enter()?;
-        #[cfg(not(windows))]
-        let input = {
-            enable_raw_mode()?;
-            InputMode::default()
-        };
-        let session = TerminalSession {
-            input,
-            active: true,
-        };
-        // The session guard also owns cleanup if writing the screen fails.
-        self.prepare_screen()?;
-        Ok(session)
-    }
-
-    fn prepare_screen(&self) -> io::Result<()> {
-        execute!(stdout(), Hide, Clear(ClearType::All))
-    }
-
     pub fn enter_alt_screen(&self) -> io::Result<()> {
         enable_raw_mode()?;
-        let result = self.prepare_screen();
+        let result = prepare_screen();
         if result.is_err() {
             // Entry can fail after raw mode has already been enabled.
             let _ = self.leave_alt_screen();
@@ -197,6 +113,10 @@ impl ConsoleRenderer {
     }
 }
 
+fn prepare_screen() -> io::Result<()> {
+    execute!(stdout(), Hide, Clear(ClearType::All))
+}
+
 // Attempt every restoration step, even if stdout is broken. In particular,
 // restoring cooked input must never depend on successfully writing output.
 // Keep the first error, matching the public methods' existing error priority.
@@ -216,11 +136,11 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct FailingOutput {
-        writes: usize,
-        flushes: usize,
-        fail_flush: Option<usize>,
-        fail_write: bool,
+    pub(super) struct FailingOutput {
+        pub(super) writes: usize,
+        pub(super) flushes: usize,
+        pub(super) fail_flush: Option<usize>,
+        pub(super) fail_write: bool,
     }
 
     impl Write for FailingOutput {
@@ -242,29 +162,6 @@ mod tests {
                 Ok(())
             }
         }
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn mouse_capture_is_scoped_and_recovers_from_partial_entry() {
-        let mut capture = InputMode::default();
-        let mut output = Vec::new();
-        capture.set_with(&mut output, false).unwrap();
-        assert!(output.is_empty());
-        let mut broken = FailingOutput {
-            fail_flush: Some(0),
-            ..Default::default()
-        };
-        assert!(capture.set_with(&mut broken, true).is_err());
-        capture.set_with(&mut output, false).unwrap();
-        let mut expected = Vec::new();
-        execute!(expected, DisableMouseCapture).unwrap();
-        assert_eq!(output, expected);
-        for enabled in [true, true, false, false] {
-            capture.set_with(&mut output, enabled).unwrap();
-        }
-        execute!(expected, EnableMouseCapture, DisableMouseCapture).unwrap();
-        assert_eq!(output, expected);
     }
 
     #[test]

@@ -2,6 +2,7 @@ mod data_table;
 mod navigation_menu;
 mod resizable;
 mod sidebar;
+mod toast;
 
 use showcase_common::create_showcase_ui_with_section;
 
@@ -12,6 +13,10 @@ fn main() -> std::io::Result<()> {
     if std::env::args().any(|arg| arg == "--navigation-menu") {
         return navigation_menu::run();
     }
+    if std::env::args().nth(1).as_deref() == Some("--toast") {
+        return toast::run(std::env::args().any(|arg| arg == "--bottom-right"));
+    }
+
     if std::env::args().nth(1).as_deref() == Some("--resizable") {
         return resizable::run().map_err(std::io::Error::other);
     }

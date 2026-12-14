@@ -7,7 +7,7 @@
 //! observes them.
 
 use crossterm::{
-    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind},
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::command::CommandKey;
@@ -26,12 +26,13 @@ use crate::components::{
     ScrollWindow, Selectable,
 };
 use crate::renderer::frame::{FrameOutput, StyledFrame};
-use crate::renderer::{ConsoleRenderer, InputMode, RetainedPresenter};
+use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
 use crate::terminal_text::column_width;
 
 mod menubar;
 #[cfg(test)]
 mod retained_tests;
+mod toast;
 
 /// Console backend for the shared `mikui-core` component tree.
 pub struct Mikui {
@@ -86,6 +87,7 @@ pub struct Mikui {
     editing: bool,
     retained_layout: Option<RetainedLayout>,
     menubars: menubar::Menubars,
+    toast: toast::ToastOverlay,
 }
 
 impl Mikui {
@@ -102,6 +104,7 @@ impl Mikui {
             editing: false,
             retained_layout: None,
             menubars: menubar::Menubars::default(),
+            toast: toast::ToastOverlay::default(),
         })
     }
 
@@ -122,6 +125,7 @@ impl Mikui {
             editing: false,
             retained_layout: None,
             menubars: menubar::Menubars::default(),
+            toast: toast::ToastOverlay::default(),
         })
     }
 
@@ -129,6 +133,13 @@ impl Mikui {
     pub fn child(mut self, child: impl Component + 'static) -> Self {
         self.core = self.core.child(child);
         self
+    }
+
+    /// Share the session's Toast stack with ordinary action callbacks.
+    /// Add a [`crate::toast::ToastViewport`] to the tree.
+    /// The first visible viewport owns the rows. B enters local browsing.
+    pub fn toasts(&self) -> std::rc::Rc<std::cell::RefCell<crate::ConsoleToastStack>> {
+        self.toast.stack.clone()
     }
 
     /// Run an interactive Console session. A visible, enabled Menubar requests
@@ -168,7 +179,11 @@ impl Mikui {
         self.build_layout();
 
         let has_scroll_area = self.has_scroll_area();
-        if self.selectables.is_empty() && !has_scroll_area && !self.has_resizable {
+        if self.selectables.is_empty()
+            && !has_scroll_area
+            && !self.has_resizable
+            && (!self.toast.mounted() || self.toast.stack.borrow().stack().active().is_empty())
+        {
             // No interactive controls at all (not even a MenuList with no
             // items) and nothing to page through either — render once
             // without the "Press q/Esc" footer and return. The footer
@@ -196,24 +211,26 @@ impl Mikui {
         // any) the seeded selection lands in, rather than always area 0.
         self.sync_focused_scroll_area();
 
-        let mut terminal = self.app.renderer().enter_session()?;
+        let mut terminal = TerminalSession::enter()?;
+
+        // Each session gets its own history. Cleanup also runs after errors.
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let result = self.run_session(presenter, navigation, &mut terminal.input);
-        result.and(terminal.leave())
+        let result = self.run_session(presenter, navigation, &mut terminal);
+        result.and(terminal.finish())
     }
 
     fn run_session(
         &mut self,
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
         mut navigation: Option<menubar::NavigationReceiver>,
-        input_mode: &mut InputMode,
+        terminal: &mut TerminalSession,
     ) -> std::io::Result<()> {
         loop {
             // An action can mount the first bar while it is clipped. Subscribe
             // before sampling size so a resize cannot race the blocking read.
             #[cfg(windows)]
-            if !input_mode.watches_resize() && self.has_menubar() {
-                input_mode.watch_resize()?;
+            if !terminal.input.watches_resize() && (self.has_menubar() || self.toast.mounted()) {
+                terminal.input.watch_resize()?;
             }
             let current_size = self.app.renderer().size();
             if current_size != self.app.last_terminal_size() {
@@ -223,20 +240,39 @@ impl Mikui {
                 self.handle_resize(current_size);
             }
 
-            input_mode.set_mouse(self.menubars.needs_mouse())?;
+            self.toast.expire();
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {
                 self.render(true, current_size)?;
             }
+            terminal.set_reporting(
+                self.toast.needs_focus_events(),
+                self.menubars.needs_mouse() || self.toast.has_controls(),
+            )?;
 
-            let input = menubar::read_input(&mut navigation)?;
-            // A press can precede the resize event, even when it would be
-            // the first click to focus a bar.
-            if (self.selected_menubar().is_some()
-                || matches!(input, menubar::SessionInput::Terminal(Event::Mouse(_))))
-                && self.app.renderer().size() != current_size
+            let Some(input) = menubar::read_input(
+                &mut navigation,
+                self.toast.next_deadline(),
+                self.toast.held_press(),
+            )?
+            else {
+                continue;
+            };
+            // Do not reinterpret a queued press against a newly uncovered
+            // control. Focus events still need to reach a blurred session.
+            let pointer = matches!(input, menubar::SessionInput::Terminal(Event::Mouse(_)));
+            let key = matches!(
+                input,
+                menubar::SessionInput::Terminal(Event::Key(_))
+                    | menubar::SessionInput::Navigation(_)
+            );
+            let targets_toast = pointer || (key && self.toast.browsing());
+            let needs_geometry = targets_toast || (key && self.selected_menubar().is_some());
+            if (targets_toast && self.toast.expire())
+                || (needs_geometry && self.app.renderer().size() != current_size)
             {
+                self.toast.cancel_press();
                 continue;
             }
             let evt = match input {
@@ -247,7 +283,15 @@ impl Mikui {
                 }
             };
             match evt {
-                Event::Mouse(mouse) => self.handle_menubar_click(mouse.column, mouse.row),
+                Event::FocusLost => self.toast.set_focused(false),
+                Event::FocusGained => self.toast.set_focused(true),
+                Event::Mouse(mouse) => {
+                    if !self.toast.mouse(mouse)
+                        && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    {
+                        self.handle_menubar_click(mouse.column, mouse.row);
+                    }
+                }
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
                 // on platforms that support them (Windows in particular) —
                 // without this filter, a single physical keystroke would
@@ -256,7 +300,6 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
-                Event::Key(key) if !self.editing && self.handle_menubar_terminal_key(key) => {}
                 // #582: a `CommandQuery` row in edit mode takes Up/Down
                 // *and* Enter for its own list-navigation purposes
                 // (move/confirm the highlighted item, not the global
@@ -295,7 +338,7 @@ impl Mikui {
                     if matches!(
                         self.selectables.get(self.app.selected_index()),
                         Some(Selectable::ContextMenuTrigger(trigger))
-                            if trigger.open || code == KeyCode::Enter
+                            if trigger.open || (code == KeyCode::Enter && !self.toast.browsing())
                     ) =>
                 {
                     self.handle_context_menu_key(code, kind);
@@ -357,6 +400,8 @@ impl Mikui {
                     self.apply_textarea_editing_key(code);
                 }
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
+                Event::Key(key) if self.toast.key(key) => {}
+                Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
@@ -1299,6 +1344,7 @@ impl Mikui {
             None => self.app.clamp_selected_index(selectables.len()),
         }
 
+        self.toast.mount(self.core.tree(), stats.toast_viewport);
         self.layout = layout;
         self.selectables = selectables;
         self.has_scroll_area = stats.scroll_area_count > 0;
@@ -1352,12 +1398,13 @@ impl Mikui {
     /// safer than tracking whether the specific field being edited
     /// survived the rebuild at the same index.
     fn handle_resize(&mut self, size: (u16, u16)) {
+        self.toast.resized();
         self.app.set_last_terminal_size(size);
         self.build_layout_following(self.selected_resize_handle());
         self.editing = false;
     }
 
-    fn render(&self, interactive: bool, size: (u16, u16)) -> std::io::Result<()> {
+    fn render(&mut self, interactive: bool, size: (u16, u16)) -> std::io::Result<()> {
         let renderer: &ConsoleRenderer = self.app.renderer();
         let (width, height) = (usize::from(size.0), usize::from(size.1));
         let (last_w, last_h) = self.app.last_terminal_size();
@@ -1366,18 +1413,47 @@ impl Mikui {
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
-        self.render_content(interactive, size, &mut ConsoleRenderer)?;
-        renderer.flush()
+        if interactive && self.toast.mounted() {
+            let frame = self.interactive_frame(size)?;
+            for (row, spans) in frame.rows.iter().enumerate() {
+                let visible = crate::renderer::visible_spans(spans, size.0.saturating_sub(1));
+                ConsoleRenderer.print_spans(0, row as u16, &visible)?;
+            }
+        } else {
+            self.render_content(interactive, size, &mut ConsoleRenderer)?;
+        }
+        self.app.renderer().flush()
     }
 
     fn render_retained<W: std::io::Write>(
-        &self,
+        &mut self,
         presenter: &mut RetainedPresenter<W>,
         size: (u16, u16),
     ) -> std::io::Result<usize> {
+        let frame = self.interactive_frame(size)?;
+        presenter.present_spans(size, &frame.rows)
+    }
+
+    fn interactive_frame(&mut self, size: (u16, u16)) -> std::io::Result<StyledFrame> {
         let mut frame = StyledFrame::new(size);
         self.render_content(true, size, &mut frame)?;
-        presenter.present_spans(size, &frame.rows)
+        // Open menu/dialog controls keep exclusive input and paint priority.
+        if self.toast.mounted()
+            && self.selectables.iter().any(|item| match item {
+                Selectable::AlertDialogTrigger(trigger) => trigger.open,
+                Selectable::ContextMenuTrigger(trigger) => trigger.open,
+                Selectable::Menubar(bar) => self
+                    .menubars
+                    .visible(bar.node)
+                    .is_some_and(|state| state.model.open_menu().is_some()),
+                _ => false,
+            })
+        {
+            self.toast.suspend();
+        } else {
+            self.toast.paint(&mut frame, size);
+        }
+        Ok(frame)
     }
 
     fn render_content(

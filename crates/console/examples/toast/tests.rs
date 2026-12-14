@@ -1,6 +1,9 @@
 use super::*;
 use mikui_console::terminal_text::column_width;
 
+const ACTIVE_CAP: usize = ConsoleToastStack::ACTIVE_CAP;
+const VISIBLE_CAP: usize = ConsoleToastStack::VISIBLE_CAP;
+
 fn ready() -> Recipe {
     let mut recipe = Recipe::new();
     recipe.resize(80, 12);
@@ -29,10 +32,10 @@ fn deadlines_survive_read_compaction_browse_blur_and_suspension() {
     recipe.resize(1, 1);
     assert!(!recipe.expire(deadline - Duration::from_nanos(1)));
     assert!(recipe.expire(deadline));
-    assert_eq!(recipe.stack.active()[0].id, persistent);
+    assert_eq!(recipe.toasts.stack().active()[0].id, persistent);
     assert_eq!(recipe.expired, 1);
-    assert!(recipe.stack.history()[0].read);
-    assert!(!recipe.stack.history()[0].minimised);
+    assert!(recipe.toasts.stack().history()[0].read);
+    assert!(!recipe.toasts.stack().history()[0].minimised);
     assert_eq!(recipe.next_deadline(), None);
     assert!(!recipe.expire(deadline + EXPIRY));
     recipe.resize(80, 12);
@@ -57,11 +60,12 @@ fn batched_expiry_and_capacity_eviction_drop_only_the_named_deadlines() {
     recipe.selected = Some(due_second);
     recipe.expire(now + EXPIRY);
     assert_eq!(recipe.expired, 2);
-    assert_eq!(recipe.stack.active().len(), ACTIVE_CAP - 2);
+    assert_eq!(recipe.toasts.stack().active().len(), ACTIVE_CAP - 2);
     assert_eq!(recipe.next_deadline(), None);
-    assert_eq!(recipe.stack.history()[0].id, due_second);
+    assert_eq!(recipe.toasts.stack().history()[0].id, due_second);
     assert!(recipe
-        .stack
+        .toasts
+        .stack()
         .active()
         .iter()
         .all(|toast| toast.message == "persistent"));
@@ -92,7 +96,7 @@ fn stable_actions_cleanup_before_reentrant_host_replacement() {
     let old = recipe.push(ToastVariant::Destructive, "old", Some(deadline));
     recipe.selected = Some(old);
     recipe.replace(old);
-    let new = recipe.stack.active()[0].id;
+    let new = recipe.toasts.stack().active()[0].id;
     assert_ne!(old, new);
     assert_eq!(recipe.actions, 1);
     assert_eq!(recipe.host, Some(2));
@@ -101,10 +105,10 @@ fn stable_actions_cleanup_before_reentrant_host_replacement() {
     recipe.replace(old); // recursive or saved dispatch from the previous life
     assert!(!recipe.apply(ToastTarget::ToggleMinimise(old)));
     assert!(!recipe.expire(deadline));
-    assert_eq!(recipe.stack.active()[0].id, new);
+    assert_eq!(recipe.toasts.stack().active()[0].id, new);
     assert_eq!(recipe.actions, 1);
-    assert_eq!(recipe.stack.history().len(), 1);
-    assert!(!recipe.stack.active()[0].minimised);
+    assert_eq!(recipe.toasts.stack().history().len(), 1);
+    assert!(!recipe.toasts.stack().active()[0].minimised);
 }
 
 #[test]
@@ -124,8 +128,8 @@ fn host_action_can_reenter_after_cleanup_without_touching_the_new_lifetime() {
             nested.host = Some(2); // explicit host redirect survives outer dispatch
         }));
     }));
-    assert_eq!(recipe.stack.active().len(), 1);
-    assert_eq!(recipe.stack.active()[0].message, "nested");
+    assert_eq!(recipe.toasts.stack().active().len(), 1);
+    assert_eq!(recipe.toasts.stack().active()[0].message, "nested");
     assert_eq!(recipe.next_deadline(), Some(now + EXPIRY * 2));
     assert_eq!(recipe.host, Some(2));
     assert_eq!(recipe.selected, None);
@@ -151,13 +155,13 @@ fn browse_local_input_and_expiry_recover_only_original_visible_survivors() {
     press(&mut recipe, KeyCode::Char('n'));
     press(&mut recipe, KeyCode::Char('q'));
     assert_eq!(
-        recipe.stack.active().len(),
+        recipe.toasts.stack().active().len(),
         2,
         "browse owns background shortcuts"
     );
     press(&mut recipe, KeyCode::Esc);
     assert_eq!(
-        recipe.stack.active().len(),
+        recipe.toasts.stack().active().len(),
         2,
         "Escape leaves, without dismissal"
     );
@@ -179,18 +183,21 @@ fn browse_local_input_and_expiry_recover_only_original_visible_survivors() {
         now,
     );
     assert_eq!(recipe.actions, 0);
-    assert_eq!(recipe.stack.active().len(), 2);
+    assert_eq!(recipe.toasts.stack().active().len(), 2);
 }
 
 #[test]
 fn bounded_overflow_and_narrow_viewport_preserve_model_and_deadlines() {
     let mut recipe = ready();
     press(&mut recipe, KeyCode::Char('v'));
-    assert_eq!(recipe.stack.active().len(), ACTIVE_CAP);
-    assert_eq!(recipe.stack.history()[0].message, "Burst 1");
+    assert_eq!(recipe.toasts.stack().active().len(), ACTIVE_CAP);
+    assert_eq!(recipe.toasts.stack().history()[0].message, "Burst 1");
     assert_eq!(recipe.visible().len(), VISIBLE_CAP);
     let newest = recipe.visible()[0];
-    assert_eq!(recipe.stack.active().last().unwrap().message, "Burst 9");
+    assert_eq!(
+        recipe.toasts.stack().active().last().unwrap().message,
+        "Burst 9"
+    );
     recipe.selected = Some(newest);
     let deadline = Instant::now() + EXPIRY;
     let timed = recipe.push(ToastVariant::Warning, "timed", Some(deadline));
@@ -202,21 +209,21 @@ fn bounded_overflow_and_narrow_viewport_preserve_model_and_deadlines() {
         "hidden row cannot keep browse cursor"
     );
     recipe.resize(0, 0);
-    assert_eq!(recipe.stack.active().len(), ACTIVE_CAP);
+    assert_eq!(recipe.toasts.stack().active().len(), ACTIVE_CAP);
     assert_eq!(recipe.next_deadline(), Some(deadline));
     recipe.resize(80, 12);
     assert_eq!(recipe.selected, None);
     recipe.expire(deadline);
-    assert!(!recipe.stack.active().iter().any(|t| t.id == timed));
+    assert!(!recipe.toasts.stack().active().iter().any(|t| t.id == timed));
     for _ in 0..60 {
         recipe.push(ToastVariant::Info, "overflow", None);
     }
     assert_eq!(
-        recipe.stack.history().len(),
+        recipe.toasts.stack().history().len(),
         mikui_core::headless::toast::HISTORY_CAP
     );
     assert_eq!(recipe.seen.len(), ACTIVE_CAP);
-    assert_eq!(recipe.deadlines.len(), 0);
+    assert_eq!(recipe.next_deadline(), None);
 }
 
 #[test]
@@ -228,19 +235,36 @@ fn status_observation_does_not_replay_on_read_history_resize_or_paint() {
     recipe.apply(ToastTarget::MarkRead(a));
     recipe.apply(ToastTarget::ToggleMinimise(b));
     recipe.apply(ToastTarget::Dismiss(b));
-    recipe.stack.set_history_visible(true);
+    recipe.toasts.toggle_history_visible();
     recipe.resize(28, 9);
     recipe.paint(&mut Vec::new()).unwrap();
     assert_eq!(recipe.announcements, 2);
     assert_eq!(recipe.latest, "Info same");
-    recipe.stack.clear_history();
-    let read = recipe.stack.push(ToastVariant::Warning, "already read");
-    recipe.stack.mark_read(read);
+    recipe.toasts.clear_history();
+    let read = recipe
+        .toasts
+        .push(ToastVariant::Warning, "already read", None);
+    recipe.toasts.apply(ToastTarget::MarkRead(read));
     recipe.sync(&[]);
     assert_eq!(recipe.announcements, 2);
     recipe.push(ToastVariant::Success, "new", None);
     assert_eq!(recipe.announcements, 3);
     assert_eq!(recipe.latest, "Success new");
+}
+
+#[test]
+fn resizing_clips_the_announcement_at_whole_clusters_without_replaying_it() {
+    let mut recipe = ready();
+    recipe.push(ToastVariant::Info, "e\u{301}👩🏽‍💻", None);
+    let prefix = "Announcements:1 Latest:Info e\u{301}";
+    for (columns, suffix) in [(31, ""), (32, "👩🏽‍💻"), (31, "")] {
+        recipe.resize(columns, 9);
+        let mut bytes = Vec::new();
+        recipe.paint(&mut bytes).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains(&format!("{prefix}{suffix}\x1b")));
+        assert_eq!(recipe.announcements, 1);
+    }
 }
 
 #[test]
@@ -256,8 +280,8 @@ fn independent_owner_has_no_stale_actions_deadlines_or_announcements() {
     assert_eq!(second.next_deadline(), None);
     first.expire(now);
     second.push(ToastVariant::Success, "independent", None);
-    assert_eq!(first.stack.active().len(), 0);
-    assert_eq!(second.stack.active().len(), 1);
+    assert_eq!(first.toasts.stack().active().len(), 0);
+    assert_eq!(second.toasts.stack().active().len(), 1);
 }
 
 #[test]
