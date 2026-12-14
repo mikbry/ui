@@ -8,7 +8,7 @@ use mikui_core::headless::toast::{ToastId, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
 use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
 
-use super::WgpuApp;
+use super::{LeftPress, WgpuApp};
 use crate::toast::{ToastPress, WgpuToastAction, WgpuToastStack};
 use crate::{rect_contains, Point, Scene, WgpuTheme};
 
@@ -87,15 +87,21 @@ impl RetainedToasts {
         changed || self.stacks.len() != count
     }
 
-    pub(super) fn paint(&mut self, tree: &AppTree, scene: &mut Scene, theme: &WgpuTheme) {
+    pub(super) fn paint(
+        &mut self,
+        tree: &AppTree,
+        scene: &mut Scene,
+        theme: &WgpuTheme,
+        drawer_open: bool,
+    ) {
         self.painted.clear();
         if self.stacks.is_empty() && self.presented.is_empty() {
             return;
         }
         self.refresh(tree, Instant::now());
-        // AlertDialog is painted inline by the retained walker. Keep the
-        // overlay out of its way while the dialog owns the entire window.
-        self.modal = !alert_dialog::open_trigger_ids(tree).is_empty();
+        // The walker already painted the modal surface. Keep expiring rows
+        // while it owns the window, without painting over it or taking hits.
+        self.modal = drawer_open || !alert_dialog::open_trigger_ids(tree).is_empty();
         for stack in &mut self.stacks {
             if self.modal {
                 stack.clear_hits();
@@ -143,7 +149,7 @@ impl WgpuApp {
         self.toasts.presented_scale = self.cursor_scale_factor();
         // Reconcile a stationary cursor when coverage changes without movement.
         if was_covered != self.over_toast() {
-            if self.update_hovered_node() {
+            if self.update_navigation_hover() | self.update_hovered_node() {
                 self.request_redraw();
             }
             self.update_cursor_icon();
@@ -151,12 +157,8 @@ impl WgpuApp {
     }
 
     pub(super) fn cancel_toast_on_escape(&mut self) -> bool {
-        // A dialog can open between the down event and the next paint.
-        self.toasts.cancel()
-            && self
-                .core
-                .as_ref()
-                .is_none_or(|core| alert_dialog::open_trigger_ids(core.borrow().tree()).is_empty())
+        // A modal can open between the down event and the next paint.
+        self.toasts.cancel() && self.sidebar_modal().is_none() && !self.has_open_alert_dialog()
     }
 
     /// Push onto a [`ToastViewport`]
@@ -379,7 +381,11 @@ impl WgpuApp {
                 armed: self.live_toast_hit(point).cloned(),
             });
         }
-        // A newly covered page button must not fire or blur focus on release.
+        // This event won't reach handle_mouse_release. Retire a covered
+        // page or popup press here so an old release cannot run it later.
+        self.menubars.cancel_press();
+        self.left_press = LeftPress::Idle;
+        self.navigation_pointer_press = false;
         self.pointer.cancel();
         if self.update_armed_node() {
             self.request_redraw();

@@ -212,6 +212,47 @@ fn keyboard_traverses_visible_controls_and_returns_focus_after_activation() {
 }
 
 #[test]
+fn presented_toast_reconciles_navigation_preview_under_a_stationary_pointer() {
+    use mikui_core::components::{LowerToTree, ToastViewport};
+    use mikui_core::headless::toast::{ToastTarget, ToastVariant};
+
+    // Keep the horizontal disclosure under the top-right row.
+    let mut f = Fixture::new(true, "");
+    let mount = {
+        let mut core = f.app.core().unwrap().borrow_mut();
+        let registry = core.registry().clone();
+        let tree = core.tree_mut();
+        tree.set_class(f.before, "hidden").unwrap();
+        ToastViewport::default()
+            .lower_to_tree(tree, tree.root(), &registry)
+            .unwrap()
+    };
+    f.app.resize_scene_viewport(Size::new(500.0, 420.0));
+    f.hover_trigger();
+    assert!(f.hit(f.first).is_some());
+    let id = f
+        .app
+        .push_toast(mount, ToastVariant::Info, "Saved", None)
+        .unwrap();
+    f.app.update_frame();
+    assert!(f.hit(f.first).is_some());
+    f.app.present_toasts();
+    f.app.update_frame();
+    assert!(f.hit(f.first).is_none());
+    let dismiss = f
+        .app
+        .toast_stack(mount)
+        .unwrap()
+        .action(ToastTarget::Dismiss(id));
+    assert!(f.app.apply_toast(dismiss));
+    f.app.update_frame();
+    assert!(f.hit(f.first).is_none());
+    f.app.present_toasts();
+    f.app.update_frame();
+    assert!(f.hit(f.first).is_some());
+}
+
+#[test]
 fn pointer_preview_pin_cancel_and_link_activation_follow_retained_hits() {
     let mut f = Fixture::new(false, "");
     f.hover_trigger();

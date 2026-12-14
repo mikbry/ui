@@ -1,3 +1,6 @@
+#[path = "smoke/menubar.rs"]
+mod menubar;
+
 use super::native::{frame, sel_registerName, send0, send1, Application, Bool, Frame, Id, Pool};
 use super::{tree, Surface};
 use mikui_native::appkit::{AccessibilityAttachment, AppKitWindow};
@@ -205,8 +208,9 @@ fn close_window(
 }
 
 fn sidebar(application: &Application) {
-    use mikui_core::components::{Button, Checkbox, Label, ScrollArea, View};
+    use mikui_core::components::{Button, Checkbox, Label, Menubar, MenubarMenu, ScrollArea, View};
     use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
+    use std::rc::Rc;
 
     fn elements(view: Id, role: &str) -> Vec<Id> {
         let mut stack = unsafe { children(view) };
@@ -222,14 +226,6 @@ fn sidebar(application: &Application) {
         found
     }
 
-    fn button(view: Id, label: &str) -> Retained {
-        let button = elements(view, "AXButton")
-            .into_iter()
-            .find(|&node| unsafe { text(node, c"accessibilityLabel") == label })
-            .unwrap_or_else(|| panic!("missing AXButton {label}"));
-        unsafe { Retained::new(button) }
-    }
-
     fn only_checkbox(view: Id, label: &str) -> Retained {
         let controls = elements(view, "AXCheckBox");
         assert_eq!(controls.len(), 1, "masked or fully clipped checkbox leaked");
@@ -239,6 +235,8 @@ fn sidebar(application: &Application) {
         }
     }
 
+    let button = |view, name: &str| menubar::find(view, "AXButton", name);
+    let count = Rc::new(Cell::new(0));
     let window = AppKitWindow::new("Sidebar accessibility", [120.0, 120.0], [520.0, 330.0]);
     let mut surface = Surface::new(&window);
     let app = Mikui::new()
@@ -259,12 +257,14 @@ fn sidebar(application: &Application) {
                         )
                         .child(Checkbox::new().class("w-16 h-16 shrink-0")),
                 )
-                .child(Label::new("Pinned").for_id("shared")),
+                .child(Label::new("Pinned").for_id("shared"))
+                .child(menubar::commands(count.clone())),
             View::new()
                 .class("flex flex-col gap-2")
                 .child(Button::new("Background").on_press(|| {}))
                 .child(Checkbox::new().id("shared"))
-                .child(Label::new("Alerts").for_id("shared")),
+                .child(Label::new("Alerts").for_id("shared"))
+                .child(Menubar::new("Page").menu(MenubarMenu::new("Edit").item("Undo"))),
         ))
         .into_app();
     let mut owner = surface.owner(app);
@@ -282,16 +282,26 @@ fn sidebar(application: &Application) {
     let focused =
         |node| unsafe { send0::<Bool>(node, c"isAccessibilityFocused") != Bool::from(false) };
     let background = only_checkbox(view, "Alerts");
+    let background_button = button(view, "Background");
+    let edit = menubar::find(view, "AXMenuBarItem", "Edit");
+    assert!(press(edit.0));
+    redraw();
+    let undo = menubar::find(view, "AXMenuItem", "Undo");
+    assert!(focused(undo.0));
+    assert!(!press(undo.0), "there is no registered command handler");
     let show = button(view, "Show sidebar");
     unsafe { send1::<_, ()>(show.0, c"setAccessibilityFocused:", Bool::from(true)) };
     redraw();
     assert!(focused(show.0));
+    undo.assert_detached();
     assert!(press(show.0));
     redraw();
     let close = button(view, "Close sidebar");
     assert!(focused(close.0));
     show.assert_detached();
     background.assert_detached();
+    background_button.assert_detached();
+    edit.assert_detached();
     let pinned = only_checkbox(view, "Pinned");
     let clipped = unsafe { frame(pinned.0) };
     assert_eq!(clipped.width, 64.0);
@@ -309,6 +319,7 @@ fn sidebar(application: &Application) {
     unsafe { send1::<_, ()>(projects.0, c"setAccessibilityFocused:", Bool::from(true)) };
     redraw();
     assert!(focused(projects.0) && !focused(close.0));
+    let export = menubar::exercise(view, &count, &mut redraw);
     assert!(press(close.0));
     redraw();
     close.assert_detached();
@@ -318,7 +329,10 @@ fn sidebar(application: &Application) {
     assert_ne!(alerts.0, background.0);
     assert_eq!(checkbox_value(alerts.0), 0);
     background.assert_detached();
+    export.assert_detached();
     let restored = button(view, "Show sidebar");
+    assert_ne!(menubar::find(view, "AXMenuBarItem", "Edit").0, edit.0);
+    edit.assert_detached();
     assert!(focused(restored.0));
     assert!(press(restored.0));
     redraw();

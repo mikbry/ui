@@ -82,6 +82,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                         .on_select(|index| println!("Menu item {index} activated")),
                 ),
         )
+        .child(showcase_common::menubar_section())
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -282,6 +283,40 @@ mod tests {
     use mikui_core::components::Mikui as CoreMikui;
     use mikui_runtime::NodeKind;
 
+    #[test]
+    fn retained_showcase_projects_the_shared_menubar() {
+        let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
+        #[cfg(feature = "slug")]
+        let showcase = {
+            let mut text = mikui::CompositeTextSystem::new();
+            let font = text
+                .register_sfnt_face(std::sync::Arc::from(super::LATO_TTF), 0)
+                .unwrap();
+            showcase.with_slug_font(text, font).unwrap()
+        };
+        let mut app = showcase.into_app();
+        app.set_surface_size(1280, 720, 1.0);
+        assert!(app.update_frame());
+        let page = app.scroll_area_ids()[0];
+        assert!(app.scroll_area_by(page, f32::MAX));
+
+        let core = app.core().unwrap().borrow();
+        let bar = core
+            .tree()
+            .nodes()
+            .find(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                if type_name == mikui_core::components::menubar::TYPE_NAME)
+            })
+            .unwrap();
+        assert!(app
+            .hit_test_entries()
+            .iter()
+            .any(|entry| entry.node == bar.id
+                && entry.rect.size.width > 0.0
+                && entry.rect.size.height > 0.0));
+    }
+
     /// #570 — `main`'s app (built from this file's own `showcase_root()`,
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
@@ -312,6 +347,18 @@ mod tests {
         assert!(matches!(&menu.kind, NodeKind::Custom { type_name, props }
             if type_name == "menu_list" && props["item_disabled"][1] == true
                 && props["items"].as_array().unwrap().len() == 10));
+
+        let menubar_card = app.tree().get(scroll_wrapper.children[2]).unwrap();
+        let menubar_content = app.tree().get(menubar_card.children[0]).unwrap();
+        let menubar = app.tree().get(menubar_content.children[1]).unwrap();
+        assert!(
+            matches!(&menubar.kind, NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::menubar::TYPE_NAME
+                && props["label"] == "Document commands"
+                && props["menus"][0]["label"] == "File"
+                && props["menus"][2]["disabled"] == true
+                && props["actions"][0][0].is_object())
+        );
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(

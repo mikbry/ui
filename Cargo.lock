@@ -1731,6 +1731,7 @@ dependencies = [
  "mikui-runtime",
  "mikui-wgpu",
  "shadcn-parity",
+ "showcase-common",
  "winit",
 ]
 
@@ -3355,6 +3356,7 @@ dependencies = [
  "mikui-runtime",
  "mikui-wgpu",
  "shadcn-parity",
+ "showcase-common",
  "winit",
 ]
 

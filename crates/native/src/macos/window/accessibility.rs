@@ -17,6 +17,10 @@ extern "C" {
     static NSAccessibilityCheckBoxRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
+    static NSAccessibilityMenuBarRole: Id;
+    static NSAccessibilityMenuBarItemRole: Id;
+    static NSAccessibilityMenuRole: Id;
+    static NSAccessibilityMenuItemRole: Id;
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
@@ -547,12 +551,40 @@ impl<'window> AccessibilityAttachment<'window> {
         focus: Option<u64>,
         checkboxes: HashMap<u64, Option<bool>>,
     ) -> bool {
+        self.publish_with_controls(ticket, nodes, focus, checkboxes, &[], None)
+    }
+
+    /// Publish with native menu roles for the indicated group IDs. Direct
+    /// disclosure children of a bar and button children of its floating menu
+    /// keep the same state and request checks as ordinary controls.
+    pub fn publish_with_menus(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        bars: &[u64],
+        popup: Option<u64>,
+    ) -> bool {
+        self.publish_with_controls(ticket, nodes, focus, HashMap::new(), bars, popup)
+    }
+
+    /// Publish checkbox values and menu roles in a single frame transaction.
+    /// A popup command cannot also be a checkbox.
+    pub fn publish_with_controls(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        checkboxes: HashMap<u64, Option<bool>>,
+        bars: &[u64],
+        popup: Option<u64>,
+    ) -> bool {
         // Notification callbacks can invalidate or detach this candidate.
         // Keep its element transaction exclusive until that reentry is reviewed.
         let Ok(_publishing) = self.publication.publishing.try_borrow_mut() else {
             return false;
         };
-        let published = self.publish_candidate(ticket, nodes, focus, checkboxes);
+        let published = self.publish_candidate(ticket, nodes, focus, checkboxes, bars, popup);
         self.publication
             .state
             .borrow_mut()
@@ -566,6 +598,8 @@ impl<'window> AccessibilityAttachment<'window> {
         nodes: Vec<AccessibilityNode>,
         focus: Option<u64>,
         checkboxes: HashMap<u64, Option<bool>>,
+        bars: &[u64],
+        popup: Option<u64>,
     ) -> bool {
         if !self.is_current(&ticket) {
             return false;
@@ -584,6 +618,7 @@ impl<'window> AccessibilityAttachment<'window> {
                 || !node.bounds.iter().all(|v| v.is_finite())
                 || width <= 0.0
                 || height <= 0.0
+                || (popup.is_some() && node.parent == popup && checkboxes.contains_key(&node.id))
                 || node.parent.is_some_and(|id| {
                     !roles
                         .get(&id)
@@ -624,6 +659,18 @@ impl<'window> AccessibilityAttachment<'window> {
             let object = state.elements[&node.id].0;
             unsafe {
                 let role = match node.role {
+                    AccessibilityRole::Group if bars.contains(&node.id) => {
+                        NSAccessibilityMenuBarRole
+                    }
+                    AccessibilityRole::Group if popup == Some(node.id) => NSAccessibilityMenuRole,
+                    AccessibilityRole::Disclosure { .. }
+                        if node.parent.is_some_and(|id| bars.contains(&id)) =>
+                    {
+                        NSAccessibilityMenuBarItemRole
+                    }
+                    AccessibilityRole::Button if popup.is_some() && node.parent == popup => {
+                        NSAccessibilityMenuItemRole
+                    }
                     AccessibilityRole::Group | AccessibilityRole::Navigation => {
                         NSAccessibilityGroupRole
                     }
