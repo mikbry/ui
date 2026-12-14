@@ -98,9 +98,23 @@ to hosts that manage their own window.
 
 Run `cargo run --locked -p components -- toast` to try the preview. It includes
 a persistent row, a four-second notification, a text field and a button to
-repeat the notification. Use `-- --window-smoke toast` to exercise expiry
-and teardown. A redraw event alone does not establish surface presentation.
-For real GPU readback, run the following in both text configurations.
+repeat the notification. Run the window smoke on an unlocked desktop with
+the window in the foreground in both text configurations.
+
+```sh
+cargo run --locked -p components -- --window-smoke toast
+cargo run --locked -p components --no-default-features -- --window-smoke toast
+```
+
+The smoke verifies the app's scheduled wake and reports three distinct
+`WgpuApp::presented_frame_count()` values. The first frame paints both rows.
+After expiry the persistent row remains and the timed row moves to history.
+The smoke then switches to Button inside the event loop and waits for a new
+presentation with the Toast viewport unmounted. Skipped redraws cannot
+advance these checks. The smoke fails if the rows never appear before
+expiry or if the remaining presentations stall.
+
+The separate offscreen GPU readback checks pixels without presenting a window.
 
 ```sh
 cargo test --locked -p mikui-wgpu --features offscreen --lib retained_toast_real_adapter_readback -- --ignored --nocapture

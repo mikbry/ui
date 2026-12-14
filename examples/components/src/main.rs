@@ -27,12 +27,61 @@ mod desktop {
         WindowSmoke,
     }
 
+    enum Smoke {
+        Redraws(u8),
+        PendingToast(&'static Entry),
+        Toast(crate::toast::WindowSmoke),
+    }
+
     struct Desktop {
         app: WgpuApp,
         catalogue: Catalogue,
-        smoke_redraws: Option<u8>,
-        pending_toast_smoke: Option<&'static Entry>,
-        saw_toast_deadline: bool,
+        smoke: Option<Smoke>,
+    }
+
+    impl Desktop {
+        fn smoke_redraw(&mut self) -> Result<bool, Box<dyn Error>> {
+            match &mut self.smoke {
+                Some(Smoke::Toast(smoke)) => {
+                    let presented = self.app.presented_frame_count();
+                    smoke.redraw(&mut self.app, &mut self.catalogue, presented)
+                }
+                Some(Smoke::Redraws(remaining))
+                    if self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() =>
+                {
+                    *remaining -= 1;
+                    if *remaining != 0 {
+                        self.app.request_redraw();
+                    }
+                    Ok(*remaining == 0)
+                }
+                _ => Ok(false),
+            }
+        }
+
+        fn prepare_wait(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+            // Start the smoke deadline on the tick that can arm WaitUntil.
+            // Cold window and GPU setup can outlast the notification itself.
+            if let Some(Smoke::PendingToast(entry)) = self.smoke {
+                self.catalogue.select(&mut self.app, entry)?;
+            }
+            self.app.about_to_wait(event_loop);
+            let flow = event_loop.control_flow();
+            match &self.smoke {
+                Some(Smoke::PendingToast(_)) => {
+                    self.smoke = Some(Smoke::Toast(crate::toast::WindowSmoke::start(
+                        &self.app,
+                        &self.catalogue,
+                        flow,
+                    )?));
+                }
+                Some(Smoke::Toast(smoke)) => {
+                    event_loop.set_control_flow(smoke.next_wake(flow, std::time::Instant::now())?);
+                }
+                _ => {}
+            }
+            Ok(())
+        }
     }
 
     impl ApplicationHandler<Event> for Desktop {
@@ -43,29 +92,15 @@ mod desktop {
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
             self.app.window_event(event_loop, id, event);
-            if self.pending_toast_smoke.is_some() {
+            if !redraw {
                 return;
             }
-            if redraw && self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() {
-                if let Some(remaining) = &mut self.smoke_redraws {
-                    // Leave the final Toast frame to the app's scheduled wake.
-                    if *remaining == 1
-                        && self
-                            .catalogue
-                            .toast_mount
-                            .and_then(|mount| self.app.toast_stack(mount))
-                            .is_some_and(|stack| stack.next_deadline().is_some())
-                    {
-                        return;
-                    }
-                    *remaining -= 1;
-                    if *remaining == 0 {
-                        event_loop.exit();
-                    } else {
-                        self.app.request_redraw();
-                    }
-                }
+            match self.smoke_redraw() {
+                Ok(false) => return,
+                Ok(true) => self.smoke = None,
+                Err(error) => eprintln!("{error}"),
             }
+            event_loop.exit();
         }
 
         fn suspended(&mut self, event_loop: &ActiveEventLoop) {
@@ -73,29 +108,9 @@ mod desktop {
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-            // Start the smoke deadline on the tick that can arm WaitUntil.
-            // Cold window and GPU setup can outlast the notification itself.
-            if let Some(entry) = self.pending_toast_smoke.take() {
-                if let Err(error) = self.catalogue.select(&mut self.app, entry) {
-                    eprintln!("Could not open Toast preview: {error}");
-                    event_loop.exit();
-                    return;
-                }
-            }
-            self.app.about_to_wait(event_loop);
-            if self.smoke_redraws.is_some() && !self.saw_toast_deadline {
-                if let Some(deadline) = self
-                    .catalogue
-                    .toast_mount
-                    .and_then(|mount| self.app.toast_stack(mount))
-                    .and_then(|stack| stack.next_deadline())
-                {
-                    self.saw_toast_deadline = event_loop.control_flow()
-                        == winit::event_loop::ControlFlow::WaitUntil(deadline);
-                    if !self.saw_toast_deadline {
-                        event_loop.exit();
-                    }
-                }
+            if let Err(error) = self.prepare_wait(event_loop) {
+                eprintln!("{error}");
+                event_loop.exit();
             }
         }
 
@@ -166,44 +181,23 @@ mod desktop {
             let _ = proxy.send_event(entry);
         })?;
         let mut app = renderer(core)?;
-        let pending_toast_smoke =
-            (mode == Mode::WindowSmoke && entry.id == "toast").then_some(entry);
-        if pending_toast_smoke.is_none() {
+        let smoke = if mode == Mode::WindowSmoke && entry.id == "toast" {
+            Some(Smoke::PendingToast(entry))
+        } else {
             catalogue.select(&mut app, entry)?;
-        }
+            (mode == Mode::WindowSmoke).then_some(Smoke::Redraws(3))
+        };
         let mut desktop = Desktop {
             app,
             catalogue,
-            smoke_redraws: (mode == Mode::WindowSmoke).then_some(3),
-            pending_toast_smoke,
-            saw_toast_deadline: false,
+            smoke,
         };
         event_loop.run_app(&mut desktop)?;
-        if let Some(remaining) = desktop.smoke_redraws {
-            if remaining != 0 {
-                return Err("component window did not finish its redraw smoke".into());
-            }
-            if let Some(mount) = desktop.catalogue.toast_mount {
-                let stack = desktop.app.toast_stack(mount).ok_or("lost Toast mount")?;
-                if !desktop.saw_toast_deadline
-                    || stack.stack().active().len() != 1
-                    || stack.stack().history().len() != 1
-                {
-                    return Err("Toast expiry smoke failed".into());
-                }
-                desktop
-                    .catalogue
-                    .select(&mut desktop.app, catalogue::find("button").unwrap())?;
-                if !desktop.app.update_frame() || desktop.app.toast_stack(mount).is_some() {
-                    return Err("Toast teardown smoke failed".into());
-                }
-                println!(
-                    "Toast deadline armed, notification expired and preview unmounted ({} presented frames)",
-                    desktop.app.presented_frame_count()
-                );
-            } else {
-                println!("Component window redrew three times: {}", entry.id);
-            }
+        if desktop.smoke.is_some() {
+            return Err("component window smoke did not finish".into());
+        }
+        if mode == Mode::WindowSmoke && entry.id != "toast" {
+            println!("Component window redrew three times: {}", entry.id);
         }
         Ok(())
     }

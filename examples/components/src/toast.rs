@@ -46,3 +46,6 @@ pub fn show(app: &mut WgpuApp, mount: NodeId) {
         Some(Instant::now() + Duration::from_secs(4)),
     );
 }
+
+mod smoke;
+pub use smoke::WindowSmoke;
