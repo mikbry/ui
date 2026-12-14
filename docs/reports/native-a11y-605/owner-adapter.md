@@ -90,12 +90,12 @@ The Intel toolchain emits its existing `rust-objcopy`/`libLLVM.dylib` stripping
 warning, while all generated Intel executables pass under Rosetta.
 
 After both recipes finish, summarize the runs and hash the current sources,
-logs and pixels. The default comparison uses `HEAD` to check local changes.
-For the original #810 comparison, run on the #810 sources with
-`--base 9df2a51e` (#801). The script checks protected paths against that
-revision, including deletions. Optional `--review` and `--comparison` inputs
-take a directory of additional results and a normalized Clippy JSON file,
-respectively.
+logs and pixels. Keep the focused validator's `evidence.json` alongside
+`results.json`. Its source list includes the adapter, notification reentry
+and SDK audit inputs even in a clean checkout. The summarizer hashes their
+current contents and checks local changes against `HEAD` by default.
+Optional `--review` and `--comparison` inputs take a directory of additional
+results and a normalized Clippy JSON file, respectively.
 
 ```sh
 python3 docs/reports/native-a11y-605/owner-evidence.py \
@@ -107,15 +107,36 @@ The summary goes to `target/605-owner/owner-evidence.json`. Use `--out` for a
 different local destination. Run the source lookup regression tests with
 `python3 -m unittest discover -s docs/reports/native-a11y-605`.
 
-The exact-base diagnostic comparison uses:
+### Historical protected paths
+
+Compare #810 (`5e9d7961`) with its immediate parent (`6cb97a52`). The
+following check works from any checkout containing both commits. It includes
+deletions and should exit zero with no output.
+
+```sh
+git diff --exit-code 6cb97a5284a45afb3dc62f4007d41d0ea8ec5454 5e9d7961d369ff977e8fba4d468bcfc518ab0e8b -- \
+  Cargo.toml Cargo.lock crates/native/src examples/appkit-surface-probe \
+  crates/wgpu/src docs/design/native-windowing-676.md
+```
+
+For the same check in a summary, use the **current** `owner-evidence.py`
+in a #810 worktree with that worktree's validation outputs and
+`--base 6cb97a5284a45afb3dc62f4007d41d0ea8ec5454`. The script shipped in
+#810 predates `--base`. Running the comparison against a newer checkout
+would include unrelated changes to protected files.
+
+### Historical Clippy comparison
+
+Use #801 (`9df2a51e`) only as the reference for the optional GPU diagnostics.
+Run the same command in separate source archives of #810 and #801.
 
 ```sh
 cargo clippy --offline --locked -p mikui-wgpu --all-features \
   --all-targets --message-format json -- -D warnings
 ```
 
-Run once in this checkout and once in a source archive of #801. Compare error
-code, message and primary file/line, and verify those source files' bytes.
+Compare error code, message and primary file/line, and verify those source
+files' bytes.
 
 ## Acceptance boundary
 

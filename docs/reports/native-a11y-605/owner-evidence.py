@@ -74,11 +74,17 @@ def main():
         ["git", "diff", "--name-only", "-z", "--diff-filter=d", evidence["base"], "--"], cwd=ROOT, text=True)
     added = subprocess.check_output(
         ["git", "ls-files", "-z", "--others", "--exclude-standard"], cwd=ROOT, text=True)
-    out = args.out.resolve()
-    sources = {p for p in (changed + added).split("\0") if p and ROOT / p != out}
+    # The focused validator also exercises unchanged files. Use its names,
+    # restricted to repository inputs, and hash the checkout again below.
+    focused = json.loads((args.focused / "evidence.json").read_text())["sources_sha256"]
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, text=True)
+    sources = focused.keys() & set(tracked.split("\0"))
+    sources.update((changed + added).split("\0"))
     sources.update(["Cargo.lock", "crates/wgpu/tests/a11y_host/geometry.rs", "crates/a11y/src/native.rs",
                     "crates/a11y/tests/appkit_node/ffi.rs", "crates/wgpu/src/walker/frames.rs"])
-    evidence["sources_sha256"] = {p: sha(ROOT / p) for p in sorted(sources)}
+    out = args.out.resolve()
+    evidence["sources_sha256"] = {p: sha(ROOT / p) for p in sorted(sources)
+                                  if ROOT / p != out and (ROOT / p).is_file()}
     protected = ["Cargo.toml", "Cargo.lock", "crates/native/src", "examples/appkit-surface-probe",
                  "crates/wgpu/src", "docs/design/native-windowing-676.md"]
     evidence["protected_diff"] = subprocess.check_output(
