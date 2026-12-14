@@ -410,7 +410,10 @@ fn expand_windows(
                 padding_y.into(),
                 padding_y.into(),
             );
-            tree.sync_windowed_rows(id, range)?;
+            // A retained renderer supplies the outer scope for the entire walk.
+            mikui_runtime::tree::Retired::default()
+                .scope(tree)
+                .sync_windowed_rows(id, range)?;
         }
 
         let tree = source.tree();

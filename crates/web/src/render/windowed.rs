@@ -1,4 +1,5 @@
 use super::*;
+use mikui_runtime::tree::Retired;
 
 type DomListener = Box<dyn std::any::Any>;
 
@@ -237,7 +238,7 @@ pub fn refresh_windowed_collections(owner: &Rc<RefCell<AppTree>>) -> Result<(), 
             .collect()
     });
     for window in windows {
-        window.borrow_mut().update()?;
+        Retired::with_borrow(&window, Window::update)?;
     }
     Ok(())
 }
@@ -513,7 +514,7 @@ fn tab(event: &web_sys::KeyboardEvent) -> Result<(), JsValue> {
         }) {
             break;
         }
-        let target = gap.window.borrow_mut().tab_into(gap.range, reverse)?;
+        let target = gap.tab_into(reverse)?;
         if let Some(target) = target {
             target.focus()?;
             event.prevent_default();
@@ -524,7 +525,7 @@ fn tab(event: &web_sys::KeyboardEvent) -> Result<(), JsValue> {
 }
 
 fn refresh(window: &RefCell<Window>) {
-    if let Err(error) = window.borrow_mut().update() {
+    if let Err(error) = Retired::with_borrow(window, Window::update) {
         web_sys::console::error_1(&error);
     }
 }
@@ -541,30 +542,46 @@ struct Window {
     elements: HashMap<NodeId, MountedRow>,
 }
 
-impl Window {
-    fn tab_into(
-        &mut self,
-        range: std::ops::Range<usize>,
-        reverse: bool,
-    ) -> Result<Option<web_sys::HtmlElement>, JsValue> {
-        let mut retired = mikui_runtime::tree::Retired::default();
-        let index = retired
-            .scope(&mut self.owner.borrow_mut())
-            .find_windowed_focus_row(self.id, range, reverse, |tree, row| {
-                self.row_has_stop(tree, row).unwrap_or_else(|error| {
-                    web_sys::console::error_1(&error);
-                    false
-                })
+impl Gap {
+    fn tab_into(mut self, reverse: bool) -> Result<Option<web_sys::HtmlElement>, JsValue> {
+        loop {
+            let step = Retired::with_borrow(&self.window, |window, retired| {
+                retired
+                    .scope(&mut window.owner.borrow_mut())
+                    .probe_windowed_focus_row(window.id, &mut self.range, reverse, |tree, row| {
+                        window.row_has_stop(tree, row).unwrap_or_else(|error| {
+                            web_sys::console::error_1(&error);
+                            false
+                        })
+                    })
             });
-        let Some(index) = index else { return Ok(None) };
+            if let std::ops::ControlFlow::Break(index) = step {
+                let Some(index) = index else { return Ok(None) };
+                return Retired::with_borrow(&self.window, |window, retired| {
+                    window.mount_target(index, reverse, retired)
+                });
+            }
+        }
+    }
+}
+
+impl Window {
+    fn mount_target(
+        &mut self,
+        index: usize,
+        reverse: bool,
+        retired: &mut Retired,
+    ) -> Result<Option<web_sys::HtmlElement>, JsValue> {
         let area: &web_sys::HtmlElement = self.area.unchecked_ref();
-        let spec = self
-            .owner
-            .borrow()
-            .windowed_rows(self.id)
-            .expect("live collection");
+        // A probe destructor may have changed or removed the collection.
+        let Some(spec) = self.owner.borrow().windowed_rows(self.id) else {
+            return Ok(None);
+        };
+        if index >= spec.count || !self.area.is_connected() {
+            return Ok(None);
+        }
         area.set_scroll_top(spec.row_top(index) as i32);
-        self.update()?;
+        self.update(retired)?;
         let tree = self.owner.borrow();
         let row = tree
             .mounted_windowed_rows(self.id)
@@ -606,7 +623,7 @@ impl Window {
         result
     }
 
-    fn update(&mut self) -> Result<(), JsValue> {
+    fn update(&mut self, retired: &mut Retired) -> Result<(), JsValue> {
         if !self.area.is_connected() {
             return Ok(());
         }
@@ -642,7 +659,6 @@ impl Window {
             padding("padding-top"),
             padding("padding-bottom"),
         );
-        let mut retired = mikui_runtime::tree::Retired::default();
         retired
             .scope(&mut self.owner.borrow_mut())
             .sync_windowed_rows(self.id, range)

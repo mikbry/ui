@@ -1254,8 +1254,12 @@ pub(crate) fn walk_tree_with_size(
 /// before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
 /// [`ScrollWindow`] for both calls. A row factory error leaves that
 /// collection's previous rows mounted and is returned to the caller.
+///
+/// Keep the retirement owner outside the tree borrow. For a retained tree
+/// use `Retired::with_borrow(&owner, |tree, retired|
+/// materialize_windowed_page(&mut retired.scope(tree), &scroll))`.
 pub fn materialize_windowed_page(
-    tree: &mut AppTree,
+    tree: &mut mikui_runtime::tree::TreeScope<'_>,
     scroll: &ScrollWindow<'_>,
 ) -> Result<(), mikui_runtime::ClassParseError> {
     if !tree.has_windowed_rows() || scroll.page_lines == usize::MAX {
@@ -1274,18 +1278,17 @@ pub fn materialize_windowed_page(
 }
 
 pub(crate) fn materialize_windowed_areas(
-    tree: &mut AppTree,
+    tree: &mut mikui_runtime::tree::TreeScope<'_>,
     scroll: &ScrollWindow<'_>,
     probe: &ScrollStats,
 ) -> Result<(), mikui_runtime::ClassParseError> {
-    let mut result = Ok(());
     for &(area, _) in &probe.total_pages_per_area {
         if let Some(spec) = tree.windowed_rows(area) {
             let (range, _, _) = spec.page(scroll.page_for(area), scroll.page_lines);
-            result = result.and(tree.sync_windowed_rows(area, range));
+            tree.sync_windowed_rows(area, range)?;
         }
     }
-    result
+    Ok(())
 }
 
 pub(crate) mod resizable;
@@ -2852,7 +2855,11 @@ mod tests {
                 page_lines: 1,
                 ..ScrollWindow::default()
             };
-            materialize_windowed_page(&mut tree, &scroll).unwrap();
+            materialize_windowed_page(
+                &mut mikui_runtime::tree::Retired::default().scope(&mut tree),
+                &scroll,
+            )
+            .unwrap();
             let mut lines = Vec::new();
             walk_tree(&tree, &mut lines, &mut Vec::new(), scroll);
             assert_eq!(lines.len(), 2);
@@ -2896,7 +2903,11 @@ mod tests {
                 pages: &pages,
                 ..ScrollWindow::default()
             };
-            materialize_windowed_page(&mut tree, &scroll).unwrap();
+            materialize_windowed_page(
+                &mut mikui_runtime::tree::Retired::default().scope(&mut tree),
+                &scroll,
+            )
+            .unwrap();
             let mut lines = Vec::new();
             let mut selectables = Vec::new();
             let stats = if with_width {

@@ -3929,8 +3929,7 @@ impl WgpuApp {
             if !self.sidebar_allows(core.borrow().tree(), gap.area) {
                 continue;
             }
-            let mut retired = mikui_runtime::tree::Retired::default();
-            let next = gap.next(&mut retired.scope(core.borrow_mut().tree_mut()), width);
+            let next = gap.next_retained(&core, width);
             let Some(mut target) = next else { continue };
             let original_offsets = self.scroll_offsets.clone();
             core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
@@ -3942,7 +3941,7 @@ impl WgpuApp {
                         break Some(id);
                     }
                 }
-                let next = gap.next(&mut retired.scope(core.borrow_mut().tree_mut()), width);
+                let next = gap.next_retained(&core, width);
                 let Some(next) = next else {
                     self.scroll_offsets = original_offsets;
                     self.rebuild_scene_from_tree();
@@ -3950,9 +3949,11 @@ impl WgpuApp {
                 };
                 target = next;
             };
-            retired
-                .scope(core.borrow_mut().tree_mut())
-                .release_windowed_rows(gap.area);
+            mikui_runtime::tree::Retired::with_borrow(&core, |core, retired| {
+                retired
+                    .scope(core.tree_mut())
+                    .release_windowed_rows(gap.area);
+            });
             if focus.is_some() {
                 return focus;
             }

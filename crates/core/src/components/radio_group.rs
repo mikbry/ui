@@ -119,7 +119,9 @@ impl LowerToTree for RadioGroup {
             "disabled": disabled,
             "option_actions": option_actions,
         });
-        tree.push_custom(parent, "radio_group", props, class)
+        let id = tree.push_custom(parent, "radio_group", props, class)?;
+        tree.own_actions(id, option_actions.into_iter().flatten());
+        Ok(id)
     }
 }
 

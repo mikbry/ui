@@ -284,6 +284,48 @@ mod tests {
     use std::rc::Rc;
 
     #[test]
+    fn switching_to_empty_retires_each_menubar_action() {
+        use mikui_core::components::menubar::{self, MenubarSelection};
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        let mut stale = Vec::new();
+        for _ in 0..3 {
+            catalogue
+                .select(&mut app, find("menubar").unwrap())
+                .unwrap();
+            assert!(app.update_frame());
+            {
+                let core = app.core().unwrap().borrow();
+                let tree = core.tree();
+                let bar = tree
+                    .nodes()
+                    .find(|node| {
+                        matches!(&node.kind,
+                            NodeKind::Custom { type_name, .. } if type_name == menubar::TYPE_NAME
+                        )
+                    })
+                    .unwrap();
+                for menu in [0, 1, 3] {
+                    for item in 0..2 {
+                        let action =
+                            menubar::action(tree, bar.id, MenubarSelection { menu, item }).unwrap();
+                        assert!(tree.actions().contains(action));
+                        stale.push(action);
+                    }
+                }
+            }
+            catalogue.select(&mut app, find("empty").unwrap()).unwrap();
+            assert!(app.update_frame());
+            let core = app.core().unwrap().borrow();
+            for &id in &stale {
+                assert!(!core.tree().actions().fire(id).is_dirty());
+                assert!(!core.tree().actions().contains(id));
+            }
+        }
+    }
+
+    #[test]
     fn short_window_scrolls_to_toast_independently_of_the_preview() {
         for id in ["table", "data-table", "empty"] {
             check_short_window(find(id).unwrap());

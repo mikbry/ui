@@ -171,7 +171,9 @@ impl LowerToTree for MenuList {
             "item_disabled": item_disabled,
             "disabled": self.disabled,
         });
-        tree.push_custom(parent, "menu_list", props, class)
+        let id = tree.push_custom(parent, "menu_list", props, class)?;
+        tree.own_actions(id, item_actions.into_iter().flatten());
+        Ok(id)
     }
 }
 

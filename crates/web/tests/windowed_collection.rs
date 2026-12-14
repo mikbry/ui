@@ -694,3 +694,79 @@ fn issue_275_tab_crosses_the_dom_window_in_both_directions() {
     dispose_windowed_collections(&wrapper);
     wrapper.remove();
 }
+
+#[wasm_bindgen_test]
+fn windowed_drop_can_refresh_on_rollback_success_eviction_and_tab() {
+    use mikui_core::components::{Component, Empty, Tabs};
+    use mikui_runtime::AppTree;
+    use std::rc::Weak;
+
+    struct Unsupported;
+    impl Component for Unsupported {}
+
+    struct Refresh(Weak<RefCell<AppTree>>, Rc<Cell<usize>>);
+    impl Drop for Refresh {
+        fn drop(&mut self) {
+            let Some(owner) = self.0.upgrade() else {
+                return;
+            };
+            self.1.set(self.1.get() + 1);
+            refresh_windowed_collections(&owner).unwrap();
+        }
+    }
+
+    let link = Rc::new(RefCell::new(Weak::new()));
+    let drops = Rc::new(Cell::new(0));
+    let rows = {
+        let link = Rc::clone(&link);
+        let drops = Rc::clone(&drops);
+        ScrollArea::windowed(0, NonZeroU32::new(96).unwrap(), move |index| {
+            let probe = Refresh(link.borrow().clone(), Rc::clone(&drops));
+            let row = Empty::new("Row");
+            if drops.get() == 0 || (5..995).contains(&index) {
+                return row
+                    .content(Button::new("Failed").on_press(move || {
+                        let _ = &probe;
+                    }))
+                    .content(Unsupported);
+            }
+            if index == 0 || index == 999 {
+                row.action(Button::new(format!("Go {index}")).on_press(move || {
+                    let _ = &probe;
+                }))
+            } else {
+                row.content(Tabs::new().on_change(move |_| {
+                    let _ = &probe;
+                }))
+            }
+        })
+    };
+    let (wrapper, owner) = mount_windowed(Mikui::new().child(rows));
+    *link.borrow_mut() = Rc::downgrade(&owner);
+    let area = {
+        let tree = owner.borrow();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    owner.borrow_mut().set_windowed_count(area, 1000);
+    // The failed row's destructor retries the refresh after rollback.
+    assert!(refresh_windowed_collections(&owner).is_err());
+    assert_eq!(drops.get(), 3);
+    wrapper
+        .query_selector("button")
+        .unwrap()
+        .unwrap()
+        .unchecked_ref::<HtmlElement>()
+        .focus()
+        .unwrap();
+    assert!(dispatch_tab(false));
+    assert_eq!(
+        document().active_element().unwrap().text_content().unwrap(),
+        "Go 999"
+    );
+    assert_eq!(drops.get(), 1003);
+    owner.borrow_mut().set_windowed_count(area, 0);
+    refresh_windowed_collections(&owner).unwrap();
+    assert_eq!(drops.get(), 1004);
+    dispose_windowed_collections(&wrapper);
+    wrapper.remove();
+}

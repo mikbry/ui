@@ -468,7 +468,7 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    pub(crate) row_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
+    pub(crate) node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -519,46 +519,57 @@ struct Slot {
 #[derive(Default)]
 pub struct Retired(Vec<Box<dyn std::any::Any>>);
 
+/// A tree whose discarded callbacks have an explicit retirement owner.
+#[doc(hidden)]
+pub struct TreeScope<'a> {
+    tree: &'a mut AppTree,
+    owner: Option<&'a mut Retired>,
+}
+impl std::ops::Deref for TreeScope<'_> {
+    type Target = AppTree;
+    fn deref(&self) -> &AppTree {
+        self.tree
+    }
+}
+impl std::ops::DerefMut for TreeScope<'_> {
+    fn deref_mut(&mut self) -> &mut AppTree {
+        self.tree
+    }
+}
+impl Drop for TreeScope<'_> {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.take() {
+            *owner = self.tree.actions.retired.take().unwrap();
+        }
+    }
+}
+
 impl Retired {
+    /// Acquire the outer guard inside the operation. This also covers errors
+    /// and temporary guards in tail expressions, which drop before return.
+    pub fn with_borrow<T, R>(
+        owner: &std::cell::RefCell<T>,
+        operation: impl FnOnce(&mut T, &mut Self) -> R,
+    ) -> R {
+        let mut retired = Self::default();
+        let mut guard = owner.borrow_mut();
+        operation(&mut guard, &mut retired)
+    }
+
     pub(crate) fn keep(&mut self, payload: impl std::any::Any) {
         self.0.push(Box::new(payload));
     }
 
     /// Scope in-place work (including lazy row reconciliation) without
     /// cloning the tree. Restore ownership even on an early return or unwind.
-    pub fn scope<'a>(
-        &'a mut self,
-        tree: &'a mut AppTree,
-    ) -> impl std::ops::DerefMut<Target = AppTree> + 'a {
-        struct Scope<'a> {
-            tree: &'a mut AppTree,
-            owner: Option<&'a mut Retired>,
-        }
-        impl std::ops::Deref for Scope<'_> {
-            type Target = AppTree;
-            fn deref(&self) -> &AppTree {
-                self.tree
-            }
-        }
-        impl std::ops::DerefMut for Scope<'_> {
-            fn deref_mut(&mut self) -> &mut AppTree {
-                self.tree
-            }
-        }
-        impl Drop for Scope<'_> {
-            fn drop(&mut self) {
-                if let Some(owner) = self.owner.take() {
-                    *owner = self.tree.actions.retired.take().unwrap();
-                }
-            }
-        }
+    pub fn scope<'a>(&'a mut self, tree: &'a mut AppTree) -> TreeScope<'a> {
         let owner = if tree.actions.retired.is_none() {
             tree.actions.retired = Some(std::mem::take(self));
             Some(self)
         } else {
             None
         };
-        Scope { tree, owner }
+        TreeScope { tree, owner }
     }
 
     /// A failed edit owns newly registered actions in the discarded draft.
@@ -617,7 +628,7 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
-            row_actions: self.row_actions.clone(),
+            node_actions: self.node_actions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -628,7 +639,7 @@ impl AppTree {
             std::mem::swap(&mut self.epoch, &mut draft.epoch);
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
-            std::mem::swap(&mut self.row_actions, &mut draft.row_actions);
+            std::mem::swap(&mut self.node_actions, &mut draft.node_actions);
             self.actions.swap_allocations(&mut draft.actions);
         }
         (result, draft)
@@ -639,7 +650,7 @@ impl AppTree {
         let mut tree = Self {
             identity: std::sync::Arc::new(()),
             collections: Default::default(),
-            row_actions: Default::default(),
+            node_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -1241,6 +1252,18 @@ impl AppTree {
         self.alloc_and_attach(parent, kind, class)
     }
 
+    /// Associate registrations created by a control with its node. Custom
+    /// props may also reference actions owned by other nodes or the host.
+    /// Only the builder knows which registrations it owns.
+    #[doc(hidden)]
+    pub fn own_actions(&mut self, node: NodeId, actions: impl IntoIterator<Item = ActionId>) {
+        debug_assert!(self.get(node).is_some());
+        let mut actions = actions.into_iter().peekable();
+        if actions.peek().is_some() {
+            self.node_actions.entry(node).or_default().extend(actions);
+        }
+    }
+
     /// Append a custom (registry-style) node under `parent`. Used by the
     /// `TestWidget` extension proof and any downstream component the
     /// binding's lowering registry exposes.
@@ -1735,7 +1758,7 @@ impl AppTree {
         for row in self.take_parked_windowed_rows(id) {
             self.free_subtree(row);
         }
-        if let Some(actions) = self.row_actions.remove(&id) {
+        if let Some(actions) = self.node_actions.remove(&id) {
             for action in actions {
                 self.actions.remove(action);
             }

@@ -96,7 +96,9 @@ impl LowerToTree for Breadcrumb {
             "current_index": last,
             "item_actions": item_actions,
         });
-        tree.push_custom(parent, "breadcrumb", props, class)
+        let id = tree.push_custom(parent, "breadcrumb", props, class)?;
+        tree.own_actions(id, item_actions.into_iter().flatten());
+        Ok(id)
     }
 }
 

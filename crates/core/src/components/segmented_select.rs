@@ -138,7 +138,9 @@ impl LowerToTree for SegmentedSelect {
             "disabled": disabled,
             "option_actions": option_actions,
         });
-        tree.push_custom(parent, "segmented_select", props, class)
+        let id = tree.push_custom(parent, "segmented_select", props, class)?;
+        tree.own_actions(id, option_actions.into_iter().flatten());
+        Ok(id)
     }
 }
 

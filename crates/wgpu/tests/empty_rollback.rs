@@ -351,7 +351,9 @@ fn generated_row_failure_inside_an_edit_retires_unvisited_controls() {
             registry: &LoweringRegistry,
         ) -> Result<NodeId, ClassParseError> {
             let area = self.0.lower_to_tree(tree, parent, registry)?;
-            tree.sync_windowed_rows(area, 0..1)?;
+            mikui_runtime::tree::Retired::default()
+                .scope(tree)
+                .sync_windowed_rows(area, 0..1)?;
             Ok(area)
         }
     }
@@ -386,4 +388,79 @@ fn generated_row_failure_inside_an_edit_retires_unvisited_controls() {
     assert!(!owner.borrow().tree().has_windowed_rows());
     drop(empty);
     assert_eq!(dropped.get(), 1);
+}
+
+#[test]
+fn tab_releases_each_skipped_row_before_probing_the_next() {
+    for fail in [false, true] {
+        let core = Mikui::new().child(Button::new("Live").on_press(|| panic!()));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let owner = Rc::clone(app.core().unwrap());
+        let registry = owner.borrow().registry().clone();
+        let root = owner.borrow().tree().root();
+        let handler = {
+            let core = owner.borrow();
+            let tree = core.tree();
+            let NodeKind::Button(button) =
+                &tree.get(tree.get(root).unwrap().children[0]).unwrap().kind
+            else {
+                unreachable!()
+            };
+            Rc::downgrade(tree.actions().get(button.on_press.unwrap()).unwrap())
+        };
+        let live = Rc::new(Cell::new(0));
+        let built = Rc::new(Cell::new(0));
+        let bound = Rc::new(Cell::new(usize::MAX));
+        let mut rows = {
+            let owner = Rc::downgrade(&owner);
+            let live = Rc::clone(&live);
+            let built = Rc::clone(&built);
+            let bound = Rc::clone(&bound);
+            ScrollArea::windowed(1000, std::num::NonZeroU32::new(32).unwrap(), move |index| {
+                assert!(live.get() <= bound.get());
+                assert_eq!(handler.strong_count(), 1);
+                assert_eq!(built.get(), index);
+                built.set(index + 1);
+                live.set(live.get() + 1);
+                let capture = {
+                    let owner = owner.clone();
+                    let live = Rc::clone(&live);
+                    OnDrop(Box::new(move || {
+                        if let Some(owner) = owner.upgrade() {
+                            assert!(owner.try_borrow().is_ok());
+                        }
+                        live.set(live.get() - 1);
+                    }))
+                };
+                let row = Empty::new("Row").content(
+                    Button::new("Disabled").disabled(true).on_press(move || {
+                        let _ = &capture;
+                    }),
+                );
+                if fail && index > 10 {
+                    row.content(Unsupported)
+                } else {
+                    row
+                }
+            })
+            .class("h-24")
+        };
+        let area = rows
+            .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
+            .unwrap();
+        let sibling = Button::new("Sibling")
+            .on_press(|| panic!())
+            .lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry)
+            .unwrap();
+        assert!(app.update_frame());
+        let mounted = owner.borrow().tree().mounted_windowed_rows(area).to_vec();
+        assert_eq!(live.get(), mounted.len());
+        bound.set(mounted.len());
+        assert!(app.focus_node(area));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node(), Some(sibling));
+        assert_eq!(built.get(), 1000);
+        assert_eq!(live.get(), mounted.len());
+        assert_eq!(owner.borrow().tree().mounted_windowed_rows(area), mounted);
+    }
 }

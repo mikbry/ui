@@ -102,6 +102,7 @@ impl LowerToTree for Menubar {
             let mut props = props.clone();
             props["actions"] = json!(actions);
             tree.set_custom_props(id, &props);
+            tree.own_actions(id, actions.into_iter().flatten().flatten());
         }
         Ok(id)
     }

@@ -158,7 +158,8 @@ impl LowerToTree for Tabs {
         // already supplies the `"tabs-list"` DOM/paint class itself — see
         // `render_tabs`'s own doc — so a non-empty class here would only
         // ever duplicate it.
-        tree.push_custom(wrapper, "tabs", props, "")?;
+        let bar = tree.push_custom(wrapper, "tabs", props, "")?;
+        tree.own_actions(bar, tab_actions.into_iter().flatten());
 
         for (index, (_, content)) in tabs.iter_mut().enumerate() {
             // Bare `""`/`"hidden"` — not a `""` marker class —

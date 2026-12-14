@@ -2141,26 +2141,49 @@ pub struct WindowedTabGap {
 }
 
 impl WindowedTabGap {
-    /// Find a candidate and advance beyond it. The caller verifies the
-    /// candidate against the focus order of the rebuilt scene.
+    /// Owned hosts can search directly. Retained hosts release the owner
+    /// after every temporary row, including a failed construction.
     pub fn next(&mut self, tree: &mut AppTree, width: f32) -> Option<WindowedTabTarget> {
-        let index = tree.find_windowed_focus_row(
-            self.area,
-            self.range.clone(),
-            self.reverse,
-            |tree, row| row_has_stop(tree, row, width),
-        )?;
-        if self.reverse {
-            self.range.end = index;
-        } else {
-            self.range.start = index + 1;
+        loop {
+            if let std::ops::ControlFlow::Break(target) = self.probe(tree, width) {
+                return target;
+            }
         }
-        let spec = tree.windowed_rows(self.area)?;
-        let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
-        Some(WindowedTabTarget {
-            area: self.area,
-            index,
-            offset: spec.row_top(index) as f32 + padding,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn next_retained(
+        &mut self,
+        owner: &std::cell::RefCell<mikui_core::components::Mikui>,
+        width: f32,
+    ) -> Option<WindowedTabTarget> {
+        loop {
+            let step = mikui_runtime::tree::Retired::with_borrow(owner, |core, retired| {
+                self.probe(&mut retired.scope(core.tree_mut()), width)
+            });
+            if let std::ops::ControlFlow::Break(target) = step {
+                return target;
+            }
+        }
+    }
+
+    fn probe(
+        &mut self,
+        tree: &mut AppTree,
+        width: f32,
+    ) -> std::ops::ControlFlow<Option<WindowedTabTarget>> {
+        tree.probe_windowed_focus_row(self.area, &mut self.range, self.reverse, |tree, row| {
+            row_has_stop(tree, row, width)
+        })
+        .map_break(|index| {
+            let index = index?;
+            let spec = tree.windowed_rows(self.area)?;
+            let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
+            Some(WindowedTabTarget {
+                area: self.area,
+                index,
+                offset: spec.row_top(index) as f32 + padding,
+            })
         })
     }
 }
