@@ -23,10 +23,10 @@
 // solve are identical either way — only this final read differs.
 
 struct Viewport {
-    // Logical-pixel viewport the quads are projected against. `_pad` keeps the
-    // uniform a clean 16 bytes.
+    // Logical-pixel viewport the quads are projected against.
     size: vec2<f32>,
-    _pad: vec2<f32>,
+    glyph_start: u32, // One vec4 when the uniform prefixes frame_words, zero otherwise.
+    _pad: u32,
 };
 
 // A quadratic curve record `(p0, p1, p2)` in font units, y-up. A straight line
@@ -92,7 +92,7 @@ struct Glyph {
 @group(0) @binding(4) var<storage, read> frame_words: array<vec4<u32>>;
 
 fn load_glyph(index: u32) -> Glyph {
-    let base = index * 7u;
+    let base = viewport.glyph_start + index * 7u;
     let quad = bitcast<vec4<f32>>(frame_words[base + 1u]);
     let placement = bitcast<vec4<f32>>(frame_words[base + 2u]);
     let horizontal = frame_words[base + 3u];

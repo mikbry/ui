@@ -203,3 +203,61 @@ not a controlled regression comparison.
 
 Source before local changes: `ebf7fa6acc1fea1c1aeffb9cee30d3f72e02c5b4`.
 Capture-source hashes and validation outcomes are in [validation](validation.md).
+
+## Slug draw buffer follow-up, 2026-12-14
+
+On the Mac Studio described above (M4 Max, 36 GiB, macOS 15.7.3), the first
+five locked Slug runs at `e9ad8168` had a warm median of 1.058 ms UI CPU,
+including 0.557 ms in Slug preparation. Geometry uploads were already zero
+after frame 0. Temporary timers around the two buffer initializations and
+bind group creation showed 28 separate viewport allocations per frame before
+the selection change and 29 afterward. Their combined viewport initialization
+time alone had a warm median of 0.231 ms in that diagnostic run.
+
+The adapter now puts the 16-byte viewport at the start of each immutable
+instance buffer when the binding limit permits. This removes one buffer
+creation per draw here. Gradient batches also write directly into the mapped
+buffer. This HUD had no gradient words, so it measures the viewport change.
+
+For the comparison, build the default Slug stage test as above on each
+revision. Run the two optimized test executables in five pairs, alternating
+which runs first, starting with the baseline. Each process runs only
+`profile_embedded_hud_stages --ignored --nocapture --test-threads=1` on
+Metal at 1920×1080 with the same frozen scene and frame 61 mutation. The
+table uses the uninstrumented executables. Cold and mutation columns are
+medians of five frames each. Warm columns pool both unchanged phases across
+the five runs (600 frames per build, nearest-rank p95). Times are in ms.
+
+| Stage | Cold | Warm median | Warm p95 | Mutation |
+| --- | ---: | ---: | ---: | ---: |
+| UI CPU, baseline | 1.870 | 1.436 | 2.678 | 1.436 |
+| UI CPU, shared buffer | 1.402 | 1.059 | 1.978 | 1.241 |
+| Slug preparation, baseline | 0.906 | 0.912 | 1.764 | 0.923 |
+| Slug preparation, shared buffer | 0.679 | 0.573 | 1.047 | 0.774 |
+| HUD GPU, baseline | 0.273 | 0.265 | 0.295 | 0.248 |
+| HUD GPU, shared buffer | 0.276 | 0.265 | 0.297 | 0.265 |
+
+Warm median preparation fell in all five pairs. Other builds were active on
+this machine. Timing varied substantially, including a 54.885 ms optimized
+CPU outlier. Warm UI CPU exceeded 1 ms in 450 baseline and 341 optimized
+frames. The largest optimized HUD GPU sample was 0.385 ms.
+
+All logged byte counters matched frame for frame. Slug draw allocation was
+26,096 bytes before selection and 26,112 afterward. The 458,752-byte arena
+received 113,292 bytes on the cold frame. Total geometry initialization and
+upload was 201,108 bytes cold and 87,816 thereafter. Peak frame-accounted UI
+memory was 572,728 bytes for the timed fixture.
+
+A separate disposable build added Metal readback after timing for frames 0,
+1, 61 and 62. All 12 full 1080p BGRA comparisons matched byte for byte
+across revisions, covering the original clear, a transparent clear, and a
+transparent clear with the HUD clipped to a 690×400 rectangle at (612, 330)
+with radius 52. Each scene changed at frame 61 and was stable within each
+selection. All frame byte counters matched across revisions, including the
+clipped case (574,360 bytes peak). The 64×64 regression also compares
+overlapping translucent glyphs submitted out of order with shared and
+separate viewport bindings. Run it with
+`cargo test --locked -p mikui-wgpu --features slug,gpu-tests --test slug_draw_gpu`.
+
+The CPU goal remains open, as do complete residency, sustained live workload
+and representative 8 GB macOS and Windows measurements.
