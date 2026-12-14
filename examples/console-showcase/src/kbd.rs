@@ -18,7 +18,8 @@ fn rows(core: &CoreMikui, width: u16) -> Vec<StyledContent<String>> {
         &mut layout,
         &mut Vec::new(),
         ScrollWindow::default(),
-        width.into(),
+        // RetainedPresenter leaves the last column clear to avoid autowrap.
+        width.saturating_sub(1).into(),
     );
     let mut rows = vec!["Kbd".to_string().bold()];
     rows.extend(layout.into_iter().filter_map(|line| match line {

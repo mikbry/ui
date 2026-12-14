@@ -246,11 +246,12 @@ text and never register shortcuts.
   them. The opt-in WebGPU canvas has no separate verification here.
 - **Console** — choose **Data display → Kbd** or run the direct preview.
   Brackets identify caps and a plus separates adjacent keys by default.
-  Press Esc or q to leave the preview.
+  An ellipsis replaces keys that don't fit. Press Esc or q to leave the preview.
 
 Run the following checks after building the [web showcase](../web-showcase/README.md).
 The native tests inspect the catalogue at 360 and 1024 logical pixels.
-The PTY test exercises both launch paths at 40 and 100 columns.
+The PTY test resizes both launch paths from 100 columns down to one and
+back through the 22-column boundary where the full chord fits.
 
 ```sh
 cargo run -p components -- kbd

@@ -23,7 +23,7 @@
 //! row selected" is decided once, at render time, from that one cursor —
 //! never baked into a `Line` at walk time.
 
-use crate::terminal_text::{display_width, fit_to_width};
+use crate::terminal_text::{column_width, display_width, fit_to_width};
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
     TextVariant,
@@ -1663,11 +1663,8 @@ fn walk_children(
             NodeKind::Custom { type_name, props }
                 if matches!(type_name.as_str(), "kbd" | "kbd_group") =>
             {
-                let text = kbd_text(props);
-                if !text.is_empty() {
-                    layout.push(
-                        row_style.apply(Line::Body(clamp_line_width(text, stats.term_width))),
-                    );
+                if let Some(text) = kbd_text(props, stats.term_width) {
+                    layout.push(row_style.apply(Line::Body(text)));
                 }
             }
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
@@ -2756,13 +2753,35 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     }
 }
 
-fn kbd_text(props: &serde_json::Value) -> String {
+fn kbd_text(props: &serde_json::Value, mut columns: usize) -> Option<String> {
     use mikui_core::components::kbd;
-    let separator = kbd::separator(props).unwrap_or("+");
-    let keys = kbd::labels(props)
-        .map(|key| format!("[{key}]"))
-        .collect::<Vec<_>>();
-    sanitize_cell_text(&keys.join(&format!(" {separator} ")))
+    let mut keys = kbd::labels(props).peekable();
+    keys.peek()?;
+    let separator = sanitize_cell_text(&format!(" {} ", kbd::separator(props).unwrap_or("+")));
+    let separator_width = column_width(&separator);
+    let mut text = String::new();
+    while let Some(key) = keys.next() {
+        if !text.is_empty() {
+            if columns <= separator_width {
+                text.push('…');
+                break;
+            }
+            text.push_str(&separator);
+            columns -= separator_width;
+        }
+        let cap = sanitize_cell_text(&format!("[{key}]"));
+        let width = column_width(&cap);
+        // Keep caps whole, reserving room for an ellipsis if more keys follow.
+        if width > columns || (width == columns && keys.peek().is_some()) {
+            if columns > 0 {
+                text.push('…');
+            }
+            break;
+        }
+        text.push_str(&cap);
+        columns -= width;
+    }
+    Some(text)
 }
 
 /// The plain (unstyled) single-line text a `"badge"`/`"toggle"`/
@@ -2781,7 +2800,7 @@ fn kbd_text(props: &serde_json::Value) -> String {
 /// risk applies the moment a second caller needs the same text).
 pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value) -> Option<String> {
     match type_name {
-        "kbd" | "kbd_group" => Some(kbd_text(props)),
+        "kbd" | "kbd_group" => kbd_text(props, usize::MAX),
         "badge" => Some(
             props
                 .get("label")
@@ -3488,6 +3507,40 @@ mod tests {
             layout,
             ["[Enter]", "[⌘] + [⇧] + [A]", "[Ctrl] then [+]"].map(|s| Line::Body(s.into()))
         );
+    }
+
+    #[test]
+    fn keyboard_chords_fit_whole_caps_and_separators_in_terminal_columns() {
+        use mikui_core::components::{Kbd, KbdGroup};
+        let app = Mikui::new()
+            .child(Kbd::new("e\u{301}界"))
+            .child(KbdGroup::new().key("+").key("👩‍💻").separator("then"));
+        for (columns, single, chord) in [
+            (usize::MAX, "[e\u{301}界]", "[+] then [👩‍💻]"),
+            (13, "[e\u{301}界]", "[+] then [👩‍💻]"),
+            (12, "[e\u{301}界]", "[+] then …"),
+            (5, "[e\u{301}界]", "[+]…"),
+            (4, "…", "[+]…"),
+            (3, "…", "…"),
+            (1, "…", "…"),
+            (0, "", ""),
+        ] {
+            let mut layout = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut layout,
+                &mut selectables,
+                ScrollWindow::default(),
+                columns,
+            );
+            assert!(selectables.is_empty());
+            assert_eq!(
+                layout,
+                [single, chord].map(|s| Line::Body(s.into())),
+                "{columns} columns"
+            );
+        }
     }
 
     #[test]
