@@ -23,8 +23,8 @@ pointer/keyboard interaction, selection, restoration, and forced-colors checks
 still run. CSS, shared DOM/live-text rendering and worker recipes are unchanged.
 
 Validation uses **two Cargo jobs**, locked dependencies, and separate
-backend-pinned showcases/Python bindings. The retained
-[validation record](multi-mount-validation.json) lists all 48 successful
+backend-pinned showcases/Python bindings. The [historical validation
+record](../measurement-history.md) lists all 48 successful
 workspace/showcase/feature/Wasm test, build, strict Clippy and rustdoc commands.
 The browser-marked Wasm suites passed **144 tests** and the windowless Node
 suite passed **7**. The Chrome palette/multi-mount probe passed using the same

@@ -1,12 +1,12 @@
 # Disposable CPU preparation attribution for #230
 
-This supplements the [preserved 1080p host stage fixture](../README.md).
+This supplements the [1080p host stage fixture](../README.md).
 Instrumentation is generated in a disposable source copy. No renderer, host,
 feature default, dependency or lockfile changes are required in the checkout.
 The host remains the same test-only, offscreen QuitConfirm scene with one
 Cancel → Quit selection change at frame 61; it never activates Quit.
 
-[Results](results.md) retain five alternating uninstrumented anchor/probe pairs
+[Results](results.md) summarize five alternating uninstrumented anchor/probe pairs
 per lane on actual Metal. [Validation](validation.md) records the full locked
 matrix and the existing supplemental all-features renderer Clippy failure.
 The host-wide load visibility limitation is explicit in the results; these
@@ -56,9 +56,9 @@ and both modes before acquiring the capture window.
 
 ```sh
 python3 docs/reports/embedded-budget-230/stage-attribution/cpu-preparation/prepare.py \
-  .cpu-attribution-local/instrumented-new
+  target/cpu-attribution/instrumented-new
 python3 docs/reports/embedded-budget-230/stage-attribution/cpu-preparation/capture.py \
-  .cpu-attribution-local/capture-new .cpu-attribution-local/instrumented-new --build-only
+  target/cpu-attribution/capture-new target/cpu-attribution/instrumented-new --build-only
 ```
 
 Coordinate with other host workloads before capture. When using a named
@@ -68,16 +68,17 @@ is absent. The capture-only mode verifies binary and capture-source hashes,
 refuses existing extracted rows, and performs no Cargo invocation.
 Both drivers also accept `--gate` for their build/validation phases, refusing
 an occupied gate before starting Cargo. Use it whenever another cooperating
-capture might be running.
+capture might be running. Set `MIKUI_CAPTURE_GATE` to the shared lock file
+or omit `--gate "$MIKUI_CAPTURE_GATE"` when running alone.
 
 ```sh
 python3 docs/reports/embedded-budget-230/stage-attribution/cpu-preparation/capture.py \
-  .cpu-attribution-local/capture-new .cpu-attribution-local/instrumented-new \
+  target/cpu-attribution/capture-new target/cpu-attribution/instrumented-new \
   --capture-only --gate "$MIKUI_CAPTURE_GATE"
 python3 docs/reports/embedded-budget-230/stage-attribution/cpu-preparation/summarize.py \
-  .cpu-attribution-local/capture-new > .cpu-attribution-local/capture-new/summary.json
+  target/cpu-attribution/capture-new > target/cpu-attribution/capture-new/summary.json
 python3 docs/reports/embedded-budget-230/stage-attribution/cpu-preparation/check.py \
-  .cpu-attribution-local/capture-new
+  target/cpu-attribution/capture-new
 ```
 
 The capture driver uses locked optimized test executables, two Cargo jobs,
@@ -100,7 +101,7 @@ Run the locked validation matrix outside all measured intervals:
 
 ```sh
 python3 docs/reports/embedded-budget-230/stage-attribution/cpu-preparation/validate.py \
-  .cpu-attribution-local/validation-new
+  target/cpu-attribution/validation-new
 ```
 
 Aggregate workspace gates separate the mutually exclusive console, web and

@@ -8,10 +8,10 @@ hook and the existing renderer counters. The only Rust addition is the host's
 The live host, renderer, gameplay, field-guide #203, and #253 walker caching
 are unchanged. This host builds immediate scenes without an AppTree/WalkCache.
 
-A [disposable CPU preparation follow-up](cpu-preparation/README.md) retains
+A [disposable CPU preparation follow-up](cpu-preparation/README.md) summarizes
 five uninstrumented anchor/probe pairs per text lane on actual Metal at a later
 revision. Its disjoint sidecars, full validation and host-load visibility
-limitation are separate from this preserved capture; production hooks are
+limitation are separate from this stage experiment; production hooks are
 unchanged.
 
 **Local result:** preparation / encode dominates the measured CPU time. In
@@ -60,25 +60,32 @@ builds/tests outside the capture interval. These environment settings apply
 to all build, test and Clippy lanes in [validation](validation.md).
 
 ```sh
+set -e
+out=target/embedded-budget-230/stage-attribution
+mkdir -p "$out"
 export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_RELEASE_DEBUG=0
 cargo test --release --locked -p host-embed-wgpu profile_embedded_hud_stages --no-run
 WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
-  profile_embedded_hud_stages -- --ignored --nocapture --test-threads=1
+  profile_embedded_hud_stages -- --ignored --nocapture --test-threads=1 \
+  > "$out/slug.log" 2>&1
 cargo test --release --locked -p host-embed-wgpu --no-default-features \
   profile_embedded_hud_stages --no-run
 WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
-  --no-default-features profile_embedded_hud_stages -- --ignored --nocapture --test-threads=1
-python3 docs/reports/embedded-budget-230/stage-attribution/summarize.py
+  --no-default-features profile_embedded_hud_stages -- --ignored --nocapture --test-threads=1 \
+  > "$out/bitmap.log" 2>&1
+python3 docs/reports/embedded-budget-230/stage-attribution/summarize.py > "$out/summary.json"
 ```
 
-[Slug](slug.log) and [bitmap](bitmap.log) retain each header and all 122 frame
-rows verbatim, omitting only Cargo/test-runner boilerplate. Both invocations
-passed (`1 passed; 0 failed`). The standard-library [summarizer](summarize.py)
-also accepts two complete Cargo logs. It checks ordered frames/phases, stage
-sums, finite timings, advancing raw ticks, raw/rounded GPU agreement, byte
-sums and cold-only Slug geometry uploads. [summary.json](summary.json) is its
-reproducible output. Warm p95 uses nearest rank 57 of 60; cold and mutation
+Both original invocations passed with 122 frames per lane.
+[Replay the original captures](../../measurement-history.md#replay-the-hud-captures)
+to compare the output with the published JSON. The standard-library
+[summarizer](summarize.py) reads the full logs above by default or accepts
+two explicit paths. It checks ordered frames/phases, stage sums, finite
+timings, advancing raw ticks, raw/rounded GPU agreement, byte sums and
+cold-only Slug geometry uploads.
+
+Warm p95 uses nearest rank 57 of 60; cold and mutation
 are individual observations, not distributions. Six decimal places retain the
 timer output; they do not imply nanosecond measurement accuracy. A zero host
 update sample is below effective timer resolution.

@@ -61,8 +61,8 @@ Untouched public #804 was extracted with `git archive HEAD` into the ignored
 evidence scope, then checked using the same toolchains/environment and
 compatible dependency caches. Rows 53/76 and 73/77 match exactly as sorted
 collections of error headers plus primary source locations, including
-multiplicities. [All 88 diagnostic entries and their SHA-256 fingerprints](302-bidi-shaped-line-planner-baselines.txt)
-are retained without machine paths.
+multiplicities. The [historical diagnostic dump](measurement-history.md) lists all
+88 entries and their SHA-256 fingerprints without machine paths.
 
 - GPU-wide `mikui-wgpu --all-features --all-targets` strict Clippy: **29**
   identical diagnostics on changed/base source. Three unused pipeline builders

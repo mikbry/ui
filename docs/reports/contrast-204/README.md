@@ -125,8 +125,8 @@ remote browser. A loopback server and temporary profile are closed on completion
 
 The probe writes the generated measurements and all 14 screenshots under
 `target/contrast-probe`. The table above summarizes the measured ratios and
-pixel assertions. The [source hashes](source-sha256.json) and validation records
-identify the inputs and commands.
+pixel assertions. The [historical records](../measurement-history.md) identify
+the original source hashes, commands and exit statuses.
 
 The earlier checked-in measurement file had SHA-256 `a9881b84ed70022397c561c3fb74b1536d7712250207ede521cfaa80d8309db4`.
 The exact measurement file and eight original screenshots are recoverable from
@@ -134,9 +134,8 @@ the [report at commit `3ae4b6f1`](https://github.com/mikbry/ui/tree/3ae4b6f148d4
 
 ## Local validation
 
-The final validation manifest lists exact commands and exit statuses in
-[validation.json](validation.json). All commands use locked dependencies where
-Cargo supports them. Aggregate commands exclude `console-showcase`,
+All commands use locked dependencies where Cargo supports them.
+Aggregate commands exclude `console-showcase`,
 `web-showcase`, `native-showcase` and `mikui-py`; each is tested, built and
 strictly linted separately to avoid unifying mutually exclusive primary backends.
 

@@ -68,7 +68,8 @@ were checked separately.
 
 Each row records the actual command and exit status; all Cargo invocations
 use the existing lockfile. Only the supplemental GPU Clippy command failed.
-The release capture command and raw frame rows are in the [report](README.md).
+The [report](README.md#reproduce-and-inspect) explains how to capture new frames
+and recover the original rows.
 
 | Exit | Command |
 | ---: | --- |
