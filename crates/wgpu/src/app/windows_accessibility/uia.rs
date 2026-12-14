@@ -1,12 +1,7 @@
-use super::{
-    mapping::{empty, update},
-    Inbox, NativeAction, NativeNodeId, Owner, Surface, WgpuApp,
-};
-use accesskit::{Action, ActionHandler, ActionRequest, ActivationHandler, TreeId, TreeUpdate};
-use accesskit_windows::{SubclassingAdapter, HWND};
+use super::{mapping::update, subclass::Subclass, Inbox, NativeAction, Owner, Surface, WgpuApp};
+use accesskit::{Action, ActionHandler, ActionRequest, TreeId};
+use accesskit_windows::HWND;
 use mikui_runtime::NodeId as SourceId;
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -24,23 +19,12 @@ impl Surface {
     }
 }
 
-// WM_GETOBJECT runs on the window thread. Never walk or borrow the app from
-// the subclass procedure, even on first activation during presentation.
-#[derive(Clone)]
-struct Activation(Rc<RefCell<TreeUpdate>>);
-
-impl ActivationHandler for Activation {
-    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        Some(self.0.borrow().clone())
-    }
+pub(super) struct Actions<F> {
+    pub(super) inbox: Arc<Mutex<Inbox>>,
+    pub(super) wake: F,
 }
 
-struct Actions {
-    inbox: Arc<Mutex<Inbox>>,
-    window: Weak<Window>,
-}
-
-impl ActionHandler for Actions {
+impl<F: Fn() -> bool> ActionHandler for Actions<F> {
     fn do_action(&mut self, request: ActionRequest) {
         if request.target_tree != TreeId::ROOT || request.data.is_some() {
             return;
@@ -50,12 +34,9 @@ impl ActionHandler for Actions {
             Action::Click => NativeAction::Press,
             _ => return,
         };
-        let id = NativeNodeId::from_raw(request.target_node.0);
-        let accepted = self.inbox.lock().unwrap().enqueue((id, action));
-        if accepted {
-            if let Some(window) = self.window.upgrade() {
-                window.request_redraw();
-            }
+        let mut inbox = self.inbox.lock().unwrap();
+        if inbox.enqueue(request.target_node.0, action) && !(self.wake)() {
+            inbox.pending = None;
         }
     }
 }
@@ -69,9 +50,8 @@ impl ActionHandler for Actions {
 pub struct WindowsAccessibility {
     // Drop order matters. Fence the inbox, uninstall the subclass, then allow
     // destruction of the window. The adapter holds only a weak window handle.
+    adapter: Subclass,
     owner: Owner,
-    adapter: SubclassingAdapter,
-    activation: Activation,
     window: Arc<Window>,
     live: Option<(Weak<()>, SourceId)>,
 }
@@ -88,18 +68,14 @@ impl WindowsAccessibility {
         }
         let owner = Owner::new(app)?;
         let window = Arc::new(window);
-        let activation = Activation(Rc::new(RefCell::new(empty())));
-        let actions = Actions {
-            inbox: owner.inbox.clone(),
-            window: Arc::downgrade(&window),
-        };
-        // Installs WM_GETOBJECT, native focus and WM_NCDESTROY handling.
-        let adapter =
-            SubclassingAdapter::new(HWND(handle.hwnd.get() as _), activation.clone(), actions);
+        let adapter = Subclass::install(
+            HWND(handle.hwnd.get() as _),
+            Arc::downgrade(&window),
+            owner.inbox.clone(),
+        )?;
         Some(Self {
             owner,
             adapter,
-            activation,
             window,
             live: None,
         })
@@ -116,23 +92,14 @@ impl WindowsAccessibility {
         self
     }
 
-    fn publish(&mut self, update: Option<TreeUpdate>) {
-        let live = update.is_some();
-        let tree = update.unwrap_or_else(empty);
-        *self.activation.0.borrow_mut() = tree.clone();
-        let events = self.adapter.update_if_active(|| tree);
-        self.owner.inbox.lock().unwrap().live = live;
-        if let Some(events) = events {
-            events.raise();
-        }
-    }
-
     /// Fence pending work and clear exposed children before external mutation.
     /// The next successful redraw restores the tree.
     pub fn invalidate(&mut self) {
         self.owner.inbox.lock().unwrap().invalidate();
-        self.publish(None);
-        self.window.request_redraw();
+        self.adapter.publish(None);
+        if self.adapter.alive() {
+            self.window.request_redraw();
+        }
     }
 
     /// Apply a host change before the next presentation. Queries still see
@@ -141,9 +108,14 @@ impl WindowsAccessibility {
     pub fn change(&mut self, change: impl FnOnce(&mut WgpuApp)) {
         // Publishing an empty root on every keystroke would cause UIA to
         // announce even unchanged live regions when their nodes reappear.
+        if !self.adapter.alive() {
+            return;
+        }
         self.owner.inbox.lock().unwrap().invalidate();
         change(&mut self.owner.app.borrow_mut());
-        self.window.request_redraw();
+        if self.adapter.alive() {
+            self.window.request_redraw();
+        }
     }
 
     /// Reconcile application state after native dispatch and before the walk.
@@ -155,24 +127,28 @@ impl WindowsAccessibility {
         reconcile: impl FnOnce(&mut WgpuApp),
         present: impl FnOnce(&WgpuApp) -> bool,
     ) -> bool {
+        if !self.adapter.alive() {
+            return false;
+        }
         let surface = Surface::read(&self.window);
         let live = &self.live;
         let result = self.owner.turn(
             surface,
             || self.window.focus_window(),
             reconcile,
-            |app| present(app) && Surface::read(&self.window) == surface,
-            |snapshot, walk, tree| {
+            |app| present(app) && self.adapter.alive() && Surface::read(&self.window) == surface,
+            |snapshot, walk, tree, providers| {
                 let text = live
                     .as_ref()
                     .filter(|(identity, _)| identity.ptr_eq(tree))
                     .map(|(_, id)| *id);
-                update(snapshot, walk, surface, text)
+                update(snapshot, walk, surface, text, providers)
             },
         );
-        let published = result.is_some();
-        self.publish(result);
-        published
+        let update = result.zip(self.owner.published.as_ref().map(|frame| &frame.providers));
+        let published = update.is_some();
+        self.adapter.publish(update);
+        published && self.adapter.alive()
     }
 
     /// Route host geometry and retained button keyboard input. The subclass
@@ -216,6 +192,7 @@ impl WindowsAccessibility {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{NativeNodeId, Providers};
     use super::*;
     use accesskit::{ActionData, NodeId};
 
@@ -224,7 +201,7 @@ mod tests {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
         let mut actions = Actions {
             inbox: inbox.clone(),
-            window: Weak::new(),
+            wake: || true,
         };
         let request = |action| ActionRequest {
             action,
@@ -234,7 +211,20 @@ mod tests {
         };
         actions.do_action(request(Action::Click));
         assert!(inbox.lock().unwrap().pending.is_none());
-        inbox.lock().unwrap().live = true;
+        let providers = Providers {
+            admissions: Arc::new(
+                [(
+                    42,
+                    (
+                        NativeNodeId::from_raw(7),
+                        vec![NativeAction::Focus, NativeAction::Press],
+                    ),
+                )]
+                .into(),
+            ),
+            ..Default::default()
+        };
+        inbox.lock().unwrap().publish(&providers);
         actions.do_action(request(Action::ScrollIntoView));
         actions.do_action(ActionRequest {
             data: Some(ActionData::NumericValue(1.0)),
@@ -245,15 +235,22 @@ mod tests {
             ..request(Action::Focus)
         });
         assert!(inbox.lock().unwrap().pending.is_none());
+        let mut failed_post = Actions {
+            inbox: inbox.clone(),
+            wake: || false,
+        };
+        failed_post.do_action(request(Action::Click));
+        assert!(inbox.lock().unwrap().pending.is_none());
         for (action, expected) in [
             (Action::Focus, NativeAction::Focus),
             (Action::Click, NativeAction::Press),
         ] {
-            inbox.lock().unwrap().live = true;
+            inbox.lock().unwrap().publish(&providers);
             actions.do_action(request(action));
+            actions.do_action(request(Action::Focus));
             assert_eq!(
                 inbox.lock().unwrap().invalidate(),
-                Some((NativeNodeId::from_raw(42), expected))
+                Some((NativeNodeId::from_raw(7), expected))
             );
         }
     }

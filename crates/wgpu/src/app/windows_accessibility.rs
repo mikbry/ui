@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex, Weak};
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 mod mapping;
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
+mod subclass;
+#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 mod uia;
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 pub use uia::WindowsAccessibility;
@@ -23,27 +25,96 @@ mod tests;
 
 type Request = (NativeNodeId, NativeAction);
 
-// A separate mailbox per HWND attachment. No callback can obtain a handle to
-// a later session, even if Windows reuses the HWND. As on AppKit, admit one
-// request per publication and fence it before any owner mutation.
+type Admissions = HashMap<u64, (NativeNodeId, Vec<NativeAction>)>;
+
+// AccessKit creates the request under its tree lock, then releases the lock
+// BEFORE calling ActionHandler. Only the target ID crosses that boundary.
+// Keep the projected ID stable, but give a changed route a fresh provider ID.
+#[derive(Default)]
+struct Providers {
+    last: u64,
+    ids: HashMap<NativeNodeId, u64>,
+    admissions: Arc<Admissions>,
+}
+
+impl Providers {
+    fn stage(
+        snapshot: &NativeSnapshot,
+        buttons: &Buttons,
+        previous: Option<&Published>,
+    ) -> Option<Self> {
+        let mut last = previous.map_or(0, |p| p.providers.last);
+        let mut ids = HashMap::from([(NativeNodeId::WINDOW, 0)]);
+        let mut admissions = Admissions::new();
+        for node in snapshot.iter() {
+            let Some(source) = node.source else { continue };
+            let retained = previous.and_then(|p| {
+                let id = *p.providers.ids.get(&node.id)?;
+                let actions = p.providers.admissions.get(&id);
+                let unchanged = match actions {
+                    Some((_, old)) => {
+                        *old == node.actions && p.buttons.get(&source) == buttons.get(&source)
+                    }
+                    None => node.actions.is_empty(),
+                };
+                unchanged.then_some(id)
+            });
+            let id = match retained {
+                Some(id) => id,
+                None => {
+                    // Reserve MAX for the unexposed teardown root.
+                    last = last.checked_add(1).filter(|id| *id != u64::MAX)?;
+                    last
+                }
+            };
+            ids.insert(node.id, id);
+            if !node.actions.is_empty() {
+                admissions.insert(id, (node.id, node.actions.clone()));
+            }
+        }
+        Some(Self {
+            last,
+            ids,
+            admissions: Arc::new(admissions),
+        })
+    }
+}
+
+// One slot per attachment. A terminal close cannot be undone by a redraw
+// that was already presenting when the window was destroyed.
 #[derive(Default)]
 struct Inbox {
-    live: bool,
+    closed: bool,
+    admissions: Option<Arc<Admissions>>,
     pending: Option<Request>,
 }
 
 impl Inbox {
-    fn enqueue(&mut self, request: Request) -> bool {
-        if !self.live || self.pending.is_some() || request.0 == NativeNodeId::WINDOW {
+    fn publish(&mut self, providers: &Providers) {
+        if !self.closed {
+            self.admissions = Some(providers.admissions.clone());
+        }
+    }
+
+    fn enqueue(&mut self, id: u64, action: NativeAction) -> bool {
+        let Some((target, actions)) = self.admissions.as_ref().and_then(|a| a.get(&id)) else {
+            return false;
+        };
+        if self.pending.is_some() || !actions.contains(&action) {
             return false;
         }
-        self.pending = Some(request);
+        self.pending = Some((*target, action));
         true
     }
 
     fn invalidate(&mut self) -> Option<Request> {
-        self.live = false;
+        self.admissions = None;
         self.pending.take()
+    }
+
+    fn close(&mut self) {
+        self.closed = true;
+        self.invalidate();
     }
 }
 
@@ -83,7 +154,8 @@ struct Published {
     epoch: u64,
     walk: WalkSnapshot,
     projection: NativeProjection,
-    presses: HashMap<NodeId, ActionId>,
+    buttons: Buttons,
+    providers: Providers,
 }
 
 enum Dispatch {
@@ -91,7 +163,25 @@ enum Dispatch {
     Invoke(LocalAction),
 }
 
-fn button_actions(app: &WgpuApp, tree: &AppTree) -> HashMap<NodeId, ActionId> {
+// A registry can be replaced without touching the tree or even changing
+// ActionId. Compare the actual allocation without keeping user code alive.
+type WeakAction = std::rc::Weak<RefCell<dyn FnMut(&mut RuntimeCtx)>>;
+
+struct ButtonRoute {
+    action: ActionId,
+    handler: WeakAction,
+}
+
+impl PartialEq for ButtonRoute {
+    fn eq(&self, other: &Self) -> bool {
+        self.action == other.action && self.handler.ptr_eq(&other.handler)
+    }
+}
+
+type Buttons = HashMap<NodeId, ButtonRoute>;
+
+fn button_actions(app: &WgpuApp, tree: &AppTree) -> Buttons {
+    let order: HashSet<_> = app.focus_order().into_iter().collect();
     app.hit_test_entries()
         .iter()
         .filter_map(|hit| {
@@ -99,8 +189,9 @@ fn button_actions(app: &WgpuApp, tree: &AppTree) -> HashMap<NodeId, ActionId> {
                 return None;
             };
             let action = button.on_press?;
-            (!hit.disabled && hit.action == Some(action) && tree.actions().get(action).is_some())
-                .then_some((hit.node, action))
+            let handler = Rc::downgrade(tree.actions().get(action)?);
+            (!hit.disabled && hit.action == Some(action) && order.contains(&hit.node))
+                .then_some((hit.node, ButtonRoute { action, handler }))
         })
         .collect()
 }
@@ -113,7 +204,40 @@ impl Published {
             && self.revision == tree.subtree_revision(tree.root())
     }
 
-    fn resolve(&self, app: &WgpuApp, surface: Surface, (id, action): Request) -> Option<Dispatch> {
+    fn resolve_route(
+        &self,
+        live: &mikui_a11y::AccessTree,
+        buttons: &Buttons,
+        (id, action): Request,
+    ) -> Option<NodeId> {
+        self.projection.resolve_request(id, action, live, |node| {
+            let routed = buttons
+                .get(&node.id)
+                .is_some_and(|route| Some(route) == self.buttons.get(&node.id));
+            HostActions {
+                focus: routed,
+                press: routed,
+            }
+        })
+    }
+
+    fn ready(&self, app: &WgpuApp, tree: &AppTree) -> bool {
+        if !self.current(tree) {
+            return false;
+        }
+        // Presentation can withdraw a local handler through a core alias
+        // without changing dirty state, epoch or subtree revision.
+        let live = compute_accessibility_tree(tree, &self.walk.layout);
+        let buttons = button_actions(app, tree);
+        self.providers.admissions.values().all(|(id, actions)| {
+            actions.iter().all(|action| {
+                self.resolve_route(&live, &buttons, (*id, *action))
+                    .is_some()
+            })
+        })
+    }
+
+    fn resolve(&self, app: &WgpuApp, surface: Surface, request: Request) -> Option<Dispatch> {
         let core = app.core()?.try_borrow().ok()?;
         let tree = core.tree();
         if self.surface != surface || !self.current(tree) {
@@ -121,20 +245,10 @@ impl Published {
         }
         let live = compute_accessibility_tree(tree, &self.walk.layout);
         let buttons = button_actions(app, tree);
-        let target = self.projection.resolve_request(id, action, &live, |node| {
-            let focus = app.focus_order().contains(&node.id) && buttons.contains_key(&node.id);
-            HostActions {
-                focus,
-                press: focus && buttons.get(&node.id) == self.presses.get(&node.id),
-            }
-        })?;
-        match action {
+        let target = self.resolve_route(&live, &buttons, request)?;
+        match request.1 {
             NativeAction::Focus => Some(Dispatch::Focus(target)),
-            NativeAction::Press => tree
-                .actions()
-                .get(buttons[&target])
-                .cloned()
-                .map(Dispatch::Invoke),
+            NativeAction::Press => buttons[&target].handler.upgrade().map(Dispatch::Invoke),
         }
     }
 }
@@ -187,9 +301,15 @@ impl Owner {
         focus_window: impl FnOnce(),
         change: impl FnOnce(&mut WgpuApp),
         present: impl FnOnce(&WgpuApp) -> bool,
-        map: impl FnOnce(&NativeSnapshot, &WalkSnapshot, &Weak<()>) -> T,
+        map: impl FnOnce(&NativeSnapshot, &WalkSnapshot, &Weak<()>, &Providers) -> T,
     ) -> Option<T> {
-        let pending = self.inbox.lock().unwrap().invalidate();
+        let pending = {
+            let mut inbox = self.inbox.lock().unwrap();
+            if inbox.closed {
+                return None;
+            }
+            inbox.invalidate()
+        };
         if surface.width == 0 || surface.height == 0 {
             return None;
         }
@@ -251,9 +371,8 @@ impl Owner {
                     )
                 })
         });
-        let presses = button_actions(&app, tree);
-        let order: HashSet<_> = app.focus_order().into_iter().collect();
-        let routed = |id: &NodeId| order.contains(id) && presses.contains_key(id);
+        let buttons = button_actions(&app, tree);
+        let routed = |id: &NodeId| buttons.contains_key(id);
         let snapshot = projection
             .update(&access, "", walk.focused_node.filter(routed), |node| {
                 let focus = routed(&node.id);
@@ -263,7 +382,8 @@ impl Owner {
                 }
             })
             .ok()?;
-        let update = map(snapshot, &walk, &self.identity);
+        let providers = Providers::stage(snapshot, &buttons, self.published.as_ref())?;
+        let update = map(snapshot, &walk, &self.identity, &providers);
         let candidate = Published {
             surface,
             identity: tree.identity(),
@@ -271,10 +391,15 @@ impl Owner {
             epoch: tree.epoch(),
             walk,
             projection,
-            presses,
+            buttons,
+            providers,
         };
         drop(core);
-        if !present(&app) || !candidate.current(app.core()?.borrow().tree()) {
+        if self.inbox.lock().unwrap().closed
+            || !present(&app)
+            || self.inbox.lock().unwrap().closed
+            || !candidate.ready(&app, app.core()?.try_borrow().ok()?.tree())
+        {
             return None;
         }
         self.published = Some(candidate);
@@ -284,6 +409,6 @@ impl Owner {
 
 impl Drop for Owner {
     fn drop(&mut self) {
-        self.inbox.lock().unwrap().invalidate();
+        self.inbox.lock().unwrap().close();
     }
 }

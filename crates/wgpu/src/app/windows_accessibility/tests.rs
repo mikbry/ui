@@ -55,11 +55,19 @@ fn frame(owner: &mut Owner) -> NativeSnapshot {
             || {},
             |_| {},
             |_| true,
-            |snapshot, _, _| snapshot.clone(),
+            |snapshot, _, _, _| snapshot.clone(),
         )
         .unwrap();
-    owner.inbox.lock().unwrap().live = true;
+    owner
+        .inbox
+        .lock()
+        .unwrap()
+        .publish(&owner.published.as_ref().unwrap().providers);
     result
+}
+
+fn provider(owner: &Owner, id: NativeNodeId) -> u64 {
+    owner.published.as_ref().unwrap().providers.ids[&id]
 }
 
 fn find(snapshot: &NativeSnapshot, name: &str) -> NativeNodeId {
@@ -90,8 +98,9 @@ fn same_walk_bounds_actions_and_owner_dispatch() {
         .resolve(&owner.app.borrow(), SIZE, (disabled, NativeAction::Press))
         .is_none());
     let inbox = owner.inbox.clone();
+    let target = provider(&owner, button);
     std::thread::spawn(move || {
-        assert!(inbox.lock().unwrap().enqueue((button, NativeAction::Focus)));
+        assert!(inbox.lock().unwrap().enqueue(target, NativeAction::Focus));
     })
     .join()
     .unwrap();
@@ -102,16 +111,20 @@ fn same_walk_bounds_actions_and_owner_dispatch() {
         || focused.set(true),
         |_| {},
         |_| true,
-        |snapshot, _, _| snapshot.focus,
+        |snapshot, _, _, _| snapshot.focus,
     );
     assert!(focused.get());
     assert_eq!(focus, Some(button));
-    owner.inbox.lock().unwrap().live = true;
+    owner
+        .inbox
+        .lock()
+        .unwrap()
+        .publish(&owner.published.as_ref().unwrap().providers);
     assert!(owner
         .inbox
         .lock()
         .unwrap()
-        .enqueue((button, NativeAction::Press)));
+        .enqueue(target, NativeAction::Press));
     assert_eq!(calls.get(), 0);
     assert_eq!(frame(&mut owner).focus, button);
     frame(&mut owner);
@@ -130,6 +143,7 @@ fn failed_frames_fence_actions_without_committing_identity_or_stale_geometry() {
             .unwrap();
     };
     let inbox = owner.inbox.clone();
+    let target = provider(&owner, button);
     let request = (button, NativeAction::Press);
     assert!(owner
         .turn(
@@ -137,13 +151,13 @@ fn failed_frames_fence_actions_without_committing_identity_or_stale_geometry() {
             || {},
             |_| set("hidden"),
             |_| {
-                assert!(!inbox.lock().unwrap().enqueue(request));
+                assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
                 false
             },
-            |_, _, _| ()
+            |_, _, _, _| ()
         )
         .is_none());
-    assert!(!inbox.lock().unwrap().enqueue(request));
+    assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
     set("h-12");
     assert_eq!(find(&frame(&mut owner), "Run"), button);
     assert!(owner
@@ -155,7 +169,7 @@ fn failed_frames_fence_actions_without_committing_identity_or_stale_geometry() {
                 set("hidden");
                 true
             },
-            |_, _, _| ()
+            |_, _, _, _| ()
         )
         .is_none());
     assert!(frame(&mut owner).get(button).is_none());
@@ -181,7 +195,7 @@ fn clipped_frames_retire_ids_and_never_fall_back_to_layout() {
                 || {},
                 |_| {},
                 |_| true,
-                |snapshot, walk, _| {
+                |snapshot, walk, _, _| {
                     assert!(walk.layout.get(source).is_some());
                     snapshot
                         .get(first)
@@ -199,10 +213,10 @@ fn clipped_frames_retire_ids_and_never_fall_back_to_layout() {
 fn reject_stale_routes_replacement_and_teardown() {
     let (mut owner, source, calls) = fixture();
     let button = find(&frame(&mut owner), "Run");
-    let request = (button, NativeAction::Press);
+    let target = provider(&owner, button);
     let inbox = owner.inbox.clone();
     let core = owner.app.borrow().core().unwrap().clone();
-    assert!(inbox.lock().unwrap().enqueue(request));
+    assert!(inbox.lock().unwrap().enqueue(target, NativeAction::Press));
     core.borrow_mut()
         .tree_mut()
         .set_button_state(source, "Run", true);
@@ -211,8 +225,9 @@ fn reject_stale_routes_replacement_and_teardown() {
         .tree_mut()
         .set_button_state(source, "Run", false);
     frame(&mut owner);
-    assert!(inbox.lock().unwrap().enqueue(request));
-    let action = owner.published.as_ref().unwrap().presses[&source];
+    let target = provider(&owner, button);
+    assert!(inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+    let action = owner.published.as_ref().unwrap().buttons[&source].action;
     core.borrow_mut()
         .tree_mut()
         .actions_mut()
@@ -227,9 +242,9 @@ fn reject_stale_routes_replacement_and_teardown() {
     assert!(inbox
         .lock()
         .unwrap()
-        .enqueue((returned, NativeAction::Press)));
+        .enqueue(provider(&owner, returned), NativeAction::Press));
     drop(owner);
-    assert!(!inbox.lock().unwrap().enqueue(request));
+    assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
     assert!(inbox.lock().unwrap().pending.is_none());
     assert_eq!(replacement_calls.get(), 0);
 }
@@ -247,9 +262,9 @@ fn complete_accesskit_updates_map_labels_focus_and_actions() {
                 app.set_focused_node(Some(source));
             },
             |_| true,
-            |snapshot, walk, _| {
+            |snapshot, walk, _, providers| {
                 let status = snapshot.get(find(snapshot, "Status")).unwrap().source;
-                mapping::update(snapshot, walk, SIZE, status)
+                mapping::update(snapshot, walk, SIZE, status, providers)
             },
         )
         .unwrap();
@@ -277,4 +292,194 @@ fn complete_accesskit_updates_map_labels_focus_and_actions() {
     assert_eq!(empty.focus, *root);
     assert_eq!(empty.nodes.len(), 1);
     assert!(empty.nodes[0].1.children().is_empty());
+
+    // Delay the exact request AccessKit constructed for this button until
+    // after publishing a different handler on the same projected node.
+    use accesskit::{ActionHandler, ActionRequest};
+    let mut callback = uia::Actions {
+        inbox: owner.inbox.clone(),
+        wake: || true,
+    };
+    let request = ActionRequest {
+        action: Action::Click,
+        target_node: *id,
+        target_tree: tree.tree_id,
+        data: None,
+    };
+    let next = owner
+        .turn(
+            SIZE,
+            || {},
+            |app| {
+                let mut core = app.core().unwrap().borrow_mut();
+                let tree = core.tree_mut();
+                let action = tree.actions_mut().register_local(|_| {});
+                assert!(tree.set_button_props(source, "Run", ButtonVariant::Primary, Some(action)));
+            },
+            |_| true,
+            |snapshot, walk, _, providers| mapping::update(snapshot, walk, SIZE, None, providers),
+        )
+        .unwrap();
+    let (new_id, _) = next
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Run"))
+        .unwrap();
+    assert_ne!(new_id, id);
+    assert_eq!(next.focus, *new_id);
+    assert!(next
+        .nodes
+        .iter()
+        .find(|(i, _)| i == group_id)
+        .unwrap()
+        .1
+        .children()
+        .contains(new_id));
+    let providers = &owner.published.as_ref().unwrap().providers;
+    owner.inbox.lock().unwrap().publish(providers);
+    let fresh = ActionRequest {
+        target_node: *new_id,
+        ..request.clone()
+    };
+    callback.do_action(request);
+    assert!(owner.inbox.lock().unwrap().pending.is_none());
+    callback.do_action(fresh);
+    assert_eq!(
+        owner.inbox.lock().unwrap().pending,
+        Some((providers.admissions[&new_id.0].0, NativeAction::Press))
+    );
+}
+
+#[test]
+fn delayed_provider_request_cannot_follow_a_rebound_button() {
+    let (mut owner, source, original) = fixture();
+    let button = find(&frame(&mut owner), "Run");
+    let old = provider(&owner, button);
+    let inbox = owner.inbox.clone();
+    // Model AccessKit dropping its read lock with target_node already set,
+    // then waiting for its ActionHandler mutex until after the next update.
+    let (release, wait) = std::sync::mpsc::channel();
+    let callback = std::thread::spawn(move || {
+        wait.recv().unwrap();
+        let mut inbox = inbox.lock().unwrap();
+        assert!(!inbox.enqueue(old, NativeAction::Press));
+        assert!(!inbox.enqueue(old, NativeAction::Focus));
+    });
+
+    let replacement = Rc::new(Cell::new(0));
+    let calls = replacement.clone();
+    let core = owner.app.borrow().core().unwrap().clone();
+    {
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        let action = tree
+            .actions_mut()
+            .register_local(move |_| calls.set(calls.get() + 1));
+        assert!(tree.set_button_props(source, "Run", ButtonVariant::Primary, Some(action)));
+    }
+    assert_eq!(find(&frame(&mut owner), "Run"), button);
+    let new = provider(&owner, button);
+    assert_ne!(new, old);
+    release.send(()).unwrap();
+    callback.join().unwrap();
+    frame(&mut owner);
+    assert_eq!((original.get(), replacement.get()), (0, 0));
+    assert_eq!(provider(&owner, button), new);
+    assert!(owner
+        .inbox
+        .lock()
+        .unwrap()
+        .enqueue(new, NativeAction::Press));
+    frame(&mut owner);
+    assert_eq!((original.get(), replacement.get()), (0, 1));
+}
+
+#[test]
+fn presentation_cannot_publish_withdrawn_or_replaced_handlers_at_the_same_revision() {
+    for replace in [false, true] {
+        let (mut owner, source, calls) = fixture();
+        let button = find(&frame(&mut owner), "Run");
+        let old = provider(&owner, button);
+        let published = owner.published.as_ref().unwrap();
+        let action = published.buttons[&source].action;
+        let core = owner.app.borrow().core().unwrap().clone();
+        let result = owner.turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| {
+                let mut core = core.borrow_mut();
+                let tree = core.tree_mut();
+                let revision = tree.subtree_revision(tree.root());
+                let epoch = tree.epoch();
+                let registry = tree.actions_mut();
+                if replace {
+                    *registry = Default::default();
+                    assert_eq!(registry.register_local(|_| panic!("stale invoke")), action);
+                } else {
+                    registry.remove(action).unwrap();
+                }
+                assert_eq!(revision, tree.subtree_revision(tree.root()));
+                assert_eq!(epoch, tree.epoch());
+                assert!(!tree.is_dirty());
+                true
+            },
+            |snapshot, _, _, _| {
+                assert_eq!(
+                    snapshot.get(button).unwrap().actions,
+                    [NativeAction::Focus, NativeAction::Press]
+                );
+            },
+        );
+        assert!(result.is_none());
+        assert_eq!(provider(&owner, button), old);
+        assert!(!owner
+            .inbox
+            .lock()
+            .unwrap()
+            .enqueue(old, NativeAction::Focus));
+        let next = frame(&mut owner);
+        assert_eq!(next.get(button).unwrap().actions.is_empty(), !replace);
+        assert_ne!(provider(&owner, button), old);
+        assert!(!owner
+            .inbox
+            .lock()
+            .unwrap()
+            .enqueue(old, NativeAction::Press));
+        assert_eq!(calls.get(), 0);
+    }
+}
+
+#[test]
+fn destruction_during_present_cannot_reopen_ingress() {
+    let (mut owner, _, calls) = fixture();
+    let button = find(&frame(&mut owner), "Run");
+    let target = provider(&owner, button);
+    let inbox = owner.inbox.clone();
+    let result = owner.turn(
+        SIZE,
+        || {},
+        |_| {},
+        |_| {
+            inbox.lock().unwrap().close();
+            true
+        },
+        |_, _, _, _| (),
+    );
+    assert!(result.is_none());
+    inbox
+        .lock()
+        .unwrap()
+        .publish(&owner.published.as_ref().unwrap().providers);
+    assert!(!inbox.lock().unwrap().enqueue(target, NativeAction::Press));
+    assert!(owner
+        .turn(
+            SIZE,
+            || {},
+            |_| panic!("dead window"),
+            |_| true,
+            |_, _, _, _| ()
+        )
+        .is_none());
+    assert_eq!(calls.get(), 0);
 }

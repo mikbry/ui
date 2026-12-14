@@ -1,4 +1,4 @@
-use super::{NativeAction, NativeNodeId, NativeSnapshot, Surface, WalkSnapshot};
+use super::{NativeAction, NativeNodeId, NativeSnapshot, Providers, Surface, WalkSnapshot};
 use accesskit::{Action, Live, Node, NodeId, Rect, Role, Tree, TreeId, TreeUpdate};
 use mikui_runtime::{AccessRole, NodeId as SourceId};
 
@@ -7,6 +7,7 @@ pub(super) fn update(
     walk: &WalkSnapshot,
     surface: Surface,
     live: Option<SourceId>,
+    providers: &Providers,
 ) -> TreeUpdate {
     let mut nodes = Vec::new();
     for projected in snapshot.iter() {
@@ -45,20 +46,27 @@ pub(super) fn update(
         let [x0, y0, x1, y1] = surface.bounds(walk, projected.source);
         node.set_bounds(Rect { x0, y0, x1, y1 });
         for child in &projected.children {
-            node.push_child(NodeId(child.value()));
+            node.push_child(NodeId(providers.ids[child]));
         }
-        nodes.push((NodeId(projected.id.value()), node));
+        nodes.push((NodeId(providers.ids[&projected.id]), node));
     }
     TreeUpdate {
         nodes,
         tree: Some(Tree::new(NodeId(NativeNodeId::WINDOW.value()))),
         tree_id: TreeId::ROOT,
-        focus: NodeId(snapshot.focus.value()),
+        focus: NodeId(providers.ids[&snapshot.focus]),
     }
 }
 
 pub(super) fn empty() -> TreeUpdate {
-    let root = NodeId(NativeNodeId::WINDOW.value());
+    root_only(NodeId(NativeNodeId::WINDOW.value()))
+}
+
+pub(super) fn retired() -> TreeUpdate {
+    root_only(NodeId(u64::MAX))
+}
+
+fn root_only(root: NodeId) -> TreeUpdate {
     TreeUpdate {
         nodes: vec![(root, Node::new(Role::Window))],
         tree: Some(Tree::new(root)),
