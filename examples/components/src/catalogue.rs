@@ -319,7 +319,7 @@ impl Catalogue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_wgpu::{pointer::hit_test, Point};
+    use mikui_wgpu::pointer::hit_test;
     use std::cell::Cell;
     use std::collections::HashSet;
     use std::rc::Rc;
@@ -489,17 +489,17 @@ mod tests {
             .find(|(entry, _)| entry.id == "resizable")
             .unwrap()
             .1;
+        // The growing catalogue can put the center below the sidebar clip.
+        // Reveal the entry through normal keyboard focus before clicking it.
+        assert!(app.focus_node(resizable));
+        assert!(app.update_frame());
         let hits = app.hit_test_entries();
         let nav_rect = hits.iter().find(|hit| hit.node == resizable).unwrap().rect;
         let right_edge = nav_rect.origin.x + nav_rect.size.width;
         assert!(hits
             .iter()
             .any(|hit| hit.action.is_some() && hit.rect.origin.x > right_edge));
-        let center = Point {
-            x: nav_rect.origin.x + nav_rect.size.width / 2.0,
-            y: nav_rect.origin.y + nav_rect.size.height / 2.0,
-        };
-        let hit = hit_test(hits, center).unwrap();
+        let hit = hit_test(hits, nav_rect.center()).unwrap();
         assert_eq!(hit.node, resizable);
 
         let core = Rc::clone(app.core().unwrap());
