@@ -1,7 +1,17 @@
 use super::{HitTestEntry, InputRouter, RouteOutcome, RouterKey};
 use mikui_native::appkit::{
-    AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitPointerPosition, AppKitWindow,
+    AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitPointerPosition, AppKitTextCaret,
+    AppKitTextEdit, AppKitTextInputError, AppKitTextInputSession, AppKitTextVersion, AppKitWindow,
 };
+use mikui_runtime::NodeId;
+use std::ops::Range;
+
+/// A text edit addressed to the WGPU node that owns its native generation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AppKitRoutedTextEdit {
+    pub node: NodeId,
+    pub edit: AppKitTextEdit,
+}
 
 /// An input router bound to an owned AppKit window's input session.
 ///
@@ -9,7 +19,9 @@ use mikui_native::appkit::{
 /// The verdict controls host-side input handling. The host still dispatches
 /// each original native event exactly once through AppKit.
 pub struct AppKitInputRouter<'window> {
+    window: &'window AppKitWindow,
     session: AppKitInputSession<'window>,
+    text: Option<AppKitTextInputSession<'window>>,
     router: InputRouter,
     cursor_backing_scale: Option<f64>,
 }
@@ -19,6 +31,8 @@ impl<'window> AppKitInputRouter<'window> {
     /// [Self::focus_lost] if the window is initially inactive.
     pub fn new(window: &'window AppKitWindow) -> Self {
         Self {
+            window,
+            text: None,
             session: window.input_session(),
             router: InputRouter::new(),
             cursor_backing_scale: None,
@@ -40,7 +54,64 @@ impl<'window> AppKitInputRouter<'window> {
         &mut self.router
     }
 
-    /// Suspend input and cancel current pointer, modifier and key ownership.
+    /// Focus a host-rendered editor and install its native text receiver.
+    ///
+    /// Call when focus enters a node. Use [Self::text_input] to update the
+    /// active document or caret without replacing the receiver. Switching node
+    /// retires the previous generation before asking AppKit to install the new
+    /// receiver. If installation fails, call this again to retry.
+    pub fn focus_text_input(
+        &mut self,
+        node: NodeId,
+        text: &str,
+        selection: Range<usize>,
+        caret: AppKitTextCaret,
+    ) -> Result<AppKitTextVersion, AppKitTextInputError> {
+        if !self.session.is_active() {
+            return Err(AppKitTextInputError::Inactive);
+        }
+        if self.router.focused_text_node() == Some(node) && self.text_input().is_some() {
+            return Err(AppKitTextInputError::AlreadyActive);
+        }
+        self.blur_text_input();
+        let receiver = self.window.begin_text_input(text, selection, caret)?;
+        let version = receiver.version();
+        self.router.focus_text(node);
+        self.router.appkit_text_focus = Some(receiver.focus_handle());
+        self.text = Some(receiver);
+        Ok(version)
+    }
+
+    /// Retire the native receiver and release its keyboard claim.
+    pub fn blur_text_input(&mut self) {
+        self.router.blur_text();
+        self.text = None;
+    }
+
+    /// The current editor's native session, for versioned document and caret
+    /// updates. A change to the shared router's text focus revokes this lease.
+    pub fn text_input(&self) -> Option<&AppKitTextInputSession<'window>> {
+        self.text.as_ref().filter(|text| text.is_active())
+    }
+
+    /// After dispatching the original native event, offer this edit to its
+    /// node. Render marked edits as previews and persist committed edits.
+    /// If applying an edit fails, leave it pending to retry before dispatching
+    /// more native input. Retiring a session invalidates its remaining edits.
+    pub fn pending_text_edit(&self) -> Option<AppKitRoutedTextEdit> {
+        Some(AppKitRoutedTextEdit {
+            node: self.router.focused_text_node()?,
+            edit: self.text_input()?.pending_edit()?,
+        })
+    }
+
+    /// Acknowledge a successfully applied edit using its original version.
+    pub fn acknowledge_text_edit(&self, version: AppKitTextVersion) -> bool {
+        self.text_input()
+            .is_some_and(|text| text.acknowledge(version))
+    }
+
+    /// Suspend input and cancel current pointer, modifier, key and text ownership.
     ///
     /// Call on the host's focus-loss transition, before delivering any more
     /// input. Synchronize dismissals as described in [Self::route] before
@@ -49,11 +120,11 @@ impl<'window> AppKitInputRouter<'window> {
         if !self.session.focus_lost() {
             return RouteOutcome::ignored();
         }
+        self.blur_text_input();
         self.router.route_cursor_left();
         self.cursor_backing_scale = None;
         self.router.shift_held = false;
         self.router.key_ownership.clear();
-        self.router.blur_text();
         self.router.route_focus_lost()
     }
 
@@ -95,10 +166,11 @@ impl<'window> AppKitInputRouter<'window> {
         if !self.session.accepts(snapshot) {
             return None;
         }
+        self.detach_revoked_text_input();
         let modifiers = self
             .router
             .route_modifiers_changed(snapshot.modifiers().shift());
-        Some(match snapshot.input() {
+        let outcome = match snapshot.input() {
             AppKitInput::PointerMoved { position } => self.route_position(position, ui_scale).0,
             AppKitInput::PointerButton {
                 position,
@@ -138,7 +210,18 @@ impl<'window> AppKitInputRouter<'window> {
                     modifiers
                 }
             }
-        })
+        };
+        self.detach_revoked_text_input();
+        Some(outcome)
+    }
+
+    fn detach_revoked_text_input(&mut self) {
+        if self.text.as_ref().is_some_and(|text| !text.is_active()) {
+            if self.router.appkit_text_focus.is_some() {
+                self.router.blur_text();
+            }
+            self.text = None;
+        }
     }
 
     fn route_position(

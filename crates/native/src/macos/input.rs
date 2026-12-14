@@ -18,7 +18,7 @@ pub struct AppKitWindowId(isize);
 pub struct AppKitInputSessionId(u64);
 
 impl AppKitInputSessionId {
-    fn next() -> Self {
+    pub(super) fn next() -> Self {
         // Only the AppKit main thread can create or use an input attachment.
         thread_local! {
             static NEXT: Cell<u64> = const { Cell::new(1) };
@@ -171,6 +171,11 @@ impl AppKitInputSession<'_> {
         if !self.window.is_closed() {
             self.active.get_or_insert_with(AppKitInputSessionId::next);
         }
+    }
+
+    /// Whether the host has enabled input for this open window.
+    pub fn is_active(&self) -> bool {
+        self.active.is_some() && !self.window.is_closed()
     }
 
     /// Whether this snapshot still belongs to the active window and session.

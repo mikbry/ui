@@ -305,6 +305,8 @@ pub struct InputRouter {
     /// Node currently claiming all keyboard input, e.g. a composing text
     /// field (#185). `Some` makes every non-Escape key event `Consumed`.
     text_focus: Option<NodeId>,
+    #[cfg(target_os = "macos")]
+    appkit_text_focus: Option<mikui_native::appkit::AppKitTextFocus>,
     /// Node the Tab focus-trap cycle currently sits on within the topmost
     /// open modal (#188). `None` means "nothing focused yet in this
     /// dialog" — the next Tab lands on the first focusable entry inside
@@ -544,7 +546,7 @@ impl InputRouter {
             .text_focus
             .is_some_and(|focus| dropped.contains(&focus))
         {
-            self.text_focus = None;
+            self.blur_text();
         }
         // Review, this round: `OverlayStack::push` now replaces an
         // existing entry for the same node in place (round 5's dedup
@@ -760,7 +762,7 @@ impl InputRouter {
             self.pointer.cancel();
         }
         if self.text_focus.is_some_and(|focus| owned.contains(&focus)) {
-            self.text_focus = None;
+            self.blur_text();
         }
     }
 
@@ -1121,13 +1123,23 @@ impl InputRouter {
     /// Claim all keyboard input for `node` (e.g. a text field gaining
     /// focus and entering composition).
     pub fn focus_text(&mut self, node: NodeId) {
-        self.text_focus = Some(node);
+        self.set_text_focus(Some(node));
     }
 
     /// Release the keyboard-input claim. Call on blur (Tab away, click
     /// elsewhere, programmatic blur).
     pub fn blur_text(&mut self) {
-        self.text_focus = None;
+        self.set_text_focus(None);
+    }
+
+    fn set_text_focus(&mut self, node: Option<NodeId>) {
+        if self.text_focus != node {
+            #[cfg(target_os = "macos")]
+            {
+                self.appkit_text_focus = None;
+            }
+            self.text_focus = node;
+        }
     }
 
     pub fn is_text_focused(&self) -> bool {
@@ -1970,12 +1982,23 @@ impl InputRouter {
             if self.cancel_toast_press() {
                 return true;
             }
+            #[cfg(target_os = "macos")]
+            if self
+                .appkit_text_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_composing())
+            {
+                // AppKit handles Escape within the marked session. The
+                // original event still goes through native dispatch.
+                return true;
+            }
             let had_armed = self.pointer.armed().is_some();
             // Clears `armed` (stops the click from firing) but not
             // `gesture_owned` — a still-held mouse button's remaining
             // motion/release stays mikui's (review P2#1).
             self.pointer.cancel();
-            let had_text_focus = self.text_focus.take().is_some();
+            let had_text_focus = self.is_text_focused();
+            self.blur_text();
             had_armed || had_text_focus
         }
     }

@@ -11,9 +11,14 @@ use std::rc::Rc;
 use std::sync::Once;
 
 mod accessibility;
+mod text_input;
 pub use accessibility::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
     AccessibilityRole,
+};
+pub use text_input::{
+    AppKitTextCaret, AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
+    AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
 };
 
 #[link(name = "AppKit", kind = "framework")]
@@ -24,6 +29,7 @@ extern "C" {
     static NSWindowDidEndLiveResizeNotification: Id;
     static NSWindowDidChangeOcclusionStateNotification: Id;
     static NSWindowWillCloseNotification: Id;
+    static NSWindowDidResignKeyNotification: Id;
 }
 
 #[repr(C)]
@@ -43,9 +49,24 @@ struct Events {
     redraw: Cell<bool>,
     closed: Cell<bool>,
     accessibility: RefCell<std::rc::Weak<accessibility::Publication>>,
+    text_receiver: RefCell<std::rc::Weak<text_input::Receiver>>,
 }
 
 impl Events {
+    fn revoke_text_input(&self) {
+        let receiver = self.text_receiver.borrow().upgrade();
+        if let Some(receiver) = receiver {
+            receiver.revoke();
+        }
+    }
+
+    fn invalidate_text_coordinates(&self) {
+        let receiver = self.text_receiver.borrow().upgrade();
+        if let Some(receiver) = receiver {
+            receiver.invalidate_coordinates();
+        }
+    }
+
     fn invalidate_accessibility(&self) {
         let publication = self.accessibility.borrow().upgrade();
         if let Some(publication) = publication {
@@ -71,6 +92,7 @@ extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
     let moved =
         unsafe { from_objc_bool(send1(name, sel("isEqual:"), NSWindowDidMoveNotification)) };
     with_window_events(notification, |events| {
+        events.invalidate_text_coordinates();
         if !moved || events.accessibility.borrow().strong_count() != 0 {
             events.redraw.set(true);
             events.invalidate_accessibility();
@@ -78,9 +100,14 @@ extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
     });
 }
 
+extern "C" fn resigned_key(_observer: Id, _selector: Sel, notification: Id) {
+    with_window_events(notification, Events::revoke_text_input);
+}
+
 extern "C" fn will_close(_observer: Id, _selector: Sel, notification: Id) {
     with_window_events(notification, |events| {
         events.closed.set(true);
+        events.revoke_text_input();
         events.detach_accessibility();
     });
 }
@@ -112,6 +139,12 @@ fn observer_class() -> Id {
             observer,
             sel("mikuiWindowWillClose:"),
             will_close as *const c_void,
+            c"v@:@".as_ptr(),
+        )));
+        assert!(from_objc_bool(class_addMethod(
+            observer,
+            sel("mikuiWindowResignedKey:"),
+            resigned_key as *const c_void,
             c"v@:@".as_ptr(),
         )));
         objc_registerClassPair(observer);
@@ -264,9 +297,12 @@ impl AppKitWindow {
                 NSWindowDidEndLiveResizeNotification,
                 NSWindowDidChangeOcclusionStateNotification,
                 NSWindowWillCloseNotification,
+                NSWindowDidResignKeyNotification,
             ] {
                 let action = if name == NSWindowWillCloseNotification {
                     sel("mikuiWindowWillClose:")
+                } else if name == NSWindowDidResignKeyNotification {
+                    sel("mikuiWindowResignedKey:")
                 } else {
                     sel("mikuiWindowNeedsRedraw:")
                 };
@@ -311,8 +347,9 @@ impl AppKitWindow {
     /// Close the window. The owner keeps its native references until drop.
     pub fn close(&self) {
         if !self.events.closed.replace(true) {
-            self.events.detach_accessibility();
             let _pool = AutoreleasePool::new();
+            self.events.revoke_text_input();
+            self.events.detach_accessibility();
             unsafe { send0::<()>(self.window.as_ptr(), sel("close")) };
         }
     }

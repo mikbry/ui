@@ -24,3 +24,31 @@ when Tab is ignored. It also claims Escape's typed Dialog dismissal before
 delivering key-up.
 The test leaves native dispatch and physical input alone. The interactive
 host example is in the [AppKit surface probe](../../../../examples/appkit-surface-probe/README.md).
+
+## Owned text input
+
+Call `AppKitInputRouter::focus_text_input` when a mounted editor gains focus.
+Pass its current text, selection as UTF-8 bytes, and caret rectangle in
+top-left AppKit content points. Multiply layout coordinates by host UI zoom
+before supplying the caret. AppKit converts the rectangle to screen points
+using the window's current geometry.
+
+Continue routing the ingress snapshot and dispatching each original native
+event once. After dispatch, read `pending_text_edit`, apply it to the indicated
+node and acknowledge its version. The host can retry the same edit before
+acknowledging it. Render marked edits as previews, persist committed edits
+and restore the committed document on focus loss. `text_input().update`
+synchronizes host-side document edits and selections against the current
+version, and `set_caret` updates candidate geometry during composition.
+The host owns navigation commands, widget layout and editing policy.
+Use `blur_text_input` when the editor leaves focus, and keep calling
+`focus_lost` and `focus_gained` for the host's window focus transitions.
+
+The fixture uses the public router to test native responder installation and
+retry, direct focus transfer, blur and refocus, window deactivation and close,
+and late callbacks sent to retained views. It exercises UTF-16 ranges for
+emoji and CJK, marked text, cancellation, commit-only input, Command-key
+suppression, candidate coordinates and versioned delivery. This is a
+hidden-window fixture with synthetic native input. Physical keyboard and
+IME candidate interaction, Retina display transitions, foreground host
+attachment, and physical Intel hardware remain manual checks under #676.
