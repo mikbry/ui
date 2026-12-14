@@ -14,6 +14,7 @@ use super::{
     ancestor_tree_roots, fire_action,
     windowed::{listen_for_element, AttachedListener},
 };
+use crate::dialog::claim_popup_backdrop;
 
 thread_local! {
     static NEXT_ID: Cell<u64> = const { Cell::new(0) };
@@ -48,6 +49,7 @@ struct Projection {
     status: Element,
     options: Vec<HtmlElement>,
     was_connected: Cell<bool>,
+    keep_query_until_blur: Cell<bool>,
     outside_listener: Cell<Option<AttachedListener>>,
     pending_presses: RefCell<Vec<PendingPress>>,
 }
@@ -64,10 +66,12 @@ impl Projection {
     fn sync(&self, snapshot: &Snapshot) -> Result<(), JsValue> {
         let model = &snapshot.model;
         let open = model.is_open();
-        if !open {
+        if open {
+            self.keep_query_until_blur.set(false);
+        } else {
             self.pending_presses.borrow_mut().clear();
         }
-        let value = if open {
+        let value = if open || self.keep_query_until_blur.get() {
             model.query()
         } else {
             model
@@ -249,6 +253,12 @@ impl Projection {
                 root.mode() == ShadowRootMode::Closed && root.host().is_same_node(origin.dyn_ref())
             });
         let Some(shadow) = hidden else {
+            // Dialog owns the rest of a claimed gesture, so the editor
+            // keeps focus and its uncommitted query until it actually blurs.
+            if claim_popup_backdrop(event, &self.root) {
+                self.keep_query_until_blur
+                    .set(self.input.matches(":focus")?);
+            }
             self.interact(Interaction::Dismiss);
             return Ok(());
         };
@@ -432,6 +442,7 @@ pub(super) fn render(
         status,
         options,
         was_connected: Cell::new(false),
+        keep_query_until_blur: Cell::new(false),
         outside_listener: Cell::new(None),
         pending_presses: RefCell::new(Vec::new()),
     });
@@ -459,7 +470,7 @@ pub(super) fn render(
         }
     })?;
     projection.listen(&projection.input, "blur", |this, _| {
-        if this.is_open() {
+        if this.keep_query_until_blur.replace(false) || this.is_open() {
             this.interact(Interaction::Dismiss);
         }
     })?;

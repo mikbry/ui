@@ -35,7 +35,10 @@ The **Text Field** section includes a searchable **Project framework**
 Combobox. Click the field or press an arrow key to open it. Type to filter,
 use the arrow keys to browse enabled matches, and press Enter or click a
 match to select it. Escape, Tab, and outside clicks dismiss the list.
-Reopening restores the filter. The closed field shows the committed choice.
+Reopening restores the filter. The closed field normally shows the committed
+choice. Inside a [Dialog](../dialog-dom/README.md), the first backdrop press
+closes the list and keeps the focused field's filter intact until blur.
+A second backdrop press closes the Dialog.
 
 The DOM integration tests use a browser and the ordinary renderer.
 
