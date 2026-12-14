@@ -105,6 +105,115 @@ fn click(app: &mut WgpuApp, point: Point) {
     release(app, point);
 }
 
+#[cfg(feature = "slug")]
+fn install_slug_font(app: &mut WgpuApp) -> mikui_text::FontId {
+    use std::sync::Arc;
+    let mut text = mikui_text::CompositeTextSystem::new();
+    let face = text
+        .register_sfnt_face(
+            Arc::from(
+                include_bytes!("../../../../text/tests/fixtures/lato/Lato-Regular.ttf").as_slice(),
+            ),
+            0,
+        )
+        .unwrap();
+    app.set_text_system(Arc::new(text));
+    app.set_slug_font_id(Some(face));
+    app.rebuild_scene_from_tree();
+    face
+}
+
+#[test]
+fn sidebar_popup_owns_visible_rows_beyond_the_drawer_edge() {
+    use crate::sidebar::WgpuSidebar;
+
+    let seen = Selections::default();
+    let commands = bar(0, &seen).menu(
+        MenubarMenu::new("Export")
+            .item_disabled("Unavailable")
+            .item("Export the current document with all annotations"),
+    );
+    let background = Button::new("Background").on_press({
+        let seen = Rc::clone(&seen);
+        move || seen.borrow_mut().push((9, 0, 0))
+    });
+    let content = View::new().class("flex justify-center").child(background);
+    let mut app = crate::Mikui::new()
+        .unwrap()
+        .with_sidebar(WgpuSidebar::new("Navigation", commands, content))
+        .into_app();
+    #[cfg(feature = "slug")]
+    install_slug_font(&mut app);
+    app.resize_scene_viewport(Size::new(640.0, 420.0));
+    let sidebar = app.sidebar.as_ref().unwrap();
+    let (toggle, panel) = (sidebar.trigger, sidebar.panel);
+    let (id, background) = {
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        let bar = tree
+            .nodes()
+            .find(|node| paint::props(tree, node.id).is_some())
+            .unwrap();
+        let button = tree.nodes().find(|node| {
+            matches!(&node.kind, mikui_runtime::NodeKind::Button(props) if props.label == "Background")
+        }).unwrap();
+        (bar.id, button.id)
+    };
+    let center = |id| {
+        app.hit_tests
+            .iter()
+            .find(|hit| hit.node == id)
+            .unwrap()
+            .rect
+            .center()
+    };
+    let open = center(toggle);
+    let backdrop = center(background);
+    click(&mut app, open);
+    let export = trigger(&app, id, 4);
+    click(&mut app, export);
+    let disabled = row(&app, 0);
+    let command = row(&app, 1);
+    assert!(app.sidebar_outside(command));
+    assert_eq!(hit_entry(&app.hit_tests, command).unwrap().node, id);
+
+    press(&mut app, command);
+    assert!(seen.borrow().is_empty());
+    release(&mut app, command);
+    assert_eq!(*seen.borrow(), [(0, 4, 1)]);
+    assert_eq!(app.sidebar_modal(), Some(panel));
+    assert_eq!(app.focused_node, Some(id));
+    assert_eq!(app.menubars.focus(Some(id)), Some(MenubarFocus::Trigger(4)));
+    assert!(app.menubars.popup.is_none());
+
+    click(&mut app, export);
+    click(&mut app, disabled);
+    let popup = app.menubars.popup.as_ref().unwrap();
+    let padding = Point::new(command.x, popup.rect.origin.y + 2.0);
+    assert!(popup.item_at(padding).is_none());
+    click(&mut app, padding);
+    assert!(app.menubars.popup.is_some());
+    assert_eq!(app.sidebar_modal(), Some(panel));
+    press(&mut app, command);
+    assert!(key(&mut app, KeyCode::Escape));
+    release(&mut app, command);
+    assert!(app.menubars.popup.is_none());
+    assert_eq!(app.focused_node, Some(id));
+    assert_eq!(app.sidebar_modal(), Some(panel));
+
+    click(&mut app, export);
+    assert!(app.sidebar_outside(backdrop), "background at {backdrop:?}");
+    assert!(!app.menubars.popup.as_ref().unwrap().contains(backdrop));
+    press(&mut app, backdrop);
+    assert!(app.sidebar_modal().is_none());
+    assert!(app.menubars.popup.is_none());
+    assert!(!app.handle_mouse_release(backdrop));
+    assert_eq!(app.focused_node, Some(toggle));
+    assert_eq!(*seen.borrow(), [(0, 4, 1)]);
+    click(&mut app, backdrop);
+    assert_eq!(*seen.borrow(), [(0, 4, 1), (9, 0, 0)]);
+}
+
 #[test]
 fn native_focus_roves_and_tab_traverses_each_bar_once() {
     let (mut app, ids, seen) = fixture();
@@ -527,23 +636,7 @@ fn retained_scene_draws_and_removes_the_popup_on_the_gpu() {
     #[cfg(target_os = "macos")]
     assert_eq!(gpu.adapter_info().backend, wgpu::Backend::Metal);
     #[cfg(feature = "slug")]
-    let font = {
-        use std::sync::Arc;
-        let mut text = mikui_text::CompositeTextSystem::new();
-        let face = text
-            .register_sfnt_face(
-                Arc::from(
-                    include_bytes!("../../../../text/tests/fixtures/lato/Lato-Regular.ttf")
-                        .as_slice(),
-                ),
-                0,
-            )
-            .unwrap();
-        app.text_system = Arc::new(text);
-        app.set_slug_font_id(Some(face));
-        app.rebuild_scene_from_tree();
-        Some(face)
-    };
+    let font = Some(install_slug_font(&mut app));
     #[cfg(not(feature = "slug"))]
     let font = None;
     let capture = |app: &WgpuApp, font| {

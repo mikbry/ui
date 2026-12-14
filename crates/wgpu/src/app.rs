@@ -5360,17 +5360,19 @@ impl WgpuApp {
             // the button without its pressed chrome.
             return self.cancel_pending_gestures() || key_cancelled;
         }
-        if self.sidebar_outside(cursor) {
-            return self.close_sidebar_modal() || key_cancelled;
-        }
         let menubar_closed = self.dismiss_menubar_outside(cursor);
         if menubar_closed {
             // Refresh the hit list before routing the same press to the page.
             self.rebuild_scene_from_tree();
         }
         let needs_redraw = key_cancelled || menubar_closed;
+        // The drawer clips its controls, but a Menubar popup paints above
+        // that clip. Let its visible hits claim the press before the backdrop.
         if let Some(changed) = self.route_menubar_press(cursor) {
             return changed || needs_redraw;
+        }
+        if self.sidebar_outside(cursor) {
+            return self.close_sidebar_modal() || needs_redraw;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
