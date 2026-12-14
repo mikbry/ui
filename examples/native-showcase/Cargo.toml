@@ -47,6 +47,7 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 # showcase needs by default), so this example depends on `mikui-core`
 # directly, same as `mikui-wgpu`/`mikui-web` already do.
 mikui-core = { path = "../../crates/core" }
+showcase-common = { path = "../showcase-common", default-features = false }
 # Real OS clipboard for the `TextField`s in this showcase's Ctrl/Cmd+C/X/V
 # (#447) — evaluated against the same maintenance/transitive-footprint bar
 # #201's SVG work applied before banning svgtypes/usvg in deny.toml:
@@ -59,6 +60,8 @@ mikui-core = { path = "../../crates/core" }
 arboard = { version = "3.7", default-features = false }
 
 [dev-dependencies]
+# Drive a retained frame in tests without starting a winit event loop.
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 # #570: the structural regression test (`src/main.rs`'s own `mod tests`)
 # inspects `NodeKind` directly on a backend-free `mikui_core::components::
 # Mikui` tree — same pattern `examples/showcase-common`'s and

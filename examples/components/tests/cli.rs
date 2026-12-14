@@ -28,24 +28,30 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for args in [&["resizable"][..], &["--check", "resizable"][..]] {
-        let output = run(args);
-        assert!(output.status.success(), "{:?}", output);
-        assert!(output.stderr.is_empty(), "{:?}", output);
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout).trim(),
-            "Component preview ready: resizable"
-        );
+    for id in ["resizable", "menubar"] {
+        for args in [&[id][..], &["--check", id][..]] {
+            let output = run(args);
+            assert!(output.status.success(), "{:?}", output);
+            assert!(output.stderr.is_empty(), "{:?}", output);
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).trim(),
+                format!("Component preview ready: {id}")
+            );
+        }
     }
 
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
-    let layout = list.split_once("Layout\n").unwrap().1;
-    assert!(layout
-        .lines()
-        .take_while(|line| line.starts_with("  "))
-        .any(|line| line == "  resizable"));
+    for (group, id) in [("Actions\n", "  menubar"), ("Layout\n", "  resizable")] {
+        assert!(list
+            .split_once(group)
+            .unwrap()
+            .1
+            .lines()
+            .take_while(|line| line.starts_with("  "))
+            .any(|line| line == id));
+    }
 
     let output = run(&["not-a-component"]);
     assert_eq!(output.status.code(), Some(2));

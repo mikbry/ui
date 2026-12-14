@@ -143,6 +143,7 @@ use crate::types::{
 };
 
 pub mod frames;
+pub(crate) mod menubar;
 
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
@@ -530,6 +531,7 @@ struct WalkTraversal<'a> {
     counts: WalkStats,
     saw_custom: bool,
     preedit: Option<PreeditPaint<'a>>,
+    menubar_focus: Option<mikui_core::headless::MenubarFocus>,
     // Private diagnostic admission, absent from production builds.
     #[cfg(test)]
     probe_separator: bool,
@@ -539,6 +541,12 @@ pub(crate) struct PreeditPaint<'a> {
     pub node: NodeId,
     pub state: &'a crate::text_edit::TextEditState,
     pub show_caret: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct WalkPaint<'a> {
+    pub preedit: Option<PreeditPaint<'a>>,
+    pub menubar_focus: Option<mikui_core::headless::MenubarFocus>,
 }
 
 /// Everything a cache hit needs to match exactly — see the module docs'
@@ -1076,8 +1084,24 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         type_name: &str,
         props: &serde_json::Value,
         style: &ResolvedStyle,
-        _max_width_px: Option<f32>,
+        max_width_px: Option<f32>,
     ) -> Measured {
+        if type_name == mikui_core::components::menubar::TYPE_NAME {
+            let model = mikui_core::components::menubar::model(props);
+            let size = menubar::Metrics {
+                theme: self.theme,
+                text_system: self.text_system,
+                font: self.slug_font_id.unwrap_or(FontId::BITMAP),
+            }
+            .bar_size(&model);
+            let width = mikui_layout::explicit_width_px(style)
+                .unwrap_or(size.width)
+                .min(max_width_px.unwrap_or(f32::INFINITY));
+            return Measured::new(
+                width,
+                mikui_layout::explicit_height_px(style).unwrap_or(size.height),
+            );
+        }
         if type_name == "menu_list" {
             let menu = mikui_core::components::menu_list::model(props);
             let body = self.theme.body_style();
@@ -1345,7 +1369,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             } else {
                 std::borrow::Cow::Borrowed(label)
             };
-            return self.measure_button(&label, ButtonVariant::Ghost, style, _max_width_px);
+            return self.measure_button(&label, ButtonVariant::Ghost, style, max_width_px);
         }
 
         if type_name == "separator" {
@@ -1818,7 +1842,7 @@ pub fn walk_app_tree_with_snapshot(
         options,
         None,
         false,
-        None,
+        WalkPaint::default(),
         Some(&mut snapshot),
         None,
     )?;
@@ -1929,7 +1953,10 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
         options,
         cache,
         supports_disabled_layers,
-        preedit,
+        WalkPaint {
+            preedit,
+            ..WalkPaint::default()
+        },
         None,
     )
 }
@@ -1941,7 +1968,7 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
     options: &WalkOptions<'_>,
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
-    preedit: Option<PreeditPaint<'_>>,
+    paint: WalkPaint<'_>,
     snapshot: Option<&mut Option<WalkSnapshot>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_inner_with_snapshot(
@@ -1950,7 +1977,7 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
         options,
         cache,
         supports_disabled_layers,
-        preedit,
+        paint,
         snapshot,
         None,
     )
@@ -1970,6 +1997,11 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
     #[cfg(not(target_arch = "wasm32"))]
     if type_name == crate::components::resizable::retained::TYPE_NAME {
         return true;
+    }
+    if type_name == mikui_core::components::menubar::TYPE_NAME {
+        return mikui_core::components::menubar::model(props)
+            .active_menu()
+            .is_some();
     }
     if type_name == "menu_list" {
         return mikui_core::components::menu_list::model(props)
@@ -2415,7 +2447,7 @@ pub(crate) fn walk_prepared_labels(
         options,
         None,
         false,
-        None,
+        WalkPaint::default(),
         Some(&mut snapshot),
         Some(labels),
     )?;
@@ -2458,7 +2490,10 @@ fn walk_app_tree_inner(
         options,
         cache,
         supports_disabled_layers,
-        preedit,
+        WalkPaint {
+            preedit,
+            ..WalkPaint::default()
+        },
         None,
         None,
     )
@@ -2481,7 +2516,10 @@ fn walk_app_tree_inner_with_snapshot(
     options: &WalkOptions<'_>,
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
-    preedit: Option<PreeditPaint<'_>>,
+    WalkPaint {
+        preedit,
+        menubar_focus,
+    }: WalkPaint<'_>,
     snapshot: Option<&mut Option<WalkSnapshot>>,
     labels: Option<&PreparedLabels<'_>>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
@@ -2497,6 +2535,7 @@ fn walk_app_tree_inner_with_snapshot(
     let mut layouts: Vec<NodeLayout> = Vec::new();
     let mut stats = WalkTraversal {
         preedit,
+        menubar_focus,
         #[cfg(test)]
         probe_separator: cache
             .as_ref()
@@ -3059,6 +3098,20 @@ fn walk_node_dispatch(
                 node: node.id,
                 rect: rect.unwrap_or_else(fallback_rect),
             });
+            if type_name == mikui_core::components::menubar::TYPE_NAME {
+                let model = mikui_core::components::menubar::model(props);
+                let focus = (ctx.focused_node == Some(node.id))
+                    .then(|| stats.menubar_focus.or_else(|| model.focus_target()))
+                    .flatten();
+                menubar::render_bar(
+                    ctx,
+                    node.id,
+                    rect.unwrap_or_else(fallback_rect),
+                    &model,
+                    focus,
+                );
+                return Ok(());
+            }
             let content_origin = layout.geometry.custom_content_origin(node.id);
             let inherited_colors =
                 content_origin.map(|_| (ctx.current_foreground, ctx.current_background));

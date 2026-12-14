@@ -1,5 +1,5 @@
-#[cfg(feature = "web")]
 mod menubar;
+pub use menubar::{document_menubar, menubar_section};
 
 use mikui::prelude::*;
 use mikui_core::components::{
@@ -14,7 +14,7 @@ trait ShowcaseMenus {
 impl ShowcaseMenus for View {
     fn with_menubar(self) -> Self {
         #[cfg(feature = "web")]
-        let self_with_preview = self.child(menubar::showcase());
+        let self_with_preview = self.child(menubar_section());
         #[cfg(not(feature = "web"))]
         let self_with_preview = self;
         self_with_preview

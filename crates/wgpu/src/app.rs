@@ -57,7 +57,7 @@ use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::walker::{
     walk_app_tree_windowed_with_snapshot, HitTestEntry, NodeLayout, PreeditPaint, WalkCache,
-    WalkOptions, WalkSnapshot,
+    WalkOptions, WalkPaint, WalkSnapshot,
 };
 #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
 use crate::{
@@ -84,6 +84,9 @@ mod appkit_accessibility;
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod menubar;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_menu_list_tests.rs"]
@@ -213,6 +216,8 @@ pub struct WgpuApp {
     /// renderer or action closure).
     #[cfg(not(target_arch = "wasm32"))]
     hit_tests: Vec<HitTestEntry>,
+    #[cfg(not(target_arch = "wasm32"))]
+    menubars: menubar::Menubars,
     /// Most recent per-frame layout list (#388 review follow-up). Unlike
     /// `hit_tests`, `WalkOutput::layouts` is never scissor-filtered against
     /// an ancestor `ScrollArea`'s clip rect (see `render_scroll_area` in
@@ -407,6 +412,8 @@ pub struct WgpuApp {
     /// Ctrl+A select-all on a focused `TextField`.
     #[cfg(not(target_arch = "wasm32"))]
     ctrl_held: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    alt_held: bool,
     /// Live Cmd/Super-key state (#329) — macOS's Command key, read from the
     /// same `ModifiersChanged` event as `ctrl_held`. Not wired to any
     /// shortcut of its own yet (that's still a documented follow-up,
@@ -925,6 +932,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             hit_tests: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            menubars: menubar::Menubars::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             layouts: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             walk_cache: WalkCache::new(),
@@ -966,6 +975,8 @@ impl WgpuApp {
             shift_held: false,
             #[cfg(not(target_arch = "wasm32"))]
             ctrl_held: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            alt_held: false,
             #[cfg(not(target_arch = "wasm32"))]
             cmd_held: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1775,10 +1786,12 @@ impl WgpuApp {
         // meantime. `cancel_pending_activation_key` cancels any pending
         // press and refreshes the stale pressed visual in the same step.
         let hidden_node_focus = match (self.focused_node, self.core.as_ref()) {
-            (Some(id), Some(core)) => core
-                .borrow()
-                .tree()
-                .is_hidden_at_viewport(id, self.scene.viewport.width),
+            (Some(id), Some(core)) => {
+                let core = core.borrow();
+                core.tree()
+                    .is_hidden_at_viewport(id, self.scene.viewport.width)
+                    || self.menubars.lost_focus_target(core.tree(), id)
+            }
             _ => false,
         };
         if hidden_node_focus {
@@ -1936,8 +1949,11 @@ impl WgpuApp {
             let mut pass_snapshot = None;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             let mut shaped_view_labels = Vec::new();
-            let (output, scroll_areas) = {
+            let (output, scroll_areas, menubar_closed) = {
                 let mut core_ref = core.borrow_mut();
+                self.menubars
+                    .reconcile(core_ref.tree(), options.viewport.width, self.focused_node);
+                let menubar_focus = self.menubars.focus(self.focused_node);
                 // Only a live windowed Renderer can composite layer markers.
                 let preedit =
                     self.preedit
@@ -1965,7 +1981,7 @@ impl WgpuApp {
                 });
                 #[cfg(not(all(feature = "opentype-shaping", not(target_arch = "wasm32"))))]
                 let shaped_walk = None;
-                let out = if let Some(out) = shaped_walk {
+                let mut out = if let Some(out) = shaped_walk {
                     out
                 } else {
                     match walk_app_tree_windowed_with_snapshot(
@@ -1983,7 +1999,10 @@ impl WgpuApp {
                                 false
                             }
                         },
-                        preedit,
+                        WalkPaint {
+                            preedit,
+                            menubar_focus,
+                        },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     ) {
                         Ok((out, _stats)) => out,
@@ -2010,7 +2029,17 @@ impl WgpuApp {
                     })
                     .map(|l| (l.node, l.rect))
                     .collect();
-                (out, scroll_areas)
+                let menubar_closed = self.menubars.paint_popup(
+                    &mut out.scene,
+                    &mut out.hit_tests,
+                    &crate::walker::menubar::Metrics {
+                        theme: &options.theme,
+                        text_system: options.text_system,
+                        font: options.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                    },
+                    self.focused_node,
+                );
+                (out, scroll_areas, menubar_closed)
             };
             registry
                 .resizable
@@ -2052,7 +2081,7 @@ impl WgpuApp {
                     self.scroll_drag = None;
                 }
             }
-            if !self.update_hovered_node() {
+            if !self.update_hovered_node() && !menubar_closed {
                 // #445 follow-up (codex review): a rebuild's own fresh
                 // `hit_tests` can move a different control under a
                 // *stationary* cursor — same "the caller that triggered
@@ -2240,6 +2269,9 @@ impl WgpuApp {
     /// raw-scene branch; there is no tree to mark dirty.
     #[cfg(not(target_arch = "wasm32"))]
     fn queue_viewport_resize(&mut self, new_viewport: Size) {
+        if self.scene.viewport != new_viewport {
+            self.menubars.cancel_press();
+        }
         self.scene.viewport = new_viewport;
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
@@ -2337,6 +2369,7 @@ impl WgpuApp {
     ///   update the viewport in place so the primitives survive.
     #[cfg(not(target_arch = "wasm32"))]
     fn resize_scene_viewport(&mut self, new_viewport: Size) {
+        self.menubars.cancel_press();
         if self.core.is_some() {
             self.scene = Scene::new(new_viewport);
             if let Some(core) = self.core.as_ref() {
@@ -2721,6 +2754,9 @@ impl WgpuApp {
         let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
             return false;
         };
+        if self.menubars.popup_contains(cursor) {
+            return false;
+        }
         let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
             return false;
         };
@@ -3333,6 +3369,7 @@ impl WgpuApp {
     /// outside winit itself.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_escape_press(&mut self) -> bool {
+        self.menubars.cancel_press();
         if self.preedit.is_some() {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
@@ -3752,9 +3789,10 @@ impl WgpuApp {
             Some(leaving) => self.close_select_if_open(leaving),
             None => false,
         };
+        let closed_a_menu = self.menubars.close(self.focused_node);
         self.focused_node = new_focus;
         self.cancel_pending_activation_key();
-        closed_a_select
+        closed_a_select || closed_a_menu
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3841,6 +3879,7 @@ impl WgpuApp {
     /// `false` only when even that is a no-op.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_tab_press(&mut self, shift: bool) -> bool {
+        self.menubars.cancel_press();
         // #588: Tab explicitly moves focus — cancel any in-flight keyboard
         // Enter/Space activation press the same way Escape already cancels
         // a mouse press ([`crate::pointer::PointerState::cancel`]), rather
@@ -5226,7 +5265,12 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
-        let key_cancelled = self.cancel_pending_activation_key();
+        let mut key_cancelled = self.cancel_pending_activation_key();
+        if self.dismiss_menubar_outside(cursor) {
+            // Refresh the hit list before routing the same press to the page.
+            self.rebuild_scene_from_tree();
+            key_cancelled = true;
+        }
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
@@ -5236,6 +5280,9 @@ impl WgpuApp {
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
             return key_cancelled;
+        }
+        if let Some(changed) = self.route_menubar_press(cursor) {
+            return changed || key_cancelled;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
@@ -5487,6 +5534,11 @@ impl WgpuApp {
             let keyboard_focus_changed = self.sync_focused_node_on_click(None);
             return focus_changed || keyboard_focus_changed;
         }
+        if drag_node.is_none() && gesture_node.is_none() {
+            if let Some(changed) = self.route_menubar_release(cursor) {
+                return changed;
+            }
+        }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
         // #582: any `ContextMenu` whose trigger isn't where this release
         // landed closes — covers both "clicked an item" (select, then
@@ -5611,6 +5663,7 @@ impl WgpuApp {
     /// rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_cursor_left(&mut self) -> bool {
+        self.menubars.cancel_press();
         self.pointer.on_cursor_left();
         // #366: `on_cursor_left` also clears the armed slot (no fire —
         // see its own doc) — `update_armed_node` must run alongside
@@ -7091,6 +7144,9 @@ impl ApplicationHandler for WgpuApp {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.reset_resizable_input();
+        if self.menubars.close(self.focused_node) {
+            self.rebuild_scene_from_tree();
+        }
     }
 
     fn window_event(
@@ -7163,7 +7219,7 @@ impl ApplicationHandler for WgpuApp {
                 // every move — unlike the M2 redraw bridge just below,
                 // this must redraw regardless of the active-resize window.
                 if let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) {
-                    if self.update_scroll_thumb_drag(cursor) {
+                    if self.hover_menubar(cursor) || self.update_scroll_thumb_drag(cursor) {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -7249,7 +7305,8 @@ impl ApplicationHandler for WgpuApp {
                 // unfocused). Without this, a button the user was mid-hold
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
-                if self.cancel_pending_activation_key() || had_preedit {
+                let menubar_closed = self.menubars.close(self.focused_node);
+                if self.cancel_pending_activation_key() || had_preedit || menubar_closed {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -7282,6 +7339,7 @@ impl ApplicationHandler for WgpuApp {
                 // suppression also covers Cmd-modified keys.
                 self.shift_held = modifiers.state().shift_key();
                 self.ctrl_held = modifiers.state().control_key();
+                self.alt_held = modifiers.state().alt_key();
                 self.cmd_held = modifiers.state().super_key();
             }
             WindowEvent::KeyboardInput {
@@ -7289,6 +7347,20 @@ impl ApplicationHandler for WgpuApp {
                 is_synthetic,
                 ..
             } => {
+                if let Some(changed) = self.route_menubar_key(
+                    event.physical_key,
+                    event.state == ElementState::Pressed,
+                    event.repeat,
+                    is_synthetic,
+                ) {
+                    if changed {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
+                    return;
+                }
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
                     && event.state == ElementState::Pressed
                 {
@@ -7427,10 +7499,16 @@ impl ApplicationHandler for WgpuApp {
                 // Right-release is deliberately a no-op: opening already
                 // happened on press, matching a real OS context menu.
                 if button == MouseButton::Right {
-                    if state == ElementState::Pressed && self.handle_secondary_press(cursor) {
-                        self.rebuild_scene_from_tree();
-                        if let Some(state) = self.state.as_ref() {
-                            state.window.request_redraw();
+                    if state == ElementState::Pressed {
+                        let closed = self.dismiss_menubar_outside(cursor);
+                        if closed {
+                            self.rebuild_scene_from_tree();
+                        }
+                        if self.handle_secondary_press(cursor) || closed {
+                            self.rebuild_scene_from_tree();
+                            if let Some(state) = self.state.as_ref() {
+                                state.window.request_redraw();
+                            }
                         }
                     }
                     return;

@@ -40,6 +40,11 @@ static GROUPS: &[Group] = &[
             recipe!("button", "Button", buttons),
             recipe!("toggle", "Toggle", toggles),
             recipe!("toggle-group", "Toggle Group", toggle_groups),
+            Entry {
+                id: "menubar",
+                label: "Menubar",
+                preview: Preview::Recipe(|| View::new().child(showcase_common::document_menubar())),
+            },
         ],
     },
     Group {
@@ -288,6 +293,15 @@ mod tests {
                     .hit_test_entries()
                     .iter()
                     .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+            }
+            if entry.id == "menubar" {
+                assert!(app.hit_test_entries().iter().any(|hit| {
+                    matches!(&core.tree().get(hit.node).unwrap().kind,
+                        mikui_runtime::NodeKind::Custom { type_name, props }
+                        if type_name == mikui_core::components::menubar::TYPE_NAME
+                            && props["label"] == "Document commands"
+                            && props["actions"][0][0].is_object())
+                }));
             }
         }
         assert!(nav_ids

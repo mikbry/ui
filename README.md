@@ -366,6 +366,7 @@ Experience Mik/ui across different platforms and languages:
 
 ```bash
 cargo run -p components -- button
+cargo run -p components -- menubar
 cargo run -p components -- resizable
 cargo run -p components -- --list
 cargo run -p components -- --check button
