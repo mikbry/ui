@@ -18,7 +18,8 @@ use mikui_core::{
 };
 use mikui_runtime::NodeId;
 
-use crate::components::{fit_to_width, sanitize_cell_text};
+use crate::components::sanitize_cell_text;
+use crate::terminal_text::fit_to_width;
 
 const DESKTOP_COLUMNS: u16 = 56;
 const PANEL_COLUMNS: u16 = 24;

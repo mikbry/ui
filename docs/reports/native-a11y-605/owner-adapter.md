@@ -50,8 +50,6 @@ compilation. Logs, commands and pixels stay in ignored `target/` output.
 
 ## Validation (2026-12-13)
 
-[Machine-readable evidence](owner-evidence.json) records source/pixel/log hashes,
-all attempted matrix rows, the final repair check and exact-base diagnostics.
 Host: macOS **15.7.3 (24G419)**, SDK **26.2**, Apple **M4 Max** Metal, Rust
 **1.100.1** (native Homebrew, existing rustup toolchain for Intel). No tools,
 stdlibs, dependencies, advisory exceptions or system permissions were added.
@@ -91,27 +89,54 @@ The actual hidden child view again reports backing scale **1**; additional
 The Intel toolchain emits its existing `rust-objcopy`/`libLLVM.dylib` stripping
 warning, while all generated Intel executables pass under Rosetta.
 
-Final local outputs are `target/605-owner/focused-final/`, `workspace/`,
-`review/` and `baseline/`. Earlier exploratory fixture failures remain in
-separate local run directories. Regenerate the normalized tracked evidence:
+After both recipes finish, summarize the runs and hash the current sources,
+logs and pixels. Keep the focused validator's `evidence.json` alongside
+`results.json`. Its source list includes the adapter, notification reentry
+and SDK audit inputs even in a clean checkout. The summarizer hashes their
+current contents and checks local changes against `HEAD` by default.
+Optional `--review` and `--comparison` inputs take a directory of additional
+results and a normalized Clippy JSON file, respectively.
 
 ```sh
 python3 docs/reports/native-a11y-605/owner-evidence.py \
   --focused target/605-owner/focused-final \
-  --workspace target/605-owner/workspace --review target/605-owner/review \
-  --comparison target/605-owner/baseline/comparison.json \
-  --out docs/reports/native-a11y-605/owner-evidence.json
+  --workspace target/605-owner/workspace
 ```
 
-The exact-base diagnostic comparison uses:
+The summary goes to `target/605-owner/owner-evidence.json`. Use `--out` for a
+different local destination. Run the source lookup regression tests with
+`python3 -m unittest discover -s docs/reports/native-a11y-605`.
+
+### Historical protected paths
+
+Compare #810 (`5e9d7961`) with its immediate parent (`6cb97a52`). The
+following check works from any checkout containing both commits. It includes
+deletions and should exit zero with no output.
+
+```sh
+git diff --exit-code 6cb97a5284a45afb3dc62f4007d41d0ea8ec5454 5e9d7961d369ff977e8fba4d468bcfc518ab0e8b -- \
+  Cargo.toml Cargo.lock crates/native/src examples/appkit-surface-probe \
+  crates/wgpu/src docs/design/native-windowing-676.md
+```
+
+For the same check in a summary, use the **current** `owner-evidence.py`
+in a #810 worktree with that worktree's validation outputs and
+`--base 6cb97a5284a45afb3dc62f4007d41d0ea8ec5454`. The script shipped in
+#810 predates `--base`. Running the comparison against a newer checkout
+would include unrelated changes to protected files.
+
+### Historical Clippy comparison
+
+Use #801 (`9df2a51e`) only as the reference for the optional GPU diagnostics.
+Run the same command in separate source archives of #810 and #801.
 
 ```sh
 cargo clippy --offline --locked -p mikui-wgpu --all-features \
   --all-targets --message-format json -- -D warnings
 ```
 
-Run once in this checkout and once in a source archive of #801. Compare error
-code, message and primary file/line, and verify those source files' bytes.
+Compare error code, message and primary file/line, and verify those source
+files' bytes.
 
 ## Acceptance boundary
 

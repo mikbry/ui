@@ -1,4 +1,5 @@
 use super::*;
+use mikui_console::terminal_text::column_width;
 
 fn ready() -> Recipe {
     let mut recipe = Recipe::new();
@@ -288,7 +289,7 @@ fn emitted_rows_are_cell_bounded_sanitized_and_errors_propagate() {
             assert!(y.parse::<u16>().unwrap() < rows);
             let end = tail.find('\x1b').unwrap_or(tail.len());
             let line = &tail[..end];
-            assert!(UnicodeWidthStr::width(line) < usize::from(columns));
+            assert!(column_width(line) < usize::from(columns));
             remaining = &tail[end..];
         }
     }
