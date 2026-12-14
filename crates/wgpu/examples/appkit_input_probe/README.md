@@ -54,8 +54,15 @@ The key checks dispatch synthetic events through `NSWindow.sendEvent:` and
 compare the router's verdict with host callbacks and editor edits. A host
 press keeps its original responder across editor changes and blur, even if
 Command changes. Only the original editor generation can interpret repeats
-of its own press. After it retires, the window consumes the remaining repeats
-and release. Window deactivation, router teardown and close clear ownership.
+of its own press. After it retires, the window consumes repeats and the
+matching release even if the host becomes first responder. A fresh press
+of the same key starts a new sequence if the old release never arrives.
+
+Window resignation releases all held host targets. Router focus loss and
+teardown release only targets belonging to that attachment. The fixture
+checks overlapping and unused routers, then exercises a host responder that
+calls back into the retiring editor from `dealloc`. Its attempted insertion
+must be ignored and its selection query must return `NSNotFound`.
 
 The fixture uses hidden windows and synthetic native input. Physical keyboard and
 IME candidate interaction, Retina display transitions, foreground host

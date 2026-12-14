@@ -1,7 +1,8 @@
 //! Physical presses belong to the window, across changes of first responder.
 use super::{
     class, class_addMethod, from_objc_bool, objc_allocateClassPair, objc_registerClassPair, sel,
-    send0, send1, window_events, AppKitTextGeneration, Events, Id, Sel,
+    send0, send1, window_events, AppKitInputSessionId, AppKitTextGeneration, AppKitWindow, Events,
+    Id, Sel,
 };
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -16,23 +17,20 @@ pub(super) enum KeyOwner {
 
 // A host can blur the editor from inside keyDown:. Keep the original target
 // alive through dispatch and until release, but never send to a detached view.
-pub(super) struct Host(Id);
-
-impl KeyOwner {
-    pub(super) unsafe fn host(target: Id) -> Self {
-        Self::Host(Rc::new(Host(send0(target, sel("retain")))))
-    }
+pub(super) struct Host {
+    target: Id,
+    session: Option<AppKitInputSessionId>,
 }
 
 impl Host {
     pub(super) unsafe fn forward(&self, window: Id, selector: Sel, event: Id) {
-        send1::<_, ()>(attached_responder(self.0, window), selector, event);
+        send1::<_, ()>(attached_responder(self.target, window), selector, event);
     }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
-        unsafe { send0::<()>(self.0, sel("release")) };
+        unsafe { send0::<()>(self.target, sel("release")) };
     }
 }
 
@@ -46,7 +44,51 @@ pub(super) unsafe fn attached_responder(responder: Id, window: Id) -> Id {
     }
 }
 
+impl AppKitWindow {
+    pub(in crate::macos) fn claim_keyboard(&self, session: AppKitInputSessionId) {
+        self.events.key_session.set(Some(session));
+    }
+
+    pub(in crate::macos) fn reset_keyboard(&self, session: AppKitInputSessionId) {
+        self.events.retire_keys(Some(session));
+    }
+
+    pub(in crate::macos) fn text_owns_key(&self, code: u16) -> bool {
+        matches!(
+            self.events.key_owners.borrow().get(&code),
+            Some(KeyOwner::Text(_))
+        )
+    }
+}
+
 impl Events {
+    pub(super) unsafe fn host_key(&self, target: Id) -> KeyOwner {
+        KeyOwner::Host(Rc::new(Host {
+            session: self.key_session.get(),
+            target: send0(target, sel("retain")),
+        }))
+    }
+
+    // A window resignation retires all host targets. An attachment reset
+    // retires only its own. Keep the generation of every text press until
+    // keyUp: or a fresh keyDown: so a restored host cannot inherit its tail.
+    // Hold final releases outside the map borrow and across receiver revocation.
+    pub(super) fn retire_keys(&self, session: Option<AppKitInputSessionId>) -> Vec<Rc<Host>> {
+        if session.is_none() || self.key_session.get() == session {
+            self.key_session.set(None);
+        }
+        let mut retired = Vec::new();
+        self.key_owners.borrow_mut().retain(|_, owner| match owner {
+            KeyOwner::Text(_) => !self.closed.get(),
+            KeyOwner::Host(host) if session.is_none() || host.session == session => {
+                retired.push(host.clone());
+                false
+            }
+            KeyOwner::Host(_) => true,
+        });
+        retired
+    }
+
     pub(super) unsafe fn key_owner(
         &self,
         event: Id,
@@ -92,9 +134,9 @@ unsafe fn handle_key(window: Id, event: Id) -> bool {
     }
     let first: Id = send0(window, sel("firstResponder"));
     let pressed = kind == 10;
-    match events.key_owner(event, pressed, || KeyOwner::host(first)) {
+    match events.key_owner(event, pressed, || events.host_key(first)) {
         Some(KeyOwner::Text(_)) => true,
-        Some(KeyOwner::Host(host)) if host.0 != first => {
+        Some(KeyOwner::Host(host)) if host.target != first => {
             host.forward(
                 window,
                 if pressed {

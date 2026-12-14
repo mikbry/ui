@@ -282,7 +282,7 @@ unsafe extern "C" fn key_event(view: Id, selector: Sel, event: Id) {
             let flags = send0(event, sel("modifierFlags"));
             if AppKitModifiers::from_bits(flags).command() {
                 let host = attached_responder(receiver.previous_responder.get(), window);
-                KeyOwner::host(if host.is_null() {
+                events.host_key(if host.is_null() {
                     send0(view, sel("nextResponder"))
                 } else {
                     host

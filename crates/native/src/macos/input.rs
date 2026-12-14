@@ -119,6 +119,7 @@ pub struct AppKitInputSnapshot {
     session: AppKitInputSessionId,
     modifiers: AppKitModifiers,
     input: AppKitInput,
+    text_key_continuation: bool,
 }
 
 impl AppKitInputSnapshot {
@@ -137,6 +138,12 @@ impl AppKitInputSnapshot {
     pub fn input(&self) -> AppKitInput {
         self.input
     }
+
+    /// A repeat or release of a physical press claimed by a native editor.
+    /// This survives a router reset even when its original editor has retired.
+    pub fn is_text_key_continuation(&self) -> bool {
+        self.text_key_continuation
+    }
 }
 
 /// A main-thread input attachment to an owned window.
@@ -146,10 +153,18 @@ impl AppKitInputSnapshot {
 /// the event. The host chooses which events to offer and owns native dispatch.
 /// Call [Self::focus_lost] when the window resigns key or the input target is
 /// disabled, and [Self::focus_gained] when it should accept input again.
-/// Use [Self::accepts] when delivering queued snapshots.
+/// Use [Self::accepts] when delivering queued snapshots. Retire any owned
+/// text receiver before suspending or dropping the attachment, since either
+/// can release host responders retained for keyboard dispatch.
 pub struct AppKitInputSession<'window> {
     window: &'window AppKitWindow,
     active: Option<AppKitInputSessionId>,
+}
+
+impl Drop for AppKitInputSession<'_> {
+    fn drop(&mut self) {
+        self.focus_lost();
+    }
 }
 
 impl AppKitWindow {
@@ -164,13 +179,23 @@ impl AppKitWindow {
 }
 
 impl AppKitInputSession<'_> {
-    /// Suspend input, clear window key ownership and invalidate this session's snapshots.
+    /// Associate subsequent native key presses with this attachment. Call
+    /// when installing an editor or routing a new press before native dispatch.
+    /// This leaves the owners of already held keys unchanged.
+    pub fn claim_keyboard(&self) {
+        if let Some(session) = self.active {
+            self.window.claim_keyboard(session);
+        }
+    }
+
+    /// Suspend input, release this attachment's host key targets and
+    /// invalidate its snapshots.
     /// Returns whether a session was active.
     pub fn focus_lost(&mut self) -> bool {
-        if self.active.take().is_none() {
+        let Some(session) = self.active.take() else {
             return false;
-        }
-        self.window.clear_key_owners();
+        };
+        self.window.reset_keyboard(session);
         true
     }
 
@@ -246,11 +271,17 @@ impl AppKitInputSession<'_> {
             _ => return None,
         };
         let modifiers = AppKitModifiers::from_bits(unsafe { send0(event, sel("modifierFlags")) });
+        let text_key_continuation = matches!(
+            input,
+            AppKitInput::Key { code, pressed, repeat }
+                if (!pressed || repeat) && self.window.text_owns_key(code)
+        );
         Some(AppKitInputSnapshot {
             window,
             session,
             modifiers,
             input,
+            text_key_continuation,
         })
     }
 

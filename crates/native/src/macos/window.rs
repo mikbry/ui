@@ -1,3 +1,4 @@
+use super::input::AppKitInputSessionId;
 use super::{
     assert_main_thread, class, class_addMethod, from_objc_bool, ns_string, objc_allocateClassPair,
     objc_msgSend, objc_registerClassPair, sel, send0, send0_rect, send1, shared_application,
@@ -50,6 +51,7 @@ struct Events {
     redraw: Cell<bool>,
     closed: Cell<bool>,
     accessibility: RefCell<std::rc::Weak<accessibility::Publication>>,
+    key_session: Cell<Option<AppKitInputSessionId>>,
     key_owners: RefCell<HashMap<u16, keys::KeyOwner>>,
     text_receiver: RefCell<std::rc::Weak<text_input::Receiver>>,
 }
@@ -57,7 +59,7 @@ struct Events {
 impl Events {
     fn deactivate_input(&self) {
         // Fence the receiver before releasing any retained host responders.
-        let _pressed = self.key_owners.take();
+        let _targets = self.retire_keys(None);
         let receiver = self.text_receiver.borrow().upgrade();
         if let Some(receiver) = receiver {
             receiver.revoke();
@@ -333,10 +335,6 @@ impl AppKitWindow {
                 events,
             }
         }
-    }
-
-    pub(super) fn clear_key_owners(&self) {
-        self.events.key_owners.take();
     }
 
     /// Show the window and make it key when the application is active.

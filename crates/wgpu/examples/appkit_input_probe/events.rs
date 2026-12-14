@@ -183,6 +183,27 @@ pub(super) struct ScopedSubclass {
     subclass: Id,
 }
 
+pub(super) unsafe fn register_subclass(
+    base: Id,
+    name: &CStr,
+    methods: &[(&CStr, *const c_void, &CStr)],
+) -> Id {
+    let subclass = objc_allocateClassPair(base, name.as_ptr(), 0);
+    assert!(!subclass.is_null());
+    for &(name, method, types) in methods {
+        assert!(
+            class_addMethod(
+                subclass,
+                sel_registerName(name.as_ptr()),
+                method,
+                types.as_ptr()
+            ) != false as Bool
+        );
+    }
+    objc_registerClassPair(subclass);
+    subclass
+}
+
 impl ScopedSubclass {
     pub(super) unsafe fn new(
         object: Id,
@@ -190,19 +211,7 @@ impl ScopedSubclass {
         methods: &[(&CStr, *const c_void, &CStr)],
     ) -> Self {
         let base = object_getClass(object);
-        let subclass = objc_allocateClassPair(base, name.as_ptr(), 0);
-        assert!(!subclass.is_null());
-        for &(name, method, types) in methods {
-            assert!(
-                class_addMethod(
-                    subclass,
-                    sel_registerName(name.as_ptr()),
-                    method,
-                    types.as_ptr()
-                ) != false as Bool
-            );
-        }
-        objc_registerClassPair(subclass);
+        let subclass = register_subclass(base, name, methods);
         object_setClass(object, subclass);
         Self {
             object,

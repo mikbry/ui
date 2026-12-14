@@ -28,8 +28,9 @@ pub struct AppKitInputRouter<'window> {
 
 impl Drop for AppKitInputRouter<'_> {
     fn drop(&mut self) {
-        // A replacement router has no matching press for keys held at teardown.
-        self.session.focus_lost();
+        // Dropping the session can release a key target whose dealloc
+        // reenters the outgoing text view.
+        self.blur_text_input();
     }
 }
 
@@ -82,6 +83,7 @@ impl<'window> AppKitInputRouter<'window> {
         }
         self.blur_text_input();
         let receiver = self.window.begin_text_input(text, selection, caret)?;
+        self.session.claim_keyboard();
         let version = receiver.version();
         self.router.focus_text(node);
         self.router.appkit_text_focus = Some(receiver.focus_handle());
@@ -89,8 +91,7 @@ impl<'window> AppKitInputRouter<'window> {
         Ok(version)
     }
 
-    /// Retire the native receiver. Held keys keep their original owners until
-    /// release or window focus loss.
+    /// Retire the native receiver without transferring held keys to the host.
     pub fn blur_text_input(&mut self) {
         self.router.blur_text();
         self.text = None;
@@ -125,10 +126,10 @@ impl<'window> AppKitInputRouter<'window> {
     /// input. Synchronize dismissals as described in [Self::route] before
     /// delivering another snapshot.
     pub fn focus_lost(&mut self) -> RouteOutcome {
+        self.blur_text_input();
         if !self.session.focus_lost() {
             return RouteOutcome::ignored();
         }
-        self.blur_text_input();
         self.router.route_cursor_left();
         self.cursor_backing_scale = None;
         self.router.shift_held = false;
@@ -207,10 +208,13 @@ impl<'window> AppKitInputRouter<'window> {
                 } = input
                 {
                     let key = router_key_from_appkit(code);
-                    // A key held across a focus transition may start delivering
-                    // repeats again before the host sees a new press.
-                    if repeat && !self.router.key_ownership.contains_key(&key) {
-                        RouteOutcome::ignored()
+                    if pressed && !repeat {
+                        self.session.claim_keyboard();
+                    }
+                    // After a reset only the window still knows whether a
+                    // retired editor claimed this press. Never replay actions.
+                    if (repeat || !pressed) && !self.router.key_ownership.contains_key(&key) {
+                        RouteOutcome::from_consumed(snapshot.is_text_key_continuation())
                     } else {
                         let host_shortcut =
                             snapshot.modifiers().command() && self.text_input().is_some();

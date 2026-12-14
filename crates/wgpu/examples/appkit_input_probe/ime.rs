@@ -8,7 +8,7 @@ use mikui_native::appkit::{
 use mikui_runtime::NodeId;
 use mikui_wgpu::input_router::appkit::AppKitInputRouter;
 use mikui_wgpu::types::{Point, Rect as PanelRect, Size};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr;
 
@@ -143,6 +143,30 @@ extern "C" fn reject_responder(_: Id, _: Sel, _: Id) -> Bool {
 
 thread_local! {
     static HOST_KEYS: RefCell<Vec<(Sel, Id)>> = const { RefCell::new(Vec::new()) };
+    static RETAINED_EDITOR: Cell<Id> = const { Cell::new(ptr::null_mut()) };
+    static DEALLOC_SELECTION: Cell<Option<Range>> = const { Cell::new(None) };
+}
+
+// The last reference to this responder is a held Command press. Its release
+// must not expose the outgoing editor, even during synchronous native reentry.
+unsafe extern "C" fn reenter_on_dealloc(host: Id, selector: Sel) {
+    let view = RETAINED_EDITOR.get();
+    if !view.is_null() {
+        insert(view, string("late"), NONE);
+        DEALLOC_SELECTION.set(Some(send0(view, c"selectedRange")));
+    }
+
+    #[repr(C)]
+    struct Super(Id, Id);
+    extern "C" {
+        fn objc_msgSendSuper();
+    }
+    let send: unsafe extern "C" fn(*mut Super, Sel) =
+        std::mem::transmute(objc_msgSendSuper as *const ());
+    send(
+        &mut Super(host, objc_getClass(c"NSResponder".as_ptr())),
+        selector,
+    );
 }
 
 extern "C" fn accepts_responder(_: Id, _: Sel) -> Bool {
@@ -307,6 +331,55 @@ unsafe fn check_host_key_delivery<'a>(
     bridge.blur_text_input();
     assert!(send1::<_, Bool>(raw, c"makeFirstResponder:", host) != false as Bool);
 
+    // A different attachment can have a host key held while this one
+    // starts routing. Its teardown must retire only its own target.
+    let mut previous = AppKitInputRouter::new(window);
+    let down = key_event(10, false, 0, 7, events::number(window), "x");
+    let snapshot = previous.session().snapshot(down).unwrap();
+    assert_eq!(
+        previous.route(&snapshot, &[], 1.0).unwrap().routed,
+        Routed::Ignored
+    );
+    send1::<_, ()>(raw, c"sendEvent:", down);
+    assert_eq!(
+        HOST_KEYS.take(),
+        [(sel_registerName(c"keyDown:".as_ptr()), down)]
+    );
+    let version = bridge.focus_text_input(node, "", 0..0, CARET).unwrap();
+    dispatch(bridge, 10, false, command, Routed::Ignored);
+    drop(previous);
+    let up = key_event(11, false, 0, 7, events::number(window), "x");
+    send1::<_, ()>(raw, c"sendEvent:", up);
+    assert!(HOST_KEYS.take().is_empty());
+
+    // An attachment that never handled the press cannot retire it either.
+    drop(AppKitInputRouter::new(window));
+    dispatch(bridge, 10, true, 0, Routed::Ignored);
+    let mut unused = AppKitInputRouter::new(window);
+    unused.focus_lost();
+    dispatch(bridge, 11, false, 0, Routed::Ignored);
+    assert_eq!(bridge.text_input().unwrap().version(), version);
+    dispatch(bridge, 10, false, 0, Routed::Consumed);
+    drop(AppKitInputRouter::new(window));
+    dispatch(bridge, 10, true, 0, Routed::Consumed);
+    dispatch(bridge, 11, false, command, Routed::Consumed);
+    assert_eq!(bridge.text_input().unwrap().version().revision, 2);
+    bridge.blur_text_input();
+
+    let reentrant = events::register_subclass(
+        objc_getClass(c"NSResponder".as_ptr()),
+        c"MikuiProbeReentrantResponder",
+        &[
+            (
+                c"acceptsFirstResponder",
+                accepts_responder as *const c_void,
+                boolean,
+            ),
+            (c"keyDown:", record_host_key as *const c_void, c"v@:@"),
+            (c"dealloc", reenter_on_dealloc as *const c_void, c"v@:"),
+        ],
+    );
+
     // Each true input boundary independently forgets the host press.
     // Probe native resignation before the host reports focus loss.
     let mut check_reset = |reset: &dyn Fn(&mut AppKitInputRouter<'a>)| {
@@ -326,8 +399,50 @@ unsafe fn check_host_key_delivery<'a>(
             assert_eq!(bridge.text_input().unwrap().version(), fresh);
         }
         bridge.blur_text_input();
+
+        // A reset may restore the host without installing another text view.
+        // Cover both ways the old editor's press can end.
+        for release in [true, false] {
+            bridge.focus_text_input(node, "", 0..0, CARET).unwrap();
+            dispatch(bridge, 10, false, 0, Routed::Consumed);
+            assert_eq!(bridge.pending_text_edit().unwrap().edit.state.text, "z");
+            reset(bridge);
+            assert_eq!(send0::<Id>(raw, c"firstResponder"), host);
+            dispatch(bridge, 10, true, command, Routed::Consumed);
+            dispatch(bridge, 10, true, 0, Routed::Consumed);
+            if release {
+                dispatch(bridge, 11, false, command, Routed::Consumed);
+                // After release, unrelated orphan events follow AppKit as usual.
+                dispatch(bridge, 10, true, 0, Routed::Ignored);
+            }
+            dispatch(bridge, 10, false, 0, Routed::Ignored);
+            dispatch(bridge, 10, true, 0, Routed::Ignored);
+            dispatch(bridge, 11, false, 0, Routed::Ignored);
+        }
+
+        // Drop the previous Command target's last external reference, then
+        // install another editor whose lease does not retain that target.
+        let pool = Pool::new();
+        let target: Id = send0(reentrant, c"new");
+        assert!(send1::<_, Bool>(raw, c"makeFirstResponder:", target) != false as Bool);
+        bridge.focus_text_input(node, "", 0..0, CARET).unwrap();
+        dispatch(bridge, 10, false, command, Routed::Ignored);
+        bridge.blur_text_input();
+        assert!(send1::<_, Bool>(raw, c"makeFirstResponder:", host) != false as Bool);
+        send0::<()>(target, c"release");
+        drop(pool);
+        bridge.focus_text_input(other, "B", 1..1, CARET).unwrap();
+        let view: Id = send0(raw, c"firstResponder");
+        RETAINED_EDITOR.set(send0(view, c"retain"));
+        assert_eq!(send0::<Range>(view, c"selectedRange"), Range(1, 0));
+        reset(bridge);
+        send0::<()>(RETAINED_EDITOR.take(), c"release");
+        assert_eq!(DEALLOC_SELECTION.take(), Some(NONE));
     };
-    check_reset(&|_| resign_key(raw));
+    check_reset(&|bridge| {
+        resign_key(raw);
+        bridge.blur_text_input();
+    });
     check_reset(&|bridge| {
         bridge.focus_lost();
         bridge.focus_gained();
