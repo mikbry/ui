@@ -127,9 +127,11 @@ export async function checkMenubar({ evaluate, send, origin }) {
   assert(await active('triggers[0]'));
   assert.equal(await openCount(), 0);
   await key('ArrowDown');
-  await pointer('after', true);
+  // The open menu can cover the following control in the grouped preview.
+  // Click the preceding control to exercise an actual outside press.
+  await pointer('before', true);
   assert.equal(await openCount(), 0);
-  assert(await active('after'), 'outside press leaves focus with its target');
+  assert(await active('before'), 'outside press leaves focus with its target');
   await evaluate('triggers[0].focus()');
   await key('Enter');
   await evaluate('before.focus()');
