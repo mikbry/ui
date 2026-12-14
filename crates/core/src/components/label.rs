@@ -31,9 +31,9 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// before either one has been lowered to the tree, so no `NodeId` for the
 /// checkbox exists yet at the point a caller would set it on the label.
 ///
-/// The browser associates the label with the native checkbox input.
-/// The retained accessibility tree also uses the token to name the
-/// checkbox for the owned AppKit surface.
+/// The browser associates the label with the native input. The retained
+/// accessibility tree uses the same token to name checkboxes and text
+/// fields on the owned AppKit surface.
 pub struct Label {
     content: String,
     class: String,
@@ -55,8 +55,7 @@ impl Label {
     }
 
     /// Binds this label to the control carrying the same token via
-    /// [`super::Checkbox::id`] — see this struct's own doc for the full
-    /// rationale.
+    /// [`super::Checkbox::id`] or [`super::TextField::id`].
     pub fn for_id(mut self, for_id: impl Into<String>) -> Self {
         self.for_id = Some(for_id.into());
         self

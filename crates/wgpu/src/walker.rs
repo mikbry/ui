@@ -1848,8 +1848,9 @@ pub fn walk_app_tree(
 /// `layout` is the exact post-scroll layout used to paint this walk, before
 /// render transforms and clipping. It is not screen/DPI-correct geometry.
 /// `focused_node` is the caller's current focus supplied in `WalkOptions`,
-/// never a focus-order guess. The host must keep this paired with the same
-/// tree/window and fence retained requests when publishing another generation.
+/// excluding nodes retired during windowed layout. The host must keep this
+/// paired with the same tree/window and fence retained requests when
+/// publishing another generation.
 #[derive(Debug)]
 pub struct WalkSnapshot {
     pub layout: mikui_layout::LayoutResult,
@@ -2598,6 +2599,7 @@ fn walk_app_tree_inner_with_snapshot(
         registry,
         labels,
     };
+    let mut focused_node = options.focused_node;
     let (tree, mut layout_result, sidebar_overlay) = match source {
         WalkTree::Read(tree) => (
             tree,
@@ -2614,20 +2616,26 @@ fn walk_app_tree_inner_with_snapshot(
                 overlay,
             )
             .map_err(|error| MikuiError::Rendering(error.to_string()))?;
+            // Window reconciliation can free the focused row. Paint and
+            // capture the same live identity, even when its slot is reused.
+            focused_node = focused_node.filter(|&id| tree.get(id).is_some());
             (&*tree, layout, overlay)
         }
     };
     crate::components::navigation_menu::retained::place_controls(
         tree,
         &mut layout_result,
-        options.focused_node,
+        focused_node,
         options.viewport.width,
     );
     // A command highlight can move without revising either item button.
-    let highlighted_node = options
-        .focused_node
+    let highlighted_node = focused_node
         .and_then(|id| mikui_core::components::command::highlighted_button_id(tree, id));
     let cache = cache.and_then(|cache| {
+        if focused_node != options.focused_node {
+            // Retained renderers may have read the previous focus.
+            cache.entries.clear();
+        }
         #[cfg(test)]
         if let Some(probe) = &mut cache.custom_probe {
             probe.eligible_hits = 0;
@@ -2687,7 +2695,7 @@ fn walk_app_tree_inner_with_snapshot(
             hovered_node: options.hovered_node,
             armed_node: options.armed_node,
             highlighted_node,
-            focused_node: options.focused_node,
+            focused_node,
             slug_font_id: options.slug_font_id,
             caret_visible: options.caret_visible,
             focus_ring_fade_delta: options.focus_ring_fade_delta,
@@ -2789,7 +2797,7 @@ fn walk_app_tree_inner_with_snapshot(
                 sidebar_overlay.map(|(panel, _)| panel),
             ),
             layout: layout_result,
-            focused_node: options.focused_node,
+            focused_node,
         });
     }
 
