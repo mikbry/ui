@@ -15,7 +15,7 @@
 //! `RedrawRequested`-less host loop to serve), so a `wasm32-unknown-unknown`
 //! check of this file errored with three E0599s before this guard existed.
 
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
