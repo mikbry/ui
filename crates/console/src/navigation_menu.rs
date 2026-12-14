@@ -12,7 +12,8 @@ use mikui_core::headless::{
     NavigationKey, NavigationLayout, NavigationMenu, NavigationOutcome, NavigationTarget,
 };
 
-use crate::components::{fit_to_width, sanitize_cell_text};
+use crate::components::sanitize_cell_text;
+use crate::terminal_text::fit_to_width;
 
 /// A vertical navigation list. The host manages terminal mode, surrounding
 /// focus and link destinations. Call [`Self::resize`] with the available
@@ -207,6 +208,32 @@ impl ConsoleNavigationMenu {
 mod tests {
     use super::*;
     use mikui_core::headless::{NavigationItem, NavigationLink};
+
+    #[test]
+    fn narrow_rows_sanitize_labels_and_clip_at_grapheme_boundaries() {
+        let link = NavigationLink::new("e\u{301}\t👩‍💻界", "/direct");
+        let mut menu = ConsoleNavigationMenu::new(
+            NavigationMenu::new(vec![NavigationItem::Link(link)]),
+            false,
+        );
+        menu.resize(8, 1);
+        menu.set_focus(Some(NavigationTarget::Item(0)));
+
+        for (columns, expected) in [
+            (8, "> e\u{301} 👩‍💻界"),
+            (7, "> e\u{301} 👩‍💻…"),
+            (6, "> e\u{301}  …"),
+        ] {
+            menu.resize(columns, 1);
+            let mut output = Vec::new();
+            menu.paint(&mut output, 0, 0).unwrap();
+            let painted = String::from_utf8(output).unwrap();
+            assert!(
+                painted.ends_with(expected),
+                "{columns} columns: {painted:?}"
+            );
+        }
+    }
 
     #[test]
     fn short_terminal_scrolls_to_focus_and_dispatches_exact_visible_link() {
