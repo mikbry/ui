@@ -304,6 +304,8 @@ Bio, Language, Visibility and Weekly digest.
   radio group through `aria-labelledby`. Each option keeps its own label.
   Help and errors use `aria-describedby`. The [Chrome check](../web-showcase/check-field.mjs)
   covers names, descriptions, label activation and keyboard interaction.
+  It also checks a standalone responsive Field in fixed-width, fit-content,
+  inline-flex and inline-grid hosts.
 - **Console** — Open the Field card or run
   `cargo run -p console-showcase --bin console-showcase -- --field`.
   Use Page Up and Page Down on short terminals. Up and Down move between
@@ -311,9 +313,12 @@ Bio, Language, Visibility and Weekly digest.
   Left and Right cycle choices. Space toggles Weekly digest. Console stacks
   the rows and wraps supporting text for every orientation. A label and
   control move to the next page together if the pair fits on a page.
-  Longer content continues across page boundaries. After building the Console
+  If the whole editor is too tall, the label stays with its first row
+  whenever those rows fit. While editing, the visible rows follow the caret.
+  Escape restores the paged view. After building the Console
   showcase, run `python3 crates/console/tests/field_pty.py target/debug/console-showcase`
-  to check both routes at 40 columns and verify the edits after resizing to 90.
+  to check both routes at 40×7 and 40×24, narrow to 24 columns and verify
+  the edits after resizing to 90 columns.
 
 The [retained accessibility tree](../../crates/a11y/src/lib.rs) and
 [native snapshot](../../crates/a11y/src/native.rs) expose `field_relations`

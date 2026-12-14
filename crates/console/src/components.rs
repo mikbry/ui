@@ -1453,10 +1453,17 @@ fn walk_children(
                 }
                 if matches!(part, Some(FieldSlot::Field { .. })) {
                     if let Some((_, budget)) = area {
-                        // Move a fitting pair to the next page. Larger pairs
-                        // and arbitrarily long descriptions still paginate.
+                        // Prefer the whole pair. If the editor is taller than
+                        // a page with its label, keep at least its first row
+                        // with the label and let the other rows paginate.
                         let remaining = budget - start % budget;
-                        let rows = end.saturating_sub(start);
+                        let mut rows = end.saturating_sub(start);
+                        if rows > budget {
+                            rows = layout[start..end]
+                                .iter()
+                                .position(|line| matches!(line, Line::Textarea(_, 0)))
+                                .map_or(rows, |first| first + 1);
+                        }
                         if rows > remaining && rows <= budget {
                             layout
                                 .splice(start..start, std::iter::repeat_n(Line::Spacer, remaining));
@@ -3046,7 +3053,10 @@ mod tests {
             ScrollArea::new().child(
                 FieldGroup::new()
                     .title("Account")
-                    .child(Field::new("Name", TextField::new("Ada")).description("one\ntwo\nthree"))
+                    .child(
+                        Field::new("Name", TextField::new("Ada"))
+                            .description("one\ntwo\nthree\nfour"),
+                    )
                     .child(Field::new("Bio", Textarea::default().rows(4))),
             ),
         );
@@ -3072,6 +3082,13 @@ mod tests {
             if page == 1 {
                 assert!(matches!(controls.as_slice(), [Selectable::TextField(_)]));
                 assert!(matches!(rows[1], Line::TextField(0)));
+            }
+            // Only one row remains after the description and spacer.
+            if rows.contains(&Line::Textarea(0, 0)) {
+                assert!(matches!(&rows[0], Line::Colored { line, .. }
+                    if matches!(line.as_ref(), Line::Body(label) if label == "Bio")));
+                assert!(matches!(controls.as_slice(), [Selectable::Textarea(_)]));
+                assert!(matches!(rows[1], Line::Textarea(0, 0)));
             }
             rows.pop(); // page indicator
             pages.extend(rows);

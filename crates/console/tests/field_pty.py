@@ -51,6 +51,52 @@ def direct_field(session):
     edit_profile(session, grouped=False)
 
 
+def short_profile(session, *, grouped):
+    session.expect("GitHub" if grouped else "Profile")
+    session.resize(40, 7)
+    # Find the first page with either half of the pair on both routes.
+    while "Bio" not in session.text and "About you" not in session.text:
+        previous = session.text
+        step(session, PAGE_DOWN)
+        assert session.text != previous, session.text
+    assert "Bio\n    | About you" in session.text, session.text
+
+    # Only one editor row fits. It follows the caret until Escape, then
+    # Page Down exposes the continuation of the same editor. The screen
+    # parser tracks ASCII, so check Unicode and the caret in the raw bytes.
+    step(session, "\rcafé".encode(), "| caf", "Type to edit")
+    assert "café█".encode() in session.transcript
+    step(session, b"\rnext", "Bio", "| next")
+    assert "next█".encode() in session.transcript
+    step(session, b"\x1b", "Bio", "| caf", absent=("Type to edit",))
+    step(session, PAGE_DOWN, "| next", "Write a short introduction.")
+    step(session, b"\r!", "| next!", "Type to edit")
+    assert "next!█".encode() in session.transcript
+    step(session, b"\x1b", "| next!", absent=("Type to edit",))
+    step(session, PAGE_UP, "Bio", "| caf")
+
+    session.resize(24, 7)
+    step(session, PAGE_DOWN, "Bio", "| caf")
+    # Verify both lines survive a full repaint.
+    before = len(session.transcript)
+    session.resize(90, 60)
+    if grouped:
+        step(session, PAGE_UP, "[ Kbd ]")
+    session.expect("Bio", "| caf", "| next!")
+    assert "café".encode() in session.transcript[before:]
+    session.finish(focus_reporting=False)
+
+
+def direct_short(session):
+    short_profile(session, grouped=False)
+
+
+def grouped_short(session):
+    short_profile(session, grouped=True)
+
+
 if __name__ == "__main__":
     run(sys.argv[1], ("--field",), direct_field)
     run(sys.argv[1], (), grouped_field)
+    run(sys.argv[1], ("--field",), direct_short)
+    run(sys.argv[1], (), grouped_short)

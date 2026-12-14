@@ -142,10 +142,6 @@
     padding: 0;
     border: 0;
   }
-  /* The immediate parent supplies the available width even without a FieldGroup. */
-  :where(:has(> [data-slot="field"][data-orientation="responsive"])) {
-    container-type: inline-size;
-  }
   :where([data-slot="field-group"]) {
     gap: 1.75rem;
   }
@@ -170,8 +166,14 @@
   }
   :where([data-slot="field"], [data-slot="field-legend"]) { overflow-wrap: anywhere; }
   :where([data-slot="field"][data-orientation="horizontal"]) { flex-direction: row; }
-  @container (min-width: 28rem) {
-    :where([data-slot="field"][data-orientation="responsive"]) { flex-direction: row; }
+  :where([data-slot="field"][data-orientation="responsive"]) {
+    flex-flow: row wrap;
+  }
+  /* Below 28rem, round the width deficit up to a full line so content
+     wraps below the label. At wider sizes the minimum is zero. Resolving
+     against the Field itself keeps intrinsic sizing on consumer hosts. */
+  :where([data-slot="field"][data-orientation="responsive"] > [data-slot="field-content"]) {
+    min-inline-size: clamp(0px, round(up, 28rem - 100%, 28rem), 100%);
   }
 
   :where(.mikui-menubar) {

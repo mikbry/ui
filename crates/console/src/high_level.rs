@@ -1504,6 +1504,19 @@ impl Mikui {
         output: &mut dyn FrameOutput,
     ) -> std::io::Result<()> {
         let editing = self.editing;
+        // A ScrollArea may show only part of the selected textarea. While
+        // editing, use those rows as the viewport that follows the caret.
+        let editor_rows = if editing && self.selected_is_textarea() {
+            let selected = self.app.selected_index();
+            let mut rows = self.layout.iter().filter_map(|line| match line {
+                Line::Textarea(index, row) if *index == selected => Some(*row),
+                _ => None,
+            });
+            rows.next()
+                .map(|first| first..rows.next_back().unwrap_or(first) + 1)
+        } else {
+            None
+        };
         for (current_row, line) in (start..u16::MAX).zip(lines) {
             match line {
                 Line::ResizeRow(row) if current_row < split_limit => {
@@ -1833,12 +1846,13 @@ impl Mikui {
                 Line::Textarea(index, row) => {
                     if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        let is_editing = is_selected && editing;
+                        let viewport = (is_selected && editing)
+                            .then(|| editor_rows.clone().unwrap_or(0..field.rows));
                         output.print_styled(
                             4,
                             current_row,
                             dim_if(
-                                textarea_styled_content(field, *row, is_selected, is_editing),
+                                textarea_styled_content(field, *row, is_selected, viewport),
                                 field.dimmed,
                             ),
                         )?;
@@ -2780,9 +2794,8 @@ fn textarea_visible_line_offset(value: &str, caret: usize, rows: u32, is_editing
 
 /// Decide the styled text for one row of a `Textarea` box (#581) — the
 /// multi-row counterpart of `text_field_styled_content`. A `Textarea`
-/// always reserves exactly `field.rows` rows on screen, even past the
-/// content's own last line — but while editing, [`textarea_visible_line_
-/// offset`] now scrolls which *lines* of `field.value` those rows show,
+/// reserves `field.rows` rows before pagination. While editing,
+/// [`textarea_visible_line_offset`] scrolls within the visible rows,
 /// keeping the caret's own line inside the fixed-height window the same
 /// way `mikui-wgpu`'s own Textarea paint module does (review round 4;
 /// round 3 already fixed that backend's equivalent horizontal/vertical
@@ -2793,9 +2806,14 @@ fn textarea_styled_content(
     field: &crate::components::ConsoleTextarea,
     row: u32,
     is_selected: bool,
-    is_editing: bool,
+    viewport: Option<std::ops::Range<u32>>,
 ) -> StyledContent<String> {
     const CURSOR: &str = "\u{2588}";
+    let is_editing = viewport.is_some();
+    let (row, rows) = match viewport {
+        Some(visible) => (row - visible.start, visible.end - visible.start),
+        None => (row, field.rows),
+    };
     // #581 review: an empty value shows the placeholder on row 0 — same
     // "shows the placeholder only while empty" contract
     // `text_field_styled_content`'s own doc gives, including its own
@@ -2811,7 +2829,7 @@ fn textarea_styled_content(
         }
     } else {
         let scroll_offset =
-            textarea_visible_line_offset(&field.value, field.caret, field.rows, is_editing);
+            textarea_visible_line_offset(&field.value, field.caret, rows, is_editing);
         let line_index = row as usize + scroll_offset;
         let lines: Vec<&str> = field.value.split('\n').collect();
         let content = lines.get(line_index).copied().unwrap_or("");
@@ -4461,16 +4479,16 @@ mod tests {
             dimmed: false,
             scroll_area: None,
         };
-        let styled = textarea_styled_content(&empty, 0, false, false);
+        let styled = textarea_styled_content(&empty, 0, false, None);
         assert!(styled.content().contains("Type here"));
-        let styled_row_1 = textarea_styled_content(&empty, 1, false, false);
+        let styled_row_1 = textarea_styled_content(&empty, 1, false, None);
         assert!(!styled_row_1.content().contains("Type here"));
 
         let filled = crate::components::ConsoleTextarea {
             value: "hi".to_string(),
             ..empty
         };
-        let styled = textarea_styled_content(&filled, 0, false, false);
+        let styled = textarea_styled_content(&filled, 0, false, None);
         assert!(!styled.content().contains("Type here"));
     }
 
@@ -4496,9 +4514,9 @@ mod tests {
             scroll_area: None,
         };
 
-        let row0 = textarea_styled_content(&field, 0, false, true);
-        let row1 = textarea_styled_content(&field, 1, false, true);
-        let row2 = textarea_styled_content(&field, 2, false, true);
+        let row0 = textarea_styled_content(&field, 0, false, Some(0..field.rows));
+        let row1 = textarea_styled_content(&field, 1, false, Some(0..field.rows));
+        let row2 = textarea_styled_content(&field, 2, false, Some(0..field.rows));
         assert_eq!(
             row0.content(),
             "| b",
@@ -4517,7 +4535,7 @@ mod tests {
         // Not editing: always shows from the top, same contract an
         // unfocused `mikui-wgpu` Textarea already has (`caret: None`
         // never scrolls there).
-        let row0_idle = textarea_styled_content(&field, 0, false, false);
+        let row0_idle = textarea_styled_content(&field, 0, false, None);
         assert_eq!(
             row0_idle.content(),
             "| a",

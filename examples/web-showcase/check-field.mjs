@@ -135,4 +135,32 @@ export async function checkField({ evaluate, send, origin }) {
     }
     assert.deepEqual(await evaluate('events'), [[true, true], [true, false], [true, true], [true, false]]);
   }
+
+  // Exercise the mounted Field outside its group, with a fixed viewport.
+  await resize(1024);
+  await evaluate(`window.standalone = document.createElement('div');
+    window.nameInput = document.querySelector('#profile-name');
+    standalone.append(nameInput.closest('[data-slot=field]'));
+    document.body.append(standalone);
+    window.edits = [];
+    nameInput.addEventListener('input', e => edits.push(e.isTrusted))`);
+  for (const style of ['width:720px', 'width:447px', 'width:448px', 'width:260px',
+    'width:fit-content', 'display:inline-flex', 'display:inline-grid', 'width:720px']) {
+    const geometry = await evaluate(`(() => {
+      standalone.style.cssText = '${style}';
+      const box = standalone.getBoundingClientRect();
+      const label = nameInput.labels[0].getBoundingClientRect();
+      const input = nameInput.getBoundingClientRect();
+      return {
+        container: getComputedStyle(standalone).containerType,
+        fits: [label, input].every(r => r.width > 0 && r.left >= box.left && r.right <= box.right + 0.1),
+        aligned: box.width < 448 ? input.top >= label.bottom : input.left >= label.right,
+      };
+    })()`);
+    assert.deepEqual(geometry, { container: 'normal', fits: true, aligned: true }, style);
+    await click('label[for=profile-name]');
+    assert(await evaluate('document.activeElement === nameInput'), style);
+    await send('Input.insertText', { text: 'é' });
+    assert(await evaluate('edits.pop() && nameInput.value.includes("é")'), style);
+  }
 }

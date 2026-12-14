@@ -1075,6 +1075,23 @@ fn standalone_responsive_fields_follow_their_container_and_scope_generated_label
     );
     let label = first.query_selector("label").unwrap().unwrap();
     assert_eq!(label.get_attribute("for").unwrap(), input.id());
+    for style in [
+        "width:fit-content",
+        "display:inline-flex",
+        "display:inline-grid",
+    ] {
+        first.set_attribute("style", style).unwrap();
+        let host = first.get_bounding_client_rect();
+        for element in [&label, &input] {
+            let rect = element.get_bounding_client_rect();
+            assert!(
+                rect.width() > 0.
+                    && rect.left() >= host.left()
+                    && rect.right() <= host.right() + 0.1,
+                "{style}"
+            );
+        }
+    }
     for width in [720, 260, 720] {
         first
             .set_attribute("style", &format!("width:{width}px"))
