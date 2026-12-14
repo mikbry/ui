@@ -9,6 +9,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | --- | --- |
 | `--combobox` | Search and select a framework |
 | `--data-table` | Filter, sort and select payments |
+| `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
@@ -47,12 +48,13 @@ The popup temporarily covers adjacent rows and leaves the focus order intact.
 
 ## Terminal checks
 
-To check the grouped catalogue and all six selectors on a Unix host, run
+To check the grouped catalogue and all seven selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-showcase

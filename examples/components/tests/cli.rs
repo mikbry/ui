@@ -11,21 +11,6 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn combobox_is_listed_under_inputs_and_opens_headless() {
-    let list = String::from_utf8(run(&["--list"]).stdout).unwrap();
-    let inputs = list.split_once("Inputs\n").unwrap().1;
-    assert!(inputs
-        .lines()
-        .take_while(|line| line.starts_with("  "))
-        .any(|line| line == "  combobox"));
-    let preview = run(&["--check", "combobox"]);
-    assert!(
-        preview.status.success() && preview.stderr.is_empty(),
-        "{preview:?}"
-    );
-}
-
-#[test]
 fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["button"]);
     assert!(output.status.success(), "{:?}", output);
@@ -43,7 +28,15 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for id in ["resizable", "data-table", "menubar", "progress", "toast"] {
+    for id in [
+        "combobox",
+        "resizable",
+        "data-table",
+        "kbd",
+        "menubar",
+        "progress",
+        "toast",
+    ] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{output:?}");
@@ -58,9 +51,10 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
-    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n"));
+    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n  kbd\n"));
     for (group, id) in [
         ("Actions\n", "  menubar"),
+        ("Inputs\n", "  combobox"),
         ("Layout\n", "  resizable"),
         ("Feedback\n", "  progress"),
         ("Feedback\n", "  toast"),

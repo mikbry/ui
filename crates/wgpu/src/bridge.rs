@@ -197,7 +197,7 @@ pub struct WgpuRenderCtx<'a> {
     /// `Primitive::PushLayer`/`PopLayer` span for a disabled node's own
     /// chrome instead of emitting pre-dimmed colors directly. `true` only
     /// when this frame's real render pipeline can act on those markers
-    /// (today: only the native windowed [`crate::render::Renderer`]).
+    /// (today: only the native windowed [`crate::render::SurfaceRenderer`]).
     pub supports_disabled_layers: bool,
     /// The text system `render_text` measures wrapped line counts against
     /// (#179 review follow-up) — the same one the later render pass
@@ -289,7 +289,7 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
@@ -304,7 +304,7 @@ pub struct WgpuRendererRegistry {
 impl WgpuRendererRegistry {
     pub fn new() -> Self {
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
@@ -329,6 +329,8 @@ impl WgpuRendererRegistry {
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(builtins::BadgeRenderer);
+        registry.register(crate::components::kbd::KbdRenderer("kbd"));
+        registry.register(crate::components::kbd::KbdRenderer("kbd_group"));
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
@@ -338,7 +340,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
         registry.register(crate::app::combobox::Renderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
@@ -372,7 +374,7 @@ impl WgpuRendererRegistry {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
             mikui_core::components::combobox::TYPE_NAME => {
                 self.combobox_geometry =
                     TypeId::of::<T>() == TypeId::of::<crate::app::combobox::Renderer>()
@@ -2974,6 +2976,14 @@ mod tests {
         assert!(registry.has_renderer_for("tooltip"));
         assert!(registry.has_renderer_for("toggle"));
         assert!(registry.has_renderer_for("checkbox"));
+        assert!(registry.has_renderer_for("kbd"));
+        assert!(registry.has_renderer_for("kbd_group"));
+        let has_editor = cfg!(all(feature = "winit", not(target_arch = "wasm32")));
+        assert_eq!(
+            registry.has_renderer_for(mikui_core::components::combobox::TYPE_NAME),
+            has_editor
+        );
+        assert_eq!(registry.combobox_geometry, has_editor);
         assert!(registry.has_renderer_for("segmented_select"));
         assert!(registry.has_renderer_for("radio_group"));
         assert!(registry.has_renderer_for("slider"));
