@@ -2046,6 +2046,9 @@ impl WgpuApp {
                     ) {
                         Ok((out, _stats)) => out,
                         Err(err) => {
+                            // Layout may have retired rows before a later failure.
+                            drop(core_ref);
+                            self.clear_retired_focus();
                             eprintln!("mikui-wgpu: walk_app_tree error: {err}");
                             return false;
                         }
@@ -2113,8 +2116,9 @@ impl WgpuApp {
                     self.scroll_drag = None;
                 }
             }
+            let focus_repaint = self.clear_retired_focus();
             let navigation_changed = self.reconcile_navigation_layout();
-            if !self.update_hovered_node() && !navigation_changed {
+            if !self.update_hovered_node() && !navigation_changed && !focus_repaint {
                 // #445 follow-up (codex review): a rebuild's own fresh
                 // `hit_tests` can move a different control under a
                 // *stationary* cursor — same "the caller that triggered
@@ -3911,11 +3915,37 @@ impl WgpuApp {
                 target = next;
             };
             core.borrow_mut().tree_mut().release_windowed_rows(gap.area);
+            self.clear_retired_focus();
             if focus.is_some() {
                 return focus;
             }
         }
         None
+    }
+
+    // Windowed layout and Tab probing can retire a row after the pre-walk
+    // checks. Only drop dead targets, after releasing the mutable tree borrow.
+    // A clipped or temporarily retained row can still own a live composition.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clear_retired_focus(&mut self) -> bool {
+        let Some(core) = &self.core else { return false };
+        let retired = |id| core.borrow().tree().get(id).is_none();
+        let focus_retired = self.focused_node.is_some_and(retired);
+        if self
+            .pending_ime_target
+            .unwrap_or(self.ime_target)
+            .is_some_and(retired)
+        {
+            self.sync_native_text_field_ime();
+        }
+        if !focus_retired {
+            return false;
+        }
+        // The walker already painted without the dead node. Only a menu
+        // closing or a pending press being cancelled needs another pass.
+        let armed = self.armed_node;
+        self.focus_ring_fade_anchor = None;
+        self.set_focused_node(None) || armed != self.armed_node
     }
 
     // A host can focus or blur a built-in editor through AppTree alone.
@@ -9009,6 +9039,52 @@ mod tests {
             !order.contains(&empty_id),
             "a ScrollArea with no children is not a Tab stop"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn failed_windowed_layout_cancels_pending_press_on_retired_button() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea};
+        use mikui_runtime::{ClassParseError, WindowedRows};
+        use std::num::NonZeroU32;
+        use winit::keyboard::KeyCode;
+
+        let row_height = NonZeroU32::new(40).unwrap();
+        let mut core = CoreMikui::new().child(
+            ScrollArea::windowed(1, row_height, |_| Button::new("Row").on_press(|| {}))
+                .class("h-24"),
+        );
+        let tree = core.tree_mut();
+        let area = tree.get(tree.root()).unwrap().children[0];
+        let later = tree.push_scroll_area(tree.root(), "h-24").unwrap();
+        assert!(tree.install_windowed_rows(
+            later,
+            WindowedRows {
+                count: 0,
+                row_height,
+            },
+            |_, _, _| Err(ClassParseError::UnknownToken("broken row".into())),
+        ));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let button = app.focus_order()[1];
+        assert!(app.focus_node(button));
+        let space = KeyCode::Space.into();
+        assert!(app.handle_activation_key(space, " ", true, false));
+        let core = app.core().unwrap().clone();
+        {
+            let mut core = core.borrow_mut();
+            assert!(core.tree_mut().set_windowed_count(area, 0));
+            assert!(core.tree_mut().set_windowed_count(later, 1));
+        }
+        assert!(!app.update_frame());
+        assert!(core.borrow().tree().get(button).is_none());
+        assert_eq!(app.focused_node(), None);
+        assert!(app.key_pressed_button.is_none());
+        assert!(!app.handle_activation_key(space, " ", false, false));
+        assert!(core.borrow_mut().tree_mut().set_windowed_count(later, 0));
+        assert!(app.update_frame());
+        assert_eq!(app.focused_node(), None);
     }
 
     #[test]

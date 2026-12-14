@@ -216,6 +216,77 @@ mod tests {
     }
 
     #[test]
+    fn windowed_scroll_preserves_live_preedit_and_retires_stale_focus_routes() {
+        use mikui_core::components::{ScrollArea, TextField};
+        use winit::event::Ime;
+
+        let core = Mikui::new().child(
+            ScrollArea::windowed(80, std::num::NonZeroU32::new(40).unwrap(), |_| {
+                TextField::new("Jo").placeholder("Name")
+            })
+            .class("w-80 h-24"),
+        );
+        let area = core.tree().get(core.tree().root()).unwrap().children[0];
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let core = app.borrow().core().unwrap().clone();
+        WgpuApp::update_owner_frame(&app, || {}, || {});
+        let field = {
+            let core = core.borrow();
+            let tree = core.tree();
+            let row = tree.mounted_windowed_rows(area)[0].1;
+            tree.get(row).unwrap().children[0]
+        };
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                let mut app = app.borrow_mut();
+                assert!(app.focus_node(field));
+                app.ime_target = Some(field);
+                app.apply_text_field_ime(Ime::Enabled);
+                assert!(app.apply_text_field_ime(Ime::Preedit("仮".into(), None)));
+            },
+        );
+        let focused = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let id = focused.focus.unwrap();
+        assert_eq!(
+            focused.values[&id],
+            AccessibilityValue::TextField("Jo".into())
+        );
+
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                let mut app = app.borrow_mut();
+                // The first row is clipped but still mounted in overscan.
+                assert!(app.scroll_area_by(area, 48.0));
+                assert_eq!(app.focused_node(), Some(field));
+                assert!(app.preedit.is_some());
+                assert_eq!(app.pending_ime_target, None);
+
+                // Check the eager rebuild before the owner's capture can repair it.
+                assert!(app.scroll_area_by(area, 800.0));
+                assert_eq!(app.focused_node(), None);
+                assert!(app.preedit.is_none());
+                assert_eq!(app.pending_ime_target, Some(None));
+                assert!(!app.apply_text_field_ime(Ime::Commit("late".into())));
+            },
+        );
+        let retired = plan(&app.borrow(), Some(&focused.published), walk.unwrap()).unwrap();
+        assert_eq!(retired.focus, None);
+        assert!(!retired.values.contains_key(&id));
+        for publication in [&focused.published, &retired.published] {
+            assert!(publication
+                .resolve_action(&app.borrow(), id, AccessibilityAction::Focus)
+                .is_none());
+        }
+    }
+
+    #[test]
     fn scroll_clip_limits_text_field_frames_and_focus_routes() {
         let mut tree = AppTree::new();
         let scroll = tree.push_scroll_area(tree.root(), "w-48 h-6").unwrap();

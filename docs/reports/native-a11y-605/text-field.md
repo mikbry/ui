@@ -44,6 +44,27 @@ session after blur, and a repeated request preserved marked text. Both
 observers still received exactly `[1, 0]`. One Slug launch lost foreground
 activation at the second window. A fresh run passed both windows.
 
+## Windowed row retirement
+
+At `a530c96b`, both Slug and bitmap reproduced stale focus when
+`set_windowed_count(area, 0)` ran inside `WgpuApp::update_owner_frame`.
+The field was still mounted when the callback returned. Layout removed it
+and cleared the AppTree editor. The field had no frame, but the app and
+the returned walk still held its ID.
+
+The regression checks that both focus slots clear in that same frame and
+that remounting the row gives it a fresh ID without restoring focus. The
+scroll test keeps marked text while the clipped row remains mounted, then
+checks eviction before the next owner capture. The old AX focus route and
+a late IME commit both fail. Button tests cover cancellation of a held
+Space press on retirement, including when a later row fails to build.
+
+The separate foreground probe passed all four Metal launches after this
+change. In both renderers the external client focused **Recipient** at 2×
+and read `José`. Both Checkbox observers received exactly `[1, 0]`. The
+windowed row regression runs in the automated owner tests. Physical VoiceOver
+navigation and spoken announcements across the P0 screens remain unverified.
+
 ## Reproduction
 
 Run from the repository root in an unlocked macOS session with Accessibility
@@ -62,7 +83,7 @@ for lane in slug bitmap; do
   flags=()
   if [[ $lane == bitmap ]]; then flags=(--no-default-features); fi
   cargo test --locked -p mikui-wgpu --features appkit-accessibility "${flags[@]}" --test walker_frames
-  cargo test --locked -p mikui-wgpu --features appkit-accessibility "${flags[@]}" --lib appkit_accessibility
+  cargo test --locked -p mikui-wgpu --features appkit-accessibility "${flags[@]}" --lib
   cargo clippy --locked -p mikui-wgpu --features appkit-accessibility "${flags[@]}" --all-targets -- -D warnings
   cargo clippy --locked -p appkit-surface-probe --features accessibility "${flags[@]}" --all-targets -- -D warnings
   cargo test --locked -p appkit-surface-probe --features accessibility "${flags[@]}" --example accessibility
@@ -86,15 +107,18 @@ done
 ## Workspace validation
 
 With Rust 1.97.1, the locked workspace passed formatting, strict Clippy,
-debug and release builds. The all-target run reported 3,763 passed and
-6 ignored. Doctests reported 14 passed and 8 ignored. Slug and bitmap
-each passed 13 focused WGPU tests, 8 walker frame tests, 5 example tests
-and strict Clippy for both the WGPU crate and probe.
+documentation with warnings denied, and debug and release builds. The
+all-target run passed 3,764 tests with 6 ignored, counting the preedit
+test that launches a child process once. Doctests reported 14 passed and
+8 ignored. The WGPU library passed 1,478 tests with Slug and 1,399 with
+bitmap, including 14 AppKit accessibility tests in each mode. Both modes
+passed 9 walker frame tests, 5 example tests and strict Clippy for the
+WGPU crate and probe.
 
 Console, web and native showcases each passed the separate build, strict
-Clippy, all-target test and release commands. Console and native each
-ran one test. Web had no tests on this target. The native bitmap build
-also passed.
+Clippy, all-target test, documentation and release commands. Console and
+native each ran one test. Web had no tests on this target and its
+`cdylib` has no Cargo doctest target. The native bitmap build also passed.
 
 Use the environment above and run serially. Each showcase selects its own
 primary backend, so the aggregate commands exclude the three packages.
@@ -112,6 +136,7 @@ for package in console-showcase web-showcase native-showcase; do
   cargo build --locked -p "$package"
   cargo clippy --locked -p "$package" --all-targets -- -D warnings
   cargo test --locked -p "$package" --all-targets
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked -p "$package" --no-deps
   cargo build --locked -p "$package" --release
 done
 cargo build --locked -p native-showcase --no-default-features --features wgpu

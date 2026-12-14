@@ -10,7 +10,7 @@ use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 mod owner_focus {
     use super::*;
-    use mikui_core::components::Mikui;
+    use mikui_core::components::{Mikui, ScrollArea, TextField};
     use mikui_wgpu::WgpuApp;
     use std::{cell::RefCell, rc::Rc};
 
@@ -46,6 +46,56 @@ mod owner_focus {
             core.borrow_mut().tree_mut().remove_node(field).unwrap();
         });
         assert_eq!(retired.focused_node, None);
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+    }
+
+    #[test]
+    fn layout_retires_windowed_editor_focus_in_the_same_owner_walk() {
+        let core = Mikui::new().child(
+            ScrollArea::windowed(1, std::num::NonZeroU32::new(40).unwrap(), |_| {
+                TextField::new("Jo").placeholder("Name")
+            })
+            .class("w-80 h-24"),
+        );
+        let area = core.tree().get(core.tree().root()).unwrap().children[0];
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let core = app.borrow().core().unwrap().clone();
+        frame(&app, || {});
+        let first_field = || {
+            let core = core.borrow();
+            let tree = core.tree();
+            let row = tree.mounted_windowed_rows(area)[0].1;
+            tree.get(row).unwrap().children[0]
+        };
+        let field = first_field();
+        let focused = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().focus_text_field(field));
+        });
+        assert_eq!(focused.focused_node, Some(field));
+        assert!(focused.frames.get(field).is_ok());
+
+        let retired = frame(&app, || {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            assert!(tree.set_windowed_count(area, 0));
+            // The row is still live until this frame's layout runs.
+            assert_eq!(tree.focused_text_field(), Some(field));
+            assert!(tree.get(field).is_some());
+        });
+        assert!(core.borrow().tree().get(field).is_none());
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        assert!(retired.layout.get(field).is_none());
+        assert_eq!(retired.frames.get(field), Err(FrameError::MissingLayout));
+        assert_eq!(retired.focused_node, None);
+
+        let restored = frame(&app, || {
+            assert!(core.borrow_mut().tree_mut().set_windowed_count(area, 1));
+        });
+        assert_ne!(first_field(), field);
+        assert_eq!(restored.focused_node, None);
         assert_eq!(core.borrow().tree().focused_text_field(), None);
     }
 
