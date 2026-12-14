@@ -14,6 +14,9 @@ sizes total 100%. A split with a single feasible size is valid.
 The host can persist `sizes()` and supply the saved primary share when
 constructing the model again.
 
+Mikui's API covers two panes with percentage sizing. Automatic persistence,
+collapsible panels, and multiple dividers in a group are outside this scope.
+
 ## DOM
 
 Create a `mikui_web::resizable::WebResizable` from the model, a name for the
@@ -87,3 +90,22 @@ Include the visible divider in the host's focus order and offer it
 primary presses ahead of overlapping descendants. Keep delivering the
 owner's moves and release outside the split and report capture
 cancellation. Route unmodified keys while the divider has focus.
+
+## Console
+
+Use `ConsoleResizable::new(model, rows, primary, secondary)` with the Console
+`Mikui` entry point. Each pane accepts a component subtree. The row count is a
+preferred height, including the divider row in a vertical split. Console
+rounds the model's percentages to terminal cells, then clips content to each
+pane. Child nodes and edited values survive divider and terminal resizes.
+
+- Select the divider with the ordinary Console navigation keys. A side-by-side
+  split takes Left and Right when focused. A stacked split takes Up and Down.
+  The other axis moves focus to the neighboring controls. Home and End reach
+  the effective bounds from both panels.
+- `.on_resize(callback)` runs after each keyboard change to the shares. A
+  terminal resize reflows the panes with the existing shares. Hosts with tree
+  access can read the shares with `ConsoleResizable::sizes(tree, node)`.
+- Dividers use the same frame output in `run()` and `run_retained()`. Run
+  `cargo run --locked -p console-showcase --bin console-showcase -- --resizable`
+  for both orientations and an editable pane.
