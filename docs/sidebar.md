@@ -36,6 +36,7 @@ focus, Escape closes the disclosure and returns focus to its trigger.
 The next Escape closes the drawer and restores focus to **Show sidebar**.
 
 Menubar popups inside the drawer remain interactive beyond its edge.
+While a popup is open, Cmd+B and Ctrl+B leave the Sidebar in place.
 Selecting a command or pressing Escape closes the popup and keeps focus
 on its trigger. A press on the exposed backdrop closes the drawer without
 activating the page underneath.

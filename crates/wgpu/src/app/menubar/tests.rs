@@ -124,6 +124,48 @@ fn install_slug_font(app: &mut WgpuApp) -> mikui_text::FontId {
 }
 
 #[test]
+fn drawer_shortcut_waits_for_the_menubar_popup_to_close() {
+    use crate::sidebar::WgpuSidebar;
+
+    let seen = Selections::default();
+    let mut app = crate::Mikui::new()
+        .unwrap()
+        .with_sidebar(WgpuSidebar::new("Navigation", bar(0, &seen), View::new()))
+        .into_app();
+    app.resize_scene_viewport(Size::new(640.0, 420.0));
+    let sidebar = app.sidebar.as_ref().unwrap();
+    let (toggle, panel) = (sidebar.trigger, sidebar.panel);
+    assert!(app.activate_sidebar(toggle));
+    app.rebuild_scene_from_tree();
+    tab(&mut app, true); // Wrap from Close to the last drawer control.
+    app.shift_held = false;
+    let owner = app.focused_node.unwrap();
+    assert!(key(&mut app, KeyCode::ArrowDown));
+
+    let shortcut = winit::keyboard::Key::Character("b".into());
+    for (ctrl, cmd) in [(true, false), (false, true)] {
+        app.ctrl_held = ctrl;
+        app.cmd_held = cmd;
+        assert!(!app.apply_sidebar_shortcut(&shortcut, false, false));
+        assert_eq!(app.sidebar_modal(), Some(panel));
+        assert_eq!(app.focused_node, Some(owner));
+        assert!(app.menubars.is_open(Some(owner)));
+    }
+    app.ctrl_held = false;
+    app.cmd_held = false;
+    assert!(key(&mut app, KeyCode::Escape));
+    assert_eq!(app.sidebar_modal(), Some(panel));
+    assert_eq!(app.focused_node, Some(owner));
+    assert!(app.menubars.popup.is_none());
+    app.ctrl_held = true;
+    assert!(app.apply_sidebar_shortcut(&shortcut, false, false));
+    app.rebuild_scene_from_tree();
+    assert_eq!(app.sidebar_modal(), None);
+    assert_eq!(app.focused_node, Some(toggle));
+    assert!(seen.borrow().is_empty());
+}
+
+#[test]
 fn sidebar_popup_owns_visible_rows_beyond_the_drawer_edge() {
     use crate::sidebar::WgpuSidebar;
 

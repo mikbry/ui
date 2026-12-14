@@ -7,7 +7,7 @@
 //! observes them.
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::command::CommandKey;
@@ -26,9 +26,10 @@ use crate::components::{
     ScrollWindow, Selectable,
 };
 use crate::renderer::frame::{FrameOutput, StyledFrame};
-use crate::renderer::{ConsoleRenderer, RetainedPresenter};
+use crate::renderer::{ConsoleRenderer, InputMode, RetainedPresenter};
 use crate::terminal_text::column_width;
 
+mod menubar;
 #[cfg(test)]
 mod retained_tests;
 
@@ -84,6 +85,7 @@ pub struct Mikui {
     /// that method's own doc for why a resize must end the edit session.
     editing: bool,
     retained_layout: Option<RetainedLayout>,
+    menubars: menubar::Menubars,
 }
 
 impl Mikui {
@@ -99,6 +101,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            menubars: menubar::Menubars::default(),
         })
     }
 
@@ -118,6 +121,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            menubars: menubar::Menubars::default(),
         })
     }
 
@@ -127,8 +131,12 @@ impl Mikui {
         self
     }
 
+    /// Run an interactive Console session. A visible, enabled Menubar requests
+    /// terminal mouse reports for left-click trigger and command activation.
+    /// On Windows, if the console hides its Quick Edit setting, the session
+    /// leaves it untouched and the host may reserve clicks for selection.
     pub fn run(self) -> std::io::Result<()> {
-        self.run_with_output(false)
+        self.run_with_output(false, None)
     }
 
     /// Run with retained terminal rows. Unchanged frames write no bytes.
@@ -148,10 +156,14 @@ impl Mikui {
     /// The session owns stdout; callbacks that print to it must use `run`
     /// instead, since external writes cannot be detected by the presenter.
     pub fn run_retained(self) -> std::io::Result<()> {
-        self.run_with_output(true)
+        self.run_with_output(true, None)
     }
 
-    fn run_with_output(mut self, retained: bool) -> std::io::Result<()> {
+    fn run_with_output(
+        mut self,
+        retained: bool,
+        navigation: Option<menubar::NavigationReceiver>,
+    ) -> std::io::Result<()> {
         self.retained_layout = retained.then(RetainedLayout::default);
         self.build_layout();
 
@@ -166,7 +178,7 @@ impl Mikui {
             // return (#189 round 3); a `ScrollArea`-only tree (#337) does
             // too, since PageUp/PageDown still needs the loop even with
             // zero selectables.
-            return self.render(false);
+            return self.render(false, self.app.renderer().size());
         }
 
         // Seed the cursor from a `MenuList`'s construction-time
@@ -184,20 +196,25 @@ impl Mikui {
         // any) the seeded selection lands in, rather than always area 0.
         self.sync_focused_scroll_area();
 
-        self.app.renderer().enter_alt_screen()?;
-
-        // Each session gets its own history. Cleanup also runs after errors.
+        let mut terminal = self.app.renderer().enter_session()?;
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let result = self.run_session(presenter);
-        let cleanup = self.app.renderer().leave_alt_screen();
-        result.and(cleanup)
+        let result = self.run_session(presenter, navigation, &mut terminal.input);
+        result.and(terminal.leave())
     }
 
     fn run_session(
         &mut self,
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
+        mut navigation: Option<menubar::NavigationReceiver>,
+        input_mode: &mut InputMode,
     ) -> std::io::Result<()> {
         loop {
+            // An action can mount the first bar while it is clipped. Subscribe
+            // before sampling size so a resize cannot race the blocking read.
+            #[cfg(windows)]
+            if !input_mode.watches_resize() && self.has_menubar() {
+                input_mode.watch_resize()?;
+            }
             let current_size = self.app.renderer().size();
             if current_size != self.app.last_terminal_size() {
                 if presenter.is_none() {
@@ -206,14 +223,31 @@ impl Mikui {
                 self.handle_resize(current_size);
             }
 
+            input_mode.set_mouse(self.menubars.needs_mouse())?;
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {
-                self.render(true)?;
+                self.render(true, current_size)?;
             }
 
-            let evt = event::read()?;
+            let input = menubar::read_input(&mut navigation)?;
+            // A press can precede the resize event, even when it would be
+            // the first click to focus a bar.
+            if (self.selected_menubar().is_some()
+                || matches!(input, menubar::SessionInput::Terminal(Event::Mouse(_))))
+                && self.app.renderer().size() != current_size
+            {
+                continue;
+            }
+            let evt = match input {
+                menubar::SessionInput::Terminal(event) => event,
+                menubar::SessionInput::Navigation(key) => {
+                    self.handle_navigation_key(&key);
+                    continue;
+                }
+            };
             match evt {
+                Event::Mouse(mouse) => self.handle_menubar_click(mouse.column, mouse.row),
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
                 // on platforms that support them (Windows in particular) —
                 // without this filter, a single physical keystroke would
@@ -222,6 +256,7 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                Event::Key(key) if !self.editing && self.handle_menubar_terminal_key(key) => {}
                 // #582: a `CommandQuery` row in edit mode takes Up/Down
                 // *and* Enter for its own list-navigation purposes
                 // (move/confirm the highlighted item, not the global
@@ -1168,6 +1203,13 @@ impl Mikui {
         if self.sync_hover_cards() {
             self.build_layout_pass(resize_focus);
         }
+        let focused = self.selected_menubar();
+        self.menubars.sync(
+            self.core.tree(),
+            (CONTENT_START_ROW..u16::MAX).zip(&self.layout),
+            focused,
+            self.app.last_terminal_size(),
+        );
     }
 
     fn build_layout_pass(&mut self, resize_focus: Option<NodeId>) {
@@ -1315,22 +1357,16 @@ impl Mikui {
         self.editing = false;
     }
 
-    fn render(&self, interactive: bool) -> std::io::Result<()> {
+    fn render(&self, interactive: bool, size: (u16, u16)) -> std::io::Result<()> {
         let renderer: &ConsoleRenderer = self.app.renderer();
-        let (width, height) = renderer.size();
-        let width = width as usize;
-        let height = height as usize;
+        let (width, height) = (usize::from(size.0), usize::from(size.1));
         let (last_w, last_h) = self.app.last_terminal_size();
 
         let clear_width = width.max(last_w as usize);
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
-        self.render_content(
-            interactive,
-            (width as u16, height as u16),
-            &mut ConsoleRenderer,
-        )?;
+        self.render_content(interactive, size, &mut ConsoleRenderer)?;
         renderer.flush()
     }
 
@@ -1352,12 +1388,22 @@ impl Mikui {
     ) -> std::io::Result<()> {
         let (width, height) = (usize::from(size.0), usize::from(size.1));
         let split_limit = size.1.saturating_sub(u16::from(interactive));
-        let current_row =
-            self.render_lines(&self.layout, CONTENT_START_ROW, split_limit, output)?;
+        self.render_lines(&self.layout, CONTENT_START_ROW, split_limit, output)?;
 
         if interactive {
-            let instructions = match self.selectables.get(self.app.selected_index()) {
-                Some(Selectable::ResizeHandle(handle)) => resize_footer(handle.orientation, width),
+            let focused = self
+                .selected_menubar()
+                .and_then(|id| self.menubars.visible(id));
+            let mut instr_y = height.saturating_sub(1).min(self.layout.len() + 4);
+            if let Some(bar) = focused.filter(|bar| bar.model.open_menu().is_some()) {
+                instr_y = height.saturating_sub(1);
+                menubar::render_popup(bar, width, instr_y as u16, output)?;
+            }
+            let instructions = match (focused, self.selectables.get(self.app.selected_index())) {
+                (Some(bar), _) => menubar::instructions(&bar.model, width),
+                (_, Some(Selectable::ResizeHandle(handle))) => {
+                    resize_footer(handle.orientation, width)
+                }
                 _ => footer_instructions(
                     self.editing,
                     self.selected_is_textarea(),
@@ -1368,7 +1414,6 @@ impl Mikui {
                     width,
                 ),
             };
-            let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
             output.print_footer(instr_y as u16, &instructions)?;
         }
 
@@ -1378,16 +1423,15 @@ impl Mikui {
     fn render_lines(
         &self,
         lines: &[Line],
-        mut current_row: u16,
+        start: u16,
         split_limit: u16,
         output: &mut dyn FrameOutput,
-    ) -> std::io::Result<u16> {
+    ) -> std::io::Result<()> {
         let editing = self.editing;
-        for line in lines {
+        for (current_row, line) in (start..u16::MAX).zip(lines) {
             match line {
                 Line::ResizeRow(row) if current_row < split_limit => {
                     self.render_resize_row(row, current_row, output)?;
-                    current_row += 1;
                 }
                 Line::ResizeRow(_) => {}
                 Line::Heading(_)
@@ -1401,7 +1445,6 @@ impl Mikui {
                 | Line::Separator => {
                     if let Some(styled) = simple_line_styled_content(line) {
                         output.print_styled(2, current_row, styled)?;
-                        current_row += 1;
                     }
                 }
                 // #345: unlike the group above, "is this the focused
@@ -1430,7 +1473,6 @@ impl Mikui {
                         current_row,
                         scroll_indicator_styled_content(*page, *total_pages, focused),
                     )?;
-                    current_row += 1;
                 }
                 // #267: the one representable piece of the per-node
                 // transform primitive this backend has — see
@@ -1461,13 +1503,11 @@ impl Mikui {
                             current_row,
                             scroll_indicator_styled_content(*page, *total_pages, focused).dim(),
                         )?;
-                        current_row += 1;
                     } else if let Some(styled) = simple_line_styled_content(inner) {
                         output.print_styled(2, current_row, styled.dim())?;
-                        current_row += 1;
                     }
                 }
-                Line::Spacer => current_row += 1,
+                Line::Spacer => {}
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index
@@ -1477,7 +1517,12 @@ impl Mikui {
                             current_row,
                             dim_if(button_styled_content(button, is_selected), button.dimmed),
                         )?;
-                        current_row += 1;
+                    }
+                }
+                Line::Menubar { node, index, .. } => {
+                    if let Some(bar) = self.menubars.visible(*node) {
+                        let focused = *index == Some(self.app.selected_index());
+                        menubar::render_bar(bar, focused, current_row, output)?;
                     }
                 }
                 Line::MenuListItem(index) => {
@@ -1508,24 +1553,19 @@ impl Mikui {
                                 dim_if(text.dark_grey(), item.dimmed),
                             )?;
                         }
-                        current_row += 1;
                     }
                 }
                 Line::TableHeaderRow(text) => {
                     output.print_styled(2, current_row, text.clone().white().bold())?;
-                    current_row += 1;
                 }
                 Line::TableRow(text) => {
                     output.print_styled(2, current_row, text.clone().white())?;
-                    current_row += 1;
                 }
                 Line::TableFooterRow(text) => {
                     output.print_styled(2, current_row, text.clone().dark_grey())?;
-                    current_row += 1;
                 }
                 Line::TableRule(text) => {
                     output.print_styled(2, current_row, text.clone().dark_grey())?;
-                    current_row += 1;
                 }
                 Line::TextField(index) => {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
@@ -1547,7 +1587,6 @@ impl Mikui {
                                 ),
                             )?;
                         }
-                        current_row += 1;
                     }
                 }
                 Line::Toggle(index) => {
@@ -1558,7 +1597,6 @@ impl Mikui {
                             current_row,
                             dim_if(toggle_styled_content(toggle, is_selected), toggle.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Checkbox(index) => {
@@ -1572,7 +1610,6 @@ impl Mikui {
                                 checkbox.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Slider(index) => {
@@ -1583,7 +1620,6 @@ impl Mikui {
                             current_row,
                             dim_if(slider_styled_content(slider, is_selected), slider.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::SegmentedSelect(index) => {
@@ -1598,7 +1634,6 @@ impl Mikui {
                                 select.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::InputOtp(index) => {
@@ -1613,7 +1648,6 @@ impl Mikui {
                                 otp.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::CommandQuery(index) => {
@@ -1628,7 +1662,6 @@ impl Mikui {
                                 query.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::ContextMenuTrigger(index) => {
@@ -1644,7 +1677,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::HoverCardTrigger(index) => {
@@ -1660,7 +1692,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::AlertDialogTrigger(index) => {
@@ -1676,7 +1707,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::DisclosureTrigger(index) => {
@@ -1692,7 +1722,6 @@ impl Mikui {
                                 trigger.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::RadioGroup(index) => {
@@ -1703,7 +1732,6 @@ impl Mikui {
                             current_row,
                             dim_if(radio_group_styled_content(group, is_selected), group.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Tabs(index) => {
@@ -1714,7 +1742,6 @@ impl Mikui {
                             current_row,
                             dim_if(tabs_styled_content(tabs, is_selected), tabs.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Select(index) => {
@@ -1725,7 +1752,6 @@ impl Mikui {
                             current_row,
                             dim_if(select_styled_content(select, is_selected), select.dimmed),
                         )?;
-                        current_row += 1;
                     }
                 }
                 Line::Textarea(index, row) => {
@@ -1740,12 +1766,11 @@ impl Mikui {
                                 field.dimmed,
                             ),
                         )?;
-                        current_row += 1;
                     }
                 }
             }
         }
-        Ok(current_row)
+        Ok(())
     }
 
     fn render_resize_row(
@@ -2004,12 +2029,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         // `walk_children` wraps a `Badge` in `Line::Dimmed` exactly like
         // `Text`/`Image` whenever its own or an ancestor's opacity drops
         // below `1.0`, and the `Line::Dimmed` arm in `render()` has no way
-        // to style a badge except through this function. Returning `None`
-        // here (as every other interactive/structural variant does) made
-        // a dimmed badge vanish *and* skip advancing `current_row` — not
-        // just render undimmed, but disappear entirely and shift every
-        // line below it upward, since `render()`'s `if let Some(styled)`
-        // guards both the print and the row-advance together.
+        // to style a badge except through this function.
         Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
         // #581: a dashed full-width row — orientation is not representable
         // here (see `Line::Separator`'s own doc), so horizontal and
@@ -2031,6 +2051,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::Spacer
         | Line::Button(_)
         | Line::MenuListItem(_)
+        | Line::Menubar { .. }
         | Line::TextField(_)
         | Line::Toggle(_)
         | Line::Checkbox(_)

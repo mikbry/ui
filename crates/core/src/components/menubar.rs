@@ -9,7 +9,7 @@ pub use crate::headless::{MenubarMenu, MenubarSelection};
 pub const TYPE_NAME: &str = "menubar";
 
 /// Horizontal command bar. Each menu holds one list of command items.
-/// The DOM and retained native WGPU renderers project this Custom node using
+/// The DOM, Console and native WGPU renderers project this Custom node using
 /// shared headless state.
 pub struct Menubar {
     label: String,

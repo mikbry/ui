@@ -13,9 +13,9 @@ trait ShowcaseMenus {
 
 impl ShowcaseMenus for View {
     fn with_menubar(self) -> Self {
-        #[cfg(feature = "web")]
+        #[cfg(any(feature = "web", feature = "console"))]
         let self_with_preview = self.child(menubar_section());
-        #[cfg(not(feature = "web"))]
+        #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
         self_with_preview
     }
@@ -688,12 +688,12 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_the_document_menubar_only_on_web() {
+    fn grouped_showcase_adds_the_document_menubar_on_web_and_console() {
         let app = CoreMikui::new().child(View::new().with_menubar());
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
         let group = tree.get(root.children[0]).unwrap();
-        if !cfg!(feature = "web") {
+        if !cfg!(any(feature = "web", feature = "console")) {
             // The retained native showcase inserts its own section.
             assert!(group.children.is_empty());
             return;

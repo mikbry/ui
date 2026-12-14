@@ -1,10 +1,10 @@
 use mikui_core::components::{Card, Menubar, MenubarMenu, Text, View};
 use mikui_core::headless::TextVariant;
 
-/// Shared command bar fixture for the DOM and native showcases.
+/// Shared command bar fixture for the DOM, Console and native showcases.
 pub fn menubar_section() -> Card {
     // The native layout starts the strip at the leading edge by default.
-    let classes = if cfg!(feature = "web") {
+    let classes = if cfg!(any(feature = "web", feature = "console")) {
         "flex flex-col items-start gap-4"
     } else {
         "flex flex-col gap-4"
