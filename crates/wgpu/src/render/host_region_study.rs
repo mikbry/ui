@@ -217,11 +217,9 @@ fn warm_host_region_study_counts_only_fresh_triangle_allocations() {
         );
         for renderer in &renderers {
             let frame = renderer.last_frame_memory();
-            // The Slug fixture includes vector button geometry and bypasses this cache.
-            let hit = warm && !cfg!(feature = "slug");
-            assert_eq!(frame.triangle_reused_bytes > 0, hit);
-            assert_eq!(frame.triangle_vertex_bytes == 0, hit);
-            assert_eq!(frame.triangle_cache_bytes > 0, !cfg!(feature = "slug"));
+            assert_eq!(frame.triangle_reused_bytes > 0, warm);
+            assert_eq!(frame.triangle_vertex_bytes == 0, warm);
+            assert!(frame.triangle_cache_bytes > 0);
             assert_eq!(
                 memory(renderer, size)["triangle_allocation_bytes"],
                 frame.triangle_vertex_bytes

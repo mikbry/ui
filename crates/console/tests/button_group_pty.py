@@ -5,6 +5,7 @@ import re
 import sys
 
 from carousel_pty import run
+from retained_toast_pty import check_modes
 
 
 def button_group(session):
@@ -36,12 +37,14 @@ def button_group(session):
     activate(down + b" ", [b"Schedule"])
 
     session.resize(24, 54, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
-    # With both Data display launchers, Schedule now starts the next page.
+    # Schedule shares the next page with the Combobox, which enables focus reporting.
+    assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")
-    session.expect("[ Schedule ]")
+    session.expect("[ Schedule ]", "Project framework")
     activate(b"\r", [b"Schedule"])
     assert b"unrecognized class" not in session.transcript
-    session.finish(focus_reporting=False)
+    session.finish()
+    check_modes(session)
 
 
 if __name__ == "__main__":

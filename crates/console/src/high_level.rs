@@ -7,7 +7,10 @@
 //! observes them.
 
 use crossterm::{
-    event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind},
+    event::{
+        Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+        MouseEventKind,
+    },
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::command::CommandKey;
@@ -29,6 +32,7 @@ use crate::renderer::frame::{FrameOutput, StyledFrame};
 use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
 use crate::terminal_text::column_width;
 
+mod combobox;
 mod menubar;
 #[cfg(test)]
 mod retained_tests;
@@ -86,6 +90,7 @@ pub struct Mikui {
     /// that method's own doc for why a resize must end the edit session.
     editing: bool,
     retained_layout: Option<RetainedLayout>,
+    combobox: combobox::Input,
     menubars: menubar::Menubars,
     toast: toast::ToastOverlay,
 }
@@ -103,6 +108,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
             toast: toast::ToastOverlay::default(),
         })
@@ -124,6 +130,7 @@ impl Mikui {
             scroll_area_ids: Vec::new(),
             editing: false,
             retained_layout: None,
+            combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
             toast: toast::ToastOverlay::default(),
         })
@@ -142,8 +149,9 @@ impl Mikui {
         self.toast.stack.clone()
     }
 
-    /// Run an interactive Console session. A visible, enabled Menubar requests
-    /// terminal mouse reports for left-click trigger and command activation.
+    /// Run an interactive Console session. Visible, enabled Menubars and
+    /// Comboboxes request mouse reports, as do visible Toast controls.
+    /// Comboboxes also request focus reports to dismiss on terminal blur.
     /// On Windows, if the console hides its Quick Edit setting, the session
     /// leaves it untouched and the host may reserve clicks for selection.
     pub fn run(self) -> std::io::Result<()> {
@@ -154,7 +162,7 @@ impl Mikui {
     ///
     /// Uses the same input, tree update and identity-preserving layout route
     /// as [`Self::run`]. Text, Button, Toggle, Checkbox, TextField, Select,
-    /// RadioGroup and SegmentedSelect leaves can reuse their layouts at the
+    /// Combobox, RadioGroup and SegmentedSelect leaves can reuse their layouts at the
     /// root or inside ordinary Views across keyed insertions, moves, removals
     /// and prop changes. Insert with the runtime's `push_*` operations, then
     /// `AppTree::reorder_children` to place the new generational IDs. Leaves
@@ -226,10 +234,12 @@ impl Mikui {
         terminal: &mut TerminalSession,
     ) -> std::io::Result<()> {
         loop {
-            // An action can mount the first bar while it is clipped. Subscribe
+            // An action can mount a clipped field or bar. Subscribe
             // before sampling size so a resize cannot race the blocking read.
             #[cfg(windows)]
-            if !terminal.input.watches_resize() && (self.has_menubar() || self.toast.mounted()) {
+            if !terminal.input.watches_resize()
+                && (self.has_menubar() || self.toast.mounted() || self.has_combobox())
+            {
                 terminal.input.watch_resize()?;
             }
             let current_size = self.app.renderer().size();
@@ -246,33 +256,42 @@ impl Mikui {
             } else {
                 self.render(true, current_size)?;
             }
+            let field_visible = self.combobox_visible(current_size);
             terminal.set_reporting(
-                self.toast.needs_focus_events(),
-                self.menubars.needs_mouse() || self.toast.has_controls(),
+                field_visible || self.toast.needs_focus_events(),
+                field_visible || self.menubars.needs_mouse() || self.toast.has_controls(),
             )?;
 
             let Some(input) = menubar::read_input(
                 &mut navigation,
                 self.toast.next_deadline(),
-                self.toast.held_press(),
+                self.toast.held_press() || self.combobox.held_press(),
             )?
             else {
                 continue;
             };
             // Do not reinterpret a queued press against a newly uncovered
             // control. Focus events still need to reach a blurred session.
-            let pointer = matches!(input, menubar::SessionInput::Terminal(Event::Mouse(_)));
-            let key = matches!(
-                input,
+            let (targets_toast, needs_geometry) = match input {
+                menubar::SessionInput::Terminal(Event::Mouse(mouse)) => {
+                    (self.toast.covers(mouse), true)
+                }
                 menubar::SessionInput::Terminal(Event::Key(_))
-                    | menubar::SessionInput::Navigation(_)
-            );
-            let targets_toast = pointer || (key && self.toast.browsing());
-            let needs_geometry = targets_toast || (key && self.selected_menubar().is_some());
+                | menubar::SessionInput::Navigation(_) => {
+                    let browsing = self.toast.browsing();
+                    let overlay = matches!(
+                        self.selectables.get(self.app.selected_index()),
+                        Some(Selectable::Menubar(_) | Selectable::Combobox(_))
+                    );
+                    (browsing, browsing || overlay)
+                }
+                _ => (false, false),
+            };
             if (targets_toast && self.toast.expire())
                 || (needs_geometry && self.app.renderer().size() != current_size)
             {
                 self.toast.cancel_press();
+                self.combobox.cancel_press();
                 continue;
             }
             let evt = match input {
@@ -282,16 +301,13 @@ impl Mikui {
                     continue;
                 }
             };
+            if self.combobox_event(&evt) {
+                continue;
+            }
             match evt {
                 Event::FocusLost => self.toast.set_focused(false),
                 Event::FocusGained => self.toast.set_focused(true),
-                Event::Mouse(mouse) => {
-                    if !self.toast.mouse(mouse)
-                        && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-                    {
-                        self.handle_menubar_click(mouse.column, mouse.row);
-                    }
-                }
+                Event::Mouse(mouse) => self.handle_mouse(mouse),
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
                 // on platforms that support them (Windows in particular) —
                 // without this filter, a single physical keystroke would
@@ -469,6 +485,18 @@ impl Mikui {
         Ok(())
     }
 
+    fn handle_mouse(&mut self, mouse: MouseEvent) {
+        // A card owns its painted cells. Elsewhere a field gets both
+        // halves of the gesture before the Menubar handles a press.
+        if self.toast.mouse(mouse) {
+            self.combobox.cancel_press();
+        } else if !self.combobox_mouse(mouse)
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+        {
+            self.handle_menubar_click(mouse.column, mouse.row);
+        }
+    }
+
     /// `run`'s own `KeyCode::Enter` arm, pulled out so a test can drive
     /// it directly rather than re-implementing the same selection match
     /// a second time (#582 review). An enabled `TextField`/`InputOtp`
@@ -538,6 +566,11 @@ impl Mikui {
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
             return;
         };
+
+        if let Selectable::Combobox(field) = selectable {
+            self.activate_combobox(field.node);
+            return;
+        }
 
         if let Selectable::Toggle(toggle) = selectable {
             if toggle.disabled {
@@ -615,6 +648,11 @@ impl Mikui {
         let Some(action_id) = selectable.on_activate() else {
             return;
         };
+        self.fire_action(action_id);
+        self.build_layout();
+    }
+
+    fn fire_action(&mut self, action_id: mikui_runtime::ActionId) {
         // Fire through `AppTree::fire_action` (not `ActionRegistry::fire`,
         // which cannot route a live *remote* action to the hook a binding
         // like mikui-c installs — see that method's docs; #562 follow-up),
@@ -628,12 +666,6 @@ impl Mikui {
         if ctx.is_dirty() {
             self.core.tree_mut().mark_dirty();
         }
-        // Re-walk the tree so any structural changes the action made
-        // (future scope — toggling child visibility, etc.) surface
-        // immediately rather than waiting for the next event. The cursor
-        // itself lives in `self.app`, not in the rebuilt `self.selectables`,
-        // so this refresh does not reset it.
-        self.build_layout();
     }
 
     /// Move the console's per-area scroll focus (#345) onto whichever
@@ -1398,6 +1430,7 @@ impl Mikui {
     /// safer than tracking whether the specific field being edited
     /// survived the rebuild at the same index.
     fn handle_resize(&mut self, size: (u16, u16)) {
+        self.cancel_combobox();
         self.toast.resized();
         self.app.set_last_terminal_size(size);
         self.build_layout_following(self.selected_resize_handle());
@@ -1440,6 +1473,7 @@ impl Mikui {
         // Open menu/dialog controls keep exclusive input and paint priority.
         if self.toast.mounted()
             && self.selectables.iter().any(|item| match item {
+                Selectable::Combobox(field) => field.open,
                 Selectable::AlertDialogTrigger(trigger) => trigger.open,
                 Selectable::ContextMenuTrigger(trigger) => trigger.open,
                 Selectable::Menubar(bar) => self
@@ -1464,9 +1498,18 @@ impl Mikui {
     ) -> std::io::Result<()> {
         let (width, height) = (usize::from(size.0), usize::from(size.1));
         let split_limit = size.1.saturating_sub(u16::from(interactive));
-        self.render_lines(&self.layout, CONTENT_START_ROW, split_limit, output)?;
+        self.render_lines(
+            &self.layout,
+            CONTENT_START_ROW,
+            split_limit,
+            combobox::root_columns(size.0),
+            output,
+        )?;
 
         if interactive {
+            if self.paint_combobox(output, size)? {
+                return Ok(());
+            }
             let focused = self
                 .selected_menubar()
                 .and_then(|id| self.menubars.visible(id));
@@ -1501,6 +1544,7 @@ impl Mikui {
         lines: &[Line],
         start: u16,
         split_limit: u16,
+        columns: u16,
         output: &mut dyn FrameOutput,
     ) -> std::io::Result<()> {
         let editing = self.editing;
@@ -1836,6 +1880,11 @@ impl Mikui {
                         )?;
                     }
                 }
+                Line::Combobox(index) => {
+                    if current_row < split_limit {
+                        self.paint_combobox_field(*index, current_row, columns, output)?;
+                    }
+                }
                 Line::Select(index) => {
                     if let Some(Selectable::Select(select)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -1902,7 +1951,7 @@ impl Mikui {
     ) -> std::io::Result<()> {
         let mut pane = crate::renderer::frame::PaneRow::new(columns);
         if let Some(line) = line {
-            self.render_lines(std::slice::from_ref(line), 0, 1, &mut pane)?;
+            self.render_lines(std::slice::from_ref(line), 0, 1, columns, &mut pane)?;
         }
         let visible = crate::renderer::visible_spans(&pane.spans, columns);
         let used: usize = visible
@@ -2152,6 +2201,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::SegmentedSelect(_)
         | Line::RadioGroup(_)
         | Line::Tabs(_)
+        | Line::Combobox(_)
         | Line::Select(_)
         | Line::Textarea(_, _)
         | Line::ScrollIndicator { .. }
