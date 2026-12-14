@@ -278,6 +278,9 @@ async function run() {
       if (release) await press('mouseReleased',x,y);
       return {x,y};
     };
+    const nextTask = () => send('Runtime.evaluate', {
+      expression: 'new Promise(resolve => setTimeout(resolve, 0))', awaitPromise: true,
+    });
     for (const mode of ['open', 'closed']) {
       await evaluate(`window.shadowHost=document.createElement('div');
         document.querySelector('#after').after(shadowHost);
@@ -339,8 +342,57 @@ async function run() {
           return {x:r.x+10,y:r.y+10};
         })()`);
         await press('mousePressed',x,y);
-        assert(await evaluate('shadowMenu.hidden'), 'host padding dismisses without a focus change');
+        await until(() => evaluate('shadowMenu.hidden'), 'host padding dismisses without a focus change');
         await press('mouseReleased',x,y);
+        await evaluate('shadowHost.onpointerdown=null');
+
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        await evaluate(`window.stoppedHostPress=false;
+          window.stopHost=e=>{
+            e.preventDefault();
+            e.stopPropagation();
+            stoppedHostPress=e.isTrusted && e.defaultPrevented && e.cancelBubble &&
+              e.target===shadowHost && shadow.elementFromPoint(e.clientX,e.clientY)===shadowHost;
+          };
+          shadowHost.addEventListener('pointerdown',stopHost,true)`);
+        const row = await shadowPress('shadowRow', false);
+        await nextTask();
+        assert(await evaluate('!shadowMenu.hidden'), 'stopped internal press still waits for click');
+        await press('mouseReleased',row.x,row.y);
+        assert.equal(await evaluate('shadowMount.dataset.commandCount'), '3');
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        await press('mousePressed',x,y);
+        assert(await evaluate('stoppedHostPress'), 'trusted press directly on exposed padding is stopped in capture');
+        await until(() => evaluate('shadowMenu.hidden'), 'stopped host press dismisses before release');
+        await press('mouseReleased',x,y);
+        assert.equal(await evaluate('shadowMount.dataset.commandCount'), '3');
+
+        // A host handler can replace the popup before the pending task runs.
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        await evaluate(`window.reopenOnPress=()=>{shadowTrigger.click();shadowTrigger.click()};
+          shadowHost.addEventListener('pointerdown',reopenOnPress,true)`);
+        await press('mousePressed',x,y);
+        await nextTask();
+        assert(await evaluate('!shadowMenu.hidden'), 'old press cannot dismiss a reopened popup');
+        await press('mouseReleased',x,y);
+        await evaluate("shadowHost.removeEventListener('pointerdown',reopenOnPress,true)");
+
+        // Dispose inside host capture, before the pending dismissal can run.
+        await evaluate(`window.disposeOnPress=()=>recipe.unmount_menubar(shadowBar);
+          shadowHost.addEventListener('pointerdown',disposeOnPress,true)`);
+        await press('mousePressed',x,y);
+        await nextTask();
+        assert(await evaluate('!shadowBar.isConnected && !shadowMenu.hidden'), 'no late dismissal on retained DOM');
+        await press('mouseReleased',x,y);
+        await evaluate(`shadowHost.removeEventListener('pointerdown',disposeOnPress,true);
+          shadowHost.removeEventListener('pointerdown',stopHost,true);
+          shadowBar=recipe.mount_menubar(shadowMount);
+          shadowTrigger=shadowBar.querySelector('.mikui-menubar-trigger');
+          shadowMenu=shadowBar.querySelector('[role=menu]')`);
+        checks.push('stopped closed-host capture preserves commands, dismisses on padding and cancels on disposal');
       }
       // Dispose directly after an internal press, with root listeners still installed.
       await shadowPress('shadowTrigger');
