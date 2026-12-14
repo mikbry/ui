@@ -317,7 +317,7 @@ export async function checkDrawer({ evaluate, send, key, focus, active }) {
   assert(await active(drawerTrigger));
   await mouse('mouseReleased', outside);
   assert(await modal('bottom'), 'the same gesture leaves the Drawer open');
-  await evaluate('recipe.unmount_menubar(drawerBar)');
+  await evaluate('recipe.unmount_popup(drawerBar)');
   await mouse('mousePressed', outside);
   await mouse('mouseReleased', outside);
   assert.equal(await stack(), 0, 'backdrop press dismisses');

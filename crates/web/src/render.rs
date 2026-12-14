@@ -46,6 +46,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
+mod combobox;
 mod menubar;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
@@ -738,6 +739,11 @@ fn render_node(
         }
         NodeKind::Custom { type_name, props } if type_name == "select" => {
             render_select(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::combobox::TYPE_NAME =>
+        {
+            combobox::render(document, id, props, node.class.raw(), owner)?
         }
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::menubar::TYPE_NAME =>
