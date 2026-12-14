@@ -43,15 +43,13 @@
 //!   `MouseInput` release stay `Consumed` for the rest of the gesture, even
 //!   after the cursor has left the control's rect (the standard
 //!   press-to-arm drag contract, generalized from [`crate::pointer`]).
-//! - **Escape closes the topmost open dialog before anything else observes
-//!   the key** — [`InputRouter::push_modal`] / [`InputRouter::pop_modal`]
-//!   track open dialogs; `route` checks the modal stack first and reports
-//!   `Consumed` (popping the top) before falling through to pointer-cancel
-//!   or text-blur.
+//! - **Escape gives active AppKit composition the first chance to cancel.**
+//!   Otherwise, Escape closes the topmost open dialog and reports
+//!   `Consumed` before falling through to pointer-cancel or text-blur.
 //! - **A focused text field swallows WASD/arrow keys and other
 //!   control-bound keys while composing** — while
-//!   [`InputRouter::focus_text`] is active, every non-Escape key event is
-//!   `Consumed` unconditionally.
+//!   [`InputRouter::focus_text`] is active, ordinary keys are `Consumed`.
+//!   The owned AppKit adapter leaves Command shortcuts to the host.
 //! - **Backdrop click closes the topmost open dialog; a click on the
 //!   dialog's own (otherwise inert) interior does not** (#188) —
 //!   [`InputRouter::push_modal`] carries the dialog's panel rect and the
@@ -305,6 +303,8 @@ pub struct InputRouter {
     /// Node currently claiming all keyboard input, e.g. a composing text
     /// field (#185). `Some` makes every non-Escape key event `Consumed`.
     text_focus: Option<NodeId>,
+    #[cfg(target_os = "macos")]
+    appkit_text_focus: Option<mikui_native::appkit::AppKitTextFocus>,
     /// Node the Tab focus-trap cycle currently sits on within the topmost
     /// open modal (#188). `None` means "nothing focused yet in this
     /// dialog" — the next Tab lands on the first focusable entry inside
@@ -544,7 +544,7 @@ impl InputRouter {
             .text_focus
             .is_some_and(|focus| dropped.contains(&focus))
         {
-            self.text_focus = None;
+            self.blur_text();
         }
         // Review, this round: `OverlayStack::push` now replaces an
         // existing entry for the same node in place (round 5's dedup
@@ -760,7 +760,7 @@ impl InputRouter {
             self.pointer.cancel();
         }
         if self.text_focus.is_some_and(|focus| owned.contains(&focus)) {
-            self.text_focus = None;
+            self.blur_text();
         }
     }
 
@@ -1121,13 +1121,23 @@ impl InputRouter {
     /// Claim all keyboard input for `node` (e.g. a text field gaining
     /// focus and entering composition).
     pub fn focus_text(&mut self, node: NodeId) {
-        self.text_focus = Some(node);
+        self.set_text_focus(Some(node));
     }
 
     /// Release the keyboard-input claim. Call on blur (Tab away, click
     /// elsewhere, programmatic blur).
     pub fn blur_text(&mut self) {
-        self.text_focus = None;
+        self.set_text_focus(None);
+    }
+
+    fn set_text_focus(&mut self, node: Option<NodeId>) {
+        if self.text_focus != node {
+            #[cfg(target_os = "macos")]
+            {
+                self.appkit_text_focus = None;
+            }
+            self.text_focus = node;
+        }
     }
 
     pub fn is_text_focused(&self) -> bool {
@@ -1619,6 +1629,17 @@ impl InputRouter {
         repeat: bool,
         hit_entries: &[HitTestEntry],
     ) -> RouteOutcome {
+        self.route_keyboard_with_host_shortcut(key, pressed, repeat, hit_entries, false)
+    }
+
+    fn route_keyboard_with_host_shortcut(
+        &mut self,
+        key: RouterKey,
+        pressed: bool,
+        repeat: bool,
+        hit_entries: &[HitTestEntry],
+        host_shortcut: bool,
+    ) -> RouteOutcome {
         // Whatever the *previous* event's dismissals a caller never
         // claimed are gone now — see `last_dismissed`'s doc on why this
         // event-granularity bound replaces the old single-slot one. This
@@ -1642,7 +1663,9 @@ impl InputRouter {
                     return RouteOutcome::from_consumed(decision.is_consumed());
                 }
             }
-            let decision = if repeat && self.top_owned_modal().is_some() {
+            let decision = if host_shortcut {
+                Routed::Ignored
+            } else if repeat && self.top_owned_modal().is_some() {
                 Routed::Consumed
             } else {
                 self.decide_key_press(&key, hit_entries)
@@ -1925,7 +1948,8 @@ impl InputRouter {
         }
     }
 
-    /// Dialog/overlay precedence: the topmost open modal or overlay
+    /// AppKit composition handles Escape before a dialog or overlay.
+    /// Otherwise, the topmost open modal or overlay
     /// consumes Escape before anything else — including a simultaneously
     /// in-flight pointer drag or text focus — observes it
     /// ([`mikui_core::overlay::OverlayStack::escape_target`], #271). An
@@ -1939,6 +1963,15 @@ impl InputRouter {
     /// release can't resurrect it, then fall through to the host once
     /// that's done — e.g. the host's own pause menu.
     fn decide_escape_press(&mut self, hit_entries: &[HitTestEntry]) -> bool {
+        #[cfg(target_os = "macos")]
+        if self
+            .appkit_text_focus
+            .as_ref()
+            .is_some_and(|focus| focus.is_composing())
+        {
+            // The original event still goes through native dispatch.
+            return true;
+        }
         if self.top_owned_modal().is_some() {
             self.dismiss_owned_modal(
                 mikui_core::headless::DialogCloseRequest::Escape,
@@ -1975,7 +2008,8 @@ impl InputRouter {
             // `gesture_owned` — a still-held mouse button's remaining
             // motion/release stays mikui's (review P2#1).
             self.pointer.cancel();
-            let had_text_focus = self.text_focus.take().is_some();
+            let had_text_focus = self.is_text_focused();
+            self.blur_text();
             had_armed || had_text_focus
         }
     }

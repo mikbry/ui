@@ -22,5 +22,48 @@ click and drag capture on either side of the same hit boundary.
 The delivery sequence synchronizes the popover and updates the hit list even
 when Tab is ignored. It also claims Escape's typed Dialog dismissal before
 delivering key-up.
-The test leaves native dispatch and physical input alone. The interactive
+These snapshot checks leave native dispatch and physical input alone. The interactive
 host example is in the [AppKit surface probe](../../../../examples/appkit-surface-probe/README.md).
+
+## Owned text input
+
+Call `AppKitInputRouter::focus_text_input` when a mounted editor gains focus.
+Pass its current text, selection as UTF-8 bytes, and caret rectangle in
+top-left AppKit content points. Multiply layout coordinates by host UI zoom
+before supplying the caret. AppKit converts the rectangle to screen points
+using the window's current geometry.
+
+Continue routing the ingress snapshot and dispatching each original native
+event once. After dispatch, read `pending_text_edit`, apply it to the indicated
+node and acknowledge its version. The host can retry the same edit before
+acknowledging it. Render marked edits as previews, persist committed edits
+and restore the committed document on focus loss. `text_input().update`
+synchronizes host-side document edits and selections against the current
+version, and `set_caret` updates candidate geometry during composition.
+The host owns navigation commands, widget layout and editing policy.
+Use `blur_text_input` when the editor leaves focus, and keep calling
+`focus_lost` and `focus_gained` for the host's window focus transitions.
+
+The fixture uses the public router to test native responder installation and
+retry, direct focus transfer, blur and refocus, window deactivation and close,
+and late callbacks sent to retained views. It also exercises marked text,
+cancellation, commit-only input, candidate coordinates, versioned delivery
+and UTF-16 substring queries that intersect only part of a Unicode scalar.
+
+The key checks dispatch synthetic events through `NSWindow.sendEvent:` and
+compare the router's verdict with host callbacks and editor edits. A host
+press keeps its original responder across editor changes and blur, even if
+Command changes. Only the original editor generation can interpret repeats
+of its own press. After it retires, the window consumes repeats and the
+matching release even if the host becomes first responder. A fresh press
+of the same key starts a new sequence if the old release never arrives.
+
+Window resignation releases all held host targets. Router focus loss and
+teardown release only targets belonging to that attachment. The fixture
+checks overlapping and unused routers, then exercises a host responder that
+calls back into the retiring editor from `dealloc`. Its attempted insertion
+must be ignored and its selection query must return `NSNotFound`.
+
+The fixture uses hidden windows and synthetic native input. Physical keyboard and
+IME candidate interaction, Retina display transitions, foreground host
+attachment, and physical Intel hardware remain manual checks under #676.

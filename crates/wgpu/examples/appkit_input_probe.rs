@@ -9,8 +9,13 @@ mod events;
 mod proof;
 
 #[cfg(target_os = "macos")]
+#[path = "appkit_input_probe/ime.rs"]
+mod ime;
+
+#[cfg(target_os = "macos")]
 fn main() {
     proof::run();
+    ime::run();
 }
 
 #[cfg(not(target_os = "macos"))]
