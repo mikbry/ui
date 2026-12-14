@@ -158,6 +158,8 @@ impl WgpuApp {
     }
 
     fn cancel_sidebar_gestures(&mut self) {
+        // Consume the release of an armed press so a click miss cannot clear restored focus.
+        self.sidebar_swallow_release |= self.pointer.armed().is_some();
         self.pointer.cancel();
         self.text_field_drag = None;
         self.text_field_click_gesture = None;
@@ -584,6 +586,46 @@ mod tests {
         app.rebuild_scene_from_tree();
         click(&mut app, background);
         assert_eq!(background_calls.get(), 1);
+    }
+
+    #[test]
+    fn resize_to_closed_drawer_consumes_a_cancelled_alert_dialog_pointer_release() {
+        let Fixture {
+            mut app,
+            trigger,
+            panel,
+            alert,
+            background,
+            background_calls,
+            cancel_calls,
+            action_calls,
+            ..
+        } = fixture_with_navigation(SidebarSide::Left, 768.0, true, false, true);
+        click(&mut app, alert);
+        let action = {
+            let core = app.core().unwrap().borrow();
+            alert_dialog::action_button_id(core.tree(), alert).unwrap()
+        };
+        let point = rect(&app, action).unwrap().center();
+        assert!(app.handle_mouse_press(point, Instant::now()));
+        assert_eq!(app.pointer.armed(), Some(action));
+
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        assert!(!app.has_open_alert_dialog());
+        assert!(rect(&app, panel).is_none());
+        assert_eq!(app.pointer.armed(), None);
+        assert_eq!(app.focused_node, Some(trigger));
+
+        let needs_redraw = app.handle_mouse_release(point);
+        assert_eq!(app.focused_node, Some(trigger));
+        assert!(!needs_redraw);
+        assert_eq!(cancel_calls.get(), 0);
+        assert_eq!(action_calls.get(), 0);
+        assert_eq!(background_calls.get(), 0);
+
+        click(&mut app, background);
+        assert_eq!(background_calls.get(), 1);
+        assert_eq!(app.focused_node, None);
     }
 
     #[test]
