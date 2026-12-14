@@ -26,6 +26,20 @@ fn text_field_examples() -> View {
     fields
 }
 
+#[cfg(any(feature = "web", feature = "console"))]
+pub fn spinner_preview() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Feedback").variant(TextVariant::Heading2))
+        .child(Text::new("Spinner").variant(TextVariant::Label))
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("text-muted-foreground"),
+        )
+}
+
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
 }
@@ -36,10 +50,13 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        match section {
+        let previews = match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
-        }
+        };
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
+        previews
     }
 }
 

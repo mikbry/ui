@@ -370,6 +370,7 @@ cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
+cargo run -p components -- spinner
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
@@ -393,6 +394,7 @@ showcase. The `--data-table` shortcut opens the same preview directly.
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --spinner
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

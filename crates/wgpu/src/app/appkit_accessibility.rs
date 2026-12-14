@@ -546,6 +546,11 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (_, AccessRole::Status)
+                if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
+            {
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
             (NodeKind::TextField(_), AccessRole::TextField) => AccessibilityRole::StaticText,
             (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
@@ -566,13 +571,17 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks, checkboxes and text fields to their nearest published group.
+        // Lift menu bars, landmarks, checkboxes, text fields and statuses
+        // to their nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
         if menu_bar
             || matches!(
                 node.role,
-                AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::TextField
+                AccessRole::Navigation
+                    | AccessRole::Checkbox(_)
+                    | AccessRole::TextField
+                    | AccessRole::Status
             )
         {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
@@ -957,6 +966,35 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn spinner_publishes_a_passive_name_beside_a_scroll_area_editor() {
+        use mikui_core::components::{ScrollArea, Spinner, TextField};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(Spinner::new().label("Saving changes"))
+                .child(TextField::new("Jo").placeholder("Name")),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [status, editor] = frame.nodes.as_slice() else {
+            panic!("{:?}", frame.nodes)
+        };
+        assert_eq!(status.name.as_deref(), Some("Saving changes"));
+        assert_eq!(status.role, AccessibilityRole::StaticText);
+        assert!(!status.focusable && !status.pressable);
+        assert!(!frame.values.contains_key(&status.id));
+        assert!(editor.focusable && !editor.pressable);
+        assert_eq!(
+            frame.values[&editor.id],
+            AccessibilityValue::TextField("Jo".into())
+        );
     }
 
     #[test]

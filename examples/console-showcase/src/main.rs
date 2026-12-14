@@ -7,6 +7,14 @@ mod toast;
 use showcase_common::create_showcase_ui_with_section;
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--spinner") {
+        return mikui::Mikui::new()
+            .and_then(|app| {
+                app.child(mikui::ScrollArea::new().child(showcase_common::spinner_preview()))
+                    .run_retained()
+            })
+            .map_err(std::io::Error::other);
+    }
     if std::env::args().nth(1).as_deref() == Some("--data-table") {
         return data_table::run();
     }

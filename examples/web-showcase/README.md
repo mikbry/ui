@@ -29,6 +29,18 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Spinner
+
+The **Feedback** card shows the default loading status and a muted
+“Saving changes” indicator. After building the showcase, run the Chrome
+check from the repository root. It checks the accessibility tree, compares
+rendered frames, switches the system motion preference and verifies that
+hiding or removing the indicators cancels both animations.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --spinner
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.

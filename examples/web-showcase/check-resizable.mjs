@@ -101,6 +101,12 @@ async function run() {
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
       return;
     }
+    if (process.argv.includes('--spinner')) {
+      const { checkSpinner } = await import('./check-spinner.mjs');
+      await checkSpinner({ send, evaluate, origin });
+      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+      return;
+    }
     // Register before the showcase constructs its own window capture listeners.
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `
       window.addEventListener('gotpointercapture', event => {
