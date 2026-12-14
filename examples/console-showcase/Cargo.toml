@@ -8,5 +8,6 @@ license.workspace = true
 [dependencies]
 showcase-common = { path = "../showcase-common", features = ["console"] }
 mikui = { path = "../../crates/mikui", features = ["console"] }
+crossterm.workspace = true
 mikui-console = { path = "../../crates/console" }
-crossterm = { workspace = true }
+mikui-runtime = { path = "../../crates/runtime" }

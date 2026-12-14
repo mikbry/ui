@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 use mikui_core::components::Mikui;
-use mikui_core::headless::{NavigationItem, NavigationLayout, NavigationMenu};
+use mikui_core::headless::{
+    NavigationItem, NavigationLayout, NavigationMenu, PanelLimits, Resizable, ResizableOrientation,
+};
 use mikui_runtime::ButtonVariant;
 
 use super::*;
@@ -118,6 +120,50 @@ impl Fixture {
         self.app.handle_mouse_release(point);
         self.app.update_frame();
     }
+}
+
+#[test]
+fn navigation_menu_and_resizable_share_tab_order() {
+    let mut f = Fixture::new(false, "");
+    let parent = f
+        .app
+        .core()
+        .unwrap()
+        .borrow()
+        .tree()
+        .get(f.menu)
+        .unwrap()
+        .parent
+        .unwrap();
+    let limits = PanelLimits {
+        min: 20.0,
+        max: 80.0,
+    };
+    let divider = f
+        .app
+        .mount_resizable(
+            parent,
+            "h-24",
+            Resizable::new(ResizableOrientation::Horizontal, 50.0, limits, limits).unwrap(),
+            false,
+            |_, _, _, _| {},
+        )
+        .unwrap();
+    f.app.update_frame();
+
+    f.tab(false, f.before);
+    f.tab(false, f.trigger);
+    f.key(KeyCode::ArrowDown);
+    assert_eq!(
+        f.app.focus_order(),
+        [f.before, f.trigger, f.first, f.second, f.direct, f.after, divider]
+    );
+    f.tab(false, f.second);
+    f.tab(false, f.direct);
+    f.tab(false, f.after);
+    f.tab(false, divider);
+    f.tab(true, f.after);
+    assert!(f.hit(f.first).is_none());
 }
 
 #[test]

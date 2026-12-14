@@ -289,6 +289,8 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
     navigation_geometry: [bool; 2],
@@ -300,6 +302,8 @@ pub struct WgpuRendererRegistry {
 impl WgpuRendererRegistry {
     pub fn new() -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
             navigation_geometry: [false; 2],
