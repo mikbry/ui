@@ -1,0 +1,80 @@
+use super::{AppTree, CornerRadii, NodeKind, Rect};
+use mikui_runtime::Node;
+
+/// Derived from the current layout so hiding or removing a sibling also
+/// changes the silhouette used for picking.
+#[derive(Default)]
+pub(super) struct Edges {
+    vertical: bool,
+    before: bool,
+    after: bool,
+}
+
+impl Edges {
+    pub(super) fn for_button(
+        tree: &AppTree,
+        node: &Node,
+        layout: &mikui_layout::LayoutResult,
+    ) -> Self {
+        let Some(parent) = node.parent.and_then(|id| tree.get(id)) else {
+            return Self::default();
+        };
+        if !matches!(&parent.kind, NodeKind::View(p) if p.button_group.is_some()) {
+            return Self::default();
+        }
+        let visible = |id: &&mikui_runtime::NodeId| layout.get(**id).is_some();
+        Self {
+            vertical: parent.resolved.flex_column,
+            before: parent.children.iter().find(visible) != Some(&node.id),
+            after: parent.children.iter().rfind(visible) != Some(&node.id),
+        }
+    }
+
+    pub(super) fn radii(&self, radius: f32) -> CornerRadii {
+        let start = if self.before { 0.0 } else { radius };
+        let end = if self.after { 0.0 } else { radius };
+        CornerRadii {
+            top_left: start,
+            top_right: if self.vertical { start } else { end },
+            bottom_left: if self.vertical { end } else { start },
+            bottom_right: end,
+        }
+    }
+
+    /// Move the leading stroke outside the clip. The preceding button
+    /// already owns the seam, and a Quad has one uniform stroke width.
+    pub(super) fn chrome(&self, mut rect: Rect, stroke: f32) -> Rect {
+        if self.before {
+            if self.vertical {
+                rect.origin.y -= stroke;
+                rect.size.height += stroke;
+            } else {
+                rect.origin.x -= stroke;
+                rect.size.width += stroke;
+            }
+        }
+        rect
+    }
+
+    /// A touch extension must never cover a neighbour or its divider.
+    pub(super) fn constrain(&self, rect: Rect, mut target: Rect) -> Rect {
+        if self.vertical {
+            if self.before {
+                target.size.height = target.height_end() - rect.origin.y;
+                target.origin.y = rect.origin.y;
+            }
+            if self.after {
+                target.size.height = rect.height_end() - target.origin.y;
+            }
+        } else {
+            if self.before {
+                target.size.width = target.width_end() - rect.origin.x;
+                target.origin.x = rect.origin.x;
+            }
+            if self.after {
+                target.size.width = rect.width_end() - target.origin.x;
+            }
+        }
+        target
+    }
+}
