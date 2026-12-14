@@ -1,8 +1,12 @@
 #![cfg(target_arch = "wasm32")]
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
 
 use mikui_core::components::{Combobox, Mikui};
+use mikui_runtime::AppTree;
 use mikui_web::render::{dispose_windowed_collections, render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
 use wasm_bindgen::{closure::Closure, JsCast};
@@ -11,7 +15,7 @@ use web_sys::{Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, Keyb
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-fn mount(app: Mikui) -> Element {
+fn render_detached(app: Mikui) -> (Element, Weak<RefCell<AppTree>>) {
     let (tree, _) = app.into_parts();
     let owner = Rc::new(RefCell::new(tree));
     let doc = document();
@@ -23,7 +27,12 @@ fn mount(app: Mikui) -> Element {
         &owner,
     )
     .unwrap();
-    doc.body().unwrap().append_child(&root).unwrap();
+    (root, Rc::downgrade(&owner))
+}
+
+fn mount(app: Mikui) -> Element {
+    let (root, _) = render_detached(app);
+    document().body().unwrap().append_child(&root).unwrap();
     root
 }
 
@@ -340,18 +349,22 @@ fn separate_mounts_have_unique_aria_ids_and_disabled_inputs_stay_closed() {
     dispose(second);
 }
 
-fn stopped_press(target: &Element) {
-    let stop = Closure::<dyn Fn(Event)>::new(|event: Event| event.stop_propagation());
-    target
-        .add_event_listener_with_callback("pointerdown", stop.as_ref().unchecked_ref())
-        .unwrap();
+fn press(target: &Element) -> bool {
     let pointer = web_sys::MouseEventInit::new();
     pointer.set_bubbles(true);
     pointer.set_composed(true);
     pointer.set_cancelable(true);
     let press =
         web_sys::MouseEvent::new_with_mouse_event_init_dict("pointerdown", &pointer).unwrap();
-    assert!(target.dispatch_event(&press).unwrap());
+    target.dispatch_event(&press).unwrap()
+}
+
+fn stopped_press(target: &Element) {
+    let stop = Closure::<dyn Fn(Event)>::new(|event: Event| event.stop_propagation());
+    target
+        .add_event_listener_with_callback("pointerdown", stop.as_ref().unchecked_ref())
+        .unwrap();
+    assert!(press(target));
     target
         .remove_event_listener_with_callback("pointerdown", stop.as_ref().unchecked_ref())
         .unwrap();
@@ -369,6 +382,45 @@ fn outside_press_dismisses_even_when_the_target_stops_propagation() {
     assert_closed(&input);
     assert_focused(&input);
     dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn document_presses_before_first_attachment_preserve_outside_dismissal() {
+    let (root, _) = render_detached(Mikui::new().child(Combobox::new("Fruit").item("Apple")));
+    let input = input(&root, "Fruit");
+    let body = document().body().unwrap();
+    stopped_press(&body);
+    stopped_press(&body);
+    body.append_child(&root).unwrap();
+    input.click();
+    assert_eq!(active(&input).as_deref(), Some("Apple"));
+    stopped_press(&body);
+    assert_closed(&input);
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn a_press_after_removal_retires_the_document_listener() {
+    let root = mount(Mikui::new().child(Combobox::new("Fruit").item("Apple")));
+    let input = input(&root, "Fruit");
+    input.click();
+    root.remove();
+    let body = document().body().unwrap();
+    stopped_press(&body);
+    // Reattaching the old DOM must not revive the retired listener.
+    body.append_child(&root).unwrap();
+    stopped_press(&body);
+    assert_eq!(active(&input).as_deref(), Some("Apple"));
+    dispose(root);
+}
+
+#[wasm_bindgen_test]
+fn disposing_a_never_attached_combobox_releases_its_tree() {
+    let (root, weak) = render_detached(Mikui::new().child(Combobox::new("Fruit").item("Apple")));
+    stopped_press(&document().body().unwrap());
+    assert!(weak.upgrade().is_some());
+    dispose(root);
+    assert!(weak.upgrade().is_none());
 }
 
 #[wasm_bindgen_test]
@@ -403,6 +455,72 @@ fn inside_pointer_events_survive_closed_shadow_retargeting() {
         input.get_attribute("aria-expanded").as_deref(),
         Some("false")
     );
+    dispose(root);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn closed_shadow_host_padding_dismisses_but_bubbling_inside_presses_do_not() {
+    let doc = document();
+    let host = doc.create_element("div").unwrap();
+    host.set_attribute("style", "padding: 20px").unwrap();
+    doc.body().unwrap().append_child(&host).unwrap();
+    let shadow = host
+        .attach_shadow(&web_sys::ShadowRootInit::new(
+            web_sys::ShadowRootMode::Closed,
+        ))
+        .unwrap();
+    let (root, owner) = render_detached(Mikui::new().child(Combobox::new("Inside").item("One")));
+    shadow.append_child(&root).unwrap();
+    let input = input(&root, "Inside");
+    input.click();
+    assert!(press(&input));
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+    stopped_press(&host);
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    // Repeat across two closed boundaries, then dispose just the control
+    // with its temporary host and shadow listeners still installed.
+    let inner = doc.create_element("div").unwrap();
+    shadow.append_child(&inner).unwrap();
+    inner
+        .attach_shadow(&web_sys::ShadowRootInit::new(
+            web_sys::ShadowRootMode::Closed,
+        ))
+        .unwrap()
+        .append_child(&root)
+        .unwrap();
+    input.click();
+    assert!(press(&input));
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("true")
+    );
+    let stop = Closure::<dyn Fn(Event)>::new(|event: Event| {
+        event.prevent_default();
+        event.stop_propagation();
+    });
+    let callback = stop.as_ref().unchecked_ref();
+    inner
+        .add_event_listener_with_callback_and_bool("pointerdown", callback, true)
+        .unwrap();
+    assert!(!press(&inner));
+    inner
+        .remove_event_listener_with_callback_and_bool("pointerdown", callback, true)
+        .unwrap();
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    // Even a target removed by the host belongs to the disposed control.
+    input.remove();
+    dispose_windowed_collections(&find(&root, ".combobox"));
+    assert!(owner.upgrade().is_none());
     dispose(root);
     host.remove();
 }

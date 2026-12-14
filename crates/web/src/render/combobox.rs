@@ -6,12 +6,13 @@ use mikui_runtime::{AppTree, NodeId};
 use serde_json::Value;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
-    Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, KeyboardEvent, ShadowRoot,
+    Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, KeyboardEvent,
+    ShadowRoot, ShadowRootMode,
 };
 
 use super::{
-    add_self_detaching_capturing_document_listener, fire_action,
-    windowed::{keep_event_listener, AttachedListener},
+    ancestor_tree_roots, fire_action,
+    windowed::{listen_for_element, AttachedListener},
 };
 
 thread_local! {
@@ -28,6 +29,8 @@ struct Projection {
     empty: HtmlElement,
     status: Element,
     options: Vec<HtmlElement>,
+    was_connected: Cell<bool>,
+    outside_listener: Cell<Option<AttachedListener>>,
 }
 
 impl Projection {
@@ -112,6 +115,7 @@ impl Projection {
         if !self.root.is_connected() || self.input.disabled() {
             return;
         }
+        self.was_connected.set(true);
         let editing_continues =
             matches!(interaction, Interaction::Confirm | Interaction::Choose(_));
         let was_open = self.is_open();
@@ -164,6 +168,104 @@ impl Projection {
         self.interact(interaction);
     }
 
+    fn listen_outside(self: &Rc<Self>, document: &Document) -> Result<(), JsValue> {
+        // The local listeners own the projection. A document listener must
+        // never keep it alive after row, subtree or wrapper disposal.
+        let projection = Rc::downgrade(self);
+        let mut shadow_listeners = Vec::new();
+        let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            shadow_listeners.clear();
+            let Some(this) = projection.upgrade() else {
+                return;
+            };
+            // render_tree returns a detached wrapper. Only a disconnect
+            // after a live interaction or document press retires the listener.
+            if !this.root.is_connected() {
+                if this.was_connected.get() {
+                    this.outside_listener.take();
+                }
+                return;
+            }
+            this.was_connected.set(true);
+            if this.is_open() {
+                if let Err(error) = this.capture_press(&event, &mut shadow_listeners) {
+                    web_sys::console::error_1(&error);
+                }
+            }
+        });
+        self.outside_listener.set(Some(AttachedListener::capture(
+            document,
+            "pointerdown",
+            listener,
+        )?));
+        Ok(())
+    }
+
+    fn capture_press(
+        self: &Rc<Self>,
+        event: &Event,
+        listeners: &mut Vec<AttachedListener>,
+    ) -> Result<(), JsValue> {
+        let path = event.composed_path();
+        if path.includes(&self.root, 0) {
+            return Ok(());
+        }
+        // Resolve boundaries at dispatch, since an open control may move.
+        let origin = path.get(0);
+        let hidden = ancestor_tree_roots(&self.root)
+            .filter_map(|root| root.dyn_into::<ShadowRoot>().ok())
+            .find(|root| {
+                root.mode() == ShadowRootMode::Closed && root.host().is_same_node(origin.dyn_ref())
+            });
+        let Some(shadow) = hidden else {
+            self.interact(Interaction::Dismiss);
+            return Ok(());
+        };
+
+        // Shadow capture claims internal presses before the target can stop
+        // propagation. A direct press on host padding skips shadow capture,
+        // so only that press is still pending at the host on the way out.
+        let pending = Rc::new(RefCell::new(Some(event.clone())));
+        let host = shadow.host();
+        for (target, capture) in [
+            (shadow.as_ref(), true),
+            (host.as_ref(), true),
+            (host.as_ref(), false),
+        ] {
+            let shadow = shadow.clone();
+            let pending = Rc::clone(&pending);
+            let projection = Rc::downgrade(self);
+            let mut nested = Vec::new();
+            let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+                if pending.borrow().as_ref() != Some(&event) {
+                    return;
+                }
+                let in_shadow = event.current_target().as_ref() == Some(shadow.as_ref());
+                if capture && !in_shadow && !stopped_on_host(&shadow, &event) {
+                    return;
+                }
+                pending.take();
+                let Some(this) = projection.upgrade() else {
+                    return;
+                };
+                if in_shadow {
+                    if let Err(error) = this.capture_press(&event, &mut nested) {
+                        web_sys::console::error_1(&error);
+                    }
+                } else if this.is_open() {
+                    this.interact(Interaction::Dismiss);
+                }
+            });
+            listeners.push(AttachedListener::attach(
+                target,
+                "pointerdown",
+                capture,
+                listener,
+            )?);
+        }
+        Ok(())
+    }
+
     fn listen(
         self: &Rc<Self>,
         target: &EventTarget,
@@ -172,10 +274,26 @@ impl Projection {
     ) -> Result<(), JsValue> {
         let projection = Rc::clone(self);
         let listener = Closure::<dyn Fn(Event)>::new(move |event| handler(&projection, event));
-        target.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref())?;
-        keep_event_listener(target, name, listener);
-        Ok(())
+        listen_for_element(&self.root, target, name, false, listener)
     }
+}
+
+// A host capture handler can stop the event before either shadow capture
+// or host bubbling. Only in that case use native hit testing to distinguish
+// padding from retargeted content. Synthetic presses have no native hit.
+fn stopped_on_host(shadow: &ShadowRoot, event: &Event) -> bool {
+    if !event.cancel_bubble() {
+        return false;
+    }
+    let Some(pointer) = event
+        .dyn_ref::<web_sys::MouseEvent>()
+        .filter(|e| e.is_trusted())
+    else {
+        return true;
+    };
+    shadow
+        .element_from_point(pointer.client_x() as f32, pointer.client_y() as f32)
+        .is_none_or(|hit| hit == shadow.host())
 }
 
 pub(super) fn render(
@@ -252,6 +370,8 @@ pub(super) fn render(
         empty,
         status,
         options,
+        was_connected: Cell::new(false),
+        outside_listener: Cell::new(None),
     });
     projection.sync(&snapshot)?;
     if snapshot.disabled {
@@ -293,38 +413,6 @@ pub(super) fn render(
             })?;
         }
     }
-    // A closed shadow tree exposes only its host at document capture. Follow
-    // the path through each such boundary before the press reaches its target.
-    // Resolve the roots at dispatch because render_tree returns a detached tree.
-    let mut shadow_listeners = Vec::new();
-    add_self_detaching_capturing_document_listener(
-        document,
-        "pointerdown",
-        root.clone(),
-        move |event: &Event| {
-            shadow_listeners.clear();
-            if !projection.is_open() {
-                return;
-            }
-            let path = event.composed_path();
-            let mut inside = projection.root.clone();
-            while !path.includes(&inside, 0) {
-                let Ok(shadow) = inside.get_root_node().dyn_into::<ShadowRoot>() else {
-                    projection.interact(Interaction::Dismiss);
-                    return;
-                };
-                let this = Rc::clone(&projection);
-                let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
-                    if this.is_open() && !event.composed_path().includes(&inside, 0) {
-                        this.interact(Interaction::Dismiss);
-                    }
-                });
-                if let Ok(listener) = AttachedListener::capture(&shadow, "pointerdown", listener) {
-                    shadow_listeners.push(listener);
-                }
-                inside = shadow.host();
-            }
-        },
-    )?;
+    projection.listen_outside(document)?;
     Ok(root)
 }
