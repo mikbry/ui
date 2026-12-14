@@ -62,6 +62,25 @@ impl<'a> Surface<'a> {
         }
     }
 
+    fn owner(&mut self, app: WgpuApp) -> AppKitAccessibility<'a> {
+        #[cfg(feature = "slug")]
+        let app = {
+            use std::sync::Arc;
+            let data =
+                include_bytes!("../../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+            let mut fonts = mikui_wgpu::CompositeTextSystem::new();
+            let font = fonts
+                .register_sfnt_face(Arc::from(data.as_slice()), 0)
+                .expect("Lato Regular");
+            let mut app = app;
+            app.set_text_system(Arc::new(fonts));
+            app.set_slug_font_id(Some(font));
+            self.renderer.set_slug_font(Some(font));
+            app
+        };
+        AppKitAccessibility::new(self.window, app)
+    }
+
     fn present(&mut self, app: &WgpuApp) -> bool {
         let extent = self
             .window
@@ -138,8 +157,9 @@ pub(super) fn run() {
         eprintln!("usage: accessibility [--enable | --smoke]");
         std::process::exit(2);
     }
+    let smoke = args.iter().any(|arg| arg == "--smoke");
     let _pool = native::Pool::new();
-    let application = native::Application::launch();
+    let application = native::Application::launch(smoke);
     let window = AppKitWindow::new("Owned WGPU accessibility", [120.0, 120.0], [480.0, 300.0]);
     let mut surface = Surface::new(&window);
     let (tree, button) = tree("Count: 0");
@@ -165,11 +185,11 @@ pub(super) fn run() {
         });
         tree.set_button_props(button, "Count: 0", ButtonVariant::Primary, Some(action));
     }
-    let mut owner = AppKitAccessibility::new(&window, app);
+    let mut owner = surface.owner(app);
     window.show();
     application.activate();
 
-    if args.iter().any(|arg| arg == "--smoke") {
+    if smoke {
         smoke::exercise(
             &application,
             &window,

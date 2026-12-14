@@ -4,18 +4,18 @@ use std::cell::Cell;
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 
-type Id = *mut c_void;
-type Sel = *const c_void;
+pub(super) type Id = *mut c_void;
+pub(super) type Sel = *const c_void;
 #[cfg(target_arch = "aarch64")]
-type Bool = bool;
+pub(super) type Bool = bool;
 #[cfg(target_arch = "x86_64")]
-type Bool = i8;
+pub(super) type Bool = i8;
 
 #[link(name = "objc")]
 extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
-    fn sel_registerName(name: *const c_char) -> Sel;
-    fn objc_msgSend();
+    pub(super) fn objc_getClass(name: *const c_char) -> Id;
+    pub(super) fn sel_registerName(name: *const c_char) -> Sel;
+    pub(super) fn objc_msgSend();
     fn object_getClass(object: Id) -> Id;
     fn object_setClass(object: Id, class: Id) -> Id;
     fn objc_allocateClassPair(class: Id, name: *const c_char, extra_bytes: usize) -> Id;
@@ -177,28 +177,41 @@ extern "C" fn scroll_position(_: Id, _: Sel) -> Point {
     Point { x: 12.5, y: 285.75 }
 }
 
-struct ScopedSubclass {
+pub(super) struct ScopedSubclass {
     object: Id,
     base: Id,
     subclass: Id,
 }
 
+pub(super) unsafe fn register_subclass(
+    base: Id,
+    name: &CStr,
+    methods: &[(&CStr, *const c_void, &CStr)],
+) -> Id {
+    let subclass = objc_allocateClassPair(base, name.as_ptr(), 0);
+    assert!(!subclass.is_null());
+    for &(name, method, types) in methods {
+        assert!(
+            class_addMethod(
+                subclass,
+                sel_registerName(name.as_ptr()),
+                method,
+                types.as_ptr()
+            ) != false as Bool
+        );
+    }
+    objc_registerClassPair(subclass);
+    subclass
+}
+
 impl ScopedSubclass {
-    unsafe fn new(object: Id, name: &CStr, methods: &[(&CStr, *const c_void, &CStr)]) -> Self {
+    pub(super) unsafe fn new(
+        object: Id,
+        name: &CStr,
+        methods: &[(&CStr, *const c_void, &CStr)],
+    ) -> Self {
         let base = object_getClass(object);
-        let subclass = objc_allocateClassPair(base, name.as_ptr(), 0);
-        assert!(!subclass.is_null());
-        for &(name, method, types) in methods {
-            assert!(
-                class_addMethod(
-                    subclass,
-                    sel_registerName(name.as_ptr()),
-                    method,
-                    types.as_ptr()
-                ) != false as Bool
-            );
-        }
-        objc_registerClassPair(subclass);
+        let subclass = register_subclass(base, name, methods);
         object_setClass(object, subclass);
         Self {
             object,
@@ -287,15 +300,15 @@ pub(super) fn key(
     }
 }
 
-unsafe fn send0<R>(obj: Id, selector: &CStr) -> R {
+pub(super) unsafe fn send0<R>(obj: Id, selector: &CStr) -> R {
     let send: unsafe extern "C" fn(Id, Sel) -> R = std::mem::transmute(objc_msgSend as *const ());
     send(obj, sel_registerName(selector.as_ptr()))
 }
 
-struct Pool(Id);
+pub(super) struct Pool(Id);
 
 impl Pool {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(unsafe { send0(objc_getClass(c"NSAutoreleasePool".as_ptr()), c"new") })
     }
 }
@@ -304,4 +317,10 @@ impl Drop for Pool {
     fn drop(&mut self) {
         unsafe { send0::<()>(self.0, c"drain") }
     }
+}
+
+pub(super) unsafe fn send1<A, R>(obj: Id, selector: &CStr, arg: A) -> R {
+    let send: unsafe extern "C" fn(Id, Sel, A) -> R =
+        std::mem::transmute(objc_msgSend as *const ());
+    send(obj, sel_registerName(selector.as_ptr()), arg)
 }

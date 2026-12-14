@@ -34,7 +34,7 @@ unchanged failure. No lint allowances or unrelated GPU edits were made.
   body wheel behavior. Input records and screenshots are retained separately.
 
 The full Chrome product, executable name/hash, revision and launch flags are in
-[report.json](report.json). This is the complete Chrome application, not
+[report.json](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/report.json). This is the complete Chrome application, not
 `chrome-headless-shell`. The run used `--headless=new` with single-process and
 in-process GPU operation, disabled vsync/frame-rate limiting/site isolation,
 and the explicit `--inline-resources` mode. Actual HTML/CSS, reference bundle,
@@ -61,7 +61,7 @@ No package lock or upstream reference archive was modified.
 
 `cargo clippy --locked -p mikui-wgpu --all-features --all-targets -- -D warnings`
 reports the same existing dead-code and `chunks_exact_to_as_chunks` diagnostics
-as #787. See [the complete log](wgpu-all-features-clippy.log). WGPU source is
+as #787. See [the complete log](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/sheet-276/responsive/wgpu-all-features-clippy.log). WGPU source is
 identical to base `4feb8cfe`; the standard workspace and WGPU bitmap strict
 Clippy commands pass. Fixing this optional GPU-feature baseline is outside the
 owned DOM Sheet scope.
