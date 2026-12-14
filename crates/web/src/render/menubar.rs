@@ -19,6 +19,7 @@ use web_sys::{
 };
 
 use super::windowed::listen_for_element;
+use crate::{dialog::claim_popup_backdrop, utils::event_path};
 
 thread_local! { static NEXT_ID: Cell<u64> = const { Cell::new(0) }; }
 
@@ -125,10 +126,7 @@ impl Projection {
         root: &Element,
         event: &Event,
     ) -> Result<Option<MenubarSelection>, JsValue> {
-        let node = event
-            .target()
-            .and_then(|target| target.dyn_into::<Node>().ok());
-        let target = node.as_ref().and_then(|node| self.target(node));
+        let target = event_path(event).find_map(|node| self.target(&node));
         let mut selected = None;
         let focus = match event.type_().as_str() {
             "keydown" => {
@@ -236,12 +234,13 @@ impl Projection {
                     return Ok(None);
                 }
                 if self.model.open_menu().is_none()
-                    || node.as_ref().is_some_and(|node| root.contains(Some(node)))
+                    || event_path(event).any(|node| node.is_same_node(Some(root)))
                 {
                     return Ok(None);
                 }
+                let backdrop = claim_popup_backdrop(event, root);
                 self.model.close();
-                false
+                backdrop
             }
             "blur" => {
                 if self.model.open_menu().is_none() {

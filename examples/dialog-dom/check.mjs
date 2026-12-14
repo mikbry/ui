@@ -223,6 +223,77 @@ async function run() {
     await escape();
     checks.push('trusted secondary/interior/outside pointer geometry, gesture swallowing through reentry, no click-through');
 
+    await evaluate(`window.modalBar=recipe.mount_menubar(document.querySelector('#content-0'));
+      window.modalMenu=modalBar.querySelector('[role=menu]');
+      recipe.open(0)`);
+    const modalTrigger = '#content-0 .mikui-menubar-trigger';
+    await click(modalTrigger);
+    assert(await evaluate('!modalMenu.hidden'));
+    await click('#ordinary');
+    assert(await evaluate('modalMenu.hidden'));
+    assert(await active('#ordinary'), 'ordinary controls retain outside-press focus');
+    await click(modalTrigger);
+    assert(await evaluate('!modalMenu.hidden'));
+    await evaluate('gestures.length=0');
+    const beforeMenubarBackdrop = await reasons();
+    await press('mousePressed');
+    assert(await opened(0), 'first backdrop press leaves the containing Dialog open');
+    assert(await evaluate('modalMenu.hidden'), 'first backdrop press dismisses the Menubar popup');
+    assert(await active(modalTrigger), 'backdrop dismissal restores the Menubar trigger');
+    await press('mouseReleased');
+    assert(await opened(0), 'the rest of the same gesture leaves the Dialog open');
+    assert.equal(await reasons(), beforeMenubarBackdrop);
+    await until(() => evaluate(`gestures.some(e=>e.type==='pointerup'&&e.trusted&&e.prevented)`),
+      'trusted Menubar backdrop release stays owned');
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(!await opened(0), 'a fresh backdrop press closes the Dialog');
+    assert.equal(await reasons(), beforeMenubarBackdrop + ',outside');
+    await evaluate('recipe.unmount_menubar(modalBar)');
+    checks.push('Menubar in Dialog dismisses only the popup on the first trusted backdrop gesture');
+
+    await evaluate(`window.shadowHost=document.createElement('div');
+      document.body.insertBefore(shadowHost,document.querySelector('#before'));
+      window.shadow=shadowHost.attachShadow({mode:'open'});
+      window.shadowMount=shadow.appendChild(document.createElement('div'));
+      window.shadowBar=recipe.mount_menubar(shadowMount);
+      window.shadowTrigger=shadowBar.querySelector('.mikui-menubar-trigger');
+      window.shadowMenu=shadowBar.querySelector('[role=menu]');
+      window.shadowRow=shadowMenu.querySelector('[role=menuitem]');
+      window.shadowEvents=[];
+      for (const type of ['pointerdown','click']) document.addEventListener(type,e=>{
+        if(e.target===shadowHost) shadowEvents.push({type,trusted:e.isTrusted,row:e.composedPath()[0]===shadowRow});
+      },true)`);
+    const shadowPress = async (target, release = true) => {
+      const {x, y, hit} = await evaluate(`(() => {
+        const r=${target}.getBoundingClientRect();
+        const x=r.x+r.width/2,y=r.y+r.height/2;
+        return {x,y,hit:shadow.elementFromPoint(x,y)===${target}};
+      })()`);
+      assert(hit, `${target} is reachable in the shadow root`);
+      await press('mousePressed',x,y);
+      if (release) await press('mouseReleased',x,y);
+      return {x,y};
+    };
+    await shadowPress('shadowTrigger');
+    assert(await evaluate('!shadowMenu.hidden && shadow.activeElement===shadowRow'));
+    const shadowPoint = await shadowPress('shadowRow', false);
+    assert(await evaluate('!shadowMenu.hidden'), 'retargeted pointerdown preserves the popup until click');
+    await press('mouseReleased',shadowPoint.x,shadowPoint.y);
+    assert.equal(await evaluate('shadowMount.dataset.commandCount'), '1');
+    assert(await evaluate('shadowMenu.hidden && shadow.activeElement===shadowTrigger'));
+    assert.deepEqual(await evaluate('shadowEvents.filter(e=>e.row)'), [
+      {type:'pointerdown',trusted:true,row:true},
+      {type:'click',trusted:true,row:true},
+    ]);
+    await shadowPress('shadowTrigger');
+    assert(await evaluate('!shadowMenu.hidden'));
+    await click('#before');
+    assert(await evaluate('shadowMenu.hidden'));
+    assert(await active('#before'), 'outside press still dismisses the shadow popup');
+    await evaluate('recipe.unmount_menubar(shadowBar);shadowHost.remove()');
+    checks.push('trusted shadow-root trigger and row activation, focus restoration and outside dismissal');
+
     for (const attr of ['disabled','aria-disabled','hidden','inert']) {
       await evaluate(`recipe.open_from(0,'alternate');document.querySelector('#alternate').setAttribute('${attr}','${attr==='aria-disabled'?'true':''}')`);
       await escape(); assert(!await opened(0)); assert(!await active('#alternate'),attr+' opener cannot retain focus');
