@@ -15,7 +15,7 @@ use mikui_core::components::{ToastPlacement, ToastViewport};
 use mikui_core::headless::toast::{ToastId, ToastStack, ToastTarget, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
 
-use crate::{components::toast_rows, PanelLayout, Point, Rect, Scene, Size, WgpuTheme};
+use crate::{components::toast_rows, HitRegion, PanelLayout, Point, Rect, Scene, Size, WgpuTheme};
 
 const ACTIVE_CAP: usize = 8;
 const VISIBLE_CAP: usize = 3;
@@ -29,14 +29,15 @@ pub struct WgpuToastStack {
     life: Arc<()>,
     stack: ToastStack,
     deadlines: Vec<(ToastId, Instant)>,
+    placement: ToastPlacement,
     layout: PanelLayout<ToastTarget>,
 }
 
 impl WgpuToastStack {
     /// Bind to a `ToastViewport` Custom node in the host tree.
     pub fn new(tree: &AppTree, mount: NodeId) -> Option<Self> {
-        ToastViewport::placement(tree, mount)?;
         Some(Self {
+            placement: ToastViewport::placement(tree, mount)?,
             mount,
             tree: tree.identity(),
             life: Arc::new(()),
@@ -69,6 +70,15 @@ impl WgpuToastStack {
             self.deadlines.push((id, deadline));
         }
         id
+    }
+
+    /// Capture a row action for later dispatch by [`crate::WgpuApp::apply_toast`].
+    /// Capture it while this stack owns the row, before queuing the action.
+    pub fn action(&self, target: ToastTarget) -> WgpuToastAction {
+        WgpuToastAction {
+            life: Arc::clone(&self.life),
+            target,
+        }
     }
 
     pub fn apply(&mut self, target: ToastTarget) -> bool {
@@ -119,6 +129,7 @@ impl WgpuToastStack {
             return;
         }
 
+        self.placement = placement;
         let width = (viewport.width - 2.0 * GUTTER).clamp(0.0, WIDTH);
         let height = (viewport.height - 2.0 * GUTTER).max(0.0);
         let region = Rect::new(
@@ -145,29 +156,41 @@ impl WgpuToastStack {
         self.layout.hit_regions.clear();
     }
 
-    pub(crate) fn hit(&self, cursor: Point) -> Option<ToastTarget> {
-        self.layout.hit(cursor).map(|hit| hit.target)
-    }
-}
-
-/// Keep the owner token alive across frames. Row IDs are local to one stack.
-#[derive(Debug)]
-pub(crate) struct ToastPress {
-    life: Arc<()>,
-    target: ToastTarget,
-}
-
-impl ToastPress {
-    pub(crate) fn new(stack: &WgpuToastStack, target: ToastTarget) -> Self {
-        Self {
-            life: Arc::clone(&stack.life),
-            target,
+    pub(crate) fn press(&self, hit: &HitRegion<ToastTarget>) -> ToastPress {
+        ToastPress {
+            action: self.action(hit.target),
+            rect: hit.rect,
+            placement: self.placement,
         }
     }
+}
 
-    pub(crate) fn matches(&self, stack: &WgpuToastStack, target: ToastTarget) -> bool {
-        self.target == target && Arc::ptr_eq(&self.life, &stack.life)
+/// A typed row action bound to the stack that issued it. Mount and row IDs
+/// can both recur after tree replacement. This token retains neither tree nor rows.
+#[derive(Clone, Debug)]
+pub struct WgpuToastAction {
+    life: Arc<()>,
+    pub(crate) target: ToastTarget,
+}
+
+impl WgpuToastAction {
+    pub(crate) fn belongs_to(&self, stack: &WgpuToastStack) -> bool {
+        Arc::ptr_eq(&self.life, &stack.life)
     }
+}
+
+impl PartialEq for WgpuToastAction {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target && Arc::ptr_eq(&self.life, &other.life)
+    }
+}
+
+/// A pointer gesture also depends on the geometry seen at press time.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ToastPress {
+    pub(crate) action: WgpuToastAction,
+    pub(crate) rect: Rect,
+    placement: ToastPlacement,
 }
 
 #[cfg(test)]

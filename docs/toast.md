@@ -57,24 +57,38 @@ nor the projections change timing based on reduced motion.
 Lower `ToastViewport` into the app tree and retain the returned `NodeId`.
 Call `WgpuApp::push_toast` on the owner thread once the tree borrow has ended.
 The first push binds a `WgpuToastStack` to that tree and node generation.
-An invalid mount returns `None`. Read the projection with `toast_stack(mount)`
-and dispatch host actions with `apply_toast(mount, target)`.
+An invalid mount returns `None`. Read the projection with `toast_stack(mount)`.
+Before queuing a host action, call `stack.action(target)` on that owner.
+Pass the returned `WgpuToastAction` to `app.apply_toast(action)` when the
+queue drains. Removal or tree replacement invalidates the action even if
+the replacement has the same mount and row IDs.
 
 ```rust,ignore
 let mount = ToastViewport::new(ToastPlacement::BottomRight)
     .lower_to_tree(core.tree_mut(), parent, &registry)?;
 let mut app = mikui_wgpu::Mikui::from_core(core)?.into_app();
 let deadline = Instant::now() + Duration::from_secs(4);
-app.push_toast(mount, ToastVariant::Success, "Changes saved", Some(deadline));
+let id = app.push_toast(mount, ToastVariant::Success, "Changes saved", Some(deadline)).unwrap();
+let action = app.toast_stack(mount).unwrap().action(ToastTarget::Dismiss(id));
+// Later, on the owner thread
+app.apply_toast(action);
 ```
 
 Rows float above the page outside scroll clips. The newest of up to eight
 active rows sits at the configured top-right or bottom-right edge. At most
 three rows paint. Overlapping mounts paint in first-use order. A primary
 click marks a row read, minimises or restores it, or dismisses it without
-moving keyboard or text focus. The press and release must match both owner
-and target. Active drags keep their capture. An open retained AlertDialog
-temporarily suppresses Toast paint and hits.
+moving keyboard or text focus. The press and release must match the owner,
+target, placement and bounds. Active drags keep their capture. An open
+retained AlertDialog suppresses Toast paint and hits and takes Escape
+even when it opens during a Toast press.
+
+The native window routes pointer input against the last successfully
+presented frame. Rebuilding the scene, skipping a frame or reconfiguring
+the surface leaves this coverage in place. A row that expired, moved or
+unmounted still blocks clicks through its old pixels until the next
+presentation. Only a hit that also matches the current layout can activate.
+A cancelled gesture consumes its release even after a replacement frame.
 
 The winit loop wakes at the earliest Toast, caret or HoverCard deadline.
 Embedded hosts drive expiry with `update_frame()`. Hidden viewports keep their

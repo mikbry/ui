@@ -2401,6 +2401,7 @@ impl WgpuApp {
         match outcome {
             RenderOutcome::Drawn => {
                 self.presented_frame_count += 1;
+                self.present_toasts();
                 self.first_paint_pending = false;
                 self.consume_resize_redraw_frame();
                 false
@@ -3375,7 +3376,7 @@ impl WgpuApp {
     /// outside winit itself.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_escape_press(&mut self) -> bool {
-        if self.toasts.cancel() {
+        if self.cancel_toast_on_escape() {
             return true;
         }
         if self.preedit.is_some() {

@@ -3,18 +3,23 @@
 use std::time::Instant;
 
 use mikui_core::components::{alert_dialog, ToastViewport};
-use mikui_core::headless::toast::{ToastId, ToastTarget, ToastVariant};
+use mikui_core::headless::toast::{ToastId, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 
 use super::WgpuApp;
-use crate::toast::{ToastPress, WgpuToastStack};
-use crate::{Point, Scene, WgpuTheme};
+use crate::toast::{ToastPress, WgpuToastAction, WgpuToastStack};
+use crate::{rect_contains, Point, Scene, WgpuTheme};
 
 #[derive(Default)]
 pub(super) struct RetainedToasts {
     // First use determines paint order. Hit test the same list in reverse.
     stacks: Vec<WgpuToastStack>,
+    // A rebuild can precede presentation by several events or skipped frames.
+    painted: Vec<ToastPress>,
+    presented: Vec<ToastPress>,
+    presented_scale: f64,
+    modal: bool,
     press: Option<Gesture>,
 }
 
@@ -45,30 +50,30 @@ impl RetainedToasts {
     }
 
     pub(super) fn paint(&mut self, tree: &AppTree, scene: &mut Scene, theme: &WgpuTheme) {
-        if self.stacks.is_empty() {
+        self.painted.clear();
+        if self.stacks.is_empty() && self.presented.is_empty() {
             return;
         }
         self.refresh(tree, Instant::now());
         // AlertDialog is painted inline by the retained walker. Keep the
         // overlay out of its way while the dialog owns the entire window.
-        let modal = !alert_dialog::open_trigger_ids(tree).is_empty();
+        self.modal = !alert_dialog::open_trigger_ids(tree).is_empty();
         for stack in &mut self.stacks {
-            if modal {
+            if self.modal {
                 stack.clear_hits();
             } else {
                 stack.paint(tree, scene, theme);
-            }
-        }
-        if let Some(gesture) = &mut self.press {
-            gesture.armed.take_if(|armed| {
-                !self.stacks.iter().any(|stack| {
+                self.painted.extend(
                     stack
                         .layout()
                         .hit_regions
                         .iter()
-                        .any(|hit| armed.matches(stack, hit.target))
-                })
-            });
+                        .map(|hit| stack.press(hit)),
+                );
+            }
+        }
+        if let Some(gesture) = &mut self.press {
+            gesture.armed.take_if(|armed| !self.painted.contains(armed));
         }
     }
 
@@ -79,15 +84,39 @@ impl RetainedToasts {
             .min()
     }
 
-    fn hit(&self, cursor: Point) -> Option<(&WgpuToastStack, ToastTarget)> {
-        self.stacks
-            .iter()
+    fn hit(hits: &[ToastPress], cursor: Point) -> Option<&ToastPress> {
+        hits.iter()
             .rev()
-            .find_map(|stack| Some((stack, stack.hit(cursor)?)))
+            .find(|hit| rect_contains(hit.rect, cursor))
     }
 }
 
 impl WgpuApp {
+    pub(super) fn present_toasts(&mut self) {
+        if self.toasts.painted.is_empty() && self.toasts.presented.is_empty() {
+            return;
+        }
+        let was_covered = self.over_toast();
+        self.toasts.presented.clone_from(&self.toasts.painted);
+        self.toasts.presented_scale = self.cursor_scale_factor();
+        // Reconcile a stationary cursor when coverage changes without movement.
+        if was_covered != self.over_toast() {
+            if self.update_hovered_node() {
+                self.request_redraw();
+            }
+            self.update_cursor_icon();
+        }
+    }
+
+    pub(super) fn cancel_toast_on_escape(&mut self) -> bool {
+        // A dialog can open between the down event and the next paint.
+        self.toasts.cancel()
+            && self
+                .core
+                .as_ref()
+                .is_none_or(|core| alert_dialog::open_trigger_ids(core.borrow().tree()).is_empty())
+    }
+
     /// Push onto a [`ToastViewport`]
     /// lowered in this app's tree. The first push binds the viewport. Removing
     /// its node drops its rows and timers on the next update. Returns `None`
@@ -133,11 +162,14 @@ impl WgpuApp {
             .find(|stack| stack.mount == mount && stack.mounted(core.tree()))
     }
 
-    /// Apply a stable row action to its original mount and schedule a repaint.
-    pub fn apply_toast(&mut self, mount: NodeId, target: ToastTarget) -> bool {
+    /// Apply a [`WgpuToastStack::action`] and schedule a repaint. A queued
+    /// action for a removed or replaced owner is a no-op, even with reused IDs.
+    pub fn apply_toast(&mut self, action: WgpuToastAction) -> bool {
         let Some(core) = &self.core else { return false };
         let changed = self.toasts.stacks.iter_mut().any(|stack| {
-            stack.mount == mount && stack.mounted(core.borrow().tree()) && stack.apply(target)
+            action.belongs_to(stack)
+                && stack.mounted(core.borrow().tree())
+                && stack.apply(action.target)
         });
         if changed {
             core.borrow_mut().tree_mut().mark_dirty();
@@ -159,12 +191,27 @@ impl WgpuApp {
         false
     }
 
-    fn toast_hit(&self) -> Option<(&WgpuToastStack, ToastTarget)> {
-        if self.toasts.stacks.is_empty() || !self.pointer.is_cursor_present() {
+    fn toast_hit(&self) -> Option<&ToastPress> {
+        if self.toasts.modal
+            || self.toasts.presented.is_empty()
+            || !self.pointer.is_cursor_present()
+        {
             return None;
         }
-        self.toasts
-            .hit(self.pointer.cursor_logical(self.cursor_scale_factor())?)
+        let cursor = self.pointer.cursor_logical(self.toasts.presented_scale)?;
+        RetainedToasts::hit(&self.toasts.presented, cursor)
+    }
+
+    // Only the same topmost hit in both frames can activate. Outgoing pixels
+    // still swallow input, even if expiry exposed a different Toast underneath.
+    fn live_toast_hit(&self) -> Option<&ToastPress> {
+        let presented = self.toast_hit()?;
+        let scale = self.cursor_scale_factor();
+        if scale != self.toasts.presented_scale {
+            return None;
+        }
+        RetainedToasts::hit(&self.toasts.painted, self.pointer.cursor_logical(scale)?)
+            .filter(|hit| *hit == presented)
     }
 
     pub(super) fn page_hover(&self, scale: f64) -> Option<NodeId> {
@@ -179,7 +226,7 @@ impl WgpuApp {
     }
 
     pub(super) fn route_toast(&mut self, event: &WindowEvent) -> bool {
-        if self.toasts.stacks.is_empty() && self.toasts.press.is_none() {
+        if self.toasts.presented.is_empty() && self.toasts.press.is_none() {
             return false;
         }
         match event {
@@ -225,21 +272,22 @@ impl WgpuApp {
         let previous = self.toasts.press.take();
         if *state == ElementState::Released {
             if let Some(press) = previous {
-                if let (Some(armed), Some((stack, target))) = (press.armed, self.toast_hit()) {
-                    if armed.matches(stack, target) {
-                        self.apply_toast(stack.mount, target);
-                    }
+                if let Some(armed) = press
+                    .armed
+                    .filter(|armed| Some(armed) == self.live_toast_hit())
+                {
+                    self.apply_toast(armed.action);
                 }
                 return true;
             }
         }
-        let Some((stack, target)) = self.toast_hit() else {
+        if !self.over_toast() {
             return false;
-        };
+        }
         if *state == ElementState::Pressed {
             self.toasts.press = Some(Gesture {
                 device: *device_id,
-                armed: Some(ToastPress::new(stack, target)),
+                armed: self.live_toast_hit().cloned(),
             });
         }
         // A newly covered page button must not fire or blur focus on release.

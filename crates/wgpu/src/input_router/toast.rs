@@ -2,7 +2,7 @@ use mikui_core::headless::toast::ToastTarget;
 use winit::event::{ElementState, WindowEvent};
 
 use super::{left_button_state, DrawerDevice, HitTestEntry, InputRouter, RouteOutcome};
-use crate::toast::{ToastPress, WgpuToastStack};
+use crate::toast::WgpuToastStack;
 
 impl InputRouter {
     /// Route one native event with a floating Toast viewport. A completed
@@ -45,17 +45,18 @@ impl InputRouter {
         if self.preflight_pointer_button(pressed, hits, scale, device) {
             return (RouteOutcome::from_consumed(true), None);
         }
-        let target = if self.top_modal().is_none() && self.pointer.is_cursor_present() {
+        let hit = if self.top_modal().is_none() && self.pointer.is_cursor_present() {
             self.pointer
                 .cursor_logical(scale)
-                .and_then(|point| toast.hit(point))
+                .and_then(|point| toast.layout().hit(point))
+                .map(|hit| toast.press(hit))
         } else {
             None
         };
         if pressed {
-            if let Some(target) = target {
+            if let Some(press) = hit {
                 self.pointer.cancel();
-                self.toast_press = Some(ToastPress::new(toast, target));
+                self.toast_press = Some(press);
                 self.gesture_owned = true;
                 return (RouteOutcome::from_consumed(true), None);
             }
@@ -63,16 +64,12 @@ impl InputRouter {
             self.gesture_owned = false;
             return (
                 RouteOutcome::from_consumed(true),
-                target.filter(|hit| armed.matches(toast, *hit)),
+                (hit.as_ref() == Some(&armed)).then_some(armed.action.target),
             );
         }
         // A Toast painted after an ordinary control masks that control at
         // release too, including when a notification appeared mid-gesture.
-        let hits = if !pressed && target.is_some() {
-            &[]
-        } else {
-            hits
-        };
+        let hits = if !pressed && hit.is_some() { &[] } else { hits };
         self.cancel_toast_press();
         (
             self.route_pointer_button(pressed, hits, scale, device),
@@ -382,6 +379,26 @@ mod tests {
         let (release, action) = pointer(&mut router, false, &hits, &toast);
         assert!(release.routed.is_consumed());
         assert!(release.click.is_none());
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn overlapping_dismiss_bounds_after_relayout_cancel_the_press() {
+        let (tree, _, mut toast, mut router) = setup();
+        toast.push(ToastVariant::Info, "Notice", None);
+        paint(&tree, &mut toast);
+        let (bounds, target) = move_to_dismiss(&mut router, &toast);
+        let hits = [hit(NodeId::from_raw(2, 0), bounds)];
+        pointer(&mut router, true, &hits, &toast);
+        toast.paint(
+            &tree,
+            &mut Scene::new(Size::new(501.0, 300.0)),
+            &WgpuTheme::default(),
+        );
+        let cursor = router.pointer.cursor_logical(2.0).unwrap();
+        assert_eq!(toast.layout().hit(cursor).unwrap().target, target);
+        let (release, action) = pointer(&mut router, false, &hits, &toast);
+        assert!(release.routed.is_consumed() && release.click.is_none());
         assert_eq!(action, None);
     }
 
