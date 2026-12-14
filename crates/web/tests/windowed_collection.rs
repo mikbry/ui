@@ -361,7 +361,10 @@ fn windowed_empty_releases_failed_and_evicted_handlers_after_the_tree_borrow() {
     struct Probe(Weak<RefCell<AppTree>>, Rc<Cell<usize>>);
     impl Drop for Probe {
         fn drop(&mut self) {
-            assert!(self.0.upgrade().unwrap().borrow().actions().is_empty());
+            let owner = self.0.upgrade().unwrap();
+            let tree = owner.borrow();
+            let area = tree.get(tree.root()).unwrap().children[0];
+            assert!(tree.mounted_windowed_rows(area).is_empty());
             self.1.set(self.1.get() + 1);
         }
     }
@@ -393,10 +396,14 @@ fn windowed_empty_releases_failed_and_evicted_handlers_after_the_tree_borrow() {
     };
     let (wrapper, owner) = mount_windowed(Mikui::new().child(rows));
     *tree.borrow_mut() = Rc::downgrade(&owner);
-    let area = owner.borrow().get(owner.borrow().root()).unwrap().children[0];
+    let area = {
+        let tree = owner.borrow();
+        tree.get(tree.root()).unwrap().children[0]
+    };
     owner.borrow_mut().set_windowed_count(area, 1);
     assert!(refresh_windowed_collections(&owner).is_err());
     assert_eq!(drops.get(), 1);
+    assert!(owner.borrow().actions().is_empty());
     assert!(owner.borrow().mounted_windowed_rows(area).is_empty());
 
     refresh_windowed_collections(&owner).unwrap();
