@@ -7,6 +7,9 @@ use web_sys::{Element, Event, HtmlButtonElement, HtmlElement, KeyboardEvent};
 
 use super::ToastAnnouncer;
 
+mod viewport;
+pub use viewport::WebToastViewport;
+
 type Listener = (&'static str, Closure<dyn Fn(Event)>);
 
 struct Row {
@@ -64,6 +67,17 @@ impl Row {
         })
     }
 
+    fn style_viewport(&self) -> Result<(), JsValue> {
+        let style = self.root.unchecked_ref::<HtmlElement>().style();
+        style.set_property("pointer-events", "auto")?;
+        style.set_property("flex", "none")?;
+        style.set_property("overflow-wrap", "anywhere")?;
+        for button in [&self.read, &self.minimise, &self.dismiss] {
+            button.set_class_name("btn btn-outline btn-sm");
+        }
+        Ok(())
+    }
+
     fn target(&self, element: &Element) -> Option<ToastTarget> {
         for (button, target) in [
             (&self.read, ToastTarget::MarkRead(self.id)),
@@ -85,6 +99,7 @@ struct Projection {
     rows: Vec<Row>,
     disabled: bool,
     announcer: ToastAnnouncer,
+    viewport: Option<viewport::Host>,
     // Keep the original distance order until focus() and all synchronous host
     // callbacks finish. A nested sync can remove a target before focusin, when
     // Chrome temporarily reports body as activeElement.
@@ -94,7 +109,16 @@ struct Projection {
 
 impl Projection {
     fn sync(&mut self) -> Result<(), JsValue> {
-        let active = self.stack.borrow().active().to_vec();
+        let active = {
+            let stack = self.stack.borrow();
+            let active = stack.active();
+            if let Some(host) = &mut self.viewport {
+                host.schedule(&stack)?;
+                active[active.len().saturating_sub(viewport::VISIBLE_CAP)..].to_vec()
+            } else {
+                active.to_vec()
+            }
+        };
         let focused = self.root.owner_document().unwrap().active_element();
         let removed_focus = self.rows.iter().position(|row| {
             focused.as_ref().is_some_and(|f| row.root.contains(Some(f)))
@@ -140,7 +164,11 @@ impl Projection {
         });
         for (index, toast) in active.iter().rev().enumerate() {
             if !self.rows.iter().any(|row| row.id == toast.id) {
-                self.rows.insert(index, Row::new(&self.root, toast)?);
+                let row = Row::new(&self.root, toast)?;
+                if self.viewport.is_some() {
+                    row.style_viewport()?;
+                }
+                self.rows.insert(index, row);
             }
             let row = &self.rows[index];
             row.message.set_hidden(toast.minimised);
@@ -148,13 +176,15 @@ impl Projection {
             row.read.set_disabled(self.disabled || toast.read);
             row.minimise.set_disabled(self.disabled);
             row.dismiss.set_disabled(self.disabled);
-            row.minimise.set_text_content(Some(if toast.minimised {
-                "Restore"
-            } else {
-                "Minimise"
-            }));
-            row.minimise
-                .set_attribute("aria-expanded", &(!toast.minimised).to_string())?;
+            let expanded = if toast.minimised { "false" } else { "true" };
+            if row.minimise.get_attribute("aria-expanded").as_deref() != Some(expanded) {
+                row.minimise.set_text_content(Some(if toast.minimised {
+                    "Restore"
+                } else {
+                    "Minimise"
+                }));
+                row.minimise.set_attribute("aria-expanded", expanded)?;
+            }
             // Only insert new rows. Moving surviving DOM would disturb focus.
             if row.root.parent_element().as_ref() != Some(&self.root) {
                 let next = self.root.children().item(index as u32);
@@ -279,8 +309,8 @@ impl Projection {
 ///
 /// A separate owned [`ToastAnnouncer`] announces additions; visible rows and
 /// history never become live regions. Mount before pushing, then sync in a later
-/// host update. History display, user-defined actions and shared-tree lowering
-/// remain separate work. There are no timers or animation. Labels use English.
+/// host update. Use [`crate::DomMount::bind_toast_viewport`] for a shared-tree mount with
+/// bounded expiry. This standalone constructor adds no timers or animation.
 /// Hosts must not externally mutate the owned rows or replace the stack with
 /// an earlier snapshot. The focus return control belongs outside the list.
 ///
@@ -325,6 +355,7 @@ impl WebToastStack {
                 rows: Vec::new(),
                 disabled: false,
                 announcer,
+                viewport: None,
                 recovery: None,
                 focusing: false,
             })),
@@ -334,8 +365,9 @@ impl WebToastStack {
             let weak = Rc::downgrade(&owner.projection);
             let callback = Closure::wrap(Box::new(move |event: Event| {
                 if let Some(p) = weak.upgrade() {
+                    let expired = p.borrow_mut().expire();
                     let changed = p.borrow_mut().input(&event);
-                    if changed {
+                    if changed || expired {
                         let result = p.borrow_mut().sync();
                         if let Err(error) = result.and_then(|()| Projection::flush_focus(&p)) {
                             web_sys::console::error_1(&error);

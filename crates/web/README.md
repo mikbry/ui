@@ -17,6 +17,45 @@ the host overlay stack and retains dismissal gestures through controlled reentry
 The [standalone fixture](../../examples/dialog-dom/README.md) includes the Chrome
 keyboard/pointer harness and documents the bounded scope and validation status.
 
+## Retained Toast viewport (#597)
+
+Add the shared `ToastViewport` to an ordinary DOM tree. Bind its node ID once
+after mounting, with a connected, focusable return control outside the list.
+Keep the mount alive and push from a later event so assistive technology can
+observe the initially empty live log.
+
+```rust
+use mikui_web::{DomMount, Mikui, toast::{ToastPlacement, ToastViewport, WebToastViewport}};
+
+fn notifications(button: web_sys::HtmlElement)
+    -> Result<(DomMount, WebToastViewport), wasm_bindgen::JsValue>
+{
+    let mount = Mikui::new()?
+        .child(ToastViewport::new(ToastPlacement::BottomRight))
+        .mount()?;
+    let id = {
+        let tree = mount.tree();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    let toasts = mount.bind_toast_viewport(id, button)?;
+    Ok((mount, toasts))
+}
+```
+
+`push(variant, message, lifetime)` returns a stable ID for `apply(ToastTarget)`.
+Use `None` for persistent rows or `Some(Duration)` for a monotonic deadline.
+The host schedules one timeout for the earliest deadline and sleeps when none
+remain. Read and minimise actions preserve deadlines. The newest three entries
+appear at the selected corner. The ninth active entry dismisses the oldest
+through the shared stack. `stack()` returns a snapshot including history.
+
+New messages leave focus in place. Escape dismisses the focused row.
+Removing that row focuses a surviving Dismiss button or the return control.
+A separate polite log announces unread additions in push order. Dropping
+or replacing the mount releases the timer, listeners, rows and log, and
+invalidates cloned handles. The [grouped showcase](../../examples/web-showcase/README.md)
+uses `Mikui::new_in` to give this example an independent mount surface.
+
 ## Owned Dropdown action menu (#597)
 
 `dropdown::WebDropdown` mounts the shared headless Dropdown through #271's

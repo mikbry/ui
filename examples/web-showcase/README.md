@@ -51,6 +51,24 @@ The showcase demonstrates:
 - Event handling
 - Tailwind-like styling system
 
+## Toast notifications
+
+The **Toast notifications** group demonstrates a persistent message and
+a three-second confirmation. Choose the top or bottom right corner.
+Changing corners or closing the group disposes the stack. Reopening starts
+with an empty log. See the [DOM viewport API](../../crates/web/README.md#retained-toast-viewport-597).
+
+After building the showcase, run the shared Chrome harness from the
+repository root with Node 22+ and Chrome installed.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --toast
+```
+
+The check uses trusted keyboard and mouse input, inspects the Chrome
+accessibility tree, and checks geometry, focus recovery, expiry and cleanup.
+It does not verify spoken output from a screen reader.
+
 ## Resizable panels
 
 The showcase's **Resizable panels** section mounts side-by-side and stacked

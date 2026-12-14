@@ -620,6 +620,17 @@ fn render_node(
         NodeKind::Button(b) => render_button(tree, node, b, document, owner)?,
         NodeKind::TextField(f) => render_text_field(tree, node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
+        NodeKind::Custom { type_name, .. }
+            if type_name == crate::toast::ToastViewport::TYPE_NAME =>
+        {
+            let element = crate::toast::render(document, tree, id)?;
+            // Renderer.clear() also disposes the scope when another app
+            // replaces this one while the old DomMount is still alive.
+            if let Some(slot) = crate::live_update::record_toast(owner, id) {
+                windowed::keep_listener(slot);
+            }
+            element
+        }
         // `"badge"` (#580) is special-cased here, before the registry
         // dispatch below, for the same reason `render_button`/`render_image`
         // are hard-wired rather than going through `WebRendererRegistry`:

@@ -41,7 +41,13 @@ pub struct Mikui {
 
 impl Mikui {
     pub fn new() -> Result<Self, JsValue> {
-        let app = Rc::new(RefCell::new(WebApp::new("app")?));
+        Self::new_in("app")
+    }
+
+    /// Build an independent DOM app in the element with this ID. Mounting
+    /// clears only that surface, just as `new` does for the default `#app`.
+    pub fn new_in(root_id: &str) -> Result<Self, JsValue> {
+        let app = Rc::new(RefCell::new(WebApp::new(root_id)?));
         Ok(Self {
             app,
             core: mikui_core::components::Mikui::new(),

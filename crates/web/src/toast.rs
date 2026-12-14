@@ -1,5 +1,10 @@
-//! Explicit, mount-owned accessible announcements for the core Toast contract.
+//! DOM Toast viewport, interactive rows and accessible announcements.
 //!
+//! Add [`ToastViewport`] to the component tree, then bind its retained ID
+//! with [`crate::DomMount::bind_toast_viewport`]. Keep the mount alive and
+//! use [`WebToastViewport`] for typed host actions and scheduled expiry.
+//!
+//! For a standalone announcer over an existing stack, use [`ToastAnnouncer`].
 //! Mount before pushing notifications, then call [`ToastAnnouncer::sync`] after
 //! host transitions. Keep one announcer per stack/mount. Existing unread active
 //! entries are announced on the first connected sync; history is never replayed.
@@ -7,12 +12,31 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use mikui_core::headless::toast::{ToastId, ToastStack, ToastVariant};
+pub use mikui_core::components::{ToastPlacement, ToastViewport};
+pub use mikui_core::headless::toast::{ToastId, ToastStack, ToastTarget, ToastVariant};
 use wasm_bindgen::JsValue;
 use web_sys::Element;
 
 mod rows;
-pub use rows::WebToastStack;
+pub use rows::{WebToastStack, WebToastViewport};
+
+pub(crate) fn render(
+    document: &web_sys::Document,
+    tree: &mikui_runtime::AppTree,
+    id: mikui_runtime::NodeId,
+) -> Result<Element, JsValue> {
+    let edge = match ToastViewport::placement(tree, id) {
+        Some(ToastPlacement::TopRight) => "top",
+        Some(ToastPlacement::BottomRight) => "bottom",
+        None => return Err(JsValue::from_str("Missing Toast viewport")),
+    };
+    let root = document.create_element("div")?;
+    root.set_class_name("mikui-toast-viewport");
+    root.set_attribute("style", &format!(
+        "position:fixed;{edge}:12px;right:12px;width:min(320px,100% - 24px);z-index:50;pointer-events:none"
+    ))?;
+    Ok(root)
+}
 
 /// A polite, additions-only live log, separate from visible rows and history.
 ///

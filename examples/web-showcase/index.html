@@ -7,8 +7,11 @@
     <link href="./dist/styles.css" rel="stylesheet">
     <link href="./themes.css" rel="stylesheet">
     <style>
-        #resizable-preview { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }
-        #resizable-preview summary { cursor: pointer; font-size: 1.25rem; font-weight: 600; }
+        #toast-preview, #resizable-preview { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }
+        #toast-preview summary, #resizable-preview summary { cursor: pointer; font-size: 1.25rem; font-weight: 600; }
+        #toast-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
+        #toast-corner { border: 1px solid var(--border); border-radius: .375rem; padding: .375rem; }
+        #toast-example > div { min-height: 0; }
         #resizable-examples { display: grid; gap: 1rem; }
         #resizable-examples .mikui-resizable {
             height: 12rem;
@@ -61,6 +64,20 @@
         </div>
     </section>
     <div id="app"></div>
+    <details id="toast-preview" open>
+        <summary>Toast notifications</summary>
+        <p>Show up to three notifications at once. Changing corners or closing this group clears the stack.</p>
+        <div id="toast-controls">
+            <label for="toast-corner">Corner</label>
+            <select id="toast-corner">
+                <option value="top">Top right</option>
+                <option value="bottom">Bottom right</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" id="toast-show">Show notification</button>
+            <button type="button" class="btn btn-outline btn-sm" id="toast-timed">Show for 3 seconds</button>
+        </div>
+        <div id="toast-example"></div>
+    </details>
     <details id="resizable-preview" open>
         <summary>Resizable panels</summary>
         <p>Drag a divider or focus it and use the arrow keys.</p>
@@ -68,7 +85,7 @@
     </details>
     
     <script type="module">
-        import init, { set_resizable_preview_visible } from './pkg/web_showcase.js';
+        import init, { set_resizable_preview_visible, set_toast_preview, show_toast } from './pkg/web_showcase.js';
         
         async function run() {
             await init();
@@ -76,6 +93,15 @@
             const update = () => set_resizable_preview_visible(preview.open);
             preview.addEventListener('toggle', update);
             update();
+
+            const toast = document.getElementById('toast-preview');
+            const corner = document.getElementById('toast-corner');
+            const mountToast = () => set_toast_preview(toast.open, corner.value === 'bottom');
+            toast.addEventListener('toggle', mountToast);
+            corner.addEventListener('change', mountToast);
+            document.getElementById('toast-show').addEventListener('click', () => show_toast(false));
+            document.getElementById('toast-timed').addEventListener('click', () => show_toast(true));
+            mountToast();
         }
         
         run().catch(console.error);
