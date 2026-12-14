@@ -81,7 +81,7 @@ Sorted collections of message, diagnostic code and every primary relative
 file/line/column are **identical**, including duplicate diagnostics. Both
 collections have SHA-256
 `2b89137af0577d3c76d5f0272a5d570f1fe354aecb861e06a97dd8e827338c16`.
-[All 29 diagnostic entries are retained](302-bidi-retained-text-bridge-baseline.txt).
+The [historical diagnostic dump](measurement-history.md) lists all 29 entries.
 The supported non-GPU shaping Clippy suites pass in rows 25/28.
 
 Earlier rows 2/4 were test-source compile mistakes (`TextLayout` lacks equality;
