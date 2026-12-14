@@ -155,23 +155,19 @@ pub fn dispose_windowed_collections(root: &Element) {
     // may mount/dispose another owner or update a surviving sibling.
     let disposed = SCOPES.with_borrow_mut(|scopes| {
         let mut disposed = Vec::new();
-        for scope in scopes.iter_mut() {
-            let entire_scope = root.contains(Some(&scope.element));
-            let mut retained = Vec::new();
-            for listener in scope._listeners.drain(..) {
-                let under_root = listener
+        scopes.retain_mut(|scope| {
+            if shadow_including_contains(root, &scope.element) {
+                disposed.append(&mut scope._listeners);
+                return false;
+            }
+            disposed.extend(scope._listeners.extract_if(.., |listener| {
+                listener
                     .downcast_ref::<AttachedListener>()
                     .and_then(|listener| listener.target.dyn_ref::<web_sys::Node>())
-                    .is_some_and(|target| root.contains(Some(target)));
-                if entire_scope || under_root {
-                    disposed.push(listener);
-                } else {
-                    retained.push(listener);
-                }
-            }
-            scope._listeners = retained;
-        }
-        scopes.retain(|scope| !root.contains(Some(&scope.element)));
+                    .is_some_and(|target| shadow_including_contains(root, target))
+            }));
+            true
+        });
         disposed
     });
     drop(disposed);
@@ -181,7 +177,7 @@ pub fn dispose_windowed_collections(root: &Element) {
 
 fn dispose_window_subscriptions(root: &Element) {
     SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
-        subscriptions.retain(|subscription| !root.contains(Some(&subscription.area)));
+        subscriptions.retain(|subscription| !shadow_including_contains(root, &subscription.area));
     });
 }
 

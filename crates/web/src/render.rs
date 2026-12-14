@@ -1169,7 +1169,7 @@ thread_local! {
 
 pub(crate) fn dispose_table_resize_subscriptions(root: &Element) {
     TABLE_RESIZE_SUBSCRIPTIONS.with_borrow_mut(|subscriptions| {
-        subscriptions.retain(|subscription| !root.contains(Some(&subscription.table)));
+        subscriptions.retain(|subscription| !shadow_including_contains(root, &subscription.table));
     });
 }
 
@@ -1184,17 +1184,29 @@ fn embedding_frames(document: &Document) -> impl Iterator<Item = (Element, Docum
     })
 }
 
+fn shadow_host(root: &Node) -> Option<Node> {
+    if root.node_type() != Node::DOCUMENT_FRAGMENT_NODE {
+        return None;
+    }
+    // A shadow root exposes its host even when closed or from another realm.
+    // An ordinary document fragment has no host.
+    let host = js_sys::Reflect::get(root, &JsValue::from_str("host")).ok()?;
+    host.is_object().then(|| host.unchecked_into())
+}
+
 fn ancestor_tree_roots(element: &Element) -> impl Iterator<Item = Node> {
     std::iter::successors(Some(element.get_root_node()), |root| {
-        if root.node_type() != Node::DOCUMENT_FRAGMENT_NODE {
-            return None;
-        }
-        // A shadow root exposes its host even when closed or from another realm.
-        // An ordinary document fragment has no host.
-        let host = js_sys::Reflect::get(root, &JsValue::from_str("host")).ok()?;
-        host.is_object()
-            .then(|| host.unchecked_into::<Element>().get_root_node())
+        shadow_host(root).map(|host| host.get_root_node())
     })
+}
+
+// contains() stops at each shadow boundary. Walk outward from the owned node
+// so the same test works before and after the host leaves the document.
+fn shadow_including_contains(root: &Element, node: &Node) -> bool {
+    let enclosing_host = |node: &Node| shadow_host(&node.get_root_node());
+    root.contains(Some(node))
+        || std::iter::successors(enclosing_host(node), enclosing_host)
+            .any(|host| root.contains(Some(&host)))
 }
 
 fn observe_table_frame_removal(

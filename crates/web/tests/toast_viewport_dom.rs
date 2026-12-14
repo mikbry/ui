@@ -16,7 +16,7 @@ use mikui_web::{
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
-use web_sys::{Element, HtmlElement};
+use web_sys::{Element, HtmlElement, ShadowRootInit, ShadowRootMode};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -445,10 +445,128 @@ async fn blur_mounts_survive_only_on_the_live_surface() -> Result<(), JsValue> {
     Ok(())
 }
 
+async fn check_shadow_retirement(
+    modes: &[ShadowRootMode],
+    during_blur: bool,
+    drop_owner: bool,
+) -> Result<(), JsValue> {
+    let outer = Host::new();
+    outer.surface.set_id("shadow-outer");
+    let renderer = mikui_web::WebRenderer::new("shadow-outer")?;
+    let owner = drop_owner.then(|| outer.mount(ToastPlacement::TopRight).0);
+    let container = document().create_element("div")?;
+    owner
+        .as_ref()
+        .map_or(&outer.surface, DomMount::root)
+        .append_child(&container)?;
+
+    // Resolve the surface by ID before moving it beyond document lookup.
+    let child = Rc::new(Host::new());
+    child.surface.set_id("shadow-child");
+    let app = Mikui::new_in("shadow-child")?.child(ToastViewport::default());
+    let mut parent = container.clone();
+    for &mode in modes {
+        let shadow = parent.attach_shadow(&ShadowRootInit::new(mode))?;
+        parent = document().create_element("div")?;
+        shadow.append_child(&parent)?;
+    }
+    parent.append_child(&child.surface)?;
+    let surface = child.clone();
+    let mount_toast = move || {
+        let mount = app.mount().unwrap();
+        let id = {
+            let tree = mount.tree();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        let viewport = mount
+            .bind_toast_viewport(id, surface.button.clone())
+            .unwrap();
+        let timed = viewport
+            .push(ToastVariant::Info, "Timed", Some(Duration::from_millis(50)))
+            .unwrap();
+        (
+            mount,
+            id,
+            viewport,
+            timed,
+            surface.find("ol"),
+            surface.find("[role=log]"),
+        )
+    };
+    let remove = || {
+        if let Some(owner) = owner {
+            drop(owner);
+        } else {
+            renderer.clear();
+        }
+    };
+    let (mount, id, viewport, timed, list, log) = if during_blur {
+        let focused: HtmlElement = document().create_element("button")?.dyn_into()?;
+        parent.append_child(&focused)?;
+        let saved = Rc::new(RefCell::new(None));
+        let result = saved.clone();
+        let blur = Closure::once(move |event: web_sys::FocusEvent| {
+            assert!(event.is_trusted());
+            result.replace(Some(mount_toast()));
+        });
+        focused.set_onblur(Some(blur.as_ref().unchecked_ref()));
+        focused.focus()?;
+        remove();
+        saved
+            .take()
+            .expect("removing the shadow host dispatched blur")
+    } else {
+        let saved = mount_toast();
+        child
+            .find("li button:last-child")
+            .unchecked_into::<HtmlElement>()
+            .focus()?;
+        remove();
+        // The original scope must release focus before its host disconnects.
+        assert_eq!(document().active_element().unwrap(), *child.button);
+        saved
+    };
+    assert!(!container.is_connected());
+    wait(150).await;
+    assert_eq!(list.child_element_count(), 1, "detached timer fired");
+    assert!(list.parent_element().is_none() && log.parent_element().is_none());
+
+    // Reconnect the original mount and controls so connectivity checks alone
+    // cannot hide a retained scope or delegated listener.
+    outer.surface.append_child(&container)?;
+    let slot = child.find(".mikui-toast-viewport");
+    slot.append_child(&list)?;
+    slot.append_child(&log)?;
+    assert!(mount.root().is_connected() && list.is_connected());
+    child
+        .find("li button:last-child")
+        .unchecked_into::<HtmlElement>()
+        .click();
+    assert_eq!(list.child_element_count(), 1);
+    assert_eq!(log.child_element_count(), 1);
+    assert!(viewport.stack().is_err());
+    assert!(viewport.apply(ToastTarget::Dismiss(timed)).is_err());
+    assert!(viewport.push(ToastVariant::Info, "Stale", None).is_err());
+    assert!(mount.bind_toast_viewport(id, child.button.clone()).is_err());
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+async fn shadow_host_removal_retires_existing_toast_scopes() -> Result<(), JsValue> {
+    use ShadowRootMode::{Closed, Open};
+    check_shadow_retirement(&[Open], false, false).await?;
+    check_shadow_retirement(&[Closed, Open], false, true).await
+}
+
+#[wasm_bindgen_test]
+async fn shadow_host_removal_retires_toast_scopes_created_by_blur() -> Result<(), JsValue> {
+    use ShadowRootMode::{Closed, Open};
+    check_shadow_retirement(&[Closed], true, false).await?;
+    check_shadow_retirement(&[Open, Closed], true, true).await
+}
+
 #[wasm_bindgen_test]
 async fn shadow_blur_reenters_dismissal_and_expiry_and_recovers_focus() -> Result<(), JsValue> {
-    use web_sys::{ShadowRootInit, ShadowRootMode};
-
     for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
         let host = Host::new();
         let (_mount, _, viewport) = host.mount(ToastPlacement::TopRight);

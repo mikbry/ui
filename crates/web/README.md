@@ -60,8 +60,9 @@ A blur handler can inspect the stack, push another notification, redirect
 focus or drop the mount. The owner reconciles any changes after blur returns.
 A separate polite log announces unread additions in push order. Dropping
 or replacing the mount releases the timer, listeners, rows and log, and
-invalidates cloned handles. Clearing a surface also retires mounts created by
-blur inside a departing child, even if the child is later reattached. A mount
+invalidates cloned handles. Clearing a surface retires mounts inside departing
+children, including mounts created during blur and those inside nested open
+or closed shadow roots. Reattaching the host cannot revive them. A mount
 created at the live root survives `WebRenderer::clear`. An explicit
 `Mikui::mount` replaces the whole surface.
 
