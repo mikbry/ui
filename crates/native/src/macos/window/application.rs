@@ -1,0 +1,465 @@
+//! Standalone, single-window AppKit loop. Host-owned windows never install it.
+use super::{
+    assert_main_thread, class, from_objc_bool, objc_msgSend, sel, send0, send1, shared_application,
+    to_objc_bool, window_events, AppKitWindow, AutoreleasePool, Id, ObjcBool, Sel,
+};
+use crate::appkit::{AppKitInputSession, AppKitInputSnapshot};
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::ptr;
+use std::sync::{Arc, Mutex};
+
+type Cf = *const c_void;
+
+#[repr(C)]
+struct ObserverContext {
+    version: isize,
+    info: Id,
+    retain: Option<unsafe extern "C" fn(Cf) -> Cf>,
+    release: Option<unsafe extern "C" fn(Cf)>,
+    description: Option<unsafe extern "C" fn(Cf) -> Cf>,
+}
+
+// Version-zero source context from the run-loop probe. The source has no
+// borrowed context. It keeps a wake pending even if signalled during a turn.
+#[repr(C)]
+struct SourceContext {
+    version: isize,
+    info: Id,
+    retain: Option<unsafe extern "C" fn(Cf) -> Cf>,
+    release: Option<unsafe extern "C" fn(Cf)>,
+    description: Option<unsafe extern "C" fn(Cf) -> Cf>,
+    equal: Option<unsafe extern "C" fn(Cf, Cf) -> u8>,
+    hash: Option<unsafe extern "C" fn(Cf) -> usize>,
+    schedule: Option<unsafe extern "C" fn(Id, Cf, Cf)>,
+    cancel: Option<unsafe extern "C" fn(Id, Cf, Cf)>,
+    perform: unsafe extern "C" fn(Id),
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFRunLoopCommonModes: Cf;
+    fn CFRunLoopGetMain() -> Cf;
+    fn CFRunLoopSourceCreate(allocator: Cf, order: isize, context: *mut SourceContext) -> Cf;
+    fn CFRunLoopAddSource(run_loop: Cf, source: Cf, mode: Cf);
+    fn CFRunLoopSourceSignal(source: Cf);
+    fn CFRunLoopSourceInvalidate(source: Cf);
+    fn CFRunLoopWakeUp(run_loop: Cf);
+    fn CFRunLoopIsWaiting(run_loop: Cf) -> u8;
+    fn CFRunLoopObserverCreate(
+        allocator: Cf,
+        activities: usize,
+        repeats: u8,
+        order: isize,
+        callback: unsafe extern "C" fn(Cf, usize, Id),
+        context: *mut ObserverContext,
+    ) -> Cf;
+    fn CFRunLoopAddObserver(run_loop: Cf, observer: Cf, mode: Cf);
+    fn CFRunLoopObserverInvalidate(observer: Cf);
+    fn CFRelease(object: Cf);
+}
+
+/// Borrow of one NSEvent, valid only before AppKit dispatch.
+pub struct AppKitEventRef<'event>(&'event Id);
+
+impl AppKitEventRef<'_> {
+    /// Capture the input identity and geometry while the native event is alive.
+    pub fn snapshot(&self, session: &AppKitInputSession<'_>) -> Option<AppKitInputSnapshot> {
+        // SAFETY: constructed only inside NSWindow.sendEvent: on main.
+        unsafe { session.snapshot(*self.0) }
+    }
+}
+
+/// Turns of the standalone window loop. AppKit always dispatches the original
+/// event once, including events consumed by a UI router.
+pub enum AppKitEvent<'event> {
+    BeforeDispatch(AppKitEventRef<'event>),
+    AfterDispatch,
+    /// Render pending work here, including during native resize tracking.
+    BeforeWaiting,
+    /// The window resigned key, even if it already regained focus.
+    ResignedKey,
+}
+
+struct WakeSource {
+    source: Cf,
+    pending: bool,
+}
+
+// SAFETY: the source has no AppKit context. Workers can only signal it
+// under the same lock used to invalidate and release it on process main.
+unsafe impl Send for WakeSource {}
+
+/// Coalescing wake for one standalone run. No AppKit object crosses threads.
+#[derive(Clone)]
+pub struct AppKitWake(Arc<Mutex<Option<WakeSource>>>);
+
+impl AppKitWake {
+    fn new() -> Self {
+        // Delivery runs at the common before-wait observer, alongside native
+        // invalidations. A source turn only has to unblock the run loop.
+        unsafe extern "C" fn perform(_: Id) {}
+        let mut context = SourceContext {
+            version: 0,
+            info: ptr::null_mut(),
+            retain: None,
+            release: None,
+            description: None,
+            equal: None,
+            hash: None,
+            schedule: None,
+            cancel: None,
+            perform,
+        };
+        unsafe {
+            let source = CFRunLoopSourceCreate(ptr::null(), 0, &mut context);
+            assert!(!source.is_null());
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+            Self(Arc::new(Mutex::new(Some(WakeSource {
+                source,
+                pending: false,
+            }))))
+        }
+    }
+
+    fn take_request(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .as_mut()
+            .is_some_and(|wake| std::mem::take(&mut wake.pending))
+    }
+
+    /// Diagnostic sample of the main run loop's blocked state.
+    #[doc(hidden)]
+    pub fn __debug_is_waiting(&self) -> bool {
+        unsafe { CFRunLoopIsWaiting(CFRunLoopGetMain()) != 0 }
+    }
+
+    /// Wake the main loop for one redraw. Returns false after teardown.
+    pub fn request_redraw(&self) -> bool {
+        self.signal(true)
+    }
+
+    fn signal(&self, redraw: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        let Some(wake) = guard.as_mut() else {
+            return false;
+        };
+        if !wake.pending {
+            wake.pending = redraw;
+            unsafe {
+                CFRunLoopSourceSignal(wake.source);
+                CFRunLoopWakeUp(CFRunLoopGetMain());
+            }
+        }
+        true
+    }
+}
+
+/// Process-main standalone application. Launch once, before making windows.
+/// A host with an existing application loop should use AppKitWindow directly.
+pub struct AppKitApplication {
+    app: Id,
+    wake: AppKitWake,
+}
+
+impl AppKitApplication {
+    pub fn launch() -> Result<Self, &'static str> {
+        assert_main_thread();
+        let _pool = AutoreleasePool::new();
+        thread_local! {
+            static LAUNCHED: Cell<bool> = const { Cell::new(false) };
+        }
+        let app = shared_application();
+        if LAUNCHED.get() {
+            return Err("standalone AppKit application already launched");
+        }
+        unsafe {
+            if from_objc_bool(send0(app, sel("isRunning"))) {
+                return Err("AppKit application already running");
+            }
+            if !from_objc_bool(send1(app, sel("setActivationPolicy:"), 0_isize)) {
+                return Err("AppKit rejected regular activation policy");
+            }
+            LAUNCHED.set(true);
+            send0::<()>(app, sel("finishLaunching"));
+        }
+        Ok(Self {
+            app,
+            wake: AppKitWake::new(),
+        })
+    }
+
+    pub fn wake_handle(&self) -> AppKitWake {
+        self.wake.clone()
+    }
+
+    /// Show the window and run until close. Nested AppKit tracking loops can
+    /// draw between dispatches. A callback cannot recursively enter itself.
+    pub fn run(self, window: &AppKitWindow, mut callback: impl FnMut(AppKitEvent<'_>)) {
+        let _pool = AutoreleasePool::new();
+        assert!(!window.is_closed());
+        let driver = Driver {
+            window,
+            callback: RefCell::new(&mut callback),
+            wake: &self.wake,
+            stopped: Cell::new(false),
+            panic: Cell::new(None),
+        };
+        {
+            let _registration = Registration::new(&driver);
+            window.show();
+            unsafe {
+                send1::<_, ()>(
+                    window.as_raw().as_ptr(),
+                    sel("setAcceptsMouseMovedEvents:"),
+                    to_objc_bool(true),
+                );
+                send1::<_, ()>(
+                    self.app,
+                    sel("activateIgnoringOtherApps:"),
+                    to_objc_bool(true),
+                );
+                send0::<()>(self.app, sel("run"));
+            }
+        }
+        if let Some(payload) = driver.panic.take() {
+            resume_unwind(payload);
+        }
+    }
+}
+
+impl Drop for AppKitApplication {
+    fn drop(&mut self) {
+        if let Some(wake) = self.wake.0.lock().unwrap().take() {
+            unsafe {
+                CFRunLoopSourceInvalidate(wake.source);
+                CFRelease(wake.source);
+            }
+        }
+    }
+}
+
+impl AppKitWindow {
+    /// Schedule another before-wait turn in the standalone loop without
+    /// turning a renderer retry into a fresh redraw request.
+    pub fn wake_for_retry(&self) {
+        if let Some(driver) = self.events.driver.get() {
+            // SAFETY: Registration installs the driver on main and clears
+            // it synchronously before the enclosing run call returns.
+            let driver = unsafe { &*driver.0.cast::<Driver<'_>>() };
+            driver.wake.signal(false);
+        }
+    }
+
+    /// Whether this window is accepting keyboard input.
+    pub fn is_key(&self) -> bool {
+        !self.is_closed()
+            && unsafe { from_objc_bool(send0(self.as_raw().as_ptr(), sel("isKeyWindow"))) }
+    }
+}
+
+struct Driver<'a> {
+    window: &'a AppKitWindow,
+    callback: RefCell<&'a mut dyn FnMut(AppKitEvent<'_>)>,
+    wake: &'a AppKitWake,
+    stopped: Cell<bool>,
+    panic: Cell<Option<Box<dyn std::any::Any + Send>>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DriverRef(Id);
+
+impl DriverRef {
+    // SAFETY: registration is scoped to the outer run invocation. Both
+    // callbacks are synchronous on main, and removal precedes stack teardown.
+    unsafe fn deliver(self, event: AppKitEvent<'_>) {
+        let driver = &*self.0.cast::<Driver<'_>>();
+        if driver.stopped.get() {
+            return;
+        }
+        let Ok(mut callback) = driver.callback.try_borrow_mut() else {
+            return;
+        };
+        let window = driver.window;
+        let _pool = AutoreleasePool::new();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if window.events.resigned.replace(false) {
+                callback(AppKitEvent::ResignedKey);
+            }
+            if matches!(event, AppKitEvent::BeforeWaiting) && driver.wake.take_request() {
+                window.events.redraw.set(true);
+            }
+            if !window.is_closed() {
+                callback(event);
+            }
+        }));
+        let failed = result.is_err();
+        driver.panic.set(result.err());
+        if window.is_closed() || failed {
+            driver.stopped.set(true);
+            stop_application();
+        }
+    }
+}
+
+pub(super) unsafe fn dispatch(window: Id, event: Option<&Id>) {
+    if let Some(driver) = window_events(window).and_then(|events| events.driver.get()) {
+        driver.deliver(match event {
+            Some(event) => AppKitEvent::BeforeDispatch(AppKitEventRef(event)),
+            None => AppKitEvent::AfterDispatch,
+        });
+    }
+}
+
+unsafe extern "C" fn before_waiting(_: Cf, _: usize, info: Id) {
+    DriverRef(info).deliver(AppKitEvent::BeforeWaiting);
+}
+
+struct Registration<'a> {
+    window: &'a AppKitWindow,
+    observer: Cf,
+}
+
+impl<'a> Registration<'a> {
+    fn new(driver: &'a Driver<'_>) -> Self {
+        let window = driver.window;
+        assert!(window.events.driver.get().is_none());
+        // The run call keeps the driver in place. Invalidation removes
+        // the observer from every mode synchronously on the same thread.
+        let info = ptr::from_ref(driver).cast_mut().cast();
+        let mut context = ObserverContext {
+            version: 0,
+            info,
+            retain: None,
+            release: None,
+            description: None,
+        };
+        unsafe {
+            // kCFRunLoopBeforeWaiting, including NSEventTrackingRunLoopMode.
+            let observer =
+                CFRunLoopObserverCreate(ptr::null(), 1 << 5, 1, 0, before_waiting, &mut context);
+            assert!(!observer.is_null());
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+            window.events.driver.set(Some(DriverRef(info)));
+            Self { window, observer }
+        }
+    }
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        self.window.events.driver.set(None);
+        unsafe {
+            CFRunLoopObserverInvalidate(self.observer);
+            CFRelease(self.observer);
+        }
+    }
+}
+
+#[repr(C)]
+struct Point(f64, f64);
+
+// As in run_loop_probe, stop: sets the flag and a posted application-defined
+// event releases AppKit's blocking next-event fetch.
+unsafe fn stop_application() {
+    let app = shared_application();
+    send1::<_, ()>(app, sel("stop:"), ptr::null_mut::<c_void>());
+    let make: unsafe extern "C" fn(
+        Id,
+        Sel,
+        usize,
+        Point,
+        usize,
+        f64,
+        isize,
+        Id,
+        i16,
+        isize,
+        isize,
+    ) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    let event = make(
+        class("NSEvent"),
+        sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+        15, Point(0.0, 0.0), 0, 0.0, 0, ptr::null_mut(), 676, 0, 0,
+    );
+    post_event(app, event);
+}
+
+unsafe fn post_event(app: Id, event: Id) {
+    let post: unsafe extern "C" fn(Id, Sel, Id, ObjcBool) =
+        std::mem::transmute(objc_msgSend as *const ());
+    post(app, sel("postEvent:atStart:"), event, to_objc_bool(false));
+}
+
+// Process-local fixture events only. Send through the ordinary NSApplication
+// queue so snapshots, super dispatch and text interpretation run unchanged.
+impl AppKitWindow {
+    #[doc(hidden)]
+    pub fn __debug_post_click(&self, x: f64, y: f64) {
+        self.__debug_post_mouse(1, x, y);
+        self.__debug_post_mouse(2, x, y);
+    }
+
+    #[doc(hidden)]
+    pub fn __debug_post_mouse(&self, kind: usize, x: f64, y: f64) {
+        assert!(matches!(kind, 1..=4 | 6));
+        let _pool = AutoreleasePool::new();
+        let bottom = self.content_view().metrics().logical_size[1] - y;
+        unsafe {
+            let number: isize = send0(self.as_raw().as_ptr(), sel("windowNumber"));
+            assert!(number > 0);
+            let mouse: unsafe extern "C" fn(
+                Id,
+                Sel,
+                usize,
+                Point,
+                usize,
+                f64,
+                isize,
+                Id,
+                isize,
+                isize,
+                f32,
+            ) -> Id = std::mem::transmute(objc_msgSend as *const ());
+            let event = mouse(class("NSEvent"),
+                sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+                kind, Point(x, bottom), 0, 0.0, number, ptr::null_mut(), 1, 1, 0.5);
+            assert!(!event.is_null());
+            post_event(shared_application(), event);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn __debug_post_key(&self, code: u16, text: &str) {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            let number: isize = send0(self.as_raw().as_ptr(), sel("windowNumber"));
+            assert!(number > 0);
+            let text = super::ns_string(text);
+            let key: unsafe extern "C" fn(
+                Id,
+                Sel,
+                usize,
+                Point,
+                usize,
+                f64,
+                isize,
+                Id,
+                Id,
+                Id,
+                ObjcBool,
+                u16,
+            ) -> Id = std::mem::transmute(objc_msgSend as *const ());
+            for kind in [10, 11] {
+                let event = key(class("NSEvent"),
+                    sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+                    kind, Point(0.0, 0.0), 0, 0.0, number, ptr::null_mut(), text, text, to_objc_bool(false), code);
+                assert!(!event.is_null());
+                post_event(shared_application(), event);
+            }
+        }
+    }
+}

@@ -17,6 +17,12 @@
 //! same `*_ENV_VAR=1` opt-in shape as `Mikui::run`'s own `HEADLESS=1`.
 //! Off by default so this smoke test's own regression-visibility goal
 //! (above) stays the untouched baseline.
+//!
+//! On macOS, `MIKUI_APPKIT=1` opens a retained text form in an owned
+//! AppKit window. See the example README for the foreground smoke.
+
+#[cfg(target_os = "macos")]
+mod appkit;
 
 use mikui_wgpu::{Color, CornerRadii, Mikui, Point, Primitive, Quad, Rect, Scene, Size};
 
@@ -41,6 +47,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // exercises this direct-to-renderer path so a regression in the
     // tessellation pipeline still shows up here.
     let embedded_titlebar = std::env::var_os("MIKUI_EMBEDDED_TITLEBAR").is_some();
+    #[cfg(target_os = "macos")]
+    if let Some(smoke) = appkit::selection(
+        std::env::var("MIKUI_APPKIT").ok().as_deref(),
+        std::env::var_os("HEADLESS").is_some(),
+        embedded_titlebar,
+    ) {
+        return appkit::run(smoke);
+    }
     let mikui = Mikui::with_scene(build_scene()).with_embedded_titlebar(embedded_titlebar);
     mikui.run()?;
     Ok(())
