@@ -134,11 +134,14 @@ impl Catalogue {
         let registry = core.registry().clone();
         let tree = core.tree_mut();
         let root = tree.root();
-        let row = tree.push_view(root, "flex flex-1")?;
+        // Stack navigation above the preview on narrow screens. Give the
+        // menu a short scroll window there and stretch it in the desktop row.
+        let row = tree.push_view(root, "flex flex-col sm:flex-row flex-1 h-0")?;
+        let navigation_panel = tree.push_view(row, "flex flex-col shrink-0")?;
         let sidebar = ScrollArea::new()
-            .class("w-56 shrink-0 border bg-card")
-            .lower_to_tree(tree, row, &registry)?;
-        let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4")?;
+            .class("h-32 flex-1 border bg-card")
+            .lower_to_tree(tree, navigation_panel, &registry)?;
+        let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4 w-56")?;
         let body = tree.push_view(row, "flex flex-col flex-1")?;
         let mut navigation = Vec::new();
 
@@ -190,7 +193,7 @@ impl Catalogue {
             let registry = core.registry().clone();
             let tree = core.tree_mut();
             let preview = ScrollArea::new()
-                .class("flex-1")
+                .class("flex-1 h-0")
                 .lower_to_tree(tree, self.body, &registry)?;
             let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
             Text::new(entry.label)

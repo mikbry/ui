@@ -373,8 +373,10 @@ cargo run -p components -- --list
 cargo run -p components -- --check button
 ```
 
-The left sidebar switches the preview. Use `--check` to validate a selection
-without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+Select a component in the left sidebar to switch the preview. Below 640 logical
+pixels, navigation moves above the preview and each pane scrolls independently.
+Use `--check` to validate a selection without a window or GPU. The catalogue
+uses the shared shadcn parity recipes.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.

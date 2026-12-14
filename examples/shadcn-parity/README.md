@@ -226,11 +226,15 @@ icon and actionable states. `Empty::new(title)` accepts optional
 `.description(...)` and either `.media(component)` or `.icon(symbol)`.
 Repeated `.content(component)` calls precede the `.action(button)` row.
 Buttons retain their own labels, variants, handlers and focus behavior.
+If a child fails to lower, the tree and its action registrations stay unchanged.
 The example logs **New project** and **Import** to the host console.
 
 Open **Feedback → Empty** in the native catalogue, or use
-`cargo run -p components -- empty`. The same examples appear in the native,
-web and Console showcases. Console projects the media and controls as rows.
+`cargo run -p components -- empty`. The catalogue tests check both buttons
+against the viewport and preview clip at 320 and 360 logical pixels.
+The same examples appear in the native, web and Console showcases. The
+Console test checks the description and both buttons at 30 columns. The
+Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
 Canvas shares the underlying primitives but has no dedicated Empty input
 or visual comparison here.
 
@@ -239,6 +243,8 @@ Run these checks from the repository root after building the
 
 ```sh
 node examples/dialog-dom/check.mjs --empty
+cargo test --locked -p components empty_preview
+cargo test --locked -p components --no-default-features empty_preview
 cargo run --locked -p components -- --window-smoke empty
 cargo run --locked -p components --no-default-features -- --window-smoke empty
 cargo build --locked -p console-showcase

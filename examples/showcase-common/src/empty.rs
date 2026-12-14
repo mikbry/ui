@@ -30,7 +30,7 @@ pub fn previews() -> View {
         )
         .child(
             Empty::new("No projects")
-                .description("Start a project or import one.")
+                .description("Create or import a project.")
                 .content(Text::new("Personal workspace").class("text-sm font-medium"))
                 .action(
                     Button::new("New project")

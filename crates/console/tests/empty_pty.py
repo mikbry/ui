@@ -11,6 +11,8 @@ def empty(session):
     session.resize(100, 48, "Empty", "No results", "Try a different search.",
                    "@", "No mentions", "Mentions will appear here.",
                    "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
+    session.resize(30, 48, "No projects", "Create or import a project.",
+                   "Personal workspace", "[ New project ]", "[ Import ]")
     # Leave the grouped Menubar through Tab. Static Empty content has no stops.
     step(session, b"\x1b[B", "[> File]")
     step(session, b"\t", "[File]", "[ New project ]")

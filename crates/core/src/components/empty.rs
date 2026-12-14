@@ -122,7 +122,12 @@ impl LowerToTree for Empty {
         if content.children_len() > 0 {
             root = root.child(content);
         }
-        root.lower_to_tree(tree, parent, registry)
+        // A later child can fail after media or content registered handlers,
+        // including custom controls whose actions aren't owned by a Button.
+        let (result, retired) =
+            tree.edit_nodes(|draft| root.lower_to_tree(draft, parent, registry));
+        drop(retired);
+        result
     }
 }
 
@@ -175,6 +180,53 @@ mod tests {
             Some(ColorRole::MutedForeground)
         );
         assert!(tree.nodes().all(|n| n.resolved.unknown_count == 0));
+    }
+
+    #[test]
+    fn unsupported_child_rolls_back_nodes_and_handlers_before_retry() {
+        struct Unsupported;
+        impl Component for Unsupported {}
+
+        let registry = LoweringRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let parent = tree.root();
+        let calls = Rc::new(Cell::new(0));
+        let button = |label| {
+            let calls = Rc::clone(&calls);
+            Button::new(label).on_press(move || calls.set(calls.get() + 1))
+        };
+        let existing = button("Existing")
+            .lower_to_tree(&mut tree, parent, &registry)
+            .unwrap();
+        tree.clear_dirty();
+        let before: Vec<_> = tree.nodes().cloned().collect();
+        let revision = tree.subtree_revision(parent);
+        let handlers = tree.actions().len();
+
+        let result = Empty::new("No files")
+            .media(button("Browse"))
+            .content(crate::components::Checkbox::new().on_change(|_| panic!()))
+            .content(Unsupported)
+            .lower_to_tree(&mut tree, parent, &registry);
+        assert!(matches!(result, Err(ClassParseError::UnknownToken(_))));
+        assert_eq!(tree.nodes().cloned().collect::<Vec<_>>(), before);
+        assert_eq!(tree.subtree_revision(parent), revision);
+        assert!(!tree.is_dirty());
+        assert_eq!(tree.actions().len(), handlers);
+        assert_eq!(Rc::strong_count(&calls), 2);
+
+        let retry = Empty::new("No files")
+            .action(button("Browse"))
+            .lower_to_tree(&mut tree, parent, &registry)
+            .unwrap();
+        assert_eq!(tree.get(parent).unwrap().children, [existing, retry]);
+        assert_eq!(tree.actions().len(), handlers + 1);
+        for node in tree.nodes() {
+            if let NodeKind::Button(b) = &node.kind {
+                tree.actions().fire(b.on_press.unwrap());
+            }
+        }
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]
