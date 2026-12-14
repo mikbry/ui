@@ -53,6 +53,9 @@ fn preview() -> io::Result<()> {
     let mut core = CoreMikui::new().child(items(move |message| *next.borrow_mut() = message));
     let mut app = ConsoleApp::new()?;
     let mut output = RetainedPresenter::new(io::stdout());
+    // Paging can reveal passive rows between the two action stops. Resume
+    // following the selection on traversal, activation or reflow.
+    let mut page_offset = None;
     loop {
         let size = app.renderer().size();
         let width = usize::from(size.0.saturating_sub(1));
@@ -71,8 +74,11 @@ fn preview() -> io::Result<()> {
             .position(|line| *line == Line::Button(selected))
             .unwrap_or_default();
         let height = usize::from(size.1.saturating_sub(2));
-        let offset = (focus + 1).saturating_sub(height);
-        let mut rows = vec!["Item  Tab Move  q Close".to_owned().bold()];
+        let last = lines.len().saturating_sub(height);
+        let offset = page_offset
+            .unwrap_or_else(|| (focus + 1).saturating_sub(height))
+            .min(last);
+        let mut rows = vec!["Item Tab PgUp/Dn q Quit".to_owned().bold()];
         rows.extend(
             lines
                 .iter()
@@ -87,21 +93,36 @@ fn preview() -> io::Result<()> {
                 .map(|_| ());
         }
         output.present(size, &rows)?;
-        if let Event::Key(key) = event::read()? {
-            if key.kind == KeyEventKind::Release {
+        let key = match event::read()? {
+            Event::Resize(..) => {
+                page_offset = None;
                 continue;
             }
-            match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
-                KeyCode::Tab | KeyCode::Down => app.select_next(controls.len()),
-                KeyCode::BackTab | KeyCode::Up => app.select_prev(controls.len()),
-                KeyCode::Enter | KeyCode::Char(' ') => {
-                    if let Some(action) = controls.get(selected).and_then(Selectable::on_activate) {
-                        core.tree_mut().fire_action(action);
-                    }
-                }
-                _ => {}
+            Event::Key(key) if key.kind != KeyEventKind::Release => key.code,
+            _ => continue,
+        };
+        // Overlap by one line so a title and its description can be
+        // read together even if they straddle a page boundary.
+        let step = height.saturating_sub(1).max(1);
+        match key {
+            KeyCode::Esc | KeyCode::Char('q') => return Ok(()),
+            KeyCode::PageDown => page_offset = Some((offset + step).min(last)),
+            KeyCode::PageUp => page_offset = Some(offset.saturating_sub(step)),
+            KeyCode::Tab | KeyCode::Down => {
+                page_offset = None;
+                app.select_next(controls.len());
             }
+            KeyCode::BackTab | KeyCode::Up => {
+                page_offset = None;
+                app.select_prev(controls.len());
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                page_offset = None;
+                if let Some(action) = controls.get(selected).and_then(Selectable::on_activate) {
+                    core.tree_mut().fire_action(action);
+                }
+            }
+            _ => {}
         }
     }
 }

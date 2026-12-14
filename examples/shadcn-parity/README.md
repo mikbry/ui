@@ -253,9 +253,12 @@ Choose **Data display → Item** in the native or Console catalogue or
 **Components → Item** in the browser. Tab moves from **Open** to
 **Refresh**, skipping the disabled **Share** control and the informational
 **Offline copy** row. Enter and Space update the action count. Console
-also supports the arrow keys and uses its standard image placeholder.
-The DOM exposes a list and list items. Native uses wrapping flex rows,
-and Console stacks the parts in reading order.
+also supports Up and Down for action traversal. Page Up and Page Down
+scroll the preview without changing the selected action. Esc or q closes it.
+The DOM exposes a list and list items. Native uses wrapping flex rows and
+places the Item preview below the catalogue at widths under 768 logical
+pixels. Both panes scroll independently. Console stacks the parts in
+reading order and uses its standard image placeholder.
 
 Run the browser check after building the [web showcase](../web-showcase/README.md).
 The checks cover the recipe's controls and layout. Pixel parity and

@@ -21,6 +21,17 @@ def exercise(session):
     session.resize(24, 12, "> [Refresh]", "Refresh (2)", "yesterday.")
     step(b"\x1b[Z", "> [Open]", "Three files ready for\nreview.", "Refresh (2)")
     step(b" ", "Open (3)")
+    session.resize(24, 8, "> [Open]", "Open (3)")
+    offline = ("Offline copy\nSaved on this device.", "Open (3)")
+    step(b"\x1b[6~", *offline)
+    step(b"\t", "> [Refresh]", "Open (3)")
+    step(b"\x1b[5~", *offline)
+    step(b"\x1b[Z", "> [Open]", "Open (3)")
+    step(b"\x1b[6~\x1b[6~", "  [Refresh]", "Open (3)")
+    step(b"\x1b[B", "> [Refresh]", "Open (3)")
+    step(b"\x1b[5~", *offline)
+    step(b"\r", "> [Refresh]", "Refresh (4)")
+    step(b"\x1b[A", "> [Open]", "Refresh (4)")
     assert b"unrecognized class" not in session.transcript
 
 
@@ -31,7 +42,7 @@ def grouped_item(session):
     session.expect("[> File]")
     os.write(session.master, b"\t\x1b[B\r")
     exercise(session)
-    session.resize(100, 26, "Open (3)")
+    session.resize(100, 26, "Refresh (4)")
     os.write(session.master, b"\x1b")
     session.expect("Data display", "[ Item ]", absent=("Project files",))
     os.write(session.master, b"\r")

@@ -2,11 +2,12 @@ use std::{cell::Cell, rc::Rc};
 
 use mikui_core::components::{LowerToTree, Mikui, Text};
 use mikui_runtime::{ClassParseError, NodeId};
-use mikui_wgpu::WgpuApp;
+use mikui_wgpu::{Size, WgpuApp};
 use showcase_common::item::{items, READY};
 
 pub struct Preview {
     status: NodeId,
+    viewport: Option<Size>,
     pending: Rc<Cell<Option<String>>>,
 }
 
@@ -18,11 +19,24 @@ impl Preview {
         let next = pending.clone();
         items(move |message| next.set(Some(message))).lower_to_tree(tree, parent, &registry)?;
         let status = Text::new(READY).lower_to_tree(tree, parent, &registry)?;
-        Ok(Self { status, pending })
+        Ok(Self {
+            status,
+            pending,
+            viewport: None,
+        })
     }
 
     // Wait until the dispatch borrow ends. Keep the focused button mounted.
-    pub fn sync(&self, app: &mut WgpuApp) {
+    pub fn sync(&mut self, app: &mut WgpuApp) {
+        // Reflow can move the focused action outside its scroll area.
+        // Reveal it once per resize, leaving wheel scrolling independent.
+        let viewport = app.scene().viewport;
+        if self.viewport.replace(viewport) != Some(viewport)
+            && app.focused_node().is_some_and(|id| app.focus_node(id))
+        {
+            app.rebuild_scene_from_tree();
+            app.request_redraw();
+        }
         if let Some(message) = self.pending.take() {
             app.core()
                 .unwrap()
@@ -40,7 +54,7 @@ mod tests {
     use mikui_runtime::{access_semantics, NodeKind};
     use mikui_wgpu::{
         pointer::{hit_test, KeyboardActivation},
-        Point,
+        WgpuApp,
     };
     use std::rc::Rc;
 
@@ -79,20 +93,20 @@ mod tests {
                 )
             })
         };
-        let hit = |app: &mikui_wgpu::WgpuApp, id| {
+        let hit = |app: &WgpuApp, id| {
             let hits = app.hit_test_entries();
-            let rect = hits.iter().find(|h| h.node == id).unwrap().rect;
+            let entry = hits.iter().find(|h| h.node == id).expect("visible button");
+            let rect = entry.rect;
+            let clip = entry.clip_rect.unwrap();
+            let viewport = app.scene().viewport;
             assert!(
-                rect.origin.x >= 224. && rect.origin.x + rect.size.width <= 480.,
-                "{rect:?}"
+                rect.origin.x >= clip.origin.x.max(0.)
+                    && rect.origin.y >= clip.origin.y.max(0.)
+                    && rect.width_end() <= viewport.width.min(clip.width_end())
+                    && rect.height_end() <= viewport.height.min(clip.height_end()),
+                "{rect:?} outside {clip:?} or {viewport:?}"
             );
-            let entry = hit_test(
-                hits,
-                Point::new(
-                    rect.origin.x + rect.size.width / 2.,
-                    rect.origin.y + rect.size.height / 2.,
-                ),
-            )?;
+            let entry = hit_test(hits, rect.center())?;
             assert_eq!(entry.node, id);
             entry.action
         };
@@ -105,6 +119,7 @@ mod tests {
         assert_eq!(app.focused_node(), Some(open));
         assert!(app.apply_tab_press(false));
         assert_eq!(app.focused_node(), Some(refresh));
+        app.update_frame();
         let width = app.scene().viewport.width;
         for (key, expected) in [("Enter", "Refresh (2)"), (" ", "Refresh (3)")] {
             let action = {
@@ -124,8 +139,38 @@ mod tests {
             assert!(status(expected));
             assert_eq!(app.focused_node(), Some(refresh));
         }
+        let refresh_action = hit(&app, refresh).unwrap();
+        for width in [900, 768, 640, 480, 360, 320, 280, 260] {
+            app.set_surface_size(width, 240, 1.);
+            assert!(app.update_frame());
+            catalogue.sync(&mut app).unwrap();
+            assert_eq!(hit(&app, refresh), Some(refresh_action));
+            if width >= 768 {
+                assert!(app
+                    .hit_test_entries()
+                    .iter()
+                    .any(|entry| entry.node == refresh && entry.rect.origin.x >= 224.));
+            }
+            for (reverse, id, action) in
+                [(true, open, open_action), (false, refresh, refresh_action)]
+            {
+                assert!(app.apply_tab_press(reverse));
+                app.update_frame();
+                assert_eq!(app.focused_node(), Some(id));
+                assert_eq!(hit(&app, id), Some(action));
+            }
+        }
         catalogue.select(&mut app, find("badge").unwrap()).unwrap();
+        assert!(app.update_frame());
+        assert_eq!(app.focused_node(), None);
         assert!(core.borrow().tree().get(refresh).is_none());
         assert!(!core.borrow().tree().actions().contains(open_action));
+        assert!(!core.borrow().tree().actions().contains(refresh_action));
+        catalogue.select(&mut app, find("item").unwrap()).unwrap();
+        assert!(app.update_frame());
+        assert_ne!(button("Refresh"), refresh);
+        core.borrow_mut().tree_mut().fire_action(refresh_action);
+        catalogue.sync(&mut app).unwrap();
+        assert!(status(super::READY));
     }
 }

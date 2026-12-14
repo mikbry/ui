@@ -129,8 +129,12 @@ pub fn listing() -> String {
     list
 }
 
+const PANES: &str = "flex flex-1 h-0";
+const SIDEBAR: &str = "w-56 shrink-0 border bg-card";
+
 pub struct Catalogue {
-    body: NodeId,
+    panes: NodeId,
+    sidebar: NodeId,
     data_table: Option<crate::data_table::Preview>,
     item: Option<crate::item::Preview>,
     pub toast_mount: Option<NodeId>,
@@ -148,12 +152,11 @@ impl Catalogue {
         let root = tree.root();
         // Grow from zero so the taller pane cannot set the row's minimum
         // height. Both scroll areas then stretch to the window height.
-        let row = tree.push_view(root, "flex flex-1 h-0")?;
+        let panes = tree.push_view(root, PANES)?;
         let sidebar = ScrollArea::new()
-            .class("w-56 shrink-0 border bg-card")
-            .lower_to_tree(tree, row, &registry)?;
+            .class(SIDEBAR)
+            .lower_to_tree(tree, panes, &registry)?;
         let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4")?;
-        let body = tree.push_view(row, "flex flex-col flex-1")?;
         let mut navigation = Vec::new();
 
         for group in GROUPS {
@@ -177,7 +180,8 @@ impl Catalogue {
         Ok((
             core,
             Self {
-                body,
+                panes,
+                sidebar,
                 data_table: None,
                 item: None,
                 toast_mount: None,
@@ -189,7 +193,7 @@ impl Catalogue {
     }
 
     pub fn sync(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
-        if let Some(item) = &self.item {
+        if let Some(item) = &mut self.item {
             item.sync(app);
         }
         if let Some(table) = self.data_table.as_mut() {
@@ -219,7 +223,7 @@ impl Catalogue {
             let tree = core.tree_mut();
             let preview = ScrollArea::new()
                 .class("flex-1")
-                .lower_to_tree(tree, self.body, &registry)?;
+                .lower_to_tree(tree, self.panes, &registry)?;
             let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
             Text::new(entry.label)
                 .variant(TextVariant::Heading1)
@@ -259,6 +263,15 @@ impl Catalogue {
         if let Err(error) = mounted {
             tree.remove_node(preview);
             return Err(error);
+        }
+        // Both scroll areas must be direct flex children so each can
+        // shrink vertically when Item stacks below the catalogue.
+        if item.is_some() {
+            tree.set_class(self.panes, "flex flex-1 h-0 flex-col md:flex-row")?;
+            tree.set_class(self.sidebar, "w-56 border bg-card")?;
+        } else if self.item.is_some() {
+            tree.set_class(self.panes, PANES)?;
+            tree.set_class(self.sidebar, SIDEBAR)?;
         }
         self.data_table = data_table;
         self.item = item;
@@ -328,6 +341,10 @@ mod tests {
         };
         assert!(button_rect(&app).is_none());
         assert!(app.scroll_area_by(sidebar, 10_000.0));
+        // Earlier groups can be partly above the viewport at the end of
+        // the list. Keyboard focus must reveal the whole target again.
+        assert!(app.focus_node(button));
+        assert!(app.update_frame());
         let rect = button_rect(&app).unwrap();
         assert!(rect.origin.y >= 0.0 && rect.origin.y + rect.size.height <= 240.0);
         assert!(!app.scroll_area_by(preview, -40.0));
@@ -544,7 +561,10 @@ mod tests {
             let (selected, preview) = catalogue.preview.unwrap();
             assert_eq!(selected.id, entry.id);
             let core = core.borrow();
-            assert_eq!(core.tree().get(catalogue.body).unwrap().children, [preview]);
+            assert_eq!(
+                core.tree().get(catalogue.panes).unwrap().children,
+                [catalogue.sidebar, preview]
+            );
             for &(candidate, node) in &catalogue.navigation {
                 let NodeKind::Button(button) = &core.tree().get(node).unwrap().kind else {
                     panic!("expected navigation button")
