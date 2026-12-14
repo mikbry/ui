@@ -381,6 +381,56 @@ fn slider_props(app: &WgpuApp, id: mikui_runtime::NodeId) -> serde_json::Value {
 }
 
 #[test]
+fn combobox_popup_owns_presses_over_a_slider_until_dismissed() {
+    use mikui_core::components::Combobox;
+    use std::time::Instant;
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    let core = Mikui::new().child(
+        View::new()
+            .class("flex flex-col gap-4")
+            .child(Combobox::new("Fruit").item("Apple").item("Pear"))
+            .child(Slider::new().max(100.0).step(1.0).value(0.0)),
+    );
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.set_surface_size(360, 240, 1.0);
+    app.rebuild_scene_from_tree();
+    let order = app.focus_order();
+    let [editor, slider] = order[..] else {
+        panic!("expected an editor followed by a slider")
+    };
+    let point = app
+        .hit_tests
+        .iter()
+        .find(|h| h.node == slider)
+        .unwrap()
+        .rect
+        .center();
+    assert!(app.focus_node(editor));
+    assert!(app.open_combobox(editor));
+    app.rebuild_scene_from_tree();
+
+    assert!(app.handle_mouse_press(point, Instant::now()));
+    assert!(app.slider_drag.is_none());
+    assert!(app.handle_mouse_release(point));
+    app.rebuild_scene_from_tree();
+    assert!(app.comboboxes.overlay.is_empty());
+    assert_eq!(app.focused_node(), Some(editor));
+    assert_eq!(slider_props(&app, slider)["value"], 0.0);
+
+    // At the same point the next press now belongs to the underlying track.
+    assert!(app.handle_mouse_press(point, Instant::now()));
+    assert_eq!(app.slider_drag, Some((slider, 0.0)));
+    app.handle_mouse_release(point);
+    app.rebuild_scene_from_tree();
+    assert_eq!(app.focused_node(), Some(slider));
+    let key = PhysicalKey::Code(KeyCode::ArrowDown);
+    assert!(!app.combobox_key(key, false, false));
+    assert!(app.apply_slider_key(key));
+    assert_eq!(slider_props(&app, slider)["value"], 49.0);
+}
+
+#[test]
 fn slider_navigation_consumes_repeats_and_endpoints_without_activating_or_scrolling() {
     use mikui_core::components::{ScrollArea, TextField};
     use winit::keyboard::{KeyCode::*, PhysicalKey::Code};

@@ -25,6 +25,10 @@ export async function checkSlider({ evaluate, send, origin }) {
   assert(await evaluate('location.hash === entry.hash && document.activeElement.id === "slider-preview"'));
   await key('Tab', 9);
   assert.deepEqual(await evaluate(`window.ranges = [...document.querySelectorAll('#slider-example input[type=range]')];
+    window.inputs = [];
+    ranges.forEach((range, i) => range.addEventListener('input', event => {
+      inputs.push([i, event.isTrusted, range.valueAsNumber]);
+    }));
     ranges.map(r => [r.min, r.max, r.value, r.disabled, r === document.activeElement])`), [
     ['0', '100', '60', false, true], ['0', '100', '30', true, false],
   ]);
@@ -44,8 +48,13 @@ export async function checkSlider({ evaluate, send, origin }) {
       ['mouseReleased', rect.right - 1]]) {
       await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1,
         buttons: type === 'mouseReleased' ? 0 : 1 });
+      if (type === 'mouseMoved') {
+        assert.deepEqual(await evaluate('ranges.map(r => r.valueAsNumber)'), [100, 30], 'live drag');
+      }
     }
   }
+  assert.deepEqual(await evaluate('inputs.at(-1)'), [0, true, 100]);
+  assert(await evaluate('inputs.every(([i, trusted]) => i === 0 && trusted)'), 'only the enabled range emits input');
   assert.deepEqual(await evaluate('ranges.map(r => r.valueAsNumber)'), [100, 30]);
   await evaluate('ranges[0].focus()');
   await key('Tab', 9);
