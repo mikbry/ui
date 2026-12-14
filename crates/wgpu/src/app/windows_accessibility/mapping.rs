@@ -14,21 +14,25 @@ pub(super) fn update(
         let role = match projected.role {
             AccessRole::Window => Role::Window,
             AccessRole::StaticText => Role::Label,
+            AccessRole::Heading(_) => Role::Heading,
             AccessRole::Button => Role::Button,
             AccessRole::Generic | AccessRole::ScrollView | AccessRole::Group => Role::Group,
             _ => Role::GenericContainer,
         };
         let mut node = Node::new(role);
+        if let AccessRole::Heading(level) = projected.role {
+            node.set_level(usize::from(level));
+        }
         // UIA takes the window title from the HWND. AccessKit labels
         // expose their value as the accessible name.
         if let Some(name) = &projected.name {
             if role == Role::Label {
                 node.set_value(name.as_str());
-                if projected.source == live {
-                    node.set_live(Live::Polite);
-                }
             } else if role != Role::Window {
                 node.set_label(name.as_str());
+            }
+            if matches!(role, Role::Label | Role::Heading) && projected.source == live {
+                node.set_live(Live::Polite);
             }
         }
         if let Some(help) = &projected.description {

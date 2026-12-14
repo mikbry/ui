@@ -69,6 +69,8 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
+    /// Outline level (1–6) of a non-interactive static text node.
+    Heading(u8),
 }
 
 impl AccessibilityValue {
@@ -693,8 +695,13 @@ impl<'window> AccessibilityAttachment<'window> {
                         .is_some_and(|role: &AccessibilityRole| role.is_container())
                 })
                 || roles.insert(node.id, node.role).is_some()
-                || matches!(values.get(&node.id), Some(AccessibilityValue::TextField(_)))
-                    && node.pressable
+                || match values.get(&node.id) {
+                    Some(AccessibilityValue::TextField(_)) => node.pressable,
+                    Some(AccessibilityValue::Heading(level)) => {
+                        node.pressable || node.focusable || !(1..=6).contains(level)
+                    }
+                    _ => false,
+                }
             {
                 return false;
             }
@@ -703,7 +710,9 @@ impl<'window> AccessibilityAttachment<'window> {
         if values.iter().any(|(id, value)| {
             let expected = match value {
                 AccessibilityValue::Checkbox(_) => AccessibilityRole::Button,
-                AccessibilityValue::TextField(_) => AccessibilityRole::StaticText,
+                AccessibilityValue::TextField(_) | AccessibilityValue::Heading(_) => {
+                    AccessibilityRole::StaticText
+                }
             };
             roles.get(id) != Some(&expected)
         }) {
@@ -748,6 +757,11 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::Group | AccessibilityRole::Navigation => {
                         NSAccessibilityGroupRole
                     }
+                    AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::Heading(_))) =>
+                    {
+                        ns_string("AXHeading")
+                    }
                     AccessibilityRole::StaticText if value.is_some() => {
                         NSAccessibilityTextFieldRole
                     }
@@ -759,16 +773,19 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::Link { .. } => NSAccessibilityLinkRole,
                 };
                 send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
-                if let Some(AccessibilityValue::TextField(text)) = value {
-                    send1::<_, ()>(object, sel("setAccessibilityValue:"), ns_string(text));
-                }
-                if let Some(AccessibilityValue::Checkbox(checked)) = value {
-                    // AX uses numeric 0/1/2 for off/on/mixed.
-                    let value: Id = send1(
-                        class("NSNumber"),
-                        sel("numberWithInt:"),
-                        checked.map_or(2, i32::from),
-                    );
+                if let Some(value) = value {
+                    let value = match value {
+                        AccessibilityValue::TextField(text) => ns_string(text),
+                        // AX uses numeric 0/1/2 for off/on/mixed.
+                        AccessibilityValue::Checkbox(checked) => send1(
+                            class("NSNumber"),
+                            sel("numberWithInt:"),
+                            checked.map_or(2, i32::from),
+                        ),
+                        AccessibilityValue::Heading(level) => {
+                            send1(class("NSNumber"), sel("numberWithInt:"), i32::from(*level))
+                        }
+                    };
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
                 }
                 if node.role == AccessibilityRole::Navigation {

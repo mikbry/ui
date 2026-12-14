@@ -2,6 +2,8 @@
 mod menubar;
 #[path = "text_field.rs"]
 mod text_field;
+#[path = "smoke/typography.rs"]
+mod typography;
 
 use super::native::{frame, sel_registerName, send0, send1, Application, Bool, Frame, Id, Pool};
 use super::{tree, Surface};
@@ -163,6 +165,7 @@ pub(super) fn exercise(
     let new_root = unsafe { children(view) }[0];
     let newest = unsafe { Retained::new(children(new_root)[1]) };
     assert_ne!(newest.0, new_button.0);
+    typography::exercise(view, owner, surface);
     let trigger = scrolled_navigation(view, owner, surface);
     let checkbox = checkboxes(application, window, owner, surface);
     assert_eq!(unsafe { children(children(view)[1])[0] }, trigger.0);

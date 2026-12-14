@@ -164,6 +164,13 @@ mod desktop {
                 ),
                 0,
             )?;
+            fonts.register_sfnt_face(
+                Arc::from(
+                    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Italic.ttf")
+                        .as_slice(),
+                ),
+                0,
+            )?;
             app.with_slug_font_weights(fonts, regular, Some(bold), Some(medium))?
         };
         Ok(app.into_app().with_window_title("Mik/ui Components"))

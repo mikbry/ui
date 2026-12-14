@@ -370,6 +370,7 @@ cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
+cargo run -p components -- typography
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
@@ -387,18 +388,19 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 
-Open **Data display → Data Table** with Enter. Press Esc to return to the
-showcase. The `--data-table` shortcut opens the same preview directly.
+Open **Data display → Data Table** or **Typography** with Enter. Press Esc
+to return to the showcase. Each preview also has a direct shortcut.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --typography
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table** in the [web showcase](examples/web-showcase/README.md).
+Choose **Components → Data Table** or **Typography** in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase

@@ -369,6 +369,12 @@ must retire keyboard focus, the native input session and the AX object.
 The probe invokes the responder directly. Physical keyboard, input source
 and VoiceOver testing remain separate.
 
+The smoke scrolls the shared Typography preview on the presented surface.
+It reads the four AXHeading labels and levels and the remaining AXStaticText
+values in order, including row-major table contents and list markers.
+The table and list expose their text without native grid or list navigation.
+Removing the preview retires its children while the counter stays mounted.
+
 The smoke then opens a Navigation Menu inside a ScrollArea, focuses and
 presses the partially visible link, and checks that the removed link no longer accepts Press.
 Alongside the menu it mounts two shared checkboxes with associated labels

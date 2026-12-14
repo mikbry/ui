@@ -283,6 +283,41 @@ fn reject_stale_routes_replacement_and_teardown() {
 
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 #[test]
+fn headings_keep_their_level_and_name_without_button_actions() {
+    use accesskit::{Action, Live, Role};
+    let (mut owner, _, _) = fixture();
+    let core = owner.app.borrow().core().unwrap().clone();
+    let root = core.borrow().tree().root();
+    let title = core
+        .borrow_mut()
+        .tree_mut()
+        .push_text(root, "Été", TextVariant::Heading4, "text-sm")
+        .unwrap();
+    let update = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| {
+                mapping::update(snapshot, walk, SIZE, Some(title), providers)
+            },
+        )
+        .unwrap();
+    let (_, heading) = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Heading)
+        .unwrap();
+    assert_eq!(heading.label(), Some("Été"));
+    assert_eq!(heading.level(), Some(4));
+    assert_eq!(heading.live(), Some(Live::Polite));
+    assert!(!heading.supports_action(Action::Focus));
+    assert!(!heading.supports_action(Action::Click));
+}
+
+#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
+#[test]
 fn complete_accesskit_updates_map_labels_focus_and_actions() {
     use accesskit::{Action, Live, NodeId as Id, Role, TreeId};
     let (mut owner, source, _) = fixture();

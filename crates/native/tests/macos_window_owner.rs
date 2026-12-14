@@ -3,7 +3,7 @@
 mod appkit {
     use mikui_native::appkit::{
         AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
-        AppKitWindow,
+        AccessibilityValue, AppKitWindow,
     };
     use std::cell::{Cell, RefCell};
     use std::ffi::{c_char, c_void, CStr};
@@ -489,6 +489,53 @@ mod appkit {
             focusable,
             pressable: focusable,
         };
+        let title = node(1, None, AccessibilityRole::StaticText, "Été", false);
+        for (id, level) in [(1, 0), (1, 7), (2, 1)] {
+            assert!(!attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![title.clone()],
+                None,
+                [(id, AccessibilityValue::Heading(level))].into(),
+            ));
+        }
+        for (role, focusable, pressable) in [
+            (AccessibilityRole::Button, false, false),
+            (AccessibilityRole::StaticText, true, false),
+            (AccessibilityRole::StaticText, false, true),
+        ] {
+            assert!(!attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![AccessibilityNode {
+                    role,
+                    focusable,
+                    pressable,
+                    ..title.clone()
+                }],
+                None,
+                [(1, AccessibilityValue::Heading(4))].into(),
+            ));
+        }
+        assert!(attachment.publish_with_values(
+            attachment.generation().unwrap(),
+            vec![title],
+            None,
+            [(1, AccessibilityValue::Heading(4))].into(),
+        ));
+        let heading: Id = query(query(view, c"accessibilityChildren"), c"firstObject");
+        let role: Id = query(heading, c"accessibilityRole");
+        assert_eq!(CStr::from_ptr(query(role, c"UTF8String")), c"AXHeading");
+        let value: Id = query(heading, c"accessibilityValue");
+        assert_eq!(query::<i32>(value, c"intValue"), 4);
+        let label: Id = query(heading, c"accessibilityLabel");
+        assert_eq!(CStr::from_ptr(query(label, c"UTF8String")), c"Été");
+        assert_eq!(
+            query::<Bool>(heading, c"accessibilityPerformPress"),
+            Bool::from(false)
+        );
+        attachment.invalidate();
+        assert!(query::<Id>(heading, c"accessibilityLabel").is_null());
+        assert!(query::<Id>(heading, c"accessibilityValue").is_null());
+
         let landmark = node(
             1,
             None,

@@ -54,6 +54,8 @@ struct Published {
     walk: WalkSnapshot,
     press_routes: HashMap<NodeId, PressRoute>,
     projection: NativeProjection,
+    // Only the visible subset of the portable projection reaches AppKit.
+    controls: HashSet<u64>,
     menus: menus::Projection,
 }
 
@@ -295,6 +297,9 @@ impl Published {
                 .resolve(app, tree, id, action)
                 .map(Dispatch::Menubar);
         }
+        if !self.controls.contains(&id) {
+            return None;
+        }
         let current = compute_accessibility_subtree(
             tree,
             &self.walk.layout,
@@ -450,6 +455,11 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             walk,
             press_routes,
             projection,
+            controls: nodes
+                .iter()
+                .filter(|n| n.focusable || n.pressable)
+                .map(|n| n.id)
+                .collect(),
             menus,
         },
         nodes,
@@ -545,7 +555,9 @@ fn native_nodes(
             {
                 AccessibilityRole::Group
             }
-            (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (NodeKind::Text(_), AccessRole::StaticText | AccessRole::Heading(_)) => {
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
             (NodeKind::TextField(_), AccessRole::TextField) => AccessibilityRole::StaticText,
             (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
@@ -565,11 +577,14 @@ fn native_nodes(
             },
             _ => continue,
         };
-        // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks, checkboxes and text fields to their nearest published group.
-        // Navigation controls still require their published landmark.
+        // A scroll viewport has no AX element of its own. Preserve source
+        // preorder by attaching visible leaves to the nearest published group.
+        // Only text may cross table structure. Navigation controls still
+        // require their landmark and custom role hints cannot open a subtree.
+        let text = matches!(runtime.kind, NodeKind::Text(_));
         let mut parent = node.parent;
-        if menu_bar
+        if text
+            || menu_bar
             || matches!(
                 node.role,
                 AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::TextField
@@ -579,10 +594,19 @@ fn native_nodes(
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
                 };
-                if !matches!(
-                    ancestor.role,
-                    AccessRole::ScrollView | AccessRole::Generic | AccessRole::Group
-                ) {
+                let Some(source) = ancestor.source else { break };
+                let Some(wrapper) = tree.get(source) else {
+                    break;
+                };
+                let transparent = match wrapper.kind {
+                    NodeKind::ScrollArea(_) | NodeKind::View(_) | NodeKind::Card(_) => true,
+                    NodeKind::Table(_)
+                    | NodeKind::TableSection(_)
+                    | NodeKind::TableRow(_)
+                    | NodeKind::TableCell(_) => text,
+                    _ => false,
+                };
+                if !transparent || walk.frames.get(source).is_err() {
                     break;
                 }
                 parent = ancestor.parent;
@@ -609,6 +633,8 @@ fn native_nodes(
                 AccessChecked::Mixed => None,
             };
             values.insert(id, AccessibilityValue::Checkbox(checked));
+        } else if let AccessRole::Heading(level) = node.role {
+            values.insert(id, AccessibilityValue::Heading(level));
         } else if let NodeKind::TextField(field) = &runtime.kind {
             values.insert(id, text_field::committed_value(field));
         }
@@ -880,6 +906,122 @@ mod tests {
     }
 
     #[test]
+    fn scrolled_document_keeps_visible_text_in_order_without_control_routes() {
+        use mikui_core::components::{ScrollArea, Table, TableCell, TableRow, Text, View};
+
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-80 h-64").child(
+                View::new()
+                    .class("flex flex-col")
+                    .child(Text::new("Été 東京").variant(TextVariant::Heading4))
+                    .child(Text::from_markup("A <strong>paragraph</strong>"))
+                    .child(
+                        Table::new()
+                            .header(TableRow::new().cell(TableCell::header_text("Name")))
+                            .row(TableRow::new().cell(TableCell::text("Ada"))),
+                    )
+                    .child(View::new().child(Text::new("- Item")))
+                    .child(View::new().class("hidden").child(Text::new("Hidden"))),
+            ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let plan = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(
+            plan.nodes
+                .iter()
+                .map(|n| n.name.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["Été 東京", "A paragraph", "Name", "Ada", "- Item"]
+        );
+        assert_eq!(
+            plan.values,
+            [(plan.nodes[0].id, AccessibilityValue::Heading(4))].into()
+        );
+        assert_eq!(plan.focus, None);
+        for node in &plan.nodes {
+            assert_eq!(node.role, AccessibilityRole::StaticText);
+            assert_eq!(node.parent, None);
+            assert!(!node.focusable && !node.pressable);
+            for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+                assert!(plan
+                    .published
+                    .resolve_action(&app.borrow(), node.id, action)
+                    .is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn clipped_and_invisible_wrappers_cannot_publish_or_dispatch_descendants() {
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "w-64 h-6").unwrap();
+        let wrapper = tree.push_view(scroll, "flex flex-col").unwrap();
+        tree.push_text(wrapper, "Title", TextVariant::Heading2, "text-3xl")
+            .unwrap();
+        tree.push_text(wrapper, "Later", TextVariant::Body, "")
+            .unwrap();
+        let field = tree
+            .push_text_field(
+                wrapper,
+                "",
+                "Editor",
+                "w-40 h-16 shrink-0",
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [title] = first.nodes.as_slice() else {
+            panic!("{:?}", first.nodes)
+        };
+        assert_eq!(title.name.as_deref(), Some("Title"));
+        assert_eq!(
+            title.bounds[3],
+            f64::from(app.borrow().scroll_viewports[&scroll].rect.size.height)
+        );
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(app.borrow_mut().scroll_area_by(scroll, 1000.0));
+            },
+        );
+        let last = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        let [editor] = last.nodes.as_slice() else {
+            panic!("{:?}", last.nodes)
+        };
+        assert_eq!(editor.name.as_deref(), Some("Editor"));
+        assert!(last.values.contains_key(&editor.id));
+        assert!(!last.values.contains_key(&title.id));
+        let core = app.borrow().core().unwrap().clone();
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(core.borrow_mut().tree_mut().set_opacity(wrapper, 0.0));
+                app.borrow_mut().set_focused_node(Some(field));
+            },
+        );
+        let hidden = plan(&app.borrow(), Some(&last.published), walk.unwrap()).unwrap();
+        assert!(hidden.nodes.is_empty() && hidden.values.is_empty());
+        assert_eq!(hidden.focus, None);
+        assert!(hidden
+            .published
+            .resolve_action(&app.borrow(), editor.id, AccessibilityAction::Focus)
+            .is_none());
+    }
+
+    #[test]
     fn bounded_publication_uses_walk_geometry_and_executable_routes() {
         let mut tree = AppTree::new();
         let group = tree.push_view(tree.root(), "w-64 h-48").unwrap();
@@ -896,7 +1038,7 @@ mod tests {
             )
             .unwrap();
         let scroll = tree.push_scroll_area(group, "w-48 h-20").unwrap();
-        tree.push_text(scroll, "Pruned descendant", TextVariant::Body, "h-8")
+        tree.push_text(scroll, "Scrolled text", TextVariant::Body, "h-8")
             .unwrap();
         let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
             Mikui::with_tree(tree),
@@ -915,12 +1057,14 @@ mod tests {
         let walk = walk.unwrap();
         let bounds = walk.frames.get(button).unwrap();
         let initial = plan(&app.borrow(), None, walk).unwrap();
-        let [group, label, button_node] = initial.nodes.as_slice() else {
+        let [group, label, button_node, scrolled] = initial.nodes.as_slice() else {
             panic!("expected only the reviewed roles: {:?}", initial.nodes);
         };
         assert_eq!(group.role, AccessibilityRole::Group);
         assert_eq!(label.role, AccessibilityRole::StaticText);
         assert_eq!(label.parent, Some(group.id));
+        assert_eq!(scrolled.name.as_deref(), Some("Scrolled text"));
+        assert_eq!(scrolled.parent, Some(group.id));
         assert_eq!(button_node.role, AccessibilityRole::Button);
         assert_eq!(button_node.parent, Some(group.id));
         assert_eq!(
