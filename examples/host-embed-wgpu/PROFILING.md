@@ -7,8 +7,9 @@ Windows hardware.
 
 The [2026-12-12 evidence capture](../../docs/reports/embedded-budget-230/README.md)
 adds three release runs at 1920×1080 on the actual M4 Max / Metal platform,
-including corrected shadow bytes, all 366 frame rows, and a reproducible
-summary. It is an offscreen fixed-input baseline; representative hardware,
+including corrected shadow bytes and a
+[replay of all 366 frames](../../docs/reports/measurement-history.md#replay-the-hud-captures).
+It is an offscreen fixed-input baseline. Representative hardware,
 Windows, and complete memory-ceiling acceptance remain pending.
 
 The [stage attribution experiment](../../docs/reports/embedded-budget-230/stage-attribution/README.md)
@@ -16,7 +17,7 @@ adds a test-only 122-frame sequence in each of the Slug and bitmap lanes:
 cold, unchanged warm frames, one quit-menu selection mutation, then unchanged
 warm frames. It splits host update, scene build, and inclusive UI preparation /
 encode, with allocation and geometry payload counters separate from memory.
-It retains actual Metal timestamp pairs and identifies unavailable inner-stage
+It uses actual Metal timestamp pairs and identifies unavailable inner-stage
 timings. Use `profile_embedded_hud_stages` in the locked release command below,
 and repeat with `--no-default-features` for bitmap. The report includes exact
 commands with two jobs and debug symbols / incremental compilation disabled.

@@ -30,25 +30,23 @@ runs. Leave `MIKUI_HUD_PROFILE_HANDHELD` unset. Keep other builds and tests out
 of the capture interval; these captures completed before validation started.
 
 ```sh
+set -e
+out=target/embedded-budget-230
+mkdir -p "$out"
 cargo test --release --locked -p host-embed-wgpu \
   profile_embedded_hud_geometry --no-run
 for run in 1 2 3; do
   WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
     profile_embedded_hud_geometry -- --ignored --nocapture --test-threads=1 \
-    > "hud-$run.full.log" 2>&1 || exit 1
+    > "$out/run-$run.log" 2>&1
 done
+python3 docs/reports/embedded-budget-230/summarize.py > "$out/summary.json"
 ```
 
-All three captured invocations passed (`1 passed; 0 failed`).
-[Run 1](run-1.log), [run 2](run-2.log), and [run 3](run-3.log) retain each header
-and every `frame_stats` row verbatim, omitting only Cargo and test-runner boilerplate. There are 122 rows per file, 366 in total.
-For new captures, the summarizer also accepts complete Cargo/test-runner logs.
-
-```sh
-python3 docs/reports/embedded-budget-230/summarize.py
-# Or pass three new complete logs, in process-run order:
-python3 docs/reports/embedded-budget-230/summarize.py hud-1.full.log hud-2.full.log hud-3.full.log
-```
+All three original invocations passed with 122 frames each.
+[Replay the original 366 frames](../measurement-history.md#replay-the-hud-captures)
+to verify the published results. By default the script reads the three full
+logs above. It also accepts three explicit log paths in process order.
 
 The standard-library [summarizer](summarize.py) checks the configuration,
 complete ordered frame sequences, cold/warm labels, advancing raw timestamp
