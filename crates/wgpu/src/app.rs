@@ -108,6 +108,8 @@ pub use windows_accessibility::WindowsAccessibility;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 #[cfg(not(target_arch = "wasm32"))]
+mod context_menu;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod menubar;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -269,6 +271,8 @@ pub struct WgpuApp {
     hit_tests: Vec<HitTestEntry>,
     #[cfg(not(target_arch = "wasm32"))]
     menubars: menubar::Menubars,
+    #[cfg(not(target_arch = "wasm32"))]
+    context_popup: Option<context_menu::Popup>,
     /// Most recent per-frame layout list (#388 review follow-up). Unlike
     /// `hit_tests`, `WalkOutput::layouts` is never scissor-filtered against
     /// an ancestor `ScrollArea`'s clip rect (see `render_scroll_area` in
@@ -989,6 +993,8 @@ impl WgpuApp {
             hit_tests: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             menubars: menubar::Menubars::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            context_popup: None,
             #[cfg(not(target_arch = "wasm32"))]
             layouts: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2108,14 +2114,23 @@ impl WgpuApp {
                     })
                     .map(|l| (l.node, l.rect))
                     .collect();
+                let metrics = crate::walker::menubar::Metrics {
+                    theme: &options.theme,
+                    text_system: options.text_system,
+                    font: options.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                };
                 let menubar_closed = self.menubars.paint_popup(
                     &mut out.scene,
                     &mut out.hit_tests,
-                    &crate::walker::menubar::Metrics {
-                        theme: &options.theme,
-                        text_system: options.text_system,
-                        font: options.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
-                    },
+                    &metrics,
+                    self.focused_node,
+                );
+                context_menu::paint(
+                    &mut self.context_popup,
+                    core_ref.tree_mut(),
+                    &mut out.scene,
+                    &mut out.hit_tests,
+                    &metrics,
                     self.focused_node,
                 );
                 (out, scroll_areas, menubar_closed)
@@ -2368,6 +2383,7 @@ impl WgpuApp {
     fn queue_viewport_resize(&mut self, new_viewport: Size) {
         if self.scene.viewport != new_viewport {
             self.menubars.cancel_press();
+            self.cancel_context_press();
         }
         self.toasts.cancel();
         self.scene.viewport = new_viewport;
@@ -2468,6 +2484,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn resize_scene_viewport(&mut self, new_viewport: Size) {
         self.menubars.cancel_press();
+        self.cancel_context_press();
         self.toasts.cancel();
         if self.core.is_some() {
             self.scene = Scene::new(new_viewport);
@@ -2795,10 +2812,15 @@ impl WgpuApp {
             return false;
         };
 
-        // Borrow scoping: `fire` only needs `&self`, so we drop the
-        // immutable borrow before re-borrowing mutably to propagate the
-        // dirty bit. Holding both at once is the round-7 anti-pattern.
-        let ctx = core.borrow().tree().actions().fire(action_id);
+        // A command may replace its own subtree. Keep the action alive
+        // through dispatch without holding a borrow of the tree.
+        let action = core.borrow().tree().actions().get(action_id).cloned();
+        let mut ctx = mikui_runtime::RuntimeCtx::default();
+        if let Some(action) = action {
+            if let Ok(mut handler) = action.try_borrow_mut() {
+                handler(&mut ctx);
+            }
+        }
         self.finish_local_action(ctx)
     }
 
@@ -2877,6 +2899,9 @@ impl WgpuApp {
         };
         if self.combobox_wheel(cursor, wheel_delta) {
             return true;
+        }
+        if let Some(changed) = self.context_wheel(cursor, wheel_delta) {
+            return changed;
         }
         if let Some(changed) = self.menubars.wheel(cursor, wheel_delta) {
             return changed;
@@ -3489,6 +3514,7 @@ impl WgpuApp {
     /// release must not run click-miss handling against the new focus.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_pending_gestures(&mut self) -> bool {
+        self.cancel_context_press();
         if self.left_press == LeftPress::Active {
             self.left_press = LeftPress::Cancelled;
         }
@@ -3520,7 +3546,9 @@ impl WgpuApp {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
         }
-        if self.comboboxes.overlay.escape_target().is_some() && self.dismiss_combobox() {
+        if self.dismiss_context_popup()
+            || (self.comboboxes.overlay.escape_target().is_some() && self.dismiss_combobox())
+        {
             self.cancel_pending_gestures();
             return true;
         }
@@ -3921,7 +3949,7 @@ impl WgpuApp {
             Some(leaving) => self.close_select_if_open(leaving),
             None => false,
         };
-        let closed_a_menu = self.menubars.close(self.focused_node);
+        let closed_a_menu = self.menubars.close(self.focused_node) | self.dismiss_context_popup();
         self.focused_node = new_focus;
         if self.navigation_pointer_press && self.pointer.armed().is_some() {
             self.pointer.cancel();
@@ -5495,8 +5523,12 @@ impl WgpuApp {
         if self.combobox_press(cursor, had_preedit) {
             return true;
         }
-        let popup_closed =
-            self.combobox_outside_press(cursor) || self.dismiss_menubar_outside(cursor);
+        if let Some(changed) = self.press_context_row(cursor) {
+            return changed || key_cancelled;
+        }
+        let popup_closed = self.combobox_outside_press(cursor)
+            | self.dismiss_menubar_outside(cursor)
+            | self.dismiss_context_popup();
         if popup_closed {
             // Refresh the hit list before routing the same press to the page.
             self.rebuild_scene_from_tree();
@@ -5584,50 +5616,6 @@ impl WgpuApp {
             || navigation_closed
     }
 
-    /// `WindowEvent::MouseInput`'s `MouseButton::Right` branch (#582) —
-    /// right-clicking anything that isn't a `ContextMenu` trigger does
-    /// nothing at all (additive: right-clicks were dropped entirely
-    /// before this existed, see [`left_button_state`]'s own doc, so a
-    /// plain `Button` keeps ignoring them). Deliberately not routed
-    /// through [`crate::pointer::PointerState::on_press`]/`on_release` —
-    /// a right-click opens immediately on press, with no arm-then-
-    /// release gesture a `Button` needs (there's no "right-click and
-    /// drag off before releasing to cancel" affordance to preserve).
-    /// Also focuses the trigger, matching a left click
-    /// (`sync_focused_node_on_click`'s own `custom_is_focus_targetable`
-    /// gate already admits `"context_menu_trigger"`) — without this,
-    /// the walker would still see the previous focus and paint the
-    /// just-opened menu without a highlight.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn handle_secondary_press(&mut self, cursor: crate::types::Point) -> bool {
-        // #672 round 2: same modal restriction as the left-click path —
-        // see `mouse_input_allowed_given_open_alert_dialog`'s own doc.
-        if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
-            return false;
-        }
-        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
-            return false;
-        };
-        let Some(core) = self.core.as_ref() else {
-            return false;
-        };
-        let is_trigger = core
-            .borrow()
-            .tree()
-            .get(hit.node)
-            .is_some_and(|node| {
-                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger")
-            });
-        if !is_trigger {
-            return false;
-        }
-        let opened =
-            mikui_core::components::open_context_menu(core.borrow_mut().tree_mut(), hit.node);
-        let text_focus_changed = self.handle_text_field_focus_click(None);
-        let focus_changed = self.sync_focused_node_on_click(Some(hit.node));
-        opened || text_focus_changed || focus_changed
-    }
-
     /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
     /// from the matching `MouseInput::Pressed`, every subsequent
     /// `CursorMoved` before release extends the field's selection from
@@ -5704,6 +5692,9 @@ impl WgpuApp {
         }
         if self.combobox_release(cursor) {
             return true;
+        }
+        if let Some(changed) = self.release_context_row(cursor) {
+            return changed;
         }
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
@@ -6388,6 +6379,17 @@ impl WgpuApp {
             return false;
         }
 
+        if self.ctrl_held || self.cmd_held || self.alt_held {
+            return false;
+        }
+        if physical_key == PhysicalKey::Code(KeyCode::ContextMenu) && !self.shift_held
+            || physical_key == PhysicalKey::Code(KeyCode::F10) && self.shift_held
+        {
+            return !repeat && self.invoke_context_popup(id, None);
+        }
+        if self.context_popup.is_some() {
+            return self.context_popup_key(physical_key, repeat);
+        }
         if physical_key == PhysicalKey::Code(KeyCode::Enter) {
             if repeat {
                 return false;
@@ -6411,8 +6413,6 @@ impl WgpuApp {
         let key = match physical_key {
             PhysicalKey::Code(KeyCode::ArrowDown) => ContextMenuKey::Open,
             PhysicalKey::Code(KeyCode::ArrowUp) => ContextMenuKey::Up,
-            PhysicalKey::Code(KeyCode::F10) if self.shift_held => ContextMenuKey::Open,
-            PhysicalKey::Code(KeyCode::ContextMenu) => ContextMenuKey::Open,
             _ => return false,
         };
         let core = Rc::clone(core);
@@ -7461,7 +7461,10 @@ impl ApplicationHandler for WgpuApp {
                 // every move — unlike the M2 redraw bridge just below,
                 // this must redraw regardless of the active-resize window.
                 if let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) {
-                    if self.hover_menubar(cursor) || self.update_scroll_thumb_drag(cursor) {
+                    if self.hover_context_row(cursor)
+                        || self.hover_menubar(cursor)
+                        || self.update_scroll_thumb_drag(cursor)
+                    {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -7696,7 +7699,9 @@ impl ApplicationHandler for WgpuApp {
                         .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
                         || self
                             .apply_focused_command_key(event.physical_key, event.text.as_deref())
-                        || self.apply_focused_context_menu_key(event.physical_key, event.repeat)
+                        || (!is_synthetic
+                            && self
+                                .apply_focused_context_menu_key(event.physical_key, event.repeat))
                         || self.apply_focused_alert_dialog_key(event.physical_key)
                         || self.combobox_key(event.physical_key, event.repeat, is_synthetic)
                         || (!is_synthetic && self.apply_navigation_key(event.physical_key))
@@ -7728,7 +7733,7 @@ impl ApplicationHandler for WgpuApp {
                 // Right-release is deliberately a no-op: opening already
                 // happened on press, matching a real OS context menu.
                 if button == MouseButton::Right {
-                    if state == ElementState::Pressed {
+                    if state == ElementState::Pressed && self.context_available() {
                         let closed = self.dismiss_menubar_outside(cursor);
                         if closed {
                             self.rebuild_scene_from_tree();
@@ -7874,7 +7879,7 @@ impl WgpuApp {
         if suspended {
             self.toasts.suspend();
             self.reset_resizable_input();
-            if self.menubars.lose_window_focus(self.focused_node) {
+            if self.menubars.lose_window_focus(self.focused_node) | self.dismiss_context_popup() {
                 self.rebuild_scene_from_tree();
             }
         } else {

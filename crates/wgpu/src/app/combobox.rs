@@ -6,7 +6,7 @@ use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
 use mikui_core::error::MikuiError;
 use mikui_core::geometry;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
-use mikui_runtime::{AppTree, Node, NodeId, NodeKind, RuntimeCtx};
+use mikui_runtime::{AppTree, Node, NodeId, NodeKind};
 use serde_json::Value;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -233,15 +233,10 @@ impl WgpuApp {
                 self.comboboxes.overlay.pop();
                 self.comboboxes.popup = None;
             }
-            action.and_then(|id| tree.actions().get(id).cloned())
+            action
         };
-        // A selection handler may remove the owner or replace its subtree.
         if let Some(action) = action {
-            let mut ctx = RuntimeCtx::default();
-            if let Ok(mut handler) = action.try_borrow_mut() {
-                handler(&mut ctx);
-            }
-            self.finish_local_action(ctx);
+            self.fire_action_id(action);
         }
         true
     }

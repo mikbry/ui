@@ -128,6 +128,12 @@ impl MenuList {
         }
     }
 
+    /// Pointer-opened menus initially focus their surface. The next arrow
+    /// starts from the corresponding end of the enabled rows.
+    pub(crate) fn clear_selection(&mut self) {
+        self.state.selected_index = None;
+    }
+
     pub(super) fn select_first_enabled(&mut self) {
         self.state.selected_index = self.items.iter().position(|item| !item.disabled);
     }

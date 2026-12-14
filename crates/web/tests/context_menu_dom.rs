@@ -10,7 +10,7 @@
 //!    (see that fn's own doc).
 //! 2. Document-level click listeners leaked the `Closure` and its
 //!    `AppTree` when hosts repeatedly mounted a fresh app. Listeners now
-//!    detach on the first event after the trigger leaves the document.
+//!    ignore detached triggers and are released with their render scope.
 //! 3. ArrowUp/ArrowDown/Enter had the exact same gap Escape's own fix
 //!    (finding 1) already covered: wired only to the trigger's own
 //!    `onkeydown`, they stopped moving between items the moment a real
@@ -282,6 +282,35 @@ fn escape_closes_the_menu_even_while_focus_is_on_one_of_its_items() {
 }
 
 #[wasm_bindgen_test]
+fn disposing_the_open_menu_subtree_releases_its_callbacks_immediately() {
+    let calls = Rc::new(Cell::new(0));
+    let record = Rc::clone(&calls);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Commands")
+            .item("Copy")
+            .on_select(move |_| record.set(record.get() + 1)),
+    );
+    let menu = trigger.parent_element().unwrap();
+    let wrapper = menu.parent_element().unwrap();
+    let item = trigger
+        .next_element_sibling()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
+    dispatch_keydown(&trigger, "Enter");
+    assert_eq!(document().active_element(), Some(item.clone()));
+    let owner = Rc::downgrade(&tree);
+    drop(tree);
+    mikui_web::render::dispose_windowed_collections(&menu);
+    assert!(owner.upgrade().is_none());
+    dispatch_keydown(&item, "Enter");
+    item.unchecked_ref::<web_sys::HtmlElement>().click();
+    assert_eq!(calls.get(), 0);
+    mikui_web::render::dispose_windowed_collections(&wrapper);
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
 fn a_detached_triggers_document_click_listener_stops_touching_tree_state() {
     let (trigger, tree) = mount_context_menu(ContextMenu::new("Options").item("Copy"));
     let trigger_id = trigger_node_id(&tree);
@@ -299,10 +328,7 @@ fn a_detached_triggers_document_click_listener_stops_touching_tree_state() {
     // unmounting this whole app/page would leave it in.
     trigger.remove();
 
-    // A document click would normally close any open menu (see
-    // `render_context_menu_trigger`'s own doc) — but this trigger's
-    // listener must have already detected it's no longer connected and
-    // removed itself instead of running that logic.
+    // Outside clicks must ignore a trigger that has left the document.
     let click = web_sys::Event::new("click").expect("Event::new");
     document()
         .dispatch_event(&click)
@@ -311,7 +337,7 @@ fn a_detached_triggers_document_click_listener_stops_touching_tree_state() {
     assert!(
         mikui_core::components::is_context_menu_open(&tree.borrow(), trigger_id),
         "a disconnected trigger's document listener must not keep acting \
-         on tree state — it should have detached itself instead"
+         on tree state"
     );
 }
 

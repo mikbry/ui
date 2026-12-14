@@ -367,6 +367,7 @@ Experience Mik/ui across different platforms and languages:
 ```bash
 cargo run -p components -- button
 cargo run -p components -- button-group
+cargo run -p components -- context-menu
 cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
@@ -382,6 +383,8 @@ cargo run -p components -- --check combobox
 The menu switches the preview. It moves above the preview below 640 logical
 pixels, or below 768 for Item. Both panes scroll independently. Use `--check`
 to validate a selection without a window or GPU.
+For **Actions → Context Menu**, right-click **Document** or focus it and
+press Shift+F10. Use the arrow keys to skip disabled commands.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
@@ -395,18 +398,21 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe)
 or [**Item**](examples/shadcn-parity/README.md#item-recipe) and press Enter.
 Press Esc to return to the showcase. Each preview also has a shortcut.
+The **Context Menu** preview accepts a secondary click, Shift+F10 or
+the Menu key when the terminal forwards those events. Enter also opens it.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
+cargo run -p console-showcase --bin console-showcase -- --context-menu
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table**, **Kbd** or **Item** in the [web showcase](examples/web-showcase/README.md).
+Choose **Components → Data Table**, **Kbd**, **Item** or **Context Menu** in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase

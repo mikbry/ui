@@ -2,6 +2,7 @@
 mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
+pub mod context_menu;
 pub mod data_table;
 pub mod item;
 pub mod kbd;
@@ -55,10 +56,13 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        match section {
+        let previews = match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
-        }
+        };
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews.child(context_menu::section());
+        previews
     }
 }
 
@@ -730,7 +734,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_the_document_menubar_on_web_and_console() {
+    fn grouped_showcase_adds_the_document_menus_on_web_and_console() {
         let app = CoreMikui::new().child(View::new().with_previews(None));
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
@@ -741,7 +745,12 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 1);
+        assert_eq!(group.children.len(), 2);
+        assert!(tree.nodes().any(|node| matches!(
+            &node.kind,
+            NodeKind::Custom { type_name, props }
+                if type_name == "context_menu_trigger" && props["label"] == "Document"
+        )));
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(

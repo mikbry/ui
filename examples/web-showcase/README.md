@@ -29,6 +29,17 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Context Menu
+
+Choose **Components → Context Menu**. Right-click **Document** to open at
+the pointer, or focus it and press Shift+F10 or the Menu key to open below
+the trigger. Copy and Duplicate log their original command indices.
+After building, run the Chrome input and placement check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --context-menu
+```
+
 ## Kbd
 
 Choose **Components → Kbd** to see a single key and two chords. Tab skips

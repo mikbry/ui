@@ -90,6 +90,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(shadcn_parity::progress(false)),
         )
         .child(shadcn_parity::button_groups(false))
+        .child(showcase_common::context_menu::section())
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -392,6 +393,14 @@ mod tests {
             props.button_group.as_deref().unwrap()
         });
         assert!(labels.eq(["History", "Zoom", "Delivery"]));
+        let context_card = app.tree().get(scroll_wrapper.children[5]).unwrap();
+        let recipe = app.tree().get(context_card.children[1]).unwrap();
+        let context = app.tree().get(recipe.children[0]).unwrap();
+        let trigger = app.tree().get(context.children[0]).unwrap();
+        assert!(
+            matches!(&trigger.kind, NodeKind::Custom { type_name, props }
+            if type_name == "context_menu_trigger" && props["label"] == "Document")
+        );
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(

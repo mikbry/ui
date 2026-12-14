@@ -567,7 +567,7 @@ fn a_mousedown_on_the_dialogs_own_cancel_button_is_left_alone() {
 }
 
 #[wasm_bindgen_test]
-fn a_right_click_on_a_background_context_menu_trigger_does_not_open_it() {
+fn a_background_context_menu_trigger_does_not_open_by_pointer_or_keyboard() {
     let (trigger, context_menu_trigger, context_menu_trigger_id, tree) =
         mount_alert_dialog_with_sibling_context_menu(
             AlertDialog::new("Delete"),
@@ -591,6 +591,12 @@ fn a_right_click_on_a_background_context_menu_trigger_does_not_open_it() {
          separate event from mousedown/click that neither of this \
          function's other two capture-phase swallows ever sees"
     );
+    context_menu_trigger.focus().unwrap();
+    dispatch_keydown(&context_menu_trigger, "ContextMenu");
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        context_menu_trigger_id
+    ));
 
     let (cancel, _action) = buttons_of(&trigger);
     dispatch_keydown(&cancel, "Escape");

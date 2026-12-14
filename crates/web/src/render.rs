@@ -47,6 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
+mod context_menu;
 mod item;
 mod menubar;
 mod progress;
@@ -394,11 +395,21 @@ fn render_node(
                 );
                 manages_command_rows |= custom_type == "command_query";
                 if let Some(trigger_element) = pending_disclosure_trigger.take() {
-                    let content_dom_id = disclosure_content_dom_id(*child_id);
+                    let content_dom_id = if trigger_element
+                        .class_list()
+                        .contains("context-menu-trigger")
+                    {
+                        child.set_attribute("aria-labelledby", &trigger_element.id())?;
+                        format!("{}-menu", trigger_element.id())
+                    } else {
+                        disclosure_content_dom_id(*child_id)
+                    };
                     child.set_attribute("id", &content_dom_id)?;
                     trigger_element.set_attribute("aria-controls", &content_dom_id)?;
                 }
-                if custom_type == "disclosure_trigger" {
+                if custom_type == "disclosure_trigger"
+                    || (custom_type == "context_menu_trigger" && !child.id().is_empty())
+                {
                     pending_disclosure_trigger = Some(child.clone());
                 }
                 el.append_child(&child)?;
@@ -898,8 +909,14 @@ fn render_node(
     // immediately after a `"context_menu_trigger"` node).
     if is_context_menu_content_view(tree, node, id) {
         element.set_attribute("role", "menu")?;
+        element.class_list().add_1("mikui-context-popup")?;
     } else if is_context_menu_item_button(tree, node) {
         element.set_attribute("role", "menuitem")?;
+        element.set_attribute(
+            "data-command",
+            &format!("{}-{}", id.index(), id.generation()),
+        )?;
+        element.set_attribute("tabindex", "-1")?;
     }
     // #267: applied uniformly after the `NodeKind` match (every arm's own
     // element, not re-derived per kind) rather than threaded into each arm
@@ -4163,195 +4180,10 @@ fn render_command_query(
     Ok(input.into())
 }
 
-/// Toggles `trigger_element`'s next sibling (the content `View`
-/// `ContextMenu::lower_to_tree` always pushes right after the trigger)
-/// between `display: none` and shown, and toggles `.command-item-
-/// highlighted` on whichever item `Button` the shared `highlighted_
-/// button_id` dispatcher currently names (reusing the exact class
-/// `sync_command_visibility` already defined — the look is identical,
-/// see `mikui.css`'s own doc on that rule). Looked up fresh every call,
-/// never cached: `render_context_menu_trigger`'s own closures hold a
-/// clone of the trigger element, not the content one, for the same
-/// "don't hold a long-lived reference across tree rebuilds" reason
-/// every other `sync_*` helper in this file follows.
 /// Apply live open/closed state to component content, including the
 /// `hidden` attribute set at mount and the class used by host CSS.
 fn set_content_display(content_element: &Element, open: bool) {
     let _ = set_hidden_display(content_element, !open);
-}
-
-/// `trigger_id`'s content item `NodeId`s, paired with `content_element`'s
-/// own DOM children in the same order — the lookup both
-/// [`sync_context_menu_visibility`] and [`focus_highlighted_context_menu_
-/// item`] need (tree children by index, position-matched against the
-/// already-rendered DOM, same convention `sync_command_visibility`'s own
-/// doc describes). `None` if `trigger_id`'s wrapper/content shape doesn't
-/// match what `ContextMenu::lower_to_tree` always builds.
-fn context_menu_item_ids(tree: &AppTree, trigger_id: NodeId) -> Option<Vec<NodeId>> {
-    let wrapper_id = tree.get(trigger_id)?.parent?;
-    let content_id = tree.get(wrapper_id)?.children.get(1).copied()?;
-    tree.get(content_id).map(|n| n.children.clone())
-}
-
-fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
-    let is_open = mikui_core::components::is_context_menu_open(tree, trigger_id);
-    let _ = trigger_element.set_attribute("aria-expanded", if is_open { "true" } else { "false" });
-    if let Some(content_element) = trigger_element.next_element_sibling() {
-        set_content_display(&content_element, is_open);
-        if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
-            let Some(item_ids) = context_menu_item_ids(tree, trigger_id) else {
-                return;
-            };
-            let highlighted_id = is_open
-                .then(|| mikui_core::components::command::highlighted_button_id(tree, trigger_id))
-                .flatten();
-            let dom_children = content_element.children();
-            for (index, item_id) in item_ids.iter().enumerate() {
-                let Some(dom_child) = dom_children.item(index as u32) else {
-                    continue;
-                };
-                let Ok(dom_child) = dom_child.dyn_into::<web_sys::HtmlElement>() else {
-                    continue;
-                };
-                let class_list = dom_child.class_list();
-                let _ = if highlighted_id == Some(*item_id) {
-                    class_list.add_1("command-item-highlighted")
-                } else {
-                    class_list.remove_1("command-item-highlighted")
-                };
-            }
-        }
-    }
-}
-
-/// Moves real DOM focus onto `trigger_id`'s currently-highlighted menu
-/// item — review (request-changes): opening a `ContextMenu` left focus
-/// on the trigger, and once the user Tabbed onto one of the menu's own
-/// real, focusable item `<button>`s, the trigger's own `onkeydown` never
-/// fired again (a sibling element, outside the trigger's bubble path),
-/// so ArrowUp/ArrowDown stopped moving between items entirely. Called
-/// right after every open (so focus actually lands *in* the menu, the
-/// standard ARIA menu convention Radix follows) and after every
-/// highlight move the new document-level navigation listener applies
-/// (so the highlighted item and real keyboard focus never drift apart —
-/// a class-only highlight with focus left behind would announce the
-/// wrong item to a screen reader). No-op if the trigger/content shape
-/// doesn't match, or nothing is highlighted (menu closed, or empty).
-fn focus_highlighted_context_menu_item(
-    tree: &AppTree,
-    trigger_id: NodeId,
-    content_element: &Element,
-) {
-    let Some(item_ids) = context_menu_item_ids(tree, trigger_id) else {
-        return;
-    };
-    let Some(highlighted_id) =
-        mikui_core::components::command::highlighted_button_id(tree, trigger_id)
-    else {
-        return;
-    };
-    let Some(index) = item_ids.iter().position(|&id| id == highlighted_id) else {
-        return;
-    };
-    let Some(dom_child) = content_element.children().item(index as u32) else {
-        return;
-    };
-    if let Ok(html_element) = dom_child.dyn_into::<web_sys::HtmlElement>() {
-        let _ = html_element.focus();
-    }
-}
-
-/// Whether `event`'s own target lies inside `trigger`'s trigger-plus-
-/// content subtree — same containment shape [`is_outside_alert_dialog_
-/// subtree`] checks for Alert Dialog, independently applied here since
-/// that one's own name and doc are specific to Alert Dialog's two
-/// listeners. Review (request-changes): the document-level navigation
-/// listener's `ArrowUp`/`ArrowDown`/`Enter` arms used to act on every
-/// keydown document-wide once the menu was open, with no check on
-/// where the keypress actually came from — pressing Enter on a
-/// *different*, unrelated focused button while this menu happened to
-/// still be open ran this menu's own highlighted action instead of (or
-/// in addition to) that button's own. `Escape` deliberately keeps
-/// closing from anywhere (unchanged, matches this listener's own
-/// original design — see its own doc) since dismissing a menu the user
-/// has lost track of should work regardless of where focus ended up;
-/// only the keys that *act on an item* need to be scoped to the menu's
-/// own elements.
-fn context_menu_keydown_originates_within(
-    trigger: &web_sys::HtmlButtonElement,
-    event: &web_sys::KeyboardEvent,
-) -> bool {
-    let Some(target) = event.target() else {
-        return false;
-    };
-    let Ok(target_node) = target.dyn_into::<web_sys::Node>() else {
-        return false;
-    };
-    let trigger_node: &web_sys::Node = trigger;
-    if trigger_node.is_same_node(Some(&target_node)) {
-        return true;
-    }
-    trigger
-        .next_element_sibling()
-        .map(|content| {
-            let content_node: &web_sys::Node = &content;
-            content_node.contains(Some(&target_node))
-        })
-        .unwrap_or(false)
-}
-
-/// `event`'s own target's `NodeId`, if it's one of `trigger_id`'s own
-/// menu items — position-matched against the content element's real DOM
-/// children, the same way [`focus_highlighted_context_menu_item`] maps
-/// the other direction. Review (request-changes): real keyboard Tab can
-/// move DOM focus directly onto any item `<button>`, entirely bypassing
-/// [`mikui_core::components::context_menu::move_highlight`] (Tab is
-/// native browser behavior this component's own code never sees), so
-/// the tree's own `highlighted` index can silently fall behind wherever
-/// focus actually is. Called right before acting on `ArrowUp`/
-/// `ArrowDown`/`Enter` to resync the highlight to this, when `event`'s
-/// own target names a specific item — see `reconcile_context_menu_
-/// highlight_with_focus`'s own doc for the actual resync step.
-fn context_menu_event_target_item_id(
-    tree: &AppTree,
-    trigger_id: NodeId,
-    trigger: &web_sys::HtmlButtonElement,
-    target: Option<web_sys::EventTarget>,
-) -> Option<NodeId> {
-    let target_node = target?.dyn_into::<web_sys::Node>().ok()?;
-    let content = trigger.next_element_sibling()?;
-    let dom_children = content.children();
-    let index = (0..dom_children.length()).find(|&i| {
-        dom_children
-            .item(i)
-            .is_some_and(|child| child.contains(Some(&target_node)))
-    })?;
-    let item_ids = context_menu_item_ids(tree, trigger_id)?;
-    item_ids.get(index as usize).copied()
-}
-
-/// Review (request-changes): a real keyboard user can Tab from one
-/// already-open menu item directly to another, never going through
-/// `ArrowUp`/`ArrowDown` at all — the tree's own `highlighted` index
-/// (last set by whichever arrow key or open/mouse action happened
-/// before that Tab) then names the *wrong* item, and confirming (or
-/// navigating further) acted on that stale index instead of the one
-/// the user is actually looking at and pressed the key on. Called at
-/// the top of the document-level navigation listener's `ArrowUp`/
-/// `ArrowDown`/`Enter` handling, before any of them read or move the
-/// highlight: if `event`'s own target names a specific item, brings the
-/// tree's highlight back in sync with it first.
-fn reconcile_context_menu_highlight_with_focus(
-    tree: &mut AppTree,
-    trigger_id: NodeId,
-    trigger: &web_sys::HtmlButtonElement,
-    event: &web_sys::KeyboardEvent,
-) {
-    if let Some(focused_item) =
-        context_menu_event_target_item_id(tree, trigger_id, trigger, event.target())
-    {
-        mikui_core::components::context_menu::set_highlighted(tree, trigger_id, focused_item);
-    }
 }
 
 /// Installs a document-level listener that silently detaches itself —
@@ -4458,28 +4290,8 @@ where
     Ok(())
 }
 
-/// Renders a `ContextMenu`'s trigger — the `"context_menu_trigger"`
-/// `NodeKind::Custom` node (#582) — as a plain `<button>`: a native
-/// focusable, keyboard-activatable element, the DOM's own equivalent of
-/// `mikui-wgpu`'s `ContextMenuTriggerRenderer` painting it like a Ghost
-/// `Button` (see that renderer's own doc for the underlying reason — a
-/// label-only trigger, not arbitrary wrapped content).
-///
-/// Opens only on the browser's native `contextmenu` event (right-click,
-/// Shift+F10, or the keyboard `ContextMenu` key — browsers dispatch
-/// `contextmenu` for all three), matching Radix's own `ContextMenu`
-/// convention: a *left* click/`Enter`/`Space` on this `<button>` would
-/// otherwise activate it exactly like an ordinary `Button`, which is
-/// `DropdownMenu`'s own gesture (#580's scope), not this one's — see
-/// `mikui_core::components::ContextMenu`'s own doc for why `mikui-wgpu`
-/// additionally focuses (not opens) on a left click, a parity gap this
-/// backend doesn't need to match: a `<button>`'s native focus-on-click
-/// already covers it for free.
-///
-/// Document listeners dismiss non-item clicks during capture, even if
-/// the target stops propagation. Item clicks close during bubbling so
-/// the button's action runs before focus returns to the trigger. Escape
-/// also closes and restores trigger focus from anywhere in the document.
+/// Keep the native button's ordinary primary focus behavior. The popup
+/// handles its own context gestures and command activation.
 fn render_context_menu_trigger(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -4487,8 +4299,6 @@ fn render_context_menu_trigger(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    use mikui_core::components::ContextMenuKey;
-
     let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
     let disabled = props
         .get("disabled")
@@ -4511,255 +4321,11 @@ fn render_context_menu_trigger(
         format!("btn btn-ghost context-menu-trigger {}", node.class.raw())
     };
     button.set_class_name(&class);
-    // Review (#672 round 4, same-class as the AlertDialog finding):
-    // this has real ArrowUp/ArrowDown/Enter menu navigation (`#582`'s
-    // own `ContextMenuKey`/`confirm_highlighted`), so `role="menu"`/
-    // `role="menuitem"` (set in `render_node`'s shared post-match step,
-    // same clobber-avoidance reasoning as the AlertDialog content's
-    // own `role`) actually describes real behavior here, not just
-    // aspirational markup — see `apply_context_menu_content_aria`'s
-    // own doc. `sync_context_menu_visibility` keeps `aria-expanded`
-    // current from here on; this is only this element's own starting
-    // value.
     button.set_attribute("aria-haspopup", "menu")?;
     button.set_attribute("aria-expanded", "false")?;
-
     if !disabled {
-        let node_index = id.index();
-        let node_generation = id.generation();
-
-        let owner_for_contextmenu = Rc::clone(owner);
-        let button_for_contextmenu = button.clone();
-        let oncontextmenu = Closure::wrap(Box::new(move |event: web_sys::MouseEvent| {
-            event.prevent_default();
-            let id = NodeId::from_raw(node_index, node_generation);
-            mikui_core::components::open_context_menu(&mut owner_for_contextmenu.borrow_mut(), id);
-            sync_context_menu_visibility(
-                &owner_for_contextmenu.borrow(),
-                id,
-                &button_for_contextmenu,
-            );
-            if let Some(content_element) = button_for_contextmenu.next_element_sibling() {
-                focus_highlighted_context_menu_item(
-                    &owner_for_contextmenu.borrow(),
-                    id,
-                    &content_element,
-                );
-            }
-        }) as Box<dyn FnMut(_)>);
-        button.add_event_listener_with_callback(
-            "contextmenu",
-            oncontextmenu.as_ref().unchecked_ref(),
-        )?;
-        windowed::keep_listener(oncontextmenu);
-
-        // Only opens a closed menu — review (request-changes): once the
-        // menu is open, ArrowUp/ArrowDown/Enter/Escape are all handled
-        // by the single document-level listener below instead, which
-        // works no matter which element a keydown actually bubbles up
-        // from. A trigger-only `onkeydown` only ever fires while the
-        // trigger itself still has focus, but opening moves focus onto
-        // the menu's own first item (see the `focus_highlighted_
-        // context_menu_item` call right below `open_context_menu`
-        // here), and from there a real keyboard user Tabbing between
-        // items leaves the trigger — and this handler — behind for the
-        // rest of the gesture.
-        let owner_for_keydown = Rc::clone(owner);
-        let button_for_keydown = button.clone();
-        let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-            let id = NodeId::from_raw(node_index, node_generation);
-            if mikui_core::components::is_context_menu_open(&owner_for_keydown.borrow(), id) {
-                return;
-            }
-            let key = event.key();
-            if !matches!(key.as_str(), "ArrowDown" | "Enter") {
-                return;
-            }
-            event.prevent_default();
-            if key == "Enter" && event.repeat() {
-                return;
-            }
-            mikui_core::components::open_context_menu(&mut owner_for_keydown.borrow_mut(), id);
-            sync_context_menu_visibility(&owner_for_keydown.borrow(), id, &button_for_keydown);
-            if let Some(content_element) = button_for_keydown.next_element_sibling() {
-                focus_highlighted_context_menu_item(
-                    &owner_for_keydown.borrow(),
-                    id,
-                    &content_element,
-                );
-            }
-            // Review (request-changes): without this, the very same
-            // keydown that just opened the menu kept bubbling up to
-            // the document-level listener below, which immediately saw
-            // `is_context_menu_open` now `true` and acted on it too —
-            // for `Enter`, confirming the just-highlighted first item
-            // and closing the menu in the same keypress it opened on;
-            // for `ArrowDown`, advancing the highlight to the second
-            // item instead of leaving it on the first. The open
-            // transition this handler just performed is this keydown's
-            // entire effect; nothing else should process it further.
-            event.stop_propagation();
-        }) as Box<dyn FnMut(_)>);
-        button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
-        windowed::keep_listener(onkeydown);
-
-        for capture in [true, false] {
-            let owner_for_doc_click = Rc::clone(owner);
-            let button_for_doc_click = button.clone();
-            add_self_detaching_document_listener_with_capture::<web_sys::Event, _>(
-                document,
-                "click",
-                button.clone().into(),
-                capture,
-                move |event| {
-                    let id = NodeId::from_raw(node_index, node_generation);
-                    let tree = owner_for_doc_click.borrow();
-                    if !mikui_core::components::is_context_menu_open(&tree, id) {
-                        return;
-                    }
-                    let selected_item = context_menu_event_target_item_id(
-                        &tree,
-                        id,
-                        &button_for_doc_click,
-                        event.target(),
-                    )
-                    .is_some();
-                    // Item activation runs at the target, before bubble-phase dismissal.
-                    if selected_item == capture {
-                        return;
-                    }
-                    drop(tree);
-                    mikui_core::components::close_context_menu(
-                        &mut owner_for_doc_click.borrow_mut(),
-                        id,
-                    );
-                    sync_context_menu_visibility(
-                        &owner_for_doc_click.borrow(),
-                        id,
-                        &button_for_doc_click,
-                    );
-                    if selected_item {
-                        let _ = button_for_doc_click.focus();
-                    }
-                },
-            )?;
-        }
-
-        // Escape/ArrowUp/ArrowDown/Enter all act on an already-open menu
-        // from anywhere, not just while the trigger itself is focused
-        // (review, #672 and request-changes) — `confirm`/Enter already
-        // read live tree state through `id`, same pattern here: this
-        // fires on every keydown document-wide, so it must check
-        // `is_context_menu_open` itself rather than assume the caller
-        // already knows the menu is this one's, and must re-check it
-        // has a real match before acting on any key. Originally only
-        // Escape lived here (a trigger-only `onkeydown` never fires once
-        // Tab has moved focus onto one of the menu's own item
-        // `<button>`s, a sibling element outside the trigger's own
-        // bubble path) — ArrowUp/ArrowDown/Enter had the exact same gap
-        // once focus left the trigger, just not noticed until a later
-        // review found it. `focus_highlighted_context_menu_item` keeps
-        // the highlighted item and real DOM focus in sync on every
-        // move, instead of leaving focus wherever Tab last put it while
-        // the highlight silently moves elsewhere.
-        let owner_for_doc_nav = Rc::clone(owner);
-        let button_for_doc_nav = button.clone();
-        add_self_detaching_document_listener::<web_sys::KeyboardEvent, _>(
-            document,
-            "keydown",
-            button.clone().into(),
-            move |event| {
-                let id = NodeId::from_raw(node_index, node_generation);
-                if !mikui_core::components::is_context_menu_open(&owner_for_doc_nav.borrow(), id) {
-                    return;
-                }
-                match event.key().as_str() {
-                    "Escape" => {
-                        mikui_core::components::close_context_menu(
-                            &mut owner_for_doc_nav.borrow_mut(),
-                            id,
-                        );
-                        sync_context_menu_visibility(
-                            &owner_for_doc_nav.borrow(),
-                            id,
-                            &button_for_doc_nav,
-                        );
-                        let _ = button_for_doc_nav.focus();
-                    }
-                    "ArrowUp" | "ArrowDown"
-                        if context_menu_keydown_originates_within(&button_for_doc_nav, event) =>
-                    {
-                        reconcile_context_menu_highlight_with_focus(
-                            &mut owner_for_doc_nav.borrow_mut(),
-                            id,
-                            &button_for_doc_nav,
-                            event,
-                        );
-                        mikui_core::components::apply_trigger_key(
-                            &mut owner_for_doc_nav.borrow_mut(),
-                            id,
-                            if event.key() == "ArrowUp" {
-                                ContextMenuKey::Up
-                            } else {
-                                ContextMenuKey::Down
-                            },
-                        );
-                        sync_context_menu_visibility(
-                            &owner_for_doc_nav.borrow(),
-                            id,
-                            &button_for_doc_nav,
-                        );
-                        if let Some(content_element) = button_for_doc_nav.next_element_sibling() {
-                            focus_highlighted_context_menu_item(
-                                &owner_for_doc_nav.borrow(),
-                                id,
-                                &content_element,
-                            );
-                        }
-                        event.prevent_default();
-                    }
-                    "Enter"
-                        if context_menu_keydown_originates_within(&button_for_doc_nav, event) =>
-                    {
-                        // Cancel the native button click even when skipping confirmation.
-                        event.prevent_default();
-                        if event.repeat() {
-                            return;
-                        }
-                        reconcile_context_menu_highlight_with_focus(
-                            &mut owner_for_doc_nav.borrow_mut(),
-                            id,
-                            &button_for_doc_nav,
-                            event,
-                        );
-                        let tree = owner_for_doc_nav.borrow();
-                        let outcome =
-                            mikui_core::components::context_menu::confirm_highlighted(&tree, id);
-                        drop(tree);
-                        if let Some(Some(action)) = outcome {
-                            let mut ctx = owner_for_doc_nav.borrow().actions().fire(action);
-                            if ctx.is_dirty() {
-                                owner_for_doc_nav.borrow_mut().mark_dirty();
-                            }
-                            ctx.drain_emitted();
-                        }
-                        mikui_core::components::close_context_menu(
-                            &mut owner_for_doc_nav.borrow_mut(),
-                            id,
-                        );
-                        sync_context_menu_visibility(
-                            &owner_for_doc_nav.borrow(),
-                            id,
-                            &button_for_doc_nav,
-                        );
-                        let _ = button_for_doc_nav.focus();
-                    }
-                    _ => {}
-                }
-            },
-        )?;
+        context_menu::install(document, &button, id, owner)?;
     }
-
     Ok(button.into())
 }
 
@@ -4909,7 +4475,7 @@ fn next_alert_dialog_aria_id() -> u64 {
 /// Toggles `trigger_element`'s next sibling (the content `View`
 /// `AlertDialog::lower_to_tree` always pushes right after the trigger)
 /// between `display: none` and shown — same mechanism
-/// [`sync_context_menu_visibility`]/[`sync_hover_card_visibility`] use.
+/// used by [`sync_hover_card_visibility`].
 /// Also keeps the trigger's own `aria-expanded` in sync (review, #672
 /// round 4, same "dialog semantics" finding — cheap alongside the
 /// content's own `role`/`aria-modal`, since this function already reads
@@ -4980,7 +4546,7 @@ fn is_outside_alert_dialog_subtree(
 /// `NodeKind::Custom` node (#672 round 2, review finding #1: the
 /// component didn't exist on any backend). A plain `<button>` opened by
 /// an ordinary `click` (unlike [`render_context_menu_trigger`]'s
-/// right-click-only `contextmenu` affordance — an alert dialog trigger
+/// secondary-click `contextmenu` affordance — an alert dialog trigger
 /// is a normal button, not a context menu), with its own modality
 /// enforced by six document-level listeners, all self-detaching the
 /// same way [`render_context_menu_trigger`]'s own document listeners
@@ -5028,7 +4594,7 @@ fn is_outside_alert_dialog_subtree(
 ///   still opened via right-click while this dialog was modally open.
 /// - a bubble-phase `click` that closes **only** when the target is
 ///   Cancel or Action (found fresh via [`alert_dialog_buttons`]) —
-///   narrower than [`render_context_menu_trigger`]'s own "any click
+///   narrower than [`render_context_menu_trigger`]'s own "outside click
 ///   closes" document listener for the reason just above: nothing else
 ///   should ever close this dialog by being clicked. Refocuses the
 ///   trigger afterward (review: this round's own finding — it closed
@@ -5211,7 +4777,7 @@ fn render_alert_dialog_trigger(
 
         // Closes only when the click landed on Cancel or Action — see
         // this fn's own doc for why this is narrower than
-        // `render_context_menu_trigger`'s own "any click closes".
+        // `render_context_menu_trigger`'s own "outside click closes".
         let owner_for_doc_click = Rc::clone(owner);
         let button_for_doc_click = button.clone();
         add_self_detaching_document_listener::<web_sys::MouseEvent, _>(
@@ -5318,10 +4884,7 @@ fn render_alert_dialog_trigger(
 
 /// Toggles `trigger_element`'s next sibling (the content `View`
 /// `HoverCard::lower_to_tree` always pushes right after the trigger)
-/// between `display: none` and shown — the Hover Card equivalent of
-/// [`sync_context_menu_visibility`], minus the item-highlight sync that
-/// doesn't apply here (a Hover Card's content is a plain text block,
-/// not a menu list — see `HoverCard`'s own doc).
+/// between hidden and visible.
 fn sync_hover_card_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
     let is_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
     if let Some(content_element) = trigger_element.next_element_sibling() {
@@ -5552,17 +5115,8 @@ fn disclosure_content_dom_id(content_id: NodeId) -> String {
     )
 }
 
-/// Re-syncs *every* disclosure trigger/content pair directly under
-/// `trigger_id`'s own wrapper — not just `trigger_id`'s own pair (review,
-/// #672 round 4): unlike [`sync_context_menu_visibility`]'s "next sibling
-/// only" shape, a single-mode `Accordion` toggle can close a *sibling*
-/// item whose own trigger/content pair this backend already mounted once
-/// — it also needs its glyph span, `aria-expanded` and `display` updated,
-/// or it goes stale the moment a different item is pressed. Tree
-/// children and DOM children stay in the same order ([`render_node`]'s
-/// `NodeKind::View(_)` loop builds and appends each child in tree order),
-/// so this zips the two by index — the same technique
-/// [`sync_context_menu_visibility`]'s own item-highlight loop uses.
+/// A single-mode Accordion can close a sibling item. Update the whole
+/// group by pairing tree children with DOM children in render order.
 fn sync_disclosure_group(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
     let Some(wrapper_id) = tree.get(trigger_id).and_then(|n| n.parent) else {
         return;
@@ -6127,6 +5681,20 @@ fn render_button(
     button.set_type("button");
     button.set_text_content(Some(&b.label));
 
+    // Native disabled semantics suppress user activation. The public recipe
+    // keeps pointer-events enabled so the button blocks controls beneath it.
+    button.set_disabled(b.disabled);
+
+    // The popup owns command styling and resolves the live action on selection.
+    // A detached, closed or disabled item must never fire a stale action.
+    if is_context_menu_item_button(tree, node) {
+        button.set_class_name(node.class.raw());
+        if b.disabled {
+            button.set_attribute("aria-disabled", "true")?;
+        }
+        return Ok(button.into());
+    }
+
     let variant_class = match b.variant {
         ButtonVariant::Primary => "btn btn-primary",
         ButtonVariant::Secondary => "btn btn-secondary",
@@ -6143,10 +5711,6 @@ fn render_button(
         format!("{} {}", variant_class, node.class.raw())
     };
     button.set_class_name(&class);
-
-    // Native disabled semantics suppress user activation. The public recipe
-    // keeps pointer-events enabled so the button blocks controls beneath it.
-    button.set_disabled(b.disabled);
 
     let retained = crate::live_update::record_button(owner, tree, node);
     // An owned Button can be enabled later, so install its listener once.

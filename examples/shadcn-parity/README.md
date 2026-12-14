@@ -103,7 +103,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
 | avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
-| context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
+| context-menu | [ContextMenu](../../crates/core/src/components/context_menu.rs) (#672), labelled trigger and flat actions | Yes | Yes | Partial | Yes |
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
 | hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
@@ -219,18 +219,21 @@ Qualifications and evidence:
   image-or-initials choice, not asynchronous load-failure fallback; canvas's
   embedded renderer lacks the image lane (#250), and console images are
   textual projections.
-- **Context Menu:** real DOM `contextmenu` and keyboard handling, native
-  secondary-click/keyboard dispatch, canvas `on_context_menu` and
-  `apply_context_menu_key`, and console Enter/navigation/Escape are present.
-  All use the shared `context_menu_trigger` state and close after selection.
-  The [builder's scope](../../crates/core/src/components/context_menu.rs)
-  is explicitly in-flow, label-triggered and flat: no pointer-anchored
-  popup, arbitrary trigger content, submenus, checkbox/radio items or
-  shortcut column. Tests include
-  [DOM Context Menu](../../crates/web/tests/context_menu_dom.rs), native
-  `enter_on_a_tab_focused_context_menu_item_selects_once_and_closes`, canvas
-  `context_menu_uses_one_tab_stop_and_requires_a_fresh_enter_to_select`,
-  and console `only_a_fresh_enter_confirms_the_open_context_menu`.
+- **Context Menu** uses a shared, scoped list of flat commands. In native
+  WGPU, DOM and Console the [Document example](../showcase-common/src/context_menu.rs)
+  opens a floating menu at the secondary click. Like the pinned Radix
+  reference, pointer invocation starts on the menu surface. Shift+F10
+  and Menu anchor at the trigger and highlight the first enabled command.
+  Arrows skip disabled rows. Escape and selection return to the trigger.
+  The explicit tree API still supports in-flow content, including the
+  separate canvas dispatcher. Arbitrary trigger content, nested commands,
+  checkbox/radio rows and shortcut columns remain outside this builder.
+  Run `cargo run -p components -- context-menu` or the
+  [Chrome check](../web-showcase/README.md#context-menu).
+  The [Console PTY test](../../crates/console/tests/context_menu_pty.py)
+  sends SGR mouse reports, Shift+F10 (`CSI 21;2~`) and a distinct CSI-u
+  Menu report (`CSI 57363u`). Terminal support and key forwarding vary.
+  Enter remains available in `console-showcase --context-menu`.
 - **Alert Dialog / Hover Card / overlays:**
   [Alert Dialog](../../crates/core/src/components/alert_dialog.rs) traps
   Cancel/Action focus, blocks outside input and closes/refocuses on Escape;
@@ -238,7 +241,7 @@ Qualifications and evidence:
   scrim, floating placement or supported nested dialogs.
   [Hover Card](../../crates/core/src/components/hover_card.rs) has native
   hover/focus delays, DOM timers/Escape, and console selection-based
-  opening, with in-flow content. Neither it nor Context Menu/Alert Dialog
+  opening, with in-flow content. Neither it nor Alert Dialog
   uses the general [overlay contract](../../crates/core/src/overlay.rs).
   That contract provides placement/stack/dismissal and composed-menu
   conformance, not a complete shared Dialog/Popover/Dropdown/Menubar suite.

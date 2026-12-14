@@ -32,6 +32,11 @@ fn main() -> std::io::Result<()> {
     for arg in &args {
         match arg.as_str() {
             "--combobox" => return combobox::run(&args),
+            "--context-menu" => {
+                let core = showcase_common::CoreMikui::new()
+                    .child(showcase_common::context_menu::recipe());
+                return mikui_console::Mikui::from_core(core)?.run();
+            }
             "--data-table" => return data_table::run(),
             "--item" => return item::run(),
             "--kbd" => return kbd::run(),
