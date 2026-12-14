@@ -224,6 +224,27 @@ impl LayoutResult {
         self.order.is_empty()
     }
 
+    /// Place leaf children of a backend-measured composite. The parent
+    /// already reserves their space. Supply the visible children in tree order.
+    pub fn insert_leaf_children(
+        &mut self,
+        parent: NodeId,
+        children: impl IntoIterator<Item = (NodeId, Rect)>,
+    ) {
+        let Some(parent_index) = self.order.iter().position(|&id| id == parent) else {
+            return;
+        };
+        let ids = children.into_iter().filter_map(|(id, rect)| {
+            use std::collections::hash_map::Entry;
+            let Entry::Vacant(entry) = self.rects.entry(id) else {
+                return None;
+            };
+            entry.insert(rect);
+            Some(id)
+        });
+        self.order.splice(parent_index + 1..parent_index + 1, ids);
+    }
+
     /// Shift `id`'s already-computed rect by `offset`, if it has one.
     /// `compute_layout` itself has no notion of scroll offset — a
     /// `ScrollArea`'s live offset is host-side view state (#328), applied

@@ -1,0 +1,52 @@
+use std::cell::RefCell;
+
+use mikui::{NavigationItem, NavigationLink, NavigationMenu};
+use mikui_web::navigation_menu::WebNavigationMenu;
+use wasm_bindgen::{prelude::*, JsCast};
+
+thread_local! {
+    static MENUS: RefCell<Vec<WebNavigationMenu>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn mount() -> Result<(), JsValue> {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return Ok(());
+    };
+    let Some(host) = document.get_element_by_id("navigation-menu-example") else {
+        return Ok(());
+    };
+    let items = vec![
+        NavigationItem::Group {
+            label: "Learn".into(),
+            links: vec![
+                NavigationLink::new("Overview", "#navigation-menu-showcase").current(true),
+                NavigationLink::new("Resizable panels", "#resizable-preview"),
+            ],
+        },
+        NavigationItem::Group {
+            label: "Components".into(),
+            links: vec![NavigationLink::new("Sidebar", "#sidebar-showcase")],
+        },
+        NavigationItem::Link(NavigationLink::new("Showcase", "#app")),
+    ];
+    let owner = WebNavigationMenu::new(
+        &host.clone().dyn_into()?,
+        "Showcase navigation",
+        NavigationMenu::new(items.clone()),
+    )?;
+    let rtl_host = document
+        .get_element_by_id("navigation-menu-rtl")
+        .ok_or_else(|| JsValue::from_str("Navigation Menu requires the RTL example"))?;
+    let rtl = WebNavigationMenu::new(
+        &rtl_host.dyn_into()?,
+        "Right-to-left navigation",
+        NavigationMenu::new(items),
+    )?;
+    MENUS.with(|menus| *menus.borrow_mut() = vec![owner, rtl]);
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub fn unmount_navigation_menus() {
+    MENUS.with(|menus| menus.borrow_mut().clear());
+}

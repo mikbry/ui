@@ -87,3 +87,15 @@ node examples/web-showcase/check-resizable.mjs
 Set `CHROME_BIN` to choose a Chrome binary. The regression loads the normal
 showcase page and uses Chrome DevTools input events for keyboard, mouse, and
 touch interactions.
+
+## Navigation Menu
+
+The Navigation Menu section includes desktop and compact layouts and a separate
+RTL menu. After building the showcase, run the trusted Chrome probe from the
+repository root with Node 22+ and Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --navigation-menu
+```
+
+See the [Navigation Menu contract](../../docs/navigation-menu.md) for the public API.
