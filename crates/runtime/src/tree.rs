@@ -467,7 +467,7 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    pub(crate) row_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
+    pub(crate) owned_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -539,7 +539,7 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
-            row_actions: self.row_actions.clone(),
+            owned_actions: self.owned_actions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -550,7 +550,7 @@ impl AppTree {
             std::mem::swap(&mut self.epoch, &mut draft.epoch);
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
-            std::mem::swap(&mut self.row_actions, &mut draft.row_actions);
+            std::mem::swap(&mut self.owned_actions, &mut draft.owned_actions);
             self.actions.swap_allocations(&mut draft.actions);
         }
         (result, draft)
@@ -561,7 +561,7 @@ impl AppTree {
         let mut tree = Self {
             identity: std::sync::Arc::new(()),
             collections: Default::default(),
-            row_actions: Default::default(),
+            owned_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -673,6 +673,17 @@ impl AppTree {
 
     pub fn actions_mut(&mut self) -> &mut ActionRegistry {
         &mut self.actions
+    }
+
+    /// Tie a component's private action to its node. Removing the node
+    /// unregisters the action, even when the ID lives in custom JSON props.
+    /// Use a separate registration for each owner.
+    pub fn own_action(&mut self, node: NodeId, action: ActionId) -> bool {
+        if self.get(node).is_none() || !self.actions.contains(action) {
+            return false;
+        }
+        self.owned_actions.entry(node).or_default().push(action);
+        true
     }
 
     /// Fire `id` the way real interactive dispatch does (console
@@ -1657,7 +1668,7 @@ impl AppTree {
         for row in self.take_parked_windowed_rows(id) {
             self.free_subtree(row);
         }
-        if let Some(actions) = self.row_actions.remove(&id) {
+        if let Some(actions) = self.owned_actions.remove(&id) {
             for action in actions {
                 self.actions.remove(action);
             }

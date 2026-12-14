@@ -127,6 +127,25 @@ fn joined_flags_fit_two_columns() {
 }
 
 #[test]
+fn caret_suffix_and_field_fit_use_painted_columns() {
+    let text = "界👩🏽‍💻e\u{301}";
+    for (columns, expected) in [
+        (0, ""),
+        (1, "e\u{301}"),
+        (2, "e\u{301}"),
+        (3, "👩🏽‍💻e\u{301}"),
+        (4, "👩🏽‍💻e\u{301}"),
+        (5, text),
+    ] {
+        assert_eq!(suffix_to_columns(text, columns), expected);
+    }
+    assert_eq!(suffix_to_columns("a\u{fe0f}", 1), "a\u{fe0f}");
+    assert_eq!(fit_to_columns("a\u{fe0f}界", 3), "a\u{fe0f}界");
+    assert_eq!(fit_to_columns("a\u{fe0f}界", 2), "a\u{fe0f}…");
+    assert_eq!(fit_to_width("a\u{fe0f}界", 3), "a\u{fe0f}…");
+}
+
+#[test]
 fn clipping_never_splits_a_cluster() {
     let row = "e\u{301}👩🏽‍💻🇫🇷界क्षz";
     for (columns, expected) in [

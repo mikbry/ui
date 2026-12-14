@@ -384,6 +384,7 @@ impl WgpuApp {
         // This event won't reach handle_mouse_release. Retire a covered
         // page or popup press here so an old release cannot run it later.
         self.menubars.cancel_press();
+        self.comboboxes.press = None;
         self.left_press = LeftPress::Idle;
         self.navigation_pointer_press = false;
         self.pointer.cancel();

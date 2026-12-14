@@ -532,7 +532,23 @@ fn native_nodes(
         };
         let menu_bar = walk.frames.menubar_transforms.contains_key(&source);
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
+        let mut name = node.name.clone();
+        let mut help = node.description.clone();
+        let mut value = None;
         let role = match (&runtime.kind, node.role) {
+            (NodeKind::TextField(field), AccessRole::TextField) => {
+                if let Some((_, state)) = super::combobox::owner(tree, source) {
+                    help = Some(super::combobox::accessibility_help(&state, &field.value));
+                    name = Some(state.label);
+                    value = Some(AccessibilityValue::Combobox);
+                    AccessibilityRole::Disclosure {
+                        expanded: state.model.is_open(),
+                    }
+                } else {
+                    value = Some(text_field::committed_value(field));
+                    AccessibilityRole::StaticText
+                }
+            }
             (NodeKind::View(_), AccessRole::Generic) | (NodeKind::Card(_), AccessRole::Group) => {
                 AccessibilityRole::Group
             }
@@ -547,8 +563,12 @@ fn native_nodes(
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
-            (NodeKind::TextField(_), AccessRole::TextField) => AccessibilityRole::StaticText,
-            (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
+            (_, AccessRole::Checkbox(state)) if props(runtime, "checkbox").is_some() => {
+                value = Some(AccessibilityValue::Checkbox(match state {
+                    AccessChecked::Unchecked => Some(false),
+                    AccessChecked::Checked => Some(true),
+                    AccessChecked::Mixed => None,
+                }));
                 AccessibilityRole::Button
             }
             (_, AccessRole::Navigation) if props(runtime, MENU).is_some() => {
@@ -602,15 +622,8 @@ fn native_nodes(
             groups.insert(node.id);
         }
         let id = node.id.value();
-        if let AccessRole::Checkbox(state) = node.role {
-            let checked = match state {
-                AccessChecked::Unchecked => Some(false),
-                AccessChecked::Checked => Some(true),
-                AccessChecked::Mixed => None,
-            };
-            values.insert(id, AccessibilityValue::Checkbox(checked));
-        } else if let NodeKind::TextField(field) = &runtime.kind {
-            values.insert(id, text_field::committed_value(field));
+        if let Some(value) = value {
+            values.insert(id, value);
         }
         let focusable = node.actions.contains(&NativeAction::Focus);
         if node.id == snapshot.focus && focusable {
@@ -620,8 +633,8 @@ fn native_nodes(
             id,
             parent: parent.map(NativeNodeId::value),
             role,
-            name: node.name.clone(),
-            help: node.description.clone(),
+            name,
+            help,
             bounds: [
                 frame.origin.x,
                 frame.origin.y,
@@ -1088,6 +1101,80 @@ mod tests {
         assert_eq!(second.bounds[1], f64::from(viewport.origin.y));
         assert_eq!(last.name.as_deref(), Some("Third"));
         assert_eq!(last.parent, Some(menu.id));
+    }
+
+    #[test]
+    fn combobox_publishes_its_editor_and_accepts_native_focus() {
+        use mikui_core::components::{Combobox, TextField};
+        let core = Mikui::new()
+            .child(Combobox::new("Fruit").item("Pear").value(0))
+            .child(Combobox::new("Locked").disabled(true))
+            .child(TextField::new("  Joé  ").placeholder("Name"));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [field, disabled, plain] = initial.nodes.as_slice() else {
+            panic!("expected two comboboxes and a plain text field")
+        };
+        assert_eq!(initial.values[&field.id], AccessibilityValue::Combobox);
+        assert_eq!(field.name.as_deref(), Some("Fruit"));
+        assert_eq!(field.help.as_deref(), Some("Pear"));
+        assert_eq!(
+            field.role,
+            AccessibilityRole::Disclosure { expanded: false }
+        );
+        assert!(field.focusable && !field.pressable);
+        assert!(!disabled.enabled && !disabled.focusable);
+        assert_eq!(
+            initial.values[&plain.id],
+            AccessibilityValue::TextField("  Joé  ".into())
+        );
+        let id = app.borrow().focus_order()[0];
+        let focus = |plan: &Plan, target| {
+            let action =
+                plan.published
+                    .resolve_action(&app.borrow(), target, AccessibilityAction::Focus);
+            assert!(dispatch_action(&app, action));
+        };
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                focus(&initial, field.id);
+                assert!(app.borrow_mut().open_combobox(id));
+            },
+        );
+        let open = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();
+        assert_eq!(open.focus, Some(field.id));
+        assert_eq!(
+            open.nodes[0].role,
+            AccessibilityRole::Disclosure { expanded: true }
+        );
+        assert_eq!(
+            app.borrow()
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(id)
+        );
+
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || focus(&open, plain.id));
+        let moved = plan(&app.borrow(), Some(&open.published), walk.unwrap()).unwrap();
+        assert_eq!(moved.focus, Some(plain.id));
+        assert_eq!(moved.values, initial.values);
+        assert_eq!(
+            moved.nodes[0].role,
+            AccessibilityRole::Disclosure { expanded: false }
+        );
+        assert_eq!(
+            app.borrow().text_field_ime_target().unwrap().0,
+            app.borrow().focus_order()[1]
+        );
     }
 
     #[test]

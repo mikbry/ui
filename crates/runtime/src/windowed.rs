@@ -288,7 +288,7 @@ impl AppTree {
         let actions = std::mem::replace(&mut self.actions_mut().row_allocations, previous)
             .unwrap_or_default();
         if !actions.is_empty() {
-            self.row_actions.insert(row, actions);
+            self.owned_actions.insert(row, actions);
         }
         (row, result)
     }

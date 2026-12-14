@@ -1,5 +1,6 @@
 use super::*;
 mod checkbox;
+mod combobox;
 mod insertion;
 mod layout;
 mod removal;
