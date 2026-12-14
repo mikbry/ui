@@ -43,9 +43,28 @@ advances its own baseline. If an observer interrupts the batch, the next
 frame compares against the last value posted for each surviving ID.
 Only a completed publication establishes new IDs or retires omitted ones.
 
+The built-in single-line TextField publishes an `AXTextField`. Matching
+`Label::for_id` tokens supply its name in document order, with the placeholder
+as fallback. Its string value is the committed plain text, including an empty
+string. The retained model has no secure field mode. Marked previews and
+custom editors are excluded from value readback. A changed value follows the
+same notification order as Checkbox. The attachment's additive
+`publish_with_values` accepts typed values by ID. A text value specializes
+a non-pressable `StaticText` node, keeping its name separate from the
+committed string. The original role enum and both prior entry points remain
+available. A control-kind change establishes a fresh value baseline.
+
+The field offers Focus only when enabled, visible and in the current keyboard
+order. The owner applies the same focus transition as Tab, including the
+retained editing target and caret. The host manages its native input session
+from that target. Repeated Focus preserves composition. AX cannot press the
+field, replace text, set its value or change the selection.
+
 The [foreground example](../../examples/appkit-surface-probe/README.md#owned-wgpu-accessibility)
 uses the owned AppKit window and a visible Metal surface. Its optional
-external AXObserver checks two checkbox transitions. Physical VoiceOver
+external AX client checks TextField focus and observes two checkbox changes.
+See the [TextField verification](../reports/native-a11y-605/text-field.md) for
+both text paths. Physical VoiceOver
 navigation and announcements, broader AX client traversal, platform keyboard
 and IME coordination, and Windows and Unix adapter policy remain open under
 [#605](https://github.com/mikbry/ui/issues/605). The following proposal is the

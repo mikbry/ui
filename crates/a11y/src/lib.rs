@@ -153,11 +153,11 @@ pub fn compute_accessibility_subtree(
             visit(tree, layout, child, None, &mut out, &mut focus_counter);
         }
     }
-    associate_checkbox_labels(tree, &mut out);
+    associate_labels(tree, &mut out);
     out
 }
 
-fn associate_checkbox_labels(tree: &AppTree, access: &mut AccessTree) {
+fn associate_labels(tree: &AppTree, access: &mut AccessTree) {
     // Resolve only included labels, in document order, regardless of which
     // sibling came first. Rebuild names each walk so hidden labels disappear.
     let mut labels = HashMap::<&str, String>::new();
@@ -178,16 +178,19 @@ fn associate_checkbox_labels(tree: &AppTree, access: &mut AccessTree) {
     if labels.is_empty() {
         return;
     }
-    for node in access
-        .nodes
-        .values_mut()
-        .filter(|node| matches!(node.role, AccessRole::Checkbox(_)) && node.name.is_none())
-    {
-        if let Some(NodeKind::Custom { props, .. }) = tree.get(node.id).map(|node| &node.kind) {
-            node.name = props["id"]
-                .as_str()
-                .and_then(|token| labels.get(token))
-                .cloned();
+    for node in access.nodes.values_mut() {
+        let token = match (node.role, tree.get(node.id).map(|node| &node.kind)) {
+            (AccessRole::Checkbox(_), Some(NodeKind::Custom { props, .. }))
+                if node.name.is_none() =>
+            {
+                props["id"].as_str()
+            }
+            // A real label takes precedence over the placeholder fallback.
+            (AccessRole::TextField, Some(NodeKind::TextField(field))) => field.id.as_deref(),
+            _ => continue,
+        };
+        if let Some(name) = token.and_then(|token| labels.get(token)) {
+            node.name = Some(name.clone());
         }
     }
 }
@@ -278,8 +281,8 @@ pub struct AriaAttributes {
     /// [`aria_attributes`] never emits one there regardless of what
     /// [`AccessNode::name`] carries.
     ///
-    /// For an [`AccessRole::TextField`] node, this is still derived from
-    /// the field's `placeholder` (its only name source today), but
+    /// For an [`AccessRole::TextField`] node, this uses included labels
+    /// with a matching ID, falling back to the field's `placeholder`, but
     /// `mikui-web` deliberately does *not* set it as a real `aria-label`
     /// attribute on the `<input>` it renders (#605 review, fourth
     /// round) — HTML-AAM's own accessible-name computation already
@@ -774,6 +777,37 @@ mod tests {
         );
         tree.set_class(panel, "hidden").unwrap();
         assert!(project(&tree).is_empty());
+    }
+
+    #[test]
+    fn text_field_labels_override_placeholder_and_never_use_the_edit_value() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let field = tree
+            .push_text_field(root, "typed", "Hint", "", false, false, Some("name".into()))
+            .unwrap();
+        let label = tree.push_text_with_for_id_unchecked(
+            root,
+            " Name ",
+            TextVariant::Label,
+            mikui_runtime::StyleClass::default(),
+            Some("name".into()),
+        );
+        let name = |tree: &AppTree| {
+            let layout = compute_layout(tree, Size::new(400.0, 300.0), &FakeMeasure);
+            compute_accessibility_tree(tree, &layout)
+                .get(field)
+                .unwrap()
+                .name
+                .clone()
+        };
+        assert_eq!(name(&tree).as_deref(), Some("Name"));
+        tree.set_text_field_value(field, "different", 0, None);
+        assert_eq!(name(&tree).as_deref(), Some("Name"));
+        tree.set_class(label, "hidden").unwrap();
+        assert_eq!(name(&tree).as_deref(), Some("Hint"));
+        tree.set_text_field_state(field, "different", 0, None, "", true);
+        assert_eq!(name(&tree), None);
     }
 
     #[test]

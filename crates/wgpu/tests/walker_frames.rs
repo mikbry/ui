@@ -39,6 +39,21 @@ fn walk_with_registry(
 }
 
 #[test]
+fn text_field_frame_follows_layout_and_rejects_unsupported_transforms() {
+    let mut tree = AppTree::new();
+    let field = tree
+        .push_text_field(tree.root(), "Jo", "Name", "w-40 h-10", false, false, None)
+        .unwrap();
+    let (_, snapshot) = walk(&tree, &HashMap::new());
+    assert_eq!(snapshot.frames.get(field), Ok(rect(&snapshot, field)));
+    tree.set_rotation(field, 0.1);
+    assert_eq!(
+        walk(&tree, &HashMap::new()).1.frames.get(field),
+        Err(FrameError::UnsupportedRotation)
+    );
+}
+
+#[test]
 fn checkbox_frames_require_the_builtin_renderer_and_layout_position() {
     use mikui_wgpu::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     struct Replacement;

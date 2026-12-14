@@ -1,0 +1,199 @@
+//! Only the built-in single-line editor has a reviewed committed value.
+//! Custom role hints and transient marked text must never supply AXValue.
+
+use super::{AccessibilityValue, WalkSnapshot};
+use mikui_runtime::{Node, NodeKind, TextFieldProps};
+
+pub(super) fn focusable(node: &Node, walk: &WalkSnapshot) -> bool {
+    matches!(&node.kind, NodeKind::TextField(field) if !field.disabled)
+        && walk.frames.get(node.id).is_ok()
+}
+
+pub(super) fn committed_value(field: &TextFieldProps) -> AccessibilityValue {
+    AccessibilityValue::TextField(field.value.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use crate::WgpuRendererRegistry;
+    use mikui_core::components::Mikui;
+
+    #[test]
+    fn custom_password_editor_cannot_opt_into_plain_text_projection() {
+        use crate::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+
+        struct Password;
+        impl WgpuRenderable for Password {
+            fn type_name(&self) -> &str {
+                "password"
+            }
+
+            fn render(
+                &self,
+                _: &mikui_runtime::Node,
+                _: &serde_json::Value,
+                _: &mut WgpuRenderCtx<'_>,
+            ) -> Result<WgpuRenderOutcome, mikui_core::error::MikuiError> {
+                Ok(WgpuRenderOutcome::ChildrenHandled)
+            }
+        }
+
+        let mut registry = WgpuRendererRegistry::with_defaults();
+        registry.register(Password);
+        let mut tree = AppTree::new();
+        let editor = tree
+            .push_custom(
+                tree.root(),
+                "password",
+                serde_json::json!({
+                    "value": "private",
+                    "a11y": { "role": "text_field", "name": "Password", "focusable": true }
+                }),
+                "w-40 h-12",
+            )
+            .unwrap();
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            registry,
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let walk = walk.unwrap();
+        let app = app.borrow();
+        let core = app.core().unwrap().borrow();
+        let access = compute_accessibility_subtree(core.tree(), &walk.layout, core.tree().root());
+        assert_eq!(access.get(editor).unwrap().role, AccessRole::TextField);
+        assert!(!is_focus_control(core.tree(), &walk, editor));
+        let candidate = plan(&app, None, walk).unwrap();
+        assert!(candidate.nodes.is_empty());
+        assert!(candidate.values.is_empty());
+    }
+
+    #[test]
+    fn ax_focus_activates_the_editor_for_keys_and_preserves_a_live_composition() {
+        use winit::{event::Ime, keyboard::KeyCode};
+        use AccessibilityAction::{Focus, Press};
+
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(tree.root(), "abc", "Name", "w-40 h-12", false, false, None)
+            .unwrap();
+        tree.set_text_field_value(field, "abc", 2, Some(1));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let core = app.borrow().core().unwrap().clone();
+        let frame = |previous: Option<&Plan>, change: &mut dyn FnMut()| {
+            let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, change);
+            plan(&app.borrow(), previous.map(|p| &p.published), walk.unwrap()).unwrap()
+        };
+        let initial = frame(None, &mut || {});
+        let node = &initial.nodes[0];
+        assert!(node.enabled && node.focusable && !node.pressable);
+        assert_eq!(node.name.as_deref(), Some("Name"));
+        assert_eq!(initial.focus, None);
+        let id = node.id;
+        let resolve =
+            |plan: &Plan, action| plan.published.resolve_action(&app.borrow(), id, action);
+        assert!(resolve(&initial, Press).is_none());
+        let focus = |plan: &Plan| {
+            let dispatch = resolve(plan, Focus);
+            assert!(dispatch_action(&app, dispatch));
+        };
+        let focused = frame(Some(&initial), &mut || {
+            focus(&initial);
+            assert!(app.borrow().focus_ring_fade_anchor.is_some());
+        });
+        assert_eq!(focused.focus, Some(id));
+        assert_eq!(app.borrow().focused_node, Some(field));
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+        assert_eq!(app.borrow().text_field_ime_target().unwrap().0, field);
+        let edited = frame(Some(&focused), &mut || {
+            assert!(app
+                .borrow_mut()
+                .apply_focused_text_field_key(KeyCode::KeyE.into(), Some("é")));
+        });
+        assert_eq!(edited.nodes[0].id, id);
+        assert_eq!(edited.nodes[0].name, node.name);
+        assert_eq!(
+            edited.values[&id],
+            AccessibilityValue::TextField("aéc".into())
+        );
+
+        // Simulate the host acknowledging the new IME target. A redundant
+        // AX request must leave its marked text and insertion point alone.
+        let composing = frame(Some(&edited), &mut || {
+            let mut app = app.borrow_mut();
+            app.ime_target = Some(field);
+            app.apply_text_field_ime(Ime::Enabled);
+            assert!(app.apply_text_field_ime(Ime::Preedit("X".into(), None)));
+        });
+        let again = frame(Some(&composing), &mut || focus(&composing));
+        assert!(app.borrow().preedit.is_some());
+        assert_eq!(again.values, edited.values);
+        assert_eq!(again.focus, Some(id));
+
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_state(field, "aéc", 3, None, "Name", true);
+        assert!(resolve(&again, Focus).is_none());
+        let disabled = frame(Some(&again), &mut || {});
+        assert_eq!(disabled.nodes[0].id, id);
+        assert!(!disabled.nodes[0].enabled && !disabled.nodes[0].focusable);
+        assert_eq!(disabled.focus, None);
+        assert!(resolve(&disabled, Focus).is_none());
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        assert!(app.borrow().preedit.is_none());
+        assert!(!app
+            .borrow_mut()
+            .apply_text_field_ime(Ime::Commit("late".into())));
+
+        let enabled = frame(Some(&disabled), &mut || {
+            core.borrow_mut()
+                .tree_mut()
+                .set_text_field_state(field, "aéc", 3, None, "Name", false);
+        });
+        assert_eq!(enabled.focus, None);
+        assert!(resolve(&enabled, Focus).is_some());
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        assert_eq!(enabled.values, edited.values);
+    }
+
+    #[test]
+    fn scroll_clip_limits_text_field_frames_and_focus_routes() {
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "w-48 h-6").unwrap();
+        for name in ["First", "Second"] {
+            tree.push_text_field(scroll, "", name, "w-40 h-16 shrink-0", false, false, None)
+                .unwrap();
+        }
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [field] = first.nodes.as_slice() else {
+            panic!("expected one visible editor, got {:?}", first.nodes)
+        };
+        assert_eq!(field.name.as_deref(), Some("First"));
+        assert_eq!(field.parent, None);
+        assert_eq!(
+            field.bounds[3],
+            f64::from(app.borrow().scroll_viewports[&scroll].rect.size.height)
+        );
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || assert!(app.borrow_mut().scroll_area_by(scroll, 100.0)),
+        );
+        let second = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        assert_eq!(second.nodes.len(), 1);
+        assert_eq!(second.nodes[0].name.as_deref(), Some("Second"));
+        assert!(second
+            .published
+            .resolve_action(&app.borrow(), field.id, AccessibilityAction::Focus)
+            .is_none());
+    }
+}

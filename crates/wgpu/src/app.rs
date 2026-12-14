@@ -1794,18 +1794,23 @@ impl WgpuApp {
         // `ResolvedStyle::at_viewport`), so this focus check and the
         // layout/paint pass that follows it always agree on the same
         // frame — never a stale width from the previous rebuild.
-        let hidden_focus = match self.core.as_ref() {
+        // Disabling a focused field also ends its edit session. Re-enabling
+        // it must not silently restore keyboard or accessibility focus.
+        let unavailable_focus = match self.core.as_ref() {
             Some(core) => {
                 let core_ref = core.borrow();
                 let tree = core_ref.tree();
                 match tree.focused_text_field() {
-                    Some(id) => tree.is_hidden_at_viewport(id, self.scene.viewport.width),
+                    Some(id) => {
+                        tree.is_hidden_at_viewport(id, self.scene.viewport.width)
+                            || matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::TextField(field)) if field.disabled)
+                    }
                     None => false,
                 }
             }
             None => false,
         };
-        if hidden_focus {
+        if unavailable_focus {
             self.blur_focused_text_field();
         }
         self.sync_native_text_field_ime();
@@ -4018,46 +4023,7 @@ impl WgpuApp {
         // `Tab`bed-to control into a scrolled container's view.
         self.scroll_into_view(new_focus);
 
-        let Some(core) = self.core.as_ref() else {
-            return true;
-        };
-        // Review finding (round 3): a `"textarea"` node gets the same
-        // tree-level `focused_text_field` singleton a `TextField` does —
-        // `handle_text_field_focus_click`'s own mouse-click path already
-        // treats the two identically (see its doc); Tab landing on a
-        // textarea must match, or Tab-focusing into one left it unable
-        // to receive typed input until a mouse click first focused it.
-        let new_focuses_text_editing = {
-            let core_ref = core.borrow();
-            core_ref.tree().get(new_focus).is_some_and(|node| {
-                matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
-                    || matches!(&node.kind, NodeKind::Custom { type_name, props }
-                        if type_name == "textarea"
-                            && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
-            })
-        };
-        let focus_changed = {
-            let mut core_mut = core.borrow_mut();
-            let tree = core_mut.tree_mut();
-            if new_focuses_text_editing {
-                tree.focus_text_field(new_focus)
-            } else {
-                tree.blur_text_field()
-            }
-        };
-        if focus_changed && new_focuses_text_editing {
-            // #351: restart the blink phase so a newly Tab-focused field's
-            // caret starts visible instead of silently joining whatever
-            // phase already happens to be running, same as a click-focus.
-            self.restart_caret_blink();
-            // #457: start this field's focus-ring fade from idle chrome,
-            // same as a click-focus.
-            self.focus_ring_fade_anchor = Some(std::time::Instant::now());
-        } else if focus_changed {
-            // #457: Tab moved away from a text field (or there wasn't one
-            // to begin with) — no fade to animate into idle chrome.
-            self.focus_ring_fade_anchor = None;
-        }
+        self.handle_text_field_focus_click(Some(new_focus));
         self.invalidate_focus_paint();
         true
     }

@@ -236,18 +236,14 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
         }
         NodeKind::TextField(field) => AccessSemantics {
             role: AccessRole::TextField,
-            // No accessible-name source exists yet beyond the field's own
-            // placeholder (#405's `id`/`name` are DOM wiring attributes,
-            // not a label) — the same affordance a sighted user gets from
-            // an empty `<input placeholder>`. Deliberately *not* derived
+            // This node-local fallback is superseded by matching labels
+            // in mikui-a11y's layout-aware pass. Deliberately *not* derived
             // from `field.value`: an accessible name identifies the
             // control, independent of what the user has typed into it —
             // using the live value would rename "Email" to
             // "alice@example.com" the moment someone fills it in (W3C
             // ARIA naming guidance:
             // <https://www.w3.org/WAI/ARIA/apg/practices/names-and-descriptions/#naming-with-child-content>).
-            // A real `<label for>`/ARIA-label association is a known gap,
-            // not silently approximated; see this crate's ADR 0016.
             name: non_empty(&field.placeholder),
             disabled: field.disabled,
             focusable: !field.disabled,

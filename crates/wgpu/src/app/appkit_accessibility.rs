@@ -1,3 +1,5 @@
+mod text_field;
+
 use super::{WalkSnapshot, WgpuApp};
 use crate::components::navigation_menu::retained::{props, CONTROL, MENU};
 use mikui_a11y::compute_accessibility_subtree;
@@ -6,7 +8,7 @@ use mikui_a11y::native::{
 };
 use mikui_native::appkit::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
-    AppKitWindow,
+    AccessibilityValue, AppKitWindow,
 };
 use mikui_runtime::{
     AccessChecked, AccessRole, ActionId, AppTree, LocalAction, NodeId, NodeKind, RuntimeCtx,
@@ -53,12 +55,12 @@ struct Published {
     projection: NativeProjection,
 }
 
-type CheckboxValues = HashMap<u64, Option<bool>>;
+type ControlValues = HashMap<u64, AccessibilityValue>;
 
 struct Plan {
     published: Published,
     nodes: Vec<AccessibilityNode>,
-    checkboxes: CheckboxValues,
+    values: ControlValues,
     focus: Option<u64>,
 }
 
@@ -67,7 +69,7 @@ impl Plan {
         self,
         app: &RefCell<WgpuApp>,
         presented: bool,
-        publish: impl FnOnce(Vec<AccessibilityNode>, Option<u64>, CheckboxValues) -> bool,
+        publish: impl FnOnce(Vec<AccessibilityNode>, Option<u64>, ControlValues) -> bool,
     ) -> Option<Published> {
         if !presented
             || !app
@@ -77,7 +79,7 @@ impl Plan {
         {
             return None;
         }
-        publish(self.nodes, self.focus, self.checkboxes).then_some(self.published)
+        publish(self.nodes, self.focus, self.values).then_some(self.published)
     }
 }
 
@@ -247,8 +249,8 @@ impl<'window> AppKitAccessibility<'window> {
         }
         if let Some((generation, plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
-            if let Some(next) = plan.publish(app, result.presented, |nodes, focus, checkboxes| {
-                attachment.publish_with_checkboxes(generation, nodes, focus, checkboxes)
+            if let Some(next) = plan.publish(app, result.presented, |nodes, focus, values| {
+                attachment.publish_with_values(generation, nodes, focus, values)
             }) {
                 *published = Some(next);
                 result.published = true;
@@ -296,7 +298,8 @@ impl Published {
             action,
             &current,
             |node| {
-                let focus = focus_routes.contains(&node.id) && is_focus_control(tree, node.id);
+                let focus =
+                    focus_routes.contains(&node.id) && is_focus_control(tree, &self.walk, node.id);
                 let route = app
                     .hit_test_entries()
                     .iter()
@@ -327,10 +330,8 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
     match action {
         Some(Dispatch::Focus(node)) => {
             let mut app = app.borrow_mut();
-            app.blur_focused_text_field();
             if app.focused_node != Some(node) {
-                app.set_focused_node(Some(node));
-                app.invalidate_focus_paint();
+                app.focus_tab_stop(node);
             }
         }
         Some(Dispatch::CheckboxPress(node)) => {
@@ -412,11 +413,11 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
         .collect();
     let snapshot = projection
         .update(&access, "", walk.focused_node, |node| HostActions {
-            focus: focus_routes.contains(&node.id) && is_focus_control(tree, node.id),
+            focus: focus_routes.contains(&node.id) && is_focus_control(tree, &walk, node.id),
             press: focus_routes.contains(&node.id) && press_routes.contains_key(&node.id),
         })
         .ok()?;
-    let (nodes, focus, checkboxes) = native_nodes(app, tree, &walk, snapshot);
+    let (nodes, focus, values) = native_nodes(app, tree, &walk, snapshot);
     Some(Plan {
         published: Published {
             version,
@@ -425,7 +426,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             projection,
         },
         nodes,
-        checkboxes,
+        values,
         focus,
     })
 }
@@ -442,9 +443,10 @@ fn enabled_checkbox(node: &mikui_runtime::Node) -> bool {
     props(node, "checkbox").is_some_and(|props| props.is_object() && props["disabled"] != true)
 }
 
-fn is_focus_control(tree: &AppTree, id: NodeId) -> bool {
+fn is_focus_control(tree: &AppTree, walk: &WalkSnapshot, id: NodeId) -> bool {
     tree.get(id).is_some_and(|node| {
         matches!(node.kind, NodeKind::Button(_))
+            || text_field::focusable(node, walk)
             || enabled_checkbox(node)
             || crate::components::navigation_menu::retained::enabled(node)
     })
@@ -489,8 +491,8 @@ fn native_nodes(
     tree: &AppTree,
     walk: &WalkSnapshot,
     snapshot: &NativeSnapshot,
-) -> (Vec<AccessibilityNode>, Option<u64>, CheckboxValues) {
-    let mut checkboxes = CheckboxValues::new();
+) -> (Vec<AccessibilityNode>, Option<u64>, ControlValues) {
+    let mut values = ControlValues::new();
     let ui_scale = f64::from(app.ui_scale());
     let panel = app.sidebar.as_ref().map(|sidebar| sidebar.panel);
     let mut nodes = Vec::new();
@@ -516,6 +518,7 @@ fn native_nodes(
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
+            (NodeKind::TextField(_), AccessRole::TextField) => AccessibilityRole::StaticText,
             (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
                 AccessibilityRole::Button
             }
@@ -534,10 +537,13 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift landmarks and checkboxes to their nearest published group.
+        // Lift landmarks, checkboxes and text fields to their nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
-        if matches!(node.role, AccessRole::Navigation | AccessRole::Checkbox(_)) {
+        if matches!(
+            node.role,
+            AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::TextField
+        ) {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -571,7 +577,9 @@ fn native_nodes(
                 AccessChecked::Checked => Some(true),
                 AccessChecked::Mixed => None,
             };
-            checkboxes.insert(id, checked);
+            values.insert(id, AccessibilityValue::Checkbox(checked));
+        } else if let NodeKind::TextField(field) = &runtime.kind {
+            values.insert(id, text_field::committed_value(field));
         }
         let focusable = node.actions.contains(&NativeAction::Focus);
         if node.id == snapshot.focus && focusable {
@@ -595,7 +603,7 @@ fn native_nodes(
             pressable: node.actions.contains(&NativeAction::Press),
         });
     }
-    (nodes, focus, checkboxes)
+    (nodes, focus, values)
 }
 
 #[cfg(test)]
@@ -727,7 +735,14 @@ mod tests {
         let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
         assert!(paints_text("aXc"));
         let published = initial
-            .publish(&app, true, |_, focus, _| focus.is_none())
+            .publish(&app, true, |nodes, focus, values| {
+                assert_eq!(
+                    values[&nodes[0].id],
+                    AccessibilityValue::TextField("abc".into())
+                );
+                assert_eq!(focus, Some(nodes[0].id));
+                true
+            })
             .unwrap();
 
         let (applied, walk) = WgpuApp::update_owner_frame(
@@ -740,10 +755,14 @@ mod tests {
         assert_eq!(walk.focused_node, Some(button));
         let frame = walk.frames.get(button).unwrap();
         let next = plan(&app.borrow(), Some(&published), walk).unwrap();
-        next.publish(&app, true, |nodes, focus, _| {
-            let [node] = nodes.as_slice() else {
-                panic!("expected only the Button in the native projection");
+        next.publish(&app, true, |nodes, focus, values| {
+            let [editor, node] = nodes.as_slice() else {
+                panic!("expected the TextField and Button in the native projection");
             };
+            assert_eq!(
+                values[&editor.id],
+                AccessibilityValue::TextField("abc".into())
+            );
             assert_eq!(node.name.as_deref(), Some("Next"));
             assert_eq!(focus, Some(node.id));
             let app = app.borrow();
@@ -937,7 +956,10 @@ mod tests {
                 first.nodes
             );
         };
-        assert_eq!(first.checkboxes[&checkbox.id], None);
+        assert_eq!(
+            first.values[&checkbox.id],
+            AccessibilityValue::Checkbox(None)
+        );
         assert_eq!(checkbox.parent, Some(group.id));
         assert!(checkbox.focusable && checkbox.pressable);
         assert!(!disabled.enabled && !disabled.pressable && !disabled.focusable);
@@ -965,7 +987,10 @@ mod tests {
         let after = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
         assert_eq!(after.focus, Some(checkbox.id));
         assert_eq!(after.nodes[1].id, checkbox.id);
-        assert_eq!(after.checkboxes[&checkbox.id], Some(false));
+        assert_eq!(
+            after.values[&checkbox.id],
+            AccessibilityValue::Checkbox(Some(false))
+        );
         let core = app.borrow().core().unwrap().clone();
         core.borrow_mut()
             .tree_mut()
@@ -1141,7 +1166,7 @@ mod tests {
     #[test]
     fn sidebar_ax_press_and_focus_follow_modal_ownership_and_teardown() {
         use crate::sidebar::WgpuSidebar;
-        use mikui_core::components::{Button, Checkbox, Label, View};
+        use mikui_core::components::{Button, Checkbox, Label, TextField, View};
         use mikui_core::headless::SidebarSide;
         use AccessibilityAction::{Focus, Press};
 
@@ -1165,12 +1190,15 @@ mod tests {
                         .class("flex flex-col gap-2")
                         .child(Button::new("Projects").on_press(|| panic!("focus fired Press")))
                         .child(Checkbox::new().id("pinned").indeterminate(true))
-                        .child(Label::new("Pinned").for_id("pinned")),
+                        .child(Label::new("Pinned").for_id("pinned"))
+                        .child(TextField::new("").id("query").placeholder("Search")),
                     View::new()
                         .class("flex flex-col gap-2")
                         .child(Button::new("Background").on_press(|| panic!("modal leaked Press")))
                         .child(Checkbox::new().id("pinned"))
-                        .child(Label::new("Alerts").for_id("pinned")),
+                        .child(Label::new("Alerts").for_id("pinned"))
+                        .child(Label::new("Private").for_id("query"))
+                        .child(TextField::new("").placeholder("Email")),
                 )
                 .side(SidebarSide::Right),
             )
@@ -1205,6 +1233,19 @@ mod tests {
         let show = control(&initial, "Show sidebar");
         let background = control(&initial, "Background");
         let alerts = control(&initial, "Alerts");
+        let field = |plan: &Plan, label: &str| {
+            plan.nodes
+                .iter()
+                .find(|node| {
+                    node.name.as_deref() == Some(label)
+                        && matches!(
+                            plan.values.get(&node.id),
+                            Some(AccessibilityValue::TextField(_))
+                        )
+                })
+                .map(|node| node.id)
+        };
+        let email = field(&initial, "Email").unwrap();
         let focused = frame(Some(&initial), Some((show, Focus)));
         assert_eq!(focused.focus, Some(show));
         let open = frame(Some(&focused), Some((show, Press)));
@@ -1212,7 +1253,8 @@ mod tests {
         assert_eq!(open.focus, Some(close));
         assert!(app.borrow().sidebar_modal().is_some());
         assert!(open.nodes.iter().all(|node| node.bounds[0] >= 352.0));
-        for id in [show, background, alerts] {
+        assert_eq!(field(&open, "Email"), None);
+        for id in [show, background, alerts, email] {
             for action in [Focus, Press] {
                 assert!(open
                     .published
@@ -1221,13 +1263,21 @@ mod tests {
             }
         }
         let projects = control(&open, "Projects");
-        let moved = frame(Some(&open), Some((projects, Focus)));
+        let search = field(&open, "Search").unwrap();
+        let editing = frame(Some(&open), Some((search, Focus)));
+        assert_eq!(editing.focus, Some(search));
+        assert!(app.borrow().text_field_ime_target().is_some());
+        let moved = frame(Some(&editing), Some((projects, Focus)));
+        assert!(app.borrow().text_field_ime_target().is_none());
         assert_eq!(moved.focus, Some(projects));
         let pinned = control(&moved, "Pinned");
         let toggled = frame(Some(&moved), Some((pinned, Press)));
         assert_eq!(toggled.focus, Some(pinned));
         assert_eq!(control(&toggled, "Pinned"), pinned);
-        assert_eq!(toggled.checkboxes[&pinned], Some(true));
+        assert_eq!(
+            toggled.values[&pinned],
+            AccessibilityValue::Checkbox(Some(true))
+        );
         let refocused = frame(Some(&toggled), Some((close, Focus)));
         assert_eq!(refocused.focus, Some(close));
         let closed = frame(Some(&refocused), Some((close, Press)));
@@ -1263,7 +1313,10 @@ mod tests {
         assert!(core.borrow_mut().tree_mut().set_opacity(scope, 0.0));
         let masked = frame(Some(&reopened), None);
         let returned = control(&masked, "Pinned");
-        assert_eq!(masked.checkboxes[&returned], Some(true));
+        assert_eq!(
+            masked.values[&returned],
+            AccessibilityValue::Checkbox(Some(true))
+        );
         assert_ne!(returned, pinned);
         core.borrow_mut().tree_mut().remove_node(scope);
         assert!(masked
