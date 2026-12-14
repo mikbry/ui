@@ -28,6 +28,14 @@ Hosts that own a scene can still paint the menu into supplied bounds and route i
 cargo run --locked -p native-showcase -- --navigation-menu
 ```
 
+Inside a ScrollArea, AppKit attaches the landmark to the nearest published group or the content view. Controls remain children of the landmark. Their frames are clipped to the scroll viewport, and fully clipped controls are omitted.
+
+On macOS, run the AppKit smoke to check the published landmark and exercise Focus and Press on a partially visible link.
+
+```sh
+cargo run --locked -p appkit-surface-probe --features accessibility --example accessibility -- --smoke
+```
+
 ## Console
 
 `mikui_console::navigation_menu::ConsoleNavigationMenu` paints a vertical list in host-provided terminal cells. It scrolls the visible rows with focus, handles left-button input when the host enables mouse reporting, and returns typed link activations. The host owns raw mode, terminal restoration, and focus beyond the surface.

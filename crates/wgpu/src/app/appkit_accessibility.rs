@@ -445,7 +445,25 @@ fn native_nodes(
             },
             _ => continue,
         };
-        let parent = node.parent.filter(|id| *id != NativeNodeId::WINDOW);
+        // ScrollArea and its nested layout groups may have no AppKit node.
+        // Only lift the landmark. Controls still require their published
+        // parent, and every frame retains the walk's full clip chain.
+        let mut parent = node.parent;
+        if role == AccessibilityRole::Navigation {
+            while let Some(id) = parent.filter(|id| !groups.contains(id)) {
+                let Some(ancestor) = snapshot.get(id) else {
+                    break;
+                };
+                if !matches!(
+                    ancestor.role,
+                    AccessRole::ScrollView | AccessRole::Generic | AccessRole::Group
+                ) {
+                    break;
+                }
+                parent = ancestor.parent;
+            }
+        }
+        let parent = parent.filter(|id| *id != NativeNodeId::WINDOW);
         if parent.is_some_and(|id| !groups.contains(&id)) {
             continue;
         }
@@ -793,6 +811,67 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn scrolled_navigation_publishes_only_visible_frames_under_the_nearest_group() {
+        use crate::components::WgpuNavigationMenu;
+        use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu};
+
+        let mut core = Mikui::new();
+        let tree = core.tree_mut();
+        let group = tree.push_view(tree.root(), "w-48 h-40").unwrap();
+        let scroll = tree.push_scroll_area(group, "w-48 h-16").unwrap();
+        let wrapper = tree.push_view(scroll, "h-32 shrink-0").unwrap();
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let links = ["First", "Second", "Third"]
+            .map(|name| NavigationItem::Link(NavigationLink::new(name, "/")));
+        app.mount_navigation_menu(
+            wrapper,
+            "Sections",
+            "h-32",
+            WgpuNavigationMenu::new(NavigationMenu::new(links.into()), false),
+            |_, _, _| {},
+        )
+        .unwrap();
+        let app = Rc::new(RefCell::new(app));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [page, menu, top, middle] = first.nodes.as_slice() else {
+            panic!("expected two visible links: {:?}", first.nodes);
+        };
+        assert_eq!(menu.role, AccessibilityRole::Navigation);
+        assert_eq!(menu.parent, Some(page.id));
+        assert_eq!(top.name.as_deref(), Some("First"));
+        assert_eq!(middle.name.as_deref(), Some("Second"));
+        for link in [top, middle] {
+            assert_eq!(link.parent, Some(menu.id));
+            assert!(link.focusable && link.pressable);
+        }
+        let viewport = app.borrow().scroll_viewports[&scroll].rect;
+        assert_eq!(menu.bounds[3], f64::from(viewport.size.height));
+        assert!(middle.bounds[3] < top.bounds[3]);
+        assert_eq!(
+            middle.bounds[1] + middle.bounds[3],
+            f64::from(viewport.height_end())
+        );
+
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || assert!(app.borrow_mut().scroll_area_by(scroll, 100.0)),
+        );
+        let next = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        let [_, landmark, second, last] = next.nodes.as_slice() else {
+            panic!("expected the last two links: {:?}", next.nodes);
+        };
+        assert_eq!(landmark.id, menu.id);
+        assert_eq!(landmark.parent, Some(page.id));
+        assert_eq!(second.id, middle.id);
+        assert_eq!(second.parent, Some(menu.id));
+        assert_eq!(second.bounds[1], f64::from(viewport.origin.y));
+        assert_eq!(last.name.as_deref(), Some("Third"));
+        assert_eq!(last.parent, Some(menu.id));
     }
 
     #[test]
