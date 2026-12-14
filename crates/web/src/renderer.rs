@@ -83,22 +83,25 @@ impl WebRenderer {
     /// new siblings mounted by synchronous host callbacks stay live.
     pub fn clear(&self) {
         let children = self.root.child_nodes();
-        let departing: Vec<_> = (0..children.length())
+        let snapshot: Vec<_> = (0..children.length())
             .filter_map(|i| children.item(i))
             .collect();
-        for child in departing {
-            // Disposal crosses shadow boundaries. Start at the departing
-            // child so its scopes can return focus before disconnection.
+        for child in snapshot {
             let element = child.dyn_ref::<Element>();
-            if let Some(element) = element {
-                crate::render::dispose_windowed_collections(element);
+            let still_here = || child.parent_element().as_ref() == Some(&self.root);
+            // An earlier sibling's blur may have moved this child. Returning
+            // focus during disposal can move it again before removeChild.
+            if still_here() {
+                if let Some(element) = element {
+                    crate::render::dispose_windowed_collections(element);
+                }
+                if still_here() {
+                    let _ = self.root.remove_child(&child);
+                }
             }
-            if child.parent_element().as_ref() == Some(&self.root) {
-                let _ = self.root.remove_child(&child);
-            }
-            // removeChild itself can dispatch blur. Retire scopes created by
-            // that callback inside the departing child, never its live siblings.
-            if let Some(element) = element {
+            // Retire mounts created during removal, including when a callback
+            // detached the child itself. Leave reparented live trees alone.
+            if let Some(element) = element.filter(|el| !el.is_connected()) {
                 crate::render::dispose_windowed_collections(element);
             }
         }

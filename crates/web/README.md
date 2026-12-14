@@ -63,8 +63,9 @@ or replacing the mount releases the timer, listeners, rows and log, and
 invalidates cloned handles. `WebRenderer::clear` retires mounts inside departing
 light-DOM children, including mounts created during blur and those inside nested
 open or closed shadow roots. Reattaching the host cannot revive them. Mounts in
-the renderer root's own shadow tree stay live, as do new mounts created at the
-root during removal. An explicit `Mikui::mount` replaces all light-DOM children.
+the renderer root's own shadow tree stay live, including those in children
+moved there by a blur handler during clear. New mounts at the root also survive
+clear. An explicit `Mikui::mount` replaces all light-DOM children.
 
 The [grouped showcase](../../examples/web-showcase/README.md)
 uses `Mikui::new_in` to give this example an independent mount surface.

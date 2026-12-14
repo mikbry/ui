@@ -16,7 +16,9 @@ use mikui_web::{
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
-use web_sys::{Element, HtmlElement, ShadowRootInit, ShadowRootMode};
+use web_sys::{
+    Element, HtmlElement, KeyboardEvent, KeyboardEventInit, ShadowRootInit, ShadowRootMode,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -446,6 +448,36 @@ async fn blur_mounts_survive_only_on_the_live_surface() -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen_test]
+fn clear_retires_a_later_child_detached_by_blur() -> Result<(), JsValue> {
+    let outer = Host::new();
+    outer.surface.set_id("clear-host");
+    let renderer = mikui_web::WebRenderer::new("clear-host")?;
+    let focused: HtmlElement = document().create_element("button")?.dyn_into()?;
+    outer.surface.append_child(&focused)?;
+    let child = Host::new();
+    outer.surface.append_child(&child.surface)?;
+    let (mount, _, viewport) = child.mount(ToastPlacement::TopRight);
+    let list = child.find("ol");
+    let departing = child.surface.clone();
+    let detached = document().create_element("div")?;
+    let target = detached.clone();
+    let blur = Closure::once(move |event: web_sys::FocusEvent| {
+        assert!(event.is_trusted());
+        target.append_child(&departing).unwrap();
+    });
+    focused.set_onblur(Some(blur.as_ref().unchecked_ref()));
+    focused.focus()?;
+    renderer.clear();
+
+    assert!(detached.contains(Some(&child.surface)));
+    outer.surface.append_child(&detached)?;
+    assert!(mount.root().is_connected());
+    assert!(!list.is_connected());
+    assert!(viewport.stack().is_err());
+    Ok(())
+}
+
+#[wasm_bindgen_test]
 async fn clear_preserves_toasts_in_the_root_shadow_tree() -> Result<(), JsValue> {
     for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
         let outer = Host::new();
@@ -484,6 +516,128 @@ async fn clear_preserves_toasts_in_the_root_shadow_tree() -> Result<(), JsValue>
     Ok(())
 }
 
+// Resolve by ID while the surface is still visible to document lookup.
+fn prepare_shadow_mount(child: &Host) -> impl FnOnce() -> (DomMount, NodeId, WebToastViewport) {
+    child.surface.set_id("shadow-child");
+    let app = Mikui::new_in("shadow-child")
+        .unwrap()
+        .child(ToastViewport::default());
+    let button = child.button.clone();
+    move || {
+        let mount = app.mount().unwrap();
+        let id = {
+            let tree = mount.tree();
+            tree.get(tree.root()).unwrap().children[0]
+        };
+        let viewport = mount.bind_toast_viewport(id, button).unwrap();
+        (mount, id, viewport)
+    }
+}
+
+enum BlurSource {
+    EarlierRemoval,
+    EarlierDisposal,
+    OwnDisposal,
+}
+
+async fn check_reparented_toast(mode: ShadowRootMode, source: BlurSource) -> Result<(), JsValue> {
+    let outer = Host::new();
+    outer.surface.set_id("clear-host");
+    let renderer = mikui_web::WebRenderer::new("clear-host")?;
+    let shadow = outer.surface.attach_shadow(&ShadowRootInit::new(mode))?;
+    shadow.append_child(&document().create_element("slot")?.into())?;
+    let child = Host::new();
+    let mount_toast = prepare_shadow_mount(&child);
+    let owner = match source {
+        BlurSource::EarlierRemoval => None,
+        _ => Some(outer.mount(ToastPlacement::TopRight)),
+    };
+    let focused: HtmlElement = if let Some((_, _, old)) = &owner {
+        old.push(ToastVariant::Info, "Departing", None)?;
+        outer.find("li button:last-child").unchecked_into()
+    } else {
+        let button = document().create_element("button")?;
+        outer.surface.append_child(&button)?;
+        button.unchecked_into()
+    };
+    let moving = if matches!(source, BlurSource::OwnDisposal) {
+        let wrapper = owner.as_ref().unwrap().0.root();
+        wrapper.append_child(&child.surface)?;
+        wrapper.clone()
+    } else {
+        outer.surface.append_child(&child.surface)?;
+        child.surface.clone()
+    };
+    let saved = Rc::new(RefCell::new(None));
+    let result = saved.clone();
+    let destination = shadow.clone();
+    let blur = Closure::once(move |event: web_sys::FocusEvent| {
+        assert!(event.is_trusted());
+        destination.append_child(&moving).unwrap();
+        let (mount, _, viewport) = mount_toast();
+        viewport
+            .push(ToastVariant::Info, "Persistent", None)
+            .unwrap();
+        let timed = viewport
+            .push(ToastVariant::Info, "Timed", Some(Duration::from_millis(50)))
+            .unwrap();
+        result.replace(Some((mount, viewport, timed)));
+    });
+    focused.set_onblur(Some(blur.as_ref().unchecked_ref()));
+    focused.focus()?;
+    renderer.clear();
+
+    let (mount, viewport, timed) = saved.take().expect("clear dispatched blur");
+    assert!(!outer.surface.has_child_nodes());
+    assert!(shadow.contains(Some(mount.root())) && mount.root().is_connected());
+    assert_eq!(viewport.stack()?.active().len(), 2);
+    let log = child.find("[role=log]");
+    let minimise: HtmlElement = child
+        .find("li:last-child button:nth-of-type(2)")
+        .unchecked_into();
+    let dismiss: HtmlElement = child
+        .find("li:last-child button:last-child")
+        .unchecked_into();
+    child
+        .find("li button:last-child")
+        .unchecked_into::<HtmlElement>()
+        .focus()?;
+    wait(150).await;
+    assert_eq!(viewport.stack()?.history()[0].id, timed);
+    assert_eq!(log.child_element_count(), 1);
+    assert_eq!(shadow.active_element().unwrap(), *dismiss);
+    minimise.click();
+    assert!(viewport.stack()?.active()[0].minimised);
+    let init = KeyboardEventInit::new();
+    init.set_key("Escape");
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let escape = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)?;
+    dismiss.dispatch_event(&escape)?;
+    assert!(escape.default_prevented());
+    assert!(viewport.stack()?.active().is_empty());
+    assert_eq!(document().active_element().unwrap(), *child.button);
+    assert_eq!(log.child_element_count(), 0);
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+async fn clear_preserves_toasts_moved_by_removal_blur() -> Result<(), JsValue> {
+    for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
+        check_reparented_toast(mode, BlurSource::EarlierRemoval).await?;
+    }
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+async fn clear_preserves_toasts_moved_by_disposal_blur() -> Result<(), JsValue> {
+    for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
+        check_reparented_toast(mode, BlurSource::EarlierDisposal).await?;
+        check_reparented_toast(mode, BlurSource::OwnDisposal).await?;
+    }
+    Ok(())
+}
+
 async fn check_shadow_retirement(
     modes: &[ShadowRootMode],
     during_blur: bool,
@@ -499,10 +653,8 @@ async fn check_shadow_retirement(
         .map_or(&outer.surface, DomMount::root)
         .append_child(&container)?;
 
-    // Resolve the surface by ID before moving it beyond document lookup.
     let child = Rc::new(Host::new());
-    child.surface.set_id("shadow-child");
-    let app = Mikui::new_in("shadow-child")?.child(ToastViewport::default());
+    let prepare = prepare_shadow_mount(&child);
     let mut parent = container.clone();
     for &mode in modes {
         let shadow = parent.attach_shadow(&ShadowRootInit::new(mode))?;
@@ -512,14 +664,7 @@ async fn check_shadow_retirement(
     parent.append_child(&child.surface)?;
     let surface = child.clone();
     let mount_toast = move || {
-        let mount = app.mount().unwrap();
-        let id = {
-            let tree = mount.tree();
-            tree.get(tree.root()).unwrap().children[0]
-        };
-        let viewport = mount
-            .bind_toast_viewport(id, surface.button.clone())
-            .unwrap();
+        let (mount, id, viewport) = prepare();
         let timed = viewport
             .push(ToastVariant::Info, "Timed", Some(Duration::from_millis(50)))
             .unwrap();
