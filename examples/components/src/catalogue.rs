@@ -15,6 +15,7 @@ enum Preview {
     Recipe(fn() -> View),
     Resizable,
     DataTable,
+    Item,
     Toast,
 }
 
@@ -86,6 +87,11 @@ static GROUPS: &[Group] = &[
                 label: "Data Table",
                 preview: Preview::DataTable,
             },
+            Entry {
+                id: "item",
+                label: "Item",
+                preview: Preview::Item,
+            },
         ],
     },
     Group {
@@ -125,6 +131,7 @@ pub fn listing() -> String {
 pub struct Catalogue {
     body: NodeId,
     data_table: Option<crate::data_table::Preview>,
+    item: Option<crate::item::Preview>,
     pub toast_mount: Option<NodeId>,
     send: Rc<dyn Fn(Event)>,
     navigation: Vec<(&'static Entry, NodeId)>,
@@ -171,6 +178,7 @@ impl Catalogue {
             Self {
                 body,
                 data_table: None,
+                item: None,
                 toast_mount: None,
                 send,
                 navigation,
@@ -180,6 +188,9 @@ impl Catalogue {
     }
 
     pub fn sync(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
+        if let Some(item) = &self.item {
+            item.sync(app);
+        }
         if let Some(table) = self.data_table.as_mut() {
             if table.sync(app)? {
                 app.request_redraw();
@@ -215,6 +226,7 @@ impl Catalogue {
             (preview, content)
         };
         let mut data_table = None;
+        let mut item = None;
         let mut toast_mount = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
@@ -225,6 +237,9 @@ impl Catalogue {
                     .map(|_| ())
                     .map_err(Into::into)
             }
+            Preview::Item => crate::item::Preview::mount(&mut core.borrow_mut(), content)
+                .map(|preview| item = Some(preview))
+                .map_err(Into::into),
             Preview::DataTable => {
                 crate::data_table::Preview::mount(&mut core.borrow_mut(), content)
                     .map(|table| data_table = Some(table))
@@ -245,6 +260,7 @@ impl Catalogue {
             return Err(error);
         }
         self.data_table = data_table;
+        self.item = item;
         self.toast_mount = toast_mount;
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
@@ -277,6 +293,15 @@ mod tests {
 
     #[test]
     fn short_window_scrolls_to_toast_independently_of_the_preview() {
+        check_scrolled_selection("toast");
+    }
+
+    #[test]
+    fn short_window_reaches_item_from_the_grouped_sidebar() {
+        check_scrolled_selection("item");
+    }
+
+    fn check_scrolled_selection(id: &str) {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
@@ -288,33 +313,40 @@ mod tests {
         let [sidebar, preview] = app.scroll_area_ids()[..] else {
             panic!("expected separate sidebar and table scroll areas")
         };
-        let toast = catalogue
+        let button = catalogue
             .navigation
             .iter()
-            .find(|(entry, _)| entry.id == "toast")
+            .find(|(entry, _)| entry.id == id)
             .unwrap()
             .1;
-        let toast_rect = |app: &WgpuApp| {
+        let button_rect = |app: &WgpuApp| {
             app.hit_test_entries()
                 .iter()
-                .find(|hit| hit.node == toast)
+                .find(|hit| hit.node == button)
                 .map(|hit| hit.rect)
         };
-        assert!(toast_rect(&app).is_none());
+        assert!(button_rect(&app).is_none());
         assert!(app.scroll_area_by(sidebar, 10_000.0));
-        let rect = toast_rect(&app).unwrap();
+        let rect = button_rect(&app).unwrap();
         assert!(rect.origin.y >= 0.0 && rect.origin.y + rect.size.height <= 240.0);
         assert!(!app.scroll_area_by(preview, -40.0));
         assert!(app.scroll_area_by(preview, 40.0));
-        assert_eq!(toast_rect(&app), Some(rect));
+        assert_eq!(button_rect(&app), Some(rect));
 
         let hit = hit_test(app.hit_test_entries(), rect.center()).unwrap();
-        let core = app.core().unwrap().borrow();
-        core.tree().actions().fire(hit.action.unwrap());
+        app.core()
+            .unwrap()
+            .borrow()
+            .tree()
+            .actions()
+            .fire(hit.action.unwrap());
         let Event::Select(next) = selection.take().unwrap() else {
             panic!("expected selection")
         };
-        assert_eq!(next.id, "toast");
+        assert_eq!(next.id, id);
+        assert!(catalogue.select(&mut app, next).unwrap());
+        assert!(app.update_frame());
+        assert_eq!(button_rect(&app), Some(rect));
     }
 
     #[test]

@@ -1,5 +1,7 @@
 #[cfg(target_arch = "wasm32")]
 mod data_table;
+#[cfg(target_arch = "wasm32")]
+mod item;
 mod navigation_menu;
 #[cfg(target_arch = "wasm32")]
 mod resizable;
@@ -15,6 +17,8 @@ pub fn run_showcase() -> Result<(), JsValue> {
     mikui::run!(create_showcase_ui, web)?;
     #[cfg(target_arch = "wasm32")]
     data_table::mount()?;
+    #[cfg(target_arch = "wasm32")]
+    item::mount()?;
     sidebar::mount()?;
     navigation_menu::mount()
 }

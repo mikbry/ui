@@ -112,7 +112,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
@@ -227,6 +228,38 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Item recipe
+
+The [shared file list](../showcase-common/src/item.rs) follows the
+[pinned Item](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/item.tsx).
+[`Item::new(title)`](../../crates/core/src/components/item.rs) accepts
+a description, text or icon media, a cover-cropped image, an optional
+header and footer, and one or more `Button` actions. The default and
+small sizes work with the default, outline and muted variants.
+`ItemGroup` puts a decorative `Separator` between rows unless you use
+`.separated(false)`.
+
+Choose **Data display → Item** in the native or Console catalogue or
+**Components → Item** in the browser. Tab moves from **Open** to
+**Refresh**, skipping the disabled **Share** control and the informational
+**Offline copy** row. Enter and Space update the action count. Console
+also supports the arrow keys and uses its standard image placeholder.
+The DOM exposes a list and list items. Native uses wrapping flex rows,
+and Console stacks the parts in reading order.
+
+Run the browser check after building the [web showcase](../web-showcase/README.md).
+The checks cover the recipe's controls and layout. Pixel parity and
+the optional WebGPU canvas route remain unmeasured.
+
+```sh
+cargo run --locked -p components -- item
+cargo run --locked -p components -- --window-smoke item
+cargo run --locked -p components --no-default-features -- --window-smoke item
+cargo build --locked -p console-showcase
+python3 crates/console/tests/item_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --item
+```
 
 ### Data Table recipe
 

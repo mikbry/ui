@@ -1,0 +1,51 @@
+"""Exercise both Item routes on the actual Console showcase binary."""
+
+import os
+import sys
+
+from carousel_pty import run
+
+
+def exercise(session):
+    def step(keys, *expected):
+        os.write(session.master, keys)
+        session.expect(*expected, absent=("> [Share]",))
+
+    session.expect("Project files", "> [Open]", "No actions yet")
+    start = len(session.transcript)
+    session.resize(40, 18, "[Share] (disabled)", "Offline copy", "Activity", "[Refresh]")
+    assert session.transcript[start:].count(("─" * 39).encode()) == 2, session.text
+    step(b"\r", "Open (1)")
+    step(b"\t", "> [Refresh]", "Open (1)")
+    step(b" ", "Refresh (2)")
+    session.resize(24, 12, "> [Refresh]", "Refresh (2)", "yesterday.")
+    step(b"\x1b[Z", "> [Open]", "Three files ready for\nreview.", "Refresh (2)")
+    step(b" ", "Open (3)")
+    assert b"unrecognized class" not in session.transcript
+
+
+def grouped_item(session):
+    session.expect("GitHub")
+    session.resize(100, 26, "[File]", "Data display", "[ Item ]")
+    os.write(session.master, b"\x1b[B")
+    session.expect("[> File]")
+    os.write(session.master, b"\t\x1b[B\r")
+    exercise(session)
+    session.resize(100, 26, "Open (3)")
+    os.write(session.master, b"\x1b")
+    session.expect("Data display", "[ Item ]", absent=("Project files",))
+    os.write(session.master, b"\r")
+    session.expect("No actions yet")
+    os.write(session.master, b"q")
+    session.expect("Data display", absent=("Project files",))
+    session.finish(focus_reporting=False)
+
+
+def direct_item(session):
+    exercise(session)
+    session.finish(focus_reporting=False)
+
+
+if __name__ == "__main__":
+    run(sys.argv[1], ("--item",), direct_item)
+    run(sys.argv[1], (), grouped_item)
