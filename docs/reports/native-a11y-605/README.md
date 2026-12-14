@@ -1,5 +1,8 @@
 # Native accessibility platform vetting for #605
 
+The [Windows UI Automation attachment](windows-uia.md) records the subsequent
+opt-in dependency decision, retained WGPU fixture and Windows acceptance steps.
+
 Follow-up after merged #774: the [isolated owned AppKit node proof](appkit-node.md)
 now exercises native element attachment, queries, Press routing and teardown
 without an adapter dependency. It preserves the dependency decision and
