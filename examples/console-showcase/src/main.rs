@@ -1,10 +1,14 @@
-use showcase_common::create_showcase_ui;
-
+mod navigation_menu;
 mod resizable;
 mod sidebar;
 mod toast;
 
+use showcase_common::create_showcase_ui;
+
 fn main() -> std::io::Result<()> {
+    if std::env::args().any(|arg| arg == "--navigation-menu") {
+        return navigation_menu::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("--toast") {
         return toast::run(std::env::args().any(|arg| arg == "--bottom-right"));
     }

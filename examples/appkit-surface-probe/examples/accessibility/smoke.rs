@@ -144,10 +144,98 @@ pub(super) fn exercise(
     let new_root = unsafe { children(view) }[0];
     let newest = unsafe { Retained::new(children(new_root)[1]) };
     assert_ne!(newest.0, new_button.0);
+    scrolled_navigation(view, owner, surface);
     window.close();
     assert!(unsafe { children(view) }.is_empty());
     assert!(!press(newest.0));
     assert_eq!(unsafe { frame(newest.0) }, Frame::default());
     assert!(!owner.set_enabled(true));
     println!("AppKit accessibility smoke passed on a presented Metal surface");
+}
+
+fn scrolled_navigation(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &mut Surface<'_>) {
+    use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu, NavigationTarget};
+    use mikui_wgpu::components::WgpuNavigationMenu;
+    use std::rc::Rc;
+
+    let followed = Rc::new(Cell::new(None));
+    let capture = Rc::clone(&followed);
+    let result = owner.update(
+        |app| {
+            let scroll = {
+                let mut core = app.core().unwrap().borrow_mut();
+                let tree = core.tree_mut();
+                tree.push_scroll_area(tree.root(), "w-64 h-16").unwrap()
+            };
+            let menu = NavigationMenu::new(vec![NavigationItem::Group {
+                label: "Learn".into(),
+                links: vec![
+                    NavigationLink::new("Documentation", "/docs"),
+                    NavigationLink::new("Examples", "/examples"),
+                ],
+            }]);
+            app.mount_navigation_menu(
+                scroll,
+                "Sections",
+                "h-32 shrink-0",
+                WgpuNavigationMenu::new(menu, false),
+                move |_, target, link| {
+                    assert_eq!(link.href, "/docs");
+                    capture.set(Some(target));
+                },
+            )
+            .unwrap();
+        },
+        |app| surface.present(app),
+    );
+    assert!(result.published);
+    let roots = unsafe { children(view) };
+    assert_eq!(roots.len(), 2);
+    let menu = unsafe { Retained::new(roots[1]) };
+    let trigger = unsafe { Retained::new(children(menu.0)[0]) };
+    unsafe {
+        assert_eq!(
+            text(menu.0, c"accessibilitySubrole"),
+            "AXLandmarkNavigation"
+        );
+        assert_eq!(text(menu.0, c"accessibilityLabel"), "Sections");
+        assert_eq!(send0::<Id>(menu.0, c"accessibilityParent"), view);
+        assert_eq!(send0::<Id>(trigger.0, c"accessibilityParent"), menu.0);
+        assert_eq!(text(trigger.0, c"accessibilityRole"), "AXButton");
+    }
+    let mut redraw = || {
+        let result = owner.redraw(|app| surface.present(app));
+        assert!(result.action_applied && result.presented && result.published);
+        assert_eq!(unsafe { children(view) }[1], menu.0);
+        assert_eq!(unsafe { children(menu.0) }[0], trigger.0);
+    };
+    assert!(press(trigger.0));
+    redraw();
+    let controls = unsafe { children(menu.0) };
+    assert_eq!(controls.len(), 2, "fully clipped link must be absent");
+    let link = unsafe { Retained::new(controls[1]) };
+    unsafe {
+        assert_eq!(text(link.0, c"accessibilityRole"), "AXLink");
+        assert_eq!(text(link.0, c"accessibilityLabel"), "Documentation");
+        assert_eq!(send0::<Id>(link.0, c"accessibilityParent"), menu.0);
+        let bounds = frame(link.0);
+        assert!(bounds.height > 0.0 && bounds.height < frame(trigger.0).height);
+        assert_eq!(bounds.y, frame(menu.0).y);
+        send1::<_, ()>(link.0, c"setAccessibilityFocused:", Bool::from(true));
+    }
+    redraw();
+    assert_eq!(unsafe { children(menu.0) }[1], link.0);
+    assert_eq!(
+        unsafe { send0::<Bool>(link.0, c"isAccessibilityFocused") },
+        Bool::from(true)
+    );
+    assert_eq!(followed.get(), None);
+    assert!(press(link.0));
+    redraw();
+    assert_eq!(
+        followed.get(),
+        Some(NavigationTarget::Link { group: 0, index: 0 })
+    );
+    assert_eq!(unsafe { children(menu.0) }, [trigger.0]);
+    assert!(!press(link.0));
 }
