@@ -75,7 +75,7 @@ python3 docs/studies/embedded-glass-250/summarize-host-region.py \
 
 The [reconciled raw timings](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz)
 retain the hardware samples, actual pass ticks, paired order and all adapter
-quality cases. The [summary](reconciled/host-region-summary.json) records the
+quality cases. The [archived summary](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-summary.json) records the
 per-case statistics and gate results. The
 [historical archive](historical-22d95593/README.md) preserves the initial
 59 of 78 result and its 19,998 intervals with their original provenance.

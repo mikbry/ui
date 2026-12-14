@@ -32,18 +32,19 @@ large-radius tier and its public host fixture.
 
 ## Archived measurements
 
-The report retains the written findings, normalized summaries, validation
-manifests and reproduction scripts. The original per-sample measurements are
-available at these immutable Git paths:
+The report retains the written findings, aggregate statistics, validation
+manifests and reproduction scripts. The host region summaries include a full
+`first_use` record with GPU timestamp ticks for each case and algorithm.
+The links below point to those exports and the original measurements in Git.
 
-| Study | Original measurements |
+| Study | Archived files |
 | --- | --- |
 | Full-resolution baseline (#716) | [measurements.json](https://github.com/mikbry/ui/blob/676f17e102261e1521d766b30b42c7b12db9bfe4/docs/studies/embedded-glass-250/measurements.json) |
 | Half-resolution experiment (#757) | [downsample-raw.json.gz](https://github.com/mikbry/ui/blob/ebf7fa6acc1fea1c1aeffb9cee30d3f72e02c5b4/docs/studies/embedded-glass-250/downsample-raw.json.gz) |
 | Selective full-resolution experiment (#783) | [selective-raw.json.gz](https://github.com/mikbry/ui/blob/4313e136f168654e256a821249bb0e732dc00eb3/docs/studies/embedded-glass-250/selective-raw.json.gz) |
-| Host region feasibility (#807) | [host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/host-region-raw.json.gz) |
-| Host region pre-integration archive (#807) | [historical-22d95593/host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-raw.json.gz) |
-| Host region reconciled run (#807) | [reconciled/host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz) |
+| Host region feasibility (#807) | [host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/host-region-raw.json.gz), [full summary](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/host-region-summary.json) |
+| Host region pre-integration archive (#807) | [historical-22d95593/host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-raw.json.gz), [full summary](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-summary.json) |
+| Host region reconciled run (#807) | [reconciled/host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz), [full summary](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-summary.json) |
 
 ## What shipped in the original study
 
