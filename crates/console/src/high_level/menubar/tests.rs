@@ -155,6 +155,7 @@ fn disabled_or_removed_bars_release_the_cursor_and_drop_open_state() {
     app.core.tree_mut().remove_node(node);
     app.build_layout();
     assert!(!app.menubars.0.contains_key(&node));
+    assert!(!app.has_menubar());
     assert!(!screen(&app).contains("(File)"));
 }
 
@@ -167,6 +168,8 @@ fn clipping_the_bar_closes_its_popup_and_blocks_activation_until_it_returns() {
         assert!(screen(&app).contains("> Open"));
 
         app.handle_resize(size);
+        assert!(app.has_menubar());
+        assert!(!app.menubars.needs_mouse());
         let node = app.selected_menubar().unwrap();
         assert!(app.menubars.0[&node].model.open_menu().is_none());
         let clipped = screen(&app);
@@ -180,6 +183,7 @@ fn clipping_the_bar_closes_its_popup_and_blocks_activation_until_it_returns() {
         assert!(calls.borrow().is_empty());
 
         app.handle_resize((80, 24));
+        assert!(app.menubars.needs_mouse());
         assert!(screen(&app).contains("[> File]"));
         assert!(!screen(&app).contains("> Open"));
         press(&mut app, KeyCode::Enter);
@@ -326,7 +330,12 @@ fn split_pane_and_wide_label_offsets_follow_the_rendered_trigger_window() {
                 .menu(MenubarMenu::new("Edit").item("Undo")),
         )),
     );
+    app.handle_resize((60, 2));
+    assert!(app.menubars.0.is_empty());
+    assert!(app.has_menubar());
+    assert!(!app.menubars.needs_mouse());
     app.handle_resize((60, 12));
+    assert!(app.menubars.needs_mouse());
     let (x, y) = position(&app, "[Edit]");
     assert!(x > 30);
     app.handle_menubar_click(x - 1, y); // one cell between triggers

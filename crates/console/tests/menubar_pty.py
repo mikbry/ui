@@ -95,6 +95,17 @@ def remote(binary, *args):
         assert session.transcript[clipped:].count(b"\x1b[?1006h") == 1
         step(session, click(session, "File"), "[v File]", "> Open")
         step(session, click(session, "> Open"), "[> File]", "Opened 2")
+
+        # No stale click or key to wake the reader between these resizes.
+        session.resize(5, 12, absent=("[> File]",))
+        check_mouse_restored(session)
+        clipped = len(session.transcript)
+        session.resize(80, 12, "[> File]", "Opened 2")
+        assert session.transcript[clipped:].count(b"\x1b[?1006h") == 1
+        step(session, click(session, "File"), "[v File]", "> Open")
+        step(session, click(session, "> Open"), "[> File]", "Opened 3")
+        session.resize(80, 5, "Opened 3", absent=("[> File]",))
+        check_mouse_restored(session)
         finish(session)
     finally:
         session.close()

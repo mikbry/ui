@@ -186,6 +186,14 @@ impl Mikui {
         self.run_with_output(false, Some(input))
     }
 
+    // A scroll window or clipped split can omit the entire row from layout.
+    #[cfg(any(windows, test))]
+    pub(super) fn has_menubar(&self) -> bool {
+        self.core.tree().nodes().any(|node| {
+            matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == menubar::TYPE_NAME)
+        })
+    }
+
     pub(super) fn selected_menubar(&self) -> Option<NodeId> {
         match self.selectables.get(self.app.selected_index()) {
             Some(Selectable::Menubar(bar)) => Some(bar.node),

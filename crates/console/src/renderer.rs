@@ -36,17 +36,23 @@ pub struct ConsoleRenderer;
 
 /// Restore the terminal on unwind as well as on a normal or failed return.
 pub(crate) struct TerminalSession {
-    pub(crate) mouse: MouseCapture,
+    pub(crate) input: InputMode,
     active: bool,
 }
 
 impl TerminalSession {
     pub(crate) fn leave(&mut self) -> io::Result<()> {
         self.active = false;
-        // The saved Windows mode includes raw input. Drop the capture (and
-        // retry any failed release) before switching back to cooked input.
-        let release = std::mem::take(&mut self.mouse).set(false);
-        release.and(ConsoleRenderer.leave_alt_screen())
+        #[cfg(windows)]
+        {
+            restore_terminal(&mut stdout(), || self.input.restore())
+        }
+        #[cfg(not(windows))]
+        {
+            self.input
+                .set_mouse(false)
+                .and(ConsoleRenderer.leave_alt_screen())
+        }
     }
 }
 
@@ -59,19 +65,19 @@ impl Drop for TerminalSession {
 }
 
 #[cfg(windows)]
-pub(crate) type MouseCapture = windows_mouse::Capture<std::fs::File>;
+pub(crate) type InputMode = windows_mouse::Capture<std::fs::File>;
 
 /// Owned by one interactive session. Most Console trees never request mouse
 /// reports, so their terminal modes and native text selection stay untouched.
 #[cfg(not(windows))]
 #[derive(Default)]
-pub(crate) struct MouseCapture {
+pub(crate) struct InputMode {
     enabled: bool,
 }
 
 #[cfg(not(windows))]
-impl MouseCapture {
-    pub(crate) fn set(&mut self, enabled: bool) -> io::Result<()> {
+impl InputMode {
+    pub(crate) fn set_mouse(&mut self, enabled: bool) -> io::Result<()> {
         self.set_with(&mut stdout(), enabled)
     }
 
@@ -103,16 +109,29 @@ impl ConsoleRenderer {
     }
 
     pub(crate) fn enter_session(&self) -> io::Result<TerminalSession> {
-        self.enter_alt_screen()?;
-        Ok(TerminalSession {
-            mouse: MouseCapture::default(),
+        #[cfg(windows)]
+        let input = InputMode::enter()?;
+        #[cfg(not(windows))]
+        let input = {
+            enable_raw_mode()?;
+            InputMode::default()
+        };
+        let session = TerminalSession {
+            input,
             active: true,
-        })
+        };
+        // The session guard also owns cleanup if writing the screen fails.
+        self.prepare_screen()?;
+        Ok(session)
+    }
+
+    fn prepare_screen(&self) -> io::Result<()> {
+        execute!(stdout(), Hide, Clear(ClearType::All))
     }
 
     pub fn enter_alt_screen(&self) -> io::Result<()> {
         enable_raw_mode()?;
-        let result = execute!(stdout(), Hide, Clear(ClearType::All));
+        let result = self.prepare_screen();
         if result.is_err() {
             // Entry can fail after raw mode has already been enabled.
             let _ = self.leave_alt_screen();
@@ -228,7 +247,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn mouse_capture_is_scoped_and_recovers_from_partial_entry() {
-        let mut capture = MouseCapture::default();
+        let mut capture = InputMode::default();
         let mut output = Vec::new();
         capture.set_with(&mut output, false).unwrap();
         assert!(output.is_empty());

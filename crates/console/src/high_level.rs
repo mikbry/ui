@@ -26,7 +26,7 @@ use crate::components::{
     ScrollWindow, Selectable,
 };
 use crate::renderer::frame::{FrameOutput, StyledFrame};
-use crate::renderer::{ConsoleRenderer, MouseCapture, RetainedPresenter};
+use crate::renderer::{ConsoleRenderer, InputMode, RetainedPresenter};
 
 mod menubar;
 #[cfg(test)]
@@ -132,6 +132,8 @@ impl Mikui {
 
     /// Run an interactive Console session. A visible, enabled Menubar requests
     /// terminal mouse reports for left-click trigger and command activation.
+    /// On Windows, if the console hides its Quick Edit setting, the session
+    /// leaves it untouched and the host may reserve clicks for selection.
     pub fn run(self) -> std::io::Result<()> {
         self.run_with_output(false, None)
     }
@@ -195,7 +197,7 @@ impl Mikui {
 
         let mut terminal = self.app.renderer().enter_session()?;
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let result = self.run_session(presenter, navigation, &mut terminal.mouse);
+        let result = self.run_session(presenter, navigation, &mut terminal.input);
         result.and(terminal.leave())
     }
 
@@ -203,8 +205,14 @@ impl Mikui {
         &mut self,
         mut presenter: Option<RetainedPresenter<std::io::Stdout>>,
         mut navigation: Option<menubar::NavigationReceiver>,
-        mouse: &mut MouseCapture,
+        input_mode: &mut InputMode,
     ) -> std::io::Result<()> {
+        // Subscribe before sampling size so a resize cannot slip between
+        // that sample and the blocking read. A bar may start clipped.
+        #[cfg(windows)]
+        if self.has_menubar() {
+            input_mode.watch_resize()?;
+        }
         loop {
             let current_size = self.app.renderer().size();
             if current_size != self.app.last_terminal_size() {
@@ -214,7 +222,7 @@ impl Mikui {
                 self.handle_resize(current_size);
             }
 
-            mouse.set(self.menubars.needs_mouse())?;
+            input_mode.set_mouse(self.menubars.needs_mouse())?;
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {

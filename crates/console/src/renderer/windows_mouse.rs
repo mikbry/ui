@@ -1,8 +1,11 @@
-//! Crossterm 0.28 remembers only the first Windows input mode in the
-//! process. Keep the handle and mode together for each period of capture.
+//! Own the Windows input mode for one interactive session. Crossterm 0.28
+//! caches the first mouse mode process-wide and unconditionally enables
+//! processed, line and echo input on raw-mode exit.
 
 use std::io;
 
+// Match Crossterm's raw mode (processed, line and echo input off).
+const COOKED_INPUT: u32 = 0x0001 | 0x0002 | 0x0004;
 const ENABLE_WINDOW_INPUT: u32 = 0x0008;
 const ENABLE_MOUSE_INPUT: u32 = 0x0010;
 const ENABLE_QUICK_EDIT_MODE: u32 = 0x0040;
@@ -14,38 +17,57 @@ pub(crate) trait ConsoleInput {
 }
 
 pub(crate) struct Capture<I: ConsoleInput> {
-    saved: Option<(I, u32)>,
-}
-
-impl<I: ConsoleInput> Default for Capture<I> {
-    fn default() -> Self {
-        Self { saved: None }
-    }
+    input: I,
+    original: u32,
+    current: u32,
+    active: bool,
 }
 
 impl<I: ConsoleInput> Capture<I> {
-    fn set_with(&mut self, enabled: bool, open: impl FnOnce() -> io::Result<I>) -> io::Result<()> {
-        if !enabled {
-            return self.restore();
-        }
-        if self.saved.is_some() {
-            return Ok(());
-        }
-
-        let input = open()?;
+    fn enter_with(input: I) -> io::Result<Self> {
         let original = input.mode()?;
         // Arm cleanup before the first write, but never on open/read failure.
-        let (input, _) = self.saved.insert((input, original));
-        // Quick Edit consumes clicks. EXTENDED_FLAGS makes its change effective.
-        let mode = (original | ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS)
-            & !ENABLE_QUICK_EDIT_MODE;
-        input.set_mode(mode)
+        let mut session = Self {
+            input,
+            original,
+            current: original,
+            active: true,
+        };
+        session.apply(original & !COOKED_INPUT)?;
+        Ok(session)
     }
 
-    fn restore(&mut self) -> io::Result<()> {
-        if let Some((input, original)) = &self.saved {
-            input.set_mode(*original)?;
-            self.saved = None;
+    fn apply(&mut self, mode: u32) -> io::Result<()> {
+        if self.current != mode {
+            self.input.set_mode(mode)?;
+            self.current = mode;
+        }
+        Ok(())
+    }
+
+    // Resize must keep waking the blocking reader even while the bar is
+    // clipped and native selection has been returned to the user.
+    pub(crate) fn watch_resize(&mut self) -> io::Result<()> {
+        self.apply(self.current | ENABLE_WINDOW_INPUT)
+    }
+
+    pub(crate) fn set_mouse(&mut self, enabled: bool) -> io::Result<()> {
+        let mut mode = (self.original & !COOKED_INPUT) | (self.current & ENABLE_WINDOW_INPUT);
+        if enabled {
+            mode |= ENABLE_MOUSE_INPUT | ENABLE_WINDOW_INPUT;
+            // Without EXTENDED_FLAGS conhost hides Quick Edit and Insert.
+            // Never opt into writing those settings if we cannot restore them.
+            if mode & ENABLE_EXTENDED_FLAGS != 0 {
+                mode &= !ENABLE_QUICK_EDIT_MODE;
+            }
+        }
+        self.apply(mode)
+    }
+
+    pub(crate) fn restore(&mut self) -> io::Result<()> {
+        if self.active {
+            self.input.set_mode(self.original)?;
+            self.active = false;
         }
         Ok(())
     }
@@ -95,14 +117,16 @@ mod win32 {
     }
 
     impl Capture<File> {
-        pub(crate) fn set(&mut self, enabled: bool) -> io::Result<()> {
-            self.set_with(enabled, open_input)
+        pub(crate) fn enter() -> io::Result<Self> {
+            Self::enter_with(open_input()?)
         }
     }
 
     #[test]
-    fn attached_console_restores_quick_edit_and_mouse_across_sessions() -> io::Result<()> {
-        use super::{ENABLE_EXTENDED_FLAGS, ENABLE_MOUSE_INPUT, ENABLE_QUICK_EDIT_MODE};
+    fn attached_console_restores_input_across_sessions() -> io::Result<()> {
+        use super::{
+            ENABLE_EXTENDED_FLAGS, ENABLE_MOUSE_INPUT, ENABLE_QUICK_EDIT_MODE, ENABLE_WINDOW_INPUT,
+        };
         use std::io::IsTerminal;
 
         if !io::stdin().is_terminal() {
@@ -110,19 +134,24 @@ mod win32 {
         }
         let input = open_input()?;
         let original = input.mode()?;
-        // Restore the test runner's own mode even if an assertion fails.
-        let _guard = Capture {
-            saved: Some((input.try_clone()?, original)),
-        };
-        let base =
-            (original | ENABLE_EXTENDED_FLAGS) & !(ENABLE_MOUSE_INPUT | ENABLE_QUICK_EDIT_MODE);
-        for initial in [base | ENABLE_QUICK_EDIT_MODE, base | ENABLE_MOUSE_INPUT] {
+        // Do not seed private settings on a runner that hides their values.
+        let mut modes = vec![original];
+        if original & ENABLE_EXTENDED_FLAGS != 0 {
+            let base =
+                original & !(ENABLE_MOUSE_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_WINDOW_INPUT);
+            modes.extend([base | ENABLE_QUICK_EDIT_MODE, base | ENABLE_MOUSE_INPUT]);
+        }
+        let _guard = Capture::enter_with(input.try_clone()?)?;
+        for initial in modes {
             input.set_mode(initial)?;
-            let mut mouse = Capture::default();
-            mouse.set(true)?;
+            let mut session = Capture::enter()?;
+            session.watch_resize()?;
+            session.set_mouse(true)?;
             assert_ne!(input.mode()? & ENABLE_MOUSE_INPUT, 0);
             assert_eq!(input.mode()? & ENABLE_QUICK_EDIT_MODE, 0);
-            mouse.set(false)?;
+            session.set_mouse(false)?;
+            assert_ne!(input.mode()? & ENABLE_WINDOW_INPUT, 0);
+            session.restore()?;
             assert_eq!(input.mode()?, initial);
         }
         Ok(())
@@ -134,12 +163,34 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
+    const INSERT: u32 = 0x0020;
+    const AUTO_POSITION: u32 = 0x0100;
+    const VT_INPUT: u32 = 0x0200;
+    const PRIVATE: u32 = ENABLE_QUICK_EDIT_MODE | INSERT | AUTO_POSITION;
+
     #[derive(Default)]
     struct Input {
-        mode: Cell<u32>,
+        public: Cell<u32>,
+        private: Cell<u32>,
         writes: RefCell<Vec<u32>>,
         fail_read: Cell<bool>,
         fail_next_write: Cell<bool>,
+    }
+
+    impl Input {
+        fn new(mode: u32) -> Self {
+            Self {
+                public: Cell::new(mode & !PRIVATE),
+                private: Cell::new(mode & PRIVATE),
+                ..Self::default()
+            }
+        }
+
+        // Without WINDOW_INPUT a resize cannot wake ReadConsoleInput.
+        fn resize(&self, width: u16, height: u16) -> Option<crossterm::event::Event> {
+            (self.public.get() & ENABLE_WINDOW_INPUT != 0)
+                .then_some(crossterm::event::Event::Resize(width, height))
+        }
     }
 
     impl ConsoleInput for &Input {
@@ -147,13 +198,23 @@ mod tests {
             if self.fail_read.get() {
                 return Err(io::Error::other("read"));
             }
-            Ok(self.mode.get())
+            let mode = self.public.get();
+            Ok(if mode & ENABLE_EXTENDED_FLAGS != 0 {
+                mode | self.private.get()
+            } else {
+                mode
+            })
         }
 
         fn set_mode(&self, mode: u32) -> io::Result<()> {
             self.writes.borrow_mut().push(mode);
-            // Simulate a failure after the console has already changed.
-            self.mode.set(mode);
+            // Conhost retains private settings when none of the private
+            // flags are supplied. A later GetConsoleMode hides them.
+            self.public.set(mode & !(PRIVATE | ENABLE_EXTENDED_FLAGS));
+            if mode & (PRIVATE | ENABLE_EXTENDED_FLAGS) != 0 {
+                self.public.set(self.public.get() | ENABLE_EXTENDED_FLAGS);
+                self.private.set(mode & PRIVATE);
+            }
             if self.fail_next_write.replace(false) {
                 return Err(io::Error::other("write"));
             }
@@ -162,78 +223,142 @@ mod tests {
     }
 
     #[test]
-    fn successive_sessions_restore_their_own_modes() {
-        let input = Input::default();
-        // Keep insert and virtual terminal flags, with opposite initial
-        // settings for Quick Edit, mouse input and resize reporting.
-        for (original, captured) in [(0x01e0, 0x01b8), (0x0018, 0x0098)] {
-            input.mode.set(original);
-            input.writes.borrow_mut().clear();
-            {
-                let mut mouse = Capture::default();
-                mouse.set_with(false, || panic!("no Menubar")).unwrap();
-                mouse.set_with(true, || Ok(&input)).unwrap();
-                mouse.set_with(true, || panic!("already enabled")).unwrap();
-                assert_eq!(input.mode.get(), captured);
-                mouse
-                    .set_with(false, || panic!("must reuse handle"))
-                    .unwrap();
-                mouse
-                    .set_with(false, || panic!("already released"))
-                    .unwrap();
+    fn hidden_settings_survive_every_write_including_clipping_and_exit() {
+        for hidden in [0, INSERT, ENABLE_QUICK_EDIT_MODE, PRIVATE] {
+            let input = Input::new(VT_INPUT | COOKED_INPUT | hidden);
+            let original = (&input).mode().unwrap();
+            assert_eq!(original, VT_INPUT | COOKED_INPUT);
+            let mut session = Capture::enter_with(&input).unwrap();
+            session.watch_resize().unwrap();
+            for enabled in [true, false, true] {
+                session.set_mouse(enabled).unwrap();
+                assert_eq!(input.private.get(), hidden);
+                assert_eq!(input.public.get() & ENABLE_MOUSE_INPUT != 0, enabled);
             }
-            assert_eq!(input.mode.get(), original);
-            assert_eq!(*input.writes.borrow(), [captured, original]);
+            session.restore().unwrap();
+            assert_eq!(input.private.get(), hidden);
+            assert_eq!((&input).mode().unwrap(), original);
+            assert!(input
+                .writes
+                .borrow()
+                .iter()
+                .all(|mode| mode & (PRIVATE | ENABLE_EXTENDED_FLAGS) == 0));
         }
     }
 
     #[test]
-    fn failed_acquisition_never_writes_a_mode() {
+    fn resize_alone_recovers_a_clipped_bar_and_reacquires_mouse() {
+        use crossterm::event::Event;
+        let original = ENABLE_EXTENDED_FLAGS | PRIVATE | 0x0001;
+        let input = Input::new(original);
+        assert!(input.resize(80, 12).is_none());
+        let mut session = Capture::enter_with(&input).unwrap();
+        // Start clipped, then grow, shrink and grow without a key or click.
+        let clipped = ENABLE_EXTENDED_FLAGS | PRIVATE | ENABLE_WINDOW_INPUT;
+        let visible = (clipped | ENABLE_MOUSE_INPUT) & !ENABLE_QUICK_EDIT_MODE;
+        session.watch_resize().unwrap();
+        session.set_mouse(false).unwrap();
+        assert_eq!((&input).mode().unwrap(), clipped);
+        for rows in [12, 4, 12] {
+            let Some(Event::Resize(_, height)) = input.resize(80, rows) else {
+                panic!("blocked waiting for resize");
+            };
+            session.watch_resize().unwrap();
+            session.set_mouse(height >= 6).unwrap();
+            assert_eq!(
+                (&input).mode().unwrap(),
+                if rows >= 6 { visible } else { clipped }
+            );
+        }
+        session.restore().unwrap();
+        assert_eq!((&input).mode().unwrap(), original);
+        assert!(input.resize(80, 4).is_none());
+    }
+
+    #[test]
+    fn successive_sessions_restore_their_own_modes() {
         let input = Input::default();
+        for original in [
+            ENABLE_EXTENDED_FLAGS | PRIVATE | COOKED_INPUT,
+            ENABLE_MOUSE_INPUT | ENABLE_WINDOW_INPUT,
+        ] {
+            (&input).set_mode(original).unwrap();
+            let mut session = Capture::enter_with(&input).unwrap();
+            session.watch_resize().unwrap();
+            session.set_mouse(true).unwrap();
+            let writes = input.writes.borrow().len();
+            session.watch_resize().unwrap();
+            session.set_mouse(true).unwrap();
+            assert_eq!(input.writes.borrow().len(), writes);
+            session.set_mouse(false).unwrap();
+            assert_eq!(
+                (&input).mode().unwrap(),
+                (original & !COOKED_INPUT) | ENABLE_WINDOW_INPUT
+            );
+            drop(session);
+            assert_eq!((&input).mode().unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn sessions_without_menubar_only_toggle_raw_input() {
+        let input = Input::new(ENABLE_EXTENDED_FLAGS | PRIVATE | COOKED_INPUT);
+        let original = (&input).mode().unwrap();
+        let mut session = Capture::enter_with(&input).unwrap();
+        session.set_mouse(false).unwrap();
+        drop(session);
+        assert_eq!(*input.writes.borrow(), [original & !COOKED_INPUT, original]);
+    }
+
+    #[test]
+    fn failed_read_never_writes_and_partial_entry_restores_on_drop() {
+        let input = Input::new(COOKED_INPUT);
         input.fail_read.set(true);
-        let mut mouse = Capture::default();
-        assert!(mouse
-            .set_with(true, || Err(io::Error::other("open")))
-            .is_err());
-        mouse.restore().unwrap();
-        assert!(mouse.set_with(true, || Ok(&input)).is_err());
-        mouse.restore().unwrap();
-        drop(mouse);
+        assert!(Capture::enter_with(&input).is_err());
         assert!(input.writes.borrow().is_empty());
+        input.fail_read.set(false);
+        input.fail_next_write.set(true);
+        assert!(Capture::enter_with(&input).is_err());
+        assert_eq!(*input.writes.borrow(), [0, COOKED_INPUT]);
     }
 
     #[test]
     fn partial_enable_and_failed_release_keep_the_original_for_cleanup() {
-        let input = Input::default();
-        input.mode.set(ENABLE_QUICK_EDIT_MODE);
+        let original = ENABLE_EXTENDED_FLAGS | ENABLE_QUICK_EDIT_MODE;
+        let input = Input::new(original);
+        let mut session = Capture::enter_with(&input).unwrap();
         input.fail_next_write.set(true);
-        let mut mouse = Capture::default();
-        assert!(mouse.set_with(true, || Ok(&input)).is_err());
-        assert_ne!(input.mode.get(), ENABLE_QUICK_EDIT_MODE);
+        assert!(session.set_mouse(true).is_err());
+        assert_ne!((&input).mode().unwrap(), original);
         input.fail_next_write.set(true);
-        assert!(mouse.restore().is_err());
-        drop(mouse);
+        assert!(session.restore().is_err());
+        drop(session);
         assert_eq!(
             *input.writes.borrow(),
-            [0x0098, ENABLE_QUICK_EDIT_MODE, ENABLE_QUICK_EDIT_MODE]
+            [
+                ENABLE_EXTENDED_FLAGS | ENABLE_MOUSE_INPUT | ENABLE_WINDOW_INPUT,
+                original,
+                original
+            ]
         );
     }
 
     #[test]
-    fn unwind_restores_the_latest_capture_after_reentry() {
-        let input = Input::default();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut mouse = Capture::default();
-            mouse.set_with(true, || Ok(&input)).unwrap();
-            mouse.restore().unwrap();
-            input.mode.set(ENABLE_QUICK_EDIT_MODE);
-            mouse.set_with(true, || Ok(&input)).unwrap();
-            panic!("session callback");
-        }));
-        assert!(result.is_err());
-        assert_eq!(
-            *input.writes.borrow(),
-            [0x0098, 0, 0x0098, ENABLE_QUICK_EDIT_MODE]
-        );
+    fn unwind_restores_input_while_clipped_or_capturing() {
+        let original = COOKED_INPUT | ENABLE_EXTENDED_FLAGS | PRIVATE;
+        let input = Input::new(original);
+        for clipped in [true, false] {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut session = Capture::enter_with(&input).unwrap();
+                session.watch_resize().unwrap();
+                session.set_mouse(true).unwrap();
+                if clipped {
+                    session.set_mouse(false).unwrap();
+                }
+                panic!("session callback");
+            }));
+            assert!(result.is_err());
+            assert_eq!((&input).mode().unwrap(), original);
+        }
     }
 }
