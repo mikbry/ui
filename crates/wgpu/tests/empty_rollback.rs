@@ -3,7 +3,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use mikui_core::components::{Button, Checkbox, Component, Empty, LowerToTree, Mikui, View};
+use mikui_core::components::{
+    Accordion, AccordionItem, Button, Card, Checkbox, Collapsible, Component, Empty, LowerToTree,
+    Mikui, ScrollArea, Table, TableCell, TableRow, Tabs, View,
+};
 use mikui_runtime::{ClassParseError, NodeKind};
 use mikui_wgpu::{sidebar::WgpuSidebar, WgpuApp, WgpuRendererRegistry};
 
@@ -18,20 +21,34 @@ impl Drop for OnDrop {
     }
 }
 
+fn failed_empty(button: Button) -> Empty {
+    Empty::new("No files").media(button).content(Unsupported)
+}
+
+fn unvisited_card_button(button: Button) -> Empty {
+    Empty::new("Outer").content(Card::new().child(Unsupported).child(button))
+}
+
+fn failed_card_child(button: Button) -> Empty {
+    Empty::new("Outer").content(Card::new().child(failed_empty(button)))
+}
+
 #[test]
 fn failed_empty_callbacks_can_read_the_retained_tree_on_drop() {
     let calls = Rc::new(Cell::new(0));
     let pressed = Rc::clone(&calls);
     let core =
         Mikui::new().child(Button::new("Keep").on_press(move || pressed.set(pressed.get() + 1)));
-    let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let existing = core.tree().get(core.tree().root()).unwrap().children[0];
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    assert!(app.focus_node(existing));
     let owner = app.core().unwrap();
     let registry = owner.borrow().registry().clone();
     let (root, action, handler) = {
         let core = owner.borrow();
         let tree = core.tree();
         let root = tree.root();
-        let existing = tree.get(root).unwrap().children[0];
         let NodeKind::Button(button) = &tree.get(existing).unwrap().kind else {
             panic!("expected existing button");
         };
@@ -68,10 +85,14 @@ fn failed_empty_callbacks_can_read_the_retained_tree_on_drop() {
             .content(Unsupported)
             .action(button()),
         Empty::new("Nested").content(Empty::new("Inner").media(button()).content(Unsupported)),
+        unvisited_card_button(button()),
+        failed_card_child(button()),
     ];
     for (index, mut empty) in cases.into_iter().enumerate() {
         let result = empty.lower_to_tree(owner.borrow_mut().tree_mut(), root, &registry);
         assert!(matches!(result, Err(ClassParseError::UnknownToken(_))));
+        assert_eq!(dropped.get(), index);
+        assert_eq!(app.focused_node(), Some(existing));
         drop(empty);
         assert_eq!(dropped.get(), index + 1);
     }
@@ -83,7 +104,7 @@ fn failed_empty_callbacks_can_read_the_retained_tree_on_drop() {
     assert_eq!(calls.get(), 1);
 }
 
-fn check_retained_parent<C: LowerToTree>(wrap: impl FnOnce(Empty) -> C) {
+fn check_retained_parent<C: LowerToTree>(wrap: impl FnOnce(Button) -> C) {
     let app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
     let owner = app.core().unwrap();
     let mut registry = owner.borrow().registry().clone();
@@ -101,13 +122,9 @@ fn check_retained_parent<C: LowerToTree>(wrap: impl FnOnce(Empty) -> C) {
             dropped.set(true);
         }))
     };
-    let mut parent = wrap(
-        Empty::new("No files")
-            .media(Button::new("Browse").on_press(move || {
-                let _keep = &capture;
-            }))
-            .content(Unsupported),
-    );
+    let mut parent = wrap(Button::new("Browse").on_press(move || {
+        let _keep = &capture;
+    }));
     {
         let mut core = owner.borrow_mut();
         let root = core.tree().root();
@@ -121,11 +138,40 @@ fn check_retained_parent<C: LowerToTree>(wrap: impl FnOnce(Empty) -> C) {
 
 #[test]
 fn view_keeps_the_failed_empty_alive_across_the_tree_borrow() {
-    check_retained_parent(|empty| View::new().child(empty));
+    for build in [failed_empty, unvisited_card_button, failed_card_child] {
+        check_retained_parent(|button| View::new().child(build(button)));
+    }
 }
 
 #[test]
 fn sidebar_keeps_the_failed_empty_alive_in_either_slot() {
-    check_retained_parent(|empty| WgpuSidebar::new("Menu", empty, View::new()));
-    check_retained_parent(|empty| WgpuSidebar::new("Menu", View::new(), empty));
+    for build in [failed_empty, unvisited_card_button, failed_card_child] {
+        check_retained_parent(|button| WgpuSidebar::new("Menu", build(button), View::new()));
+        check_retained_parent(|button| WgpuSidebar::new("Menu", View::new(), build(button)));
+    }
+}
+
+#[test]
+fn composite_children_keep_failed_builders_and_unvisited_siblings_alive() {
+    check_retained_parent(|button| {
+        Empty::new("Scroll").content(ScrollArea::new().child(Unsupported).child(button))
+    });
+    check_retained_parent(|button| {
+        Empty::new("Disclosure").content(Collapsible::new("Details").child(failed_empty(button)))
+    });
+    check_retained_parent(|button| {
+        Empty::new("Accordion").content(
+            Accordion::new()
+                .item(AccordionItem::new("First").child(Unsupported))
+                .item(AccordionItem::new("Later").child(button)),
+        )
+    });
+    check_retained_parent(|button| {
+        Empty::new("Tabs").content(Tabs::new().tab("First", Unsupported).tab("Later", button))
+    });
+    check_retained_parent(|button| {
+        Empty::new("Table").content(
+            Table::new().row(TableRow::new().cell(TableCell::new().child(failed_empty(button)))),
+        )
+    });
 }

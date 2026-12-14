@@ -54,13 +54,10 @@ impl LowerToTree for Card {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
-        let children = std::mem::take(&mut self.children);
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_card_unchecked(parent, style);
-        for child in children {
-            registry.lower_boxed(child, tree, id)?;
-        }
+        registry.lower_children(&mut self.children, tree, id)?;
         Ok(id)
     }
 }

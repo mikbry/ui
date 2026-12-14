@@ -117,9 +117,7 @@ impl LowerToTree for Collapsible {
             on_toggle_action,
         )?;
 
-        for child in std::mem::take(&mut self.content) {
-            registry.lower_boxed(child, tree, content_id)?;
-        }
+        registry.lower_children(&mut self.content, tree, content_id)?;
 
         Ok(wrapper_id)
     }

@@ -58,16 +58,7 @@ impl LowerToTree for View {
         // Validate eagerly so showcase typos surface at construction.
         let _ = style.parse()?;
         let id = tree.push_view_unchecked(parent, style);
-        let mut children = std::mem::take(&mut self.children).into_iter();
-        while let Some(mut child) = children.next() {
-            if let Err(error) = registry.lower(&mut *child, tree, id) {
-                // Let the enclosing builder retire the failed child and
-                // unvisited siblings together with any staged handlers.
-                self.children.push(child);
-                self.children.extend(children);
-                return Err(error);
-            }
-        }
+        registry.lower_children(&mut self.children, tree, id)?;
         Ok(id)
     }
 }

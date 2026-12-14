@@ -97,7 +97,6 @@ impl LowerToTree for ScrollArea {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
-        let children = std::mem::take(&mut self.children);
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_scroll_area_unchecked(parent, style);
@@ -110,9 +109,7 @@ impl LowerToTree for ScrollArea {
                 tree.set_windowed_focusable_rows(id, indices);
             }
         }
-        for child in children {
-            registry.lower_boxed(child, tree, id)?;
-        }
+        registry.lower_children(&mut self.children, tree, id)?;
         Ok(id)
     }
 }

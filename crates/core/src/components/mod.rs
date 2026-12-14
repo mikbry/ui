@@ -282,6 +282,25 @@ impl LoweringRegistry {
         self.handlers.contains_key(&TypeId::of::<T>())
     }
 
+    /// Consume successful children, leaving the failed child and unvisited
+    /// siblings on their owner. A failed Empty retains that owner alongside
+    /// its draft until the caller releases the live tree borrow.
+    fn lower_children(
+        &self,
+        children: &mut Vec<Box<dyn Component>>,
+        tree: &mut AppTree,
+        parent: NodeId,
+    ) -> Result<(), ClassParseError> {
+        for (index, child) in children.iter_mut().enumerate() {
+            if let Err(error) = self.lower(child.as_mut(), tree, parent) {
+                children.drain(..index);
+                return Err(error);
+            }
+        }
+        children.clear();
+        Ok(())
+    }
+
     /// Lower a boxed builder value into `tree` under `parent`.
     ///
     /// This consumes and drops the builder even on error. Use [`Self::lower`]
@@ -465,6 +484,33 @@ impl Default for Mikui {
 mod tests {
     use super::*;
     use mikui_runtime::ButtonVariant;
+
+    #[test]
+    fn lowering_consumes_only_successful_children() {
+        struct Unsupported;
+        impl Component for Unsupported {}
+
+        let registry = LoweringRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let mut card = Card::new()
+            .child(Text::new("First"))
+            .child(Unsupported)
+            .child(Button::new("Last"));
+        assert!(card.lower_to_tree(&mut tree, root, &registry).is_err());
+        assert_eq!(card.children_len(), 2);
+
+        let mut card = Card::new().child(Button::new("Save").on_press(|| {}));
+        let mut scroll = ScrollArea::new().child(Text::new("Row"));
+        let mut table = Table::new().row(TableRow::new().cell(TableCell::text("Cell")));
+        card.lower_to_tree(&mut tree, root, &registry).unwrap();
+        scroll.lower_to_tree(&mut tree, root, &registry).unwrap();
+        table.lower_to_tree(&mut tree, root, &registry).unwrap();
+        assert_eq!(card.children_len(), 0);
+        assert_eq!(scroll.children_len(), 0);
+        assert_eq!(table.row_count(), 0);
+        assert_eq!(tree.actions().len(), 1);
+    }
 
     #[test]
     fn component_tree_is_constructible_without_any_backend() {

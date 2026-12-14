@@ -115,7 +115,7 @@ impl LowerToTree for Tabs {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
-        let tabs = std::mem::take(&mut self.tabs);
+        let tabs = &mut self.tabs;
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
         let on_change = self.on_change.take();
@@ -157,7 +157,7 @@ impl LowerToTree for Tabs {
         // ever duplicate it.
         tree.push_custom(wrapper, "tabs", props, "")?;
 
-        for (index, (_, content)) in tabs.into_iter().enumerate() {
+        for (index, (_, content)) in tabs.iter_mut().enumerate() {
             // Bare `""`/`"hidden"` — not a `""` marker class —
             // since nothing (no CSS rule, no resolver, no renderer) ever
             // reads anything but `hidden` off this node; a structural-only
@@ -167,8 +167,9 @@ impl LowerToTree for Tabs {
             // lower *and* every later `select`/`select_next` write-back.
             let panel_class = if index == selected { "" } else { "hidden" };
             let panel = tree.push_view(wrapper, panel_class)?;
-            registry.lower_boxed(content, tree, panel)?;
+            registry.lower(content.as_mut(), tree, panel)?;
         }
+        tabs.clear();
 
         Ok(wrapper)
     }
