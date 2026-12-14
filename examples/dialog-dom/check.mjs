@@ -1,5 +1,6 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
+  { name: 'empty', label: 'Empty', check: checkEmpty },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },

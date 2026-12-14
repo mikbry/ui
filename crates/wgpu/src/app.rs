@@ -8894,6 +8894,47 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn empty_focus_visits_only_enabled_actions_in_reading_order() {
+        use mikui_core::components::{Button, Empty, Mikui as CoreMikui, Text};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let calls = Rc::new(Cell::new(0));
+        let pressed = Rc::clone(&calls);
+        let core = CoreMikui::new().child(
+            Empty::new("No files")
+                .icon("+")
+                .description("Add a file")
+                .content(Text::new("Local folder"))
+                .action(Button::new("New").on_press(move || pressed.set(pressed.get() + 1)))
+                .action(Button::new("Move").disabled(true).on_press(|| panic!()))
+                .action(Button::new("Import").on_press(|| {})),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 2);
+        {
+            let core = app.core().unwrap().borrow();
+            for (&id, label) in order.iter().zip(["New", "Import"]) {
+                assert!(
+                    matches!(&core.tree().get(id).unwrap().kind, NodeKind::Button(b) if b.label == label)
+                );
+            }
+        }
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[0]));
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert!(app.handle_activation_key(enter, "Enter", true, false));
+        assert!(app.handle_activation_key(enter, "Enter", false, false));
+        assert_eq!(calls.get(), 1);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[1]));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(order[0]));
+    }
+
     /// #388: [`WgpuApp::focus_order`] must include only enabled, actionable
     /// `Button`s and enabled `TextField`s, in document order — skipping a
     /// disabled button, a button with no `on_press` handler at all (nothing

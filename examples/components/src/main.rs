@@ -164,6 +164,33 @@ mod desktop {
         Ok(app.into_app().with_window_title("Mik/ui Components"))
     }
 
+    #[test]
+    fn empty_preview_has_two_distinct_reachable_actions() {
+        use mikui_runtime::NodeKind;
+        use mikui_wgpu::{pointer::hit_test, Point};
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = renderer(core).unwrap();
+        catalogue
+            .select(&mut app, catalogue::find("empty").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = app.core().unwrap().borrow();
+        let hits = app.hit_test_entries();
+        for label in ["New project", "Import"] {
+            let target = hits.iter().find(|hit| {
+                matches!(&core.tree().get(hit.node).unwrap().kind, NodeKind::Button(b) if b.label == label)
+            }).expect("action must be rendered");
+            let center = Point {
+                x: target.rect.origin.x + target.rect.size.width / 2.0,
+                y: target.rect.origin.y + target.rect.size.height / 2.0,
+            };
+            let hit = hit_test(hits, center).unwrap();
+            assert_eq!(hit.node, target.node);
+            assert!(hit.action.is_some());
+        }
+    }
+
     fn open(entry: &'static Entry, mode: Mode) -> Result<(), Box<dyn Error>> {
         if mode == Mode::Check {
             let (core, mut catalogue) = Catalogue::build(|_| {})?;

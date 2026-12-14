@@ -38,6 +38,16 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         );
     }
 
+    for args in [&["empty"][..], &["--check", "empty"][..]] {
+        let output = run(args);
+        assert!(output.status.success(), "{:?}", output);
+        assert!(output.stderr.is_empty(), "{:?}", output);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "Component preview ready: empty"
+        );
+    }
+
     let output = run(&["--check", "toast"]);
     assert!(output.status.success(), "{:?}", output);
     assert_eq!(
@@ -55,6 +65,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         .lines()
         .take_while(|line| line.starts_with("  "))
         .any(|line| line == "  toast"));
+    assert!(list.lines().any(|line| line == "  empty"));
     let layout = list.split_once("Layout\n").unwrap().1;
     assert!(layout
         .lines()
