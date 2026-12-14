@@ -26,6 +26,13 @@ pub struct AppKitInputRouter<'window> {
     cursor_backing_scale: Option<f64>,
 }
 
+impl Drop for AppKitInputRouter<'_> {
+    fn drop(&mut self) {
+        // A replacement router has no matching press for keys held at teardown.
+        self.session.focus_lost();
+    }
+}
+
 impl<'window> AppKitInputRouter<'window> {
     /// Attach to a window with a fresh router. Suspend the attachment with
     /// [Self::focus_lost] if the window is initially inactive.
@@ -82,7 +89,8 @@ impl<'window> AppKitInputRouter<'window> {
         Ok(version)
     }
 
-    /// Retire the native receiver and release its keyboard claim.
+    /// Retire the native receiver. Held keys keep their original owners until
+    /// release or window focus loss.
     pub fn blur_text_input(&mut self) {
         self.router.blur_text();
         self.text = None;

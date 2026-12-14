@@ -1,3 +1,7 @@
+use super::super::{
+    keys::{attached_responder, KeyOwner},
+    window_events,
+};
 use super::model::{NsRange, NOT_FOUND, TEXT_LIMIT};
 use super::{
     AppKitTextEditKind, AppKitTextInputError, AppKitWindow, AutoreleasePool, Id, NSRect, Receiver,
@@ -266,79 +270,38 @@ extern "C" fn command(view: Id, _: Sel, selector: Sel) {
     });
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum KeyOwner {
-    Host,
-    Text,
-}
-
-unsafe extern "C" fn key_down(view: Id, selector: Sel, event: Id) {
+unsafe extern "C" fn key_event(view: Id, selector: Sel, event: Id) {
     callback(view, (), |receiver| {
-        let code: u16 = send0(event, sel("keyCode"));
-        // Only a fresh press chooses an owner. A repeat can arrive in a
-        // new focus generation without its press and must not start an edit.
-        let owner = if from_objc_bool(send0(event, sel("isARepeat"))) {
-            let Some(&owner) = receiver.state.borrow().key_owners.get(&code) else {
-                return;
-            };
-            owner
-        } else {
+        let window: Id = send0(view, sel("window"));
+        let Some(events) = window_events(window) else {
+            return;
+        };
+        let pressed = selector == sel("keyDown:");
+        let owner = events.key_owner(event, pressed, || {
             // AppKit already processed menu equivalents before keyDown:.
             let flags = send0(event, sel("modifierFlags"));
-            let owner = if AppKitModifiers::from_bits(flags).command() {
-                KeyOwner::Host
+            if AppKitModifiers::from_bits(flags).command() {
+                let host = attached_responder(receiver.previous_responder.get(), window);
+                KeyOwner::host(if host.is_null() {
+                    send0(view, sel("nextResponder"))
+                } else {
+                    host
+                })
             } else {
-                KeyOwner::Text
-            };
-            receiver.state.borrow_mut().key_owners.insert(code, owner);
-            owner
-        };
-        // Both paths can reenter the receiver. Release the state borrow first.
+                KeyOwner::Text(receiver.generation)
+            }
+        });
         match owner {
-            KeyOwner::Host => forward_key(view, receiver, selector, event),
-            KeyOwner::Text => {
+            Some(KeyOwner::Host(host)) => host.forward(window, selector, event),
+            Some(KeyOwner::Text(generation)) if pressed && generation == receiver.generation => {
                 let events: Id = send1(class("NSArray"), sel("arrayWithObject:"), event);
                 send1::<_, ()>(view, sel("interpretKeyEvents:"), events);
             }
+            // Never hand an editor's release to the host, or its repeats to
+            // another generation. Orphan repeats cannot start an edit either.
+            _ => {}
         }
     });
-}
-
-unsafe extern "C" fn key_up(view: Id, selector: Sel, event: Id) {
-    callback(view, (), |receiver| {
-        let code: u16 = send0(event, sel("keyCode"));
-        let owner = receiver.state.borrow_mut().key_owners.remove(&code);
-        match owner {
-            Some(KeyOwner::Host) => forward_key(view, receiver, selector, event),
-            // The host may itself be nextResponder. It never saw this press.
-            Some(KeyOwner::Text) => {}
-            None => send1::<_, ()>(send0::<Id>(view, sel("nextResponder")), selector, event),
-        }
-    });
-}
-
-unsafe fn forward_key(view: Id, receiver: &Receiver, selector: Sel, event: Id) {
-    let window = send0(view, sel("window"));
-    let host = attached_responder(receiver.previous_responder.get(), window);
-    let target = if host.is_null() {
-        send0(view, sel("nextResponder"))
-    } else {
-        host
-    };
-    // Keep the receiver of this send alive if the host blurs the editor.
-    send0::<Id>(target, sel("retain"));
-    send1::<_, ()>(target, selector, event);
-    send0::<()>(target, sel("release"));
-}
-
-unsafe fn attached_responder(responder: Id, window: Id) -> Id {
-    if from_objc_bool(send1(responder, sel("isKindOfClass:"), class("NSView")))
-        && send0::<Id>(responder, sel("window")) != window
-    {
-        ptr::null_mut()
-    } else {
-        responder
-    }
 }
 
 pub(super) fn invalidate_coordinates(receiver: &Receiver) {
@@ -423,8 +386,8 @@ fn receiver_class() -> Id {
             ("isFlipped", flipped as *const (), boolean),
             ("hitTest:", hit_test as *const (), c"@@:{CGPoint=dd}"),
             ("inputContext", context as *const (), c"@@:"),
-            ("keyDown:", key_down as *const (), c"v@:@"),
-            ("keyUp:", key_up as *const (), c"v@:@"),
+            ("keyDown:", key_event as *const (), c"v@:@"),
+            ("keyUp:", key_event as *const (), c"v@:@"),
         ] {
             assert!(from_objc_bool(class_addMethod(
                 receiver,

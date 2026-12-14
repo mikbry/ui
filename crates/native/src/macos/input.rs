@@ -164,10 +164,14 @@ impl AppKitWindow {
 }
 
 impl AppKitInputSession<'_> {
-    /// Suspend input and invalidate all snapshots from this focus session.
+    /// Suspend input, clear window key ownership and invalidate this session's snapshots.
     /// Returns whether a session was active.
     pub fn focus_lost(&mut self) -> bool {
-        self.active.take().is_some()
+        if self.active.take().is_none() {
+            return false;
+        }
+        self.window.clear_key_owners();
+        true
     }
 
     /// Resume input with a fresh identity. Repeated gain calls are idempotent.

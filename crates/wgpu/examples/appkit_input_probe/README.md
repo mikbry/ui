@@ -22,7 +22,7 @@ click and drag capture on either side of the same hit boundary.
 The delivery sequence synchronizes the popover and updates the hit list even
 when Tab is ignored. It also claims Escape's typed Dialog dismissal before
 delivering key-up.
-The test leaves native dispatch and physical input alone. The interactive
+These snapshot checks leave native dispatch and physical input alone. The interactive
 host example is in the [AppKit surface probe](../../../../examples/appkit-surface-probe/README.md).
 
 ## Owned text input
@@ -46,11 +46,16 @@ Use `blur_text_input` when the editor leaves focus, and keep calling
 
 The fixture uses the public router to test native responder installation and
 retry, direct focus transfer, blur and refocus, window deactivation and close,
-and late callbacks sent to retained views. It checks that the original key
-owner keeps repeats and releases when Command changes, and that substring
-queries report only complete Unicode scalars within the proposed UTF-16 range.
-It also exercises marked text, cancellation, commit-only input, candidate
-coordinates and versioned delivery.
+and late callbacks sent to retained views. It also exercises marked text,
+cancellation, commit-only input, candidate coordinates, versioned delivery
+and UTF-16 substring queries that intersect only part of a Unicode scalar.
+
+The key checks dispatch synthetic events through `NSWindow.sendEvent:` and
+compare the router's verdict with host callbacks and editor edits. A host
+press keeps its original responder across editor changes and blur, even if
+Command changes. Only the original editor generation can interpret repeats
+of its own press. After it retires, the window consumes the remaining repeats
+and release. Window deactivation, router teardown and close clear ownership.
 
 The fixture uses hidden windows and synthetic native input. Physical keyboard and
 IME candidate interaction, Retina display transitions, foreground host

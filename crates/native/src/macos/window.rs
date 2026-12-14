@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Once;
 
 mod accessibility;
+mod keys;
 mod text_input;
 pub use accessibility::{
     AccessibilityAction, AccessibilityAttachment, AccessibilityGeneration, AccessibilityNode,
@@ -49,11 +50,14 @@ struct Events {
     redraw: Cell<bool>,
     closed: Cell<bool>,
     accessibility: RefCell<std::rc::Weak<accessibility::Publication>>,
+    key_owners: RefCell<HashMap<u16, keys::KeyOwner>>,
     text_receiver: RefCell<std::rc::Weak<text_input::Receiver>>,
 }
 
 impl Events {
-    fn revoke_text_input(&self) {
+    fn deactivate_input(&self) {
+        // Fence the receiver before releasing any retained host responders.
+        let _pressed = self.key_owners.take();
         let receiver = self.text_receiver.borrow().upgrade();
         if let Some(receiver) = receiver {
             receiver.revoke();
@@ -101,25 +105,29 @@ extern "C" fn needs_redraw(_observer: Id, _selector: Sel, notification: Id) {
 }
 
 extern "C" fn resigned_key(_observer: Id, _selector: Sel, notification: Id) {
-    with_window_events(notification, Events::revoke_text_input);
+    with_window_events(notification, Events::deactivate_input);
 }
 
 extern "C" fn will_close(_observer: Id, _selector: Sel, notification: Id) {
     with_window_events(notification, |events| {
         events.closed.set(true);
-        events.revoke_text_input();
+        events.deactivate_input();
         events.detach_accessibility();
     });
 }
 
 fn with_window_events(notification: Id, update: impl FnOnce(&Events)) {
     let window: Id = unsafe { send0(notification, sel("object")) };
-    let _ = WINDOW_EVENTS.try_with(|windows| {
-        let events = windows.borrow().get(&window).cloned();
-        if let Some(events) = events {
-            update(&events);
-        }
-    });
+    if let Some(events) = window_events(window) {
+        update(&events);
+    }
+}
+
+fn window_events(window: Id) -> Option<Rc<Events>> {
+    WINDOW_EVENTS
+        .try_with(|windows| windows.borrow().get(&window).cloned())
+        .ok()
+        .flatten()
 }
 
 fn observer_class() -> Id {
@@ -256,7 +264,7 @@ impl AppKitWindow {
         let _pool = AutoreleasePool::new();
         unsafe {
             shared_application();
-            let window_class = class("NSWindow");
+            let window_class = keys::window_class();
             check_frame(initial_frame_rect(window_class, content_rect));
             let observer_class = observer_class();
             let allocated: Id = send0(window_class, sel("alloc"));
@@ -327,6 +335,10 @@ impl AppKitWindow {
         }
     }
 
+    pub(super) fn clear_key_owners(&self) {
+        self.events.key_owners.take();
+    }
+
     /// Show the window and make it key when the application is active.
     ///
     /// A closed window stays closed.
@@ -348,7 +360,7 @@ impl AppKitWindow {
     pub fn close(&self) {
         if !self.events.closed.replace(true) {
             let _pool = AutoreleasePool::new();
-            self.events.revoke_text_input();
+            self.events.deactivate_input();
             self.events.detach_accessibility();
             unsafe { send0::<()>(self.window.as_ptr(), sel("close")) };
         }

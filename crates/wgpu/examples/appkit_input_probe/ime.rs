@@ -8,7 +8,7 @@ use mikui_native::appkit::{
 use mikui_runtime::NodeId;
 use mikui_wgpu::input_router::appkit::AppKitInputRouter;
 use mikui_wgpu::types::{Point, Rect as PanelRect, Size};
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr;
 
@@ -142,7 +142,7 @@ extern "C" fn reject_responder(_: Id, _: Sel, _: Id) -> Bool {
 }
 
 thread_local! {
-    static HOST_KEYS: Cell<[Id; 2]> = const { Cell::new([ptr::null_mut(); 2]) };
+    static HOST_KEYS: RefCell<Vec<(Sel, Id)>> = const { RefCell::new(Vec::new()) };
 }
 
 extern "C" fn accepts_responder(_: Id, _: Sel) -> Bool {
@@ -150,15 +150,28 @@ extern "C" fn accepts_responder(_: Id, _: Sel) -> Bool {
 }
 
 extern "C" fn record_host_key(_: Id, selector: Sel, event: Id) {
-    let index = usize::from(selector == unsafe { sel_registerName(c"keyUp:".as_ptr()) });
-    HOST_KEYS.with(|keys| {
-        let mut events = keys.get();
-        events[index] = event;
-        keys.set(events);
-    });
+    HOST_KEYS.with_borrow_mut(|keys| keys.push((selector, event)));
 }
 
-unsafe fn check_host_key_delivery(window: &AppKitWindow, bridge: &mut AppKitInputRouter<'_>) {
+unsafe fn resign_key(raw: Id) {
+    let center: Id = send0(
+        objc_getClass(c"NSNotificationCenter".as_ptr()),
+        c"defaultCenter",
+    );
+    let post: unsafe extern "C" fn(Id, Sel, Id, Id) =
+        std::mem::transmute(objc_msgSend as *const ());
+    post(
+        center,
+        sel_registerName(c"postNotificationName:object:".as_ptr()),
+        string("NSWindowDidResignKeyNotification"),
+        raw,
+    );
+}
+
+unsafe fn check_host_key_delivery<'a>(
+    window: &'a AppKitWindow,
+    bridge: &mut AppKitInputRouter<'a>,
+) {
     let raw = window.as_raw().as_ptr();
     let parent = window.content_view().as_raw().as_ptr();
     let host: Id = send0(objc_getClass(c"NSView".as_ptr()), c"new");
@@ -192,12 +205,14 @@ unsafe fn check_host_key_delivery(window: &AppKitWindow, bridge: &mut AppKitInpu
         let snapshot = bridge.session().snapshot(event).unwrap();
         assert_eq!(bridge.route(&snapshot, &[], 1.0).unwrap().routed, expected);
         let selector = if kind == 10 { c"keyDown:" } else { c"keyUp:" };
-        send1::<_, ()>(view, selector, event);
-        let mut host_events = [ptr::null_mut(); 2];
-        if expected == Routed::Ignored {
-            host_events[usize::from(kind == 11)] = event;
-        }
-        assert_eq!(HOST_KEYS.replace([ptr::null_mut(); 2]), host_events);
+        send1::<_, ()>(raw, c"sendEvent:", event);
+        let host_event =
+            (expected == Routed::Ignored).then(|| (sel_registerName(selector.as_ptr()), event));
+        assert_eq!(
+            HOST_KEYS.take(),
+            host_event.as_slice(),
+            "kind={kind} repeat={repeat} flags={flags}"
+        );
     };
     // AppKit and the router must agree even when Command changes mid-press.
     dispatch(bridge, 10, false, command, Routed::Ignored);
@@ -207,11 +222,11 @@ unsafe fn check_host_key_delivery(window: &AppKitWindow, bridge: &mut AppKitInpu
     dispatch(bridge, 11, false, command, Routed::Ignored);
     // A repeat with no remaining press must neither forward nor insert text.
     send1::<_, ()>(
-        view,
-        c"keyDown:",
+        raw,
+        c"sendEvent:",
         key_event(10, true, 0, 6, events::number(window), "z"),
     );
-    assert_eq!(HOST_KEYS.get(), [ptr::null_mut(); 2]);
+    assert!(HOST_KEYS.take().is_empty());
     assert_eq!(bridge.text_input().unwrap().version(), version);
     assert!(bridge.pending_text_edit().is_none());
 
@@ -225,6 +240,99 @@ unsafe fn check_host_key_delivery(window: &AppKitWindow, bridge: &mut AppKitInpu
     send1::<_, ()>(view, c"setNextResponder:", next);
     bridge.blur_text_input();
     assert_eq!(send0::<Id>(raw, c"firstResponder"), host);
+
+    // A Command press in A stays with the host after B takes focus.
+    let other = NodeId::from_raw(2, 0);
+    let a = bridge.focus_text_input(node, "A", 1..1, CARET).unwrap();
+    let a_view: Id = send0(raw, c"firstResponder");
+    send0::<Id>(a_view, c"retain");
+    dispatch(bridge, 10, false, command, Routed::Ignored);
+    let b = bridge.focus_text_input(other, "B", 1..1, CARET).unwrap();
+    let b_view: Id = send0(raw, c"firstResponder");
+    assert_ne!(a.generation, b.generation);
+    assert_ne!(a_view, b_view);
+    assert_ne!(b_view, host);
+    send0::<()>(a_view, c"release");
+    dispatch(bridge, 10, true, 0, Routed::Ignored);
+    dispatch(bridge, 11, false, 0, Routed::Ignored);
+    assert_eq!(bridge.text_input().unwrap().version(), b);
+
+    // In reverse, positively verify that B interpreted the press. Even
+    // with Command down, neither A nor its next responder owns the tail.
+    dispatch(bridge, 10, false, 0, Routed::Consumed);
+    let edit = bridge.pending_text_edit().unwrap();
+    assert_eq!(edit.node, other);
+    assert_eq!(edit.edit.state.text, "Bz");
+    assert!(bridge.acknowledge_text_edit(edit.edit.version));
+    send0::<Id>(b_view, c"retain");
+    let a = bridge.focus_text_input(node, "A", 1..1, CARET).unwrap();
+    let view: Id = send0(raw, c"firstResponder");
+    assert_ne!(a.generation, b.generation);
+    assert_ne!(view, b_view);
+    assert_ne!(view, host);
+    send0::<()>(b_view, c"release");
+    let next: Id = send0(view, c"nextResponder");
+    send1::<_, ()>(view, c"setNextResponder:", host);
+    dispatch(bridge, 10, true, command, Routed::Consumed);
+    dispatch(bridge, 10, true, 0, Routed::Consumed);
+    dispatch(bridge, 11, false, command, Routed::Consumed);
+    assert_eq!(bridge.text_input().unwrap().version(), a);
+    assert!(bridge.pending_text_edit().is_none());
+    send1::<_, ()>(view, c"setNextResponder:", next);
+
+    // With no editor the host is itself first responder. It must not
+    // receive the tail of A's press, but can start a press that outlives blur.
+    dispatch(bridge, 10, false, 0, Routed::Consumed);
+    assert_eq!(bridge.pending_text_edit().unwrap().edit.state.text, "Az");
+    bridge.blur_text_input();
+    assert_eq!(send0::<Id>(raw, c"firstResponder"), host);
+    dispatch(bridge, 10, true, command, Routed::Consumed);
+    dispatch(bridge, 11, false, command, Routed::Consumed);
+    dispatch(bridge, 10, false, 0, Routed::Ignored);
+    let b = bridge.focus_text_input(other, "B", 1..1, CARET).unwrap();
+    dispatch(bridge, 10, true, command, Routed::Ignored);
+    dispatch(bridge, 11, false, command, Routed::Ignored);
+    assert_eq!(bridge.text_input().unwrap().version(), b);
+    bridge.blur_text_input();
+
+    // A repeat during blur and a release after refocus still belong to
+    // the original host, even if a different responder has taken its place.
+    bridge.focus_text_input(node, "", 0..0, CARET).unwrap();
+    dispatch(bridge, 10, false, command, Routed::Ignored);
+    bridge.blur_text_input();
+    assert!(send1::<_, Bool>(raw, c"makeFirstResponder:", raw) != false as Bool);
+    dispatch(bridge, 10, true, 0, Routed::Ignored);
+    bridge.focus_text_input(other, "", 0..0, CARET).unwrap();
+    dispatch(bridge, 11, false, 0, Routed::Ignored);
+    bridge.blur_text_input();
+    assert!(send1::<_, Bool>(raw, c"makeFirstResponder:", host) != false as Bool);
+
+    // Each true input boundary independently forgets the host press.
+    // Probe native resignation before the host reports focus loss.
+    let mut check_reset = |reset: &dyn Fn(&mut AppKitInputRouter<'a>)| {
+        bridge.focus_text_input(node, "", 0..0, CARET).unwrap();
+        dispatch(bridge, 10, false, command, Routed::Ignored);
+        reset(bridge);
+        let fresh = bridge.focus_text_input(other, "", 0..0, CARET).unwrap();
+        for (kind, repeat) in [(10, true), (11, false)] {
+            let event = key_event(kind, repeat, 0, 6, events::number(window), "z");
+            let snapshot = bridge.session().snapshot(event).unwrap();
+            assert_eq!(
+                bridge.route(&snapshot, &[], 1.0).unwrap().routed,
+                Routed::Ignored
+            );
+            send1::<_, ()>(raw, c"sendEvent:", event);
+            assert!(HOST_KEYS.take().is_empty());
+            assert_eq!(bridge.text_input().unwrap().version(), fresh);
+        }
+        bridge.blur_text_input();
+    };
+    check_reset(&|_| resign_key(raw));
+    check_reset(&|bridge| {
+        bridge.focus_lost();
+        bridge.focus_gained();
+    });
+    check_reset(&|bridge| *bridge = AppKitInputRouter::new(window));
 
     // AppKit can assign focus elsewhere before the lease is dropped.
     bridge.focus_text_input(node, "", 0..0, CARET).unwrap();
@@ -452,18 +560,7 @@ unsafe fn check_native_text() {
 
     // AppKit's key-window loss also fences callbacks before the host's
     // separate pointer/key focus notification is delivered.
-    let center: Id = send0(
-        objc_getClass(c"NSNotificationCenter".as_ptr()),
-        c"defaultCenter",
-    );
-    let post: unsafe extern "C" fn(Id, Sel, Id, Id) =
-        std::mem::transmute(objc_msgSend as *const ());
-    post(
-        center,
-        sel_registerName(c"postNotificationName:object:".as_ptr()),
-        string("NSWindowDidResignKeyNotification"),
-        raw,
-    );
+    resign_key(raw);
     insert(next, string("late"), NONE);
     assert_eq!(send0::<Range>(next, c"selectedRange"), NONE);
     assert!(!bridge.acknowledge_text_edit(typed.edit.version));
