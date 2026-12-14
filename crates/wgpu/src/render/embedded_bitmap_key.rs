@@ -1,4 +1,4 @@
-//! Exact comparison of the bounded, typed snapshots retained by BitmapGeometry.
+//! Exact comparison of the bounded, typed snapshots retained by TriangleGeometry.
 //! Keep public scene equality and the inputs passed to tessellation unchanged.
 
 use crate::types::{
@@ -93,14 +93,8 @@ impl BitmapKeyEq for Primitive {
                 },
             ) => a.bitmap_key_eq(b) && sa.bitmap_key_eq(sb),
             (PopClip, PopClip) | (PopTransform, PopTransform) | (PopLayer, PopLayer) => true,
-            // Different variants and anything outside BitmapGeometry::eligible.
+            // Different variants and anything outside TriangleGeometry::eligible.
             _ => false,
         }
-    }
-}
-
-impl BitmapKeyEq for [Primitive] {
-    fn bitmap_key_eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a.bitmap_key_eq(b))
     }
 }
