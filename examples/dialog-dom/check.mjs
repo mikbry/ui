@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
+import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -10,11 +11,12 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const sidebar = process.argv.includes('--sidebar');
-const navigationMenu = process.argv.includes('--navigation-menu');
-const showcase = sidebar || navigationMenu;
-const browserFixture = navigationMenu ? 'navigation-menu' : sidebar ? 'sidebar' : 'dialog';
-const target = resolve(root, `target/${browserFixture}-dom-browser`);
+const showcase = [
+  { name: 'menubar', label: 'Menubar', check: checkMenubar },
+  { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
+  { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },
+].find(({ name }) => process.argv.includes(`--${name}`));
+const target = resolve(root, `target/${showcase?.name ?? 'dialog'}-dom-browser`);
 await mkdir(target, { recursive: true });
 const files = showcase ? {
   '/': ['examples/web-showcase/index.html', 'text/html'],
@@ -54,7 +56,7 @@ async function run() {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: showcase });
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: Boolean(showcase) });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     return result.type === 'bigint' ? BigInt(result.unserializableValue.slice(0,-1)) : result.value;
   };
@@ -92,16 +94,10 @@ async function run() {
     const browser = await send('Browser.getVersion');
     await send('Page.enable');
     await send('Runtime.enable');
-    if (navigationMenu) {
-      await checkNavigationMenu({ evaluate, send, origin });
+    if (showcase) {
+      await showcase.check({ evaluate, send, origin });
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
-      console.log(`PASS: Navigation Menu on ${browser.product}`);
-      return;
-    }
-    if (sidebar) {
-      await checkSidebar({ evaluate, send, origin });
-      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
-      console.log(`PASS: responsive Sidebar on ${browser.product}`);
+      console.log(`PASS: ${showcase.label} on ${browser.product}`);
       return;
     }
     const navigation = await send('Page.navigate', { url: origin });
@@ -205,12 +201,26 @@ async function run() {
     checks.push('nested top-only dismissal, parent control restoration and covered parent removal');
 
     await evaluate('recipe.open(0);recipe.foreign(true)');
+    const beforeForeignEscape = await reasons();
     await escape(); assert(await opened(0),'foreign top suspends Dialog');
     await evaluate('window.releaseForeign=true'); await escape(); assert(await opened(0),'same event cannot dismiss newly uncovered Dialog');
+    assert.equal(await evaluate('recipe.stack_len()'), 1, 'foreign overlay released during Escape');
+    assert.equal(await reasons(), beforeForeignEscape);
     await escape(); assert(!await opened(0));
-    await evaluate('recipe.open(0);recipe.foreign(true);window.releaseForeign=true');
-    await press('mousePressed'); await press('mouseReleased'); assert(await opened(0),'foreign press release cannot fall through');
-    await escape();
+    await evaluate('recipe.open(0);recipe.foreign(true);window.releaseForeign=true;gestures.length=0');
+    const beforeForeignPress = await reasons();
+    await press('mousePressed');
+    assert.equal(await evaluate('recipe.stack_len()'), 1, 'foreign overlay released during pointerdown');
+    assert(await opened(0), 'foreign press cannot dismiss newly uncovered Dialog');
+    await press('mouseReleased');
+    await until(() => evaluate(`['pointerup','click'].every(type=>
+      gestures.some(e=>e.type===type&&e.trusted&&e.prevented))`),
+      'trusted release and click stay with the original backdrop gesture');
+    assert(await opened(0), 'foreign press release cannot fall through');
+    assert.equal(await reasons(), beforeForeignPress);
+    await press('mousePressed'); await press('mouseReleased');
+    assert(!await opened(0), 'a fresh backdrop gesture dismisses the uncovered Dialog');
+    assert.equal(await reasons(), beforeForeignPress + ',outside');
     await evaluate(`recipe.open(0);window.foreignPanel=document.createElement('dialog');foreignPanel.innerHTML='<button id="foreign-focus">Foreign control</button>';document.body.append(foreignPanel);foreignPanel.showModal();recipe.foreign(true);recipe.close(0)`);
     assert(await active('#foreign-focus'),'covered close preserves current foreign native modal focus');
     await evaluate('foreignPanel.close();foreignPanel.remove();recipe.foreign(false)');
@@ -229,6 +239,255 @@ async function run() {
     await until(() => evaluate(`gestures.some(e=>e.type==='pointerup'&&e.trusted&&e.prevented)`),'dismissal release consumed at capture');
     await escape();
     checks.push('trusted secondary/interior/outside pointer geometry, gesture swallowing through reentry, no click-through');
+
+    await evaluate(`window.modalBar=recipe.mount_menubar(document.querySelector('#content-0'));
+      window.modalMenu=modalBar.querySelector('[role=menu]');
+      recipe.open(0)`);
+    const modalTrigger = '#content-0 .mikui-menubar-trigger';
+    await click(modalTrigger);
+    assert(await evaluate('!modalMenu.hidden'));
+    await click('#ordinary');
+    assert(await evaluate('modalMenu.hidden'));
+    assert(await active('#ordinary'), 'ordinary controls retain outside-press focus');
+    await click(modalTrigger);
+    assert(await evaluate('!modalMenu.hidden'));
+    await evaluate('gestures.length=0');
+    const beforeMenubarBackdrop = await reasons();
+    await press('mousePressed');
+    assert(await opened(0), 'first backdrop press leaves the containing Dialog open');
+    assert(await evaluate('modalMenu.hidden'), 'first backdrop press dismisses the Menubar popup');
+    assert(await active(modalTrigger), 'backdrop dismissal restores the Menubar trigger');
+    await press('mouseReleased');
+    assert(await opened(0), 'the rest of the same gesture leaves the Dialog open');
+    assert.equal(await reasons(), beforeMenubarBackdrop);
+    await until(() => evaluate(`['pointerup','click'].every(type=>
+      gestures.some(e=>e.type===type&&e.trusted&&e.prevented))`),
+      'trusted Menubar backdrop release and click stay owned');
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(!await opened(0), 'a fresh backdrop press closes the Dialog');
+    assert.equal(await reasons(), beforeMenubarBackdrop + ',outside');
+    await evaluate('recipe.unmount_menubar(modalBar)');
+    checks.push('Menubar in Dialog dismisses only the popup on the first trusted backdrop gesture');
+
+    const shadowPress = async (target, release = true) => {
+      const {x, y, hit} = await evaluate(`(() => {
+        const element=${target}, r=element.getBoundingClientRect();
+        const x=r.x+r.width/2,y=r.y+r.height/2;
+        return {x,y,hit:element.getRootNode().elementFromPoint(x,y)===element};
+      })()`);
+      assert(hit, `${target} is reachable in its tree`);
+      await press('mousePressed',x,y);
+      if (release) await press('mouseReleased',x,y);
+      return {x,y};
+    };
+    const nextTask = () => send('Runtime.evaluate', {
+      expression: 'new Promise(resolve => setTimeout(resolve, 0))', awaitPromise: true,
+    });
+    for (const mode of ['open', 'closed']) {
+      await evaluate(`window.shadowHost=document.createElement('div');
+        document.querySelector('#after').after(shadowHost);
+        window.shadow=shadowHost.attachShadow({mode:'${mode}'});
+        window.shadowOutside=shadow.appendChild(document.createElement('button'));
+        shadowOutside.textContent='Other control';
+        window.shadowMount=shadow.appendChild(document.createElement('div'));
+        window.firstRegistration=registrations.length;
+        window.shadowBar=recipe.mount_menubar(shadowMount);
+        window.shadowTrigger=shadowBar.querySelector('.mikui-menubar-trigger');
+        window.shadowMenu=shadowBar.querySelector('[role=menu]');
+        window.shadowRow=shadowMenu.querySelector('[role=menuitem]');
+        window.shadowEvents=[];
+        window.recordShadow=e=>{
+          if(e.target===shadowHost) shadowEvents.push({type:e.type,trusted:e.isTrusted,row:e.composedPath()[0]===shadowRow});
+        };
+        for (const type of ['pointerdown','click']) document.addEventListener(type,recordShadow,true)`);
+      await shadowPress('shadowTrigger');
+      assert(await evaluate('!shadowMenu.hidden && shadow.activeElement===shadowRow'));
+      await evaluate('shadowEvents.length=0');
+      const shadowPoint = await shadowPress('shadowRow', false);
+      assert(await evaluate('!shadowMenu.hidden'), `${mode} root preserves the popup until click`);
+      await press('mouseReleased',shadowPoint.x,shadowPoint.y);
+      assert.equal(await evaluate('shadowMount.dataset.commandCount'), '1');
+      assert(await evaluate('shadowMenu.hidden && shadow.activeElement===shadowTrigger'));
+      assert.deepEqual(await evaluate('shadowEvents'), [
+        {type:'pointerdown',trusted:true,row:mode==='open'},
+        {type:'click',trusted:true,row:mode==='open'},
+      ]);
+
+      // Check at the target, before native focusout could mask missed capture.
+      for (const outside of ['shadowOutside', 'document.querySelector("#before")']) {
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        await evaluate(`window.dismissedOnPress=false;
+          ${outside}.onpointerdown=e=>{
+            dismissedOnPress=e.isTrusted && shadowMenu.hidden;
+            e.stopPropagation();
+          }`);
+        await shadowPress(outside);
+        assert(await evaluate('dismissedOnPress'), `${outside} dismisses the ${mode} shadow popup during capture`);
+        assert(await evaluate(`${outside}.getRootNode().activeElement===${outside}`), 'outside press keeps focus');
+        await evaluate(`${outside}.onpointerdown=null`);
+      }
+      if (mode === 'closed') {
+        // Move the mounted bar across another closed boundary. A direct host
+        // press looks identical to a command press at document capture.
+        await evaluate(`const innerHost=shadow.appendChild(document.createElement('div'));
+          innerHost.attachShadow({mode:'closed'}).append(shadowMount);
+          shadowHost.style.paddingTop='20px'`);
+        await shadowPress('shadowTrigger');
+        await shadowPress('shadowRow');
+        assert.equal(await evaluate('shadowMount.dataset.commandCount'), '2');
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        const {x,y} = await evaluate(`(() => {
+          shadowHost.onpointerdown=e=>e.preventDefault();
+          const r=shadowHost.getBoundingClientRect();
+          return {x:r.x+10,y:r.y+10};
+        })()`);
+        await press('mousePressed',x,y);
+        await until(() => evaluate('shadowMenu.hidden'), 'host padding dismisses without a focus change');
+        await press('mouseReleased',x,y);
+        await evaluate('shadowHost.onpointerdown=null');
+
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        await evaluate(`window.stoppedHostPress=false;
+          window.stopHost=e=>{
+            e.preventDefault();
+            e.stopPropagation();
+            stoppedHostPress=e.isTrusted && e.defaultPrevented && e.cancelBubble &&
+              e.target===shadowHost && shadow.elementFromPoint(e.clientX,e.clientY)===shadowHost;
+          };
+          shadowHost.addEventListener('pointerdown',stopHost,true)`);
+        const row = await shadowPress('shadowRow', false);
+        await nextTask();
+        assert(await evaluate('!shadowMenu.hidden'), 'stopped internal press still waits for click');
+        await press('mouseReleased',row.x,row.y);
+        assert.equal(await evaluate('shadowMount.dataset.commandCount'), '3');
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        await press('mousePressed',x,y);
+        assert(await evaluate('stoppedHostPress'), 'trusted press directly on exposed padding is stopped in capture');
+        await until(() => evaluate('shadowMenu.hidden'), 'stopped host press dismisses before release');
+        await press('mouseReleased',x,y);
+        assert.equal(await evaluate('shadowMount.dataset.commandCount'), '3');
+
+        // A reentrant press on the row resolves inside the nested roots. It
+        // must not cancel the original host press, even with the same pointer ID.
+        await shadowPress('shadowTrigger');
+        await evaluate(`shadowHost.removeEventListener('pointerdown',stopHost,true);
+          window.stopOuter=true;
+          window.reenterHost=e=>{
+            if (!e.isTrusted) return;
+            e.preventDefault();
+            if (stopOuter) e.stopPropagation();
+            const nested=new PointerEvent('pointerdown',{
+              bubbles:true,composed:true,cancelable:true,pointerId:e.pointerId,
+              clientX:e.clientX,clientY:e.clientY
+            });
+            window.readSyntheticPoint=false;
+            for (const axis of ['clientX','clientY']) Object.defineProperty(nested,axis,{
+              get(){ readSyntheticPoint=true;return e[axis]; }
+            });
+            shadowRow.dispatchEvent(nested);
+            window.nestedHandled=nested.defaultPrevented && !shadowMenu.hidden;
+          };
+          shadowHost.addEventListener('pointerdown',reenterHost,true)`);
+        await press('mousePressed',x,y);
+        assert(await evaluate('nestedHandled'), 'synthetic press follows its row despite host coordinates');
+        assert(!await evaluate('readSyntheticPoint'), 'synthetic coordinates are never used for hit testing');
+        await nextTask();
+        assert(await evaluate('shadowMenu.hidden'), 'nested pointerdown preserves trusted host dismissal');
+        await press('mouseReleased',x,y);
+        // When capture continues, the original listener must still see the
+        // outside target synchronously, before the fallback task can run.
+        await evaluate(`window.stopOuter=false;
+          shadowOutside.onpointerdown=e=>{dismissedOnPress=e.isTrusted && shadowMenu.hidden};
+          dismissedOnPress=false`);
+        await shadowPress('shadowTrigger');
+        await shadowPress('shadowOutside');
+        assert(await evaluate('nestedHandled && dismissedOnPress'), 'nested press preserves outside capture');
+        await evaluate(`shadowHost.removeEventListener('pointerdown',reenterHost,true);
+          shadowOutside.onpointerdown=null`);
+        checks.push('reentrant synthetic pointerdown cannot consume a trusted closed-host dismissal');
+
+        // Overlay the command on exposed host padding. Truncating either
+        // coordinate moves the hit from the host back onto the command.
+        await evaluate(`shadowHost.style.cssText='position:fixed;left:120px;top:160px;padding-top:100px;width:240px';
+          shadowRow.style.cssText='position:fixed;left:160px;top:180px;width:60.5px;height:40.5px';
+          window.recordEdge=e=>{
+            e.preventDefault();
+            if (window.stopEdge) e.stopPropagation();
+            window.edge=[e.isTrusted,e.clientX,e.clientY,e.cancelBubble];
+          };
+          shadowHost.addEventListener('pointerdown',recordEdge,true)`);
+        for (const stop of [false,true]) {
+          await evaluate(`window.stopEdge=${stop};shadowRow.style.left='160px'`);
+          for (const [px,py] of [[220.625,200],[190,220.625]]) {
+            await shadowPress('shadowTrigger');
+            assert(await evaluate(`!shadowMenu.hidden &&
+              shadowRow.getRootNode().elementFromPoint(Math.trunc(${px}),Math.trunc(${py}))===shadowRow &&
+              shadowRow.getRootNode().elementFromPoint(${px},${py})===shadowHost`), 'fractional edge separates host from row');
+            await press('mousePressed',px,py);
+            assert.deepEqual(await evaluate('edge'),[true,px,py,stop]);
+            await nextTask();
+            assert(await evaluate('shadowMenu.hidden'), 'fractional host press dismisses before release');
+            await press('mouseReleased',px,py);
+          }
+          // Reverse the boundary: the same fractional point now reaches
+          // the command, while the integer point falls on host padding.
+          await evaluate("shadowRow.style.left='221px'");
+          await shadowPress('shadowTrigger');
+          assert(await evaluate(`shadowRow.getRootNode().elementFromPoint(220,200)===shadowHost &&
+            shadowRow.getRootNode().elementFromPoint(220.625,200)===shadowRow`));
+          await press('mousePressed',220.625,200);
+          assert.deepEqual(await evaluate('edge'),[true,220.625,200,stop]);
+          await nextTask();
+          assert(await evaluate('!shadowMenu.hidden'), 'adjacent command survives until release');
+          await press('mouseReleased',220.625,200);
+          assert.equal(await evaluate('shadowMount.dataset.commandCount'),stop?'5':'4');
+        }
+        await evaluate(`shadowHost.removeEventListener('pointerdown',recordEdge,true);
+          shadowHost.style.cssText='padding-top:20px';
+          shadowRow.style.cssText='';
+          shadowHost.addEventListener('pointerdown',stopHost,true)`);
+        checks.push('fractional closed-host edges and adjacent commands with and without stopped capture');
+
+        // A host handler can replace the popup before the pending task runs.
+        await shadowPress('shadowTrigger');
+        assert(await evaluate('!shadowMenu.hidden'));
+        await evaluate(`window.reopenOnPress=()=>{shadowTrigger.click();shadowTrigger.click()};
+          shadowHost.addEventListener('pointerdown',reopenOnPress,true)`);
+        await press('mousePressed',x,y);
+        await nextTask();
+        assert(await evaluate('!shadowMenu.hidden'), 'old press cannot dismiss a reopened popup');
+        await press('mouseReleased',x,y);
+        await evaluate("shadowHost.removeEventListener('pointerdown',reopenOnPress,true)");
+
+        // Dispose inside host capture, before the pending dismissal can run.
+        await evaluate(`window.disposeOnPress=()=>recipe.unmount_menubar(shadowBar);
+          shadowHost.addEventListener('pointerdown',disposeOnPress,true)`);
+        await press('mousePressed',x,y);
+        await nextTask();
+        assert(await evaluate('!shadowBar.isConnected && !shadowMenu.hidden'), 'no late dismissal on retained DOM');
+        await press('mouseReleased',x,y);
+        await evaluate(`shadowHost.removeEventListener('pointerdown',disposeOnPress,true);
+          shadowHost.removeEventListener('pointerdown',stopHost,true);
+          shadowBar=recipe.mount_menubar(shadowMount);
+          shadowTrigger=shadowBar.querySelector('.mikui-menubar-trigger');
+          shadowMenu=shadowBar.querySelector('[role=menu]')`);
+        checks.push('stopped closed-host capture preserves commands, dismisses on padding and cancels on disposal');
+      }
+      // Dispose directly after an internal press, with root listeners still installed.
+      await shadowPress('shadowTrigger');
+      assert(await evaluate('!shadowMenu.hidden'));
+      await evaluate(`for (const type of ['pointerdown','click']) document.removeEventListener(type,recordShadow,true);
+        recipe.unmount_menubar(shadowBar);
+        shadowHost.remove()`);
+      assert.equal(await evaluate('registrations.slice(firstRegistration).filter(r=>r.active).length'), 0,
+        `${mode} shadow Menubar removes all listeners`);
+      checks.push(`trusted ${mode} shadow-root command, focus restoration, outside dismissal and teardown`);
+    }
 
     for (const attr of ['disabled','aria-disabled','hidden','inert']) {
       await evaluate(`recipe.open_from(0,'alternate');document.querySelector('#alternate').setAttribute('${attr}','${attr==='aria-disabled'?'true':''}')`);

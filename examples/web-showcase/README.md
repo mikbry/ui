@@ -88,6 +88,18 @@ Set `CHROME_BIN` to choose a Chrome binary. The regression loads the normal
 showcase page and uses Chrome DevTools input events for keyboard, mouse, and
 touch interactions.
 
+## Menubar browser check
+
+The Menubar in the grouped showcase uses the default DOM renderer. The
+Chrome check exercises roving focus, keyboard and pointer menu switching,
+disabled commands, activation, dismissal, and Tab traversal. It also checks
+that a click on a Toast control closes the menu and activates the control,
+then Escape returns focus to the Toast trigger.
+
+```sh
+node examples/dialog-dom/check.mjs --menubar
+```
+
 ## Navigation Menu
 
 The Navigation Menu section includes desktop and compact layouts and a separate

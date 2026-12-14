@@ -47,6 +47,7 @@ pub mod prelude;
 pub mod renderer;
 pub mod sheet;
 pub mod sidebar;
+pub mod terminal_text;
 
 pub use app::ConsoleApp;
 pub use calendar::{CalendarFocus, ConsoleCalendar};

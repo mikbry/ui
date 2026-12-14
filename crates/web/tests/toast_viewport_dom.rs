@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use mikui_core::components::{Menubar, MenubarMenu};
 use mikui_runtime::NodeId;
 use mikui_web::{
     document,
@@ -216,6 +217,50 @@ async fn timed_rows_expire_by_id_and_recover_focus_without_polling() -> Result<(
     assert_eq!(document().active_element().unwrap(), *host.button);
     assert!(viewport.stack()?.active().is_empty());
     assert_eq!(host.find("[role=log]").child_element_count(), 0);
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+fn disposing_a_shadow_menubar_leaves_its_sibling_viewport_live() -> Result<(), JsValue> {
+    let host = Host::new();
+    host.surface.set_id("toast-surface");
+    let mount = Mikui::new_in("toast-surface")?
+        .child(Menubar::new("Commands").menu(MenubarMenu::new("File").item("Open")))
+        .child(ToastViewport::default())
+        .mount()?;
+    let id = {
+        let tree = mount.tree();
+        tree.get(tree.root()).unwrap().children[1]
+    };
+    let viewport = mount.bind_toast_viewport(id, host.button.clone())?;
+    viewport.push(ToastVariant::Info, "Saved", None)?;
+    let dismiss: HtmlElement = host.find("li button:last-child").dyn_into()?;
+    let bar = host.find("[role=menubar]");
+    let trigger: HtmlElement = host.find(".mikui-menubar-trigger").dyn_into()?;
+    let popup: HtmlElement = host.find("[role=menu]").dyn_into()?;
+    let panel = document().create_element("div")?;
+    mount.root().append_child(&panel)?;
+    panel
+        .attach_shadow(&ShadowRootInit::new(ShadowRootMode::Closed))?
+        .append_child(&bar)?;
+
+    // Only the bar moved. Its outside-press listener still targets the document.
+    let outside = web_sys::PointerEvent::new("pointerdown")?;
+    trigger.click();
+    assert!(!popup.hidden());
+    dismiss.dispatch_event(&outside)?;
+    assert!(popup.hidden());
+    trigger.click();
+    assert!(!popup.hidden());
+    mikui_web::render::dispose_windowed_collections(&panel);
+    dismiss.dispatch_event(&outside)?;
+    assert!(!popup.hidden(), "document capture was removed");
+    mikui_web::utils::window().dispatch_event(&web_sys::Event::new("blur")?)?;
+    assert!(!popup.hidden(), "window listener was removed");
+    trigger.click();
+    assert!(!popup.hidden(), "retained trigger is inert");
+    dismiss.click();
+    assert!(viewport.stack()?.active().is_empty());
     Ok(())
 }
 

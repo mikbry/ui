@@ -1,5 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use mikui_console::drawer_console::{ConsoleDrawer, DrawerConsoleKeyOutcome};
+use mikui_console::terminal_text::column_width;
 use mikui_core::{
     geometry::{Point, Rect, Size},
     headless::{Dialog, DialogCloseReason, DialogCloseRequest, DialogOpenReason},
@@ -416,7 +417,6 @@ fn four_edges_clip_cells_sanitize_controls_and_propagate_output_failure() {
 
 #[test]
 fn cell_writes_stay_bounded_at_tiny_fractional_and_maximum_dimensions() {
-    use unicode_width::UnicodeWidthStr;
     for dimensions in [(1, 1), (2, 3), (0, 3), (3, 0), (u16::MAX, 1), (1, u16::MAX)] {
         for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
             for extent in [0.5, 3.5, 90_000.0] {
@@ -448,7 +448,7 @@ fn cell_writes_stay_bounded_at_tiny_fractional_and_maximum_dimensions() {
                     let next = rest.find('\x1b').unwrap_or(rest.len());
                     let content = &rest[..next];
                     assert!(!content.chars().any(char::is_control));
-                    let width = UnicodeWidthStr::width(content);
+                    let width = column_width(content);
                     assert_eq!(width, panel.size.width.floor() as usize);
                     assert!(
                         x > 0

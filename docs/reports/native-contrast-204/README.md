@@ -133,8 +133,9 @@ The report does not turn these fixture thresholds into an all-widget promise.
 
 The Metal reproduction command writes the standard and high contrast captures,
 including the scale-2 invalid focus and selection state, to its local
-validation directory. Command results remain in [validation.json](validation.json)
-and source input hashes in [source-sha256.json](source-sha256.json).
+validation directory. The runner merges named check results into
+`target/native-contrast-validation/validation.json`. The [historical records](../measurement-history.md)
+include the original command results and source hashes.
 The tests assert actual selected colors and ratios, exact pixel restoration
 for default and custom themes, input-state preservation, unchanged hit
 rectangles and keyboard focus, and geometry equality after removing only

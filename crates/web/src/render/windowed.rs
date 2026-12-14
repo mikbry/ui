@@ -19,14 +19,28 @@ impl DeferredListeners {
     }
 }
 
-struct AttachedListener {
+pub(super) struct AttachedListener {
     target: web_sys::EventTarget,
     event: &'static str,
+    owner: Option<Element>,
+    capture: bool,
     callback: js_sys::Function,
     _listener: DomListener,
 }
 
 impl AttachedListener {
+    pub(super) fn attach<T: AsRef<JsValue> + 'static>(
+        target: &web_sys::EventTarget,
+        event: &'static str,
+        capture: bool,
+        listener: T,
+    ) -> Result<Self, JsValue> {
+        let mut listener = Self::new(target, event, listener);
+        listener.capture = capture;
+        target.add_event_listener_with_callback_and_bool(event, &listener.callback, capture)?;
+        Ok(listener)
+    }
+
     fn new<T: AsRef<JsValue> + 'static>(
         target: &web_sys::EventTarget,
         event: &'static str,
@@ -35,6 +49,8 @@ impl AttachedListener {
         Self {
             target: target.clone(),
             event,
+            owner: None,
+            capture: false,
             callback: listener
                 .as_ref()
                 .unchecked_ref::<js_sys::Function>()
@@ -46,9 +62,11 @@ impl AttachedListener {
 
 impl Drop for AttachedListener {
     fn drop(&mut self) {
-        let _ = self
-            .target
-            .remove_event_listener_with_callback(self.event, &self.callback);
+        let _ = self.target.remove_event_listener_with_callback_and_bool(
+            self.event,
+            &self.callback,
+            self.capture,
+        );
     }
 }
 
@@ -58,6 +76,20 @@ pub(super) fn keep_event_listener<T: AsRef<JsValue> + 'static>(
     listener: T,
 ) {
     keep_listener(AttachedListener::new(target, event, listener));
+}
+
+/// Keep a document or window listener with the component that installed it.
+pub(super) fn listen_for_element<T: AsRef<JsValue> + 'static>(
+    owner: &Element,
+    target: &web_sys::EventTarget,
+    event: &'static str,
+    capture: bool,
+    listener: T,
+) -> Result<(), JsValue> {
+    let mut listener = AttachedListener::attach(target, event, capture, listener)?;
+    listener.owner = Some(owner.clone());
+    keep_listener(listener);
+    Ok(())
 }
 
 struct MountedRow {
@@ -163,8 +195,14 @@ pub fn dispose_windowed_collections(root: &Element) {
             disposed.extend(scope._listeners.extract_if(.., |listener| {
                 listener
                     .downcast_ref::<AttachedListener>()
-                    .and_then(|listener| listener.target.dyn_ref::<web_sys::Node>())
-                    .is_some_and(|target| shadow_including_contains(root, target))
+                    .and_then(|listener| {
+                        listener
+                            .owner
+                            .as_ref()
+                            .map(AsRef::as_ref)
+                            .or_else(|| listener.target.dyn_ref::<web_sys::Node>())
+                    })
+                    .is_some_and(|owner| shadow_including_contains(root, owner))
             }));
             true
         });
