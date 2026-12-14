@@ -91,9 +91,21 @@ impl Dispatch<ZwpInputMethodV2, ()> for Probe {
     ) {
         use zwp_input_method_v2::Event;
         match event {
-            Event::Activate => state.active = true,
+            Event::Activate => {
+                state.active = true;
+                state.surrounding.clear();
+            }
             Event::Deactivate => state.active = false,
-            Event::SurroundingText { text, .. } => state.surrounding = text,
+            Event::SurroundingText {
+                text,
+                cursor,
+                anchor,
+            } => {
+                // Every scripted edit leaves a collapsed caret at the end.
+                assert_eq!(cursor as usize, text.len());
+                assert_eq!(anchor, cursor);
+                state.surrounding = text;
+            }
             Event::Done => {
                 state.method_serial = state.method_serial.wrapping_add(1);
                 println!(
@@ -218,7 +230,7 @@ impl Fixture {
 
     fn focus(&mut self, field: Option<Field>) -> Result<()> {
         assert!(self.probe.fence.entered());
-        self.probe.fence.focus(field);
+        assert!(self.probe.fence.focus(field));
         self.sync()?;
         assert_eq!(self.probe.active, field.is_some());
         Ok(())
@@ -339,15 +351,28 @@ fn run_seat(name: u32) -> Result<()> {
     fixture.deliver(Outcome::Applied);
     fixture.probe.fence.move_cursor(24);
     fixture.sync()?;
+    // Done is queued, but the UI has not applied it. No intermediate
+    // rectangle or surrounding text may reach the input method.
+    let before = fixture.probe.method_serial;
+    fixture.probe.fence.move_cursor(36);
+    fixture.sync()?;
+    assert_eq!(fixture.probe.method_serial, before);
     fixture.deliver(Outcome::Applied);
     assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!");
     fixture.sync()?;
     assert_eq!(fixture.probe.surrounding, "B新新+");
     fixture.submit("?")?;
+    fixture.submit(".")?;
     fixture.sync()?;
     fixture.deliver(Outcome::Applied);
+    fixture.probe.fence.move_cursor(48);
     fixture.sync()?;
-    assert_eq!(fixture.probe.surrounding, "B新新+!?");
+    assert_eq!(fixture.probe.method_serial, before);
+    assert_eq!(fixture.probe.surrounding, "B新新+");
+    fixture.deliver(Outcome::Applied);
+    fixture.sync()?;
+    assert_eq!(fixture.probe.method_serial, before + 1);
+    assert_eq!(fixture.probe.surrounding, "B新新+!?.");
 
     println!("leave and reenter");
     fixture.submit("late")?;
@@ -361,7 +386,7 @@ fn run_seat(name: u32) -> Result<()> {
     fixture.submit("🙂")?;
     fixture.sync()?;
     fixture.deliver(Outcome::Applied);
-    assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!?🙂");
+    assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!?.🙂");
     fixture.sync()?;
 
     println!("atomic delete, commit and preedit");
@@ -371,10 +396,27 @@ fn run_seat(name: u32) -> Result<()> {
     fixture.sync()?;
     fixture.deliver(Outcome::Applied);
     fixture.sync()?;
-    assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!?中文");
-    assert_eq!(fixture.probe.surrounding, "B新新+!?中");
+    assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!?.中文");
+    assert_eq!(fixture.probe.surrounding, "B新新+!?.中");
     fixture.focus(None)?;
-    assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!?中");
+    assert_eq!(fixture.probe.fence.field(B).text(), "B新新+!?.中");
+
+    println!("bounded surrounding text on update and re-enable");
+    fixture.focus(Some(A))?;
+    let chunk = "🙂".repeat(500);
+    for _ in 0..2 {
+        fixture.submit(&chunk)?;
+        fixture.sync()?;
+        fixture.deliver(Outcome::Applied);
+        fixture.sync()?;
+    }
+    let full = format!("A{chunk}{chunk}");
+    assert_eq!(fixture.probe.fence.field(A).text(), full);
+    assert_eq!(fixture.probe.surrounding, &full[1..]);
+    fixture.focus(None)?;
+    fixture.focus(Some(A))?;
+    assert_eq!(fixture.probe.surrounding, &full[1..]);
+    fixture.focus(None)?;
     assert!(fixture.probe.queued.is_empty());
     input.destroy();
     fixture.probe.method.destroy();

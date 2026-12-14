@@ -45,22 +45,28 @@ advertised seat. Use it only with an isolated compositor.
   preedit. If the object was enabled, the next enter commits the pending
   disable because the compositor ignores requests between leave and enter.
 - At `Done`, the adapter takes the double-buffered edits and resolves the
-  serial before queuing. Delivery checks identity again, then stages the
+  serial before queuing. A mismatch in the active session immediately holds
+  outgoing updates, including cursor moves before UI delivery. The UI applies
+  batches in order and rechecks ownership. Only a valid matching batch at the
+  end of the session's queue can flush the latest text and rectangle. A focus
+  reset discards the hold and the next enable sends a fresh snapshot.
+- Delivery stages the
   [protocol sequence](https://wayland.app/protocols/text-input-unstable-v3#zwp_text_input_v3:event:done)
-  on a copy. Invalid byte ranges reject the entire edit. For an older serial
-  in the same session, the model advances while outgoing state waits for a
-  matching `Done`. If that never arrives, a focus reset discards the deferred
-  update and the next enable sends a full snapshot.
-- The fixture uses short single-line text (up to 4,000 surrounding bytes),
-  fixed geometry and a static seat list. It does not render a caret or
-  candidate popup. The proof covers compositor-generated serials. An input
+  on a copy. The field keeps its full text. Before inserting preedit, the
+  adapter prepares up to 4,000 UTF-8 bytes around the complete selection and
+  rebases the cursor and anchor. Invalid ranges, a selection over 4,000 bytes
+  or a NUL in the wire text reject the transaction. Focus changes validate
+  the target snapshot before sending either disable or enable.
+- The fixture uses single-line text, scripted geometry and a static seat
+  list. It does not render a caret or candidate popup. The proof covers
+  compositor-generated serials. An input
   method submitting stale text *after* the compositor has attributed it to
   the new session cannot be distinguished by text-input-v3 alone.
 
 ## Observed trace
 
 On 2026-12-14, Debian 12 arm64 in Docker, Sway 1.7-6 with wlroots 0.15.1-6,
-headless Pixman and Rust 1.99.0 passed three debug and three release runs.
+headless Pixman and Rust 1.100.1 passed three debug and three release runs.
 Each run exercised both seats sequentially (globals 36 and 39). The table
 summarizes the same text-input-v3 counters on each independent object.
 Input-method-v2 counts its own done events separately.
@@ -69,9 +75,14 @@ Input-method-v2 counts its own done events separately.
 | --- | --- | --- |
 | A → B, unread events | Enable A 1, disable 2, enable B 3, then Done 1 with preedit `旧`, commit `old` and delete 1 byte | Retired. Replaying without the token changed a copy of B to `old旧`. Done 3 committed `新` once. Update 4. |
 | A → none → B, queued on UI | Disable 5, enable A 6, queue Done 6, disable 7, enable B 8 | Done 6 and 8 both carried only `新`. Only 8 applied. Update 9. |
-| Delayed same-session edit | Done 9 inserted `+`. Surrounding update 10 and cursor update 11 preceded another Done 9 carrying `!` | The model contained `B新新+!` while the method still saw `B新新+`. Done 11 inserted `?` and update 12 sent `B新新+!?`. |
+| Delayed same-session edit | Done 9 inserted `+`. Updates 10 and 11 preceded Done 9 carrying `!`. The cursor moved from x=24 to 36 before delivery. Two Done 11 batches carried `?` and `.`. | The model contained `B新新+!` while the method still saw `B新新+`. No request sent x=36. Update 12 sent `B新新+!?.` and x=48 after both batches. |
 | Leave and reenter | Queued Done 12, switched to another toplevel, disabled at 13, returned and enabled B at 14 | Retired `late` despite the same field name. Done 14 inserted `🙂`. Update 15. |
 | Atomic edit | Done 15 deleted four bytes, committed `中` and marked `文` | Model ended in `中文`. Update 16 excluded the preedit. Disable 17 removed only the marked text. |
+| Long field | Enable A 18, then two commits of 500 emoji each. Disable 21, re-enable 22, disable 23. | A retained 4,001 bytes. Update 20 and enable 22 each delivered 1,000 emoji (4,000 bytes) with cursor and anchor at byte 4,000. |
+
+Running the two new scenarios separately against the fence from `d9e9c845`
+reproduced the extra x=36 request and the length assertion on the second
+emoji commit.
 
 The deterministic Linux tests additionally exercise counter wrap, eviction,
 unknown and disabled serials, crossed seat tokens, malformed ranges and

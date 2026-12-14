@@ -10,6 +10,7 @@ use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
 };
 
 const HISTORY: usize = 64;
+const MAX_SURROUNDING: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -24,26 +25,57 @@ pub enum Change {
     Update,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Surrounding {
+    text: String,
+    cursor: i32,
+    anchor: i32,
+}
+
+impl Surrounding {
+    fn prepare(state: &TextEditState) -> Option<Self> {
+        let text = state.text();
+        let cursor = state.caret();
+        let anchor = state.anchor().unwrap_or(cursor);
+        let (left, right) = (cursor.min(anchor), cursor.max(anchor));
+        // Keep the entire selection, splitting spare bytes between both sides.
+        // Round the window inward without crossing either selection endpoint.
+        let spare = MAX_SURROUNDING.checked_sub(right - left)?;
+        let mut start = left
+            .saturating_sub(spare / 2)
+            .min(text.len().saturating_sub(MAX_SURROUNDING));
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        let mut end = text.len().min(start + MAX_SURROUNDING);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let window = &text[start..end];
+        if window.contains('\0') {
+            return None;
+        }
+        Some(Self {
+            text: window.into(),
+            cursor: (cursor - start) as i32,
+            anchor: (anchor - start) as i32,
+        })
+    }
+}
+
 pub trait Wire {
-    fn commit(&mut self, change: Change, state: &TextEditState, x: i32);
+    fn commit(&mut self, change: Change, state: &Surrounding, x: i32);
 }
 
 impl Wire for ZwpTextInputV3 {
-    fn commit(&mut self, change: Change, state: &TextEditState, x: i32) {
+    fn commit(&mut self, change: Change, state: &Surrounding, x: i32) {
         if change == Change::Disable {
             self.disable();
         } else {
             if change == Change::Enable {
                 self.enable();
             }
-            // The fixture only uses short single-line fields.
-            assert!(state.text().len() <= 4000);
-            let cursor = state.caret();
-            self.set_surrounding_text(
-                state.text().into(),
-                cursor as i32,
-                state.anchor().unwrap_or(cursor) as i32,
-            );
+            self.set_surrounding_text(state.text.clone(), state.cursor, state.anchor);
             self.set_content_type(ContentHint::Completion, ContentPurpose::Normal);
             self.set_cursor_rectangle(x, 10, 1, 16);
         }
@@ -61,7 +93,7 @@ struct Pending {
 impl Pending {
     // Stage the entire Done sequence on a copy. Invalid byte ranges must
     // never expose a partial deletion, commit or composition cancellation.
-    fn edit(&self, field: &mut TextEditState) -> Option<TextEditState> {
+    fn edit(&self, field: &mut TextEditState) -> Option<Surrounding> {
         let mut next = field.clone();
         next.cancel_composing();
         let (before, after) = self.delete;
@@ -84,7 +116,7 @@ impl Pending {
         if let Some(text) = &self.commit {
             next.commit_composing(text);
         }
-        let surrounding = next.clone();
+        let surrounding = Surrounding::prepare(&next)?;
         if let Some((text, begin, end)) = &self.preedit {
             if !text.is_empty() {
                 let cursor = match (*begin, *end) {
@@ -146,7 +178,8 @@ pub struct Fence<W> {
     pending: Pending,
     x: i32,
     deferred: bool,
-    surrounding: TextEditState,
+    queued: usize,
+    surrounding: Surrounding,
 }
 
 impl<W: Wire> Fence<W> {
@@ -161,7 +194,8 @@ impl<W: Wire> Fence<W> {
             pending: Pending::default(),
             x: 0,
             deferred: false,
-            surrounding: TextEditState::default(),
+            queued: 0,
+            surrounding: Surrounding::default(),
         }
     }
 
@@ -208,22 +242,38 @@ impl<W: Wire> Fence<W> {
         }
         self.pending = Pending::default();
         self.deferred = false;
+        self.queued = 0;
     }
 
-    pub fn focus(&mut self, field: Option<Field>) {
-        if !self.entered || self.active.as_deref() == field.as_ref() {
-            return;
+    /// Return whether the requested focus is active after the transition.
+    pub fn focus(&mut self, field: Option<Field>) -> bool {
+        if self.active.as_deref() == field.as_ref() {
+            return true;
         }
+        if !self.entered {
+            return false;
+        }
+        // Validate the new owner before even disabling the current one.
+        let target = match field {
+            Some(field) => {
+                let Some(snapshot) = Surrounding::prepare(self.field(field)) else {
+                    return false;
+                };
+                Some((field, snapshot))
+            }
+            None => None,
+        };
         if self.active.is_some() {
             self.retire();
             self.send(Change::Disable);
         }
-        if let Some(field) = field {
+        if let Some((field, snapshot)) = target {
             self.pending = Pending::default();
             self.active = Some(Rc::new(field));
-            self.surrounding = self.field(field).clone();
+            self.surrounding = snapshot;
             self.send(Change::Enable);
         }
+        true
     }
 
     pub fn move_cursor(&mut self, x: i32) {
@@ -231,6 +281,12 @@ impl<W: Wire> Fence<W> {
         if self.active.is_some() && !self.deferred {
             self.send(Change::Update);
         }
+    }
+
+    fn owns(&self, session: &Rc<Field>) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| Rc::ptr_eq(active, session))
     }
 
     pub fn receive(&mut self, event: Event) -> Option<Batch> {
@@ -256,6 +312,12 @@ impl<W: Wire> Fence<W> {
                     .iter()
                     .find(|(n, _)| *n == serial)
                     .map_or(Provenance::Unknown, |(_, owner)| owner.clone());
+                // Cursor updates can run before the UI drains its FIFO. A
+                // matching Done must not release an earlier hold on receipt.
+                if matches!(&owner, Provenance::Enabled(session) if self.owns(session)) {
+                    self.queued += 1;
+                    self.deferred |= serial != self.serial;
+                }
                 let batch = Batch {
                     serial,
                     owner,
@@ -275,27 +337,21 @@ impl<W: Wire> Fence<W> {
             Provenance::Disabled => return Outcome::Disabled,
             Provenance::Enabled(session) => session,
         };
-        if !self
-            .active
-            .as_ref()
-            .is_some_and(|active| Rc::ptr_eq(active, &session))
-        {
+        if !self.owns(&session) {
             return Outcome::Retired;
         }
+        self.queued -= 1;
+        // A cursor update may also have advanced the serial since receipt.
+        self.deferred |= batch.serial != self.serial;
         let Some(surrounding) = batch.edits.edit(&mut self.fields[*session as usize]) else {
             return Outcome::Invalid;
         };
-        // Older serials can still own edits. Keep the latest desired state
-        // locally until a matching Done permits another protocol commit.
-        let changed = self.surrounding != surrounding;
+        // Flush only the final snapshot and geometry after ordered delivery.
+        self.deferred |= self.surrounding != surrounding;
         self.surrounding = surrounding;
-        if batch.serial == self.serial {
-            if changed || self.deferred {
-                self.deferred = false;
-                self.send(Change::Update);
-            }
-        } else {
-            self.deferred = true;
+        if self.deferred && self.queued == 0 && batch.serial == self.serial {
+            self.deferred = false;
+            self.send(Change::Update);
         }
         Outcome::Applied
     }
