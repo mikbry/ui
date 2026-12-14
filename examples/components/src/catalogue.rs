@@ -487,6 +487,9 @@ mod tests {
             .find(|(entry, _)| entry.id == "resizable")
             .unwrap()
             .1;
+        // The Inputs group can push Resizable below the initial viewport.
+        assert!(app.focus_node(resizable));
+        app.update_frame();
         let hits = app.hit_test_entries();
         let nav_rect = hits.iter().find(|hit| hit.node == resizable).unwrap().rect;
         let right_edge = nav_rect.origin.x + nav_rect.size.width;
