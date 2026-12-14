@@ -327,3 +327,25 @@ fn headless_menu_list_keyboard_navigation_wraps_and_confirms() {
     menu.handle_key_down("Escape");
     assert_eq!(menu.selected_index(), Some(1));
 }
+
+#[test]
+fn prelude_exposes_both_command_and_navigation_menus() {
+    let mut bar = HeadlessMenubar::new(vec![MenubarMenu::new("File").item("Open")]);
+    let mut navigation = NavigationMenu::new(vec![NavigationItem::Group {
+        label: "Learn".into(),
+        links: vec![NavigationLink::new("Overview", "#overview")],
+    }]);
+
+    assert_eq!(bar.key_down(&Key::Down), MenubarKeyResult::Handled);
+    let command = MenubarSelection { menu: 0, item: 0 };
+    assert_eq!(bar.focus_target(), Some(MenubarFocus::Item(command)));
+
+    let outcome = navigation.key(NavigationTarget::Item(0), NavigationKey::Down, false);
+    let link = NavigationTarget::Link { group: 0, index: 0 };
+    assert_eq!(outcome.focus, Some(link));
+    assert_eq!(
+        bar.key_down(&Key::Enter),
+        MenubarKeyResult::Selected(command)
+    );
+    assert_eq!(navigation.press(link).activate, Some(link));
+}

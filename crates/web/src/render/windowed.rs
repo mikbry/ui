@@ -19,7 +19,7 @@ impl DeferredListeners {
     }
 }
 
-struct AttachedListener {
+pub(super) struct AttachedListener {
     target: web_sys::EventTarget,
     event: &'static str,
     owner: Option<Element>,
@@ -29,6 +29,18 @@ struct AttachedListener {
 }
 
 impl AttachedListener {
+    pub(super) fn attach<T: AsRef<JsValue> + 'static>(
+        target: &web_sys::EventTarget,
+        event: &'static str,
+        capture: bool,
+        listener: T,
+    ) -> Result<Self, JsValue> {
+        let mut listener = Self::new(target, event, listener);
+        listener.capture = capture;
+        target.add_event_listener_with_callback_and_bool(event, &listener.callback, capture)?;
+        Ok(listener)
+    }
+
     fn new<T: AsRef<JsValue> + 'static>(
         target: &web_sys::EventTarget,
         event: &'static str,
@@ -74,10 +86,8 @@ pub(super) fn listen_for_element<T: AsRef<JsValue> + 'static>(
     capture: bool,
     listener: T,
 ) -> Result<(), JsValue> {
-    let mut listener = AttachedListener::new(target, event, listener);
+    let mut listener = AttachedListener::attach(target, event, capture, listener)?;
     listener.owner = Some(owner.clone());
-    listener.capture = capture;
-    target.add_event_listener_with_callback_and_bool(event, &listener.callback, capture)?;
     keep_listener(listener);
     Ok(())
 }

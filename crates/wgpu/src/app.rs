@@ -80,6 +80,8 @@ mod owner_frame_tests;
 
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 mod appkit_accessibility;
+#[cfg(not(target_arch = "wasm32"))]
+mod navigation_menu;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(not(target_arch = "wasm32"))]
@@ -141,6 +143,11 @@ struct HoverCardAnchor {
 /// per-frame hit-test buffer. Both are `Option` so the same struct shape
 /// compiles on wasm consumers that don't pull in winit.
 pub struct WgpuApp {
+    #[cfg(not(target_arch = "wasm32"))]
+    navigation_menus: Vec<crate::components::navigation_menu::retained::mount::MountedMenu>,
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Keep a cancelled navigation gesture's release from behaving like an outside click.
+    navigation_pointer_press: bool,
     scene: Scene,
     text_system: Arc<dyn TextSystem>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
@@ -976,7 +983,11 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             ctrl_held: false,
             #[cfg(not(target_arch = "wasm32"))]
+            navigation_pointer_press: false,
+            #[cfg(not(target_arch = "wasm32"))]
             alt_held: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            navigation_menus: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             cmd_held: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2078,7 +2089,8 @@ impl WgpuApp {
                     self.scroll_drag = None;
                 }
             }
-            if !self.update_hovered_node() && !menubar_closed {
+            let navigation_changed = self.reconcile_navigation_layout();
+            if !self.update_hovered_node() && !navigation_changed && !menubar_closed {
                 // #445 follow-up (codex review): a rebuild's own fresh
                 // `hit_tests` can move a different control under a
                 // *stationary* cursor — same "the caller that triggered
@@ -3348,6 +3360,19 @@ impl WgpuApp {
             }
         }
 
+        let mut walked = walked;
+        for menu in self
+            .navigation_menus
+            .iter()
+            .filter(|menu| menu.bounds.is_some() && menu.is_live(tree))
+        {
+            walked.extend(
+                menu.model
+                    .targets()
+                    .filter_map(|target| menu.node(target))
+                    .filter(|&id| !tree.is_hidden_at_viewport(id, self.scene.viewport.width)),
+            );
+        }
         let mut order = Vec::new();
         visit(tree, tree.root(), &walked, self.owns_menubars(), &mut order);
         order
@@ -3403,6 +3428,7 @@ impl WgpuApp {
         // `apply_custom_control_key_down` deliberately leaves to this
         // method instead (mirroring `mikui_core::headless::select`'s own
         // `Escape → close` contract, see that module's doc).
+        let navigation_closed = self.dismiss_navigation_menus();
         let select_closed = self.close_focused_open_select();
         // #581 review round 11: "Closing a keyboard-opened Select can
         // leave its focused trigger entirely offscreen." Unlike Tab-away
@@ -3445,6 +3471,7 @@ impl WgpuApp {
         let alert_dialog_closed = self.close_all_open_alert_dialogs();
         self.blur_focused_text_field()
             || select_closed
+            || navigation_closed
             || drag_ended
             || slider_drag_ended
             || armed_changed
@@ -3771,13 +3798,8 @@ impl WgpuApp {
     /// focused — nothing actually left it.
     #[cfg(not(target_arch = "wasm32"))]
     ///
-    /// Returns whether it actually closed an open select on its way —
-    /// closing one changes that select's own measured height, which can
-    /// shift every later sibling's layout position (#581 review round
-    /// 8): a caller that immediately calls [`WgpuApp::scroll_into_view`]
-    /// against the *new* focus target (as [`WgpuApp::apply_tab_press`]
-    /// does) must recompute layout first when this returns `true`, or
-    /// `scroll_into_view` scrolls against stale, pre-close geometry.
+    /// Returns whether the focus change can affect layout. A caller that
+    /// scrolls the new target into view must rebuild first in that case.
     fn set_focused_node(&mut self, new_focus: Option<NodeId>) -> bool {
         if new_focus == self.focused_node {
             return false;
@@ -3788,8 +3810,18 @@ impl WgpuApp {
         };
         let closed_a_menu = self.menubars.close(self.focused_node);
         self.focused_node = new_focus;
+        if self.navigation_pointer_press && self.pointer.armed().is_some() {
+            self.pointer.cancel();
+            self.update_armed_node();
+        }
         self.cancel_pending_activation_key();
-        closed_a_select || closed_a_menu
+        let navigation_closed = self.navigation_focus_changed(new_focus);
+        // Focusing a retained menu row can change which rows fit in its
+        // bounds. Rebuild before Tab uses those bounds to scroll its ancestor.
+        navigation_closed
+            || closed_a_select
+            || closed_a_menu
+            || new_focus.is_some_and(|id| self.navigation_menu_index(id).is_some())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3994,7 +4026,15 @@ impl WgpuApp {
     fn focused_activation_target(&self) -> Option<NodeId> {
         let id = self.focused_node?;
         let core = self.core.as_ref()?.borrow();
-        KeyboardActivation::is_actionable(core.tree(), id, self.scene.viewport.width).then_some(id)
+        let tree = core.tree();
+        if (self.ctrl_held || self.alt_held || self.shift_held || self.cmd_held)
+            && tree
+                .get(id)
+                .is_some_and(crate::components::navigation_menu::retained::enabled)
+        {
+            return None;
+        }
+        KeyboardActivation::is_actionable(tree, id, self.scene.viewport.width).then_some(id)
     }
 
     /// Cancel on eligibility/kind/generation or focus loss observed by the
@@ -4066,6 +4106,7 @@ impl WgpuApp {
             if let Some(action) = action {
                 self.fire_action_id(action);
             }
+            self.activate_navigation_control(id);
             self.close_context_menu_for_item(id);
             self.close_alert_dialog_if_button_is_its_own(id);
             // A Toggle can mutate even without a handler or a visual arm
@@ -5262,6 +5303,7 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        self.navigation_pointer_press = false;
         let mut key_cancelled = self.cancel_pending_activation_key();
         if self.dismiss_menubar_outside(cursor) {
             // Refresh the hit list before routing the same press to the page.
@@ -5299,6 +5341,10 @@ impl WgpuApp {
         // Press-to-arm: record the topmost-hit node; never fire on press
         // (Codex round-10 Q4).
         let armed = self.pointer.on_press(&self.hit_tests, cursor);
+        self.navigation_pointer_press =
+            armed.is_some_and(|id| self.navigation_menu_index(id).is_some());
+        let navigation_closed =
+            !self.navigation_pointer_press && self.navigation_focus_changed(None);
         let click_count = self.text_field_click_count(armed, cursor, now);
         // #571: a 2nd/3rd press within the double-click interval/radius
         // of the last one that landed on this same `TextField` selects
@@ -5348,6 +5394,7 @@ impl WgpuApp {
             || text_field_hit.is_some()
             || textarea_hit.is_some()
             || key_cancelled
+            || navigation_closed
     }
 
     /// `WindowEvent::MouseInput`'s `MouseButton::Right` branch (#582) —
@@ -5456,6 +5503,7 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
+        let navigation_press = std::mem::take(&mut self.navigation_pointer_press);
         // #672 round 3 review (adversarial self-review, same class as
         // finding #3): mirrors `handle_mouse_press`'s own gate exactly
         // — a release matching a press this same gate already
@@ -5537,6 +5585,11 @@ impl WgpuApp {
             }
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
+        if navigation_press
+            && click.is_none_or(|hit| self.navigation_menu_index(hit.node).is_none())
+        {
+            return self.update_armed_node();
+        }
         // #582: any `ContextMenu` whose trigger isn't where this release
         // landed closes — covers both "clicked an item" (select, then
         // close, since an item `Button`'s own `on_press` has no tree
@@ -5582,7 +5635,7 @@ impl WgpuApp {
                 || gesture_node.is_some()
                 || context_menu_closed;
         };
-        let fired = self.fire_action(click, cursor);
+        let fired = self.activate_navigation_control(click.node) || self.fire_action(click, cursor);
         // #672 round 2: a click on a (closed) `AlertDialog` trigger
         // opens it; a click on an open dialog's own Cancel/Action
         // closes it — both after `fire_action` above, so closing never
@@ -5674,7 +5727,7 @@ impl WgpuApp {
         // showing an I-beam/pointer the OS is no longer actually painting
         // over this window at all.
         self.update_cursor_icon();
-        hover_changed || armed_changed
+        self.update_navigation_hover() || hover_changed || armed_changed
     }
 
     /// Blur whichever `TextField` is focused, if any (#312). Returns
@@ -7267,7 +7320,7 @@ impl ApplicationHandler for WgpuApp {
                 // every other cursor motion. Independent of the M2 bridge
                 // above: this must redraw on every platform, not just
                 // macOS during an active resize.
-                if self.update_hovered_node() {
+                if self.update_navigation_hover() | self.update_hovered_node() {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -7303,7 +7356,12 @@ impl ApplicationHandler for WgpuApp {
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
                 let menubar_closed = self.menubars.close(self.focused_node);
-                if self.cancel_pending_activation_key() || had_preedit || menubar_closed {
+                let navigation_closed = self.blur_navigation_menus();
+                if self.cancel_pending_activation_key()
+                    || had_preedit
+                    || navigation_closed
+                    || menubar_closed
+                {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -7468,6 +7526,7 @@ impl ApplicationHandler for WgpuApp {
                             .apply_focused_command_key(event.physical_key, event.text.as_deref())
                         || self.apply_focused_context_menu_key(event.physical_key, event.repeat)
                         || self.apply_focused_alert_dialog_key(event.physical_key)
+                        || (!is_synthetic && self.apply_navigation_key(event.physical_key))
                         || self.apply_focused_disclosure_key(event.physical_key, event.repeat)
                         || self.apply_focused_text_field_key(
                             event.physical_key,

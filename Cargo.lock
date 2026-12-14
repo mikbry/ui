@@ -3359,6 +3359,7 @@ dependencies = [
  "mikui-wgpu",
  "shadcn-parity",
  "showcase-common",
+ "winit",
 ]
 
 [[package]]

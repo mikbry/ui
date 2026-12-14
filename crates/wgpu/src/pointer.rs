@@ -55,6 +55,7 @@ enum ActivationKind {
     Button,
     Toggle,
     MenuList,
+    NavigationControl,
 }
 
 impl KeyboardActivation {
@@ -76,7 +77,11 @@ impl KeyboardActivation {
                 return None;
             }
             if current == tree.root() {
-                return match &tree.get(id)?.kind {
+                let node = tree.get(id)?;
+                if crate::components::navigation_menu::retained::enabled(node) {
+                    return Some(ActivationKind::NavigationControl);
+                }
+                return match &node.kind {
                     NodeKind::Button(b) if !b.disabled && b.on_press.is_some() => {
                         Some(ActivationKind::Button)
                     }
@@ -169,6 +174,7 @@ impl KeyboardActivation {
             return None;
         }
         Some(match self.kind {
+            ActivationKind::NavigationControl => None,
             ActivationKind::Toggle => mikui_core::components::toggle::activate(tree, id),
             ActivationKind::MenuList => {
                 return mikui_core::components::menu_list::activate(
@@ -411,7 +417,12 @@ pub fn cursor_for_hit(
         node_kind,
         Some(NodeKind::Custom { type_name, .. }) if is_dynamically_activated_custom(type_name)
     );
-    if hit.action.is_some() || is_dynamic {
+    if hit.action.is_some()
+        || is_dynamic
+        || tree
+            .get(hit.node)
+            .is_some_and(crate::components::navigation_menu::retained::enabled)
+    {
         PointerCursor::Pointer
     } else {
         PointerCursor::Default
