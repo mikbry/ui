@@ -376,6 +376,9 @@ and Press on **Show sidebar**, focus inside the drawer, restoration after
 The drawer and background share a label token. Only **Pinned** may name the
 partially clipped drawer checkbox. The fully clipped checkbox is absent,
 and the old **Alerts** background object rejects Press even after restoration.
+The smoke queries native Menubar roles, labels, focus and expansion on the page
+and in the drawer. It also checks a command extending past the panel edge,
+disabled controls, missing handlers and retained objects after dismissal.
 
 The default accessibility build verifies Slug buffer use with Lato Regular.
 Run both text paths separately on macOS.

@@ -183,6 +183,7 @@ impl WgpuApp {
             || self.alt_held
             || self.ctrl_held == self.cmd_held
             || self.preedit.is_some()
+            || self.menubars.is_open(self.focused_node)
             || !matches!(key, Key::Character(value) if value.eq_ignore_ascii_case("b"))
         {
             return false;

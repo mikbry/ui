@@ -3,9 +3,6 @@ mod catalogue;
 #[cfg(not(target_arch = "wasm32"))]
 mod data_table;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "../../showcase-common/src/data_table.rs"]
-pub mod payments;
-#[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;

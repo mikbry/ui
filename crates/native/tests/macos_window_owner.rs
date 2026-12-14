@@ -329,6 +329,25 @@ mod appkit {
                 [(key, None)].into(),
             ));
         }
+        // A popup command and a checkbox both lower to Button. Reject
+        // conflicting metadata before publishing any elements or values.
+        assert!(!attachment.publish_with_controls(
+            attachment.generation().unwrap(),
+            vec![
+                AccessibilityNode {
+                    role: AccessibilityRole::Group,
+                    ..node(1)
+                },
+                AccessibilityNode {
+                    parent: Some(1),
+                    ..node(2)
+                },
+            ],
+            None,
+            [(2, None)].into(),
+            &[],
+            Some(1),
+        ));
         assert!(take().is_empty());
 
         let publish = |value, interrupt: Option<Id>| {

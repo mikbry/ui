@@ -79,9 +79,16 @@ active rows sits at the configured top-right or bottom-right edge. At most
 three rows paint. Overlapping mounts paint in first-use order. A primary
 click marks a row read, minimises or restores it, or dismisses it without
 moving keyboard or text focus. The press and release must match the owner,
-target, placement and bounds. Active drags keep their capture. An open
-retained AlertDialog suppresses Toast paint and hits and takes Escape
-even when it opens during a Toast press.
+target, placement and bounds. Active drags keep their capture. A presented
+row covers the pointer targets of a page Menubar popup without moving its
+keyboard focus. Escape cancels a held Toast gesture before it can dismiss
+the popup. Release Escape before pressing it again to dismiss the popup.
+
+An open retained AlertDialog or modal Sidebar drawer suppresses Toast paint
+and hits, even if it opens during a Toast press. Deadlines still run, and
+only surviving rows return when the modal closes. Inside the drawer, Escape
+closes an open Menubar popup first. Holding Escape leaves the drawer open.
+Release and press it again to close the drawer and refocus the Sidebar toggle.
 
 The native window routes pointer input against the last successfully
 presented frame. Rebuilding the scene, skipping a frame or reconfiguring
