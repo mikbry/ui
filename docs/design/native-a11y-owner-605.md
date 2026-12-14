@@ -43,6 +43,14 @@ advances its own baseline. If an observer interrupts the batch, the next
 frame compares against the last value posted for each surviving ID.
 Only a completed publication establishes new IDs or retires omitted ones.
 
+When a frame contains both checkboxes and Menubar controls, the owner calls
+`AccessibilityAttachment::publish_with_controls` once for the whole frame.
+The bar exposes its visible triggers as `AXMenuBarItem` children. The open
+`AXMenu` sits at the view root so its commands can extend beyond a drawer.
+Moving focus to a checkbox closes the popup and retires its command IDs.
+The checkbox keeps its ID and receives the same value notifications as
+when no menu is present.
+
 The [foreground example](../../examples/appkit-surface-probe/README.md#owned-wgpu-accessibility)
 uses the owned AppKit window and a visible Metal surface. Its optional
 external AXObserver checks two checkbox transitions. Physical VoiceOver

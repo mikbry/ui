@@ -1,9 +1,19 @@
 use mikui_core::components::{AlertDialog, LowerToTree, Mikui, TextField, ToastViewport};
 use mikui_core::headless::toast::ToastTarget;
 use winit::event::ElementState::{Pressed, Released};
+use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::*;
 use crate::{render::RenderOutcome, Primitive, Rect, WgpuRendererRegistry};
+
+fn escape(app: &mut WgpuApp) {
+    let code = PhysicalKey::Code(KeyCode::Escape);
+    assert_eq!(app.route_overlay_key(code, true, false, false), Some(true));
+    assert_eq!(
+        app.route_overlay_key(code, false, false, false),
+        Some(false)
+    );
+}
 
 fn mount(core: &mut Mikui) -> NodeId {
     let registry = core.registry().clone();
@@ -103,7 +113,7 @@ fn retained_toast_uses_live_placement_and_preserves_focus_for_all_actions() {
     let full = rect(&app, mount, body);
     assert_eq!(full.height_end(), 388.0);
     assert!(pointer(&mut app, full.center(), Pressed));
-    assert!(app.apply_escape_press());
+    escape(&mut app);
     assert!(pointer(&mut app, full.center(), Released));
     assert!(!app.toast_stack(mount).unwrap().stack().active()[0].read);
     click(&mut app, mount, body);
@@ -234,7 +244,7 @@ fn retained_toast_obeys_modal_capture_and_visibility() {
     assert!(pointer(&mut app, point, Pressed));
     assert!(app.open_alert_dialog_if_trigger(trigger));
     // Escape before any rebuild must still dismiss the newly live modal.
-    assert!(app.apply_escape_press());
+    escape(&mut app);
     assert!(alert_dialog::open_trigger_ids(core.borrow().tree()).is_empty());
     assert_eq!(app.focused_node, Some(trigger));
     assert!(pointer(&mut app, point, Released));
@@ -252,7 +262,7 @@ fn retained_toast_obeys_modal_capture_and_visibility() {
         .hit_regions
         .is_empty());
     assert!(!pointer(&mut app, point, Pressed));
-    assert!(app.apply_escape_press());
+    escape(&mut app);
     rebuild_and_present(&mut app);
 
     assert!(pointer(&mut app, point, Pressed));

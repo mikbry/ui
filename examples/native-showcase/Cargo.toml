@@ -47,6 +47,7 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 # showcase needs by default), so this example depends on `mikui-core`
 # directly, same as `mikui-wgpu`/`mikui-web` already do.
 mikui-core = { path = "../../crates/core" }
+showcase-common = { path = "../showcase-common", default-features = false }
 mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 winit = { workspace = true }
 # Real OS clipboard for the `TextField`s in this showcase's Ctrl/Cmd+C/X/V

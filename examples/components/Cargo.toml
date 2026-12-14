@@ -16,4 +16,5 @@ mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
 mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 shadcn-parity = { path = "../shadcn-parity", default-features = false, features = ["native-screenshot"] }
+showcase-common = { path = "../showcase-common", default-features = false }
 winit = { workspace = true }
