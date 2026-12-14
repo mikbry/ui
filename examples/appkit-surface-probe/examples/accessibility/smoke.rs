@@ -35,6 +35,10 @@ impl Retained {
         assert!(!press(self.0));
         assert!(unsafe { send0::<Id>(self.0, c"accessibilityParent") }.is_null());
         assert_eq!(unsafe { frame(self.0) }, Frame::default());
+        assert_eq!(
+            unsafe { send0::<Bool>(self.0, c"isAccessibilityFocused") },
+            Bool::from(false)
+        );
     }
 }
 impl Drop for Retained {
@@ -51,18 +55,7 @@ pub(super) fn exercise(
     button_id: NodeId,
     count: &Cell<u32>,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut foreground = application.foreground(window);
-    while !foreground.ready() && !window.is_closed() && Instant::now() < deadline {
-        let _pool = Pool::new();
-        application.pump_one();
-        foreground = application.foreground(window);
-    }
-    assert!(
-        foreground.ready(),
-        "AppKit window did not reach the foreground: {foreground:?}"
-    );
-    eprintln!("AppKit window ready: {foreground:?}");
+    wait_for_foreground(application, window);
     let view = window.content_view().as_raw().as_ptr();
     let frame_result = owner.redraw(|app| surface.present(app));
     assert!(frame_result.presented && !frame_result.published);
@@ -168,15 +161,117 @@ pub(super) fn exercise(
     );
     let live = unsafe { frame(newest.0) };
     assert!(live.width > 0.0 && live.height > 0.0);
+    close_window(application, window, owner);
+    newest.assert_detached();
+    trigger.assert_detached();
+
+    // A Sidebar replaces the application tree. Give it its own window so
+    // both scenarios exercise teardown of a live publication on close.
+    sidebar(application);
+    println!("AppKit accessibility smoke passed on a presented Metal surface");
+}
+
+fn wait_for_foreground(application: &Application, window: &AppKitWindow) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut foreground = application.foreground(window);
+    while !foreground.ready() && !window.is_closed() && Instant::now() < deadline {
+        let _pool = Pool::new();
+        application.pump_one();
+        foreground = application.foreground(window);
+    }
+    assert!(
+        foreground.ready(),
+        "AppKit window did not reach the foreground: {foreground:?}"
+    );
+    eprintln!("AppKit window ready: {foreground:?}");
+}
+
+fn close_window(
+    application: &Application,
+    window: &AppKitWindow,
+    owner: &mut AppKitAccessibility<'_>,
+) {
+    let view = window.content_view().as_raw().as_ptr();
     let foreground = application.foreground(window);
     assert!(foreground.ready(), "lost foreground: {foreground:?}");
     window.close();
     assert!(window.is_closed());
     assert!(unsafe { children(view) }.is_empty());
-    newest.assert_detached();
-    trigger.assert_detached();
     assert!(!owner.set_enabled(true));
-    println!("AppKit accessibility smoke passed on a presented Metal surface");
+}
+
+fn sidebar(application: &Application) {
+    use mikui_core::components::Button;
+    use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
+
+    fn button(view: Id, label: &str) -> Retained {
+        let mut stack = unsafe { children(view) };
+        while let Some(node) = stack.pop() {
+            unsafe {
+                if text(node, c"accessibilityRole") == "AXButton"
+                    && text(node, c"accessibilityLabel") == label
+                {
+                    return Retained::new(node);
+                }
+                stack.extend(children(node));
+            }
+        }
+        panic!("missing AXButton {label}");
+    }
+
+    let window = AppKitWindow::new("Sidebar accessibility", [120.0, 120.0], [520.0, 330.0]);
+    let mut surface = Surface::new(&window);
+    let app = Mikui::new()
+        .unwrap()
+        .with_sidebar(WgpuSidebar::new(
+            "Navigation",
+            Button::new("Projects").on_press(|| {}),
+            Button::new("Background").on_press(|| {}),
+        ))
+        .into_app();
+    let mut owner = surface.owner(app);
+    window.show();
+    application.activate();
+    wait_for_foreground(application, &window);
+    let view = window.content_view().as_raw().as_ptr();
+    assert!(owner.set_enabled(true));
+    let result = owner.redraw(|app| surface.present(app));
+    assert!(result.presented && result.published);
+    let mut redraw = || {
+        let result = owner.redraw(|app| surface.present(app));
+        assert!(result.action_applied && result.presented && result.published);
+    };
+    let focused =
+        |node| unsafe { send0::<Bool>(node, c"isAccessibilityFocused") != Bool::from(false) };
+    let show = button(view, "Show sidebar");
+    unsafe { send1::<_, ()>(show.0, c"setAccessibilityFocused:", Bool::from(true)) };
+    redraw();
+    assert!(focused(show.0));
+    assert!(press(show.0));
+    redraw();
+    let close = button(view, "Close sidebar");
+    assert!(focused(close.0));
+    show.assert_detached();
+    assert!(unsafe { frame(close.0) }.width > 0.0);
+    let projects = button(view, "Projects");
+    unsafe { send1::<_, ()>(projects.0, c"setAccessibilityFocused:", Bool::from(true)) };
+    redraw();
+    assert!(focused(projects.0) && !focused(close.0));
+    assert!(press(close.0));
+    redraw();
+    close.assert_detached();
+    projects.assert_detached();
+    let restored = button(view, "Show sidebar");
+    assert!(focused(restored.0));
+    assert!(press(restored.0));
+    redraw();
+    let reopened = button(view, "Close sidebar");
+    assert_ne!(reopened.0, close.0);
+    assert!(focused(reopened.0));
+    let live = unsafe { frame(reopened.0) };
+    assert!(live.width > 0.0 && live.height > 0.0);
+    close_window(application, &window, &mut owner);
+    reopened.assert_detached();
 }
 
 fn scrolled_navigation(
