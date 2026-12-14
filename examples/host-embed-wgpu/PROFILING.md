@@ -28,16 +28,32 @@ Run from the repository root on macOS with a hardware Metal adapter and
 timestamp-query support. Allow at least 20 GiB free before starting a release
 rebuild.
 
+For a complete check, run the [profile script](../../docs/reports/embedded-budget-230/check-profiles.py).
+It builds both configurations with two jobs, checks that each exact test
+ran once, and replays three 183-frame geometry runs and one 122-frame stage
+run per lane. Logs and summaries stay under `target/embedded-budget-230/profiles/`.
+
 ```sh
-WGPU_BACKEND=metal cargo test --release --locked -p host-embed-wgpu \
-  profile_embedded_hud_geometry -- --ignored --nocapture --test-threads=1
+python3 docs/reports/embedded-budget-230/check-profiles.py
+```
+
+For individual geometry runs, leave `MIKUI_HUD_PROFILE_HANDHELD` unset.
+
+```sh
+export CARGO_BUILD_JOBS=2 WGPU_BACKEND=metal
+cargo test --release --locked -p host-embed-wgpu \
+  tests::profile_embedded_hud_geometry -- --exact --ignored --nocapture --test-threads=1
+cargo test --release --locked -p host-embed-wgpu --no-default-features \
+  tests::profile_embedded_hud_geometry -- --exact --ignored --nocapture --test-threads=1
 ```
 
 Keep the `hud_profile` header and all `frame_stats` rows. The header records the
-selected backend, target extent, logical scene extent, format, timestamp period
+selected backend, text lane, target extent, logical scene extent, format, timestamp period
 and sample counts. The target is 1920×1080 texture pixels, single-sampled
 `Bgra8UnormSrgb`, with a 1920×1080 logical scene (1×). The example uses its
-default Slug feature, Lato Medium and default hinting. The simulated scene
+default Slug feature, Lato Medium and default hinting for `text_lane=slug`.
+With `--no-default-features`, `text_lane=bitmap` reports zero Slug bytes and
+`slug_prepare_ms=unavailable`. The simulated scene
 time is fixed at zero. The test clears the target to black and then draws the HUD.
 
 The current fixture covers the pause menu with an active toast and Quit
@@ -234,6 +250,22 @@ images. The focused tests above exercise the additional allocations.
 Other builds were running during these checks. Warm CPU p95 exceeded 1 ms
 in both stage runs and the cold bitmap GPU pass took 0.526 ms. Treat these
 as accounting checks only. They do not establish timing or residency limits.
+
+### Three-scene bitmap replay
+
+On the same development Mac with Rust 1.100.1, three locked 1080p Metal
+geometry runs per lane reproduced the Slug totals above. Bitmap frame totals
+were 3,127,152 bytes for `Open`, 3,656,736 for `Settings` and 3,851,448 for
+`QuitConfirm`, including the shared 48-byte mask. Each scene's totals were
+constant across cold and warm frames. Only cold Slug frames uploaded Slug
+geometry. Both 122-frame stage runs also passed.
+
+In the final geometry replay, warm UI CPU p95 across 180 samples per scene
+was 0.583 / 0.546 / 0.605 ms for Slug and 1.306 / 1.693 / 1.541 ms for
+bitmap, in the scene order above. Every cold UI CPU sample exceeded 1 ms.
+The longest measured HUD GPU pass was 0.329333 ms. These observations cover
+the offscreen fixture on this Mac. Full GPU residency and sustained
+performance on representative hardware remain open.
 
 ## Acceptance still pending
 

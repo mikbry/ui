@@ -506,7 +506,7 @@ enum GpuTimingStatus {
     /// A resolved `GpuFrameTimings` triple for some prior frame.
     Timings(GpuFrameTimings),
     /// The offscreen test measures only the HUD pass.
-    #[cfg(all(test, feature = "slug"))]
+    #[cfg(test)]
     HudOnly(f64),
 }
 
@@ -1074,7 +1074,7 @@ fn format_frame_stats(cpu_update_ms: f64, stats: &FrameStats) -> String {
         ),
         GpuTimingStatus::Pending => "gpu_frame_ms=pending".into(),
         GpuTimingStatus::Unsupported => "gpu_frame_ms=unsupported".into(),
-        #[cfg(all(test, feature = "slug"))]
+        #[cfg(test)]
         GpuTimingStatus::HudOnly(ms) => format!("gpu_hud_ms={ms:.3}"),
     };
     let line = format!(
@@ -3015,9 +3015,8 @@ mod tests {
         assert_eq!(app.hud.overlay, OverlayState::QuitConfirm);
     }
 
-    /// Run with `cargo test --release -p host-embed-wgpu profile_embedded_hud_geometry
-    /// -- --ignored --nocapture` on a machine with a WebGPU adapter.
-    #[cfg(feature = "slug")]
+    /// Run alone in release with default features (Slug) or
+    /// --no-default-features (bitmap). See PROFILING.md for exact commands.
     #[test]
     #[ignore = "requires a GPU adapter for HUD profiling"]
     fn profile_embedded_hud_geometry() {
@@ -3057,8 +3056,8 @@ mod tests {
         let period_ns = queue.get_timestamp_period();
         assert!(period_ns.is_finite() && period_ns > 0.0);
         println!(
-            "hud_profile mode=offscreen backend={:?} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
-            info.backend
+            "hud_profile mode=offscreen backend={:?} text_lane={} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
+            info.backend, profile::TEXT_LANE
         );
         let (queries, resolve, readback) = make_gpu_timing_slot(&device);
         let viewport = Size::new(width as f32, height as f32);
@@ -3087,6 +3086,7 @@ mod tests {
                 .update_pause_tooltip(TOOLTIP_SHOW_DELAY, tooltip_active, false);
             assert_eq!(host.hud.tooltip.is_visible(), tooltip_active);
             let mut embedded = EmbeddedRenderer::new(&device, format, EmbeddedColorSpace::Linear);
+            #[cfg(feature = "slug")]
             embedded.set_slug_font(Some(host.hud_font_id));
 
             let mut previous_end_tick = 0;
@@ -3160,19 +3160,27 @@ mod tests {
                     GpuTimingStatus::HudOnly(gpu_hud_ms),
                     u64::from(width * height) * 4,
                 );
-                assert_eq!(stats.memory.slug_geometry_uploaded_bytes > 0, frame == 0);
-                let cache = embedded.slug_geometry_cache_stats();
+                let memory = stats.memory;
+                assert_eq!(
+                    memory.slug_geometry_uploaded_bytes > 0,
+                    cfg!(feature = "slug") && frame == 0
+                );
+                let line = format_frame_stats(cpu_update_ms, &stats);
+                // The live bitmap logger omits Slug fields. Keep both offscreen
+                // lanes comparable without reporting a measured preparation time.
+                #[cfg(not(feature = "slug"))]
+                let line = format!(
+                    "{line} slug_prepare_ms=unavailable slug_geometry_upload_bytes={} slug_geometry_resident_bytes={}",
+                    memory.slug_geometry_uploaded_bytes, memory.slug_geometry_resident_bytes,
+                );
                 println!(
-                    "{} overlay={overlay:?} frame={frame} phase={} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} ui_cpu_ms={:.3} triangle_vertex_bytes={} shadow_vertex_bytes={} slug_draw_buffer_bytes={} slug_cache_allocated_bytes={} slug_cache_used_bytes={} slug_cpu_path_bytes={}",
-                    format_frame_stats(cpu_update_ms, &stats),
+                    "{line} overlay={overlay:?} frame={frame} phase={} gpu_hud_begin_tick={begin_tick} gpu_hud_end_tick={end_tick} ui_cpu_ms={:.3} triangle_vertex_bytes={} shadow_vertex_bytes={} slug_draw_buffer_bytes={} {}",
                     if frame == 0 { "cold" } else { "warm" },
                     cpu_update_ms + cpu_ui_ms,
-                    embedded.last_frame_ui_vertex_bytes(),
-                    embedded.last_frame_shadow_vertex_bytes(),
-                    embedded.last_frame_slug_bytes(),
-                    cache.gpu_allocated_bytes,
-                    cache.gpu_used_bytes,
-                    cache.cpu_path_bytes,
+                    memory.triangle_vertex_bytes,
+                    memory.shadow_vertex_bytes,
+                    memory.slug_draw_bytes,
+                    profile::slug_cache_fields(&embedded),
                 );
             }
         }

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from summarize import require
+from summarize import fields, require
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -25,6 +25,24 @@ def extract(name):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
+
+
+def bitmap_fixture(slug):
+    """Keep the original timings and triangle/shadow bytes for parser tests only."""
+    header, *frames = slug.splitlines()
+    lines = [header + " text_lane=bitmap"]
+    for line in frames:
+        row = fields(line)
+        transient = int(row["triangle_vertex_bytes"]) + int(row["shadow_vertex_bytes"])
+        row.update(transient_buffer_allocation_bytes=transient, image_vertex_bytes=0,
+                   clip_mask_bytes=0, image_texture_referenced_bytes=0,
+                   noop_clip_mask_bytes=48, used_noop_clip_mask="true", ui_gpu_mem_bytes=transient + 48)
+        row["slug_prepare_ms"] = "unavailable"
+        for key in row:
+            if key.startswith("slug_") and key.endswith("_bytes"):
+                row[key] = 0
+        lines.append("frame_stats " + " ".join(f"{k}={v}" for k, v in row.items()))
+    return "\n".join(lines)
 
 
 def main():
@@ -48,12 +66,37 @@ def main():
         summary = json.loads(subprocess.check_output([*command, current, current, current]))
         require(summary["Settings"]["cold_frames"] == 3 and summary["Settings"]["warm_frames"] == 180,
                 "incomplete Settings summary")
-        mixed = subprocess.run([*command, current, current, runs[0]], capture_output=True)
-        require(mixed.returncode and b"cannot mix" in mixed.stderr, "expected mixed runs to fail")
-        current.write_text(current.read_text().replace("overlay=Settings frame=1 ", "overlay=Settings frame=0 "))
-        invalid = subprocess.run([*command, current, current, current], capture_output=True)
-        require(invalid.returncode and b"out-of-order Settings" in invalid.stderr,
-                "expected duplicate Settings frame to fail")
+        slug = current.read_text()
+        bitmap = bitmap_fixture(slug)
+        other = Path(tmp) / "bitmap.log"
+        other.write_text(bitmap)
+        summary = json.loads(subprocess.check_output([*command, other, other, other]))
+        require(summary["Settings"]["timing"]["slug_prepare_ms"] == "unavailable",
+                "bitmap must not report a Slug measurement")
+
+        def reject(contents, message):
+            invalid = Path(tmp) / "invalid.log"
+            invalid.write_text(contents)
+            result = subprocess.run([*command, current, current, invalid], capture_output=True)
+            require(result.returncode and message in result.stderr, f"expected {message!r}")
+
+        reject(rows, b"cannot mix two- and three-scene captures")
+        reject(slug.replace("overlay=Settings frame=1 ", "overlay=Settings frame=0 "),
+               b"out-of-order Settings")
+        reject(bitmap, b"cannot mix text lanes")
+        reject(slug.replace("hud_profile ", "hud_profile text_lane=bitmap "), b"bitmap Slug timing")
+        reject(bitmap.replace("text_lane=bitmap", "text_lane=slug"), b"unexpected unchanged-scene")
+        reject(bitmap.replace("text_lane=bitmap", "text_lane=unknown"), b"unknown text lane")
+        reject(bitmap.replace("text_lane=bitmap", "text_lane=slug text_lane=bitmap"), b"duplicate field")
+        reject(bitmap.replace("slug_geometry_upload_bytes=0", "slug_geometry_upload_bytes=1", 1),
+               b"bitmap has Slug bytes")
+        reject(bitmap.replace("clip_mask_bytes=0", "clip_mask_bytes=-1", 1), b"negative byte counter")
+        reject(bitmap.replace("clip_mask_bytes=0", "clip_mask_bytes=1", 1), b"transient allocation sum")
+        reject(bitmap.replace("ui_gpu_mem_bytes=", "ui_gpu_mem_bytes=1", 1), b"UI byte sum mismatch")
+        cold = fields(slug.splitlines()[1])["slug_geometry_upload_bytes"]
+        upload = "slug_geometry_upload_bytes="
+        reject(slug.replace(upload + cold, upload + "0", 1), b"unexpected unchanged-scene")
+        reject(slug.replace(upload + "0", upload + "1", 1), b"unexpected unchanged-scene")
     print("Both historical summaries matched. Three-scene and negative checks passed.")
 
 
