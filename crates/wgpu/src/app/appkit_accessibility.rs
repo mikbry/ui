@@ -79,12 +79,14 @@ impl Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PressRoute {
     Button(ActionId),
+    Sidebar(ActionId),
     Navigation,
 }
 
 enum Dispatch {
     Focus(NodeId),
     Press(LocalAction),
+    SidebarPress(NodeId),
     NavigationPress(NodeId),
 }
 
@@ -253,21 +255,32 @@ impl<'window> AppKitAccessibility<'window> {
 
     fn resolve_action(&self) -> Option<Dispatch> {
         let (id, action) = self.attachment.as_ref()?.take_action()?;
-        let published = self.published.as_ref()?;
-        let app = self.app.borrow();
+        self.published
+            .as_ref()?
+            .resolve_action(&self.app.borrow(), id, action)
+    }
+}
+
+impl Published {
+    fn resolve_action(
+        &self,
+        app: &WgpuApp,
+        id: u64,
+        action: AccessibilityAction,
+    ) -> Option<Dispatch> {
         let core = app.core()?.borrow();
         let tree = core.tree();
-        if !published.version.is_current(tree) || tree.is_dirty() {
+        if !self.version.is_current(tree) || tree.is_dirty() {
             return None;
         }
-        let current = compute_accessibility_tree(tree, &published.walk.layout);
+        let current = compute_accessibility_tree(tree, &self.walk.layout);
         let focus_routes = app.focus_order();
         let action = match action {
             AccessibilityAction::Focus => NativeAction::Focus,
             AccessibilityAction::Press => NativeAction::Press,
         };
         let mut local = None;
-        let source = published.projection.resolve_request(
+        let source = self.projection.resolve_request(
             NativeNodeId::from_raw(id),
             action,
             &current,
@@ -277,8 +290,8 @@ impl<'window> AppKitAccessibility<'window> {
                     .hit_test_entries()
                     .iter()
                     .filter(|hit| hit.node == node.id)
-                    .find_map(|hit| press_route(&app, tree, hit));
-                local = route.filter(|action| published.press_routes.get(&node.id) == Some(action));
+                    .find_map(|hit| press_route(app, tree, hit));
+                local = route.filter(|action| self.press_routes.get(&node.id) == Some(action));
                 HostActions {
                     focus,
                     press: focus && local.is_some(),
@@ -291,6 +304,7 @@ impl<'window> AppKitAccessibility<'window> {
                 PressRoute::Button(action) => {
                     tree.actions().get(action).cloned().map(Dispatch::Press)
                 }
+                PressRoute::Sidebar(_) => Some(Dispatch::SidebarPress(source)),
                 PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
             },
         }
@@ -307,6 +321,7 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
                 app.invalidate_focus_paint();
             }
         }
+        Some(Dispatch::SidebarPress(node)) => return app.borrow_mut().activate_sidebar(node),
         Some(Dispatch::NavigationPress(node)) => {
             let mut app = app.borrow_mut();
             {
@@ -362,7 +377,7 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             press: focus_routes.contains(&node.id) && press_routes.contains_key(&node.id),
         })
         .ok()?;
-    let (nodes, focus) = native_nodes(tree, &walk, snapshot, f64::from(app.ui_scale()));
+    let (nodes, focus) = native_nodes(app, tree, &walk, snapshot);
     Some(Plan {
         published: Published {
             version,
@@ -406,27 +421,51 @@ fn press_route(
         return None;
     };
     let action = button.on_press?;
-    (hit.action == Some(action) && tree.actions().get(action).is_some())
-        .then_some(PressRoute::Button(action))
+    if hit.action != Some(action) || tree.actions().get(action).is_none() {
+        return None;
+    }
+    // Keep validating the button's action identity, but the mounted Sidebar
+    // owns the state change, just as it does for keyboard and pointer input.
+    if app
+        .sidebar
+        .as_ref()
+        .is_some_and(|sidebar| sidebar.owns_button(hit.node))
+    {
+        return Some(PressRoute::Sidebar(action));
+    }
+    Some(PressRoute::Button(action))
 }
 
 fn native_nodes(
+    app: &WgpuApp,
     tree: &AppTree,
     walk: &WalkSnapshot,
     snapshot: &NativeSnapshot,
-    ui_scale: f64,
 ) -> (Vec<AccessibilityNode>, Option<u64>) {
+    let ui_scale = f64::from(app.ui_scale());
+    let panel = app.sidebar.as_ref().map(|sidebar| sidebar.panel);
     let mut nodes = Vec::new();
     let mut groups = HashSet::new();
     let mut focus = None;
     for node in snapshot.iter() {
         let Some(source) = node.source else { continue };
+        if !app.sidebar_allows(tree, source) {
+            continue;
+        }
         let Some(runtime) = tree.get(source) else {
             continue;
         };
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
         let role = match (&runtime.kind, node.role) {
             (NodeKind::View(_), AccessRole::Generic) | (NodeKind::Card(_), AccessRole::Group) => {
+                AccessibilityRole::Group
+            }
+            (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
+                AccessibilityRole::Group
+            }
+            (NodeKind::ScrollArea(_), AccessRole::ScrollView)
+                if panel.is_some() && runtime.parent == panel =>
+            {
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
@@ -448,7 +487,8 @@ fn native_nodes(
         // ScrollArea and its nested layout groups may have no AppKit node.
         // Only lift the landmark. Controls still require their published
         // parent, and every frame retains the walk's full clip chain.
-        let mut parent = node.parent;
+        // The modal panel replaces the background hierarchy at the view root.
+        let mut parent = node.parent.filter(|_| app.sidebar_modal() != Some(source));
         if role == AccessibilityRole::Navigation {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
@@ -976,6 +1016,113 @@ mod tests {
             Some(Dispatch::NavigationPress(link))
         ));
         assert_eq!(app.borrow().focused_node, Some(trigger));
+    }
+
+    #[test]
+    fn sidebar_ax_press_and_focus_follow_modal_ownership_and_teardown() {
+        use crate::sidebar::WgpuSidebar;
+        use mikui_core::components::Button;
+        use mikui_core::headless::SidebarSide;
+        use AccessibilityAction::{Focus, Press};
+
+        fn control(plan: &Plan, name: &str) -> u64 {
+            let node = plan
+                .nodes
+                .iter()
+                .find(|node| node.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing {name} in {:?}", plan.nodes));
+            assert!(node.enabled && node.focusable && node.pressable);
+            assert!(node.bounds[2] > 0.0 && node.bounds[3] > 0.0);
+            node.id
+        }
+
+        let mut app = crate::Mikui::new()
+            .unwrap()
+            .with_sidebar(
+                WgpuSidebar::new(
+                    "Navigation",
+                    Button::new("Projects").on_press(|| panic!("focus fired Press")),
+                    Button::new("Background").on_press(|| panic!("modal leaked Press")),
+                )
+                .side(SidebarSide::Right),
+            )
+            .into_app();
+        app.set_surface_size(900, 420, 1.0);
+        let app = Rc::new(RefCell::new(app));
+        let frame = |previous: Option<&Plan>, request: Option<(u64, AccessibilityAction)>| {
+            let previous = previous.map(|plan| &plan.published);
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    if let Some((id, action)) = request {
+                        let dispatch = previous.unwrap().resolve_action(&app.borrow(), id, action);
+                        assert!(dispatch_action(&app, dispatch));
+                    }
+                },
+            );
+            plan(&app.borrow(), previous, walk.unwrap()).unwrap()
+        };
+        let desktop = frame(None, None);
+        let hide = control(&desktop, "Hide sidebar");
+        let collapsed = frame(Some(&desktop), Some((hide, Press)));
+        assert_eq!(control(&collapsed, "Show sidebar"), hide);
+        assert!(!collapsed
+            .nodes
+            .iter()
+            .any(|node| node.name.as_deref() == Some("Projects")));
+
+        app.borrow_mut().set_surface_size(640, 420, 1.0);
+        let initial = frame(Some(&collapsed), None);
+        let show = control(&initial, "Show sidebar");
+        let background = control(&initial, "Background");
+        let focused = frame(Some(&initial), Some((show, Focus)));
+        assert_eq!(focused.focus, Some(show));
+        let open = frame(Some(&focused), Some((show, Press)));
+        let close = control(&open, "Close sidebar");
+        assert_eq!(open.focus, Some(close));
+        assert!(app.borrow().sidebar_modal().is_some());
+        assert!(open.nodes.iter().all(|node| node.bounds[0] >= 352.0));
+        for id in [show, background] {
+            for action in [Focus, Press] {
+                assert!(open
+                    .published
+                    .resolve_action(&app.borrow(), id, action)
+                    .is_none());
+            }
+        }
+        let projects = control(&open, "Projects");
+        let moved = frame(Some(&open), Some((projects, Focus)));
+        assert_eq!(moved.focus, Some(projects));
+        let refocused = frame(Some(&moved), Some((close, Focus)));
+        assert_eq!(refocused.focus, Some(close));
+        let closed = frame(Some(&refocused), Some((close, Press)));
+        assert_eq!(closed.focus, Some(control(&closed, "Show sidebar")));
+        assert!(app.borrow().sidebar_modal().is_none());
+        assert!(!closed.nodes.iter().any(|node| node.id == close));
+        assert!(closed
+            .published
+            .resolve_action(&app.borrow(), close, Press)
+            .is_none());
+
+        let reopened = frame(Some(&closed), Some((show, Press)));
+        let new_close = control(&reopened, "Close sidebar");
+        assert_ne!(new_close, close);
+        let scope = app.borrow().sidebar.as_ref().unwrap().scope;
+        app.borrow()
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .remove_node(scope);
+        assert!(reopened
+            .published
+            .resolve_action(&app.borrow(), new_close, Press)
+            .is_none());
+        let removed = frame(Some(&reopened), None);
+        assert!(removed.nodes.is_empty());
+        assert_eq!(removed.focus, None);
+        assert!(app.borrow().sidebar.is_none());
     }
 
     #[test]
