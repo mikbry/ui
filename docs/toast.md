@@ -23,7 +23,7 @@ source is ahead of the tracker's original coverage snapshot:
 | --- | --- | --- |
 | Tooltip | Shared controlled `"tooltip"` custom node and headless `TooltipState`; WGPU atom, DOM projection/binding, console description rows | Integrated host input ownership still varies by backend; see [Tooltip contract](tooltip.md) |
 | Menu | Shared headless menu/overlay primitives, flat `MenuList`, limited `ContextMenu` and bounded DOM/WGPU/Console Dropdown recipes | Menubar, nested menus and integrated shared-tree projection |
-| Toast | Shared core lifecycle, retained WGPU and Console viewports, DOM announcements and interactive mount | Shared-tree DOM projection and cross-backend checks |
+| Toast | Shared core lifecycle and retained viewports in DOM, native WGPU and Console | Compare the three shipped projections and verify spoken output with assistive technology |
 
 The shared overlay dependency [#271](https://github.com/mikbry/ui/issues/271)
 is closed. The in-flow DOM Toast list has no anchored placement or modal dismissal
@@ -295,15 +295,16 @@ python3 crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 crates/console/tests/navigation_menu_pty.py target/debug/console-showcase
 ```
 
-## Remaining projection gap
+## Retained DOM viewport and cross-backend checks
 
-The native WGPU and retained Console projections now use the shared viewport
-node. The DOM mount above still uses an explicit parent. Cross-backend checks
-remain tracked under [#597](https://github.com/mikbry/ui/issues/597).
+The [retained DOM viewport](../crates/web/README.md#retained-toast-viewport-597)
+uses the same shared node as native WGPU and Console. Mount the tree and call
+`bind_toast_viewport` with its node ID and a focusable return control. The DOM
+owner schedules expiry, keeps stable row IDs, and announces unread additions
+in a separate polite log. Removing the owner releases the timer and listeners.
 
-Future DOM integration should keep stable row IDs and separate announcements
-from history display. Decorative motion must respect reduced motion without
-changing host expiry deadlines.
+[#597](https://github.com/mikbry/ui/issues/597) tracks cross-backend checks for
+the three retained projections. Actual spoken output remains a manual check.
 
 ## Verification
 
