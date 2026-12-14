@@ -1422,7 +1422,7 @@ impl WgpuApp {
     /// real OS clipboard instead of staying a pure in-memory
     /// [`crate::text_edit::TextEditState`] operation. Unset (`None`) by
     /// default on every `mikui-wgpu` consumer until it opts in —
-    /// matching [`WgpuApp::set_theme`]/[`WgpuApp::set_slug_font_id`]'s
+    /// matching [`WgpuApp::set_theme`]/`WgpuApp::set_slug_font_id`'s
     /// own "the host decides, the library ships no OS-touching default"
     /// shape, and deliberately not defaulting to
     /// [`mikui_core::platform::NoopPlatformHost`] — see the
