@@ -81,6 +81,57 @@
     color-scheme: dark;
   }
 
+  :where(.mikui-progress) {
+    appearance: none;
+    display: block;
+    width: 100%;
+    max-width: 20rem;
+    height: 0.5rem;
+    border: 0;
+    border-radius: 9999px;
+    overflow: hidden;
+    color: var(--primary, oklch(0.205 0 0));
+    background-color: color-mix(in srgb, currentColor 20%, transparent);
+  }
+
+  :where(.mikui-progress)::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  :where(.mikui-progress)::-webkit-progress-value {
+    background: currentColor;
+  }
+
+  :where(.mikui-progress)::-moz-progress-bar {
+    background: currentColor;
+  }
+
+  :where(.mikui-progress[aria-disabled="true"]) {
+    opacity: 0.5;
+  }
+
+  :where(.mikui-progress:indeterminate)::-moz-progress-bar {
+    background: transparent;
+  }
+
+  :where(.mikui-progress:indeterminate) {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: 33.333% 100%;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :where(.mikui-progress:indeterminate:not([aria-disabled="true"])) {
+      animation: mikui-progress 1.2s ease-in-out infinite alternate;
+    }
+  }
+
+  @keyframes mikui-progress {
+    from { background-position: left; }
+    to { background-position: right; }
+  }
+
   :where(.mikui-menubar) {
     display: inline-flex;
     align-items: center;

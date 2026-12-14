@@ -48,6 +48,7 @@ use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
 mod menubar;
+mod progress;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -657,6 +658,9 @@ fn render_node(
         {
             render_kbd(node, props, type_name == "kbd_group", document)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "progress" => {
+            progress::render(node, props, document)?
+        }
         NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
             render_skeleton(node, props, document)?
         }
@@ -824,6 +828,8 @@ fn render_node(
         NodeKind::Custom { type_name, .. } if matches!(type_name.as_str(), "kbd" | "kbd_group") => {
             false
         }
+        // Keep native progress semantics, including no tabindex even on click.
+        NodeKind::Custom { type_name, .. } if type_name == "progress" => false,
         NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
         // Aspect Ratio's outer frame and inner content are plain layout
         // divs, like Radix's wrappers. Do not add a generic role (or

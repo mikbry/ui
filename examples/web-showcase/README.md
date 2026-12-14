@@ -101,6 +101,22 @@ The showcase demonstrates:
 - Event handling
 - Tailwind-like styling system
 
+## Progress
+
+The Progress card shows a 60% upload, an indeterminate task and a disabled
+download. Use `Progress::new("Upload").max(5.0).value(3.0)` for a named
+determinate bar. Omit the value for unknown progress. Finite values are
+clamped to the range. A non-finite value clears the amount and an invalid
+maximum falls back to 100. Only enabled, indeterminate bars animate, and
+only when the browser reports no reduced-motion preference.
+
+After building the showcase, use Node 22+ and Chrome to check native semantics,
+paint, keyboard and pointer input, and motion preferences.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --progress
+```
+
 ## Toast notifications
 
 The **Toast notifications** group demonstrates a persistent message and

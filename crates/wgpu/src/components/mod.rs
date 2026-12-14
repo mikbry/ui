@@ -94,7 +94,7 @@ pub(crate) mod navigation_menu;
 mod overlay_binding;
 mod panel;
 mod popover;
-mod progress_bar;
+pub(crate) mod progress_bar;
 mod radio_group;
 pub(crate) mod resizable;
 mod rounded_chrome;
