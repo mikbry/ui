@@ -1,12 +1,11 @@
 # AppKit activation-policy diagnosis after #811 (#676)
 
-The original [Rosetta failure record](../appkit-attachment-676/rosetta-chrome-policy.txt)
-remains unchanged. The mismatch is reproducible in native arm64 as well as
-translated x86_64. This follow-up adds diagnostic tools and session qualification;
-it does not repair or remove the ownership assertion. All eight existing probe
+The [host attachment probe](../appkit-attachment-676/README.md) first exposed
+an activation-policy mismatch under Rosetta. It also reproduces on arm64.
+The diagnostic tools check session status and keep the original ownership
+assertion. All eight existing probe
 runtime source files are byte-identical to public #811 (`7794f420`). The lockfile,
 dependencies, production code, material sequence and launch selection are unchanged.
-No AGENTS.md was present in the checkout or its ancestors.
 
 ## What the evidence establishes
 
@@ -99,9 +98,8 @@ foreground control's identity, not to application foreground ownership.
 
 ## Evidence and validation
 
-See [validation.json](validation.json), [arm64 observations](arm64-policy.txt)
-and [Rosetta observations](rosetta-policy.txt) for exact exits, source hashes,
-failed assertions and native state. These transcripts preserve failures and
+The validator writes `results.json`, `sources.json` and per-run logs under
+`target/676-policy-review/` or the specified `--out` directory. The logs
 distinguish untouched runs from instrumented ones. Rosetta reports
 `sysctl.proc_translated=1`; it is not physical Intel acceptance.
 
@@ -113,8 +111,8 @@ All 20 strict isolated attempts are blocked before child launch. Nineteen
 successful observed children remain unqualified with driver exit 3; the failed
 child retains exit 101. Two architecture/session status phases also exit 3.
 The overall validator exits 1 because observed failures take priority over a
-blocked qualification. Earlier exploratory failures remain in the ledger and
-transcripts, including the two untouched-current arm64 failures.
+blocked qualification. Two earlier exploratory runs also failed on arm64
+without instrumentation.
 
 The new Objective-C tools compile against actual SDK headers on both
 architectures with `-Wall -Wextra -Werror`, without debug information. Only the
@@ -127,9 +125,7 @@ encodings, on both architectures. Existing runtime ABI handling is untouched.
 The locked offline package-aware matrix uses a task-scoped compatible cache
 clone, two Cargo jobs, no incremental output and debug information disabled in
 dev/test/release profiles. Heavy phases run sequentially within this task and
-stop if free disk falls below 15 GiB. No shared build cache, global configuration or
-another owner's build gate is modified. Detailed matrix results and remaining
-baseline diagnostics are recorded in the ledger.
+stop if free disk falls below 15 GiB.
 
 The matrix completes all 99 phases, with 98 passes. Workspace all-target tests,
 build, strict Clippy, release build and strict no-dependency rustdoc pass, as do
@@ -138,7 +134,7 @@ suites. Workspace tests pass 3,462 cases with five existing ignores; doctests
 pass eleven with eight existing ignores. Optional WGPU all-feature strict
 Clippy fails. A separate unchanged #811 export produces the exact same 29
 normalized diagnostic records across eleven unchanged files with the same
-compiler, flags and scoped target. See [baseline-comparison.json](baseline-comparison.json).
+compiler, flags and scoped target.
 No renderer fix or lint suppression is included. Minimum measured matrix disk
 headroom is 35.9 GiB. These native checks do not establish browser execution or
 Python extension packaging.
@@ -147,5 +143,4 @@ Presentation is independent: #811's exact host mode observed `Occluded` for all
 nine actual surfaces on each architecture. This follow-up does not rerun or
 claim successful Metal presentation. Physical input, IME delivery, Retina,
 visible materials, physical Intel and production adoption remain open. The
-accessibility owner work in #605 and rendering work remain independent. No
-commit, push or public issue edit is made by this validation.
+accessibility owner work in #605 and rendering work remain independent.

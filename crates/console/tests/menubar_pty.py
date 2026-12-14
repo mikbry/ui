@@ -183,8 +183,16 @@ def main(binary):
         step(session, b"\r", "[v View]", "> Zoom in")
         assert session.transcript.count(b"Menu 3, item 0") == 1
         step(session, b"\r", "[> View]", absent=("> Zoom in",))
+
+        # Match the grouped DOM preview's Edit → Redo selection. A disabled
+        # trigger must leave the open menu and its command indices intact.
+        step(session, click(session, "Edit"), "[v Edit]", "> Undo", "Redo")
+        step(session, click(session, "(Share)"), "[v Edit]", "> Undo", absent=("Copy link",))
+        step(session, click(session, "Redo"), "[> Edit]", absent=("> Undo",))
         finish(session)
         assert session.transcript.count(b"Menu 3, item 0") == 2
+        assert session.transcript.count(b"Menu 1, item 1") == 1
+        assert session.transcript.count(b"Menu ") == 4
     finally:
         session.close()
     print("PASS: grouped Menubar navigation, disabled states, selection, Escape, resize clipping and terminal restoration")

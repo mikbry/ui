@@ -40,11 +40,6 @@ its earlier successful captures remain historical evidence only.
 | Acquired texture extent | Unavailable (`Occluded`) | Unavailable (`Occluded`) |
 | `inLiveResize` | false | false |
 
-Runtime transcripts: [arm64](arm64-blocked.txt),
-[Rosetta](intel-rosetta-blocked.txt),
-[unchanged first-frame baseline](first-frame-baseline-blocked.txt), and
-[explicit Retina requirement failure](retina-unavailable.txt).
-
 Both available screens report scale 1. `--require-retina` fails explicitly
 with `Retina backing required`; no synthetic scale is used. Physical Intel
 hardware and older macOS were unavailable. Rosetta identifies itself with
@@ -94,8 +89,8 @@ is included.
 
 ## Local regression checks
 
-The [phase record](validation.txt) records commands and outcomes. Native
-presentation blockers are separate from regression checks. Tests use an
+Keep any captured output under `target/676-resize/`. Native presentation
+blockers are separate from regression checks. Tests use an
 isolated worktree-local build target, one Cargo job, disabled incremental
 compilation and dev/test debug output, the installed rustup toolchain and
 Command Line Tools linker/SDK. No shared caches were removed and no global configuration was changed.
