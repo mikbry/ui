@@ -746,6 +746,8 @@ pub enum Line {
     },
     Spacer,
     Button(usize),
+    /// Adjacent buttons share a row, with None for a decorative divider.
+    ButtonGroup(Vec<Option<usize>>),
     MenuListItem(usize),
     /// The trigger row, with a cursor index only when a trigger is enabled.
     Menubar {
@@ -1422,6 +1424,9 @@ fn walk_children(
                     stats,
                     row_style,
                 );
+                if props.button_group.is_some() && !node.resolved.flex_column {
+                    join_buttons(layout, start, selectables, stats.term_width);
+                }
                 if props.aspect_ratio.is_some() {
                     // Reuse the shared engine, including ancestor width,
                     // padding, max-width and row shrink. Existing wrappers
@@ -2182,6 +2187,12 @@ impl Line {
             | Self::Tabs(i)
             | Self::Select(i)
             | Self::Textarea(i, _) => i,
+            Self::ButtonGroup(items) => {
+                for index in items.iter_mut().flatten() {
+                    *index = remap(*index);
+                }
+                return;
+            }
             Self::ResizeRow(row) => {
                 row.remap(remap);
                 return;
@@ -2189,6 +2200,34 @@ impl Line {
             _ => return,
         };
         *index = remap(*index);
+    }
+}
+
+/// Keep the usual stacked Button lines when a narrow terminal would
+/// otherwise clip a focusable control. Preserve the ordinary selectables.
+fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable], width: usize) {
+    let mut items = Vec::new();
+    let mut columns = 4; // Button row indent
+    for line in &layout[start..] {
+        let line = match line {
+            Line::Dimmed(inner) => inner.as_ref(),
+            other => other,
+        };
+        match line {
+            Line::Button(i) => {
+                columns += crate::terminal_text::column_width(selectables[*i].label()) + 4;
+                items.push(Some(*i));
+            }
+            Line::Separator => {
+                columns += 1;
+                items.push(None);
+            }
+            _ => return,
+        }
+    }
+    if columns <= width && items.len() > 1 {
+        layout.truncate(start);
+        layout.push(Line::ButtonGroup(items));
     }
 }
 
@@ -4223,6 +4262,62 @@ mod tests {
             width: 200,
             height: 100
         }));
+    }
+
+    #[test]
+    fn button_group_remaps_each_action_in_a_scroll_area_and_stacks_when_narrow() {
+        use mikui_core::components::{ButtonGroup, ButtonGroupOrientation, ScrollArea};
+        let app = Mikui::new().child(Button::new("Outside")).child(
+            ScrollArea::new()
+                .child(
+                    ButtonGroup::new()
+                        .child(Button::new("Go").on_press(|| {}))
+                        .separator()
+                        .child(Button::new("Stop").disabled(true).on_press(|| {})),
+                )
+                .child(
+                    ButtonGroup::new()
+                        .orientation(ButtonGroupOrientation::Vertical)
+                        .child(Button::new("Up"))
+                        .child(Button::new("Down")),
+                ),
+        );
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+        assert_eq!(
+            &layout[..4],
+            &[
+                Line::Button(0),
+                Line::ButtonGroup(vec![Some(1), None, Some(2)]),
+                Line::Button(3),
+                Line::Button(4)
+            ]
+        );
+        assert_eq!(selectables.len(), 5);
+        assert_eq!(selectables[1].label(), "Go");
+        assert!(selectables[1].on_activate().is_some());
+        assert_eq!(selectables[2].label(), "Stop");
+        assert!(selectables[2].on_activate().is_none());
+        layout.clear();
+        selectables.clear();
+        walk_tree_with_width(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            12,
+        );
+        assert_eq!(
+            &layout[1..4],
+            &[Line::Button(1), Line::Separator, Line::Button(2)]
+        );
     }
 
     #[test]

@@ -1,3 +1,5 @@
+#[path = "../../shadcn-parity/src/button_group.rs"]
+mod button_group;
 #[cfg(feature = "web")]
 mod combobox;
 pub mod data_table;
@@ -24,6 +26,20 @@ fn text_field_examples() -> View {
     #[cfg(feature = "web")]
     let fields = fields.child(combobox::example());
     fields
+}
+
+fn button_group_preview() -> Card {
+    Card::new().class("p-6").child(
+        View::new()
+            .class("flex flex-col gap-4")
+            .child(Text::new("Button Group").variant(TextVariant::Heading2))
+            .child(button_group::preview(|name| {
+                #[cfg(feature = "web")]
+                web_sys::console::log_1(&format!("Button Group: {name}").into());
+                #[cfg(not(feature = "web"))]
+                println!("Button Group: {name}");
+            })),
+    )
 }
 
 trait ShowcasePreviews {
@@ -270,6 +286,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .child(button_group_preview())
                                 .child(
                                     // Text field showcase section (#312) — promoted from
                                     // mikui-wgpu's wgpu-local chrome into the shared contract,

@@ -102,6 +102,9 @@ use winit::keyboard::{Key, KeyCode, PhysicalKey};
 pub(crate) mod menubar;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_button_group_tests.rs"]
+mod button_group_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_menu_list_tests.rs"]
 mod menu_list_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
