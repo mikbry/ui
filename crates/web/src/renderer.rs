@@ -79,9 +79,41 @@ impl WebRenderer {
         &self.root
     }
 
+    /// Clear the current light-DOM children. The root's own shadow tree and
+    /// new siblings mounted by synchronous host callbacks stay live.
     pub fn clear(&self) {
-        crate::render::dispose_windowed_collections(&self.root);
-        self.root.set_inner_html("");
+        let children = self.root.child_nodes();
+        let snapshot: Vec<_> = (0..children.length())
+            .filter_map(|i| children.item(i))
+            .collect();
+        for child in snapshot {
+            let element = child.dyn_ref::<Element>();
+            let still_here = || child.parent_element().as_ref() == Some(&self.root);
+            // An earlier sibling's blur may have moved this child. Returning
+            // focus during disposal can move it again before removeChild.
+            if still_here() {
+                if let Some(element) = element {
+                    crate::render::dispose_windowed_collections(element);
+                }
+                if still_here() {
+                    let _ = self.root.remove_child(&child);
+                }
+            }
+            // Retire mounts created during removal, including when a callback
+            // detached the child itself. Leave reparented live trees alone.
+            if let Some(element) = element.filter(|el| !el.is_connected()) {
+                crate::render::dispose_windowed_collections(element);
+            }
+        }
+    }
+
+    /// An explicit replacement owns the whole light DOM, including any
+    /// intervening mount created by a focus-return handler during disposal.
+    pub(crate) fn clear_for_mount(&self) {
+        self.clear();
+        while self.root.has_child_nodes() {
+            self.clear();
+        }
     }
 
     pub fn append_child(&self, child: &Element) -> Result<(), JsValue> {

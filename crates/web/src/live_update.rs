@@ -8,6 +8,7 @@
 //! (#597) keep their contracts.
 
 use crate::render::{NativeCheckbox, NativeTextField};
+use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
 use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,7 @@ pub(crate) struct DomTargets {
     text_fields: HashMap<NodeId, Rc<NativeTextField>>,
     checkboxes: HashMap<NodeId, CheckboxTarget>,
     checkbox_owner: Option<CheckboxOwner>,
+    toasts: HashMap<NodeId, Weak<OnceCell<WebToastStack>>>,
 }
 
 // Filled when the initial render becomes a mount. Listeners hold a weak
@@ -97,14 +99,15 @@ fn check_native_control_ancestry(tree: &AppTree, target: NodeId) -> Result<(), D
         .parent;
     while let Some(id) = current {
         let node = tree.get(id).ok_or(DomUpdateError::MissingNode(id))?;
-        // Custom siblings can project into following Views. A checkbox is a
-        // leaf native input and owns no sibling projection.
+        // Most Custom siblings can project into following Views. Checkboxes
+        // and Toast viewports only manage their own elements.
         if !matches!(
             &node.kind,
             NodeKind::Root | NodeKind::View(mikui_runtime::ViewProps { aspect_ratio: None })
         ) || node.children.iter().any(|child| {
             matches!(tree.get(*child).map(|node| &node.kind),
-                    Some(NodeKind::Custom { type_name, .. }) if type_name != "checkbox")
+                    Some(NodeKind::Custom { type_name, .. })
+                        if type_name != "checkbox" && type_name != ToastViewport::TYPE_NAME)
         }) {
             return Err(DomUpdateError::UnsupportedScope(id));
         }
@@ -168,6 +171,20 @@ pub(crate) fn record_node(owner: &Rc<RefCell<AppTree>>, id: NodeId, element: &El
             }
         }
     });
+}
+
+pub(crate) fn record_toast(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+) -> Option<Rc<OnceCell<WebToastStack>>> {
+    DOM_TARGETS.with_borrow_mut(|targets| {
+        let capture = targets
+            .as_mut()
+            .filter(|capture| capture.retain_controls && Rc::ptr_eq(&capture.owner, owner))?;
+        let slot = Rc::new(OnceCell::new());
+        capture.targets.toasts.insert(id, Rc::downgrade(&slot));
+        Some(slot)
+    })
 }
 
 pub(crate) fn record_button(
@@ -402,6 +419,42 @@ impl DomMount {
     /// Read the mounted tree, including generational IDs for update targets.
     pub fn tree(&self) -> Ref<'_, AppTree> {
         self.owner.borrow()
+    }
+
+    /// Start the bounded host for a rendered [`ToastViewport`] once. Supply a
+    /// connected, focusable control outside the viewport for focus recovery.
+    /// The mount owns the rows, announcer and timeout. Clone the returned
+    /// handle to share it with host callbacks. Dropping or replacing the mount
+    /// invalidates all handles, even if a new tree reuses the same node ID.
+    pub fn bind_toast_viewport(
+        &self,
+        id: NodeId,
+        focus_return: web_sys::HtmlElement,
+    ) -> Result<WebToastViewport, JsValue> {
+        let tree = self.tree();
+        self.dom.check_surface(tree.root())?;
+        let placement = ToastViewport::placement(&tree, id)
+            .ok_or_else(|| JsValue::from_str("Expected a live ToastViewport"))?;
+        let targets = self.dom.targets.borrow();
+        let slot = targets
+            .toasts
+            .get(&id)
+            .and_then(Weak::upgrade)
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        let parent = targets
+            .nodes
+            .get(&id)
+            .filter(|el| self.root().contains(Some(el)))
+            .ok_or(DomUpdateError::StaleBinding(id))?;
+        if !focus_return.is_connected()
+            || focus_return.owner_document() != parent.owner_document()
+            || parent.contains(Some(&focus_return))
+        {
+            return Err(JsValue::from_str(
+                "Expected a connected external Toast return control",
+            ));
+        }
+        WebToastViewport::bind(&slot, parent, placement, focus_return)
     }
 
     /// Change plain leaf Text content in the tree and its existing DOM element.
@@ -756,9 +809,9 @@ impl DomMount {
     /// Pass its complete Custom props object (e.g. cloned from `tree()`). Only
     /// boolean `checked`, `indeterminate` and `disabled` may differ. The HTML
     /// id, actions, extra props, class and shape retain their original contract.
-    /// This supports ordinary Root/View ancestry. Other Custom siblings are
-    /// treated as potential projections. Original bindings validate even for
-    /// equal state.
+    /// This supports ordinary Root/View ancestry. Custom siblings other than
+    /// Checkbox and ToastViewport are treated as potential projections.
+    /// Original bindings validate even for equal state.
     ///
     /// Host updates preserve the native input and label association and do not
     /// dispatch change callbacks. Disabling a focused input follows native
@@ -1235,6 +1288,8 @@ impl Drop for DomMount {
         if self.dispose_on_drop {
             crate::render::dispose_windowed_collections(&self.dom.wrapper);
             self.dom.wrapper.remove();
+            // A blur handler may have mounted inside the departing wrapper.
+            crate::render::dispose_windowed_collections(&self.dom.wrapper);
         }
     }
 }
@@ -1508,6 +1563,15 @@ fn restore_attribute(element: &Element, name: &str, value: Option<&str>) {
             None => element.remove_attribute_ns(None, name),
         };
     }
+}
+
+/// Resolve focus through open roots and any closed roots enclosing this mount.
+pub(crate) fn focused_element(element: &Element) -> Option<Element> {
+    let document = element.owner_document()?;
+    if !element.is_connected() {
+        return document.active_element();
+    }
+    active_element(&document, &shadow_ancestry(element))
 }
 
 fn shadow_ancestry(element: &Element) -> Vec<ShadowRoot> {

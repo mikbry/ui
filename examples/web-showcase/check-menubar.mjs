@@ -94,12 +94,12 @@ export async function checkMenubar({ evaluate, send, origin }) {
   assert(await active('before'), 'Shift-Tab leaves an open menubar');
   assert.equal(await openCount(), 0);
 
-  // Keyboard focus can scroll the grouped showcase. Center the bar again
-  // and let the scroll reach the compositor before sending viewport input.
-  await evaluate(`(async () => {
-    bar.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  // Let scrolling reach the compositor before sending viewport input.
+  const center = expression => evaluate(`(async () => {
+    (${expression}).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   })()`);
+  await center('bar');
   await pointer('triggers[0]');
   assert.equal(await openCount(), 0, 'hover does not open a closed bar');
   await pointer('triggers[0]', true);
@@ -137,4 +137,22 @@ export async function checkMenubar({ evaluate, send, origin }) {
   await evaluate('before.focus()');
   assert.equal(await openCount(), 0, 'focus leaving the bar dismisses without stealing it');
   assert(await active('before'));
+
+  // The Toast popover stays in the top layer while the catalogue scrolls.
+  // Its outside press must both close the menu and reach the Toast control.
+  const show = 'document.querySelector("#toast-show")';
+  await center(show);
+  await pointer(show, true);
+  await center('bar');
+  await pointer('triggers[0]', true);
+  assert(await open(0));
+  const minimise = 'document.querySelector("#toast-example li button:nth-of-type(2)")';
+  await pointer(minimise, true);
+  assert(await evaluate(`lastClick.isTrusted && lastClick.target === ${minimise}`));
+  assert.equal(await openCount(), 0, 'Toast press dismisses the Menubar');
+  assert(await active(minimise));
+  assert.equal(await evaluate(`${minimise}.textContent`), 'Restore');
+  await key('Escape');
+  assert(await active(show), 'Toast dismissal returns focus to its own trigger');
+  assert.equal((await evaluate('commands')).length, 2);
 }

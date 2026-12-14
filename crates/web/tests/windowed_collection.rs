@@ -171,6 +171,30 @@ fn issue_275_dispose_releases_nested_tables_before_the_first_resize_callback() {
     assert!(weak.upgrade().is_none());
 }
 
+#[wasm_bindgen_test]
+fn detached_shadow_host_releases_collection_and_table_subscriptions() {
+    use web_sys::{ShadowRootInit, ShadowRootMode};
+
+    let core = Mikui::new()
+        .child(ScrollArea::windowed(
+            4,
+            NonZeroU32::new(32).unwrap(),
+            |_| Text::new("Row"),
+        ))
+        .child(Table::new().row(TableRow::new().cell(TableCell::text("Cell"))));
+    let (wrapper, owner) = mount_windowed(core);
+    let host = document().create_element("div").unwrap();
+    let shadow = host
+        .attach_shadow(&ShadowRootInit::new(ShadowRootMode::Closed))
+        .unwrap();
+    shadow.append_child(&wrapper).unwrap();
+    let weak = Rc::downgrade(&owner);
+    drop(owner);
+    assert!(weak.upgrade().is_some());
+    dispose_windowed_collections(&host);
+    assert!(weak.upgrade().is_none());
+}
+
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn issue_275_mount_radios() -> web_sys::Element {
     let core = Mikui::new().child(

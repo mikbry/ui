@@ -58,6 +58,26 @@ body {
   background: var(--background);
 }
 
+#toast-example li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 10%);
+}
+
+#toast-example li p {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+#toast-example li button {
+  padding-inline: .5rem;
+}
+
+#toast-example li button:disabled {
+  color: var(--muted-foreground);
+}
+
 /* Component classes */
 * {
   .btn {

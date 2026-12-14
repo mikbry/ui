@@ -89,6 +89,12 @@ async function run() {
     await send('Emulation.setDeviceMetricsOverride', {
       width: 1200, height: 900, deviceScaleFactor: 1, mobile: false,
     });
+    if (process.argv.includes('--toast')) {
+      const { checkToast } = await import('./check-toast.mjs');
+      await checkToast({ send, evaluate, origin });
+      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+      return;
+    }
     // Register before the showcase constructs its own window capture listeners.
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `
       window.addEventListener('gotpointercapture', event => {

@@ -17,6 +17,59 @@ the host overlay stack and retains dismissal gestures through controlled reentry
 The [standalone fixture](../../examples/dialog-dom/README.md) includes the Chrome
 keyboard/pointer harness and documents the bounded scope and validation status.
 
+## Retained Toast viewport (#597)
+
+Add the shared `ToastViewport` to an ordinary DOM tree. Bind its node ID once
+after mounting, with a connected, focusable return control outside the list.
+Keep the mount alive and push from a later event so assistive technology can
+observe the initially empty live log.
+
+```rust
+use mikui_web::{DomMount, Mikui, toast::{ToastPlacement, ToastViewport, WebToastViewport}};
+
+fn notifications(button: web_sys::HtmlElement)
+    -> Result<(DomMount, WebToastViewport), wasm_bindgen::JsValue>
+{
+    let mount = Mikui::new()?
+        .child(ToastViewport::new(ToastPlacement::BottomRight))
+        .mount()?;
+    let id = {
+        let tree = mount.tree();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    let toasts = mount.bind_toast_viewport(id, button)?;
+    Ok((mount, toasts))
+}
+```
+
+`push(variant, message, lifetime)` returns a stable ID for `apply(ToastTarget)`.
+Use `None` for persistent rows or `Some(Duration)` for a monotonic deadline.
+The host schedules one timeout for the earliest deadline and sleeps when none
+remain. Read and minimise actions preserve deadlines. The newest three entries
+appear at the selected corner. The ninth active entry dismisses the oldest
+through the shared stack. `stack()` returns a snapshot including history.
+
+The list uses a manual HTML popover to stay in the selected viewport corner
+even inside a transformed or clipped container. It remains a DOM descendant
+of the mount, preserving local styles and Tab order.
+
+New messages leave focus in place. Escape dismisses the focused row.
+Removing that row focuses a surviving Dismiss button or the return control,
+including when the viewport lives inside an open or closed shadow root.
+A blur handler can inspect the stack, push another notification, redirect
+focus or drop the mount. The owner reconciles any changes after blur returns.
+A separate polite log announces unread additions in push order. Dropping
+or replacing the mount releases the timer, listeners, rows and log, and
+invalidates cloned handles. `WebRenderer::clear` retires mounts inside departing
+light-DOM children, including mounts created during blur and those inside nested
+open or closed shadow roots. Reattaching the host cannot revive them. Mounts in
+the renderer root's own shadow tree stay live, including those in children
+moved there by a blur handler during clear. New mounts at the root also survive
+clear. An explicit `Mikui::mount` replaces all light-DOM children.
+
+The [grouped showcase](../../examples/web-showcase/README.md)
+uses `Mikui::new_in` to give this example an independent mount surface.
+
 ## Owned Dropdown action menu (#597)
 
 `dropdown::WebDropdown` mounts the shared headless Dropdown through #271's
