@@ -6,6 +6,8 @@ use mikui_native::appkit::{
 };
 use winit::dpi::PhysicalSize;
 
+#[cfg(feature = "game")]
+mod gamepad;
 mod overlay;
 
 fn theme(high_contrast: bool) -> WgpuTheme {
@@ -41,6 +43,8 @@ pub(super) fn run(mut app: HostApp) -> Result<(), Box<dyn std::error::Error>> {
         attachment: AccessibilityAttachment::attach(&window)
             .ok_or("HUD accessibility attachment unavailable")?,
         mount: overlay::Mount::default(),
+        #[cfg(feature = "game")]
+        gamepads: gamepad::Gamepads::default(),
         gpu: None,
         metrics: None,
         zoom: ui_scale(std::env::var("MIKUI_UI_SCALE").ok().as_deref()),
@@ -63,6 +67,8 @@ struct Host<'w> {
     input: AppKitInputSession<'w>,
     attachment: AccessibilityAttachment<'w>,
     mount: overlay::Mount,
+    #[cfg(feature = "game")]
+    gamepads: gamepad::Gamepads,
     gpu: Option<Gpu<'w>>,
     metrics: Option<WindowMetrics>,
     zoom: f64,
@@ -81,6 +87,11 @@ impl Host<'_> {
             self.app.window_focused = true;
             self.window.request_redraw();
         }
+        #[cfg(feature = "game")]
+        self.gamepads.set_active(
+            self.input.is_active() && !self.window.is_occluded(),
+            std::time::SystemTime::now(),
+        );
         match event {
             AppKitEvent::BeforeDispatch(event) => {
                 let Some(snapshot) = event.snapshot(&self.input) else {
@@ -127,10 +138,18 @@ impl Host<'_> {
                 #[cfg(feature = "game")]
                 while let Some(event) = self.app.gamepad.as_mut().and_then(gilrs::Gilrs::next_event)
                 {
-                    self.change(|app| {
-                        app.handle_gamepad_event(event.id.into(), event.event, Instant::now())
-                    });
-                    if self.window.is_closed() {
+                    if self.gamepads.dispatch(
+                        &mut self.app,
+                        event.id.into(),
+                        event.event,
+                        event.time,
+                        |app| {
+                            self.attachment.invalidate_between_frames();
+                            self.mount.changed(app);
+                            self.window.request_redraw();
+                        },
+                    ) {
+                        self.window.close();
                         return;
                     }
                 }

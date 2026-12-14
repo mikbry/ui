@@ -19,6 +19,21 @@ fn active(app: &HostApp) -> Option<(&'static str, &MenuList)> {
     }
 }
 
+/// The controller can change a menu's values without moving its focus.
+#[cfg(feature = "game")]
+pub(super) fn menu_state(app: &HostApp) -> impl PartialEq {
+    active(app).map(|(_, menu)| {
+        let hud = &app.hud;
+        (
+            hud.overlay,
+            menu.selected_index(),
+            hud.mute,
+            hud.volume,
+            hud.quality,
+        )
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Mount {
     last_id: u64,
@@ -231,6 +246,74 @@ mod tests {
         assert_ne!(pause.focus, Some(settings));
         assert!(!mount.dispatch(&mut app, settings, Action::Press));
         assert_eq!(app.hud.overlay, OverlayState::Open);
+    }
+
+    #[cfg(feature = "game")]
+    #[test]
+    fn ignored_gamepad_events_preserve_queued_ax_but_navigation_supersedes_it() {
+        use gilrs::{Axis, Button, EventType};
+        use std::time::UNIX_EPOCH;
+
+        let mut app = HostApp::new();
+        let mut mount = Mount::default();
+        let mut pads = gamepad::Gamepads::default();
+        let code = Button::South.to_nec().unwrap();
+        let tilt = |y| EventType::AxisChanged(Axis::LeftStickY, y, code);
+        let now = UNIX_EPOCH + Duration::from_secs(1);
+        pads.set_active(true, UNIX_EPOCH);
+        key_down(&mut app, 53);
+        let settings = draw(&mut app, &mut mount).nodes[2].id;
+
+        // Model the attachment's single pending slot and between-frame
+        // invalidation. The same live row must accept both Focus and Press.
+        for action in [Action::Focus, Action::Press] {
+            let mut pending = Some((settings, action));
+            for event in [
+                EventType::ButtonReleased(Button::South, code),
+                EventType::ButtonRepeated(Button::South, code),
+                EventType::ButtonChanged(Button::South, 1.0, code),
+                EventType::ButtonPressed(Button::North, code),
+                EventType::AxisChanged(Axis::LeftStickX, 1.0, code),
+                tilt(0.2),
+                EventType::Disconnected,
+                EventType::Connected,
+            ] {
+                assert!(!pads.dispatch(&mut app, 0, event, now, |app| {
+                    pending = None;
+                    mount.changed(app);
+                }));
+            }
+            let (id, action) = pending.take().unwrap();
+            assert!(!mount.dispatch(&mut app, id, action));
+            let tree = draw(&mut app, &mut mount);
+            match action {
+                Action::Focus => assert_eq!(tree.focus, Some(settings)),
+                Action::Press => assert_eq!(tree.focus, Some(tree.nodes[1].id)),
+            }
+        }
+        assert_eq!(app.hud.overlay, OverlayState::Settings);
+
+        // The target stays enabled and mounted, even after moving away
+        // and back. Route and ID validation alone cannot reject this press.
+        let audio = draw(&mut app, &mut mount).nodes[1].id;
+        let mut pending = Some((audio, Action::Press));
+        for event in [tilt(-0.9), tilt(0.9)] {
+            assert!(!pads.dispatch(&mut app, 0, event, now, |app| {
+                pending = None;
+                mount.changed(app);
+            }));
+        }
+        assert!(pending.is_none());
+        assert_eq!(draw(&mut app, &mut mount).focus, Some(audio));
+        assert!(!app.hud.mute);
+
+        // A value change also expires a queued press on the very same row.
+        let mut pending = Some((audio, Action::Press));
+        let press = EventType::ButtonPressed(Button::South, code);
+        assert!(!pads.dispatch(&mut app, 0, press, now, |_| pending = None));
+        assert!(pending.is_none());
+        assert!(app.hud.mute);
+        assert_eq!(draw(&mut app, &mut mount).focus, Some(audio));
     }
 
     #[test]

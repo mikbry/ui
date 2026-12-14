@@ -572,6 +572,13 @@ expose the current value in each button's name because each supports one
 cycle action. Muting disables Volume. Only Cancel and Quit are reachable
 during confirmation. Blur, resize and leaving a menu retire its targets.
 
+With the optional `game` feature, the AppKit host uses gilrs event times to
+ignore input from before the window became visible and key. Buffered samples
+still update held buttons and stick direction per device. Disconnect clears
+that device's state. A controller change to the active menu, focus or setting
+supersedes a queued AX action before the next draw. Releases, repeats and
+unrelated axes leave the action queued.
+
 The Field guide and Call sign launch buttons belong to Pause. Their inner
 screens and the composed menu demo are outside these three routes. Opening
 one clears the underlying controls. Escape returns to the previous scope.

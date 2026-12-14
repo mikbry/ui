@@ -2510,14 +2510,7 @@ impl HostApp {
 
     #[cfg(feature = "game")]
     fn handle_gamepad_button(&mut self, button: gilrs::Button, now: Instant) -> bool {
-        let intent = match button {
-            gilrs::Button::Start | gilrs::Button::East => NavigationIntent::Back,
-            gilrs::Button::South => NavigationIntent::Activate,
-            gilrs::Button::DPadUp => NavigationIntent::Previous,
-            gilrs::Button::DPadDown => NavigationIntent::Next,
-            _ => return false,
-        };
-        self.handle_intent(intent, now)
+        controller::button_intent(button).is_some_and(|intent| self.handle_intent(intent, now))
     }
 
     /// The actual gilrs polling boundary. IDs are context-local numeric keys;
