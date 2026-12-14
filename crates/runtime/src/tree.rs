@@ -467,7 +467,7 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    pub(crate) node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
+    node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -514,27 +514,48 @@ struct Slot {
 /// Application payloads whose destructors can re-enter a retained tree.
 /// Keep this owner outside the mutable borrow. Nested operations use the
 /// outer scope, so consuming a temporary builder cannot end it early.
-#[doc(hidden)]
+///
+/// For a retained tree, acquire the owner through [`Self::with_borrow`].
+/// A temporary retirement owner created inside an existing mutable borrow
+/// would release captures too early.
+///
+/// ```
+/// use mikui_runtime::{AppTree, WindowedRows, tree::Retired};
+/// use std::{cell::RefCell, num::NonZeroU32};
+///
+/// let mut tree = AppTree::new();
+/// let area = tree.push_scroll_area(tree.root(), "").unwrap();
+/// let rows = WindowedRows { count: 100, row_height: NonZeroU32::MIN };
+/// tree.install_windowed_rows(area, rows, |_, _, _| Ok(()));
+/// let owner = RefCell::new(tree);
+/// Retired::with_borrow(&owner, |tree, retired| {
+///     retired.scope(tree).sync_windowed_rows(area, 0..5)
+/// }).unwrap();
+/// assert_eq!(owner.borrow().mounted_windowed_rows(area).len(), 5);
+/// ```
 #[derive(Default)]
 pub struct Retired(Vec<Box<dyn std::any::Any>>);
 
 /// A tree whose discarded callbacks have an explicit retirement owner.
-#[doc(hidden)]
+/// Created by [`Retired::scope`].
 pub struct TreeScope<'a> {
     tree: &'a mut AppTree,
     owner: Option<&'a mut Retired>,
 }
+
 impl std::ops::Deref for TreeScope<'_> {
     type Target = AppTree;
     fn deref(&self) -> &AppTree {
         self.tree
     }
 }
+
 impl std::ops::DerefMut for TreeScope<'_> {
     fn deref_mut(&mut self) -> &mut AppTree {
         self.tree
     }
 }
+
 impl Drop for TreeScope<'_> {
     fn drop(&mut self) {
         if let Some(owner) = self.owner.take() {

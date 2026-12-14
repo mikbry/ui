@@ -1933,6 +1933,9 @@ pub(crate) fn walk_app_tree_cached_with_preedit(
 }
 
 /// Walk and reconcile lazy collections against the current scroll viewports.
+/// When the tree is retained in a `RefCell`, use
+/// [`mikui_runtime::tree::Retired::with_borrow`] and pass the scoped tree
+/// so discarded row handlers can re-enter the owner after the walk.
 pub fn walk_app_tree_windowed(
     tree: &mut AppTree,
     registry: &WgpuRendererRegistry,

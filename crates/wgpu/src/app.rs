@@ -2047,7 +2047,7 @@ impl WgpuApp {
                 let mut out = if let Some(out) = shaped_walk {
                     out
                 } else {
-                    match walk_app_tree_windowed_with_snapshot(
+                    let walk = walk_app_tree_windowed_with_snapshot(
                         &mut retired.scope(core_ref.tree_mut()),
                         registry,
                         &options,
@@ -2064,7 +2064,8 @@ impl WgpuApp {
                         },
                         WalkPaint { preedit, menubars },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
-                    ) {
+                    );
+                    match walk {
                         Ok((out, _stats)) => out,
                         Err(err) => {
                             // Layout may have retired rows before a later failure.
@@ -3947,6 +3948,10 @@ impl WgpuApp {
             }
             let next = gap.next_retained(&core, width);
             let Some(mut target) = next else { continue };
+            // A probe destructor can remove the collection before we park it.
+            if core.borrow().tree().windowed_rows(gap.area).is_none() {
+                continue;
+            }
             let original_offsets = self.scroll_offsets.clone();
             core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
             let focus = loop {
