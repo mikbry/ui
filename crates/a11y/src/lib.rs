@@ -7,7 +7,7 @@
 //! two substrates that already exist for other reasons:
 //!
 //! - [`mikui_runtime::semantics`] — role/accessible-name/description/
-//!   disabled/action metadata, derived from a node's `kind` alone (no
+//!   disabled/action metadata from each node and its Field composition (no
 //!   geometry).
 //! - [`mikui_layout::LayoutResult`] — computed border-box rects, and (per
 //!   ADR 0014) the omission of hidden/overlay subtrees from layout
@@ -49,7 +49,7 @@ use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot, NodeId,
+    tree_access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot, NodeId,
     NodeKind, TextVariant,
 };
 
@@ -160,6 +160,11 @@ impl AccessTree {
             }
             true
         });
+        self.fields.retain(|owner, field| {
+            field.labelled_by = field.labelled_by.filter(|id| self.nodes.contains_key(id));
+            field.described_by.retain(|id| self.nodes.contains_key(id));
+            self.nodes.contains_key(owner)
+        });
     }
 }
 
@@ -252,13 +257,13 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
     let children = &out.nodes[&root].children;
     let content = children
         .iter()
-        .find(|&&id| tree.get(id).unwrap().field == Some(FieldSlot::Content));
+        .find(|&&id| tree.field_slot(id) == Some(FieldSlot::Content));
     let parts = children
         .iter()
         .chain(content.into_iter().flat_map(|id| &out.nodes[id].children));
     for &id in parts {
         let part = &out.nodes[&id];
-        match tree.get(id).unwrap().field {
+        match tree.field_slot(id) {
             Some(FieldSlot::Legend { .. } | FieldSlot::Label) => label = Some(id),
             Some(FieldSlot::Control) => control = Some(id),
             Some(FieldSlot::Description) => {
@@ -267,8 +272,14 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
             }
             Some(FieldSlot::Error) => {
                 described_by.push(id);
+                let messages = match part.children.as_slice() {
+                    [list] if tree.field_slot(*list) == Some(FieldSlot::ErrorList) => {
+                        &out.nodes[list].children
+                    }
+                    _ => &part.children,
+                };
                 description.extend(
-                    part.children
+                    messages
                         .iter()
                         .filter_map(|msg| out.nodes[msg].name.as_deref()),
                 );
@@ -321,7 +332,7 @@ fn visit(
     let Some(node) = tree.get(id) else {
         return false;
     };
-    let semantics = access_semantics(node);
+    let semantics = tree_access_semantics(tree, node);
     let focus_order = if semantics.focusable {
         let order = *focus_counter;
         *focus_counter += 1;
@@ -359,7 +370,7 @@ fn visit(
         .expect("just inserted above")
         .children = children;
     if matches!(
-        node.field,
+        tree.field_slot(node.id),
         Some(FieldSlot::Set { .. } | FieldSlot::Field { .. })
     ) {
         associate_field_parts(tree, out, id);

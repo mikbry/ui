@@ -247,8 +247,10 @@ from ordinary views, labels, text, separators and controls. As in the
 [pinned demo](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/field-demo.tsx),
 each Field wraps a control. Use `TextField`, `Textarea`, `Select`, `RadioGroup`
 or `Checkbox`. The control keeps its own state and callbacks. An explicit
-control ID is preserved. Otherwise the Field generates one. Disabling a set
-disables its descendants. Distinct nonblank errors appear in order and mark
+control ID is preserved. Generated IDs are deterministic within a tree.
+The DOM assigns unique IDs to generated pairs across independent mounts.
+A disabled Field or FieldSet keeps its controls disabled through live state
+updates. Distinct nonblank errors appear in order and mark
 the control invalid. The application supplies the validation messages.
 
 The [Profile example](../showcase-common/src/field.rs) stacks the Display
@@ -271,11 +273,14 @@ Bio, Language, Visibility and Weekly digest.
   Use Page Up and Page Down on short terminals. Up and Down move between
   controls. Enter edits Bio, Enter inserts a newline, and Escape ends editing.
   Left and Right cycle choices. Space toggles Weekly digest. Console stacks
-  the rows and wraps supporting text for every orientation.
+  the rows and wraps supporting text for every orientation. A label and
+  control move to the next page together if the pair fits on a page.
+  Longer content continues across page boundaries.
 
 The [retained accessibility tree](../../crates/a11y/src/lib.rs) and
 [native snapshot](../../crates/a11y/src/native.rs) expose `field_relations`
-for projected controls and sets. The references use IDs from that snapshot.
+for projected controls and sets. Filtering a snapshot drops relations
+owned by removed controls and keeps only references to surviving nodes.
 Coverage here excludes pixel comparison, platform screen-reader verification
 and WebGPU canvas.
 

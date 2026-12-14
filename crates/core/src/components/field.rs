@@ -1,8 +1,6 @@
 //! Form composition over ordinary Views, Labels and controls. Only controls
 //! with an accessible label target on all three backends are accepted.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 pub use mikui_runtime::FieldOrientation;
 use mikui_runtime::{AppTree, ClassParseError, FieldSlot, NodeId, NodeKind, TextVariant};
 
@@ -122,7 +120,7 @@ impl Field {
 }
 
 fn mark(tree: &mut AppTree, id: NodeId, part: FieldSlot) {
-    tree.get_mut(id).expect("just inserted").field = Some(part);
+    tree.set_field_slot(id, part);
 }
 
 fn view(
@@ -136,12 +134,9 @@ fn view(
     Ok(id)
 }
 
-fn control_id(id: Option<&str>) -> String {
-    // NodeIds are local to a tree. Separate DOM mounts can share a document.
-    static NEXT: AtomicUsize = AtomicUsize::new(1);
-    id.filter(|s| !s.trim().is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("mikui-field-{}", NEXT.fetch_add(1, Ordering::Relaxed)))
+/// Deterministic within a tree, including slots reused after a live removal.
+pub fn field_id(field: NodeId) -> String {
+    format!("mikui-field-{}-{}", field.index(), field.generation())
 }
 
 impl Component for Field {}
@@ -163,13 +158,17 @@ impl LowerToTree for Field {
             FieldControl::Select(c) => c,
             FieldControl::RadioGroup(c) => c,
         };
-        let id = control_id(control.id());
         let orientation = self.orientation;
         let class = match orientation {
             FieldOrientation::Vertical => "flex flex-col gap-3",
             FieldOrientation::Horizontal | FieldOrientation::Responsive => "flex gap-3",
         };
         let field = tree.push_view(parent, class)?;
+        let supplied = control.id().filter(|s| !s.trim().is_empty());
+        let automatic_id = supplied.is_none();
+        let id = supplied
+            .map(str::to_owned)
+            .unwrap_or_else(|| field_id(field));
         // A horizontal checkbox leads its caption. Other controls follow
         // their label, with supporting text below the control.
         let mut label = Label::new(std::mem::take(&mut self.label));
@@ -199,7 +198,7 @@ impl LowerToTree for Field {
             )
         };
 
-        // Merge the inherited flags once, on the ordinary control leaf.
+        // Store effective flags on the leaf and the inherited constraint on the wrapper.
         // Selection, editing and callback ownership stay with that leaf.
         let mut disabled = self.disabled;
         let mut invalid = self.invalid || !self.errors.is_empty();
@@ -226,7 +225,8 @@ impl LowerToTree for Field {
             field,
             FieldSlot::Field {
                 orientation,
-                disabled,
+                automatic_id,
+                disabled: self.disabled,
                 invalid,
             },
         );
@@ -253,9 +253,16 @@ impl LowerToTree for Field {
         }
         if !self.errors.is_empty() {
             let error = view(tree, content, "flex flex-col gap-1", FieldSlot::Error)?;
+            // Give the list its own binding so the alert and each list item
+            // have the same direct children in the tree and in the DOM.
+            let messages = if self.errors.len() > 1 {
+                view(tree, error, "flex flex-col gap-1", FieldSlot::ErrorList)?
+            } else {
+                error
+            };
             for message in self.errors.drain(..) {
                 let text = tree.push_text(
-                    error,
+                    messages,
                     message,
                     TextVariant::Body,
                     "text-sm text-destructive",
@@ -436,7 +443,7 @@ mod tests {
         fn visit(tree: &AppTree, id: NodeId, slot: FieldSlot, ids: &mut Vec<NodeId>) {
             let node = tree.get(id).unwrap();
             assert_eq!(node.resolved.unknown_count, 0);
-            if node.field == Some(slot) {
+            if tree.field_slot(id) == Some(slot) {
                 ids.push(id);
             }
             for &child in &node.children {
@@ -490,6 +497,7 @@ mod tests {
         assert_eq!(parts(tree, FieldSlot::Separator).len(), 1);
         assert_eq!(parts(tree, FieldSlot::Description).len(), 1);
         assert_eq!(parts(tree, FieldSlot::Error).len(), 1);
+        assert_eq!(parts(tree, FieldSlot::ErrorList).len(), 1);
         let messages: Vec<_> = parts(tree, FieldSlot::Message)
             .into_iter()
             .map(|id| {
@@ -500,6 +508,81 @@ mod tests {
             })
             .collect();
         assert_eq!(messages, ["Missing @", "Missing domain"]);
+    }
+
+    #[test]
+    fn generated_labels_are_tree_local_and_slots_do_not_survive_reuse() {
+        use mikui_runtime::snapshot::TreeSnapshot;
+        let build = || {
+            Mikui::new()
+                .child(Field::new("Notify", Checkbox::new()))
+                .child(Field::new("Email", TextField::new("")))
+        };
+        let mut app = build();
+        let tree = app.tree_mut();
+        let snapshot = TreeSnapshot::of(tree).to_json();
+        assert_eq!(snapshot, TreeSnapshot::of(build().tree()).to_json());
+        assert!(!snapshot.contains("\"field\":"));
+        let id = parts(tree, FieldSlot::Control)[0];
+        let (failed, _) = tree.edit_nodes(|draft| {
+            draft.remove_node(id).unwrap();
+            Err::<(), _>(())
+        });
+        assert!(failed.is_err());
+        assert_eq!(tree.field_slot(id), Some(FieldSlot::Control));
+        tree.remove_node(id).unwrap();
+        let reused = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(id.index(), reused.index());
+        assert_eq!(tree.field_slot(reused), None);
+        assert_eq!(tree.field_slot(id), None);
+    }
+
+    #[test]
+    fn live_state_changes_preserve_inherited_disablement_without_freezing_local_state() {
+        use crate::components::{radio_group, select, textarea};
+        let group = FieldGroup::new()
+            .child(Field::new("Name", TextField::new("")))
+            .child(Field::new("Notify", Checkbox::new()))
+            .child(Field::new("Bio", Textarea::default()))
+            .child(Field::new(
+                "Language",
+                Select::new().option("EN").option("FR"),
+            ))
+            .child(Field::new(
+                "Mode",
+                RadioGroup::new().option("A").option("B"),
+            ));
+        let mut app = Mikui::new()
+            .child(FieldSet::new("Account", group).disabled(true))
+            .child(Field::new("Local", TextField::new("").disabled(true)));
+        let tree = app.tree_mut();
+        let [name, notify, bio, language, mode, local] = parts(tree, FieldSlot::Control)[..] else {
+            panic!()
+        };
+        assert!(tree.set_text_field_state(name, "Ada", 3, None, "Updated", false));
+        assert!(!tree.set_text_field_state(name, "Ada", 3, None, "Updated", false));
+        for id in [notify, bio, language, mode] {
+            let NodeKind::Custom { mut props, .. } = tree.get(id).unwrap().kind.clone() else {
+                panic!()
+            };
+            props["disabled"] = false.into();
+            props["updated"] = true.into();
+            assert!(tree.set_custom_props(id, &props));
+            assert!(!tree.set_custom_props(id, &props));
+        }
+        let before = tree.nodes().cloned().collect::<Vec<_>>();
+        for id in [name, notify, bio, language, mode] {
+            let access = mikui_runtime::access_semantics(tree.get(id).unwrap());
+            assert!(access.disabled && !access.focusable && access.actions.is_empty());
+            assert!(!tree.focus_text_field(id));
+        }
+        assert!(checkbox::activate(tree, notify).is_none());
+        assert!(!textarea::edit(tree, bio, |_| panic!()));
+        select::open(tree, language);
+        radio_group::select_next(tree, mode);
+        assert_eq!(before, tree.nodes().cloned().collect::<Vec<_>>());
+        assert!(tree.set_text_field_state(local, "", 0, None, "", false));
+        assert!(mikui_runtime::access_semantics(tree.get(local).unwrap()).focusable);
     }
 
     #[test]

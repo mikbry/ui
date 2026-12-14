@@ -9,7 +9,7 @@
 
 use crate::render::{NativeCheckbox, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
-use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
+use mikui_runtime::{diff_keyed, AppTree, DiffOp, FieldSlot, NodeId, NodeKind};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -617,6 +617,7 @@ impl DomMount {
 
     /// Change the value, placeholder and disabled state of a mounted leaf TextField.
     ///
+    /// An enclosing disabled Field or FieldSet keeps the input disabled.
     /// Newlines are removed from the value. Value changes keep the native
     /// selection offsets clamped to the replacement text, preserving direction
     /// for noncollapsed selections.
@@ -659,6 +660,7 @@ impl DomMount {
         };
         let value_changed = props.value != value;
         let placeholder_changed = props.placeholder != placeholder;
+        let disabled = disabled || tree.inherits_disabled(id);
         let disabled_changed = props.disabled != disabled;
         if !value_changed && !placeholder_changed && !disabled_changed {
             return Ok(false);
@@ -813,6 +815,7 @@ impl DomMount {
     /// Checkbox and ToastViewport are treated as potential projections.
     /// Original bindings validate even for equal state.
     ///
+    /// An enclosing disabled Field or FieldSet keeps the input disabled.
     /// Host updates preserve the native input and label association and do not
     /// dispatch change callbacks. Disabling a focused input follows native
     /// focus behavior. Runtime revisions commit after successful DOM writes.
@@ -838,6 +841,14 @@ impl DomMount {
         {
             return Err(DomUpdateError::UnsupportedCheckboxProps);
         }
+        let mut effective;
+        let props = if tree.inherits_disabled(id) && props["disabled"] == false {
+            effective = props.clone();
+            effective["disabled"] = true.into();
+            &effective
+        } else {
+            props
+        };
         if props == old {
             return Ok(false);
         }
@@ -969,7 +980,7 @@ impl DomMount {
         let mut rendered = None;
         let mut new_targets = DomTargets::default();
         let (result, retired) = tree.edit_nodes(|draft| {
-            let id = copy_insertion(&source, source_id, draft, parent);
+            let id = copy_insertion(&source, source_id, draft, parent, None);
             if let Some(before) = before {
                 let mut order = draft.get(parent).unwrap().children.clone();
                 order.pop();
@@ -1487,13 +1498,40 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
 
 // Copy a validated builder result into staged live allocation slots. Actions
 // keep the exact local callback object but receive this owner's ActionIds.
-fn copy_insertion(source: &AppTree, id: NodeId, target: &mut AppTree, parent: NodeId) -> NodeId {
+fn copy_insertion(
+    source: &AppTree,
+    id: NodeId,
+    target: &mut AppTree,
+    parent: NodeId,
+    mut automatic_field: Option<NodeId>,
+) -> NodeId {
     let node = source.get(id).expect("validated insertion");
     let new_id = target.push_view_unchecked(parent, node.class.clone());
     let mut copied = node.clone();
     copied.id = new_id;
     copied.parent = Some(parent);
     copied.children.clear();
+    // The staging tree starts at slot zero for every insertion. Rebind
+    // generated label/control pairs to the destination allocation.
+    if let Some(part) = source.field_slot(id) {
+        target.set_field_slot(new_id, part);
+        if let FieldSlot::Field { automatic_id, .. } = part {
+            automatic_field = automatic_id.then_some(new_id);
+        }
+        if let Some(field) = automatic_field {
+            use mikui_core::components::field::field_id;
+            match (&mut copied.kind, part) {
+                (NodeKind::Text(label), FieldSlot::Label) => label.for_id = Some(field_id(field)),
+                (NodeKind::TextField(input), FieldSlot::Control) => {
+                    input.id = Some(field_id(field))
+                }
+                _ => {}
+            }
+        }
+    }
+    if let NodeKind::TextField(input) = &mut copied.kind {
+        input.disabled |= target.inherits_disabled(new_id);
+    }
     if let NodeKind::Button(props) = &mut copied.kind {
         props.on_press = props.on_press.map(|id| {
             target.actions_mut().register_local_action(
@@ -1507,7 +1545,7 @@ fn copy_insertion(source: &AppTree, id: NodeId, target: &mut AppTree, parent: No
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
     for child in &node.children {
-        copy_insertion(source, *child, target, new_id);
+        copy_insertion(source, *child, target, new_id, automatic_field);
     }
     new_id
 }

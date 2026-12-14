@@ -49,8 +49,6 @@ pub struct NodeSnapshot {
     /// JSON the issue #51 cross-binding parity gate checks.
     #[serde(default, skip_serializing_if = "Transform::is_identity")]
     pub transform: Transform,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub field: Option<crate::FieldSlot>,
     /// Computed post-layout border box (#577). `None` from [`TreeSnapshot::of`]
     /// itself — this crate has no layout engine (`mikui-layout` depends on
     /// *this* crate, not the other way around, so the dependency can't run
@@ -273,7 +271,6 @@ impl NodeSnapshot {
             class: node.class.raw().to_string(),
             resolved: node.resolved.clone(),
             transform: node.transform,
-            field: node.field,
             layout: None,
             theme: None,
             children,

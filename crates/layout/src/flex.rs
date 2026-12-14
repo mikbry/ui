@@ -1265,7 +1265,7 @@ fn layout_subtree_inner(
             // Field controls can have a preferred width wider than their
             // column. Constrain both paint and hit-testing to the allocation.
             let mut size = m.size;
-            if node.field == Some(mikui_runtime::FieldSlot::Control) {
+            if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
                 size.width = size.width.min(avail_width.max(0.0));
             }
             ComputedNode::leaf(size)
@@ -1482,7 +1482,7 @@ fn layout_container(
     // A responsive Field follows its allocated width, even in a narrow
     // preview pane within a much wider viewport.
     let dir = if matches!(
-        node.field,
+        tree.field_slot(node.id),
         Some(mikui_runtime::FieldSlot::Field {
             orientation: mikui_runtime::FieldOrientation::Responsive,
             ..

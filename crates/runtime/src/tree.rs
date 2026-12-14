@@ -125,10 +125,6 @@ pub struct Node {
     pub resolved: ResolvedStyle,
     #[serde(default)]
     pub transform: Transform,
-    /// Optional composition metadata. Field parts remain ordinary layout,
-    /// text and control nodes with their original event handlers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<FieldSlot>,
 }
 
 /// Layout of the label and control within a Field.
@@ -155,6 +151,7 @@ pub enum FieldSlot {
     Group,
     Field {
         orientation: FieldOrientation,
+        automatic_id: bool,
         disabled: bool,
         invalid: bool,
     },
@@ -164,6 +161,7 @@ pub enum FieldSlot {
     Title,
     Description,
     Error,
+    ErrorList,
     Message,
     Separator,
 }
@@ -543,6 +541,7 @@ pub struct AppTree {
 struct Slot {
     generation: u32,
     node: Option<Node>,
+    field: Option<FieldSlot>,
     rich_text: Option<Box<crate::rich_text::RichText>>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
@@ -764,7 +763,10 @@ impl AppTree {
     /// here would just be a second place that invariant could drift out of
     /// sync with the first.
     pub fn focus_text_field(&mut self, id: NodeId) -> bool {
-        if self.get(id).is_none() || self.focused_text_field == Some(id) {
+        if self.get(id).is_none()
+            || self.inherits_disabled(id)
+            || self.focused_text_field == Some(id)
+        {
             return false;
         }
         let previous = self.focused_text_field.replace(id);
@@ -818,6 +820,35 @@ impl AppTree {
             return None;
         }
         slot.node.as_ref()
+    }
+
+    /// Composition belongs to the allocation, outside the public node and snapshot schemas.
+    pub fn field_slot(&self, id: NodeId) -> Option<FieldSlot> {
+        self.get(id)?;
+        self.nodes[id.index as usize].field
+    }
+
+    /// Annotate a newly lowered part, including parts copied into a staged tree.
+    pub fn set_field_slot(&mut self, id: NodeId, part: FieldSlot) {
+        if self.get(id).is_some() && self.field_slot(id) != Some(part) {
+            self.nodes[id.index as usize].field = Some(part);
+            self.touch(id);
+        }
+    }
+
+    /// A live child update can change local state but cannot unlock its Field or FieldSet.
+    pub fn inherits_disabled(&self, id: NodeId) -> bool {
+        let mut parent = self.get(id).and_then(|node| node.parent);
+        while let Some(id) = parent {
+            if matches!(
+                self.field_slot(id),
+                Some(FieldSlot::Set { disabled: true } | FieldSlot::Field { disabled: true, .. })
+            ) {
+                return true;
+            }
+            parent = self.get(id).and_then(|node| node.parent);
+        }
+        false
     }
 
     /// Mutable lookup. Same staleness guard as [`AppTree::get`].
@@ -1225,6 +1256,7 @@ impl AppTree {
 
     /// Build a custom leaf whose newly registered callbacks are released
     /// with the leaf. Validate the class before allocating any callbacks.
+    /// If the builder unwinds, retire the partial leaf and its callbacks.
     pub fn push_custom_with_actions(
         &mut self,
         parent: NodeId,
@@ -1435,6 +1467,7 @@ impl AppTree {
 
     /// Set a TextField's edit state, placeholder and disabled flag in one
     /// tracked mutation. Keeps its identity, HTML id and validation state.
+    /// An enclosing disabled Field or FieldSet keeps the input disabled.
     /// Text and selection use the same normalization as [Self::set_text_field_value].
     pub fn set_text_field_state(
         &mut self,
@@ -1456,6 +1489,8 @@ impl AppTree {
         anchor: Option<usize>,
         presentation: Option<(&str, bool)>,
     ) -> bool {
+        let presentation = presentation
+            .map(|(placeholder, disabled)| (placeholder, disabled || self.inherits_disabled(id)));
         let value = strip_line_breaks(value);
         let caret = clamp_to_char_boundary(&value, caret);
         let anchor = anchor
@@ -1501,8 +1536,24 @@ impl AppTree {
     /// reason [`AppTree::set_text`] takes `content: &str`: a host ticking
     /// this every frame with an unchanged value must not pay for building
     /// (or cloning) a `Value` just to discover it matches. The clone only
-    /// happens on the actually-changed path.
+    /// happens on the actually-changed path for ordinary nodes. A control
+    /// inside a disabled Field or FieldSet must keep an object payload and
+    /// its effective disabled flag, even if the replacement omits the flag.
     pub fn set_custom_props(&mut self, id: NodeId, props: &serde_json::Value) -> bool {
+        let mut effective;
+        let props = if self.field_slot(id) == Some(FieldSlot::Control)
+            && self.inherits_disabled(id)
+            && props["disabled"] != true
+        {
+            if !props.is_object() {
+                return false;
+            }
+            effective = props.clone();
+            effective["disabled"] = true.into();
+            &effective
+        } else {
+            props
+        };
         let changed = {
             let Some(node) = self.get_mut(id) else {
                 return false;
@@ -1712,13 +1763,20 @@ impl AppTree {
         build: impl FnOnce(&mut Self) -> T,
     ) -> T {
         let previous = self.actions.scoped_allocations.replace(Vec::new());
-        let result = build(self);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(self)));
         let actions =
             std::mem::replace(&mut self.actions.scoped_allocations, previous).unwrap_or_default();
         if !actions.is_empty() {
             self.node_actions.entry(node).or_default().extend(actions);
         }
-        result
+        match result {
+            Ok(value) => value,
+            Err(payload) => {
+                // Restore the outer allocation scope before dropping user callbacks.
+                self.remove_node(node);
+                std::panic::resume_unwind(payload)
+            }
+        }
     }
 
     /// Post-order free of `id` and every descendant: children first, then
@@ -1758,6 +1816,7 @@ impl AppTree {
         slot.generation = slot.generation.wrapping_add(1);
         slot.node = None;
         slot.rich_text = None;
+        slot.field = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
@@ -1782,7 +1841,6 @@ impl AppTree {
                 kind,
                 class,
                 resolved,
-                field: None,
                 transform: Transform::default(),
             });
             id
@@ -1791,6 +1849,7 @@ impl AppTree {
             let id = NodeId::from_raw(index, 0);
             self.nodes.push(Slot {
                 generation: 0,
+                field: None,
                 rich_text: None,
                 node: Some(Node {
                     id,
@@ -1799,7 +1858,6 @@ impl AppTree {
                     kind,
                     class,
                     resolved,
-                    field: None,
                     transform: Transform::default(),
                 }),
                 own_revision: 0,

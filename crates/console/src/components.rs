@@ -1402,7 +1402,7 @@ fn walk_children(
     selectables: &mut Vec<Selectable>,
     scroll: Option<ScrollWindow>,
     // The top-level `ScrollArea` these children are already inside, if
-    // any (#345) — its own `NodeId`, `None` outside every `ScrollArea`.
+    // any (#345), with its page height for keeping Field pairs together.
     // Threaded separately from `scroll` because the two answer different
     // questions once inside one: `scroll` becomes `None` (nothing left
     // to window — see this function's own doc above), but every
@@ -1410,10 +1410,13 @@ fn walk_children(
     // rendering transparently, same as a plain `View`) still belongs to
     // the *outer* area for scroll-focus purposes, so `area_id` keeps
     // that outer id rather than also resetting.
-    area_id: Option<NodeId>,
+    area: Option<(NodeId, usize)>,
     stats: &mut ScrollStats,
     ancestor_style: RowStyle,
-) {
+) -> usize {
+    let area_id = area.map(|(id, _)| id);
+    // End of the label/control pair, excluding help and validation copy.
+    let mut pair_end = 0;
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
             continue;
@@ -1429,22 +1432,36 @@ fn walk_children(
         if tree.is_hidden_at_viewport(*child_id, f32::INFINITY) {
             continue;
         }
+        let part = tree.field_slot(node.id);
         let row_style = ancestor_style.for_node(node);
         let opacity = row_style.opacity;
         match &node.kind {
             NodeKind::View(props) => {
                 let start = layout.len();
-                walk_children(
+                let end = walk_children(
                     tree,
                     &node.children,
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
-                if matches!(node.field, Some(FieldSlot::Field { .. })) {
+                if part == Some(FieldSlot::Content) {
+                    pair_end = pair_end.max(end);
+                }
+                if matches!(part, Some(FieldSlot::Field { .. })) {
+                    if let Some((_, budget)) = area {
+                        // Move a fitting pair to the next page. Larger pairs
+                        // and arbitrarily long descriptions still paginate.
+                        let remaining = budget - start % budget;
+                        let rows = end.saturating_sub(start);
+                        if rows > remaining && rows <= budget {
+                            layout
+                                .splice(start..start, std::iter::repeat_n(Line::Spacer, remaining));
+                        }
+                    }
                     layout.push(Line::Spacer);
                 }
                 if props.aspect_ratio.is_some() {
@@ -1514,7 +1531,7 @@ fn walk_children(
                             layout,
                             selectables,
                             None,
-                            Some(*child_id),
+                            Some((*child_id, 1)),
                             stats,
                             row_style,
                         );
@@ -1563,7 +1580,7 @@ fn walk_children(
                         layout,
                         selectables,
                         None,
-                        area_id,
+                        area,
                         stats,
                         row_style,
                     );
@@ -1594,18 +1611,18 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
                 layout.push(row_style.apply(border(false)));
             }
-            NodeKind::Text(t) if node.field.is_some() => {
+            NodeKind::Text(t) if part.is_some() => {
                 field_lines(&t.content, stats.term_width, row_style, layout);
             }
             // Disabled Field controls are visible, but do not consume a
             // cursor position or participate in editing.
-            NodeKind::TextField(f) if node.field == Some(FieldSlot::Control) && f.disabled => {
+            NodeKind::TextField(f) if part == Some(FieldSlot::Control) && f.disabled => {
                 let value = cell_display_text(tree, *child_id);
                 let marker = if f.invalid { "*" } else { "" };
                 field_lines(
@@ -1616,7 +1633,7 @@ fn walk_children(
                 );
             }
             NodeKind::Custom { type_name, props }
-                if node.field == Some(FieldSlot::Control) && props["disabled"] == true =>
+                if part == Some(FieldSlot::Control) && props["disabled"] == true =>
             {
                 let value = match type_name.as_str() {
                     "checkbox" if props["indeterminate"] == true => "~",
@@ -1749,7 +1766,7 @@ fn walk_children(
                 }
             }
             NodeKind::Custom { type_name, .. } if type_name == "separator" => {
-                let line = if node.field == Some(FieldSlot::Separator) {
+                let line = if part == Some(FieldSlot::Separator) {
                     Line::Muted(
                         "─".repeat(stats.term_width.min(crate::high_level::CARD_BORDER_WIDTH)),
                     )
@@ -2090,13 +2107,17 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
             }
         }
+        if matches!(part, Some(FieldSlot::Label | FieldSlot::Control)) {
+            pair_end = layout.len();
+        }
     }
+    pair_end
 }
 
 /// Flatten a `ScrollArea`'s children (#337), then keep only the lines
@@ -2152,7 +2173,7 @@ fn push_scroll_area_lines(
         &mut content,
         &mut scoped_selectables,
         None,
-        Some(area_id),
+        Some((area_id, scroll.page_lines.max(1))),
         stats,
         ancestor_style,
     );
@@ -2977,6 +2998,74 @@ mod tests {
                 assert!(rows.contains(&Line::Body(format!("[{value}] (disabled)"))));
             }
         }
+    }
+
+    #[test]
+    fn field_pairs_move_together_and_oversized_content_remains_reachable() {
+        use mikui_core::components::{Field, FieldGroup, ScrollArea, Textarea};
+        let app = Mikui::new().child(
+            ScrollArea::new().child(
+                FieldGroup::new()
+                    .title("Account")
+                    .child(Field::new("Name", TextField::new("Ada")).description("one\ntwo\nthree"))
+                    .child(Field::new("Bio", Textarea::default().rows(4))),
+            ),
+        );
+        let mut pages = Vec::new();
+        let mut stops = Vec::new();
+        for page in 0..10 {
+            let mut rows = Vec::new();
+            let mut controls = Vec::new();
+            let stats = walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut controls,
+                ScrollWindow {
+                    page,
+                    page_lines: 2,
+                    ..Default::default()
+                },
+                36,
+            );
+            if page == 0 {
+                assert!(controls.is_empty());
+            }
+            if page == 1 {
+                assert!(matches!(controls.as_slice(), [Selectable::TextField(_)]));
+                assert!(matches!(rows[1], Line::TextField(0)));
+            }
+            rows.pop(); // page indicator
+            pages.extend(rows);
+            stops.extend(controls);
+            if page + 1 == stats.max_total_pages {
+                break;
+            }
+        }
+        let mut full = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut full,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            36,
+        );
+        full.pop();
+        assert_eq!(
+            pages
+                .iter()
+                .filter(|l| matches!(l, Line::Textarea(_, _)))
+                .count(),
+            4
+        );
+        assert!(stops.iter().any(|s| matches!(s, Selectable::Textarea(_))));
+        // Ignore pagination padding and page-local selectable indices.
+        for lines in [&mut pages, &mut full] {
+            lines.retain(|l| !matches!(l, Line::Spacer));
+            for line in lines {
+                line.remap_indices(&mut |_| 0);
+            }
+        }
+        assert_eq!(pages, full);
     }
 
     #[test]

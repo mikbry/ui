@@ -199,7 +199,7 @@ fn collect_leaves<'a>(
             // Ratio Views fit and pad their descendants using shared layout.
             NodeKind::View(ViewProps { aspect_ratio: None }) => {
                 // Field containers add spacing after their children.
-                node.field.is_none()
+                tree.field_slot(node.id).is_none()
                     && view_depth < MAX_VIEW_DEPTH
                     && collect_leaves(
                         tree,

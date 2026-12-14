@@ -117,8 +117,11 @@
     padding: 0;
     border: 0;
   }
-  :where([data-slot="field-group"]) {
+  /* The immediate parent supplies the available width even without a FieldGroup. */
+  :where(:has(> [data-slot="field"][data-orientation="responsive"])) {
     container-type: inline-size;
+  }
+  :where([data-slot="field-group"]) {
     gap: 1.75rem;
   }
   :where([data-slot="field-legend"]) { margin-bottom: 0.75rem; font-weight: 500; }

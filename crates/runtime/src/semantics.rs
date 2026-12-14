@@ -181,7 +181,21 @@ struct CustomAccessHint {
     actions: Vec<AccessAction>,
 }
 
-/// Derive a node's accessibility semantics from its kind and composition (#68).
+/// Include group semantics stored alongside a tree allocation.
+pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemantics {
+    match tree.field_slot(node.id) {
+        Some(crate::FieldSlot::Set { disabled } | crate::FieldSlot::Field { disabled, .. }) => {
+            AccessSemantics {
+                role: AccessRole::Group,
+                disabled,
+                ..Default::default()
+            }
+        }
+        _ => access_semantics(node),
+    }
+}
+
+/// Derive a node's accessibility semantics from its kind (#68).
 /// This is the one place every backend/adapter should read role/name/
 /// action metadata from — never re-deriving a button's role from its
 /// `NodeKind` tag independently.
@@ -191,18 +205,9 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             role: AccessRole::Window,
             ..Default::default()
         },
-        NodeKind::View(_) => match node.field {
-            Some(crate::FieldSlot::Set { disabled } | crate::FieldSlot::Field { disabled, .. }) => {
-                AccessSemantics {
-                    role: AccessRole::Group,
-                    disabled,
-                    ..Default::default()
-                }
-            }
-            _ => AccessSemantics {
-                role: AccessRole::Generic,
-                ..Default::default()
-            },
+        NodeKind::View(_) => AccessSemantics {
+            role: AccessRole::Generic,
+            ..Default::default()
         },
         NodeKind::Card(_) => AccessSemantics {
             role: AccessRole::Group,

@@ -9489,6 +9489,106 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn filtered_field_relations_project_only_surviving_nodes() {
+        use mikui_a11y::{
+            compute_accessibility_tree,
+            native::{HostActions, NativeProjection},
+        };
+        use mikui_core::components::{
+            Checkbox, Field, FieldControl, FieldGroup, FieldSet, Mikui, RadioGroup, Select,
+            TextField, Textarea,
+        };
+        use mikui_runtime::{FieldSlot, NodeKind};
+
+        for control in [
+            FieldControl::from(TextField::new("")),
+            Checkbox::new().into(),
+            Textarea::default().into(),
+            Select::new().option("One").into(),
+            RadioGroup::new().option("One").into(),
+        ] {
+            let field = Field::new("Choice", control)
+                .description("Help")
+                .errors(["Required"]);
+            let core = Mikui::new()
+                .child(FieldSet::new("Profile", FieldGroup::new().child(field)).disabled(true));
+            let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+                core,
+                WgpuRendererRegistry::with_defaults(),
+            )));
+            let (_, frame) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || app.borrow_mut().set_surface_size(640, 480, 1.0),
+            );
+            let frame = frame.unwrap();
+            let mut app = app.borrow_mut();
+            let core = app.core().unwrap().clone();
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let id = tree
+                .nodes()
+                .find(|n| tree.field_slot(n.id) == Some(FieldSlot::Control))
+                .unwrap()
+                .id;
+            if matches!(tree.get(id).unwrap().kind, NodeKind::TextField(_)) {
+                assert!(tree.set_text_field_state(id, "changed", 0, None, "", false));
+            }
+            let mut access = compute_accessibility_tree(tree, &frame.layout);
+            let mut projection = NativeProjection::default();
+            let refs = access.field_relations(id).unwrap().clone();
+            assert_eq!(refs.described_by.len(), 2);
+            let mut subset = compute_accessibility_tree(tree, &frame.layout);
+            subset.retain(|n| Some(n.id) != refs.labelled_by && n.id != refs.described_by[0]);
+            let native = projection
+                .update(&subset, "Profile", None, |_| HostActions::default())
+                .unwrap();
+            let owner = native.iter().find(|n| n.source == Some(id)).unwrap();
+            let remaining = native.field_relations(owner.id).unwrap();
+            assert!(remaining.invalid && remaining.labelled_by.is_none());
+            assert_eq!(remaining.described_by.len(), 1);
+            assert_eq!(
+                native.get(remaining.described_by[0]).unwrap().source,
+                Some(refs.described_by[1])
+            );
+
+            // Mirror the Windows host's supported nodes and visible-frame filter.
+            access.retain(|n| {
+                frame.frames.get(n.id).is_ok()
+                    && tree.get(n.id).is_some_and(|node| {
+                        matches!(
+                            node.kind,
+                            NodeKind::View(_)
+                                | NodeKind::Card(_)
+                                | NodeKind::ScrollArea(_)
+                                | NodeKind::Text(_)
+                                | NodeKind::Button(_)
+                        )
+                    })
+            });
+            assert!(access.field_relations(id).is_none());
+            let native = projection
+                .update(&access, "Profile", None, |_| HostActions::default())
+                .unwrap();
+            let group = native
+                .iter()
+                .find(|n| n.source.is_some() && n.name.as_deref() == Some("Profile"))
+                .unwrap();
+            let legend = native
+                .field_relations(group.id)
+                .unwrap()
+                .labelled_by
+                .unwrap();
+            assert_eq!(native.get(legend).unwrap().name, group.name);
+            drop(core);
+            app.update_frame();
+            assert!(!app.focus_node(id));
+            assert_eq!(app.focused_node(), None);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn retained_fields_reflow_without_changing_names_or_tab_order() {
         use mikui_core::components::{
             Checkbox, Field, FieldGroup, FieldOrientation, FieldSet, Mikui, TextField,

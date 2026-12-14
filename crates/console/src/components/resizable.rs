@@ -264,7 +264,7 @@ pub(super) fn push_rows(
                 &mut panes[i],
                 &mut scoped,
                 None,
-                area,
+                area.map(|id| (id, usize::MAX)),
                 &mut ScrollStats {
                     term_width: usize::from(width),
                     split_rows: usize::from(height),

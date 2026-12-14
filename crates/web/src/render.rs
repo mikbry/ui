@@ -343,21 +343,15 @@ fn render_node(
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(props) => {
-            let tag = match node.field {
+            let tag = match tree.field_slot(node.id) {
                 Some(FieldSlot::Set { .. }) => "fieldset",
+                Some(FieldSlot::ErrorList) => "ul",
                 _ => "div",
             };
             let el = document.create_element(tag)?;
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
-            let list = if node.field == Some(FieldSlot::Error) && node.children.len() > 1 {
-                let list = document.create_element("ul")?;
-                el.append_child(&list)?;
-                Some(list)
-            } else {
-                None
-            };
             // Review (#672 round 4): `aria-controls` linking a disclosure
             // trigger (`Collapsible`/`AccordionItem`) to its own content
             // `View`. Must happen here, in the parent's own children loop
@@ -397,7 +391,7 @@ fn render_node(
                 if custom_type == "disclosure_trigger" {
                     pending_disclosure_trigger = Some(child.clone());
                 }
-                list.as_ref().unwrap_or(&el).append_child(&child)?;
+                el.append_child(&child)?;
             }
             // #581 review round 6: a no-op for every `View` except the
             // one wrapping a `"tabs"` bar plus its panels — see
@@ -427,15 +421,12 @@ fn render_node(
             el
         }
         NodeKind::Text(t) => {
-            let tag = match node.field {
+            let tag = match tree.field_slot(node.id) {
                 Some(FieldSlot::Legend { .. }) => "legend",
                 Some(FieldSlot::Title) => "div",
                 Some(FieldSlot::Label) if t.for_id.is_none() => "span",
-                Some(FieldSlot::Message)
-                    if node
-                        .parent
-                        .and_then(|id| tree.get(id))
-                        .is_some_and(|parent| parent.children.len() > 1) =>
+                _ if node.parent.and_then(|id| tree.field_slot(id))
+                    == Some(FieldSlot::ErrorList) =>
                 {
                     "li"
                 }
@@ -854,9 +845,9 @@ fn render_node(
         }
     }
     if apply_generic_aria {
-        apply_aria_attributes(&element, node)?;
+        apply_aria_attributes(tree, &element, node)?;
     }
-    if let Some(slot) = node.field {
+    if let Some(slot) = tree.field_slot(node.id) {
         apply_field_part(&element, slot)?;
     }
     // Review (#672 round 4): an `AlertDialog`'s content `View` had no
@@ -1450,8 +1441,12 @@ fn observe_table_resize(
 /// both left the generated `aria-label` in place and winning). Omitting
 /// the attribute entirely gets every one of those cases right for free,
 /// with no code here at all.
-fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
-    let semantics = mikui_runtime::access_semantics(node);
+fn apply_aria_attributes(
+    tree: &AppTree,
+    element: &Element,
+    node: &mikui_runtime::Node,
+) -> Result<(), JsValue> {
+    let semantics = mikui_runtime::tree_access_semantics(tree, node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
     let pairs: Vec<(&str, String)> = aria
@@ -1492,6 +1487,7 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
         FieldSlot::Group => "field-group",
         FieldSlot::Field {
             orientation,
+            automatic_id,
             disabled,
             invalid,
         } => {
@@ -1511,6 +1507,20 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                 element.set_attribute("data-invalid", "true")?;
             }
             if let Some(input) = element.query_selector("[data-slot=field-control]")? {
+                if automatic_id {
+                    // Independent mounts share a document, but snapshots stay tree-local.
+                    thread_local! {
+                        static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+                    }
+                    let id = NEXT.with(|next| {
+                        next.set(next.get() + 1);
+                        format!("mikui-field-dom-{}", next.get())
+                    });
+                    input.set_id(&id);
+                    if let Some(label) = element.query_selector("label[data-slot=field-label]")? {
+                        label.set_attribute("for", &id)?;
+                    }
+                }
                 // A radiogroup has no native label target. Keep its own
                 // option labels intact and name the group by its caption.
                 if input.get_attribute("role").as_deref() == Some("radiogroup") {
@@ -1518,9 +1528,6 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                         let id = format!("mikui-field-label-{}", input.id());
                         caption.set_id(&id);
                         input.set_attribute("aria-labelledby", &id)?;
-                    }
-                    if disabled {
-                        input.set_attribute("aria-disabled", "true")?;
                     }
                 }
                 if invalid {
@@ -1551,7 +1558,7 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
         }
         FieldSlot::Separator => "field-separator",
         FieldSlot::Control => "field-control",
-        FieldSlot::Message => return Ok(()),
+        FieldSlot::ErrorList | FieldSlot::Message => return Ok(()),
     };
     element.set_attribute("data-slot", name)
 }
@@ -2880,6 +2887,9 @@ fn render_radio_group(
     };
     group.set_class_name(&class);
     group.set_attribute("role", "radiogroup")?;
+    if disabled {
+        group.set_attribute("aria-disabled", "true")?;
+    }
 
     let mount_id = Rc::as_ptr(owner) as usize;
     let group_name = format!(

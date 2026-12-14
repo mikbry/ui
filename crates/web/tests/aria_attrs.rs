@@ -1054,3 +1054,44 @@ fn field_validation_and_disabled_state_target_the_whole_control() {
     );
     wrapper.remove();
 }
+
+#[wasm_bindgen_test]
+fn standalone_responsive_fields_follow_their_container_and_scope_generated_labels() {
+    use mikui_core::components::{Field, FieldOrientation};
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().body().unwrap().append_child(&style).unwrap();
+    let mount = || {
+        render(CoreMikui::new().child(
+            Field::new("Name", TextField::new("")).orientation(FieldOrientation::Responsive),
+        ))
+    };
+    let first = mount();
+    let second = mount();
+    let input = first.query_selector("input").unwrap().unwrap();
+    assert_ne!(
+        input.id(),
+        second.query_selector("input").unwrap().unwrap().id()
+    );
+    let label = first.query_selector("label").unwrap().unwrap();
+    assert_eq!(label.get_attribute("for").unwrap(), input.id());
+    for width in [720, 260, 720] {
+        first
+            .set_attribute("style", &format!("width:{width}px"))
+            .unwrap();
+        let caption = label.get_bounding_client_rect();
+        let control = input.get_bounding_client_rect();
+        assert!(
+            control.width() > 0.
+                && control.right() <= first.get_bounding_client_rect().right() + 0.1
+        );
+        if width < 448 {
+            assert!(control.top() >= caption.bottom());
+        } else {
+            assert!(control.left() >= caption.right());
+        }
+    }
+    first.remove();
+    second.remove();
+    style.remove();
+}
