@@ -192,7 +192,7 @@ fn capture_follows_collection_reconciliation_and_warm_replay() {
     let core = CoreMikui::new().child(
         ScrollArea::windowed(100, NonZeroU32::new(40).unwrap(), move |index| {
             count.set(count.get() + 1);
-            Button::new(format!("Row {index}"))
+            Button::new(format!("Row {index}")).on_press(|| {})
         })
         .class("w-80 h-24"),
     );
@@ -223,14 +223,26 @@ fn capture_follows_collection_reconciliation_and_warm_replay() {
             warm.as_ref().unwrap().layout.get(row)
         );
     }
+    let button = core.borrow().tree().get(mounted[1].1).unwrap().children[0];
+    let space = KeyCode::Space.into();
     let (_, shrunk) = WgpuApp::update_owner_frame(
         &app,
         || {},
         || {
+            let mut app = app.borrow_mut();
+            assert!(app.focus_node(button));
+            assert!(app.handle_activation_key(space, " ", true, false));
             core.borrow_mut().tree_mut().set_windowed_count(area, 1);
         },
     );
     let shrunk = shrunk.unwrap();
+    assert_eq!(shrunk.focused_node, None);
+    assert_eq!(app.borrow().focused_node(), None);
+    assert_eq!(app.borrow().armed_node, None);
+    assert!(!core.borrow().tree().is_dirty());
+    assert!(!app
+        .borrow_mut()
+        .handle_activation_key(space, " ", false, false));
     for &(_, row) in &mounted[1..] {
         assert!(core.borrow().tree().get(row).is_none());
         assert!(shrunk.layout.get(row).is_none());

@@ -400,6 +400,79 @@ mod appkit {
         let replacement = query::<Id>(children, c"firstObject");
         assert_eq!(restored, [layout, (replacement, focus.1)]);
         println!("macos_window_owner: checkbox value notification ordering and retry passed");
+
+        use mikui_native::appkit::AccessibilityValue::{Checkbox, TextField};
+        let editor = AccessibilityNode {
+            role: AccessibilityRole::StaticText,
+            pressable: false,
+            ..node(3)
+        };
+        attachment.invalidate();
+        for invalid in [
+            node(3),
+            AccessibilityNode {
+                pressable: true,
+                ..editor.clone()
+            },
+        ] {
+            assert!(!attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![invalid],
+                None,
+                [(3, TextField(String::new()))].into(),
+            ));
+        }
+        // A valid editor must not masquerade as a popup command either.
+        assert!(!attachment.publish_with_values_and_menus(
+            attachment.generation().unwrap(),
+            vec![
+                AccessibilityNode {
+                    role: AccessibilityRole::Group,
+                    ..node(1)
+                },
+                AccessibilityNode {
+                    parent: Some(1),
+                    ..editor.clone()
+                },
+            ],
+            None,
+            [(3, TextField("Draft".into()))].into(),
+            &[],
+            Some(1),
+        ));
+        assert!(take().is_empty());
+
+        // The text and checkbox baselines must advance independently even
+        // when an observer interrupts the first value notification.
+        let publish_pair = |text: &str, checked, interrupt: bool| {
+            attachment.invalidate();
+            RESIZE_AFTER
+                .with(|next| next.set(interrupt.then_some((window.as_raw().as_ptr(), a.1))));
+            assert_eq!(
+                attachment.publish_with_values(
+                    attachment.generation().unwrap(),
+                    vec![editor.clone(), node(1)],
+                    Some(3),
+                    [(1, Checkbox(Some(checked))), (3, TextField(text.into()))].into(),
+                ),
+                !interrupt
+            );
+            take()
+        };
+        let initial = publish_pair("", false, false);
+        let children: Id = query(view, c"accessibilityChildren");
+        let field = query::<Id>(children, c"firstObject");
+        let focused = (field, focus.1);
+        let changed = (field, a.1);
+        assert_eq!(initial, [layout, focused]);
+        assert_eq!(publish_pair("é", true, true), [layout, changed]);
+        assert_eq!(
+            publish_pair("é", true, false),
+            [layout, (replacement, a.1), focused]
+        );
+        assert!(publish_pair("é", true, false).is_empty());
+        assert_eq!(publish_pair("", true, false), [layout, changed]);
+        println!("macos_window_owner: TextField and Checkbox retry passed");
     }
 
     unsafe fn check_navigation_roles(window: &AppKitWindow) {

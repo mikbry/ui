@@ -286,12 +286,7 @@ impl WgpuApp {
             self.pointer.cancel();
             changed |= self.update_armed_node();
         }
-        let stale_focus = self.focused_node.is_some_and(|id| {
-            self.core
-                .as_ref()
-                .is_some_and(|core| core.borrow().tree().get(id).is_none())
-        });
-        if clear_focus.is_some() || stale_focus {
+        if clear_focus.is_some() {
             self.set_focused_node(None);
             changed = true;
         }
