@@ -10,13 +10,18 @@
 //! library and does not know about projects, timelines, tools, or any
 //! product-specific concept. WGPU-facing shells and overlays compose from here.
 //!
+//! On native targets the default `winit` feature provides `WgpuApp`, `Mikui`,
+//! the winit `Renderer` and event adapters. Enable it explicitly for a
+//! bitmap-only standalone app with defaults disabled. The macOS `appkit`
+//! entry uses the shared walker and surface renderer without that feature.
+//!
 //! ## Module layout (aligned with [`mikui_web`] / [`mikui_console`])
 //!
 //! Every backend in the workspace exposes the same five-module shape so the
 //! bridge crate ([`mikui`]) can dispatch against a uniform surface and
 //! follow-up backends have a template to copy. For the WGPU backend that
-//! shape is filled by [`app`] / [`renderer`] / [`components`] /
-//! [`high_level`] / [`prelude`], with a few scene-specific extras
+//! default shape is filled by `app` / [`renderer`] / [`components`] /
+//! `high_level` / [`prelude`], with a few scene-specific extras
 //! ([`builder`], [`theme`], [`types`]) layered on top.
 //!
 //! ## Layers
@@ -45,7 +50,7 @@
 //!   describe rows as data (`NumberRow { … }`, `ListRow { … }`) rather than
 //!   hand-rolling per-row drawing helpers. Mirrors
 //!   `mikui-core::View` / `Stack` / `Row`.
-//! - [`app`] / [`renderer`] / [`high_level`] — backend-oriented wrappers so
+//! - `app` / [`renderer`] / `high_level` — backend-oriented wrappers so
 //!   the crate can evolve like `mikui-web` and `mikui-console`, rather than
 //!   staying a loose pile of scene helpers.
 //! - [`tooltip`]      — [`TooltipState`]: caller-owned hover/focus
@@ -56,7 +61,7 @@
 //!   no instance / surface / window of its own, built from a borrowed
 //!   `wgpu::Device` + target format + an explicit [`EmbeddedColorSpace`],
 //!   drawing into the host's own command encoder and texture view. Parallel
-//!   to [`app`]/[`render::Renderer`]'s winit-owned "standalone" shell, not a
+//!   to `app`/`render::Renderer`'s winit-owned "standalone" shell, not a
 //!   replacement for it — see `docs/architecture/0012-host-owned-gpu-embedding.md`.
 //! - [`prelude`]      — one-glob import for scene builders: builder, theme
 //!   variants, geometry. Target shape is `use mikui_wgpu::prelude::*;`
@@ -69,6 +74,7 @@
 //! [`mikui_web`]: https://docs.rs/mikui-web
 //! [`mikui_console`]: https://docs.rs/mikui-console
 
+#[cfg(any(feature = "winit", target_arch = "wasm32"))]
 pub mod app;
 #[cfg(target_os = "macos")]
 pub mod appkit;
@@ -87,6 +93,7 @@ pub mod confirm_dialog;
 // layout boxes + idle-state theme values to a `mikui_runtime` tree
 // snapshot. See this module's own doc comment for the exact scope.
 pub mod conformance;
+#[cfg(any(feature = "winit", target_arch = "wasm32"))]
 pub mod high_level;
 // Backend-neutral on every target as of #385 (the winit-specific half of
 // its own contract — `WindowEvent`, `PhysicalKey`, … — is gated inside the
@@ -111,7 +118,7 @@ pub mod sheet;
 pub mod sidebar;
 pub mod text_edit;
 pub mod theme;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub mod toast;
 pub mod toast_stack;
 pub mod tooltip;
@@ -140,14 +147,16 @@ pub mod retained_label;
 mod rich_text;
 mod tessellation;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit", target_os = "macos"))]
 #[doc(hidden)]
 pub use app::__debug_apply_vibrancy;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit", target_os = "macos"))]
 #[doc(hidden)]
 pub use app::__debug_embedded_titlebar_window_attributes;
+#[cfg(any(feature = "winit", target_arch = "wasm32"))]
 pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
+#[cfg(any(feature = "winit", target_arch = "wasm32"))]
 pub use high_level::Mikui;
 pub use pointer::{
     cursor_for_hit, dispatch_custom_click, hit_test, text_field_caret_hit,
@@ -162,7 +171,9 @@ pub use render::embedded::{
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};
 #[cfg(not(target_arch = "wasm32"))]
-pub use render::{RenderOutcome, Renderer};
+pub use render::RenderOutcome;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub use render::Renderer;
 pub use render_command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 pub use renderer::WgpuRenderer;
 pub use scroll::{ScrollState, WheelDelta};

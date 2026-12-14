@@ -34,7 +34,7 @@ impl WgpuNavigationMenu {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     pub(crate) fn into_model(self) -> (NavigationMenu, bool) {
         (self.model, self.rtl)
     }

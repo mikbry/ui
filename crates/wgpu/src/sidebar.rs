@@ -2,16 +2,16 @@
 
 use mikui_core::components::{Button, Component, LowerToTree, LoweringRegistry, ScrollArea, Text};
 use mikui_core::headless::{ButtonVariant, SidebarSide, TextVariant};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use mikui_core::headless::{Sidebar, SidebarMode};
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
 pub(crate) const PANEL: &str = "wgpu_sidebar_panel";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) const BREAKPOINT: f32 = 768.0;
 const DESKTOP_PANEL: &str = "flex flex-col w-64 shrink-0 border bg-card p-3 gap-3";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 const MOBILE_PANEL: &str = "flex flex-col bg-card p-3 gap-3";
 const MOBILE_WIDTH: f32 = 288.0;
 
@@ -168,7 +168,7 @@ pub(crate) fn overlay(
     ))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) struct MountedSidebar {
     tree: std::sync::Weak<()>,
     pub scope: NodeId,
@@ -180,7 +180,7 @@ pub(crate) struct MountedSidebar {
     suspended: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 impl MountedSidebar {
     pub fn find(tree: &AppTree) -> Option<Self> {
         let (panel, props) = panel_children(tree).find_map(|node| match &node.kind {
@@ -275,7 +275,7 @@ impl MountedSidebar {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) fn contains(tree: &AppTree, ancestor: NodeId, mut id: NodeId) -> bool {
     while let Some(node) = tree.get(id) {
         if id == ancestor {
