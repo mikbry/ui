@@ -370,6 +370,7 @@ cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
+cargo run -p components -- kbd
 cargo run -p components -- spinner
 cargo run -p components -- toast
 cargo run -p components -- --list
@@ -390,17 +391,22 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 Open **Data display → Data Table** with Enter. Press Esc to return to the
 showcase. The `--data-table` shortcut opens the same preview directly.
+Choose **Data display → Kbd** for [keyboard labels](examples/shadcn-parity/README.md#kbd-recipe)
+or use `--kbd`.
+The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
+labels. Use `--spinner` to view them on their own.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --spinner
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table** in the [web showcase](examples/web-showcase/README.md).
+Choose **Components → Data Table** or **Components → Kbd** in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase

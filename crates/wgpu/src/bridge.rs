@@ -334,6 +334,8 @@ impl WgpuRendererRegistry {
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(builtins::BadgeRenderer);
+        registry.register(crate::components::kbd::KbdRenderer("kbd"));
+        registry.register(crate::components::kbd::KbdRenderer("kbd_group"));
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
