@@ -16,9 +16,10 @@ use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, FocusEvent, HtmlElement, KeyboardEvent, Node, PointerEvent,
+    ShadowRoot, ShadowRootMode,
 };
 
-use super::windowed::listen_for_element;
+use super::windowed::{listen_for_element, AttachedListener};
 use crate::{dialog::claim_popup_backdrop, utils::event_path};
 
 thread_local! { static NEXT_ID: Cell<u64> = const { Cell::new(0) }; }
@@ -260,6 +261,71 @@ impl Projection {
     }
 }
 
+// Document capture sees the host as the origin of a press in a closed tree.
+// Follow that dispatch into the tree before deciding whether it was outside.
+// The bar is detached at render time and can move between roots after mount.
+fn capture_pointer(
+    root: &Element,
+    projection: &Rc<RefCell<Projection>>,
+    event: &Event,
+    listeners: &mut Vec<AttachedListener>,
+) -> Result<(), JsValue> {
+    listeners.clear();
+    let origin = event_path(event).next();
+    let hidden = super::ancestor_tree_roots(root)
+        .filter_map(|node| node.dyn_into::<ShadowRoot>().ok())
+        .find(|shadow| {
+            shadow.mode() == ShadowRootMode::Closed && shadow.host().is_same_node(origin.as_ref())
+        });
+    let Some(shadow) = hidden else {
+        return handle_pointer(root, projection, event);
+    };
+
+    // A press on the host itself skips shadow capture. In that case only,
+    // handle it at the host on the way back out. Both listeners belong to
+    // the enclosing capture listener and retire on the next press or disposal.
+    let pending = Rc::new(RefCell::new(Some(event.clone())));
+    let host = shadow.host();
+    for (target, capture) in [(shadow.as_ref(), true), (host.as_ref(), false)] {
+        let pending = Rc::clone(&pending);
+        let root = root.clone();
+        let projection = Rc::clone(projection);
+        let mut nested = Vec::new();
+        let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            if pending.borrow().as_ref() != Some(&event) {
+                return;
+            }
+            pending.take();
+            let result = if capture {
+                capture_pointer(&root, &projection, &event, &mut nested)
+            } else {
+                handle_pointer(&root, &projection, &event)
+            };
+            if let Err(error) = result {
+                web_sys::console::error_1(&error);
+            }
+        });
+        listeners.push(AttachedListener::attach(
+            target,
+            "pointerdown",
+            capture,
+            listener,
+        )?);
+    }
+    Ok(())
+}
+
+fn handle_pointer(
+    root: &Element,
+    projection: &RefCell<Projection>,
+    event: &Event,
+) -> Result<(), JsValue> {
+    if let Ok(mut projection) = projection.try_borrow_mut() {
+        projection.handle(root, event)?;
+    }
+    Ok(())
+}
+
 pub(super) fn render(
     document: &Document,
     class: &str,
@@ -332,13 +398,23 @@ pub(super) fn render(
     let window = document
         .default_view()
         .ok_or_else(|| JsValue::from_str("document has no window"))?;
+    let pointer_root = root.clone();
+    let pointer_projection = Rc::clone(&projection);
+    let mut listeners = Vec::new();
+    let pointer = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+        if let Err(error) =
+            capture_pointer(&pointer_root, &pointer_projection, &event, &mut listeners)
+        {
+            web_sys::console::error_1(&error);
+        }
+    });
+    listen_for_element(&root, document.as_ref(), "pointerdown", true, pointer)?;
     for (target, event, capture) in [
         (root.as_ref(), "keydown", false),
         (root.as_ref(), "click", false),
         (root.as_ref(), "pointerover", false),
         (root.as_ref(), "focusin", false),
         (root.as_ref(), "focusout", false),
-        (document.as_ref(), "pointerdown", true),
         (document.as_ref(), "scroll", true),
         (window.as_ref(), "resize", false),
         (window.as_ref(), "blur", false),
