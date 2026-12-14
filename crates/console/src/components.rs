@@ -2702,7 +2702,7 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
 /// truncate it to `width` columns with a trailing `…` if it's wider —
 /// always returns a string exactly `width` display columns wide (`""` if
 /// `width` is `0`).
-fn fit_to_width(s: &str, width: usize) -> String {
+pub(crate) fn fit_to_width(s: &str, width: usize) -> String {
     let natural = display_width(s);
     if natural <= width {
         return format!("{s}{}", " ".repeat(width - natural));
