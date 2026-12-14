@@ -3,6 +3,7 @@
 //! Tab traversal, exact DOM identity, topmost routing and gesture ownership.
 use crate::drawer::{drawer_handle, layout_panel, Drag, WebDrawerClosed};
 use crate::modal_focus::{editing_host, exposed_in_details, focusable, tabbable};
+use crate::utils::event_path;
 use mikui_core::{
     geometry::{Point, Rect, Size},
     headless::{
@@ -20,7 +21,7 @@ use std::{
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, EventTarget, HtmlDialogElement, HtmlElement, KeyboardEvent,
-    MutationObserver, MutationObserverInit, Node, PointerEvent,
+    MutationObserver, MutationObserverInit, PointerEvent,
 };
 
 type Listener = (EventTarget, &'static str, Closure<dyn Fn(Event)>, bool);
@@ -59,11 +60,58 @@ fn native_modal(element: &Element) -> Option<Element> {
 }
 
 fn modal_in_path(event: &Event) -> Option<Element> {
-    event
-        .composed_path()
-        .iter()
+    event_path(event)
         .filter_map(|node| node.dyn_into::<Element>().ok())
         .find(|element| element.matches("dialog:modal").unwrap_or(false))
+}
+
+thread_local! {
+    static CLAIMED_BACKDROPS: js_sys::WeakSet = js_sys::WeakSet::new();
+}
+
+fn pointer_point(pointer: &PointerEvent) -> Point {
+    Point::new(pointer.client_x() as f32, pointer.client_y() as f32)
+}
+
+/// A popup in this modal gets first refusal on its backdrop. The Dialog
+/// listener retains the rest of the gesture using its normal pointer guard.
+pub(crate) fn claim_popup_backdrop(event: &Event, popup: &Element) -> bool {
+    let Some(pointer) = event
+        .dyn_ref::<PointerEvent>()
+        .filter(|pointer| pointer.is_primary() && pointer.button() == 0)
+    else {
+        return false;
+    };
+    if event.default_prevented() {
+        return false;
+    }
+    let Some(dialog) = event_path(event)
+        .next()
+        .and_then(|node| node.dyn_into::<HtmlDialogElement>().ok())
+        .filter(|dialog| dialog.matches("dialog:modal").unwrap_or(false))
+    else {
+        return false;
+    };
+    if rect(&dialog).contains(pointer_point(pointer)) {
+        return false;
+    }
+
+    // Follow shadow hosts when looking for the popup's nearest modal.
+    let mut element = popup.clone();
+    loop {
+        if let Some(modal) = native_modal(&element) {
+            let dialog: &Element = dialog.as_ref();
+            if &modal != dialog {
+                return false;
+            }
+            CLAIMED_BACKDROPS.with(|claims| claims.add(event.unchecked_ref()));
+            return true;
+        }
+        let Ok(shadow) = element.get_root_node().dyn_into::<web_sys::ShadowRoot>() else {
+            return false;
+        };
+        element = shadow.host();
+    }
 }
 
 fn set_expanded(trigger: Option<&HtmlElement>, open: bool) {
@@ -405,9 +453,7 @@ impl WebDialogLayer {
             "pointerdown",
             false,
             |layer, event| {
-                if event.default_prevented()
-                    || layer.dispatch_top.get(event.unchecked_ref()).as_string() != layer.token()
-                {
+                if event.default_prevented() {
                     return;
                 }
                 let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
@@ -420,6 +466,7 @@ impl WebDialogLayer {
                     return;
                 }
                 let Some(owner) = layer.top() else { return };
+                let owns_press = layer.matches_input_snapshot(&event);
                 let request = {
                     let Ok(mut p) = owner.try_borrow_mut() else {
                         return;
@@ -427,21 +474,26 @@ impl WebDialogLayer {
                     if p.refresh().is_err() {
                         return;
                     }
-                    let inside = event
-                        .target()
-                        .and_then(|t| t.dyn_into::<Node>().ok())
-                        .is_some_and(|t| {
-                            !t.is_same_node(Some(p.dialog.as_ref())) && p.dialog.contains(Some(&t))
-                        });
-                    let point = Point::new(pointer.client_x() as f32, pointer.client_y() as f32);
+                    let mut path = event_path(&event);
+                    let inside = path.next().is_some_and(|origin| {
+                        !origin.is_same_node(Some(p.dialog.as_ref()))
+                            && path.any(|node| node.is_same_node(Some(p.dialog.as_ref())))
+                    });
+                    let point = pointer_point(pointer);
                     if inside || !layer.stack.borrow().outside_press_dismisses(point, None) {
                         return;
                     }
                     DialogCloseRequest::OutsidePress { point, hit: None }
                 };
+                // A foreign overlay can uncover this backdrop during the
+                // press. Consume its follow-up events without granting the
+                // newly exposed Dialog ownership of the original press.
                 layer.pointer.set(Some(pointer.pointer_id()));
                 consume(&event);
-                finish(&owner, request, None);
+                let claimed = CLAIMED_BACKDROPS.with(|claims| claims.delete(event.unchecked_ref()));
+                if owns_press && !claimed {
+                    finish(&owner, request, None);
+                }
             },
         )?;
         layer.listen(document.clone().into(), "focus", true, |layer, _| {
@@ -1132,6 +1184,9 @@ impl WebDialog {
         dialog.set_class_name(class);
         dialog.set_attribute("aria-modal", "true")?;
         dialog.set_attribute("tabindex", "-1")?;
+        // The shared layer owns dismissal, including Escape while a foreign
+        // overlay is above this native modal.
+        dialog.set_attribute("closedby", "none")?;
         let (handle, body) = if let Some((side, _)) = drawer {
             let handle = drawer_handle(document, &dialog, side)?;
             let body = document.create_element("div")?;
@@ -1287,9 +1342,7 @@ impl WebDialog {
             }
         }
         owner.listen(dialog.clone().into(), "cancel", |_, event| {
-            // Native cancel must never bypass held-key, composition, consumed
-            // Escape or the event's original topmost identity. Keyboard close
-            // is handled by the bubbling keydown listener instead.
+            // Fallback for browsers without closedby support.
             event.prevent_default();
         })?;
         owner.listen(dialog.clone().into(), "close", |p, _| {

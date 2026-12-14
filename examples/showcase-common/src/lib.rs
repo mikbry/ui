@@ -1,8 +1,25 @@
+#[cfg(feature = "web")]
+mod menubar;
+
 use mikui::prelude::*;
 use mikui_core::components::{
     Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
 };
 use mikui_core::headless::{ButtonVariant, TextVariant};
+
+trait ShowcaseMenus {
+    fn with_menubar(self) -> Self;
+}
+
+impl ShowcaseMenus for View {
+    fn with_menubar(self) -> Self {
+        #[cfg(feature = "web")]
+        let self_with_preview = self.child(menubar::showcase());
+        #[cfg(not(feature = "web"))]
+        let self_with_preview = self;
+        self_with_preview
+    }
+}
 
 /// A 64x64 checkerboard with a distinct color pair per quadrant
 /// (orange/blue, red/yellow, green/purple, cyan/magenta — 8px cells),
@@ -121,6 +138,7 @@ pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
                                                 .class("text-xl text-muted-foreground")
                                         )
                                 )
+                                .with_menubar()
                                 .child(
                                     // Button showcase section — a real `Card` node (#270), the
                                     // first component promoted beyond `Button` per ADR 0015,
