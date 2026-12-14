@@ -92,6 +92,7 @@ static GROUPS: &[Group] = &[
         name: "Feedback",
         entries: &[
             recipe!("alert", "Alert", alerts),
+            recipe!("progress", "Progress", progress),
             recipe!("skeleton", "Skeleton", skeletons),
             Entry {
                 id: "toast",
@@ -362,6 +363,63 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn feedback_selection_opens_the_direct_progress_recipe() {
+        use mikui_runtime::interact::{press, Selector};
+        use mikui_runtime::{access_semantics, AccessRole, NodeKind};
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |e| sent.set(Some(e))).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        catalogue
+            .select(&mut app, find("data-table").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        press(core.borrow().tree(), Selector::Label("Progress")).unwrap();
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
+        assert_eq!(next.id, "progress");
+        assert!(GROUPS.iter().any(|group| group.name == "Feedback"
+            && group.entries.iter().any(|entry| entry.id == next.id)));
+        assert!(catalogue.select(&mut app, next).unwrap());
+        assert!(app.update_frame());
+        assert!(catalogue.data_table.is_none());
+
+        let core = core.borrow();
+        let bars: Vec<_> = core
+            .tree()
+            .nodes()
+            .filter_map(|node| {
+                let NodeKind::Custom { type_name, props } = &node.kind else {
+                    return None;
+                };
+                if type_name != "progress" {
+                    return None;
+                }
+                let semantics = access_semantics(node);
+                assert_eq!(semantics.role, AccessRole::ProgressBar);
+                assert!(!semantics.focusable && semantics.actions.is_empty());
+                let state = mikui_core::components::progress::model(props);
+                Some((
+                    semantics.name.unwrap(),
+                    state.fraction(),
+                    semantics.disabled,
+                ))
+            })
+            .collect();
+        assert_eq!(
+            bars,
+            [
+                ("Upload".into(), Some(0.6), false),
+                ("Processing".into(), None, false),
+                ("Download".into(), Some(0.4), true),
+            ]
+        );
     }
 
     #[test]

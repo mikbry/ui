@@ -356,3 +356,61 @@ fn progress_transparency_preserves_visible_paints_and_bitmap_quads() {
 #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
 #[path = "progress_bar_gpu.rs"]
 mod gpu;
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn retained_progress_respects_layout_is_inert_and_sleeps() {
+    use mikui_core::components::{Mikui, Progress};
+
+    for (value, disabled, offset, width) in [
+        (Some(1.0), false, 0.0, 48.0),
+        (Some(4.0), true, 0.0, 192.0),
+        (None, false, 64.0, 64.0),
+    ] {
+        let core = Mikui::new().child(
+            Progress::new("Export")
+                .value(value)
+                .max(4.0)
+                .disabled(disabled)
+                .class("w-48 h-3"),
+        );
+        let mut app = crate::Mikui::from_core(core).unwrap().into_app();
+        assert!(app.update_frame());
+        assert!(app.hit_test_entries().is_empty());
+        assert!(app.scene().animations.is_empty());
+        assert!(!app.update_frame());
+        let mut color = app.theme().progress_bar().filled_fill;
+        if disabled {
+            color = color.multiply_alpha(crate::components::DISABLED_ALPHA_FACTOR);
+        }
+        let primitives = &app.scene().primitives;
+        #[cfg(feature = "slug")]
+        {
+            let [Primitive::VectorPathWithBorder { fill: track, .. }, Primitive::VectorPath(bar)] =
+                primitives.as_slice()
+            else {
+                panic!("{primitives:?}")
+            };
+            assert_eq!(bar.fill_color, Some(color));
+            assert_eq!(
+                bar.origin_px,
+                [track.origin_px[0] + offset, track.origin_px[1]]
+            );
+            assert_contour(
+                &bar.path.commands,
+                width,
+                12.0,
+                app.theme().progress_bar().corner_radius.min(6.0),
+            );
+        }
+        #[cfg(not(feature = "slug"))]
+        {
+            let [Primitive::Quad(track), Primitive::Quad(bar)] = primitives.as_slice() else {
+                panic!("{primitives:?}")
+            };
+            assert_eq!(bar.fill, color);
+            assert_eq!(bar.rect.origin.x, track.rect.origin.x + offset);
+            assert_eq!(bar.rect.size, Size::new(width, 12.0));
+        }
+    }
+}
