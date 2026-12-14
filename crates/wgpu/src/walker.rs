@@ -5744,6 +5744,9 @@ fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
 }
 
 #[cfg(test)]
+pub(crate) use tests::walk as test_walk;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::bridge::WgpuRendererRegistry;
@@ -5763,7 +5766,7 @@ mod tests {
     /// `WgpuTheme::default()` constructed at every call site.
     const BUTTON_HEIGHT_PX: f32 = 36.0;
 
-    fn walk(core: &CoreMikui) -> WalkOutput {
+    pub(crate) fn walk(core: &CoreMikui) -> WalkOutput {
         walk_with_viewport(core, Size::new(800.0, 600.0))
     }
 
