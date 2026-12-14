@@ -42,7 +42,8 @@ pub fn cpu_attribution_take() -> [std::time::Duration; 7] {
         for name in STAGES)
     source = replace(source, anchor, declarations +
                      "        let attr_start = std::time::Instant::now();\n" + anchor)
-    anchor = "        // Tessellate a contiguous triangle-lane primitive range into one"
+    anchor = ("        // Count storage at creation." if "let prepare_mask =" in source else
+              "        // Tessellate a contiguous triangle-lane primitive range into one")
     source = replace(source, anchor,
                      "        attr_expand.set(attr_start.elapsed());\n" + anchor)
     source = replace(source, "            let triangles = tessellate_primitives_with_scale(",
@@ -58,9 +59,10 @@ pub fn cpu_attribution_take() -> [std::time::Duration; 7] {
     source = replace(source, "            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {",
                      "            let attr_start = std::time::Instant::now();\n"
                      "            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {")
-    source = replace(source, "            // Inlined, not a `self.clip_mask_bind_group(mask)` method call",
-                     "            attr_triangle_buffer.set(attr_triangle_buffer.get() + attr_start.elapsed());\n"
-                     "            // Inlined, not a `self.clip_mask_bind_group(mask)` method call")
+    # End at the buffer creation itself, before mask preparation or caching.
+    anchor = "                usage: wgpu::BufferUsages::VERTEX,\n            });"
+    source = replace(source, anchor, anchor +
+                     "\n            attr_triangle_buffer.set(attr_triangle_buffer.get() + attr_start.elapsed());")
     source = replace(source, "                        let vertices = shadow_vertices_for_range(",
                      "                        let attr_start = std::time::Instant::now();\n"
                      "                        let vertices = shadow_vertices_for_range(")

@@ -800,6 +800,63 @@ mod optical {
         }
     }
 
+    #[cfg(not(feature = "slug"))]
+    #[test]
+    #[ignore = "requires an offscreen WGPU adapter"]
+    fn bitmap_hud_reuse_matches_fresh_pixels_across_selection_and_dpi() {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("HUD pixel comparison requires a GPU");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let new_renderer = || EmbeddedRenderer::new(&device, FORMAT, EmbeddedColorSpace::Linear);
+        let mut renderer = new_renderer();
+        let mut app = HostApp::new();
+        app.viewport = Size::new(1920.0, 1080.0);
+        app.hud.overlay = OverlayState::QuitConfirm;
+        app.hud.menu.select_index(QUIT_ROW);
+        maybe_fire_toast(
+            &mut app.hud.toasts,
+            &mut app.last_toast_at,
+            &mut app.toast_cycle,
+            0.0,
+        );
+        let mut previous = Vec::new();
+        for (step, size) in [(1920, 1080), (1920, 1080), (1440, 810)]
+            .into_iter()
+            .enumerate()
+        {
+            if step == 1 {
+                assert!(!app.handle_navigation(Key::Down));
+            }
+            let hud = scene(&app);
+            let fresh = render(&device, &queue, &mut new_renderer(), &app, &hud, size);
+            let changed = render(&device, &queue, &mut renderer, &app, &hud, size);
+            let cold = renderer.last_frame_memory();
+            assert!(cold.triangle_vertex_bytes > 0);
+            assert_eq!(cold.triangle_cache_bytes, cold.triangle_vertex_bytes);
+            assert!(fresh == changed, "stale geometry at step {step}");
+            if step == 1 {
+                let different = previous
+                    .chunks(4)
+                    .zip(changed.chunks(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert!(different > 0);
+                println!("HUD selection changed {different} pixels");
+            }
+            let warm = render(&device, &queue, &mut renderer, &app, &scene(&app), size);
+            assert!(warm == fresh, "warm pixel mismatch at step {step}");
+            let memory = renderer.last_frame_memory();
+            assert_eq!(memory.triangle_vertex_bytes, 0);
+            assert_eq!(memory.triangle_reused_bytes, cold.triangle_vertex_bytes);
+            assert_eq!(memory.ui_gpu_mem_bytes(), cold.ui_gpu_mem_bytes());
+            previous = changed;
+        }
+    }
+
     fn render(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

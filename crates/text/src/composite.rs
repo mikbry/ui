@@ -1170,6 +1170,10 @@ impl TextSystem for CompositeTextSystem {
         Some(self.registry_revision)
     }
 
+    fn bitmap_geometry_revision(&self) -> Option<FontRegistryRevision> {
+        self.font_registry_revision()
+    }
+
     fn resolve_font(&self, query: &FontQuery) -> Option<FontId> {
         // Family index first: registered faces resolve directly by family,
         // picking among that family's weight/italic variants (#181) when it

@@ -1,5 +1,9 @@
 # Embedded HUD release evidence for #230
 
+The [merged accounting comparison](bitmap-integration.md) rechecks Bitmap
+reuse against the accounting squash on main. The [original Bitmap study](bitmap-reuse.md)
+used the earlier accounting branch. The results below predate both changes.
+
 Captured on 2026-12-12 at approximately 18:57 UTC, using the existing host HUD
 profiling test without source changes. This advances
 [#230](https://github.com/mikbry/ui/issues/230) with a reproducible local baseline.
