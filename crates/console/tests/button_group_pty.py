@@ -9,19 +9,19 @@ from carousel_pty import run
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 54, "[ Data Table ]", "[ Undo ][ Redo ][ Reset ]",
+    session.resize(100, 54, "[ Data Table ]", "[ Kbd ]", "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # Leave the Menubar for Data Table, then pass the six individual buttons.
-    os.write(session.master, down + b"\t" + down * 7)
+    # Tab leaves the Menubar for Data Table. Pass Kbd and six individual buttons.
+    os.write(session.master, down + b"\t" + down * 8)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):
         start = len(session.transcript)
         os.write(session.master, keys)
-        session.expect("[ Undo ]")
+        session.expect("[ Schedule ]")
         delta = session.transcript[start:]
         assert delta, "expected a redraw"
         actions = re.findall(rb"Button Group: ([^\r\n]+)", delta)
@@ -35,7 +35,10 @@ def button_group(session):
     activate(down + b"\r", [b"Send"])
     activate(down + b" ", [b"Schedule"])
 
-    session.resize(24, 54, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Schedule ]")
+    session.resize(24, 54, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
+    # With both Data display launchers, Schedule now starts the next page.
+    os.write(session.master, b"\x1b[6~")
+    session.expect("[ Schedule ]")
     activate(b"\r", [b"Schedule"])
     assert b"unrecognized class" not in session.transcript
     session.finish(focus_reporting=False)
