@@ -60,6 +60,7 @@ pub mod actions;
 pub mod animation;
 pub mod diff;
 pub mod interact;
+mod progress;
 pub mod props;
 pub mod rich_text;
 pub mod semantics;
@@ -75,6 +76,7 @@ pub use animation::{
     reduced_motion, set_reduced_motion, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
 };
 pub use diff::{diff_keyed, DiffOp};
+pub use progress::ProgressState;
 pub use props::{
     ButtonVariant, ButtonVariantParseError, ImageFit, ImageFitParseError, ImageFormat,
     TableCellKind, TableCellKindParseError, TableSectionKind, TableSectionKindParseError,

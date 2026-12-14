@@ -36,7 +36,7 @@
 //! }
 //! ```
 //!
-//! The shared `"checkbox"` uses its live control props for role, state and
+//! Shared `"checkbox"` and `"progress"` use live props for role, state and
 //! actions. For other custom components an absent/malformed hint falls back
 //! to [`AccessRole::Generic`], no name, not focusable, no actions — the
 //! same "still participates, reserves no special treatment" posture
@@ -298,6 +298,22 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
                     vec![AccessAction::Press]
                 },
                 ..custom_access_semantics(props)
+            }
+        }
+        NodeKind::Custom { type_name, props } if type_name == "progress" && props.is_object() => {
+            // Derive status from live props even when a retained update only
+            // changes the number. Hints cannot turn a status into a control.
+            let hint = custom_access_semantics(props);
+            AccessSemantics {
+                role: AccessRole::ProgressBar,
+                name: Some(
+                    hint.name
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or_else(|| "Progress".into()),
+                ),
+                description: Some(crate::ProgressState::from_props(props).status()),
+                disabled: hint.disabled,
+                ..Default::default()
             }
         }
         NodeKind::Custom { props, .. } => custom_access_semantics(props),

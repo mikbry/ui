@@ -559,3 +559,70 @@ fn destruction_during_present_cannot_reopen_ingress() {
         .is_none());
     assert_eq!(calls.get(), 0);
 }
+
+#[test]
+fn progress_is_a_visible_leaf_with_no_admissions_across_presentations() {
+    use mikui_core::components::{Progress, View};
+    let core = Mikui::new().child(
+        View::new()
+            .class("w-64 h-40")
+            .child(
+                Progress::new("Upload")
+                    .max(7.5)
+                    .value(1.125)
+                    .class("w-40 h-2"),
+            )
+            .child(Progress::new("Sync").disabled(true)),
+    );
+    let mut owner = Owner::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    ))
+    .unwrap();
+    let initial = frame(&mut owner);
+    let id = find(&initial, "Upload");
+    let sync = find(&initial, "Sync");
+    let source = initial.get(id).unwrap().source.unwrap();
+    let first = provider(&owner, id);
+    assert_eq!(initial.iter().count(), 4);
+    assert_eq!(initial.focus, NativeNodeId::WINDOW);
+    assert_eq!(initial.progress(id).unwrap().value(), Some(1.125));
+    assert_eq!(initial.progress(id).unwrap().max(), 7.5);
+    assert!(initial.get(sync).unwrap().disabled);
+    assert_eq!(initial.progress(sync).unwrap().value(), None);
+    assert!(generation(&owner).is_empty());
+    assert_eq!(
+        SIZE.bounds(&owner.published.as_ref().unwrap().walk, Some(source)),
+        [0., 0., 320., 16.]
+    );
+    let core = owner.app.borrow().core().unwrap().clone();
+    let hide = |class| {
+        core.borrow_mut()
+            .tree_mut()
+            .set_class(source, class)
+            .unwrap()
+    };
+    assert!(owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {
+                hide("hidden");
+            },
+            |_| false,
+            |_, _, _, _| ()
+        )
+        .is_none());
+    hide("w-40 h-2");
+    core.borrow_mut()
+        .tree_mut()
+        .set_custom_props(source, &serde_json::json!({"a11y":{"name":"Upload"}}));
+    let unknown = frame(&mut owner);
+    assert_eq!(unknown.progress(id).unwrap().value(), None);
+    assert_eq!(provider(&owner, id), first);
+    hide("hidden");
+    assert!(frame(&mut owner).get(id).is_none());
+    hide("w-40 h-2");
+    let shown = frame(&mut owner);
+    assert_ne!(provider(&owner, find(&shown, "Upload")), first);
+}

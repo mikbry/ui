@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use mikui_layout::Rect;
-use mikui_runtime::{AccessAction, AccessRole, NodeId};
+use mikui_runtime::{AccessAction, AccessRole, NodeId, ProgressState};
 
 use crate::{AccessNode, AccessTree};
 
@@ -85,12 +85,18 @@ pub struct NativeNode {
 pub struct NativeSnapshot {
     nodes: Vec<NativeNode>,
     positions: HashMap<NativeNodeId, usize>,
+    progress: HashMap<NativeNodeId, ProgressState>,
     /// Actual current keyboard focus supplied by the host, or the window root.
     /// This is never inferred from `AccessNode::focus_order`.
     pub focus: NativeNodeId,
 }
 
 impl NativeSnapshot {
+    /// Read-only Progress data for this publication. Unknown progress has no value.
+    pub fn progress(&self, id: NativeNodeId) -> Option<ProgressState> {
+        self.progress.get(&id).copied()
+    }
+
     pub fn get(&self, id: NativeNodeId) -> Option<&NativeNode> {
         self.positions
             .get(&id)
@@ -220,7 +226,13 @@ impl NativeProjection {
             .filter(|node| node.focusable && !node.disabled)
             .map_or(NativeNodeId::WINDOW, |node| self.ids[&node.id]);
         let positions = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+        let progress = source
+            .progress
+            .iter()
+            .map(|(id, state)| (self.ids[id], *state))
+            .collect();
         self.snapshot = Some(NativeSnapshot {
+            progress,
             nodes,
             positions,
             focus,

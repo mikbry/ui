@@ -392,6 +392,10 @@ and the old **Alerts** background object rejects Press even after restoration.
 The smoke queries native Menubar roles, labels, focus and expansion on the page
 and in the drawer. Returning focus to the **Title** field closes the page
 menu and retires its **Undo** command without changing the text.
+The same page exposes **Upload** as a read-only progress indicator with
+value 1.125 and range 0–7.5. **Sync** reports “In progress” without a
+numeric value. Opening the drawer detaches both indicators and clears
+their values. Closing it publishes fresh objects.
 It also checks a command extending past the panel edge,
 disabled controls, missing handlers and retained objects after dismissal.
 

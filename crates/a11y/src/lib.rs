@@ -50,7 +50,7 @@ use std::collections::HashMap;
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
     access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId, NodeKind,
-    TextVariant,
+    ProgressState, TextVariant,
 };
 
 pub mod native;
@@ -95,9 +95,15 @@ pub struct AccessNode {
 pub struct AccessTree {
     order: Vec<NodeId>,
     nodes: HashMap<NodeId, AccessNode>,
+    progress: HashMap<NodeId, ProgressState>,
 }
 
 impl AccessTree {
+    /// Exact normalized state of a Progress leaf, independent of rounded status text.
+    pub fn progress(&self, id: NodeId) -> Option<ProgressState> {
+        self.progress.get(&id).copied()
+    }
+
     pub fn get(&self, id: NodeId) -> Option<&AccessNode> {
         self.nodes.get(&id)
     }
@@ -130,6 +136,7 @@ impl AccessTree {
             if !include(node) {
                 parents.insert(id, parent);
                 self.nodes.remove(&id);
+                self.progress.remove(&id);
                 return false;
             }
             parents.insert(id, Some(id));
@@ -251,6 +258,11 @@ fn visit(
         None
     };
 
+    if let NodeKind::Custom { type_name, props } = &node.kind {
+        if type_name == "progress" && props.is_object() && node.children.is_empty() {
+            out.progress.insert(id, ProgressState::from_props(props));
+        }
+    }
     out.order.push(id);
     out.nodes.insert(
         id,

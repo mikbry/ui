@@ -546,6 +546,9 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (_, AccessRole::ProgressBar) if snapshot.progress(node.id).is_some() => {
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
             (NodeKind::TextField(_), AccessRole::TextField) => AccessibilityRole::StaticText,
             (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
@@ -566,13 +569,16 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks, checkboxes and text fields to their nearest published group.
+        // Lift menu bars, landmarks and status/control leaves to their nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
         if menu_bar
             || matches!(
                 node.role,
-                AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::TextField
+                AccessRole::Navigation
+                    | AccessRole::Checkbox(_)
+                    | AccessRole::TextField
+                    | AccessRole::ProgressBar
             )
         {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
@@ -611,6 +617,15 @@ fn native_nodes(
             values.insert(id, AccessibilityValue::Checkbox(checked));
         } else if let NodeKind::TextField(field) = &runtime.kind {
             values.insert(id, text_field::committed_value(field));
+        } else if let Some(progress) = snapshot.progress(node.id) {
+            let value = match progress.value() {
+                Some(value) => AccessibilityValue::Progress {
+                    value: value.into(),
+                    max: progress.max().into(),
+                },
+                None => AccessibilityValue::IndeterminateProgress,
+            };
+            values.insert(id, value);
         }
         let focusable = node.actions.contains(&NativeAction::Focus);
         if node.id == snapshot.focus && focusable {
@@ -957,6 +972,65 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn progress_uses_clipped_bounds_and_cannot_take_checkbox_focus() {
+        use mikui_core::components::{Checkbox, Progress, ScrollArea, View};
+        let core = Mikui::new().child(
+            View::new()
+                .class("w-64 h-48")
+                .child(
+                    ScrollArea::new()
+                        .class("w-48 h-10")
+                        .child(
+                            Progress::new("Upload")
+                                .value(1.125)
+                                .max(7.5)
+                                .class("w-16 h-16 shrink-0"),
+                        )
+                        .child(Progress::new("Clipped").class("w-16 h-16 shrink-0")),
+                )
+                .child(Progress::new("Sync").disabled(true))
+                .child(Checkbox::new().checked(true)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let plan = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [group, upload, sync, checkbox] = plan.nodes.as_slice() else {
+            panic!("unexpected tree: {:?}", plan.nodes);
+        };
+        assert_eq!(plan.values.len(), 3);
+        assert_eq!(
+            plan.values[&upload.id],
+            AccessibilityValue::Progress {
+                value: 1.125,
+                max: 7.5
+            }
+        );
+        assert_eq!(
+            plan.values[&sync.id],
+            AccessibilityValue::IndeterminateProgress
+        );
+        assert_eq!(
+            plan.values[&checkbox.id],
+            AccessibilityValue::Checkbox(Some(true))
+        );
+        assert_eq!(upload.name.as_deref(), Some("Upload"));
+        assert_eq!(upload.help.as_deref(), Some("15%"));
+        assert_eq!(sync.help.as_deref(), Some("In progress"));
+        assert!(!sync.enabled);
+        for node in [upload, sync] {
+            assert_eq!(node.parent, Some(group.id));
+            assert!(!node.focusable && !node.pressable);
+        }
+        assert_eq!(upload.bounds[2], 64.0);
+        assert!(upload.bounds[3] > 0.0 && upload.bounds[3] < 64.0);
+        assert!(checkbox.focusable && checkbox.pressable);
+        assert_eq!(app.borrow().focus_order().len(), 2);
     }
 
     #[test]

@@ -295,6 +295,7 @@ pub struct WgpuRendererRegistry {
     fallback: Option<Box<dyn WgpuRenderable>>,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
+    pub(crate) progress_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -309,6 +310,7 @@ impl WgpuRendererRegistry {
             fallback: None,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
+            progress_geometry: false,
             #[cfg(test)]
             probe_builtin_separator: false,
         }
@@ -364,6 +366,10 @@ impl WgpuRendererRegistry {
 
         let type_name = component.type_name().to_string();
         match type_name.as_str() {
+            "progress" => {
+                self.progress_geometry = TypeId::of::<T>()
+                    == TypeId::of::<crate::components::progress_bar::ProgressRenderer>()
+            }
             "checkbox" => {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()

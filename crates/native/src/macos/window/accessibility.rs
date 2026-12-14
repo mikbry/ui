@@ -23,6 +23,7 @@ extern "C" {
     static NSAccessibilityMenuItemRole: Id;
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityTextFieldRole: Id;
+    static NSAccessibilityProgressIndicatorRole: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -61,7 +62,7 @@ impl AccessibilityRole {
 
 /// Typed values for [AccessibilityAttachment::publish_with_values]. Keep
 /// [AccessibilityRole] exhaustively matchable by existing host applications.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum AccessibilityValue {
     /// Specializes a [AccessibilityRole::Button]. `None` means mixed.
@@ -69,11 +70,40 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
+    /// A named, read-only static text leaf with a zero minimum.
+    Progress { value: f64, max: f64 },
+    /// A progress indicator with no numeric attributes.
+    IndeterminateProgress,
+}
+
+// Keep the public Eq contract even for invalid candidates containing NaN.
+// Publication still rejects every non-finite range.
+impl Eq for AccessibilityValue {}
+
+impl PartialEq for AccessibilityValue {
+    fn eq(&self, other: &Self) -> bool {
+        let equal = |a: f64, b: f64| a == b || (a.is_nan() && b.is_nan());
+        match (self, other) {
+            (Self::Checkbox(a), Self::Checkbox(b)) => a == b,
+            (Self::TextField(a), Self::TextField(b)) => a == b,
+            (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
+                equal(*a, *b) && equal(*m, *n)
+            }
+            (Self::IndeterminateProgress, Self::IndeterminateProgress) => true,
+            _ => false,
+        }
+    }
 }
 
 impl AccessibilityValue {
+    fn is_progress(&self) -> bool {
+        matches!(self, Self::Progress { .. } | Self::IndeterminateProgress)
+    }
+
     fn changed_from(&self, previous: &Self) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(previous) && self != previous
+        self != previous
+            && (std::mem::discriminant(self) == std::mem::discriminant(previous)
+                || (self.is_progress() && previous.is_progress()))
     }
 }
 
@@ -351,7 +381,10 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
         AccessibilityAction::Focus
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
-    } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr()) {
+    } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr())
+        || selector == sel_registerName(c"setAccessibilityMinValue:".as_ptr())
+        || selector == sel_registerName(c"setAccessibilityMaxValue:".as_ptr())
+    {
         // Only publication may change a cached control value.
         return to_objc_bool(with_element(object, |_, state, id| {
             !state.values.contains_key(&id)
@@ -430,6 +463,8 @@ unsafe fn clear(object: Id) {
         "setAccessibilityParent:",
         "setAccessibilityLabel:",
         "setAccessibilityValue:",
+        "setAccessibilityMinValue:",
+        "setAccessibilityMaxValue:",
         "setAccessibilityHelp:",
         "setAccessibilityRole:",
         "setAccessibilitySubrole:",
@@ -687,6 +722,14 @@ impl<'window> AccessibilityAttachment<'window> {
                 || width <= 0.0
                 || height <= 0.0
                 || (popup.is_some() && node.parent == popup && values.contains_key(&node.id))
+                || (values
+                    .get(&node.id)
+                    .is_some_and(AccessibilityValue::is_progress)
+                    && (node.focusable
+                        || node.pressable
+                        || node.name.as_deref().is_none_or(|s| s.trim().is_empty())
+                        || bars.contains(&node.id)
+                        || popup == Some(node.id)))
                 || node.parent.is_some_and(|id| {
                     !roles
                         .get(&id)
@@ -703,7 +746,14 @@ impl<'window> AccessibilityAttachment<'window> {
         if values.iter().any(|(id, value)| {
             let expected = match value {
                 AccessibilityValue::Checkbox(_) => AccessibilityRole::Button,
-                AccessibilityValue::TextField(_) => AccessibilityRole::StaticText,
+                AccessibilityValue::Progress { value, max }
+                    if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
+                {
+                    return true
+                }
+                AccessibilityValue::TextField(_)
+                | AccessibilityValue::Progress { .. }
+                | AccessibilityValue::IndeterminateProgress => AccessibilityRole::StaticText,
             };
             roles.get(id) != Some(&expected)
         }) {
@@ -748,7 +798,14 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::Group | AccessibilityRole::Navigation => {
                         NSAccessibilityGroupRole
                     }
-                    AccessibilityRole::StaticText if value.is_some() => {
+                    AccessibilityRole::StaticText
+                        if value.is_some_and(AccessibilityValue::is_progress) =>
+                    {
+                        NSAccessibilityProgressIndicatorRole
+                    }
+                    AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::TextField(_))) =>
+                    {
                         NSAccessibilityTextFieldRole
                     }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
@@ -770,6 +827,16 @@ impl<'window> AccessibilityAttachment<'window> {
                         checked.map_or(2, i32::from),
                     );
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
+                }
+                if let Some(AccessibilityValue::Progress { value, max }) = value {
+                    for (setter, number) in [
+                        ("setAccessibilityMinValue:", 0.0),
+                        ("setAccessibilityMaxValue:", *max),
+                        ("setAccessibilityValue:", *value),
+                    ] {
+                        let number: Id = send1(class("NSNumber"), sel("numberWithDouble:"), number);
+                        send1::<_, ()>(object, sel(setter), number);
+                    }
                 }
                 if node.role == AccessibilityRole::Navigation {
                     send1::<_, ()>(
@@ -929,7 +996,7 @@ mod tests {
 
     #[test]
     fn value_changes_require_the_same_control_kind() {
-        use AccessibilityValue::{Checkbox, TextField};
+        use AccessibilityValue::{Checkbox, IndeterminateProgress, Progress, TextField};
         let empty = TextField(String::new());
         let filled = TextField("é".into());
         assert!(filled.changed_from(&empty));
@@ -937,6 +1004,20 @@ mod tests {
         assert!(!filled.changed_from(&filled));
         assert!(!filled.changed_from(&Checkbox(None)));
         assert!(!Checkbox(Some(true)).changed_from(&filled));
+        let progress = Progress {
+            value: 0.0,
+            max: 1.0,
+        };
+        assert!(!progress.changed_from(&filled));
+        assert!(!filled.changed_from(&IndeterminateProgress));
+        assert!(!IndeterminateProgress.changed_from(&Checkbox(None)));
+        assert!(progress.changed_from(&IndeterminateProgress));
+        assert!(IndeterminateProgress.changed_from(&progress));
+        let invalid = Progress {
+            value: f64::NAN,
+            max: 1.0,
+        };
+        assert_eq!(invalid, invalid.clone());
     }
 
     #[test]

@@ -74,8 +74,7 @@ impl LowerToTree for Progress {
 
 /// Read the same range on every backend, including trees built from raw props.
 pub fn model(props: &Value) -> ProgressState {
-    let number = |key: &str| props[key].as_f64().map(|n| n as f32);
-    ProgressState::new(number("value"), number("max").unwrap_or(100.0))
+    ProgressState::from_props(props)
 }
 
 #[cfg(test)]
