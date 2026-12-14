@@ -11,6 +11,7 @@ pub(crate) const PANEL: &str = "wgpu_sidebar_panel";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BREAKPOINT: f32 = 768.0;
 const DESKTOP_PANEL: &str = "flex flex-col w-64 shrink-0 border bg-card p-3 gap-3";
+#[cfg(not(target_arch = "wasm32"))]
 const MOBILE_PANEL: &str = "flex flex-col bg-card p-3 gap-3";
 const MOBILE_WIDTH: f32 = 288.0;
 
