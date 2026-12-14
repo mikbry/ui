@@ -93,6 +93,7 @@ mod panel;
 mod popover;
 mod progress_bar;
 mod radio_group;
+pub(crate) mod resizable;
 mod rounded_chrome;
 
 #[cfg(test)]
@@ -179,6 +180,7 @@ pub use radio_group::{
     radio_group, DEFAULT_ROW_HEIGHT_PX as RADIO_GROUP_ROW_HEIGHT_PX,
     DEFAULT_WIDTH_PX as RADIO_GROUP_WIDTH_PX,
 };
+pub use resizable::{ResizableRegions, WgpuResizable};
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
 pub(crate) use segmented_select::segmented_select_quads;
