@@ -30,6 +30,21 @@ implement a downsample tier. #250 remains open.
 The [half-resolution policy](half-resolution-policy.md) documents the opt-in
 large-radius tier and its public host fixture.
 
+## Archived measurements
+
+The report retains the written findings, normalized summaries, validation
+manifests and reproduction scripts. The original per-sample measurements are
+available at these immutable Git paths:
+
+| Study | Original measurements |
+| --- | --- |
+| Full-resolution baseline (#716) | [measurements.json](https://github.com/mikbry/ui/blob/676f17e102261e1521d766b30b42c7b12db9bfe4/docs/studies/embedded-glass-250/measurements.json) |
+| Half-resolution experiment (#757) | [downsample-raw.json.gz](https://github.com/mikbry/ui/blob/ebf7fa6acc1fea1c1aeffb9cee30d3f72e02c5b4/docs/studies/embedded-glass-250/downsample-raw.json.gz) |
+| Selective full-resolution experiment (#783) | [selective-raw.json.gz](https://github.com/mikbry/ui/blob/4313e136f168654e256a821249bb0e732dc00eb3/docs/studies/embedded-glass-250/selective-raw.json.gz) |
+| Host region feasibility (#807) | [host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/host-region-raw.json.gz) |
+| Host region pre-integration archive (#807) | [historical-22d95593/host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/historical-22d95593/host-region-raw.json.gz) |
+| Host region reconciled run (#807) | [reconciled/host-region-raw.json.gz](https://github.com/mikbry/ui/blob/cd9ddd6554d6740b3c62f0cbc31a16ed6bf583bc/docs/studies/embedded-glass-250/reconciled/host-region-raw.json.gz) |
+
 ## What shipped in the original study
 
 - Placement: `components::glass_panel` emits shadow, backdrop, then a
@@ -149,11 +164,12 @@ cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --l
 for run in 1 2 3; do
   cargo test --release --locked -p mikui-wgpu --features gpu-tests --lib profile_full_resolution_host_glass -- --ignored --nocapture > "glass-$run.log" 2>&1
 done
-python3 docs/studies/embedded-glass-250/summarize.py glass-1.log glass-2.log glass-3.log > measurements.json
+mkdir -p target/embedded-glass-250
+python3 docs/studies/embedded-glass-250/summarize.py glass-1.log glass-2.log glass-3.log > target/embedded-glass-250/measurements.json
 ```
 
-[measurements.json](measurements.json) retains adapter metadata, all raw
-samples, per-run cold values, warm medians and nearest-rank p95s. The
+The [archived baseline](#archived-measurements) retains adapter metadata, all
+raw samples, per-run cold values, warm medians and nearest-rank p95s. The
 normalizer rejects incomplete matrices and old timing configurations.
 
 ## Validation record
