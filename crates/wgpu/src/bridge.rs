@@ -293,6 +293,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
+    navigation_geometry: [bool; 2],
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -305,6 +306,7 @@ impl WgpuRendererRegistry {
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
+            navigation_geometry: [false; 2],
             #[cfg(test)]
             probe_builtin_separator: false,
         }
@@ -343,6 +345,8 @@ impl WgpuRendererRegistry {
         registry.register(builtins::AlertDialogTriggerRenderer);
         registry.register(builtins::DisclosureTriggerRenderer);
         registry.register(builtins::SeparatorRenderer);
+        registry.register(crate::components::navigation_menu::retained::MenuRenderer);
+        registry.register(crate::components::navigation_menu::retained::ControlRenderer);
         registry.register(builtins::TextareaRenderer);
         registry
     }
@@ -350,7 +354,20 @@ impl WgpuRendererRegistry {
     /// Register a custom renderable. Re-registering overwrites the
     /// previous entry for that `type_name`.
     pub fn register<T: WgpuRenderable>(&mut self, component: T) -> &mut Self {
+        use crate::components::navigation_menu::retained::{
+            ControlRenderer, MenuRenderer, CONTROL, MENU,
+        };
+        use std::any::TypeId;
+
         let type_name = component.type_name().to_string();
+        match type_name.as_str() {
+            MENU => self.navigation_geometry[0] = TypeId::of::<T>() == TypeId::of::<MenuRenderer>(),
+            CONTROL => {
+                self.navigation_geometry[1] = TypeId::of::<T>() == TypeId::of::<ControlRenderer>()
+            }
+            _ => {}
+        }
+
         #[cfg(test)]
         if type_name == "separator" {
             self.probe_builtin_separator = std::any::TypeId::of::<T>()
@@ -367,6 +384,10 @@ impl WgpuRendererRegistry {
     pub fn set_fallback<T: WgpuRenderable>(&mut self, fallback: T) -> &mut Self {
         self.fallback = Some(Box::new(fallback));
         self
+    }
+
+    pub(crate) fn has_navigation_geometry(&self) -> bool {
+        self.navigation_geometry == [true; 2]
     }
 
     pub fn has_renderer_for(&self, type_name: &str) -> bool {

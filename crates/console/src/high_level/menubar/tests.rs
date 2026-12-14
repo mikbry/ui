@@ -134,6 +134,7 @@ fn tab_leaves_the_bar_and_narrow_viewports_keep_the_active_trigger_visible() {
 #[test]
 fn disabled_or_removed_bars_release_the_cursor_and_drop_open_state() {
     let (mut app, calls) = fixture();
+    assert!(app.menubars.needs_mouse());
     app.handle_navigation_key(&Key::Down);
     let node = app.selected_menubar().unwrap();
     press(&mut app, KeyCode::Enter);
@@ -143,6 +144,7 @@ fn disabled_or_removed_bars_release_the_cursor_and_drop_open_state() {
     });
     app.core.tree_mut().set_custom_props(node, &props);
     app.build_layout();
+    assert!(!app.menubars.needs_mouse());
     assert!(app.selected_menubar().is_none());
     assert_eq!(app.selectables.len(), 2);
     assert!(screen(&app).contains("(File)"));
@@ -218,6 +220,7 @@ fn remote_command_from_core_receives_the_live_tree_and_refreshes_the_layout() {
     assert!(press(&mut app, KeyCode::Enter));
     assert_eq!(*calls.borrow(), [action]);
     assert!(app.core.tree().get(node).is_none());
+    assert!(!app.menubars.needs_mouse());
     assert!(app.selected_menubar().is_none());
     assert!(!screen(&app).contains("File"));
     assert!(!press(&mut app, KeyCode::Enter));

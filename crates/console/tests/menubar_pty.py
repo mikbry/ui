@@ -87,8 +87,12 @@ def remote(binary, *args):
 
         step(session, click(session, "File"), "[v File]", "> Open")
         session.resize(80, 5, "Opened 1", absent=("[v File]", "> Open"))
+        # Clipping the only bar releases capture before the session ends.
+        check_mouse_restored(session)
+        clipped = len(session.transcript)
         step(session, command, "Opened 1", absent=("> Open",))
         session.resize(80, 12, "[> File]", "Opened 1", absent=("> Open",))
+        assert session.transcript[clipped:].count(b"\x1b[?1006h") == 1
         step(session, click(session, "File"), "[v File]", "> Open")
         step(session, click(session, "> Open"), "[> File]", "Opened 2")
         finish(session)

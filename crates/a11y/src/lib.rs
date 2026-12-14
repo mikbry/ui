@@ -343,6 +343,8 @@ fn resolve_aria_attributes(
         // explicit `role="text"` is non-standard ARIA.
         AccessRole::StaticText => None,
         AccessRole::Button => Some("button"),
+        AccessRole::Navigation => Some("navigation"),
+        AccessRole::Link => Some("link"),
         AccessRole::TextField => Some("textbox"),
         AccessRole::Image => Some("img"),
         // #274: a `Table`'s own ARIA table model — `table`/`rowgroup`/
