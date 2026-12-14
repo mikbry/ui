@@ -94,6 +94,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Pinned registry entries / recipe | Shared equivalent | WGPU | DOM | WebGPU canvas | Console |
 |---|---|---|---|---|---|
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
+| button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
 | slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
@@ -111,12 +112,25 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
 
 Qualifications and evidence:
+
+- **Button Group (#276)** follows the [pinned connected edges and orientations](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/button-group.tsx).
+  The [shared preview](src/button_group.rs) shows disabled Redo, stacked zoom actions
+  and a split Send/Schedule action. Run `cargo run -p components -- button-group`
+  or add `--no-default-features` before `--` for bitmap text. Tab visits enabled
+  buttons independently. The [DOM check](../web-showcase/README.md#button-group)
+  covers trusted keyboard and pointer input. In `cargo run -p console-showcase --bin console-showcase`,
+  use Page Down if needed, Tab to leave the Menubar, arrows to move and Enter or
+  Space to activate. Narrow terminals stack rows to keep every action visible.
+  Run `python3 crates/console/tests/button_group_pty.py target/debug/console-showcase`
+  after building the Console showcase to check actions and resizing in a PTY.
+  Canvas shares the WGPU walker but has no group-specific browser check.
+  This preview is outside the pixel comparison fixture.
 
 - **Verified main update (2026-12-12):** merged
   [#687](https://github.com/mikbry/ui/pull/687) (`f72ef830`) aligns WGPU

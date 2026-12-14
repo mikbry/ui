@@ -46,6 +46,7 @@ static GROUPS: &[Group] = &[
         name: "Actions",
         entries: &[
             recipe!("button", "Button", buttons),
+            recipe!("button-group", "Button Group", button_groups),
             recipe!("toggle", "Toggle", toggles),
             recipe!("toggle-group", "Toggle Group", toggle_groups),
         ],
@@ -264,6 +265,52 @@ mod tests {
     use std::cell::Cell;
     use std::collections::HashSet;
     use std::rc::Rc;
+
+    #[test]
+    fn button_group_focus_and_hits_follow_the_active_preview() {
+        use mikui_runtime::NodeKind;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue
+            .select(&mut app, find("button-group").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        let button = |label: &str| {
+            core.borrow()
+                .tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == label))
+                .unwrap()
+                .id
+        };
+        let redo = button("Redo");
+        assert!(!app.focus_node(redo));
+        let hits = app.hit_test_entries();
+        let disabled = hits.iter().find(|hit| hit.node == redo).unwrap();
+        assert!(hit_test(hits, disabled.rect.center()).is_none());
+
+        let undo = button("Undo");
+        assert!(app.focus_node(undo));
+        for label in ["Reset", "Zoom in", "Zoom out", "Send", "Schedule"] {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            let id = button(label);
+            assert_eq!(app.focused_node(), Some(id));
+            let hits = app.hit_test_entries();
+            let hit = hits.iter().find(|hit| hit.node == id).unwrap();
+            assert_eq!(hit_test(hits, hit.rect.center()).unwrap().node, id);
+        }
+
+        catalogue
+            .select(&mut app, find("data-table").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        assert!(catalogue.data_table.is_some());
+        assert!(!app.focus_node(undo));
+        assert!(app.focus_node(button("Email")));
+    }
 
     #[test]
     fn sidebar_hit_selects_resizable() {

@@ -187,7 +187,10 @@ fn collect_leaves<'a>(
         match &node.kind {
             // The normal walker emits no rows or geometry for a plain View.
             // Ratio Views fit and pad their descendants using shared layout.
-            NodeKind::View(ViewProps { aspect_ratio: None }) => {
+            NodeKind::View(ViewProps {
+                aspect_ratio: None,
+                button_group: None,
+            }) => {
                 view_depth < MAX_VIEW_DEPTH
                     && collect_leaves(
                         tree,

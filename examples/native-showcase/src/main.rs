@@ -82,6 +82,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                         .on_select(|index| println!("Menu item {index} activated")),
                 ),
         )
+        .child(shadcn_parity::button_groups(false))
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -312,6 +313,15 @@ mod tests {
         assert!(matches!(&menu.kind, NodeKind::Custom { type_name, props }
             if type_name == "menu_list" && props["item_disabled"][1] == true
                 && props["items"].as_array().unwrap().len() == 10));
+
+        let groups = app.tree().get(scroll_wrapper.children[2]).unwrap();
+        let labels = groups.children.iter().map(|&id| {
+            let NodeKind::View(props) = &app.tree().get(id).unwrap().kind else {
+                panic!("expected a Button Group")
+            };
+            props.button_group.as_deref().unwrap()
+        });
+        assert!(labels.eq(["History", "Zoom", "Delivery"]));
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
