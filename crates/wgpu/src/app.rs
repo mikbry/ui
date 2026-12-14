@@ -109,6 +109,10 @@ mod menu_list_tests;
 mod toggle_keyboard_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_windowed_tab_tests.rs"]
+mod windowed_tab_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_slider_chrome_tests.rs"]
 mod slider_chrome_tests;
 
@@ -3423,17 +3427,22 @@ impl WgpuApp {
         fn visit(
             tree: &mikui_runtime::AppTree,
             id: NodeId,
+            width: f32,
             walked: &HashSet<NodeId>,
             out: &mut Vec<NodeId>,
         ) {
             let Some(node) = tree.get(id) else {
                 return;
             };
+            // A retirement callback can hide a subtree after layout.
+            if node.resolved.at_viewport(width).hidden {
+                return;
+            }
             if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
                 out.push(id);
             }
             for &child in &node.children {
-                visit(tree, child, walked, out);
+                visit(tree, child, width, walked, out);
             }
         }
 
@@ -3458,6 +3467,7 @@ impl WgpuApp {
         visit(
             tree,
             self.sidebar_modal().unwrap_or_else(|| tree.root()),
+            self.scene.viewport.width,
             &walked,
             &mut order,
         );
@@ -3932,7 +3942,7 @@ impl WgpuApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn windowed_tab_focus(&mut self, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+    fn windowed_tab_focus(&mut self, order: &mut Vec<NodeId>, reverse: bool) -> Option<NodeId> {
         let core = Rc::clone(self.core.as_ref()?);
         let gaps = crate::windowed_tab_gaps(
             core.borrow().tree(),
@@ -3941,6 +3951,12 @@ impl WgpuApp {
             reverse,
             true,
         );
+        if gaps.is_empty() {
+            return None;
+        }
+        // Consume only the original gaps. Reentrant edits must not restart
+        // the search or cause a failed row to be probed indefinitely.
+        let mut resolved = None;
         let width = self.scene.viewport.width;
         for mut gap in gaps {
             if !self.sidebar_allows(core.borrow().tree(), gap.area) {
@@ -3954,33 +3970,42 @@ impl WgpuApp {
             }
             let original_offsets = self.scroll_offsets.clone();
             core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
-            let focus = loop {
+            loop {
                 self.scroll_offsets.insert(gap.area, target.offset);
                 if self.try_rebuild_scene_from_tree() {
                     let order = self.focus_order();
-                    if let Some(id) = target.focus(core.borrow().tree(), &order, reverse) {
-                        break Some(id);
+                    if target
+                        .focus(core.borrow().tree(), &order, reverse)
+                        .is_some()
+                    {
+                        resolved = Some(target);
+                        break;
                     }
                 }
                 let next = gap.next_retained(&core, width, |core| core.tree_mut());
                 let Some(next) = next else {
                     self.scroll_offsets = original_offsets;
                     self.rebuild_scene_from_tree();
-                    break None;
+                    break;
                 };
                 target = next;
-            };
+            }
             mikui_runtime::tree::Retired::with_borrow(&core, |core, retired| {
                 retired
                     .scope(core.tree_mut())
                     .release_windowed_rows(gap.area);
             });
-            self.clear_retired_focus();
-            if focus.is_some() {
-                return focus;
+            if resolved.is_some() {
+                break;
             }
         }
-        None
+        // Both releasing the parked rows and discarding a failed probe can
+        // run user destructors. Resolve the row and the ordinary fallback
+        // against the same live order after the last destructor has run.
+        self.clear_retired_focus();
+        *order = self.focus_order();
+        let core = core.borrow();
+        resolved?.focus(core.tree(), order, reverse)
     }
 
     // Windowed layout and Tab probing can retire a row after the pre-walk
@@ -4080,12 +4105,14 @@ impl WgpuApp {
         // target) has already moved elsewhere.
         self.key_pressed_button = None;
         let armed_changed = self.update_armed_node();
-        let order = self.focus_order();
-        let new_focus = if let Some(id) = self.windowed_tab_focus(&order, shift) {
+        let previous = self.focused_node;
+        let mut order = self.focus_order();
+        let new_focus = if let Some(id) = self.windowed_tab_focus(&mut order, shift) {
             id
         } else {
             if order.is_empty() {
-                return armed_changed;
+                let changed = self.clear_tab_focus();
+                return changed || previous.is_some() || armed_changed;
             }
             let len = order.len();
             let current = self
@@ -4109,7 +4136,21 @@ impl WgpuApp {
             };
             order[next]
         };
-        self.focus_tab_stop(new_focus) || armed_changed
+        let changed = self.focus_tab_stop(new_focus);
+        self.sync_native_text_field_ime();
+        changed || armed_changed
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clear_tab_focus(&mut self) -> bool {
+        let focused = self.focused_node.is_some();
+        self.set_focused_node(None);
+        let blurred = self.handle_text_field_focus_click(None);
+        self.sync_native_text_field_ime();
+        if focused || blurred {
+            self.invalidate_focus_paint();
+        }
+        focused || blurred
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -4137,6 +4178,12 @@ impl WgpuApp {
             // `new_focus` used to sit rather than where it actually
             // ends up once the list collapses.
             self.rebuild_scene_from_tree();
+            // Closing a control can itself run callbacks or retire rows.
+            // Don't start another traversal if this last stop disappeared.
+            if self.focused_node != Some(new_focus) || !self.focus_order().contains(&new_focus) {
+                self.clear_tab_focus();
+                return true;
+            }
         }
         // #388 review follow-up: `new_focus` may be a real, focusable node
         // that `focus_order` found in `self.layouts`, but which currently
