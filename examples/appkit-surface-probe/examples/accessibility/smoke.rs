@@ -145,12 +145,86 @@ pub(super) fn exercise(
     let newest = unsafe { Retained::new(children(new_root)[1]) };
     assert_ne!(newest.0, new_button.0);
     scrolled_navigation(view, owner, surface);
+    let close = sidebar(view, owner, surface);
     window.close();
     assert!(unsafe { children(view) }.is_empty());
+    assert!(!press(close.0));
+    assert_eq!(unsafe { frame(close.0) }, Frame::default());
+    assert_eq!(
+        unsafe { send0::<Bool>(close.0, c"isAccessibilityFocused") },
+        Bool::from(false)
+    );
     assert!(!press(newest.0));
     assert_eq!(unsafe { frame(newest.0) }, Frame::default());
     assert!(!owner.set_enabled(true));
     println!("AppKit accessibility smoke passed on a presented Metal surface");
+}
+
+fn sidebar(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &mut Surface<'_>) -> Retained {
+    use mikui_core::components::Button;
+    use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
+
+    fn button(view: Id, label: &str) -> Retained {
+        let mut stack = unsafe { children(view) };
+        while let Some(node) = stack.pop() {
+            unsafe {
+                if text(node, c"accessibilityRole") == "AXButton"
+                    && text(node, c"accessibilityLabel") == label
+                {
+                    return Retained::new(node);
+                }
+                stack.extend(children(node));
+            }
+        }
+        panic!("missing AXButton {label}");
+    }
+
+    let result = owner.update(
+        |app| {
+            *app = Mikui::new()
+                .unwrap()
+                .with_sidebar(WgpuSidebar::new(
+                    "Navigation",
+                    Button::new("Projects").on_press(|| {}),
+                    Button::new("Background").on_press(|| {}),
+                ))
+                .into_app();
+        },
+        |app| surface.present(app),
+    );
+    assert!(result.published);
+    let mut redraw = || {
+        let result = owner.redraw(|app| surface.present(app));
+        assert!(result.action_applied && result.presented && result.published);
+    };
+    let focused =
+        |node| unsafe { send0::<Bool>(node, c"isAccessibilityFocused") != Bool::from(false) };
+    let show = button(view, "Show sidebar");
+    unsafe { send1::<_, ()>(show.0, c"setAccessibilityFocused:", Bool::from(true)) };
+    redraw();
+    assert!(focused(show.0));
+    assert!(press(show.0));
+    redraw();
+    let close = button(view, "Close sidebar");
+    assert!(focused(close.0));
+    assert!(!press(show.0));
+    assert!(unsafe { frame(close.0) }.width > 0.0);
+    let projects = button(view, "Projects");
+    unsafe { send1::<_, ()>(projects.0, c"setAccessibilityFocused:", Bool::from(true)) };
+    redraw();
+    assert!(focused(projects.0) && !focused(close.0));
+    assert!(press(close.0));
+    redraw();
+    assert!(!press(close.0));
+    assert_eq!(unsafe { frame(close.0) }, Frame::default());
+    let restored = button(view, "Show sidebar");
+    assert!(focused(restored.0));
+    assert!(press(restored.0));
+    redraw();
+    let reopened = button(view, "Close sidebar");
+    assert_ne!(reopened.0, close.0);
+    assert!(focused(reopened.0));
+    reopened
 }
 
 fn scrolled_navigation(view: Id, owner: &mut AppKitAccessibility<'_>, surface: &mut Surface<'_>) {

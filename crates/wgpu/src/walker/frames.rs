@@ -9,8 +9,8 @@
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
 //! This supports built-in View/Card/ScrollArea/Button/Text and the retained
-//! Navigation Menu with zero rotation. Other renderers may introduce scopes;
-//! they and all rotations fail closed, including axis-aligned quarter turns.
+//! Sidebar and Navigation Menu with zero rotation. Other renderers may
+//! introduce scopes. They and all rotations fail closed, including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
 //! added. Hosts must bind this owned snapshot to their tree/window incarnation
 //! and publication generation, then convert it through their actual view.
@@ -45,6 +45,7 @@ pub struct FrameSnapshot {
     viewport: Size,
     nodes: HashMap<NodeId, Result<Rect, FrameError>>,
     navigation_geometry: bool,
+    sidebar_overlay: Option<NodeId>,
 }
 impl FrameSnapshot {
     pub fn viewport(&self) -> Size {
@@ -66,10 +67,12 @@ impl FrameSnapshot {
         scroll: &HashMap<NodeId, ScrollAreaViewport>,
         viewport: Size,
         navigation_geometry: bool,
+        sidebar_overlay: Option<NodeId>,
     ) -> Self {
         let mut out = Self {
             viewport,
             navigation_geometry,
+            sidebar_overlay,
             nodes: HashMap::new(),
         };
         let clip = Rect::new(Point::new(0.0, 0.0), viewport);
@@ -101,19 +104,32 @@ impl FrameSnapshot {
             };
             rect
         };
-        let state = inherited.and_then(|(active, clip)| {
+        let state = (|| {
             use crate::components::navigation_menu::retained::{CONTROL, MENU};
+            // Mobile is painted after popping the root transform, with a
+            // fresh clip at the panel's window bounds.
+            if self.sidebar_overlay == Some(id) {
+                let viewport = Rect::new(Point::new(0.0, 0.0), self.viewport);
+                return visible(rect.intersect(viewport))
+                    .map(|clip| (ActiveTransform::IDENTITY, clip));
+            }
+            let (active, clip) = inherited?;
+            let panel = matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == MENU || type_name == CONTROL);
-            if !supported_navigation && !matches!(
-                node.kind,
-                NodeKind::Root
-                    | NodeKind::View(_)
-                    | NodeKind::Card(_)
-                    | NodeKind::ScrollArea(_)
-                    | NodeKind::Button(_)
-                    | NodeKind::Text(_)
-            ) {
+            if !panel
+                && !supported_navigation
+                && !matches!(
+                    node.kind,
+                    NodeKind::Root
+                        | NodeKind::View(_)
+                        | NodeKind::Card(_)
+                        | NodeKind::ScrollArea(_)
+                        | NodeKind::Button(_)
+                        | NodeKind::Text(_)
+                )
+            {
                 return Err(FrameError::UnsupportedRenderer);
             }
             let t = node.transform;
@@ -141,7 +157,7 @@ impl FrameSnapshot {
                 return Err(FrameError::InvalidGeometry);
             }
             Ok((active, clip))
-        });
+        })();
         if !root {
             self.nodes.insert(
                 id,

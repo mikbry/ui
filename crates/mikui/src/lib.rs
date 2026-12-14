@@ -83,6 +83,9 @@
 #[cfg(all(feature = "wgpu", feature = "slug"))]
 pub use mikui_wgpu::{CompositeTextSystem, FontId};
 
+#[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+pub use mikui_wgpu::sidebar::WgpuSidebar;
+
 // Mirrors `prelude::*` at the crate root (#565) so `use mikui::*;` and
 // `use mikui::prelude::*;` resolve to the same set of names. The explicit
 // `Mikui` struct defined below shadows `mikui_core::prelude`'s own `Mikui`
@@ -252,6 +255,14 @@ impl Mikui {
         {
             let _ = child;
             self
+        }
+    }
+
+    /// Mount responsive navigation and main content in a native WGPU window.
+    #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
+    pub fn with_sidebar(self, sidebar: WgpuSidebar) -> Self {
+        Self {
+            inner: self.inner.with_sidebar(sidebar),
         }
     }
 
