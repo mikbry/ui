@@ -43,9 +43,13 @@ Contact sheets: [shadcn light](https://github.com/mikbry/ui/blob/3067776141fe3ff
 
 ## Reproduce and validation
 
-Build the fixture using `examples/shadcn-parity/build.sh`, then run:
+From the current repository root, install both locked dependency sets
+and build the fixture before running the regression check.
 
 ```sh
+npm ci --prefix examples/web-showcase
+npm ci --prefix examples/shadcn-parity/reference
+examples/shadcn-parity/build.sh
 node examples/shadcn-parity/measure-button-drag.mjs
 ```
 
