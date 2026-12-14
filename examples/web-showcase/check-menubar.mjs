@@ -4,6 +4,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 // Run with the grouped showcase built, via examples/dialog-dom/check.mjs --menubar.
 export async function checkMenubar({ evaluate, send, origin }) {
   const selector = '[role="menubar"][aria-label="Document commands"]';
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1024, height: 820, deviceScaleFactor: 1, mobile: false,
+  });
   const navigation = await send('Page.navigate', { url: origin });
   assert(!navigation.errorText, navigation.errorText);
   const end = Date.now() + 10000;
@@ -25,7 +28,9 @@ export async function checkMenubar({ evaluate, send, origin }) {
     window.commands = [];
     const log = console.log;
     console.log = (...args) => { if (/^Menu \\d/.test(args[0])) commands.push(args[0]); log(...args); };
-    bar.scrollIntoView({block: 'center'});
+    window.lastClick = null;
+    document.addEventListener('click', event => { window.lastClick = event; }, true);
+    bar.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
   `);
   const active = expression => evaluate(`document.activeElement === ${expression}`);
   const open = i => evaluate(`!menu(${i}).hidden && triggers[${i}].getAttribute('aria-expanded') === 'true'`);
@@ -37,10 +42,14 @@ export async function checkMenubar({ evaluate, send, origin }) {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...args });
   };
   const pointer = async (expression, click = false) => {
-    const { x, y } = await evaluate(`(() => {
-      const r = (${expression}).getBoundingClientRect();
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    const { x, y, matches, hit } = await evaluate(`(() => {
+      const target = (${expression});
+      const r = target.getBoundingClientRect();
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      return { x, y, matches: target.contains(hit), hit: hit?.id || hit?.tagName };
     })()`);
+    assert(matches, `${expression} is reachable at (${x}, ${y}); hit ${hit ?? 'outside the viewport'}`);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     if (click) {
       const args = { x, y, button: 'left', clickCount: 1 };
@@ -85,10 +94,19 @@ export async function checkMenubar({ evaluate, send, origin }) {
   assert(await active('before'), 'Shift-Tab leaves an open menubar');
   assert.equal(await openCount(), 0);
 
+  // Keyboard focus can scroll the grouped showcase. Center the bar again
+  // and let the scroll reach the compositor before sending viewport input.
+  await evaluate(`(async () => {
+    bar.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  })()`);
   await pointer('triggers[0]');
   assert.equal(await openCount(), 0, 'hover does not open a closed bar');
   await pointer('triggers[0]', true);
-  assert(await open(0));
+  assert(await evaluate('lastClick?.isTrusted && triggers[0].contains(lastClick.target)'),
+    'Chrome delivered a trusted click to the first trigger');
+  assert(await open(0), 'click opens the first menu');
+  assert(await active('row(0, 0)'), 'click focuses the first enabled row');
   await pointer('triggers[0]', true);
   assert.equal(await openCount(), 0, 'click on the open trigger toggles it closed');
   await pointer('triggers[0]', true);
@@ -109,9 +127,11 @@ export async function checkMenubar({ evaluate, send, origin }) {
   assert(await active('triggers[0]'));
   assert.equal(await openCount(), 0);
   await key('ArrowDown');
-  await pointer('after', true);
+  // The open menu can cover the following control in the grouped preview.
+  // Click the preceding control to exercise an actual outside press.
+  await pointer('before', true);
   assert.equal(await openCount(), 0);
-  assert(await active('after'), 'outside press leaves focus with its target');
+  assert(await active('before'), 'outside press leaves focus with its target');
   await evaluate('triggers[0].focus()');
   await key('Enter');
   await evaluate('before.focus()');
