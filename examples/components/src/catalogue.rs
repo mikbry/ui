@@ -1,8 +1,8 @@
-use mikui_core::components::{
-    Button, LowerToTree, LoweringRegistry, Mikui, ScrollArea, Text, View,
-};
+use mikui_core::components::{Button, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
-use mikui_runtime::{AppTree, ClassParseError, NodeId};
+use mikui_runtime::{ClassParseError, NodeId};
+use mikui_wgpu::WgpuApp;
+use std::error::Error;
 
 const NAV_BUTTON: &str = "w-48";
 const CURRENT_BUTTON: &str = "w-48 bg-accent text-accent-foreground";
@@ -10,7 +10,12 @@ const CURRENT_BUTTON: &str = "w-48 bg-accent text-accent-foreground";
 pub struct Entry {
     pub id: &'static str,
     pub label: &'static str,
-    preview: fn() -> View,
+    preview: Preview,
+}
+
+enum Preview {
+    Recipe(fn() -> View),
+    Resizable,
 }
 
 struct Group {
@@ -23,7 +28,7 @@ macro_rules! recipe {
         Entry {
             id: $id,
             label: $label,
-            preview: || View::new().child(shadcn_parity::$builder(false)),
+            preview: Preview::Recipe(|| View::new().child(shadcn_parity::$builder(false))),
         }
     };
 }
@@ -54,6 +59,11 @@ static GROUPS: &[Group] = &[
             recipe!("card", "Card", card),
             recipe!("scroll-area", "Scroll Area", scroll_area),
             recipe!("separator", "Separator", separators),
+            Entry {
+                id: "resizable",
+                label: "Resizable",
+                preview: Preview::Resizable,
+            },
         ],
     },
     Group {
@@ -95,13 +105,11 @@ pub fn listing() -> String {
 pub struct Catalogue {
     body: NodeId,
     navigation: Vec<(&'static Entry, NodeId)>,
-    selected: &'static Entry,
-    preview: NodeId,
+    preview: Option<(&'static Entry, NodeId)>,
 }
 
 impl Catalogue {
     pub fn build(
-        selected: &'static Entry,
         on_select: impl Fn(&'static Entry) + Clone + 'static,
     ) -> Result<(Mikui, Self), ClassParseError> {
         let mut core = Mikui::new();
@@ -125,73 +133,82 @@ impl Catalogue {
 
             for entry in group.entries {
                 let on_select = on_select.clone();
-                let class = if entry.id == selected.id {
-                    CURRENT_BUTTON
-                } else {
-                    NAV_BUTTON
-                };
                 let node = Button::new(entry.label)
                     .variant(ButtonVariant::Ghost)
-                    .class(class)
+                    .class(NAV_BUTTON)
                     .on_press(move || on_select(entry))
                     .lower_to_tree(tree, category, &registry)?;
                 navigation.push((entry, node));
             }
         }
 
-        let preview = mount_preview(tree, &registry, body, selected)?;
         Ok((
             core,
             Self {
                 body,
                 navigation,
-                selected,
-                preview,
+                preview: None,
             },
         ))
     }
 
     pub fn select(
         &mut self,
-        core: &mut Mikui,
+        app: &mut WgpuApp,
         entry: &'static Entry,
-    ) -> Result<bool, ClassParseError> {
-        if entry.id == self.selected.id {
+    ) -> Result<bool, Box<dyn Error>> {
+        if self
+            .preview
+            .is_some_and(|(selected, _)| entry.id == selected.id)
+        {
             return Ok(false);
         }
 
-        let registry = core.registry().clone();
+        let core = std::rc::Rc::clone(app.core().expect("catalogue uses a retained app tree"));
+        let (preview, content) = {
+            let mut core = core.borrow_mut();
+            let registry = core.registry().clone();
+            let tree = core.tree_mut();
+            let preview = ScrollArea::new()
+                .class("flex-1")
+                .lower_to_tree(tree, self.body, &registry)?;
+            let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
+            Text::new(entry.label)
+                .variant(TextVariant::Heading1)
+                .lower_to_tree(tree, content, &registry)?;
+            (preview, content)
+        };
+        let mounted = match entry.preview {
+            Preview::Recipe(recipe) => {
+                let mut core = core.borrow_mut();
+                let registry = core.registry().clone();
+                recipe()
+                    .lower_to_tree(core.tree_mut(), content, &registry)
+                    .map(|_| ())
+                    .map_err(Into::into)
+            }
+            Preview::Resizable => crate::resizable::mount(app, content),
+        };
+
+        let mut core = core.borrow_mut();
         let tree = core.tree_mut();
-        let preview = mount_preview(tree, &registry, self.body, entry)?;
-        tree.remove_node(self.preview);
+        if let Err(error) = mounted {
+            tree.remove_node(preview);
+            return Err(error);
+        }
+        let previous = self.preview.replace((entry, preview));
+        if let Some((_, node)) = previous {
+            tree.remove_node(node);
+        }
         for &(candidate, button) in &self.navigation {
-            if candidate.id == self.selected.id {
-                tree.set_class(button, NAV_BUTTON)?;
-            } else if candidate.id == entry.id {
+            if candidate.id == entry.id {
                 tree.set_class(button, CURRENT_BUTTON)?;
+            } else if previous.is_some_and(|(selected, _)| candidate.id == selected.id) {
+                tree.set_class(button, NAV_BUTTON)?;
             }
         }
-        self.selected = entry;
-        self.preview = preview;
         Ok(true)
     }
-}
-
-fn mount_preview(
-    tree: &mut AppTree,
-    registry: &LoweringRegistry,
-    parent: NodeId,
-    entry: &Entry,
-) -> Result<NodeId, ClassParseError> {
-    ScrollArea::new()
-        .class("flex-1")
-        .child(
-            View::new()
-                .class("flex flex-col gap-6 p-8")
-                .child(Text::new(entry.label).variant(TextVariant::Heading1))
-                .child((entry.preview)()),
-        )
-        .lower_to_tree(tree, parent, registry)
 }
 
 #[cfg(test)]
@@ -203,24 +220,25 @@ mod tests {
     use std::rc::Rc;
 
     #[test]
-    fn sidebar_hit_selects_a_new_rendered_preview() {
+    fn sidebar_hit_selects_resizable() {
         let selection = Rc::new(Cell::new(None));
         let selected_by_button = Rc::clone(&selection);
-        let (core, mut catalogue) = Catalogue::build(find("button").unwrap(), move |entry| {
+        let (core, mut catalogue) = Catalogue::build(move |entry| {
             selected_by_button.set(Some(entry));
         })
         .unwrap();
         let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
         assert!(app.update_frame());
 
-        let checkbox = catalogue
+        let resizable = catalogue
             .navigation
             .iter()
-            .find(|(entry, _)| entry.id == "checkbox")
+            .find(|(entry, _)| entry.id == "resizable")
             .unwrap()
             .1;
         let hits = app.hit_test_entries();
-        let nav_rect = hits.iter().find(|hit| hit.node == checkbox).unwrap().rect;
+        let nav_rect = hits.iter().find(|hit| hit.node == resizable).unwrap().rect;
         let right_edge = nav_rect.origin.x + nav_rect.size.width;
         assert!(hits
             .iter()
@@ -230,40 +248,51 @@ mod tests {
             y: nav_rect.origin.y + nav_rect.size.height / 2.0,
         };
         let hit = hit_test(hits, center).unwrap();
-        assert_eq!(hit.node, checkbox);
+        assert_eq!(hit.node, resizable);
 
-        let core = app.core().unwrap();
+        let core = Rc::clone(app.core().unwrap());
         core.borrow().tree().actions().fire(hit.action.unwrap());
-        let previous = catalogue.preview;
+        let (_, previous) = catalogue.preview.unwrap();
         let next = selection.take().unwrap();
-        assert_eq!(next.id, "checkbox");
-        assert!(catalogue.select(&mut core.borrow_mut(), next).unwrap());
+        assert_eq!(next.id, "resizable");
+        assert!(catalogue.select(&mut app, next).unwrap());
         assert!(core.borrow().tree().get(previous).is_none());
         assert!(app.update_frame());
+        assert!(app
+            .hit_test_entries()
+            .iter()
+            .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
     }
 
     #[test]
     fn ids_are_unique_and_each_recipe_mounts_as_the_only_preview() {
         let mut ids = HashSet::new();
-        let initial = find("button").unwrap();
-        let (mut core, mut catalogue) = Catalogue::build(initial, |_| {}).unwrap();
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let core = Rc::clone(app.core().unwrap());
         let nav_ids: Vec<_> = catalogue.navigation.iter().map(|(_, node)| *node).collect();
         for entry in GROUPS.iter().flat_map(|group| group.entries) {
             assert!(ids.insert(entry.id));
             let previous = catalogue.preview;
-            let changed = catalogue.select(&mut core, entry).unwrap();
-            assert_eq!(catalogue.selected.id, entry.id);
-            assert_eq!(
-                core.tree().get(catalogue.body).unwrap().children,
-                [catalogue.preview]
-            );
-            if changed {
+            assert!(catalogue.select(&mut app, entry).unwrap());
+            assert!(app.update_frame());
+            let (selected, preview) = catalogue.preview.unwrap();
+            assert_eq!(selected.id, entry.id);
+            let core = core.borrow();
+            assert_eq!(core.tree().get(catalogue.body).unwrap().children, [preview]);
+            if let Some((_, previous)) = previous {
                 assert!(core.tree().get(previous).is_none());
+            }
+            if entry.id == "resizable" {
+                assert!(app
+                    .hit_test_entries()
+                    .iter()
+                    .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
             }
         }
         assert!(nav_ids
             .into_iter()
-            .all(|node| core.tree().get(node).is_some()));
+            .all(|node| core.borrow().tree().get(node).is_some()));
         assert!(find("missing").is_none());
     }
 }

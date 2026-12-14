@@ -1967,6 +1967,10 @@ pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
 }
 
 pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if type_name == crate::components::resizable::retained::TYPE_NAME {
+        return true;
+    }
     if type_name == "menu_list" {
         return mikui_core::components::menu_list::model(props)
             .selected_index()

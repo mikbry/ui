@@ -1,5 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod catalogue;
+#[cfg(not(target_arch = "wasm32"))]
+mod resizable;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
@@ -16,9 +18,17 @@ mod desktop {
 
     use crate::catalogue::{self, Catalogue, Entry};
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Window,
+        Check,
+        WindowSmoke,
+    }
+
     struct Desktop {
         app: WgpuApp,
         catalogue: Catalogue,
+        smoke_redraws: Option<u8>,
     }
 
     impl ApplicationHandler<&'static Entry> for Desktop {
@@ -27,7 +37,22 @@ mod desktop {
         }
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+            let redraw = matches!(event, WindowEvent::RedrawRequested);
             self.app.window_event(event_loop, id, event);
+            if redraw && self.app.renderer().is_some() && !self.app.scene().primitives.is_empty() {
+                if let Some(remaining) = &mut self.smoke_redraws {
+                    *remaining -= 1;
+                    if *remaining == 0 {
+                        event_loop.exit();
+                    } else {
+                        self.app.request_redraw();
+                    }
+                }
+            }
+        }
+
+        fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+            self.app.suspended(event_loop);
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -35,12 +60,9 @@ mod desktop {
         }
 
         fn user_event(&mut self, _event_loop: &ActiveEventLoop, entry: &'static Entry) {
-            let Some(core) = self.app.core() else {
-                return;
-            };
             // Process changes on the owner after the original button action
             // releases its immutable tree borrow.
-            let result = self.catalogue.select(&mut core.borrow_mut(), entry);
+            let result = self.catalogue.select(&mut self.app, entry);
             match result {
                 Ok(true) => self.app.request_redraw(),
                 Ok(false) => {}
@@ -83,10 +105,11 @@ mod desktop {
         Ok(app.into_app().with_window_title("Mik/ui Components"))
     }
 
-    fn open(entry: &'static Entry, check: bool) -> Result<(), Box<dyn Error>> {
-        if check {
-            let (core, _) = Catalogue::build(entry, |_| {})?;
+    fn open(entry: &'static Entry, mode: Mode) -> Result<(), Box<dyn Error>> {
+        if mode == Mode::Check {
+            let (core, mut catalogue) = Catalogue::build(|_| {})?;
             let mut app = renderer(core)?;
+            catalogue.select(&mut app, entry)?;
             if !app.update_frame() || app.scene().primitives.is_empty() {
                 return Err("component scene could not be built".into());
             }
@@ -95,19 +118,32 @@ mod desktop {
         }
         let event_loop = EventLoop::<&'static Entry>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();
-        let (core, catalogue) = Catalogue::build(entry, move |entry| {
+        let (core, mut catalogue) = Catalogue::build(move |entry| {
             let _ = proxy.send_event(entry);
         })?;
-        let app = renderer(core)?;
-        event_loop.run_app(&mut Desktop { app, catalogue })?;
+        let mut app = renderer(core)?;
+        catalogue.select(&mut app, entry)?;
+        let mut desktop = Desktop {
+            app,
+            catalogue,
+            smoke_redraws: (mode == Mode::WindowSmoke).then_some(3),
+        };
+        event_loop.run_app(&mut desktop)?;
+        if let Some(remaining) = desktop.smoke_redraws {
+            if remaining != 0 {
+                return Err("component window did not finish its redraw smoke".into());
+            }
+            println!("Component window redrew three times: {}", entry.id);
+        }
         Ok(())
     }
 
     pub fn main() -> ExitCode {
         let args: Vec<_> = std::env::args().skip(1).collect();
-        let usage = "Usage: components [--list | --check <component> | <component>]";
-        let (id, check) = match args.as_slice() {
-            [] => ("button", false),
+        let usage =
+            "Usage: components [--list | --check <component> | --window-smoke <component> | <component>]";
+        let (id, mode) = match args.as_slice() {
+            [] => ("button", Mode::Window),
             [arg] if arg == "--help" || arg == "-h" => {
                 println!("{usage}");
                 return ExitCode::SUCCESS;
@@ -116,8 +152,9 @@ mod desktop {
                 print!("{}", catalogue::listing());
                 return ExitCode::SUCCESS;
             }
-            [id] if !id.starts_with('-') => (id.as_str(), false),
-            [flag, id] if flag == "--check" => (id.as_str(), true),
+            [id] if !id.starts_with('-') => (id.as_str(), Mode::Window),
+            [flag, id] if flag == "--check" => (id.as_str(), Mode::Check),
+            [flag, id] if flag == "--window-smoke" => (id.as_str(), Mode::WindowSmoke),
             _ => {
                 eprintln!("{usage}");
                 return ExitCode::from(2);
@@ -129,7 +166,12 @@ mod desktop {
             return ExitCode::from(2);
         };
 
-        match open(entry, check || std::env::var_os("HEADLESS").is_some()) {
+        let mode = if mode == Mode::Window && std::env::var_os("HEADLESS").is_some() {
+            Mode::Check
+        } else {
+            mode
+        };
+        match open(entry, mode) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{error}");
