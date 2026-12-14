@@ -113,7 +113,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| chart | [Chart](#chart) with grouped and signed bars, lines and area | Partial | Partial | Partial | Partial |
+| attachment, bubble, button-group, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
@@ -1445,3 +1446,38 @@ entry that stops matching anything — does. #411 itself found 34 such
 pre-existing gaps; #647 fixed every one of them, so the allowlist is empty
 again as of that PR. See "Computed-style diff workflow" above for the exact
 exit-code rule.
+
+## Chart
+
+The [pinned container, legend and tooltip API](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/chart.tsx)
+informs the [shared builder](../../crates/core/src/components/chart.rs).
+[ChartData](../../crates/core/src/headless/chart.rs) pairs ordered categories
+with named series. Each series has a unique key, a label, an sRGB color
+and one finite value per category. Construction rejects missing values and
+duplicate keys. The shared scale includes zero and both signed extrema.
+
+The [previews](../showcase-common/src/chart.rs) use the January–June data from
+`chart-bar-multiple`, `chart-bar-negative`, `chart-line-multiple` and
+`chart-area-default`. In the DOM and native catalogue, hover or click a
+category band or use arrow keys while focused. The tooltip stays in the
+card and retains the most recent selection. The adjacent `Chart::table`
+provides the values in reading order. Console shows a sparkline and an
+exact readout per series. Up and Down choose a chart. Left and Right
+choose a category. Home and End jump to the endpoints.
+
+Run the grouped [Chrome check](../web-showcase/README.md#chart), or use
+the following checks for native and Console.
+
+```sh
+cargo run -p components -- chart
+cargo run -p components --no-default-features -- chart
+cargo build --locked -p console-showcase
+python3 crates/console/tests/chart_pty.py target/debug/console-showcase
+```
+
+The line and area previews connect samples with straight segments. Curved
+interpolation, stacking, pie, radar, radial charts, interactive range
+filters, custom tooltip formatters and theme-specific series overrides
+remain open. The opt-in WebGPU canvas shares the WGPU painter. Its keyboard
+and accessibility paths and pixel comparisons against Recharts remain
+unverified.

@@ -95,7 +95,7 @@ mod desktop {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
             self.app.window_event(event_loop, id, event);
             if let Err(error) = self.catalogue.sync(&mut self.app) {
-                eprintln!("Could not update Data Table: {error}");
+                eprintln!("Could not update preview: {error}");
             }
             if !redraw {
                 return;

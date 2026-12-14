@@ -29,6 +29,19 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Chart
+
+Choose **Components → Chart**, then press Tab to focus the first chart.
+Hover or click a month, or use the arrow keys, Home and End. The readout
+below the plot announces the active month and values. The table follows
+the plot in the same category and series order.
+
+After building the showcase, run the Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --chart
+```
+
 ## Data Table
 
 Choose **Components → Data Table** and press Tab to reach the email filter.

@@ -1097,6 +1097,9 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 _max_width_px,
             );
         }
+        if type_name == "chart" {
+            return crate::components::chart::measure(style, _max_width_px, props);
+        }
         if type_name == "progress" {
             return crate::components::progress_bar::measure(style, _max_width_px);
         }
@@ -2025,7 +2028,7 @@ pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
 }
 
 pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
-    if type_name == crate::components::navigation_menu::retained::CONTROL {
+    if type_name == "chart" || type_name == crate::components::navigation_menu::retained::CONTROL {
         return props["a11y"]["focusable"] == true;
     }
     #[cfg(not(target_arch = "wasm32"))]

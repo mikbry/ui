@@ -86,6 +86,11 @@ static GROUPS: &[Group] = &[
                 label: "Data Table",
                 preview: Preview::DataTable,
             },
+            Entry {
+                id: "chart",
+                label: "Chart",
+                preview: Preview::Recipe(showcase_common::chart::preview),
+            },
         ],
     },
     Group {
@@ -124,6 +129,10 @@ pub fn listing() -> String {
 }
 
 pub struct Catalogue {
+    row: NodeId,
+    sidebar: NodeId,
+    stacked: bool,
+    chart_viewport: Option<mikui_wgpu::Size>,
     body: NodeId,
     data_table: Option<crate::data_table::Preview>,
     pub toast_mount: Option<NodeId>,
@@ -170,6 +179,10 @@ impl Catalogue {
         Ok((
             core,
             Self {
+                row,
+                sidebar,
+                stacked: false,
+                chart_viewport: None,
                 body,
                 data_table: None,
                 toast_mount: None,
@@ -181,8 +194,60 @@ impl Catalogue {
     }
 
     pub fn sync(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
+        self.sync_chart(app)?;
         if let Some(table) = self.data_table.as_mut() {
             if table.sync(app)? {
+                app.request_redraw();
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_chart(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
+        // Preserve the live chart and both scroll areas across the breakpoint.
+        // At phone widths the ordinary sidebar leaves no room for six bands.
+        let viewport = self
+            .preview
+            .filter(|(entry, _)| entry.id == "chart")
+            .map(|_| app.scene().viewport);
+        if viewport == self.chart_viewport {
+            return Ok(());
+        }
+        self.chart_viewport = viewport;
+        let stacked = viewport.is_some_and(|size| size.width < 520.);
+        if stacked != self.stacked {
+            let mut core = app.core().unwrap().borrow_mut();
+            core.tree_mut().set_class(
+                self.row,
+                if stacked {
+                    "flex flex-col flex-1 h-0"
+                } else {
+                    "flex flex-1 h-0"
+                },
+            )?;
+            core.tree_mut().set_class(
+                self.sidebar,
+                if stacked {
+                    "h-16 shrink-0 border bg-card"
+                } else {
+                    "w-56 shrink-0 border bg-card"
+                },
+            )?;
+            self.stacked = stacked;
+            drop(core);
+            app.request_redraw();
+        }
+        if let Some(focus) = app.focused_node().filter(|id| {
+            let core = app.core().unwrap().borrow();
+            viewport.is_some()
+                && matches!(
+                    core.tree().get(*id).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. }) if type_name == "chart"
+                )
+        }) {
+            app.update_frame();
+            if app.focus_node(focus) {
+                app.rebuild_scene_from_tree();
                 app.request_redraw();
             }
         }
@@ -209,7 +274,12 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1")
                 .lower_to_tree(tree, self.body, &registry)?;
-            let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
+            let padding = if entry.id == "chart" {
+                "flex flex-col gap-3 p-2"
+            } else {
+                "flex flex-col gap-6 p-8"
+            };
+            let content = tree.push_view(preview, padding)?;
             Text::new(entry.label)
                 .variant(TextVariant::Heading1)
                 .lower_to_tree(tree, content, &registry)?;
@@ -264,6 +334,8 @@ impl Catalogue {
                 tree.set_button_props(button, candidate.label, variant, props.on_press);
             }
         }
+        drop(core);
+        self.sync_chart(app)?;
         Ok(true)
     }
 }
@@ -495,6 +567,72 @@ mod tests {
             app.toast_stack(new_mount).unwrap().stack().active().len(),
             2
         );
+    }
+
+    #[test]
+    fn chart_navigation_and_resize_preserve_focus_and_plot_bounds() {
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1000, 900, 1.);
+        app.update_frame();
+        let button = catalogue
+            .navigation
+            .iter()
+            .find(|(entry, _)| entry.id == "chart")
+            .unwrap()
+            .1;
+        let core = Rc::clone(app.core().unwrap());
+        {
+            let core = core.borrow();
+            let NodeKind::Button(props) = &core.tree().get(button).unwrap().kind else {
+                panic!()
+            };
+            core.tree().actions().fire(props.on_press.unwrap());
+        }
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!()
+        };
+        catalogue.select(&mut app, next).unwrap();
+        assert!(app.update_frame());
+        let chart = app
+            .hit_test_entries()
+            .iter()
+            .find(|hit| {
+                matches!(&core.borrow().tree().get(hit.node).unwrap().kind,
+                NodeKind::Custom { type_name, .. } if type_name == "chart")
+            })
+            .unwrap()
+            .node;
+        assert!(app.focus_node(chart));
+        for (width, height) in [(1000, 900), (360, 240), (320, 480), (800, 600)] {
+            app.set_surface_size(width, height, 1.);
+            catalogue.sync(&mut app).unwrap();
+            app.update_frame();
+
+            assert_eq!(app.focused_node(), Some(chart));
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == chart)
+                .unwrap();
+            let plot = hit.rect;
+            assert!(
+                plot.size.width > 200. && plot.width_end() <= width as f32,
+                "{width} {plot:?}"
+            );
+            if let Some(clip) = hit.clip_rect {
+                assert!(hit_test(
+                    app.hit_test_entries(),
+                    Point::new(plot.center().x, clip.origin.y - 1.)
+                )
+                .is_none_or(|h| h.node != chart));
+            }
+        }
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        app.update_frame();
+        assert!(!app.hit_test_entries().iter().any(|hit| hit.node == chart));
     }
 
     #[test]

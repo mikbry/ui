@@ -339,6 +339,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
         registry.register(crate::components::progress_bar::ProgressRenderer);
+        registry.register(crate::components::chart::ChartRenderer);
         registry.register(builtins::SkeletonRenderer);
         registry.register(builtins::BreadcrumbRenderer);
         registry.register(builtins::InputOtpRenderer);

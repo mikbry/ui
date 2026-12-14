@@ -70,7 +70,7 @@ pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
-        BadgeSize, BadgeVariant, Breadcrumb, Button, Card, Checkbox, Collapsible,
+        BadgeSize, BadgeVariant, Breadcrumb, Button, Card, Chart, Checkbox, Collapsible,
         Combobox as ComboboxComponent, Command, Component, ContextMenu, HoverCard, Image, ImageFit,
         ImageSource, InputOtp, InputOtpKey, Label, MenuList, Menubar, MenubarMenu,
         MenubarSelection, Mikui, Pagination, Progress, RadioGroup, ScrollArea, SegmentedSelect,
@@ -88,9 +88,10 @@ pub mod prelude {
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
         Carousel as HeadlessCarousel, CarouselBuilder, CarouselEvent, CarouselOrientation,
-        CarouselState, Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder,
-        Dialog, DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason,
-        DialogOpened, Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,
+        CarouselState, ChartData, ChartError, ChartKind, ChartSelection, ChartSeries,
+        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dialog,
+        DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason, DialogOpened,
+        Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,
         InputOtp as HeadlessInputOtp, KeyboardInteractable, MenuList as HeadlessMenuList,
         MenuListBuilder, MenuListItem, Menubar as HeadlessMenubar, MenubarFocus, MenubarKeyResult,
         NavigationItem, NavigationKey, NavigationLayout, NavigationLink, NavigationMenu,

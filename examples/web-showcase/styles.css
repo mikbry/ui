@@ -6,3 +6,5 @@
 
 @import "./app.css";
 @import "./globals.css";
+
+@source "../showcase-common/src/chart.rs";

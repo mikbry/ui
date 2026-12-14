@@ -1,3 +1,4 @@
+pub mod chart;
 #[cfg(feature = "web")]
 mod combobox;
 pub mod data_table;
@@ -6,6 +7,7 @@ mod progress;
 pub use menubar::{document_menubar, menubar_section};
 
 use mikui::prelude::*;
+pub use mikui_core::components::Mikui as CoreMikui;
 use mikui_core::components::{
     Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
 };
@@ -36,10 +38,13 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        match section {
+        let preview = match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
-        }
+        };
+        #[cfg(feature = "console")]
+        let preview = preview.child(chart::console());
+        preview
     }
 }
 

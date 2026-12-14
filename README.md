@@ -370,6 +370,7 @@ cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
+cargo run -p components -- chart
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
@@ -377,6 +378,11 @@ cargo run -p components -- --check button
 
 The left sidebar switches the preview. Use `--check` to validate a selection
 without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+
+Open **Data display → Chart** for grouped bars, signed bars, lines and an
+area chart. Hover over the plot or focus it with Tab and use the arrow keys
+to inspect a month. Home and End select the first and last months. Each
+[chart preview](examples/shadcn-parity/README.md#chart) includes a data table.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
@@ -389,10 +395,14 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 Open **Data display → Data Table** with Enter. Press Esc to return to the
 showcase. The `--data-table` shortcut opens the same preview directly.
+Chart follows Data Table in the grouped view. Use Page Down to reach it
+on short terminals. Up and Down move between charts. Left and Right
+move the brackets along the sparkline and update the exact values.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --chart
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

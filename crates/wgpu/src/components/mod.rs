@@ -89,6 +89,7 @@ pub(crate) mod navigation_menu;
 // `InputRouter` itself is native-only (#271's `OverlayBinding` has no
 // reason to exist on `wasm32` — `mikui-web`'s own overlay-sync glue is a
 // separate module, not this one).
+pub(crate) mod chart;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlay_binding;
 mod panel;

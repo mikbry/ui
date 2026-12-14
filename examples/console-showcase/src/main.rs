@@ -7,6 +7,15 @@ mod toast;
 use showcase_common::create_showcase_ui_with_section;
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--chart") {
+        return mikui::run!(
+            || Ok::<_, mikui::MikuiError>(
+                mikui::Mikui::new()?
+                    .child(mikui::ScrollArea::new().child(showcase_common::chart::console()))
+            ),
+            console
+        );
+    }
     if std::env::args().nth(1).as_deref() == Some("--data-table") {
         return data_table::run();
     }

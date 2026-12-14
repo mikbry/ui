@@ -4396,6 +4396,16 @@ impl WgpuApp {
                         return false;
                     };
                     target_rect = divider;
+                } else if type_name == "chart" {
+                    // When the plot is taller than the viewport keep its live
+                    // readout visible. Repeated arrows must not alternate
+                    // between aligning the top and the bottom of the plot.
+                    for (area, _) in &areas {
+                        if let Some(viewport) = self.scroll_viewports.get(area) {
+                            target_rect.size.height =
+                                target_rect.size.height.min(viewport.rect.size.height);
+                        }
+                    }
                 } else if type_name == "menu_list" {
                     let Some(index) =
                         mikui_core::components::menu_list::model(props).selected_index()
@@ -4634,6 +4644,33 @@ impl WgpuApp {
         self.scroll_drag.take().is_some()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_chart_hover(&self) -> bool {
+        if self.slider_drag.is_some()
+            || self.scroll_drag.is_some()
+            || self.text_field_drag.is_some()
+            || self.over_toast()
+        {
+            return false;
+        }
+        let (Some(core), Some(cursor)) = (
+            &self.core,
+            self.pointer.cursor_logical(self.cursor_scale_factor()),
+        ) else {
+            return false;
+        };
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        if !matches!(core.borrow().tree().get(hit.node).map(|node| &node.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "chart")
+            || !self.mouse_input_allowed_given_open_alert_dialog(cursor)
+        {
+            return false;
+        }
+        crate::components::chart::point_at(core.borrow_mut().tree_mut(), hit.node, hit.rect, cursor)
+    }
+
     /// Begin a `Slider` press-and-hold drag if `cursor` lands on a live,
     /// enabled `"slider"` `HitTestEntry` (#580/#598) — mirrors
     /// [`WgpuApp::begin_scroll_thumb_drag`]'s own role in
@@ -4825,7 +4862,7 @@ impl WgpuApp {
                 Some(NodeKind::Custom { type_name, props })
                     if matches!(
                         type_name.as_str(),
-                        "menu_list" | "checkbox" | "radio_group" | "select" | "tabs"
+                        "chart" | "menu_list" | "checkbox" | "radio_group" | "select" | "tabs"
                     ) =>
                 {
                     let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -4873,6 +4910,23 @@ impl WgpuApp {
                 }
                 _ => return false,
             },
+            "chart" => {
+                use mikui_core::headless::ChartSelection;
+                let step = match physical_key {
+                    PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
+                        ChartSelection::Next
+                    }
+                    PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => {
+                        ChartSelection::Previous
+                    }
+                    PhysicalKey::Code(KeyCode::Home) => ChartSelection::First,
+                    PhysicalKey::Code(KeyCode::End) => ChartSelection::Last,
+                    _ => return false,
+                };
+                mikui_core::components::chart::select(core.borrow_mut().tree_mut(), focused, step);
+                self.scroll_into_view(focused);
+                None
+            }
             "radio_group" => match physical_key {
                 PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
                     mikui_core::components::radio_group::select_next(
@@ -7461,7 +7515,10 @@ impl ApplicationHandler for WgpuApp {
                 // every other cursor motion. Independent of the M2 bridge
                 // above: this must redraw on every platform, not just
                 // macOS during an active resize.
-                if self.update_navigation_hover() | self.update_hovered_node() {
+                if self.update_navigation_hover()
+                    | self.update_hovered_node()
+                    | self.update_chart_hover()
+                {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -9652,6 +9709,75 @@ mod tests {
             is_checked(&app),
             "a repeat KeyDown (held Space) must not toggle it again"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn chart_pointer_keyboard_and_signed_geometry_share_the_retained_plot() {
+        use crate::types::{Color, Point, Primitive};
+        use mikui_core::components::{Chart, Mikui as CoreMikui};
+        use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let data = ChartData::new(
+            ["A", "B", "C"],
+            vec![ChartSeries::new("x", "Volume", [255, 0, 0], [1., 0., -3.])],
+        )
+        .unwrap();
+        let core = CoreMikui::new().child(Chart::new("Sales", ChartKind::Bar, data).class("w-64"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(400, 300, 1.);
+        assert!(app.update_frame());
+        let hit = app.hit_tests[0].clone();
+        let plot = hit.rect;
+        let bars: Vec<_> = app
+            .scene()
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q)
+                    if q.fill == Color::rgb(1., 0., 0.) && q.rect.origin.y >= plot.origin.y =>
+                {
+                    Some(q.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bars.len(), 2, "zero must stay empty");
+        assert_eq!(bars[0].height_end(), bars[1].origin.y);
+        assert!((bars[0].size.height * 3. - bars[1].size.height).abs() < 0.001);
+        let selected = |app: &WgpuApp| {
+            let core = app.core().unwrap().borrow();
+            let NodeKind::Custom { props, .. } = &core.tree().get(hit.node).unwrap().kind else {
+                panic!()
+            };
+            props["selected"].as_u64().unwrap()
+        };
+        app.pointer
+            .update_cursor_raw(plot.center().x as f64, plot.center().y as f64);
+        assert!(app.update_chart_hover());
+        assert!(!app.update_chart_hover());
+        assert_eq!(selected(&app), 1);
+        assert_eq!(app.focused_node(), None);
+        let last = Point::new(plot.width_end() - 1., plot.center().y);
+        app.handle_mouse_press(last, std::time::Instant::now());
+        app.handle_mouse_release(last);
+        assert_eq!(selected(&app), 2);
+        assert_eq!(app.focused_node(), Some(hit.node));
+        for (key, row) in [
+            (KeyCode::Home, 0),
+            (KeyCode::ArrowRight, 1),
+            (KeyCode::End, 2),
+            (KeyCode::ArrowLeft, 1),
+        ] {
+            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(key), false));
+            assert_eq!(selected(&app), row);
+        }
+        app.set_surface_size(180, 240, 1.);
+        app.update_frame();
+        assert!(app.hit_tests[0].rect.size.width < plot.size.width);
+        assert_eq!(selected(&app), 1);
+        assert_eq!(app.focused_node(), Some(hit.node));
     }
 
     /// #581 review round 3: ArrowRight/ArrowLeft on a Tab-focused

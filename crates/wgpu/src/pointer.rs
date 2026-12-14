@@ -450,6 +450,7 @@ fn is_dynamically_activated_custom(type_name: &str) -> bool {
             | "segmented_select"
             | "radio_group"
             | "tabs"
+            | "chart"
             | "slider"
             | "select"
     )
@@ -607,6 +608,10 @@ pub fn dispatch_custom_click(
         // function at all (see those methods' own doc). `Slider` has no
         // action to fire — this always returns `Some(None)`, like
         // `toggle`'s own handler-less case.
+        "chart" => {
+            crate::components::chart::point_at(tree, node, hit_rect, cursor);
+            None
+        }
         "slider" => {
             let fraction = crate::components::slider_fraction_at(hit_rect, cursor.x);
             mikui_core::components::slider::set_fraction(tree, node, fraction);
