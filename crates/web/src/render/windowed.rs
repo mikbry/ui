@@ -557,32 +557,49 @@ impl Gap {
             });
             if let std::ops::ControlFlow::Break(index) = step {
                 let Some(index) = index else { return Ok(None) };
-                return Retired::with_borrow(&self.window, |window, retired| {
-                    window.mount_target(index, reverse, retired)
-                });
+                Retired::with_borrow(&self.window, |window, retired| {
+                    window.mount_target(index, retired)
+                })?;
+                // Eviction handlers can refresh the collection and detach
+                // the row. Resolve the live stop only after they have run.
+                let window = self.window.borrow();
+                if !window.area.is_connected() {
+                    return Ok(None);
+                }
+                if let Some(target) = window.mounted_stop(index, reverse)? {
+                    return Ok(Some(target));
+                }
             }
         }
     }
 }
 
 impl Window {
-    fn mount_target(
-        &mut self,
-        index: usize,
-        reverse: bool,
-        retired: &mut Retired,
-    ) -> Result<Option<web_sys::HtmlElement>, JsValue> {
+    fn mount_target(&mut self, index: usize, retired: &mut Retired) -> Result<(), JsValue> {
         let area: &web_sys::HtmlElement = self.area.unchecked_ref();
         // A probe destructor may have changed or removed the collection.
         let Some(spec) = self.owner.borrow().windowed_rows(self.id) else {
-            return Ok(None);
+            return Ok(());
         };
         if index >= spec.count || !self.area.is_connected() {
-            return Ok(None);
+            return Ok(());
         }
         area.set_scroll_top(spec.row_top(index) as i32);
-        self.update(retired)?;
+        self.update(retired)
+    }
+
+    fn mounted_stop(
+        &self,
+        index: usize,
+        reverse: bool,
+    ) -> Result<Option<web_sys::HtmlElement>, JsValue> {
         let tree = self.owner.borrow();
+        if tree
+            .windowed_rows(self.id)
+            .is_none_or(|spec| index >= spec.count)
+        {
+            return Ok(None);
+        }
         let row = tree
             .mounted_windowed_rows(self.id)
             .iter()

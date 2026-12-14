@@ -51,6 +51,7 @@ impl TabCursor {
 struct TabRetirement<'a> {
     owner: &'a RefCell<Mikui>,
     edited: bool,
+    combobox_editor: bool,
 }
 
 impl TabRetirement<'_> {
@@ -66,8 +67,15 @@ impl TabRetirement<'_> {
     }
 
     fn next(&mut self, gap: &mut WindowedTabGap, width: f32) -> Option<WindowedTabTarget> {
+        // The temporary row has no retained editor yet. Its owner is a
+        // reason to mount the row, never a focus stop in its own right.
+        let combobox_editor = self.combobox_editor;
+        let pending_stop = |node: &mikui_runtime::Node| {
+            combobox_editor && super::combobox::snapshot(node).is_some_and(|state| !state.disabled)
+        };
         loop {
-            if let ControlFlow::Break(target) = self.run(|tree| gap.probe(tree, width)) {
+            let step = self.run(|tree| gap.probe(tree, width, pending_stop));
+            if let ControlFlow::Break(target) = step {
                 let target = target?;
                 let spec = self.owner.borrow().tree().windowed_rows(target.area)?;
                 if target.index < spec.count {
@@ -104,46 +112,45 @@ impl WgpuApp {
         let mut retirement = TabRetirement {
             owner: &core,
             edited: false,
+            combobox_editor: self.registry.as_ref().is_some_and(|r| r.combobox_geometry),
         };
-        let mut resolved = None;
         let width = self.scene.viewport.width;
         for mut gap in gaps {
             if !self.sidebar_allows(core.borrow().tree(), gap.area) {
                 continue;
             }
-            let Some(mut target) = retirement.next(&mut gap, width) else {
-                continue;
-            };
-            let original_offsets = self.scroll_offsets.clone();
-            core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
-            loop {
+            let mut original_offsets = None;
+            while let Some(target) = retirement.next(&mut gap, width) {
+                original_offsets.get_or_insert_with(|| {
+                    core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
+                    self.scroll_offsets.clone()
+                });
                 self.scroll_offsets.insert(gap.area, target.offset);
-                if self.try_rebuild_scene_from_tree()
-                    && target
+                if !self.try_rebuild_scene_from_tree()
+                    || target
                         .focus(core.borrow().tree(), &self.focus_order(), reverse)
-                        .is_some()
+                        .is_none()
                 {
-                    resolved = Some(target);
-                    break;
+                    continue;
                 }
-                let Some(next) = retirement.next(&mut gap, width) else {
-                    self.scroll_offsets = original_offsets;
-                    self.rebuild_scene_from_tree();
-                    break;
-                };
-                target = next;
+
+                // Releasing the original window can invalidate a mounted
+                // candidate. Keep scanning the unconsumed part of this gap.
+                retirement.run(|tree| tree.release_windowed_rows(gap.area));
+                original_offsets = None;
+                self.clear_retired_focus();
+                if let Some(id) = target.focus(core.borrow().tree(), &self.focus_order(), reverse) {
+                    return (Some(id), retirement.edited);
+                }
             }
-            retirement.run(|tree| tree.release_windowed_rows(gap.area));
-            if resolved.is_some() {
-                break;
+            if let Some(offsets) = original_offsets {
+                self.scroll_offsets = offsets;
+                self.rebuild_scene_from_tree();
+                retirement.run(|tree| tree.release_windowed_rows(gap.area));
             }
         }
 
         self.clear_retired_focus();
-        let live = self.focus_order();
-        let target = resolved
-            .and_then(|row| row.focus(core.borrow().tree(), &live, reverse))
-            .or_else(|| cursor.next(&live));
-        (target, retirement.edited)
+        (cursor.next(&self.focus_order()), retirement.edited)
     }
 }

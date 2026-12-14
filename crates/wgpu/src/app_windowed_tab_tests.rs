@@ -206,6 +206,15 @@ fn reverse_tab_past_a_failed_empty_row_retires_the_composing_combobox() {
 
 #[test]
 fn reverse_tab_continues_the_same_gap_when_probe_retirement_shrinks_it() {
+    reverse_tab_after_shrink(30);
+}
+
+#[test]
+fn reverse_tab_continues_the_same_gap_when_eviction_shrinks_it() {
+    reverse_tab_after_shrink(0);
+}
+
+fn reverse_tab_after_shrink(shrink_at: usize) {
     let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
     let owner = app.core().unwrap().clone();
     let weak = Rc::downgrade(&owner);
@@ -217,7 +226,7 @@ fn reverse_tab_continues_the_same_gap_when_probe_retirement_shrinks_it() {
         if index >= 20 {
             built.borrow_mut().push(index);
         }
-        let capture = (index == 30).then(|| EditOnDrop {
+        let capture = (index == shrink_at).then(|| EditOnDrop {
             edit: Edit::Shrink(15),
             owner: weak.clone(),
             victim: shrink.clone(),
@@ -241,7 +250,12 @@ fn reverse_tab_continues_the_same_gap_when_probe_retirement_shrinks_it() {
     victim.set(Some(area));
     assert!(app.apply_tab_press(true));
     assert!(victim.get().is_none());
-    assert_eq!(*probes.borrow(), [30]);
+    if shrink_at == 30 {
+        assert_eq!(*probes.borrow(), [30]);
+    } else {
+        // Row 30 was probed and mounted once. Never restart at that row.
+        assert_eq!(probes.borrow().iter().filter(|&&i| i == 30).count(), 2);
+    }
     let expected = {
         let core = owner.borrow();
         let tree = core.tree();
@@ -256,6 +270,50 @@ fn reverse_tab_continues_the_same_gap_when_probe_retirement_shrinks_it() {
     assert_eq!(app.focused_node(), Some(expected));
     assert!(app.update_frame());
     assert_eq!(app.focused_node(), Some(expected));
+}
+
+#[test]
+fn tab_enters_an_offscreen_empty_through_its_only_combobox_editor() {
+    use mikui_core::components::Combobox;
+
+    for reverse in [false, true] {
+        let rows = ScrollArea::windowed(40, NonZeroU32::new(192).unwrap(), |index| {
+            let row = Empty::new("Row");
+            if matches!(index, 5 | 10 | 30) {
+                row.content(
+                    Combobox::new("Filter")
+                        .item("One")
+                        .disabled(index != 10)
+                        .on_select(|_| {}),
+                )
+            } else {
+                row
+            }
+        })
+        .class("w-96 h-48")
+        .with_focusable_rows([5, 10, 30]);
+        let core = Mikui::new()
+            .child(rows)
+            .child(Button::new("After").on_press(|| {}));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 2);
+        let area = order[0];
+        assert!(app.focus_node(if reverse { order[1] } else { area }));
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(reverse));
+        let editor = app.focused_node().unwrap();
+        assert!(app.update_frame());
+        assert_eq!(app.focused_node(), Some(editor));
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        assert_eq!(tree.focused_text_field(), Some(editor));
+        let (combo, state) = combobox::owner(tree, editor).unwrap();
+        assert!(!state.disabled);
+        assert_eq!(tree.get(combo).unwrap().children, [editor]);
+        assert_eq!(app.focus_order(), [area, editor, order[1]]);
+    }
 }
 
 #[test]

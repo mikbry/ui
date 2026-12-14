@@ -2057,6 +2057,7 @@ impl WgpuApp {
                 });
                 #[cfg(not(all(feature = "opentype-shaping", not(target_arch = "wasm32"))))]
                 let shaped_walk = None;
+                let before_layout = core_ref.tree().subtree_revision(core_ref.tree().root());
                 let mut out = if let Some(out) = shaped_walk {
                     out
                 } else {
@@ -2089,6 +2090,19 @@ impl WgpuApp {
                         }
                     }
                 };
+                // Windowed layout may have mounted Comboboxes after editor
+                // preparation. Lay out their real editors before resolving Tab.
+                let tree = core_ref.tree();
+                if registry.combobox_geometry
+                    && tree.subtree_revision(tree.root()) != before_layout
+                    && tree
+                        .nodes()
+                        .any(|node| node.children.is_empty() && combobox::snapshot(node).is_some())
+                {
+                    drop(core_ref);
+                    self.prepare_comboboxes();
+                    continue;
+                }
                 // #328: retained for `WindowEvent::MouseWheel` hit-testing.
                 // `out.layouts` is also kept whole, below, as `self.layouts`
                 // (#388 review follow-up) — but the tree borrow needed to

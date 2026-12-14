@@ -2099,7 +2099,12 @@ fn stops(
     }
 }
 
-fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
+fn row_has_stop(
+    tree: &AppTree,
+    id: NodeId,
+    width: f32,
+    pending_stop: &impl Fn(&mikui_runtime::Node) -> bool,
+) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
     };
@@ -2109,11 +2114,12 @@ fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
         return false;
     }
     is_keyboard_focusable(node)
+        || pending_stop(node)
         || tree.windowed_rows(id).is_some_and(|spec| spec.count > 0)
         || node
             .children
             .iter()
-            .any(|&child| row_has_stop(tree, child, width))
+            .any(|&child| row_has_stop(tree, child, width, pending_stop))
 }
 
 /// A collection row that precedes the next mounted focus stop.
@@ -2165,7 +2171,7 @@ impl WindowedTabGap {
     /// after every temporary row, including a failed construction.
     pub fn next(&mut self, tree: &mut AppTree, width: f32) -> Option<WindowedTabTarget> {
         loop {
-            if let std::ops::ControlFlow::Break(target) = self.probe(tree, width) {
+            if let std::ops::ControlFlow::Break(target) = self.probe(tree, width, |_| false) {
                 return target;
             }
         }
@@ -2181,7 +2187,7 @@ impl WindowedTabGap {
     ) -> Option<WindowedTabTarget> {
         loop {
             let step = mikui_runtime::tree::Retired::with_borrow(owner, |core, retired| {
-                self.probe(&mut retired.scope(tree(core)), width)
+                self.probe(&mut retired.scope(tree(core)), width, |_| false)
             });
             if let std::ops::ControlFlow::Break(target) = step {
                 return target;
@@ -2193,9 +2199,10 @@ impl WindowedTabGap {
         &mut self,
         tree: &mut AppTree,
         width: f32,
+        pending_stop: impl Fn(&mikui_runtime::Node) -> bool,
     ) -> std::ops::ControlFlow<Option<WindowedTabTarget>> {
         tree.probe_windowed_focus_row(self.area, &mut self.range, self.reverse, |tree, row| {
-            row_has_stop(tree, row, width)
+            row_has_stop(tree, row, width, &pending_stop)
         })
         .map_break(|index| {
             let index = index?;

@@ -800,3 +800,62 @@ fn windowed_drop_can_refresh_on_rollback_success_eviction_and_tab() {
     dispose_windowed_collections(&wrapper);
     wrapper.remove();
 }
+
+#[wasm_bindgen_test]
+fn reverse_tab_rechecks_the_mounted_row_after_eviction() {
+    use mikui_core::components::Empty;
+    use mikui_runtime::AppTree;
+    use std::rc::Weak;
+
+    struct Shrink(Rc<RefCell<Weak<RefCell<AppTree>>>>, usize);
+    impl Drop for Shrink {
+        fn drop(&mut self) {
+            let Some(owner) = self.0.borrow().upgrade() else {
+                return;
+            };
+            let area = {
+                let tree = owner.borrow();
+                tree.get(tree.root()).unwrap().children[0]
+            };
+            if owner.borrow_mut().set_windowed_count(area, self.1) {
+                refresh_windowed_collections(&owner).unwrap();
+            }
+        }
+    }
+
+    for count in [15, 10] {
+        let link = Rc::new(RefCell::new(Weak::new()));
+        let callback = link.clone();
+        let rows = ScrollArea::windowed(40, NonZeroU32::new(96).unwrap(), move |index| {
+            let shrink = (index == 0).then(|| Shrink(callback.clone(), count));
+            Empty::new("Row").action(
+                Button::new(format!("Go {index}"))
+                    .disabled(!matches!(index, 10 | 30))
+                    .on_press(move || {
+                        let _ = &shrink;
+                    }),
+            )
+        })
+        .with_focusable_rows([10, 30]);
+        let (wrapper, owner) = mount_windowed(
+            Mikui::new()
+                .child(rows)
+                .child(Button::new("After").on_press(|| {})),
+        );
+        *link.borrow_mut() = Rc::downgrade(&owner);
+        let after = wrapper.last_element_child().unwrap();
+        after.unchecked_ref::<HtmlElement>().focus().unwrap();
+        let intercepted = dispatch_tab(true);
+        let active = document().active_element().unwrap();
+        dispose_windowed_collections(&wrapper);
+        wrapper.remove();
+        if count == 15 {
+            assert!(intercepted);
+            assert_eq!(active.text_content().unwrap(), "Go 10");
+        } else {
+            // With no remaining row, the browser still owns Shift+Tab.
+            assert!(!intercepted);
+            assert_eq!(active, after);
+        }
+    }
+}
