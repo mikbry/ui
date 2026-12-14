@@ -523,6 +523,14 @@ pub enum SelectableId {
     MenuItem(NodeId, usize),
 }
 
+/// The single Console cursor stop for a Menubar's roving triggers.
+#[derive(Clone, Debug)]
+pub struct ConsoleMenubar {
+    pub(crate) node: NodeId,
+    pub(crate) label: String,
+    pub(crate) scroll_area: Option<NodeId>,
+}
+
 /// One interactive control, in tree-walk order. [`crate::high_level::Mikui`]
 /// keeps a single selection cursor as an index into a `Vec<Selectable>`
 /// built by [`walk_tree`], so Up/Down/Enter behave identically whether the
@@ -531,6 +539,7 @@ pub enum SelectableId {
 pub enum Selectable {
     Button(ConsoleButton),
     MenuItem(ConsoleMenuItem),
+    Menubar(ConsoleMenubar),
     TextField(ConsoleTextField),
     Toggle(ConsoleToggle),
     Checkbox(ConsoleCheckbox),
@@ -566,6 +575,7 @@ impl Selectable {
             Selectable::Button(button) if button.disabled => None,
             Selectable::Button(button) => button.on_press,
             Selectable::MenuItem(item) => item.on_select,
+            Selectable::Menubar(_) => None,
             Selectable::TextField(_) => None,
             Selectable::Toggle(_) => None,
             Selectable::Checkbox(_) => None,
@@ -600,6 +610,7 @@ impl Selectable {
         match self {
             Selectable::Button(button) => &button.label,
             Selectable::MenuItem(item) => &item.label,
+            Selectable::Menubar(bar) => &bar.label,
             Selectable::TextField(field) => &field.value,
             Selectable::Toggle(toggle) => &toggle.label,
             Selectable::Checkbox(_) => "",
@@ -665,6 +676,7 @@ impl Selectable {
         match self {
             Selectable::Button(button) => button.scroll_area,
             Selectable::MenuItem(item) => item.scroll_area,
+            Selectable::Menubar(bar) => bar.scroll_area,
             Selectable::TextField(field) => field.scroll_area,
             Selectable::Toggle(toggle) => toggle.scroll_area,
             Selectable::Checkbox(checkbox) => checkbox.scroll_area,
@@ -690,6 +702,7 @@ impl Selectable {
         match self {
             Selectable::Button(button) => SelectableId::Node(button.node),
             Selectable::MenuItem(item) => SelectableId::MenuItem(item.menu_node, item.item_index),
+            Selectable::Menubar(bar) => SelectableId::Node(bar.node),
             Selectable::TextField(field) => SelectableId::Node(field.node),
             Selectable::Toggle(toggle) => SelectableId::Node(toggle.node),
             Selectable::Checkbox(checkbox) => SelectableId::Node(checkbox.node),
@@ -734,6 +747,12 @@ pub enum Line {
     Spacer,
     Button(usize),
     MenuListItem(usize),
+    /// The trigger row, with a cursor index only when a trigger is enabled.
+    Menubar {
+        node: NodeId,
+        index: Option<usize>,
+        dimmed: bool,
+    },
     /// A `TextField` row (#312), referencing its [`Selectable::TextField`]
     /// in the same unified cursor space as `Button`/`MenuListItem` — see
     /// that variant's own doc for why `is this row selected/editing`
@@ -1597,6 +1616,25 @@ fn walk_children(
                 layout.push(dim_if_transparent(line, opacity));
                 layout.push(Line::Spacer);
             }
+            NodeKind::Custom { type_name, props }
+                if type_name == mikui_core::components::menubar::TYPE_NAME =>
+            {
+                let model = mikui_core::components::menubar::model(props);
+                let index = model.active_menu().map(|_| {
+                    let index = selectables.len();
+                    selectables.push(Selectable::Menubar(ConsoleMenubar {
+                        node: *child_id,
+                        label: props["label"].as_str().unwrap_or_default().to_owned(),
+                        scroll_area: area_id,
+                    }));
+                    index
+                });
+                layout.push(Line::Menubar {
+                    node: *child_id,
+                    index,
+                    dimmed: opacity < 1.0,
+                });
+            }
             NodeKind::Custom { type_name, .. }
                 if type_name == crate::toast::ToastViewport::TYPE_NAME =>
             {
@@ -2123,6 +2161,7 @@ impl Line {
     fn remap_indices(&mut self, remap: &mut impl FnMut(usize) -> usize) {
         let index = match self {
             Self::Button(i)
+            | Self::Menubar { index: Some(i), .. }
             | Self::MenuListItem(i)
             | Self::TextField(i)
             | Self::Toggle(i)
@@ -4063,24 +4102,7 @@ mod tests {
             .iter()
             .map(|s| match s {
                 Selectable::MenuItem(item) => item,
-                Selectable::Button(_) => panic!("expected only menu items"),
-                Selectable::TextField(_) => panic!("expected only menu items"),
-                Selectable::Toggle(_) => panic!("expected only menu items"),
-                Selectable::Checkbox(_) => panic!("expected only menu items"),
-                Selectable::Slider(_) => panic!("expected only menu items"),
-                Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
-                Selectable::InputOtp(_) => panic!("expected only menu items"),
-                Selectable::CommandQuery(_) => panic!("expected only menu items"),
-                Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
-                Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
-                Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
-                Selectable::DisclosureTrigger(_) => panic!("expected only menu items"),
-                Selectable::RadioGroup(_) => panic!("expected only menu items"),
-                Selectable::Tabs(_) => panic!("expected only menu items"),
-                Selectable::Select(_) => panic!("expected only menu items"),
-                Selectable::Textarea(_) | Selectable::ResizeHandle(_) => {
-                    panic!("expected only menu items")
-                }
+                _ => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -4113,24 +4135,7 @@ mod tests {
             .iter()
             .map(|s| match s {
                 Selectable::MenuItem(item) => item.initial,
-                Selectable::Button(_) => panic!("expected only menu items"),
-                Selectable::TextField(_) => panic!("expected only menu items"),
-                Selectable::Toggle(_) => panic!("expected only menu items"),
-                Selectable::Checkbox(_) => panic!("expected only menu items"),
-                Selectable::Slider(_) => panic!("expected only menu items"),
-                Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
-                Selectable::InputOtp(_) => panic!("expected only menu items"),
-                Selectable::CommandQuery(_) => panic!("expected only menu items"),
-                Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
-                Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
-                Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
-                Selectable::DisclosureTrigger(_) => panic!("expected only menu items"),
-                Selectable::RadioGroup(_) => panic!("expected only menu items"),
-                Selectable::Tabs(_) => panic!("expected only menu items"),
-                Selectable::Select(_) => panic!("expected only menu items"),
-                Selectable::Textarea(_) | Selectable::ResizeHandle(_) => {
-                    panic!("expected only menu items")
-                }
+                _ => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

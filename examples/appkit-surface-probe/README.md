@@ -364,6 +364,19 @@ Before closing, it rechecks foreground state and the replacement button's
 identity. After close, both the retained button and the menu trigger must
 reject Press, have no parent and report empty frames.
 
+The smoke opens a second foreground window for the narrow Sidebar so each
+window closes with its own controls still published. It checks AX Focus
+and Press on **Show sidebar**, focus inside the drawer, restoration after
+**Close sidebar**, and the identity and teardown of the reopened control.
+
+The default accessibility build uses Slug with Lato Regular. Run both text
+paths separately on macOS.
+
+```sh
+cargo run --locked -p appkit-surface-probe --features accessibility --example accessibility -- --smoke
+cargo run --locked -p appkit-surface-probe --no-default-features --features accessibility --example accessibility -- --smoke
+```
+
 Use an unlocked desktop and keep the window in front during the smoke. A
 direct launch requests regular activation policy when needed. A regular
 LaunchServices bundle skips the redundant policy change. The smoke logs

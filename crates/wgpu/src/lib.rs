@@ -106,6 +106,7 @@ pub mod render_command;
 pub mod renderer;
 pub mod scroll;
 pub mod sheet;
+pub mod sidebar;
 pub mod text_edit;
 pub mod theme;
 #[cfg(not(target_arch = "wasm32"))]
@@ -154,7 +155,7 @@ pub use pointer::{
 pub use render::capture::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};
 pub use render::embedded::{
     EmbeddedBackdropError, EmbeddedBackdropPolicy, EmbeddedBackdropTarget, EmbeddedColorSpace,
-    EmbeddedLayerError, EmbeddedRenderer,
+    EmbeddedFrameMemory, EmbeddedLayerError, EmbeddedRenderer,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};

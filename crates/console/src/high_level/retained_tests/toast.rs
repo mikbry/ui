@@ -341,3 +341,57 @@ fn only_a_mounted_viewport_starts_focus_reporting() {
     app.toast.set_focused(true);
     assert!(!app.toast.needs_focus_events());
 }
+
+#[test]
+fn toast_blocks_covered_triggers_and_keeps_controller_focus_in_the_nested_bar() {
+    use mikui_core::{
+        components::{Menubar, MenubarMenu},
+        input::Key,
+    };
+
+    for retained in [false, true] {
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(
+                ScrollArea::new()
+                    .child(Menubar::new("Commands").menu(MenubarMenu::new("File").item("Open"))),
+            )
+            .child(Button::new("Next"))
+            .child(ToastViewport::default());
+        app.retained_layout = retained.then(RetainedLayout::default);
+        let size = (36, 12);
+        app.handle_resize(size);
+        app.sync_focused_scroll_area();
+        let area = app.app.focused_scroll_area();
+        assert!(area.is_some());
+        let stack = app.toasts();
+        for title in ["over trigger", "newest"] {
+            stack.borrow_mut().push(ToastVariant::Info, title, None);
+        }
+        app.interactive_frame(size).unwrap();
+        // The second card's title covers the trigger, even outside a control.
+        assert!(app.toast.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: CONTENT_START_ROW,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert!(press(&mut app, 'b'));
+        app.handle_navigation_key(&Key::Tab);
+        app.handle_navigation_key(&Key::Enter);
+        assert!(app.selected_menubar().is_some());
+        app.interactive_frame(size).unwrap();
+        assert!(app.toast.browsing());
+        assert!(app
+            .toast
+            .key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        app.handle_navigation_key(&Key::Enter);
+        app.interactive_frame(size).unwrap();
+        assert!(!app.toast.has_controls());
+        assert!(!press(&mut app, 'b'));
+        app.handle_navigation_key(&Key::Escape);
+        app.interactive_frame(size).unwrap();
+        assert!(app.toast.has_controls());
+        assert_eq!(app.app.focused_scroll_area(), area);
+    }
+}

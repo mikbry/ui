@@ -1,29 +1,44 @@
 //! Terminal modes owned by one interactive high-level run.
+#[cfg(windows)]
+use super::windows_mouse::Capture;
 use super::{prepare_screen, restore_terminal};
+#[cfg(not(windows))]
 use crossterm::{
     event::{DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, is_raw_mode_enabled},
     Command,
 };
-use std::io::{self, stdout, Write};
+#[cfg(not(windows))]
+use std::io::Write;
+use std::io::{self, stdout};
 
 pub(crate) struct TerminalSession {
     active: bool,
+    #[cfg(windows)]
+    pub(crate) input: Capture<std::fs::File>,
+    #[cfg(not(windows))]
     owns_raw: bool,
+    #[cfg(not(windows))]
     reporting: Reporting,
 }
 
 impl TerminalSession {
     pub(crate) fn enter() -> io::Result<Self> {
+        #[cfg(not(windows))]
         let owns_raw = !is_raw_mode_enabled()?;
+        #[cfg(not(windows))]
         if owns_raw {
             enable_raw_mode()?;
         }
         // Guard raw mode before the first fallible screen write.
         let session = Self {
             active: true,
+            #[cfg(windows)]
+            input: Capture::enter()?,
+            #[cfg(not(windows))]
             owns_raw,
+            #[cfg(not(windows))]
             reporting: Reporting::default(),
         };
         prepare_screen()?;
@@ -31,6 +46,14 @@ impl TerminalSession {
     }
 
     pub(crate) fn set_reporting(&mut self, focus: bool, mouse: bool) -> io::Result<()> {
+        // Windows already reports focus. Capture owns the exact input mode,
+        // including resize events and the original Quick Edit setting.
+        #[cfg(windows)]
+        {
+            let _ = focus;
+            self.input.set_mouse(mouse)
+        }
+        #[cfg(not(windows))]
         self.reporting.set(&mut stdout(), focus, mouse)
     }
 
@@ -40,6 +63,16 @@ impl TerminalSession {
         if !self.active {
             return Ok(());
         }
+        #[cfg(windows)]
+        let result = restore_terminal(&mut stdout(), || self.input.restore());
+        #[cfg(not(windows))]
+        let result = self.finish_reporting();
+        self.active = result.is_err();
+        result
+    }
+
+    #[cfg(not(windows))]
+    fn finish_reporting(&mut self) -> io::Result<()> {
         let reporting = self.set_reporting(false, false);
         let screen = restore_terminal(&mut stdout(), || {
             if self.owns_raw {
@@ -48,7 +81,6 @@ impl TerminalSession {
             }
             Ok(())
         });
-        self.active = reporting.is_err() || screen.is_err();
         reporting.and(screen)
     }
 }
@@ -59,12 +91,14 @@ impl Drop for TerminalSession {
     }
 }
 
+#[cfg(not(windows))]
 #[derive(Default)]
 struct Reporting {
     focus: bool,
     mouse: bool,
 }
 
+#[cfg(not(windows))]
 impl Reporting {
     fn set(&mut self, output: &mut impl Write, focus: bool, mouse: bool) -> io::Result<()> {
         // Acquire focus first. On exit attempt both releases independently.
@@ -98,6 +132,7 @@ impl Reporting {
     }
 }
 
+#[cfg(not(windows))]
 fn set_mode(
     output: &mut impl Write,
     owned: &mut bool,
@@ -127,6 +162,32 @@ fn set_mode(
 mod tests {
     use super::{super::tests::FailingOutput, DisableFocusChange, DisableMouseCapture, Reporting};
     use std::io::{self, Write};
+
+    #[test]
+    fn mouse_capture_stays_enabled_when_viewport_mounts_and_unmounts_over_a_bar() {
+        let mut reporting = Reporting::default();
+        let mut output = Vec::new();
+        for (focus, mouse) in [
+            (false, false),
+            (false, true),
+            (true, true),
+            (true, true),
+            (false, true),
+            (false, false),
+        ] {
+            reporting.set(&mut output, focus, mouse).unwrap();
+        }
+        let mut expected = Vec::new();
+        crossterm::execute!(
+            expected,
+            super::EnableMouseCapture,
+            super::EnableFocusChange,
+            DisableFocusChange,
+            DisableMouseCapture,
+        )
+        .unwrap();
+        assert_eq!(output, expected);
+    }
 
     #[test]
     fn failed_focus_flush_preserves_enable_error_and_skips_mouse() {

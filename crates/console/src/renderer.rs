@@ -20,6 +20,8 @@ use std::io::{self, stdout, Write};
 pub(crate) mod frame;
 mod retained;
 mod session;
+#[cfg(any(windows, test))]
+mod windows_mouse;
 pub(crate) use retained::visible_spans;
 pub use retained::RetainedPresenter;
 pub(crate) use session::TerminalSession;

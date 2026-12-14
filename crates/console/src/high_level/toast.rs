@@ -22,6 +22,9 @@ pub(super) struct ToastOverlay {
     pressed: Option<ToastTarget>,
     terminal_blurred: bool,
     controls: Vec<Control>,
+    // Painted card backgrounds also obscure the host, including disabled controls.
+    covered_rows: std::ops::Range<u16>,
+    left: u16,
 }
 
 struct Control {
@@ -55,6 +58,10 @@ impl ToastOverlay {
         self.leave_browse();
         self.controls.clear();
         self.visible.clear();
+    }
+
+    pub fn held_press(&self) -> bool {
+        self.pressed.is_some()
     }
 
     pub fn cancel_press(&mut self) {
@@ -182,6 +189,9 @@ impl ToastOverlay {
             }
         }
 
+        self.left = x;
+        self.covered_rows = if bottom { y..rows - 1 } else { 0..y };
+
         // A release is valid only if the exact control survived every frame.
         // The row may still exist after its Read control disappeared.
         self.pressed = self.pressed.filter(|&target| self.has_target(target));
@@ -242,10 +252,13 @@ impl ToastOverlay {
         true
     }
 
-    pub fn mouse(&mut self, event: MouseEvent) {
+    pub fn mouse(&mut self, event: MouseEvent) -> bool {
         if self.terminal_blurred {
-            return;
+            return true;
         }
+        let covered = self.has_controls()
+            && event.column >= self.left
+            && self.covered_rows.contains(&event.row);
         let hit = self
             .controls
             .iter()
@@ -253,7 +266,7 @@ impl ToastOverlay {
             .map(|control| control.target);
         let pressed = self.pressed.take();
         if !event.modifiers.is_empty() {
-            return;
+            return covered;
         }
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => self.pressed = hit,
@@ -264,6 +277,7 @@ impl ToastOverlay {
             }
             _ => {}
         }
+        covered
     }
 }
 

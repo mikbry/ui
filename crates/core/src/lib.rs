@@ -72,9 +72,10 @@ pub mod prelude {
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
         BadgeSize, BadgeVariant, Breadcrumb, Button, Card, Checkbox, Collapsible, Command,
         Component, ContextMenu, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey,
-        Label, MenuList, Mikui, Pagination, RadioGroup, ScrollArea, SegmentedSelect,
-        Select as SelectComponent, Separator, SeparatorOrientation, Skeleton, Slider, Table,
-        TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, Tooltip, View,
+        Label, MenuList, Menubar, MenubarMenu, MenubarSelection, Mikui, Pagination, RadioGroup,
+        ScrollArea, SegmentedSelect, Select as SelectComponent, Separator, SeparatorOrientation,
+        Skeleton, Slider, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
+        TextureHandle, Toggle, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -90,14 +91,15 @@ pub mod prelude {
         Dialog, DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason,
         DialogOpened, Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,
         InputOtp as HeadlessInputOtp, KeyboardInteractable, MenuList as HeadlessMenuList,
-        MenuListBuilder, MenuListItem, NavigationItem, NavigationKey, NavigationLayout,
-        NavigationLink, NavigationMenu, NavigationOutcome, NavigationTarget, PaginationItem,
-        PanelLimits, RadioGroup as HeadlessRadioGroup, RadioGroupBuilder, Resizable,
-        ResizableError, ResizableOrientation, SegmentedSelect as HeadlessSegmentedSelect,
-        SegmentedSelectBuilder, Select, Select as HeadlessSelect, SelectBuilder, Sheet, Sidebar,
-        SidebarMode, SidebarSide, Slider as HeadlessSlider, SliderBuilder, Tabs as HeadlessTabs,
-        TabsBuilder, Text as HeadlessText, TextAlign, TextBuilder, TextEditState, TextVariant,
-        TextWeight, TextareaEditState, Toggle as HeadlessToggle, ToggleBuilder, TooltipState,
+        MenuListBuilder, MenuListItem, Menubar as HeadlessMenubar, MenubarFocus, MenubarKeyResult,
+        NavigationItem, NavigationKey, NavigationLayout, NavigationLink, NavigationMenu,
+        NavigationOutcome, NavigationTarget, PaginationItem, PanelLimits,
+        RadioGroup as HeadlessRadioGroup, RadioGroupBuilder, Resizable, ResizableError,
+        ResizableOrientation, SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
+        Select, Select as HeadlessSelect, SelectBuilder, Sheet, Sidebar, SidebarMode, SidebarSide,
+        Slider as HeadlessSlider, SliderBuilder, Tabs as HeadlessTabs, TabsBuilder,
+        Text as HeadlessText, TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight,
+        TextareaEditState, Toggle as HeadlessToggle, ToggleBuilder, TooltipState,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored

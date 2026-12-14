@@ -143,7 +143,7 @@ callback is retained. Host stack and expiry survive teardown. Visible rows are
 not live regions; read, minimise, history visibility and repaint do not replay
 announcements. Text is inserted literally and the projection adds no motion.
 
-## Retained Console viewport
+## Console viewport
 
 The [Console showcase](../examples/console-showcase/src/toast.rs) mounts the
 shared `ToastViewport` Custom node with buttons and a text field. Add
@@ -179,11 +179,21 @@ app.child(Button::new("Save").on_press(move || {
 # Ok::<(), std::io::Error>(())
 ```
 
+Both `run_retained()` and `run()` support this viewport. For host-forwarded
+controller keys, use `run_retained_with_menubar_input(receiver)` or
+`run_with_menubar_input(receiver)`. A connected controller is checked at
+most 16 ms after an idle wait begins. Its polling interval never extends a
+Toast deadline. With no controller or deadline, the session blocks on input.
+
 One session owns one stack. The first visible viewport in tree order supplies
 placement without adding a layout row or focus stop. Rows overlay the page at
 the right edge, leaving the last column and bottom row free. The presenter
 restores covered content when rows move or disappear. The viewport suspends
-below 28 columns or four rows and while a context menu or alert dialog is open.
+below 28 columns or four rows and while a Menubar popup, context menu or
+alert dialog is open. Opening one cancels any held Toast press. Browsing
+keeps the page selection in place and blocks Menubar activation. Tab leaves
+browsing and continues from the selected trigger. Mouse reporting stays
+enabled while either a visible Menubar or Toast controls need it.
 Terminal blur or loss of the selected row on resize ends browsing. On terminals
 that report focus, blur also cancels pending presses and blocks toast keys and
 clicks until focus returns. Regaining focus leaves browsing off. Arrivals and
@@ -205,12 +215,15 @@ history display, announcement counter and replacement action belong to the
 standalone recipe.
 
 The PTY checks cover both placements, expiration, input ownership and terminal
-restoration. They enable a deliberate callback panic with `--panic-on-press`
+restoration. The Menubar fixture combines a controller, Toast viewport and alert
+dialog in both presenters. The Toast showcase enables a deliberate callback panic with `--panic-on-press`
 to check raw mode, cursor visibility, mouse capture and focus reporting during
 unwinding.
 
 ```sh
 cargo build --locked -p console-showcase --bin console-showcase
+cargo build --locked -p mikui-console --example retained-menubar
+python3 crates/console/tests/menubar_pty.py target/debug/console-showcase target/debug/examples/retained-menubar
 python3 crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 crates/console/tests/navigation_menu_pty.py target/debug/console-showcase
 ```
