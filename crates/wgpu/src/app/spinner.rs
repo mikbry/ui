@@ -8,6 +8,7 @@ use mikui_runtime::animation::{advance, reduced_motion};
 
 use crate::components::spinner::swept_radii;
 use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
+use crate::tessellation::clamp_corner_radii;
 use crate::types::{
     rect_contains_rounded, ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size,
 };
@@ -19,6 +20,25 @@ pub(super) struct Spinners {
     slots: Vec<usize>,
     anchor: Option<Instant>,
     next: Option<Instant>,
+}
+
+// Bound the distance from the Spinner center in each of its four quadrants.
+// Looking toward one corner, the mask can extend beyond the corner's arc
+// center by a vector of length at most r (count only outward components).
+// The triangle inequality then covers the whole arc, including extrema
+// between its endpoints. At r = 0 this is just the rectangular corner.
+fn quadrant_bounds(center: Point, rect: Rect, radii: CornerRadii) -> [f32; 4] {
+    let left = center.x - rect.origin.x;
+    let right = rect.width_end() - center.x;
+    let top = center.y - rect.origin.y;
+    let bottom = rect.height_end() - center.y;
+    [
+        (left, top, radii.top_left),
+        (right, top, radii.top_right),
+        (right, bottom, radii.bottom_right),
+        (left, bottom, radii.bottom_left),
+    ]
+    .map(|(x, y, r)| (x - r).max(0.0).hypot((y - r).max(0.0)) + r)
 }
 
 // Node transforms rotate and uniformly scale the entire swept ring.
@@ -43,21 +63,27 @@ fn visible(
     if overlap.size.width <= 0.0 || overlap.size.height <= 0.0 {
         return false;
     }
-    // Test the common clip, since different clips can admit disjoint
-    // parts of the ring. Its nearest point must reach the outer edge
-    // and its farthest corner must escape the hole.
+    // The nearest point of the common clip must reach the outer edge.
     let dx = (overlap.center().x - center.x).abs();
     let dy = (overlap.center().y - center.y).abs();
     let half_w = overlap.size.width * 0.5;
     let half_h = overlap.size.height * 0.5;
-    if (dx - half_w).max(0.0).hypot((dy - half_h).max(0.0)) >= outer
-        || (dx + half_w).hypot(dy + half_h) <= inner
-    {
+    if (dx - half_w).max(0.0).hypot((dy - half_h).max(0.0)) >= outer {
         return false;
     }
 
-    clips.iter().all(|(rect, radii)| {
-        let Some(radii) = radii else { return true };
+    // At least one quadrant must escape the hole through every clip.
+    // Keep each mask's arc centers relative to its original rectangle.
+    let mut farthest = quadrant_bounds(center, overlap, CornerRadii::all(0.0));
+    for &(rect, radii) in clips {
+        let Some(radii) = radii else { continue };
+        let radii = clamp_corner_radii(rect, radii);
+        for (bound, distance) in farthest
+            .iter_mut()
+            .zip(quadrant_bounds(center, rect, radii))
+        {
+            *bound = bound.min(distance);
+        }
         // Expanding a rounded mask by the outer radius keeps its corner
         // centers fixed. A square corner alone cannot reach through it.
         let expanded = CornerRadii {
@@ -73,9 +99,13 @@ fn visible(
                 .y
                 .clamp(overlap.origin.y, overlap.height_end()),
         );
-        rect_contains_rounded(rect.expand(outer), expanded, center)
-            && rect_contains_rounded(*rect, *radii, nearest)
-    })
+        if !rect_contains_rounded(rect.expand(outer), expanded, center)
+            || !rect_contains_rounded(rect, radii, nearest)
+        {
+            return false;
+        }
+    }
+    farthest.into_iter().any(|distance| distance > inner)
 }
 
 impl Spinners {
@@ -224,6 +254,79 @@ mod tests {
     }
 
     #[test]
+    fn spinner_scroll_mask_inside_the_hole_suspends_until_the_stroke_returns() {
+        use mikui_core::components::ScrollArea;
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-7 h-7").child(
+                View::new()
+                    .class("flex flex-col items-center w-6")
+                    .child(Spinner::new().class("w-12 h-12")),
+            ),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.radius_card = 14.0;
+        theme.tokens.spacing.stroke_width_hairline = 2.0;
+        app.set_theme(theme);
+        app.set_surface_size(64, 64, 1.0);
+        assert!(app.update_frame());
+        let area = app.scroll_area_ids()[0];
+
+        // Center the 48 px Spinner behind the 24 px circular content mask.
+        // Moving it 6 px exposes part of the stroke through the same mask.
+        for (scroll, visible) in [(12.0, false), (-6.0, true), (6.0, false)] {
+            assert!(app.scroll_area_by(area, scroll));
+            assert_eq!(app.on_about_to_wait_tick().is_some(), visible);
+            assert_eq!(
+                app.spinners.tick(&mut app.scene, Instant::now() + FRAME),
+                visible
+            );
+        }
+    }
+
+    #[test]
+    fn spinner_hole_respects_individual_and_nested_rounded_corners() {
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(24.0, 24.0));
+        let reaches =
+            |center, clips: &[_]| visible(center, 2.0, ActiveTransform::IDENTITY, rect, clips);
+        let center = rect.center();
+        let circle = (rect, Some(CornerRadii::all(12.0)));
+        assert!(!reaches(center, &[circle]));
+        assert!(!reaches(center, &[(rect, Some(CornerRadii::all(100.0)))]));
+        assert!(reaches(center, &[(rect, None)]));
+        assert!(reaches(center, &[(rect, Some(CornerRadii::all(0.0)))]));
+
+        // The diagonal arc escapes even though both endpoints stay inside.
+        let offset = (swept_radii(2.0).0 - 12.0) * 0.75;
+        assert!(reaches(Point::new(12.0 - offset, 12.0 - offset), &[circle]));
+
+        // Each mask admits a different square corner. Neither survives both.
+        let top = (
+            rect,
+            Some(CornerRadii {
+                top_left: 0.0,
+                ..CornerRadii::all(12.0)
+            }),
+        );
+        let bottom = (
+            rect,
+            Some(CornerRadii {
+                bottom_right: 0.0,
+                ..CornerRadii::all(12.0)
+            }),
+        );
+        assert!(reaches(center, &[top]));
+        assert!(reaches(center, &[bottom]));
+        assert!(!reaches(center, &[top, bottom]));
+        let right = (
+            Rect::new(Point::new(12.0, 0.0), Size::new(12.0, 24.0)),
+            None,
+        );
+        assert!(!reaches(center, &[top, right]));
+        assert!(reaches(center, &[bottom, right]));
+    }
+
+    #[test]
     fn spinner_slots_respect_nested_transforms_and_clip_scopes() {
         use crate::types::NodeTransform;
         let transform = |x, y| NodeTransform {
@@ -265,6 +368,23 @@ mod tests {
         let partial = mark(&mut scene, 24.68, 15.32);
         scene.pop_transform();
         scene.pop_clip();
+
+        // The nested circle has screen radius 6. Only the Spinner inherits
+        // the additional scale and rotation, moving the second pivot 3 px.
+        scene.push_clip_rounded(
+            Rect::new(Point::new(4.0, 4.0), Size::new(24.0, 24.0)),
+            CornerRadii::all(12.0),
+        );
+        scene.push_transform(NodeTransform {
+            scale: 20.0,
+            rotation: TAU / 4.0,
+            ..transform(16.0, 16.0)
+        });
+        mark(&mut scene, 16.0, 16.0);
+        let exposed = mark(&mut scene, 16.3, 16.0);
+        scene.pop_transform();
+        scene.pop_clip();
+
         scene.push_transform(NodeTransform {
             opacity: 0.0,
             ..transform(16.0, 16.0)
@@ -284,7 +404,10 @@ mod tests {
 
         let mut spinners = Spinners::default();
         spinners.mount(slots, &mut scene, Instant::now());
-        assert_eq!(spinners.slots, [rotated, partial, sibling, outside]);
+        assert_eq!(
+            spinners.slots,
+            [rotated, partial, exposed, sibling, outside]
+        );
     }
 
     #[cfg(feature = "gpu-tests")]
