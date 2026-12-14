@@ -1,10 +1,11 @@
 //! Explicit native-object input + real Metal readback. No global event posting.
 use std::{fs, path::Path};
 
-use dropdown_native::{Action, Recipe};
+use dropdown_native::{create_app, Action, Recipe};
 use mikui_core::input::Key;
 use mikui_wgpu::{
-    capture_scene_rgba, input_router::RouterKey, OffscreenRenderer, Point, Rect, Size, WgpuApp,
+    capture_scene_rgba, input_router::RouterKey, OffscreenRenderer, Point, Primitive, Rect, Scene,
+    Size, WgpuApp,
 };
 
 // Reuse the established owned-window / NSEvent decoder fixture unchanged.
@@ -53,6 +54,8 @@ fn native_key(
     let logical = match code {
         36 => Some(Key::Enter),
         49 => Some(Key::Space),
+        123 => Some(Key::Left),
+        124 => Some(Key::Right),
         125 => Some(Key::Down),
         126 => Some(Key::Up),
         _ => None,
@@ -117,11 +120,47 @@ fn native_focus_regressions(window: &appkit::Window<'_>, size: Size) {
         native_key(&mut r, window, code, 11, false, 0);
         assert_eq!(
             native_key(&mut r, window, code, 10, false, 0).1,
-            Some(Action { mount: 0, index: 0 })
+            Some(Action {
+                mount: 0,
+                owner: None,
+                index: 0
+            })
         );
         native_key(&mut r, window, code, 11, false, 0);
         assert!(!r.overlay_open() && r.focus_is_trigger(0));
     }
+}
+
+#[cfg(target_os = "macos")]
+fn native_submenu(window: &appkit::Window<'_>, size: Size) {
+    let mut r = Recipe::nested();
+    for code in [48, 36, 125, 124] {
+        assert_eq!(native_key(&mut r, window, code, 10, false, 0), (true, None));
+        assert_eq!(native_key(&mut r, window, code, 11, false, 0), (true, None));
+        r.scene(size);
+    }
+    assert_eq!(r.active_submenu(0), Some(1));
+    native_key(&mut r, window, 53, 10, false, 0);
+    native_key(&mut r, window, 53, 10, true, 0);
+    native_key(&mut r, window, 53, 11, false, 0);
+    assert!(r.is_open(0));
+    assert_eq!(r.active_submenu(0), None);
+    r.scene(size);
+    let branch = r.row_rect(0, 1).unwrap().center();
+    assert_eq!(native_click(&mut r, window, branch), None);
+    r.scene(size);
+    let leaf = r.submenu_row_rect(0, 2).unwrap().center();
+    let action = native_click(&mut r, window, leaf).unwrap();
+    assert_eq!(
+        action,
+        Action {
+            mount: 0,
+            owner: Some(1),
+            index: 2
+        }
+    );
+    assert_eq!(r.action_label(action), "Shared");
+    assert!(!r.overlay_open() && r.focus_is_trigger(0));
 }
 
 fn snapshot(
@@ -133,7 +172,7 @@ fn snapshot(
     size: Size,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let scene = r.scene(size);
-    let pixels = capture_scene_rgba(gpu, &scene, app.text_system().as_ref(), None)?;
+    let pixels = render(gpu, app, &scene)?;
     assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
     let (width, height) = gpu.size();
     let mut png = png::Encoder::new(
@@ -145,6 +184,18 @@ fn snapshot(
     png.set_depth(png::BitDepth::Eight);
     png.write_header()?.write_image_data(&pixels)?;
     Ok(pixels)
+}
+
+fn render(
+    gpu: &OffscreenRenderer,
+    app: &WgpuApp,
+    scene: &Scene,
+) -> Result<Vec<u8>, mikui_wgpu::OffscreenError> {
+    #[cfg(feature = "slug")]
+    let font = app.slug_font_id();
+    #[cfg(not(feature = "slug"))]
+    let font = None;
+    capture_scene_rgba(gpu, scene, app.text_system().as_ref(), font)
 }
 
 fn changed(a: &[u8], b: &[u8], rect: Rect, size: Size, width: usize, height: usize) -> usize {
@@ -162,6 +213,70 @@ fn changed(a: &[u8], b: &[u8], rect: Rect, size: Size, width: usize, height: usi
         .flat_map(|y| (x0..x1).map(move |x| (y * width + x) * 4))
         .filter(|&p| a[p..p + 4] != b[p..p + 4])
         .count()
+}
+
+fn submenu_pixels(
+    gpu: &OffscreenRenderer,
+    app: &WgpuApp,
+    out: &Path,
+    size: Size,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut r = Recipe::nested();
+    let tap = |r: &mut Recipe, code, logical: Option<Key>| {
+        let action = key(r, code, logical.clone(), true, false, false).1;
+        key(r, code, logical, false, false, false);
+        action
+    };
+    tap(&mut r, 48, None);
+    tap(&mut r, 36, Some(Key::Enter));
+    tap(&mut r, 125, Some(Key::Down));
+    let root = snapshot(&mut r, gpu, app, out, "07-branch-focused", size)?;
+    tap(&mut r, 124, Some(Key::Right));
+    let first = snapshot(&mut r, gpu, app, out, "08-child-first", size)?;
+    let panel = r.submenu_panel_rect(0).unwrap();
+    let first_row = r.submenu_row_rect(0, 0).unwrap();
+    let disabled = r.submenu_row_rect(0, 1).unwrap();
+    let last_row = r.submenu_row_rect(0, 2).unwrap();
+    let (width, height) = gpu.size();
+    let diff =
+        |a: &[u8], b: &[u8], rect| changed(a, b, rect, size, width as usize, height as usize);
+    assert!(diff(&root, &first, panel) > 500);
+    let mut scene = r.scene(size);
+    #[cfg(feature = "slug")]
+    {
+        assert!(app.slug_font_id().is_some());
+        let bitmap_text = capture_scene_rgba(gpu, &scene, app.text_system().as_ref(), None)?;
+        assert!(diff(&first, &bitmap_text, first_row) > 20);
+    }
+    scene.primitives.retain(
+        |primitive| !matches!(primitive, Primitive::Text(text) if text.content == "Personal"),
+    );
+    let without_label = render(gpu, app, &scene)?;
+    assert!(diff(&first, &without_label, first_row) > 20);
+
+    tap(&mut r, 125, Some(Key::Down));
+    let last = snapshot(&mut r, gpu, app, out, "09-child-last", size)?;
+    assert!(diff(&first, &last, first_row) > 500);
+    assert_eq!(diff(&first, &last, disabled), 0);
+    assert!(diff(&first, &last, last_row) > 500);
+
+    tap(&mut r, 123, Some(Key::Left));
+    let returned = snapshot(&mut r, gpu, app, out, "10-child-dismissed", size)?;
+    assert_eq!(returned, root);
+    assert!(r.is_open(0) && r.submenu_panel_rect(0).is_none());
+    tap(&mut r, 124, Some(Key::Right));
+    assert_eq!(
+        tap(&mut r, 36, Some(Key::Enter)),
+        Some(Action {
+            mount: 0,
+            owner: Some(1),
+            index: 0
+        })
+    );
+    let closed = snapshot(&mut r, gpu, app, out, "11-child-confirmed", size)?;
+    assert!(diff(&first, &closed, panel) > 500);
+    assert!(r.focus_is_trigger(0) && !r.overlay_open());
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -182,7 +297,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Actual GPU adapter: {:?}", gpu.adapter_info());
     let mut r = Recipe::default();
     let size = Size::new(640.0, 360.0);
-    let app = WgpuApp::new(r.scene(size));
+    let app = create_app(r.scene(size));
     let closed = snapshot(&mut r, &gpu, &app, out, "01-closed", size)?;
     key(&mut r, 48, None, true, false, false);
     key(&mut r, 48, None, false, false, false);
@@ -202,7 +317,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(changed(&first, &moved, disabled_rect, size, 640, 360), 0);
     assert_eq!(
         key(&mut r, 36, Some(Key::Enter), true, false, false).1,
-        Some(Action { mount: 0, index: 2 })
+        Some(Action {
+            mount: 0,
+            owner: None,
+            index: 2
+        })
     );
     key(&mut r, 36, Some(Key::Enter), false, false, false);
     assert!(r.focus_is_trigger(0) && !r.overlay_open());
@@ -233,6 +352,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     r.set_visible(0, false);
     assert!(!r.overlay_open());
     snapshot(&mut r, &gpu, &app, out, "06-unmounted", size)?;
+    submenu_pixels(&gpu, &app, out, size)?;
 
     #[cfg(target_os = "macos")]
     let mut native_windows = 0;
@@ -241,6 +361,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     appkit::run_with_input(false, |window| {
         native_focus_regressions(window, size);
+        native_submenu(window, size);
         let mut r = Recipe::default();
         // The native object's window number is validated before dispatch.
         assert!(window
@@ -278,7 +399,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap();
         assert_eq!(
             native_key(&mut r, window, 49, 10, false, 0).1,
-            Some(Action { mount: 0, index: 2 })
+            Some(Action {
+                mount: 0,
+                owner: None,
+                index: 2
+            })
         );
         native_key(&mut r, window, 49, 11, false, 0);
         assert!(r.focus_is_trigger(0));
@@ -289,7 +414,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let row = r.row_rect(0, 0).unwrap().center();
         assert_eq!(
             native_click(&mut r, window, row),
-            Some(Action { mount: 0, index: 0 })
+            Some(Action {
+                mount: 0,
+                owner: None,
+                index: 0
+            })
         );
         r.scene(size);
         native_click(&mut r, window, trigger);
@@ -315,8 +444,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(
         out.join("evidence.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
-            "adapter": format!("{:?}", gpu.adapter_info()), "slug_chrome": cfg!(feature = "slug"),
-            "pixels": "real adapter readback; open/close, highlight, disabled row and flipped placement checked",
+            "adapter": format!("{:?}", gpu.adapter_info()), "slug_text_and_chrome": cfg!(feature = "slug"),
+            "pixels": "real adapter readback; root and child open/close, highlight, disabled row and flipped root placement checked",
             "native_input": if cfg!(target_os = "macos") { "owned AppKit NSEvent objects decoded into the same recipe; no hardware input or global event posting" } else { "AppKit checks unavailable on this platform" },
             "native_windows": native_windows, "focus_loss": "explicit lifecycle call", "result": "passed",
             "focus_regressions": "arrow then Tab exits to B; missing unfocused Enter/Space release allows a fresh press while repeats remain suppressed",

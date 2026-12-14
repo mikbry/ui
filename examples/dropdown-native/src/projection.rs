@@ -1,6 +1,10 @@
 use std::collections::HashSet;
 
-use mikui_core::{headless::Dropdown, input::Key, overlay::Side};
+use mikui_core::{
+    headless::{Dropdown, MenuList, MenuListItem},
+    input::Key,
+    overlay::{DismissOn, Side},
+};
 use mikui_runtime::{AppTree, NodeId};
 use mikui_wgpu::{
     components::{button, label, menu_rows, popover_rect, MenuRow, OverlayBinding},
@@ -14,7 +18,20 @@ use mikui_wgpu::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Action {
     pub mount: usize,
+    /// The root row that owns a child action. Root leaves have no owner.
+    pub owner: Option<usize>,
     pub index: usize,
+}
+
+struct Popup {
+    node: NodeId,
+    rows: Vec<NodeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Row {
+    owner: Option<usize>,
+    index: usize,
 }
 
 struct Mount {
@@ -22,13 +39,96 @@ struct Mount {
     trigger: NodeId,
     overlay: NodeId,
     rows: Vec<NodeId>,
+    submenus: Vec<Option<Popup>>,
     binding: OverlayBinding,
     visible: bool,
     panel: Rect,
 }
 
 impl Mount {
+    fn active_popup(&self) -> Option<&Popup> {
+        self.menu
+            .active_submenu()
+            .and_then(|owner| self.submenus[owner].as_ref())
+    }
+
+    fn selected_row(&self) -> Option<Row> {
+        let owner = self.menu.active_submenu();
+        let index = match owner {
+            Some(owner) => self.menu.submenu(owner)?.selected_index()?,
+            None => self.menu.selected_index()?,
+        };
+        Some(Row { owner, index })
+    }
+
+    fn row_at(&self, node: NodeId) -> Option<Row> {
+        if let Some(owner) = self.menu.active_submenu() {
+            if let Some(index) = self.active_popup()?.rows.iter().position(|&id| id == node) {
+                return Some(Row {
+                    owner: Some(owner),
+                    index,
+                });
+            }
+        }
+        let index = self.rows.iter().position(|&id| id == node)?;
+        Some(Row { owner: None, index })
+    }
+
+    fn select_row(&mut self, row: Row) -> bool {
+        if let Some(owner) = row.owner {
+            return self.menu.select_submenu_index(owner, row.index);
+        }
+        if self.menu.is_item_disabled(row.index) {
+            return false;
+        }
+        self.menu.select_index(row.index);
+        true
+    }
+
+    fn owns(&self, node: NodeId) -> bool {
+        node == self.trigger
+            || node == self.overlay
+            || self.rows.contains(&node)
+            || self
+                .submenus
+                .iter()
+                .flatten()
+                .any(|popup| popup.node == node || popup.rows.contains(&node))
+    }
+
+    fn sync_overlay(&self, router: &mut InputRouter) {
+        let mut owned = self.rows.clone();
+        let child = self.active_popup();
+        if let Some(popup) = child {
+            owned.push(popup.node);
+            owned.extend(&popup.rows);
+        }
+        // Both panels form one dismissal scope. A child panel's inert hit
+        // covers its padding without treating the gap as inside the menu.
+        router.push_overlay_with_trigger(
+            self.overlay,
+            self.panel,
+            owned,
+            DismissOn {
+                escape: child.is_none(),
+                ..DismissOn::popover()
+            },
+            self.trigger,
+        );
+    }
+
     fn focus_selected(&self, router: &mut InputRouter) -> NodeId {
+        if let Some(popup) = self.active_popup() {
+            if let Some(row) = self.selected_row() {
+                let node = popup.rows[row.index];
+                router.notify_focus_moved(Some(node));
+                return node;
+            }
+            // An empty/all-disabled child still owns keyboard navigation.
+            // Start Tab traversal at its owner in the root.
+            router.notify_focus_moved(Some(self.rows[self.menu.active_submenu().unwrap()]));
+            return popup.node;
+        }
         if let Some(row) = self.menu.selected_index() {
             let node = self.rows[row];
             router.notify_focus_moved(Some(node));
@@ -43,7 +143,7 @@ impl Mount {
 /// Two independent mounts in one host router, with a following host button.
 /// Geometry is logical pixels. The host routes each event exactly once and
 /// calls `scene` after input/resize. Mount IDs belong to one retained arena.
-/// At most four rows per mount; intentionally no scrolling or submenus.
+/// At most four rows per panel and one submenu depth, with no scrolling.
 pub struct Recipe {
     _ids: AppTree,
     mounts: Vec<Mount>,
@@ -74,6 +174,47 @@ impl Default for Recipe {
 
 impl Recipe {
     pub fn new(items: [Vec<(&str, bool)>; 2]) -> Self {
+        Self::from_models(items.map(|items| {
+            items
+                .into_iter()
+                .fold(Dropdown::builder(), |builder, (label, disabled)| {
+                    if disabled {
+                        builder.item_disabled(label)
+                    } else {
+                        builder.item(label)
+                    }
+                })
+                .build()
+        }))
+    }
+
+    /// The native showcase fixture, with independent branches on both mounts.
+    pub fn nested() -> Self {
+        Self::from_models([
+            Dropdown::builder()
+                .item("Duplicate")
+                .submenu(
+                    "Move to",
+                    MenuList::builder()
+                        .item("Personal")
+                        .item_disabled("Team (disabled)")
+                        .item("Shared")
+                        .build(),
+                )
+                .item("Archive")
+                .build(),
+            Dropdown::builder()
+                .item("Copy link")
+                .submenu(
+                    "Share with",
+                    MenuList::builder().item("Editors").item("Viewers").build(),
+                )
+                .submenu_disabled("Restricted", MenuList::builder().item("Owner").build())
+                .build(),
+        ])
+    }
+
+    fn from_models(models: [Dropdown; 2]) -> Self {
         let mut ids = AppTree::new();
         let mut allocate = || {
             ids.push_custom(
@@ -84,27 +225,29 @@ impl Recipe {
             )
             .expect("region")
         };
-        let mounts = items
+        let mounts = models
             .into_iter()
-            .map(|items| {
-                assert!(items.len() <= 4, "bounded recipe: at most four rows");
+            .map(|menu| {
+                assert!(menu.len() <= 4, "bounded recipe: at most four rows");
                 let trigger = allocate();
                 let overlay = allocate();
-                let mut builder = Dropdown::builder();
-                let mut rows = Vec::new();
-                for (label, disabled) in items {
-                    builder = if disabled {
-                        builder.item_disabled(label)
-                    } else {
-                        builder.item(label)
-                    };
-                    rows.push(allocate());
-                }
+                let rows = (0..menu.len()).map(|_| allocate()).collect();
+                let submenus = (0..menu.len())
+                    .map(|owner| {
+                        let child = menu.submenu(owner)?;
+                        assert!(child.len() <= 4, "bounded recipe: at most four rows");
+                        Some(Popup {
+                            node: allocate(),
+                            rows: (0..child.len()).map(|_| allocate()).collect(),
+                        })
+                    })
+                    .collect();
                 Mount {
-                    menu: builder.build(),
+                    menu,
                     trigger,
                     overlay,
                     rows,
+                    submenus,
                     binding: OverlayBinding::new(overlay, trigger),
                     visible: true,
                     panel: Rect::new(Point::new(0.0, 0.0), Size::new(0.0, 0.0)),
@@ -154,6 +297,23 @@ impl Recipe {
     pub fn panel_rect(&self, mount: usize) -> Rect {
         self.mounts[mount].panel
     }
+    pub fn active_submenu(&self, mount: usize) -> Option<usize> {
+        self.mounts[mount].menu.active_submenu()
+    }
+    pub fn submenu_panel_rect(&self, mount: usize) -> Option<Rect> {
+        self.rect(self.mounts[mount].active_popup()?.node)
+    }
+    pub fn submenu_row_rect(&self, mount: usize, row: usize) -> Option<Rect> {
+        self.rect(*self.mounts[mount].active_popup()?.rows.get(row)?)
+    }
+    pub fn action_label(&self, action: Action) -> &str {
+        let menu = &self.mounts[action.mount].menu;
+        let items = match action.owner {
+            Some(owner) => menu.submenu(owner).unwrap().items(),
+            None => menu.items(),
+        };
+        items[action.index].label()
+    }
     fn rect(&self, node: NodeId) -> Option<Rect> {
         self.hits.iter().find(|h| h.node == node).map(|h| h.rect)
     }
@@ -166,21 +326,13 @@ impl Recipe {
             return;
         }
         let m = &self.mounts[mount];
-        if !visible
-            && self
-                .router
-                .armed()
-                .is_some_and(|node| node == m.trigger || m.rows.contains(&node))
-        {
+        if !visible && self.router.armed().is_some_and(|node| m.owns(node)) {
             self.cancel_pointer();
         }
         let m = &mut self.mounts[mount];
         m.menu.close();
         m.binding.sync_after_close(&mut self.router);
-        if self
-            .focus
-            .is_some_and(|node| node == m.trigger || node == m.overlay || m.rows.contains(&node))
-        {
+        if self.focus.is_some_and(|node| m.owns(node)) {
             self.focus = None;
         }
         m.visible = visible;
@@ -215,8 +367,26 @@ impl Recipe {
 
     pub fn pointer_move(&mut self, point: Point) -> RouteOutcome {
         self.cursor_valid = true;
-        self.router
-            .route_cursor_moved(point.x as f64, point.y as f64)
+        let outcome = self
+            .router
+            .route_cursor_moved(point.x as f64, point.y as f64);
+        if let Some(m) = self
+            .mounts
+            .iter_mut()
+            .find(|m| self.router.top_modal() == Some(m.overlay))
+        {
+            // Resolve hits in paint order, including disabled rows and the
+            // child panel's padding. Hover only within the active level.
+            if let Some(row) = mikui_wgpu::pointer::hit_test(&self.hits, point)
+                .and_then(|hit| m.row_at(hit.node))
+                .filter(|row| row.owner == m.menu.active_submenu())
+            {
+                if m.select_row(row) {
+                    self.focus = Some(m.focus_selected(&mut self.router));
+                }
+            }
+        }
+        outcome
     }
 
     pub fn pointer(&mut self, down: bool) -> (bool, Option<Action>) {
@@ -236,29 +406,22 @@ impl Recipe {
             }
             if node == m.trigger && self.router.top_modal().is_none() {
                 m.menu.open();
-                m.binding.open(&mut self.router, m.panel, m.rows.clone());
+                m.sync_overlay(&mut self.router);
                 self.focus = Some(m.focus_selected(&mut self.router));
                 return None;
             }
             if m.menu.is_open() && self.router.top_modal() == Some(m.overlay) {
-                if let Some(row) = m.rows.iter().position(|id| *id == node) {
-                    if m.menu.is_item_disabled(row) {
+                if let Some(row) = m.row_at(node) {
+                    if !m.select_row(row) {
                         return None;
                     }
-                    // Dropdown intentionally exposes navigation, not a second
-                    // pointer-only selection model. Walk its enabled rows.
-                    for _ in 0..m.menu.len() {
-                        if m.menu.selected_index() == Some(row) {
-                            break;
-                        }
-                        m.menu.move_down();
+                    // Clicking the already-open branch never confirms its
+                    // currently highlighted child.
+                    if row.owner.is_none() && m.menu.active_submenu() == Some(row.index) {
+                        self.focus = Some(m.focus_selected(&mut self.router));
+                        return None;
                     }
-                    m.menu.confirm();
-                    self.focus = m.binding.sync_after_close(&mut self.router);
-                    return Some(Action {
-                        mount: i,
-                        index: row,
-                    });
+                    return Self::menu_key(m, i, Key::Enter, &mut self.router, &mut self.focus);
                 }
             }
         }
@@ -266,6 +429,31 @@ impl Recipe {
             self.focus = Some(node);
             self.host_actions += 1;
         }
+        None
+    }
+
+    fn menu_key(
+        m: &mut Mount,
+        mount: usize,
+        key: Key,
+        router: &mut InputRouter,
+        focus: &mut Option<NodeId>,
+    ) -> Option<Action> {
+        let selected = m.selected_row();
+        let activation = key.is_activation();
+        let child = m.menu.active_submenu();
+        if let Some(trigger) = m.binding.confirm_key(router, &mut m.menu, key) {
+            *focus = Some(trigger);
+            return selected.filter(|_| activation).map(|row| Action {
+                mount,
+                owner: row.owner,
+                index: row.index,
+            });
+        }
+        if m.menu.active_submenu() != child {
+            m.sync_overlay(router);
+        }
+        *focus = Some(m.focus_selected(router));
         None
     }
 
@@ -284,6 +472,11 @@ impl Recipe {
         let fresh = down && !repeat && self.held.insert(physical.clone());
         if fresh {
             self.claimed.remove(&physical);
+        }
+        // Escape and Tab have router-level effects. Replay the verdict for
+        // duplicate presses, including repeats whose initial press was lost.
+        if down && !fresh && matches!(physical, RouterKey::Escape | RouterKey::Tab) {
+            return (self.claimed.contains(&physical), None);
         }
         let was_open = self.router.top_modal();
         let outcome = self
@@ -318,38 +511,35 @@ impl Recipe {
                 }
             } else if let Some(node) = self.router.trapped_focus_node() {
                 self.focus = Some(node);
-                for m in &mut self.mounts {
-                    if let Some(row) = m.rows.iter().position(|id| *id == node) {
-                        for _ in 0..m.menu.len() {
-                            if m.menu.selected_index() == Some(row) {
-                                break;
-                            }
-                            m.menu.move_down();
+                if let Some(m) = self.mounts.iter_mut().find(|m| was_open == Some(m.overlay)) {
+                    if let Some(row) = m.row_at(node) {
+                        if row.owner.is_none() && m.menu.active_submenu().is_some() {
+                            m.menu.close_submenu();
+                            m.sync_overlay(&mut self.router);
                         }
+                        m.select_row(row);
                     }
                 }
             }
-        } else if down && physical != RouterKey::Escape && physical != RouterKey::Tab {
+        } else if down && physical != RouterKey::Tab {
             if let Some(top) = was_open.filter(|top| self.router.top_modal() == Some(*top)) {
-                if let Some(key) = logical.filter(|key| fresh || matches!(key, Key::Up | Key::Down))
-                {
-                    for (i, m) in self.mounts.iter_mut().enumerate() {
-                        if m.overlay != top {
-                            continue;
-                        }
-                        let selected = m.menu.selected_index();
-                        if let Some(focus) =
-                            m.binding
-                                .confirm_key(&mut self.router, &mut m.menu, key.clone())
-                        {
-                            self.focus = Some(focus);
-                            action = selected.map(|index| Action { mount: i, index });
-                        } else if m.menu.is_open() {
-                            self.focus = Some(m.focus_selected(&mut self.router));
-                        }
+                let key = if physical == RouterKey::Escape {
+                    Some(Key::Escape)
+                } else {
+                    logical.filter(|key| fresh || matches!(key, Key::Up | Key::Down))
+                };
+                if let Some(key) = key {
+                    if let Some((i, m)) = self
+                        .mounts
+                        .iter_mut()
+                        .enumerate()
+                        .find(|(_, m)| m.overlay == top)
+                    {
+                        action = Self::menu_key(m, i, key, &mut self.router, &mut self.focus);
                     }
                 }
             } else if was_open.is_none()
+                && physical != RouterKey::Escape
                 && fresh
                 && matches!(logical, Some(Key::Enter | Key::Space | Key::Down))
             {
@@ -399,20 +589,17 @@ impl Recipe {
         label(
             &mut scene,
             Rect::new(Point::new(24.0, 20.0), Size::new(580.0, 28.0)),
-            "Native Dropdown / one level",
+            "Native Dropdown",
             theme.title_style(),
         );
         label(
             &mut scene,
             Rect::new(Point::new(24.0, 52.0), Size::new(590.0, 24.0)),
-            "Tab to Actions; Enter / Space / arrows; Escape or outside to dismiss",
+            "Tab to Actions. Use arrows to navigate and Enter to choose.",
             theme.body_style(),
         );
         if let Some(action) = self.last_action {
-            let text = format!(
-                "Last action: {}",
-                self.mounts[action.mount].menu.items()[action.index].label()
-            );
+            let text = format!("Last action: {}", self.action_label(action));
             label(
                 &mut scene,
                 Rect::new(Point::new(24.0, 100.0), Size::new(500.0, 24.0)),
@@ -478,41 +665,113 @@ impl Recipe {
             if !m.visible || !m.menu.is_open() {
                 continue;
             }
-            let rows: Vec<_> = m
-                .menu
-                .items()
-                .iter()
-                .enumerate()
-                .map(|(i, item)| MenuRow {
-                    label: item.label(),
-                    disabled: item.is_disabled(),
-                    highlighted: m.menu.is_selected(i),
-                    committed: false,
-                })
-                .collect();
-            let body = menu_rows(&mut scene, m.panel, None, &rows, &theme);
-            let row_height = theme.body_style().line_height_px + 8.0;
-            for (i, row) in rows.iter().enumerate() {
-                self.hits.push(hit(
-                    m.rows[i],
-                    Rect::new(
-                        Point::new(body.origin.x, body.origin.y + i as f32 * row_height),
-                        Size::new(body.size.width, row_height),
-                    ),
-                    row.disabled,
-                ));
+            let start = self.hits.len();
+            paint_menu(
+                &mut scene,
+                &mut self.hits,
+                m.panel,
+                m.menu.items(),
+                &m.rows,
+                m.menu.selected_index(),
+                &theme,
+            );
+            for (index, row) in self.hits[start..].iter().enumerate() {
+                if m.submenus[index].is_some() {
+                    let mut style = theme.body_style();
+                    style.color = if row.disabled {
+                        theme.tokens.muted_foreground.with_alpha(0.5)
+                    } else if m.menu.is_selected(index) {
+                        theme.tokens.accent_foreground
+                    } else {
+                        style.color
+                    };
+                    label(
+                        &mut scene,
+                        Rect::new(
+                            Point::new(
+                                row.rect.origin.x + row.rect.size.width - 22.0,
+                                row.rect.origin.y + 4.0,
+                            ),
+                            Size::new(14.0, style.line_height_px),
+                        ),
+                        ">",
+                        style,
+                    );
+                }
             }
-            if rows.is_empty() {
-                label(
-                    &mut scene,
-                    m.panel.inset(theme.panel_compact().padding),
-                    "No actions",
-                    theme.body_style(),
+            if let Some(owner) = m.menu.active_submenu() {
+                let popup = m.active_popup().unwrap();
+                let child = m.menu.submenu(owner).unwrap();
+                let row = self.hits[start + owner].rect;
+                let anchor = Rect::new(
+                    Point::new(m.panel.origin.x, row.origin.y),
+                    Size::new(m.panel.size.width, row.size.height),
                 );
+                let padding = theme.panel_compact().padding;
+                let row_height = theme.body_style().line_height_px + 8.0;
+                let panel = popover_rect(
+                    anchor,
+                    Size::new(
+                        m.panel.size.width,
+                        row_height * child.len().max(1) as f32 + padding.top + padding.bottom,
+                    ),
+                    Side::Right,
+                    4.0,
+                    viewport,
+                );
+                let mut child_hits = vec![hit(popup.node, panel, true)];
+                paint_menu(
+                    &mut scene,
+                    &mut child_hits,
+                    panel,
+                    child.items(),
+                    &popup.rows,
+                    child.selected_index(),
+                    &theme,
+                );
+                // Match DOM Tab order: the visible child follows its owner.
+                self.hits
+                    .splice(start + owner + 1..start + owner + 1, child_hits);
             }
-            m.binding.open(&mut self.router, m.panel, m.rows.clone());
+            m.sync_overlay(&mut self.router);
         }
         scene
+    }
+}
+
+fn paint_menu(
+    scene: &mut Scene,
+    hits: &mut Vec<HitTestEntry>,
+    panel: Rect,
+    items: &[MenuListItem],
+    nodes: &[NodeId],
+    selected: Option<usize>,
+    theme: &WgpuTheme,
+) {
+    let rows: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| MenuRow {
+            label: item.label(),
+            disabled: item.is_disabled(),
+            highlighted: selected == Some(i),
+            committed: false,
+        })
+        .collect();
+    let body = menu_rows(scene, panel, None, &rows, theme);
+    let row_height = theme.body_style().line_height_px + 8.0;
+    for (i, (&node, row)) in nodes.iter().zip(&rows).enumerate() {
+        hits.push(hit(
+            node,
+            Rect::new(
+                Point::new(body.origin.x, body.origin.y + i as f32 * row_height),
+                Size::new(body.size.width, row_height),
+            ),
+            row.disabled,
+        ));
+    }
+    if rows.is_empty() {
+        label(scene, body, "No actions", theme.body_style());
     }
 }
 

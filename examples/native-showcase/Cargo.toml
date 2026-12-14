@@ -15,9 +15,10 @@ license.workspace = true
 # bitmap-fallback opt-out path.
 default = ["wgpu", "slug"]
 wgpu = ["mikui/wgpu"]
-slug = ["mikui/slug"]
+slug = ["mikui/slug", "dropdown-native/slug"]
 
 [dependencies]
+dropdown-native = { path = "../dropdown-native", default-features = false }
 # `default-features = false`: mikui defaults to `slug`-on (#311). Pinning it
 # here is what makes this crate's own `default`/`slug` features above the
 # actual source of truth, so `--no-default-features --features wgpu` really
