@@ -301,7 +301,7 @@ mod appkit {
             "Main navigation",
             false,
         );
-        let trigger = node(
+        let mut trigger = node(
             2,
             Some(1),
             AccessibilityRole::Disclosure { expanded: true },
@@ -317,13 +317,18 @@ mod appkit {
         );
         assert!(attachment.publish(
             attachment.generation().unwrap(),
-            vec![landmark, trigger, link],
+            vec![landmark.clone(), trigger.clone(), link],
             Some(3)
         ));
+        trigger.role = AccessibilityRole::Disclosure { expanded: false };
+        let closed_menu = vec![landmark, trigger];
         let first = |parent| query::<Id>(query(parent, c"accessibilityChildren"), c"firstObject");
+        let press =
+            |object| query::<Bool>(object, c"accessibilityPerformPress") != Bool::from(false);
         let landmark = first(view);
-        let trigger = first(landmark);
+        let trigger = query::<Id>(first(landmark), c"retain");
         let link = query::<Id>(query(landmark, c"accessibilityChildren"), c"lastObject");
+        let link = query::<Id>(link, c"retain");
         let property = |object, selector| {
             let value: Id = query(object, selector);
             CStr::from_ptr(query(value, c"UTF8String"))
@@ -342,13 +347,39 @@ mod appkit {
             query::<Bool>(link, c"isAccessibilityFocused"),
             Bool::from(true)
         );
-        assert_eq!(
-            query::<Bool>(link, c"accessibilityPerformPress"),
-            Bool::from(true)
-        );
+        assert!(press(link));
         assert_eq!(
             attachment.take_action(),
             Some((3, AccessibilityAction::Press))
+        );
+
+        // Collapsing retires the link but keeps the disclosure alive and focused.
+        attachment.invalidate();
+        assert!(attachment.publish(attachment.generation().unwrap(), closed_menu, Some(2)));
+        assert_eq!(first(view), landmark);
+        assert_eq!(first(landmark), trigger);
+        assert_eq!(query::<Id>(trigger, c"accessibilityParent"), landmark);
+        assert_eq!(
+            query::<Bool>(trigger, c"isAccessibilityExpanded"),
+            Bool::from(false)
+        );
+        assert_eq!(
+            query::<Bool>(trigger, c"isAccessibilityFocused"),
+            Bool::from(true)
+        );
+        assert!(query::<Id>(link, c"accessibilityParent").is_null());
+        assert!(!press(link));
+        query::<()>(link, c"release");
+
+        assert!(press(trigger));
+        window.close();
+        assert!(attachment.take_action().is_none());
+        assert!(first(view).is_null());
+        assert!(query::<Id>(trigger, c"accessibilityParent").is_null());
+        assert!(!press(trigger));
+        query::<()>(trigger, c"release");
+        println!(
+            "macos_window_owner: navigation focus, link removal and disclosure teardown passed"
         );
     }
 
