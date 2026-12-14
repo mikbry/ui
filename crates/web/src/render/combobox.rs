@@ -19,21 +19,21 @@ thread_local! {
     static NEXT_ID: Cell<u64> = const { Cell::new(0) };
 }
 
-type DismissTimer = (Window, i32, Closure<dyn FnMut()>);
+type PressTimer = (Window, i32, Closure<dyn FnMut()>);
 
 // Owned by one open popup. Dropping the press removes both routes and
 // cancels the fallback, including on close/reopen or projection disposal.
 struct PendingPress {
+    event: Event,
     _shadow: AttachedListener,
     _host: AttachedListener,
-    fallback: Option<DismissTimer>,
+    fallback: PressTimer,
 }
 
 impl Drop for PendingPress {
     fn drop(&mut self) {
-        if let Some((window, handle, _)) = &self.fallback {
-            window.clear_timeout_with_handle(*handle);
-        }
+        let (window, handle, _) = &self.fallback;
+        window.clear_timeout_with_handle(*handle);
     }
 }
 
@@ -49,27 +49,23 @@ struct Projection {
     options: Vec<HtmlElement>,
     was_connected: Cell<bool>,
     outside_listener: Cell<Option<AttachedListener>>,
-    trusted_press: Cell<Option<PendingPress>>,
-    synthetic_press: Cell<Option<PendingPress>>,
+    pending_presses: RefCell<Vec<PendingPress>>,
 }
 
 impl Projection {
-    // A host listener can dispatch a synthetic press while the trusted event
-    // is still on its way to the shadow root. Keep their routes independent.
-    fn pending_press(&self, event: &Event) -> &Cell<Option<PendingPress>> {
-        if event.is_trusted() {
-            &self.trusted_press
-        } else {
-            &self.synthetic_press
-        }
+    // Host capture can synchronously dispatch another press of the same kind.
+    // Only the matching event may consume its routes and timer.
+    fn finish_press(&self, event: &Event) {
+        self.pending_presses
+            .borrow_mut()
+            .retain(|press| press.event != *event);
     }
 
     fn sync(&self, snapshot: &Snapshot) -> Result<(), JsValue> {
         let model = &snapshot.model;
         let open = model.is_open();
         if !open {
-            self.trusted_press.take();
-            self.synthetic_press.take();
+            self.pending_presses.borrow_mut().clear();
         }
         let value = if open {
             model.query()
@@ -210,21 +206,20 @@ impl Projection {
             let Some(this) = projection.upgrade() else {
                 return;
             };
-            this.synthetic_press.take();
-            if event.is_trusted() {
-                this.trusted_press.take();
-            }
             // render_tree returns a detached wrapper. Only a disconnect
             // after a live interaction or document press retires the listener.
             if !this.root.is_connected() {
                 if this.was_connected.get() {
+                    this.pending_presses.borrow_mut().clear();
                     this.outside_listener.take();
                 }
                 return;
             }
             this.was_connected.set(true);
             if this.is_open() {
-                if let Err(error) = this.capture_press(&event) {
+                // A stopped synthetic event can be dispatched again before its timer runs.
+                this.finish_press(&event);
+                if let Err(error) = this.capture_press(&event, None) {
                     web_sys::console::error_1(&error);
                 }
             }
@@ -237,9 +232,13 @@ impl Projection {
         Ok(())
     }
 
-    fn capture_press(self: &Rc<Self>, event: &Event) -> Result<(), JsValue> {
+    fn capture_press(
+        self: &Rc<Self>,
+        event: &Event,
+        outside_hit: Option<bool>,
+    ) -> Result<(), JsValue> {
         let path = event.composed_path();
-        if path.includes(&self.root, 0) {
+        if path.includes(&self.input, 0) || path.includes(&self.popup, 0) {
             return Ok(());
         }
         // Resolve boundaries at dispatch, since an open control may move.
@@ -255,6 +254,12 @@ impl Projection {
         };
 
         let host = shadow.host();
+        // Keep the original hit through nested closed boundaries, even if a
+        // host changes the layout before shadow capture.
+        let outside_hit = match outside_hit {
+            Some(hit) => hit,
+            None => self.trusted_outside_hit(event)?,
+        };
         // Shadow capture gets first claim on retargeted events, including
         // synthetic ones. Only a direct host press skips it and reaches the
         // host's non-capture listener with this press still pending.
@@ -268,9 +273,9 @@ impl Projection {
                 let Some(this) = projection.upgrade() else {
                     return;
                 };
-                this.pending_press(&event).take();
+                this.finish_press(&event);
                 if inside {
-                    if let Err(error) = this.capture_press(&event) {
+                    if let Err(error) = this.capture_press(&event, Some(outside_hit)) {
                         web_sys::console::error_1(&error);
                     }
                 } else {
@@ -279,19 +284,16 @@ impl Projection {
             })
         };
         let pending = PendingPress {
+            event: event.clone(),
             _shadow: AttachedListener::capture(&shadow, "pointerdown", route(true))?,
             _host: AttachedListener::attach(&host, "pointerdown", false, route(false))?,
-            fallback: self.host_fallback(&shadow, event)?,
+            fallback: self.host_fallback(event, outside_hit)?,
         };
-        self.pending_press(event).set(Some(pending));
+        self.pending_presses.borrow_mut().push(pending);
         Ok(())
     }
 
-    fn host_fallback(
-        self: &Rc<Self>,
-        shadow: &ShadowRoot,
-        event: &Event,
-    ) -> Result<Option<DismissTimer>, JsValue> {
+    fn trusted_outside_hit(&self, event: &Event) -> Result<bool, JsValue> {
         // A prior host capture listener can stop even our first host listener.
         // Snapshot the hit here, before that listener can also change layout.
         // Synthetic events have no native hit, so only their route can decide.
@@ -299,36 +301,48 @@ impl Projection {
             .dyn_ref::<web_sys::PointerEvent>()
             .filter(|pointer| pointer.is_trusted())
         else {
-            return Ok(None);
+            return Ok(false);
         };
         // The stable web-sys MouseEvent getters truncate to i32. A fractional
         // PointerEvent can land just across the edge of the shadow content.
         let x = js_sys::Reflect::get(pointer, &"clientX".into())?.as_f64();
         let y = js_sys::Reflect::get(pointer, &"clientY".into())?.as_f64();
         let (Some(x), Some(y)) = (x, y) else {
-            return Ok(None);
+            return Ok(false);
         };
-        let hit = shadow.element_from_point(x as f32, y as f32);
-        if hit != Some(shadow.host()) {
-            return Ok(None);
-        }
+        // Ask the control's own tree so an outer closed root cannot retarget
+        // the field and a sibling toolbar to the same inner host.
+        let shadow = self.root.get_root_node().dyn_into::<ShadowRoot>()?;
+        Ok(shadow
+            .element_from_point(x as f32, y as f32)
+            .is_some_and(|hit| {
+                !self.input.is_same_node(Some(&hit)) && !self.popup.contains(Some(&hit))
+            }))
+    }
 
-        // Use a task: Chrome can run microtasks between native listeners.
+    fn host_fallback(
+        self: &Rc<Self>,
+        event: &Event,
+        outside_hit: bool,
+    ) -> Result<PressTimer, JsValue> {
+        // Chrome can run microtasks between native listeners. A task also
+        // releases both routes for stopped presses with no trusted outside hit.
         let window = crate::utils::window();
         let projection = Rc::downgrade(self);
-        let dismiss = Closure::<dyn FnMut()>::new(move || {
+        let event = event.clone();
+        let finish = Closure::<dyn FnMut()>::new(move || {
             if let Some(this) = projection.upgrade() {
-                this.trusted_press.take();
-                if this.is_open() && this.root.contains(Some(&this.popup)) {
+                this.finish_press(&event);
+                if outside_hit && this.is_open() && this.root.contains(Some(&this.popup)) {
                     this.interact(Interaction::Dismiss);
                 }
             }
         });
         let handle = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-            dismiss.as_ref().unchecked_ref(),
+            finish.as_ref().unchecked_ref(),
             0,
         )?;
-        Ok(Some((window, handle, dismiss)))
+        Ok((window, handle, finish))
     }
 
     fn listen(
@@ -419,8 +433,7 @@ pub(super) fn render(
         options,
         was_connected: Cell::new(false),
         outside_listener: Cell::new(None),
-        trusted_press: Cell::new(None),
-        synthetic_press: Cell::new(None),
+        pending_presses: RefCell::new(Vec::new()),
     });
     projection.sync(&snapshot)?;
     if snapshot.disabled {

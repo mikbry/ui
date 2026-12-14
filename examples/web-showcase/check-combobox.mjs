@@ -22,11 +22,12 @@ export async function checkCombobox({ evaluate, send, origin }) {
         if (mode === 'stop') event.stopPropagation();
         else event.stopImmediatePropagation();
       }
+      window.hit = field.getRootNode().elementFromPoint(event.clientX, event.clientY);
       window.truncatedInside = box.contains(shadow.elementFromPoint(
         Math.trunc(event.clientX), Math.trunc(event.clientY)));
       window.observed = {
         trusted: event.isTrusted, composed: event.composed, retargeted: event.target === host,
-        padding: shadow.elementFromPoint(event.clientX, event.clientY) === host,
+        padding: hit === host,
         prevented: event.defaultPrevented, open: !popup.hidden,
       };
       if (mode === 'reentrant') {
@@ -34,10 +35,10 @@ export async function checkCombobox({ evaluate, send, origin }) {
         field.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
       }
       if (mode === 'cover') {
-        // A hit test deferred until after dispatch would now find shadow content.
+        // A hit test deferred until after dispatch would now find popup content.
         window.cover = document.createElement('div');
         cover.style.cssText = 'position:absolute;inset:0';
-        shadow.append(cover);
+        popup.append(cover);
       }
       if (mode === 'reopen') {
         field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -59,6 +60,10 @@ export async function checkCombobox({ evaluate, send, origin }) {
     host.style.cssText = 'position:fixed;top:30px;left:30px;padding:35px;z-index:99999;background:white';
     document.body.append(host);
     shadow.append(box);
+    window.toolbar = document.createElement('button');
+    toolbar.innerHTML = '<span>Toolbar action</span>';
+    toolbar.style.cssText = 'position:absolute;bottom:4px;left:35px';
+    shadow.append(toolbar);
     field.focus();
     field.click();
   `);
@@ -86,8 +91,9 @@ export async function checkCombobox({ evaluate, send, origin }) {
       prevented: mode !== 'normal', open: true,
     });
     if (edge) assert(await evaluate('truncatedInside'), `truncation crosses the ${edge} edge`);
+    if (target === 'toolbar') assert(await evaluate('toolbar.contains(hit)'), 'hit toolbar sibling');
     assert.deepEqual(await evaluate(`[field.getAttribute('aria-expanded'), popup.hidden,
-      shadow.activeElement === field, box.isConnected]`),
+      field.getRootNode().activeElement === field, box.isConnected]`),
       [String(open), !open, mode !== 'detach', mode !== 'detach'], `${mode} press on ${target} ${edge}`);
     await send('Input.dispatchMouseEvent', { ...args, type: 'mouseReleased' });
   };
@@ -95,6 +101,12 @@ export async function checkCombobox({ evaluate, send, origin }) {
   await press('field', 'normal', true);
   await press('option', 'normal', true);
   assert(await evaluate("field.value === 'Leptos' && popup.hidden && shadow.activeElement === field"));
+  const listenerCounts = async () => (await send('Runtime.evaluate', {
+    expression: '[host, shadow].map(node => getEventListeners(node).pointerdown?.length ?? 0)',
+    includeCommandLineAPI: true, returnByValue: true,
+  })).result.value;
+  const initialCounts = await listenerCounts();
+  assert.deepEqual(initialCounts, [1, 0]);
   for (const mode of ['stop', 'immediate']) {
     await evaluate('field.click()');
     // Even coordinates over exposed padding cannot turn synthetic input
@@ -110,7 +122,14 @@ export async function checkCombobox({ evaluate, send, origin }) {
       trusted: false, composed: true, retargeted: true, padding: true, prevented: true, open: true,
     });
     assert(await evaluate('!popup.hidden && shadow.activeElement === field'));
+    assert.deepEqual(await listenerCounts(), initialCounts, 'stopped synthetic routes released');
     await press('field', mode, true);
+    assert.deepEqual(await listenerCounts(), initialCounts, 'stopped trusted routes released');
+    await press('option', mode, true);
+    // Chrome still delivers the option click on release.
+    await evaluate('field.click()');
+    await press('toolbar', mode, false);
+    await evaluate('field.click()');
     await press('host', mode, false);
   }
   await evaluate('field.click()');
@@ -132,4 +151,18 @@ export async function checkCombobox({ evaluate, send, origin }) {
   await press('host', 'reopen', true);
   assert(await evaluate('wasClosed'), 'the earlier popup closed before reopening');
   await press('host', 'detach', true);
+
+  // The outer capture listener sees the same host for both nested targets.
+  await evaluate(`
+    const inner = document.createElement('div');
+    shadow.append(inner);
+    const nestedRoot = inner.attachShadow({ mode: 'closed' });
+    nestedRoot.append(box, toolbar);
+    field.focus();
+    field.click();
+  `);
+  await press('field', 'immediate', true);
+  await press('toolbar', 'immediate', false);
+  await evaluate('field.click()');
+  await press('host', 'immediate', false);
 }

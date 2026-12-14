@@ -1,7 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -455,6 +455,53 @@ fn inside_pointer_events_survive_closed_shadow_retargeting() {
         input.get_attribute("aria-expanded").as_deref(),
         Some("false")
     );
+    dispose(root);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn nested_synthetic_field_press_preserves_the_outer_host_dismissal() {
+    let doc = document();
+    let host = doc.create_element("div").unwrap();
+    doc.body().unwrap().append_child(&host).unwrap();
+    let shadow = host
+        .attach_shadow(&web_sys::ShadowRootInit::new(
+            web_sys::ShadowRootMode::Closed,
+        ))
+        .unwrap();
+    let (root, _) = render_detached(Mikui::new().child(Combobox::new("Inside").item("One")));
+    shadow.append_child(&root).unwrap();
+    let input = input(&root, "Inside");
+    input.focus().unwrap();
+    input.click();
+
+    // Both events look like host presses here. The field's shadow route
+    // must resolve only the nested event before host dispatch resumes.
+    let field = input.clone();
+    let captures = Rc::new(Cell::new(0));
+    let count = Rc::clone(&captures);
+    let capture = Closure::<dyn Fn(Event)>::new(move |_| {
+        count.set(count.get() + 1);
+        if count.get() == 1 {
+            assert!(press(&field));
+            assert_eq!(
+                field.get_attribute("aria-expanded").as_deref(),
+                Some("true")
+            );
+        }
+    });
+    let callback = capture.as_ref().unchecked_ref();
+    host.add_event_listener_with_callback_and_bool("pointerdown", callback, true)
+        .unwrap();
+    assert!(press(&host));
+    assert_eq!(captures.get(), 2);
+    assert_eq!(
+        input.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    assert_eq!(shadow.active_element().as_ref(), Some(input.as_ref()));
+    host.remove_event_listener_with_callback_and_bool("pointerdown", callback, true)
+        .unwrap();
     dispose(root);
     host.remove();
 }
