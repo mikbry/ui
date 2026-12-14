@@ -12,6 +12,7 @@ default = ["slug"]
 slug = ["mikui-wgpu/slug"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+showcase-common = { path = "../showcase-common", default-features = false }
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
 mikui-wgpu = { path = "../../crates/wgpu", default-features = false }

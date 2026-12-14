@@ -1,4 +1,5 @@
 pub mod data_table;
+pub mod empty;
 #[cfg(any(feature = "web", feature = "console"))]
 mod menubar;
 
@@ -148,6 +149,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .with_previews(section)
+                                .child(empty::section())
                                 .child(
                                     // Button showcase section — a real `Card` node (#270), the
                                     // first component promoted beyond `Button` per ADR 0015,
@@ -440,7 +442,8 @@ pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
                     .child(text_field_section())
                     .child(scroll_area_section())
                     .child(image_section())
-                    .child(table_section()),
+                    .child(table_section())
+                    .child(empty::section()),
             ),
     ))
 }

@@ -70,7 +70,7 @@ that path does and doesn't cover yet.
 Historical source audit at `86db6d4c` (2026-12-12, before #687 and #689),
 documented in `c720a130`, for the existing public
 [tracker #276](https://github.com/mikbry/ui/issues/276). The table records
-feature coverage at that snapshot, with a verified main update below.
+feature coverage at that snapshot, with later changes documented below.
 The visual oracle measures selected rendering states.
 WGPU, DOM and console are ADR 0013's three backends. WebGPU canvas shares
 WGPU's walker and has its own input dispatcher.
@@ -100,6 +100,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
+| empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
 | avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
@@ -111,7 +112,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, button-group, chart, direction, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
@@ -256,6 +257,40 @@ cargo run --locked -p components --no-default-features -- --window-smoke data-ta
 cargo build --locked -p console-showcase
 python3 crates/console/tests/data_table_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --data-table
+```
+
+### Empty (#276)
+
+The [shared showcase recipe](../showcase-common/src/empty.rs) shows plain,
+icon and actionable states. `Empty::new(title)` accepts optional
+`.description(...)` and either `.media(component)` or `.icon(symbol)`.
+Repeated `.content(component)` calls precede the `.action(button)` row.
+Buttons retain their own labels, variants, handlers and focus behavior.
+If a child fails to lower, the tree and its action registrations stay unchanged.
+The example logs **New project** and **Import** to the host console.
+
+Open **Feedback → Empty** in the native catalogue, or use
+`cargo run -p components -- empty`. The catalogue tests check both buttons
+against the viewport and preview clip at 320 and 360 logical pixels.
+The same examples appear in the native, web and Console showcases. In the
+Console, Tab leaves the Menubar on **Data Table** and Down moves to
+**New project**. At 80×24, use Page Down once for **New project** and
+again for **Import**. The Console test also checks both buttons at 30 columns. The
+Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
+Canvas shares the underlying primitives but has no dedicated Empty input
+or visual comparison here.
+
+Run these checks from the repository root after building the
+[web showcase](../web-showcase/README.md).
+
+```sh
+node examples/dialog-dom/check.mjs --empty
+cargo test --locked -p components empty_preview
+cargo test --locked -p components --no-default-features empty_preview
+cargo run --locked -p components -- --window-smoke empty
+cargo run --locked -p components --no-default-features -- --window-smoke empty
+cargo build --locked -p console-showcase
+python3 crates/console/tests/empty_pty.py target/debug/console-showcase
 ```
 
 ### Example and verification routes

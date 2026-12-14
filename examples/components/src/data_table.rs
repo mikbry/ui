@@ -4,8 +4,7 @@ use mikui_core::components::{LowerToTree, Mikui, Text};
 use mikui_core::headless::{DataTableRow, PageSelection};
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind};
 use mikui_wgpu::WgpuApp;
-
-use crate::payments::{Action, Payment, Payments, Projection, PAYMENTS};
+use showcase_common::data_table::{Action, Payment, Payments, Projection, PAYMENTS};
 
 pub struct Preview {
     payments: Payments,

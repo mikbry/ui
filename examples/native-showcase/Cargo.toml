@@ -46,6 +46,7 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 # (deliberately: implementing it is a host/app decision, not something a
 # showcase needs by default), so this example depends on `mikui-core`
 # directly, same as `mikui-wgpu`/`mikui-web` already do.
+showcase-common = { path = "../showcase-common", default-features = false }
 mikui-core = { path = "../../crates/core" }
 mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 winit = { workspace = true }

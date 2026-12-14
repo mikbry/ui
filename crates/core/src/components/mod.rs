@@ -52,6 +52,7 @@ pub mod collapsible;
 pub mod command;
 pub mod context_menu;
 pub mod disclosure;
+pub mod empty;
 pub mod hover_card;
 pub mod image;
 pub mod input_otp;
@@ -130,6 +131,7 @@ pub use hover_card::{
 // names that every backend calls them through the fully-qualified
 // `mikui_core::components::disclosure::` path instead.
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
+pub use empty::Empty;
 pub use image::*;
 pub use input_otp::*;
 pub use label::*;
@@ -219,6 +221,7 @@ impl LoweringRegistry {
         let mut reg = Self::new();
         reg.register::<View>();
         reg.register::<AspectRatio>();
+        reg.register::<Empty>();
         reg.register::<Text>();
         reg.register::<Label>();
         reg.register::<Button>();

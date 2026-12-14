@@ -82,6 +82,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                         .on_select(|index| println!("Menu item {index} activated")),
                 ),
         )
+        .child(showcase_common::empty::section())
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
