@@ -88,6 +88,11 @@ static GROUPS: &[Group] = &[
                 preview: Preview::DataTable,
             },
             Entry {
+                id: "kbd",
+                label: "Kbd",
+                preview: Preview::Recipe(showcase_common::kbd::recipe),
+            },
+            Entry {
                 id: "item",
                 label: "Item",
                 preview: Preview::Item,
@@ -224,7 +229,13 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1")
                 .lower_to_tree(tree, self.panes, &registry)?;
-            let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
+            // Leave room for all four keycaps beside the fixed sidebar at 360px.
+            let class = if entry.id == "kbd" {
+                "flex flex-col gap-6 px-2 py-8"
+            } else {
+                "flex flex-col gap-6 p-8"
+            };
+            let content = tree.push_view(preview, class)?;
             Text::new(entry.label)
                 .variant(TextVariant::Heading1)
                 .lower_to_tree(tree, content, &registry)?;
@@ -315,6 +326,11 @@ mod tests {
         check_scrolled_selection("item");
     }
 
+    #[test]
+    fn short_window_reaches_kbd_from_the_grouped_sidebar() {
+        check_scrolled_selection("kbd");
+    }
+
     fn check_scrolled_selection(id: &str) {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
@@ -365,6 +381,73 @@ mod tests {
         assert!(catalogue.select(&mut app, next).unwrap());
         assert!(app.update_frame());
         assert_eq!(button_rect(&app), Some(rect));
+    }
+
+    #[test]
+    fn kbd_preview_keeps_all_legends_in_view_and_out_of_focus_order() {
+        use mikui_wgpu::{Primitive, TextAlign};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
+
+        for width in [360, 1024] {
+            app.set_surface_size(width, 600, 1.0);
+            assert!(app.update_frame());
+            let nodes: Vec<_> = app
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .nodes()
+                .filter_map(|node| match &node.kind {
+                    mikui_runtime::NodeKind::Custom { type_name, .. }
+                        if matches!(type_name.as_str(), "kbd" | "kbd_group") =>
+                    {
+                        Some(node.id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(nodes.len(), 3);
+            for id in nodes {
+                assert!(!app.hit_test_entries().iter().any(|hit| hit.node == id));
+                assert!(!app.focus_node(id));
+            }
+
+            let expected = ["Enter", "⌘", "⇧", "⌥", "⌃", "Ctrl", "+", "B"];
+            let scene = app.scene();
+            let mut labels = Vec::new();
+            for (index, primitive) in scene.primitives.iter().enumerate() {
+                let Primitive::Text(text) = primitive else {
+                    continue;
+                };
+                if !expected.contains(&text.content.as_str()) {
+                    continue;
+                }
+                labels.push(text.content.as_str());
+                let rect = text.rect;
+                assert!(
+                    rect.origin.x >= 224.0 && rect.origin.x + rect.size.width <= width as f32,
+                    "{text:?}"
+                );
+                assert_eq!(text.style.align, TextAlign::Center);
+                if text.content == "+" {
+                    assert!(matches!(scene.primitives[index - 1], Primitive::Text(_)));
+                    continue;
+                }
+                assert!(rect.size.width >= 20.0);
+                assert_eq!(text.style.color, app.theme().tokens.muted_foreground);
+                let fill = match &scene.primitives[index - 1] {
+                    Primitive::Quad(q) => q.fill,
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) => path.fill_color.unwrap(),
+                    other => panic!("missing keycap before {text:?}: {other:?}"),
+                };
+                assert_eq!(fill, app.theme().tokens.muted);
+            }
+            assert_eq!(labels, expected);
+            app.toggle_theme();
+        }
     }
 
     #[test]

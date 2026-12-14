@@ -110,7 +110,7 @@
 //! ## A second known, structural limitation: the native offscreen layer (#533)
 //!
 //! A disabled `Button` on `WgpuApp`'s own real windowed
-//! [`crate::render::Renderer`] paints its chrome into an offscreen layer, then
+//! [`crate::render::SurfaceRenderer`] paints its chrome into an offscreen layer, then
 //! `render::disabled_layer::DisabledLayerCompositor` composites
 //! that whole layer over whatever the real target *already holds* — a
 //! fresh snapshot of actually-rendered pixels, taken at composite time, not

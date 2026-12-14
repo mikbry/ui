@@ -1,6 +1,5 @@
 //! One grouped Item recipe shared by the browser, terminal and native catalogue.
 
-pub use mikui_core::components::Mikui as CoreMikui;
 use mikui_core::components::{Button, Item, ItemGroup, ItemMedia, ItemSize, ItemVariant};
 use mikui_core::headless::ButtonVariant;
 use std::{cell::Cell, rc::Rc};

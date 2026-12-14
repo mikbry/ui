@@ -4,21 +4,15 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     style::{StyledContent, Stylize},
 };
-use mikui::Button;
 use mikui_console::{
     components::{walk_tree_with_width, ScrollWindow, Selectable},
     renderer::RetainedPresenter,
     ConsoleApp, ConsoleRenderer, Line,
 };
-use showcase_common::item::{items, CoreMikui, READY};
-
-pub(super) fn launcher() -> Button {
-    Button::new("Item").on_press(|| {
-        if let Err(error) = preview() {
-            eprintln!("Could not display Item: {error}");
-        }
-    })
-}
+use showcase_common::{
+    item::{items, READY},
+    CoreMikui,
+};
 
 pub(super) fn run() -> io::Result<()> {
     let renderer = ConsoleRenderer::new();
@@ -47,7 +41,7 @@ fn row(
     }
 }
 
-fn preview() -> io::Result<()> {
+pub(super) fn preview() -> io::Result<()> {
     let status = Rc::new(RefCell::new(READY.to_owned()));
     let next = status.clone();
     let mut core = CoreMikui::new().child(items(move |message| *next.borrow_mut() = message));

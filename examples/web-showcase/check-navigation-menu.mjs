@@ -77,6 +77,8 @@ export async function checkNavigationMenu({ evaluate, send, origin }) {
   await key('Tab');
   assert(await active(`${nav} a[href="#data-table-preview"]`));
   await key('Tab');
+  assert(await active(`${nav} a[href="#kbd-preview"]`));
+  await key('Tab');
   assert(await active(`${nav} a[href="#item-preview"]`));
   await key('Tab');
   assert(await active(direct));
@@ -149,6 +151,8 @@ export async function checkNavigationMenu({ evaluate, send, origin }) {
   assert(await active(`${nav} a[href="#sidebar-showcase"]`));
   await key('Tab');
   assert(await active(`${nav} a[href="#data-table-preview"]`));
+  await key('Tab');
+  assert(await active(`${nav} a[href="#kbd-preview"]`));
   await key('Tab');
   assert(await active(`${nav} a[href="#item-preview"]`));
   await key('Tab');

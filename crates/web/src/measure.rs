@@ -156,6 +156,20 @@ impl LeafMeasure for WebMeasure {
     ) -> Measured {
         let fs = self.font_size_px(style);
         match type_name {
+            "kbd" | "kbd_group" => {
+                use mikui_core::components::kbd;
+                let scale = self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX;
+                let between = kbd::separator(props)
+                    .map_or(4.0 * scale, |s| 8.0 * scale + estimate_width_px(s, fs));
+                let width = kbd::labels(props)
+                    .enumerate()
+                    .map(|(index, key)| {
+                        (estimate_width_px(key, 12.0) + 8.0).max(20.0) * scale
+                            + if index == 0 { 0.0 } else { between }
+                    })
+                    .sum::<f32>();
+                Measured::new(width, if width > 0.0 { 20.0 * scale } else { 0.0 })
+            }
             // Mirrors `render_badge`'s `<span>` + `label` text.
             "badge" => {
                 let label = props
@@ -330,6 +344,27 @@ mod tests {
     use super::*;
     use mikui_core::components::{Mikui, Table, TableCell, TableRow as CoreTableRow, Text};
     use mikui_layout::compute_layout;
+
+    #[test]
+    fn kbd_measures_caps_gaps_and_unboxed_separators() {
+        let measure = WebMeasure {
+            root_font_size: 16.0,
+        };
+        let style = ResolvedStyle::default();
+        let chord = |props| measure.measure_custom("kbd_group", &props, &style, None);
+        let one = measure.measure_custom("kbd", &serde_json::json!({"label": "B"}), &style, None);
+        assert_eq!(one, Measured::new(20.0, 20.0));
+        assert_eq!(
+            chord(serde_json::json!({"keys": ["⌘", "B"]})),
+            Measured::new(44.0, 20.0)
+        );
+        assert!(
+            chord(serde_json::json!({"keys": ["Ctrl", "B"], "separator":"+"}))
+                .size
+                .width
+                > 52.0
+        );
+    }
 
     /// #274 review round 8: `table_column_pixel_widths` is the pure half
     /// of Web's column-sizing fix, deliberately kept free of `web_sys`

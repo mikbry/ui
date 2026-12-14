@@ -370,6 +370,7 @@ cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
+cargo run -p components -- kbd
 cargo run -p components -- item
 cargo run -p components -- toast
 cargo run -p components -- --list
@@ -388,19 +389,21 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 
-Open **Data display → Data Table** or **Data display → Item** with Enter.
+Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe)
+or [**Item**](examples/shadcn-parity/README.md#item-recipe) and press Enter.
 Press Esc to return to the showcase. Each preview also has a shortcut.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table** in the [web showcase](examples/web-showcase/README.md).
+Choose **Components → Data Table**, **Kbd** or **Item** in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase

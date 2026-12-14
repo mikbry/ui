@@ -160,9 +160,27 @@ mod tests {
                 assert_eq!(hit(&app, id), Some(action));
             }
         }
-        catalogue.select(&mut app, find("badge").unwrap()).unwrap();
+        // Leaving the stacked Item layout must restore the fixed sidebar
+        // and leave all four keycaps visible beside it.
+        app.set_surface_size(360, 240, 1.);
+        catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
         assert!(app.update_frame());
         assert_eq!(app.focused_node(), None);
+        let legends: Vec<_> = app
+            .scene()
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                mikui_wgpu::Primitive::Text(text)
+                    if ["⌘", "⇧", "⌥", "⌃"].contains(&text.content.as_str()) =>
+                {
+                    assert!(text.rect.origin.x >= 224. && text.rect.width_end() <= 360.);
+                    Some(text.content.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(legends, ["⌘", "⇧", "⌥", "⌃"]);
         assert!(core.borrow().tree().get(refresh).is_none());
         assert!(!core.borrow().tree().actions().contains(open_action));
         assert!(!core.borrow().tree().actions().contains(refresh_action));

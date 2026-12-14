@@ -37,14 +37,14 @@ def exercise(session):
 
 def grouped_item(session):
     session.expect("GitHub")
-    session.resize(100, 26, "[File]", "Data display", "[ Item ]")
+    session.resize(100, 26, "[File]", "Data display", "[ Kbd ]", "[ Item ]")
     os.write(session.master, b"\x1b[B")
     session.expect("[> File]")
-    os.write(session.master, b"\t\x1b[B\r")
+    os.write(session.master, b"\t\x1b[B\x1b[B\r")
     exercise(session)
     session.resize(100, 26, "Refresh (4)")
     os.write(session.master, b"\x1b")
-    session.expect("Data display", "[ Item ]", absent=("Project files",))
+    session.expect("Data display", "[ Kbd ]", "[ Item ]", absent=("Project files",))
     os.write(session.master, b"\r")
     session.expect("No actions yet")
     os.write(session.master, b"q")

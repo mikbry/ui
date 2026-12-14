@@ -29,6 +29,16 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Kbd
+
+Choose **Components → Kbd** to see a single key and two chords. Tab skips
+the keycaps. After building, run the keyboard and geometry check at 360 and
+1024 px from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --kbd
+```
+
 ## Item
 
 Choose **Components → Item** and press Tab to reach **Open**. The

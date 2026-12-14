@@ -40,16 +40,17 @@ export async function checkItem({ evaluate, send, origin }) {
     window.buttons = [...host.querySelectorAll('button')];
     window.report = () => host.querySelector('[role=status]').textContent;
     window.trusted = [];
+    entry.addEventListener('click', event => { window.trustedEntry = event.isTrusted; });
     host.addEventListener('click', e => {
       if (e.target.closest('button')) trusted.push(e.isTrusted);
     });
     entry.closest('.mikui-navigation-item').querySelector('button').focus();
   `);
   await key('Enter');
-  for (let i = 0; i < 3; i++) await key('Tab');
+  for (let i = 0; i < 4; i++) await key('Tab');
   assert(await evaluate('document.activeElement === entry'));
   await key('Enter');
-  assert(await evaluate('document.activeElement === host && location.hash === entry.hash'));
+  assert(await evaluate('window.trustedEntry && document.activeElement === host && location.hash === entry.hash'));
   assert.deepEqual(await evaluate('rows.map(r => [r.dataset.variant,r.dataset.size])'),
     [['outline', 'default'], ['muted', 'sm'], ['default', 'default']]);
   assert(await evaluate(`host.querySelector('[role=list]').children.length === 5 &&
