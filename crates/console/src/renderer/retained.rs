@@ -1,5 +1,6 @@
 //! Opt-in row retention for hosts that already project their own console frames.
 
+use crate::terminal_text::{cluster_width, grapheme_indices};
 use crossterm::{
     cursor::MoveTo,
     style::{
@@ -10,8 +11,6 @@ use crossterm::{
     Command,
 };
 use std::io::{self, Write};
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 /// Presents styled rows to one exclusively owned terminal output sink.
 ///
@@ -205,8 +204,8 @@ fn visible_spans(spans: &[StyledContent<String>], columns: u16) -> Vec<StyledCon
     }
     let mut remaining = usize::from(columns);
     let mut result: Vec<(crossterm::style::ContentStyle, String)> = Vec::new();
-    for (offset, grapheme) in text.grapheme_indices(true) {
-        let width = UnicodeWidthStr::width(grapheme);
+    for (offset, grapheme) in grapheme_indices(&text) {
+        let width = cluster_width(grapheme);
         if width > remaining {
             break;
         }
@@ -254,6 +253,21 @@ mod tests {
         assert_eq!(
             visible_spans(&rows[0], 1),
             vec!["e\u{301}".to_owned().blue()]
+        );
+    }
+
+    #[test]
+    fn clipping_keeps_flags_and_indic_conjuncts_in_the_first_scalars_style() {
+        let spans = [
+            "\u{301}🇫".to_owned().blue(),
+            "🇷क्".to_owned().red(),
+            "ष界".to_owned().green(),
+        ];
+        assert!(visible_spans(&spans, 1).is_empty());
+        assert_eq!(visible_spans(&spans, 3), vec!["🇫🇷".to_owned().blue()]);
+        assert_eq!(
+            visible_spans(&spans, 4),
+            vec!["🇫🇷".to_owned().blue(), "क्ष".to_owned().red()],
         );
     }
 

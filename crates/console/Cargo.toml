@@ -17,10 +17,8 @@ thiserror = { workspace = true }
 serde_json = { workspace = true }
 # `Table` (#274) column-width negotiation — see the workspace manifest's
 # own comment on this dependency.
-unicode-width = { workspace = true }
 # `Table` (#274 review round 6) grapheme-cluster-aware truncation — see
 # the workspace manifest's own comment on this dependency.
-unicode-segmentation = { workspace = true }
 
 # Isolated generic Dialog lifecycle fixture (independent of Sheet examples).
 [[example]]
