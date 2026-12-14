@@ -84,6 +84,7 @@ mod image;
 mod info_list;
 mod input_otp;
 mod menu;
+pub(crate) mod navigation_menu;
 // `InputRouter` itself is native-only (#271's `OverlayBinding` has no
 // reason to exist on `wasm32` — `mikui-web`'s own overlay-sync glue is a
 // separate module, not this one).
@@ -93,6 +94,7 @@ mod panel;
 mod popover;
 mod progress_bar;
 mod radio_group;
+pub(crate) mod resizable;
 mod rounded_chrome;
 
 #[cfg(test)]
@@ -123,6 +125,7 @@ pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
 pub use calendar::{calendar, CalendarControl, CalendarDayRegion, CalendarRegions};
 pub use carousel::{carousel, CarouselControl, CarouselRegions};
 pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
+pub use navigation_menu::WgpuNavigationMenu;
 // Crate-private: `walker::render_text_field` dims its own disabled chrome
 // by this same nominal factor (#245/#270) — unaffected by #506's
 // sRGB-correct `disabled_dim` fix below, which only `Button` uses.
@@ -179,6 +182,7 @@ pub use radio_group::{
     radio_group, DEFAULT_ROW_HEIGHT_PX as RADIO_GROUP_ROW_HEIGHT_PX,
     DEFAULT_WIDTH_PX as RADIO_GROUP_WIDTH_PX,
 };
+pub use resizable::{ResizableRegions, WgpuResizable};
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
 pub(crate) use segmented_select::segmented_select_quads;

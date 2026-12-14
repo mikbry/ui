@@ -35,6 +35,8 @@
 //! to select a font in between; `main` below is `run!`'s own `wgpu` arm,
 //! expanded by hand with the Slug step inserted.
 
+mod navigation_menu;
+
 use mikui_core::components::{Button, View};
 use mikui_core::headless::ButtonVariant;
 
@@ -171,6 +173,16 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--component=dropdown")
+    {
+        return dropdown_native::run(dropdown_native::Recipe::nested());
+    }
+    if std::env::args().any(|arg| arg == "--navigation-menu") {
+        return navigation_menu::run();
+    }
+
     let app = match mikui::Mikui::new() {
         Ok(app) => app.child(showcase_root()),
         Err(e) => {
