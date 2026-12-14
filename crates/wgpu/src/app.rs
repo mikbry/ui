@@ -3330,7 +3330,10 @@ impl WgpuApp {
             self.reset_native_text_field_ime(self.ime_target);
             return true;
         }
-        if self.close_sidebar_modal() {
+        if self.sidebar_modal().is_some()
+            && !self.has_open_alert_dialog()
+            && self.close_sidebar_modal()
+        {
             return true;
         }
         self.pointer.cancel();
@@ -4395,8 +4398,20 @@ impl WgpuApp {
                     _ => false,
                 })
         });
-        if new_focus.is_none() && self.sidebar_modal().is_some() {
-            return false;
+        if let Some(sidebar) = self.sidebar.as_ref().filter(|sidebar| sidebar.is_modal()) {
+            if new_focus.is_none() {
+                // A blank click blurs an editor. Keep keyboard focus in
+                // the drawer without leaving it on the blurred field.
+                let editing = self
+                    .core
+                    .as_ref()
+                    .and_then(|core| core.borrow().tree().focused_text_field());
+                if editing.is_some() && editing == self.focused_node {
+                    self.focus_sidebar_button(sidebar.close);
+                    return true;
+                }
+                return false;
+            }
         }
         if new_focus == self.focused_node {
             return false;
@@ -5223,10 +5238,7 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
         let key_cancelled = self.cancel_pending_activation_key();
-        self.sidebar_swallow_release = self.sidebar_outside(cursor);
-        if self.sidebar_swallow_release {
-            return self.close_sidebar_modal() || key_cancelled;
-        }
+        self.sidebar_swallow_release = false;
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
@@ -5236,6 +5248,10 @@ impl WgpuApp {
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
             return key_cancelled;
+        }
+        self.sidebar_swallow_release = self.sidebar_outside(cursor);
+        if self.sidebar_swallow_release {
+            return self.close_sidebar_modal() || key_cancelled;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
@@ -5486,8 +5502,8 @@ impl WgpuApp {
             // both helpers treat any non-`TextField` node the same as
             // `None` — a slider is never a `TextField`, so passing `None`
             // directly reaches the exact same blur/clear-focus outcome.
-            let focus_changed = self.handle_text_field_focus_click(None);
             let keyboard_focus_changed = self.sync_focused_node_on_click(None);
+            let focus_changed = self.handle_text_field_focus_click(None);
             return focus_changed || keyboard_focus_changed;
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
@@ -5517,13 +5533,13 @@ impl WgpuApp {
         // release lands back on the armed node, so this only ever
         // overrides the miss case, never disagrees with a real hit.
         let focus_target = gesture_node.or(drag_node).or_else(|| click.map(|c| c.node));
-        let focus_changed = self.handle_text_field_focus_click(focus_target);
         // #388: a click's keyboard-focus consequence, independent of
         // `focus_changed`'s text-editing one above — see
         // `sync_focused_node_on_click`'s own doc for why a Button click
         // still clears a stale Tab-focus ring even though it changes
         // nothing `handle_text_field_focus_click` cares about.
         let keyboard_focus_changed = self.sync_focused_node_on_click(focus_target);
+        let focus_changed = self.handle_text_field_focus_click(focus_target);
         let Some(click) = click else {
             // Release on different node / empty space / after cancel —
             // armed slot already cleared inside `on_release`. Nothing to

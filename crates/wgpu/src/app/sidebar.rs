@@ -39,7 +39,9 @@ impl WgpuApp {
             let was_in_panel = self
                 .focused_node
                 .is_some_and(|id| contains(tree, sidebar.panel, id));
-            let changed = sidebar.update_mode(self.scene.viewport.width) || mounted;
+            let mode_changed = sidebar.update_mode(self.scene.viewport.width);
+            let suspension_changed = sidebar.sync_suspension(tree);
+            let changed = mounted || mode_changed || suspension_changed;
             (was_modal, was_in_panel, changed)
         };
         if !changed {
@@ -97,6 +99,12 @@ impl WgpuApp {
         self.sidebar_modal().is_some() && self.toggle_sidebar()
     }
 
+    pub(super) fn has_open_alert_dialog(&self) -> bool {
+        self.core.as_ref().is_some_and(|core| {
+            !mikui_core::components::alert_dialog::open_trigger_ids(core.borrow().tree()).is_empty()
+        })
+    }
+
     fn toggle_sidebar(&mut self) -> bool {
         let Some(core) = self.core.clone() else {
             return false;
@@ -144,7 +152,7 @@ impl WgpuApp {
         self.update_armed_node();
     }
 
-    fn focus_sidebar_button(&mut self, id: NodeId) {
+    pub(super) fn focus_sidebar_button(&mut self, id: NodeId) {
         let target = self.core.as_ref().and_then(|core| {
             button_available(core.borrow().tree(), id, self.scene.viewport.width).then_some(id)
         });
@@ -205,7 +213,7 @@ fn button_available(tree: &AppTree, id: NodeId, width: f32) -> bool {
 mod tests {
     use std::{cell::Cell, rc::Rc, time::Instant};
 
-    use mikui_core::components::{Button, ScrollArea, TextField, View};
+    use mikui_core::components::{alert_dialog, AlertDialog, Button, ScrollArea, TextField, View};
     use mikui_core::headless::SidebarSide;
     use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -220,31 +228,55 @@ mod tests {
         nav: NodeId,
         background: NodeId,
         editor: NodeId,
+        alert: NodeId,
         outside: NodeId,
         nav_calls: Rc<Cell<usize>>,
         background_calls: Rc<Cell<usize>>,
+        cancel_calls: Rc<Cell<usize>>,
     }
 
     fn fixture(side: SidebarSide, width: f32, default_open: bool) -> Fixture {
+        fixture_with_editor(side, width, default_open, false)
+    }
+
+    fn fixture_with_editor(
+        side: SidebarSide,
+        width: f32,
+        default_open: bool,
+        editor_in_drawer: bool,
+    ) -> Fixture {
         let nav_calls = Rc::new(Cell::new(0));
         let nav_count = nav_calls.clone();
         let background_calls = Rc::new(Cell::new(0));
         let background_count = background_calls.clone();
+        let cancel_calls = Rc::new(Cell::new(0));
+        let cancel_count = cancel_calls.clone();
+        let nav = Button::new("Projects").on_press(move || nav_count.set(nav_count.get() + 1));
+        let editor = TextField::new("").placeholder("Search");
+        let mut navigation = View::new().class("flex flex-col gap-2").child(nav);
+        let mut main = View::new()
+            .class("flex flex-col p-4 gap-4")
+            .child(Button::new("Background").on_press(move || {
+                background_count.set(background_count.get() + 1);
+            }))
+            .child(
+                AlertDialog::new("Delete project")
+                    .title("Delete this project?")
+                    .on_cancel(move || cancel_count.set(cancel_count.get() + 1)),
+            );
+        if editor_in_drawer {
+            navigation = navigation.child(editor);
+        } else {
+            main = main.child(editor);
+        }
         let mut app = crate::Mikui::new()
             .unwrap()
             .child(Button::new("Outside scope").on_press(|| {}))
             .with_sidebar(
                 WgpuSidebar::new(
                     "Navigation",
-                    Button::new("Projects").on_press(move || nav_count.set(nav_count.get() + 1)),
-                    ScrollArea::new().class("flex-1").child(
-                        View::new()
-                            .class("flex flex-col p-4 gap-4")
-                            .child(Button::new("Background").on_press(move || {
-                                background_count.set(background_count.get() + 1);
-                            }))
-                            .child(TextField::new("").placeholder("Search")),
-                    ),
+                    navigation,
+                    ScrollArea::new().class("flex-1").child(main),
                 )
                 .side(side)
                 .default_open(default_open),
@@ -269,6 +301,11 @@ mod tests {
             .find(|node| matches!(node.kind, NodeKind::TextField(_)))
             .unwrap()
             .id;
+        let alert = tree
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "alert_dialog_trigger"))
+            .unwrap()
+            .id;
         Fixture {
             app,
             trigger,
@@ -278,8 +315,10 @@ mod tests {
             background: button("Background"),
             outside: button("Outside scope"),
             editor,
+            alert,
             nav_calls,
             background_calls,
+            cancel_calls,
         }
     }
 
@@ -313,11 +352,14 @@ mod tests {
 
     #[cfg(feature = "gpu-tests")]
     #[test]
-    fn native_gpu_composites_sidebar_and_scrim_and_clears_them_on_close() {
+    fn native_gpu_composites_sidebar_and_scrim_only_while_it_owns_the_modal() {
         use crate::{capture_scene_rgba, OffscreenRenderer};
 
         let Fixture {
-            mut app, trigger, ..
+            mut app,
+            trigger,
+            alert,
+            ..
         } = fixture(SidebarSide::Right, 640.0, true);
         let backends = if cfg!(target_os = "macos") {
             wgpu::Backends::METAL
@@ -363,6 +405,115 @@ mod tests {
             closed[backdrop..backdrop + 4]
         );
         assert_eq!(restored[panel..panel + 4], closed[panel..panel + 4]);
+
+        press(&mut app, trigger, KeyCode::Enter);
+        app.resize_scene_viewport(Size::new(900.0, 420.0));
+        click(&mut app, alert);
+        app.resize_scene_viewport(Size::new(640.0, 420.0));
+        let dialog = capture(&app);
+        assert_eq!(
+            dialog[backdrop..backdrop + 4],
+            closed[backdrop..backdrop + 4]
+        );
+        assert_eq!(dialog[panel..panel + 4], closed[panel..panel + 4]);
+        assert!(app.apply_escape_press());
+        app.rebuild_scene_from_tree();
+        let resumed = capture(&app);
+        assert_eq!(
+            resumed[backdrop..backdrop + 4],
+            open[backdrop..backdrop + 4]
+        );
+        assert_eq!(resumed[panel..panel + 4], open[panel..panel + 4]);
+    }
+
+    #[test]
+    fn alert_dialog_retains_modal_ownership_when_resizing_to_a_remembered_drawer() {
+        for dismiss_with_escape in [false, true] {
+            let Fixture {
+                mut app,
+                trigger,
+                close,
+                panel,
+                alert,
+                background,
+                background_calls,
+                cancel_calls,
+                ..
+            } = fixture(SidebarSide::Left, 640.0, true);
+            click(&mut app, trigger);
+            app.resize_scene_viewport(Size::new(900.0, 420.0));
+            click(&mut app, alert);
+            let (cancel, action) = {
+                let core = app.core().unwrap().borrow();
+                (
+                    alert_dialog::cancel_button_id(core.tree(), alert).unwrap(),
+                    alert_dialog::action_button_id(core.tree(), alert).unwrap(),
+                )
+            };
+
+            app.resize_scene_viewport(Size::new(640.0, 420.0));
+            assert!(rect(&app, panel).is_none());
+            assert!(!app.scene().primitives.iter().any(|primitive| {
+                matches!(primitive, Primitive::Quad(quad) if quad.rect.size == app.scene().viewport
+                    && quad.fill == app.theme.dialog().backdrop)
+            }));
+            assert_eq!(app.focused_node, Some(cancel));
+            assert_eq!(app.focus_order(), [cancel, action]);
+            assert!(app.apply_tab_press(true));
+            assert_eq!(app.focused_node, Some(action));
+            assert!(app.apply_tab_press(false));
+            assert_eq!(app.focused_node, Some(cancel));
+
+            let point = rect(&app, background).unwrap().center();
+            assert!(!app.handle_mouse_press(point, Instant::now()));
+            assert!(!app.handle_mouse_release(point));
+            assert_eq!(background_calls.get(), 0);
+            assert_eq!(app.focused_node, Some(cancel));
+
+            if dismiss_with_escape {
+                assert!(app.apply_escape_press());
+                app.rebuild_scene_from_tree();
+            } else {
+                click(&mut app, cancel);
+            }
+            assert_eq!(cancel_calls.get(), usize::from(!dismiss_with_escape));
+            assert!(!app.has_open_alert_dialog());
+            assert!(rect(&app, panel).is_some());
+            assert_eq!(app.focused_node, Some(close));
+            assert_eq!(app.focus_order().first(), Some(&close));
+        }
+    }
+
+    #[test]
+    fn blank_drawer_click_blurs_editor_and_moves_keyboard_focus_to_close() {
+        for side in [SidebarSide::Left, SidebarSide::Right] {
+            let Fixture {
+                mut app,
+                trigger,
+                close,
+                panel,
+                editor,
+                ..
+            } = fixture_with_editor(side, 640.0, true, true);
+            click(&mut app, trigger);
+            click(&mut app, editor);
+            let core = app.core().unwrap().clone();
+            assert_eq!(app.focused_node, Some(editor));
+            assert_eq!(core.borrow().tree().focused_text_field(), Some(editor));
+
+            let drawer = rect(&app, panel).unwrap();
+            let blank = Point::new(drawer.center().x, drawer.size.height - 8.0);
+            assert!(crate::pointer::hit_test(app.hit_test_entries(), blank).is_none());
+            app.handle_mouse_press(blank, Instant::now());
+            assert!(app.handle_mouse_release(blank));
+            app.rebuild_scene_from_tree();
+            assert_eq!(app.focused_node, Some(close));
+            assert_eq!(core.borrow().tree().focused_text_field(), None);
+            assert!(!app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyX), Some("x")));
+            assert!(app.apply_tab_press(true));
+            assert_eq!(app.focused_node, Some(editor));
+            assert_eq!(core.borrow().tree().focused_text_field(), Some(editor));
+        }
     }
 
     #[test]

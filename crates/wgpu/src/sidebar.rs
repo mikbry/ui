@@ -168,6 +168,7 @@ pub(crate) struct MountedSidebar {
     pub close: NodeId,
     model: Sidebar,
     default_open: bool,
+    suspended: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -194,11 +195,12 @@ impl MountedSidebar {
             close: *header.children.get(1)?,
             model: Sidebar::new().side(side).default_open(default_open),
             default_open,
+            suspended: false,
         })
     }
 
     pub fn is_modal(&self) -> bool {
-        self.model.mode() == SidebarMode::Mobile && self.model.is_open()
+        self.model.mode() == SidebarMode::Mobile && self.model.is_open() && !self.suspended
     }
 
     pub fn is_open(&self) -> bool {
@@ -217,8 +219,22 @@ impl MountedSidebar {
         })
     }
 
+    pub fn sync_suspension(&mut self, tree: &AppTree) -> bool {
+        // An in-flow AlertDialog outside the panel needs its own layout
+        // and hit targets. Keep the remembered mobile open state so the
+        // drawer can return once the dialog closes.
+        let suspended = self.model.mode() == SidebarMode::Mobile
+            && self.model.is_open()
+            && mikui_core::components::alert_dialog::open_trigger_ids(tree)
+                .into_iter()
+                .any(|trigger| !contains(tree, self.panel, trigger));
+        let changed = self.suspended != suspended;
+        self.suspended = suspended;
+        changed
+    }
+
     pub fn project(&self, tree: &mut AppTree) {
-        let panel_class = match (self.is_open(), self.is_modal()) {
+        let panel_class = match (self.is_open() && !self.suspended, self.is_modal()) {
             (false, _) => "hidden",
             (true, false) => DESKTOP_PANEL,
             (true, true) => MOBILE_PANEL,
