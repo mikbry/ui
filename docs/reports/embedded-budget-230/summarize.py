@@ -3,6 +3,7 @@
 
 Run from any directory: python3 summarize.py [run-1.log run-2.log run-3.log]
 Complete Cargo/test-runner logs are accepted as well as extracted frame rows.
+By default, read logs from target/embedded-budget-230/.
 Only Python's standard library is needed. Times retain the logger's 0.001 ms
 precision; GPU deltas are also summarized directly from the raw ticks.
 """
@@ -12,6 +13,12 @@ import math
 from pathlib import Path
 import statistics
 import sys
+
+
+CAPTURES = Path(__file__).resolve().parents[3] / "target/embedded-budget-230"
+# The original Metal captures predate the separate Settings overlay.
+OVERLAYS = {122: ("Open", "QuitConfirm"),
+            183: ("Open", "Settings", "QuitConfirm")}
 
 
 def fields(line):
@@ -37,8 +44,8 @@ def load_run(path):
     period = float(header["timestamp_period_ns"])
     require(math.isfinite(period) and period > 0, "invalid timestamp period")
     rows = [fields(line) for line in lines if line.startswith("frame_stats ")]
-    require(len(rows) == 122, f"{path.name}: expected 122 frames")
-    for overlay in ("Open", "QuitConfirm"):
+    require(len(rows) in OVERLAYS, f"{path.name}: expected 122 or 183 frames")
+    for overlay in OVERLAYS[len(rows)]:
         scene = [row for row in rows if row["overlay"] == overlay]
         require([int(row["frame"]) for row in scene] == list(range(61)),
                 f"{path.name}: missing/duplicate/out-of-order {overlay} frames")
@@ -70,11 +77,12 @@ def load_run(path):
 
 def main():
     paths = ([Path(p) for p in sys.argv[1:]] or
-             [Path(__file__).parent / f"run-{n}.log" for n in range(1, 4)])
+             [CAPTURES / f"run-{n}.log" for n in range(1, 4)])
     require(len(paths) == 3, "expected three independent process captures")
     runs = [load_run(path) for path in paths]
+    require(len({len(run) for run in runs}) == 1, "cannot mix two- and three-scene captures")
     result = {}
-    for overlay in ("Open", "QuitConfirm"):
+    for overlay in OVERLAYS[len(runs[0])]:
         cold = [row for run in runs for row in run
                 if row["overlay"] == overlay and row["phase"] == "cold"]
         warm = [row for run in runs for row in run
@@ -104,4 +112,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:
+        guide = Path(__file__).with_name("README.md")
+        sys.exit(f"Missing capture {error.filename}. See {guide} for capture and replay commands.")

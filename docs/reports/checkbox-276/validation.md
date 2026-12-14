@@ -95,7 +95,9 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=/path/to/wasm-bindgen-test-runner car
 
 The initial candidate tripped the existing transparent-outline test. That was corrected and the complete workspace tests, strict Clippy and release build rerun successfully. Initial desktop/CLI/driver-launch attempts failed due local permissions; the final standard test-runner and CDP routes above passed without suppressing tests. Cargo also emitted existing manifest and xcrun cache messages, with no warning-suppression flags added.
 
-Detailed local logs and the 24 screenshot capture manifest are retained under the ignored `target/checkbox-parity-work/` directory. The reviewable baseline, candidate and production Checkbox screenshots and measurements live next to this file.
+Detailed local logs and the 24 screenshot capture manifest were written to
+the ignored `target/checkbox-parity-work/` directory. The [report](README.md)
+links to the historical baseline, candidate and production screenshots and measurements.
 
 The sandbox also prevented signalling two diagnostic Chromium processes from failed CLI attempts. Their verified local cleanup details are in `target/checkbox-parity-work/cleanup-note.txt`; the local driver and attached test browser were closed through their supported protocols.
 
@@ -158,7 +160,7 @@ node examples/shadcn-parity/verify-checkbox-readiness.mjs
 
 Fresh logs, command results, browser launcher settings, and the 24-shot
 capture manifest are retained under `target/checkbox-parity-work/p2-*`.
-The source and screenshot hashes in `production/measurements.json` identify
-the final measured uncommitted source; historical baseline, candidate and
-pre-review production records are retained separately. No commit, push,
+The final production manifest linked from the report identifies the measured
+uncommitted source and screenshots. The report also links to the baseline,
+candidate and pre-review production manifests. No commit, push,
 issue, public comment, or publication was performed.

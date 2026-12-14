@@ -3,11 +3,13 @@
 // disables transitions). Each screenshot has an observed time bracket;
 // requested delays are never represented as exact presentation timestamps.
 import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { port, withPage, evaluate, closeServer } from './measure-input-text.mjs';
 
-const out = resolve(process.env.FOCUS_CAPTURE_OUT ?? 'docs/reports/focus-ring-461');
+const out = resolve(process.env.FOCUS_CAPTURE_OUT ??
+  fileURLToPath(new URL('../../target/focus-ring-461/', import.meta.url)));
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const results = [];
 await mkdir(out, { recursive: true });
