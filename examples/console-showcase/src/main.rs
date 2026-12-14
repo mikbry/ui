@@ -1,4 +1,5 @@
 mod data_table;
+mod hover_card;
 mod kbd;
 mod navigation_menu;
 mod resizable;
@@ -22,9 +23,13 @@ fn data_display() -> Card {
         .child(Text::new("Data display").variant(TextVariant::Heading2))
         .child(launcher("Data Table", data_table::preview))
         .child(launcher("Kbd", kbd::preview))
+        .child(launcher("Hover Card", hover_card::preview))
 }
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--hover-card") {
+        return hover_card::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("--kbd") {
         return kbd::run();
     }

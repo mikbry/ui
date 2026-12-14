@@ -91,6 +91,11 @@ static GROUPS: &[Group] = &[
                 label: "Kbd",
                 preview: Preview::Recipe(showcase_common::kbd::recipe),
             },
+            Entry {
+                id: "hover-card",
+                label: "Hover Card",
+                preview: Preview::Recipe(showcase_common::hover_card::recipe),
+            },
         ],
     },
     Group {
@@ -215,7 +220,7 @@ impl Catalogue {
                 .class("flex-1")
                 .lower_to_tree(tree, self.body, &registry)?;
             // Leave room for all four keycaps beside the fixed sidebar at 360px.
-            let class = if entry.id == "kbd" {
+            let class = if matches!(entry.id, "kbd" | "hover-card") {
                 "flex flex-col gap-6 px-2 py-8"
             } else {
                 "flex flex-col gap-6 p-8"

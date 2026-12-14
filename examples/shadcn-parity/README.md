@@ -104,7 +104,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
-| hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
+| hover-card | [`HoverCard`](#hover-card-recipe) (#276), labelled trigger and text preview | Yes | Yes | Partial | Yes |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
 | dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
 | combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
@@ -216,10 +216,9 @@ Qualifications and evidence:
   Cancel/Action focus, blocks outside input and closes/refocuses on Escape;
   console uses highlighted actions rather than per-node focus. It has no
   scrim, floating placement or supported nested dialogs.
-  [Hover Card](../../crates/core/src/components/hover_card.rs) has native
-  hover/focus delays, DOM timers/Escape, and console selection-based
-  opening, with in-flow content. Neither it nor Context Menu/Alert Dialog
-  uses the general [overlay contract](../../crates/core/src/overlay.rs).
+  [Hover Card](../../crates/core/src/components/hover_card.rs) uses
+  [anchored placement](../../crates/core/src/overlay.rs) on DOM and native.
+  The native projection registers a non-modal overlay with its trigger.
   That contract provides placement/stack/dismissal and composed-menu
   conformance, not a complete shared Dialog/Popover/Dropdown/Menubar suite.
   [DOM overlay conformance](../../crates/web/tests/overlay_conformance.rs)
@@ -237,6 +236,34 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Hover Card recipe
+
+The [shared example](../showcase-common/src/hover_card.rs) shows two
+profiles. The existing `HoverCard::new(label).content(text)` builder
+supports a label and a single text block. The
+[pinned registry](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/hover-card.tsx)
+centers the surface 4 px from the anchor. DOM and native use a 256 px
+preferred width, flip above the visible trigger when necessary, and
+constrain the panel to the viewport. The DOM portal and native overlay
+leave surrounding layout and keyboard order unchanged.
+
+- In **Data display → Hover Card** (`cargo run -p components -- hover-card`)
+  and **Components → Hover Card** (web `#hover-card-preview`), hover or Tab
+  to a trigger for 700 ms. Moving onto the preview keeps it open. Leaving
+  both regions with focus elsewhere starts a 300 ms close delay. Escape,
+  outside press, switching profiles or losing the anchor dismisses the
+  preview. Escape keeps focus in place. The delays are configurable.
+- In **Data display → Hover Card** on Console
+  (`cargo run -p console-showcase -- --hover-card`), the selected label
+  has a width-limited detail row. Up, Down and Tab in this preview switch
+  selection immediately. Esc or q exits. The general Console renderer
+  reserves Tab for scroll areas and uses arrow keys for row selection.
+
+The [Chrome check](../web-showcase/check-hover-card.mjs), [native tests](../../crates/wgpu/src/app/hover_cards.rs)
+and [PTY check](../../crates/console/tests/hover_card_pty.py) exercise this
+text recipe. Rich children, touch gestures, pixel comparison and interactive
+WebGPU canvas coverage remain outside this recipe.
 
 ### Kbd recipe
 

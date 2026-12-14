@@ -1,13 +1,5 @@
 #![cfg(target_arch = "wasm32")]
-//! Browser regression test for PR #672's own review finding: `HoverCard`
-//! lowers to a `"hover_card_trigger"` `NodeKind::Custom` node, but the
-//! DOM renderer had no handler for it at all — the generic `NodeKind::
-//! Custom` fallback in `render_tree` rejects any `type_name` the
-//! registry doesn't recognize, so mounting a `HoverCard` failed to
-//! render on the default web backend entirely. Fixed by
-//! `render_hover_card_trigger`; this exercises both that it renders at
-//! all and its real hover/focus/delay interaction (see that fn's own
-//! doc for the full design).
+//! Browser regressions for the default registry, delayed preview and Escape.
 //!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
@@ -265,4 +257,30 @@ async fn escape_closes_it_even_while_focus_sits_elsewhere_entirely() {
         &tree.borrow(),
         trigger_id
     ));
+}
+
+#[wasm_bindgen_test]
+async fn disposal_retires_the_body_portal_and_its_listeners() {
+    let (trigger, tree) = mount_hover_card(
+        HoverCard::new("Profile")
+            .content("Details")
+            .open_delay(Duration::ZERO),
+    );
+    let id = trigger_node_id(&tree);
+    let enter = web_sys::MouseEvent::new("mouseenter").unwrap();
+    trigger.dispatch_event(&enter).unwrap();
+    let panel_id = trigger.get_attribute("aria-describedby").unwrap();
+    let panel = document().get_element_by_id(&panel_id).unwrap();
+    assert_eq!(panel.text_content().as_deref(), Some("Details"));
+    let wrapper = trigger.parent_element().unwrap().parent_element().unwrap();
+    mikui_web::render::dispose_windowed_collections(&wrapper);
+    assert!(!panel.is_connected());
+    assert!(!trigger.has_attribute("aria-describedby"));
+    trigger.dispatch_event(&enter).unwrap();
+    sleep_ms(40).await;
+    assert!(!mikui_core::components::is_hover_card_open(
+        &tree.borrow(),
+        id
+    ));
+    wrapper.remove();
 }

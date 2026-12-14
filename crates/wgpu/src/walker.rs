@@ -143,6 +143,7 @@ use crate::types::{
 };
 
 pub mod frames;
+pub(crate) mod hover_card;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) mod menubar;
 
@@ -259,6 +260,28 @@ pub struct HitTestEntry {
     /// geometry instead, so `rect` can grow for hit-testing without
     /// disturbing what a press at any given x position resolves to.
     pub value_rect: Option<Rect>,
+}
+
+pub(crate) fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
+    if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+        return false;
+    }
+    // A rectangular intersection can still be entirely outside a
+    // rounded scroll mask. Test its nearest point to each clip center.
+    if let Some(clips) = &hit.rounded_clip {
+        for &(clip, radii) in clips.iter() {
+            let nearest = Point::new(
+                clip.center().x.clamp(visible.origin.x, visible.width_end()),
+                clip.center()
+                    .y
+                    .clamp(visible.origin.y, visible.height_end()),
+            );
+            if !crate::types::rect_contains_rounded(clip, radii, nearest) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Per-node layout snapshot captured during the walk. The bridge
@@ -2780,6 +2803,7 @@ fn walk_app_tree_inner_with_snapshot(
                 });
             }
         }
+        hover_card::paint(tree, &mut ctx, &measure);
     }
 
     if let Some(snapshot) = snapshot {

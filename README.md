@@ -371,6 +371,7 @@ cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
+cargo run -p components -- hover-card
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
@@ -392,6 +393,9 @@ Open **Data display → Data Table** with Enter. Press Esc to return to the
 showcase. The `--data-table` shortcut opens the same preview directly.
 Choose **Data display → Kbd** for [keyboard labels](examples/shadcn-parity/README.md#kbd-recipe)
 or use `--kbd`.
+Choose **Data display → Hover Card** or use `--hover-card`. Up, Down and
+Tab switch the selected profile and its preview immediately. Esc returns
+to the catalogue or exits the direct preview.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
@@ -401,7 +405,9 @@ cargo run -p console-showcase --bin console-showcase -- --data-table
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table** or **Components → Kbd** in the [web showcase](examples/web-showcase/README.md).
+The [web showcase](examples/web-showcase/README.md) lists Data Table,
+Kbd and [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe)
+under **Components**.
 
 ```bash
 cd examples/web-showcase

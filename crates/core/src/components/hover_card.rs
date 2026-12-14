@@ -3,6 +3,9 @@ use std::time::Duration;
 use mikui_runtime::{AppTree, ClassParseError, NodeId, NodeKind, StyleClass};
 use serde_json::json;
 
+use crate::geometry::{Rect, Size};
+use crate::overlay::{place_anchored, Anchor, Side};
+
 use super::{Component, LowerToTree, LoweringRegistry, Text};
 
 /// shadcn's default `openDelay`/`closeDelay` (`hover-card.tsx` wraps
@@ -10,57 +13,9 @@ use super::{Component, LowerToTree, LoweringRegistry, Text};
 pub const DEFAULT_OPEN_DELAY_MS: u64 = 700;
 pub const DEFAULT_CLOSE_DELAY_MS: u64 = 300;
 
-/// Cross-platform `Hover Card` (#582) — shadcn's `hover-card.tsx`.
-///
-/// ## Why a label-only trigger, same reasoning as `ContextMenu`
-///
-/// A hover card's trigger needs the same thing a context menu's trigger
-/// needs: its own [`mikui_runtime::NodeKind::Custom`] leaf, not arbitrary
-/// wrapped content, because hover detection on `mikui-wgpu` (like its
-/// right-click detection) is driven entirely by hit-testing
-/// (`WalkOptions::hovered_node`, populated from the same `HitTestEntry`
-/// list a right-click's own hit-test reads) — a plain `View`/`Text`
-/// pushes no `HitTestEntry` at all. See `ContextMenu`'s own doc for the
-/// fuller argument; it applies here verbatim.
-///
-/// ## Why the delay state machine takes an injected `elapsed`, never
-/// reads a clock itself
-///
-/// `std::time::Instant::now()` is unavailable in a plain
-/// `wasm32-unknown-unknown` build with no further shim — `mikui-web`'s
-/// own `crates/web/src/canvas.rs` already works around this today for
-/// its hand-rolled caret-blink port (`caret_blink_anchor_ms: f64`, not
-/// `std::time::Instant`), and `mikui-runtime::{advance, caret_visible}`
-/// (the shared caret-blink primitive every backend's *own* timer anchor
-/// feeds) takes a plain `Duration`, never a clock, for the same reason.
-/// [`should_be_open`]/[`pending_deadline`] below follow that exact
-/// precedent: pure functions over a caller-supplied `elapsed: Duration`
-/// (time since the hover/focus state last flipped), never calling a
-/// clock internally. Each backend owns its own anchor:
-/// `mikui-wgpu`'s `WgpuApp` anchors with `std::time::Instant` (its own
-/// event-loop tick already computes `elapsed` this way for caret blink);
-/// `mikui-web`'s DOM backend doesn't call these functions at all — a
-/// real `<button>`'s own `mouseenter`/`mouseleave`/`focusin`/`focusout`
-/// plus `window.setTimeout` is simpler and more idiomatic there than
-/// polling an elapsed-time function, the same reason `mikui-web`'s own
-/// text-field caret relies on the browser's native `caret-color`
-/// blinking instead of calling `caret_visible` itself.
-///
-/// ## Scope decisions
-///
-/// - No cursor-anchored/floating position, same as `ContextMenu`: the
-///   open content renders as an ordinary sibling in normal flow, not an
-///   overlay. Does not touch `crates/core/src/overlay.rs`/the #271/#652
-///   shared overlay contract.
-/// - `mikui-console` shows the content the instant the trigger row is
-///   selected and hides it the instant selection moves away — no
-///   open/close delay at all on that backend (a terminal has no
-///   "hovering" concept to delay against; the delays exist purely to
-///   avoid a flicker on pointer/focus movement, which doesn't apply to
-///   discrete row selection).
-/// - Content is a single text block, not arbitrary child content (same
-///   "approximate, not pixel-matched" exemption every other #582
-///   component already carries — see `Command`'s own doc on this).
+/// A label trigger with a non-modal, text-only preview. The content subtree
+/// stays hidden in flow even when open. Backends project it separately, using
+/// [`Interaction`] with a monotonic clock or immediate terminal selection.
 pub struct HoverCard {
     trigger_label: String,
     content: String,
@@ -130,15 +85,10 @@ impl LowerToTree for HoverCard {
             "label": trigger_label,
             "open": false,
             "disabled": disabled,
-            "open_delay_ms": self.open_delay.as_millis() as u64,
-            "close_delay_ms": self.close_delay.as_millis() as u64,
+            "open_delay_ms": self.open_delay.as_millis().min(u64::MAX.into()) as u64,
+            "close_delay_ms": self.close_delay.as_millis().min(u64::MAX.into()) as u64,
         });
-        tree.push_custom(
-            wrapper_id,
-            "hover_card_trigger",
-            trigger_props,
-            "hover-card-trigger",
-        )?;
+        tree.push_custom(wrapper_id, "hover_card_trigger", trigger_props, "")?;
 
         let content_style = StyleClass::from_str("hidden".to_string());
         let _ = content_style.parse()?;
@@ -181,13 +131,26 @@ fn read_trigger_state(tree: &AppTree, id: NodeId) -> Option<TriggerState> {
     })
 }
 
-/// `trigger_id`'s content `View` — its only child, pushed right after it
-/// in [`HoverCard`]'s own `lower_to_tree`.
-fn content_id_of(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
-    let wrapper_id = tree.get(trigger_id)?.parent?;
-    let children = tree.get(wrapper_id)?.children.clone();
-    let trigger_index = children.iter().position(|&c| c == trigger_id)?;
-    children.get(trigger_index + 1).copied()
+/// Identity of the out-of-flow preview, also used for pointer ownership.
+pub fn content_id_of(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
+    let wrapper = tree.get(tree.get(trigger_id)?.parent?)?;
+    let [first, content] = wrapper.children.as_slice() else {
+        return None;
+    };
+    (*first == trigger_id && read_trigger_state(tree, trigger_id).is_some()).then_some(*content)
+}
+
+pub fn content(tree: &AppTree, trigger: NodeId) -> Option<&str> {
+    let view = tree.get(content_id_of(tree, trigger)?)?;
+    match &tree.get(*view.children.first()?)?.kind {
+        NodeKind::Text(text) => Some(&text.content),
+        _ => None,
+    }
+}
+
+pub fn enabled(tree: &AppTree, trigger: NodeId) -> bool {
+    read_trigger_state(tree, trigger).is_some_and(|s| !s.disabled)
+        && content(tree, trigger).is_some()
 }
 
 fn write_open(tree: &mut AppTree, id: NodeId, open: bool) -> bool {
@@ -208,16 +171,16 @@ pub fn open_hover_card(tree: &mut AppTree, trigger_id: NodeId) -> bool {
     let Some(state) = read_trigger_state(tree, trigger_id) else {
         return false;
     };
-    if state.disabled || state.open {
+    if state.disabled || state.open || content(tree, trigger_id).is_none() {
         return false;
     }
-    let changed = write_open(tree, trigger_id, true);
-    if changed {
-        if let Some(content_id) = content_id_of(tree, trigger_id) {
-            let _ = tree.set_class(content_id, "");
+    // A programmatic switch follows the same single-preview contract.
+    for other in all_trigger_ids(tree) {
+        if other != trigger_id {
+            close_hover_card(tree, other);
         }
     }
-    changed
+    write_open(tree, trigger_id, true)
 }
 
 /// Closes `trigger_id`'s card. `false` if it isn't a
@@ -230,13 +193,7 @@ pub fn close_hover_card(tree: &mut AppTree, trigger_id: NodeId) -> bool {
     if !state.open {
         return false;
     }
-    let changed = write_open(tree, trigger_id, false);
-    if changed {
-        if let Some(content_id) = content_id_of(tree, trigger_id) {
-            let _ = tree.set_class(content_id, "hidden");
-        }
-    }
-    changed
+    write_open(tree, trigger_id, false)
 }
 
 pub fn is_hover_card_open(tree: &AppTree, trigger_id: NodeId) -> bool {
@@ -263,27 +220,110 @@ pub fn all_trigger_ids(tree: &AppTree) -> Vec<NodeId> {
         .collect()
 }
 
-/// Given either the content `View` (or anything inside it) or the
-/// trigger leaf itself, returns the `"hover_card_trigger"` node id — same
-/// fixed-depth-walk shape as `ContextMenu::trigger_for`, for the same
-/// reason (this exact tree shape is the only one `HoverCard::
-/// lower_to_tree` ever builds).
+/// Resolve only the trigger and its own content subtree.
 pub fn trigger_for(tree: &AppTree, node: NodeId) -> Option<NodeId> {
     if read_trigger_state(tree, node).is_some() {
         return Some(node);
     }
     let mut current = node;
     for _ in 0..2 {
-        let parent = tree.get(current)?.parent?;
-        let siblings = &tree.get(parent)?.children;
-        if let Some(&first) = siblings.first() {
-            if read_trigger_state(tree, first).is_some() {
-                return Some(first);
-            }
+        let parent = tree.get(tree.get(current)?.parent?)?;
+        let first = *parent.children.first()?;
+        if content_id_of(tree, first) == Some(current) {
+            return Some(first);
         }
-        current = parent;
+        current = parent.id;
     }
     None
+}
+
+/// The pinned registry's w-64 default.
+pub const WIDTH: f32 = 256.0;
+
+/// Center with sideOffset=4. Shrink to the larger free side before
+/// flipping so a constrained preview never covers its trigger.
+pub fn placement(anchor: Rect, height: f32, viewport: Size) -> Option<Rect> {
+    const GAP: f32 = 4.0;
+    let above = anchor.origin.y - GAP;
+    let below = viewport.height - anchor.origin.y - anchor.size.height - GAP;
+    let size = Size::new(WIDTH.min(viewport.width), height.min(above.max(below)));
+    if size.width <= 0.0
+        || size.height <= 0.0
+        || anchor.size.width <= 0.0
+        || anchor.size.height <= 0.0
+    {
+        return None;
+    }
+    Some(place_anchored(
+        Anchor::Element(anchor),
+        size,
+        Side::Bottom,
+        GAP,
+        viewport,
+    ))
+}
+
+/// Timing for a single live trigger. The backend supplies monotonic instants
+/// (native Instant or browser performance time) and combines pointer over
+/// trigger/content with focus. Only a change of that union resets the clock.
+pub struct Interaction<T> {
+    active: bool,
+    suppressed: bool,
+    since: T,
+}
+
+impl<T: Copy + std::ops::Sub<Output = Duration>> Interaction<T> {
+    pub fn new(now: T) -> Self {
+        Self {
+            active: false,
+            suppressed: false,
+            since: now,
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.active && !self.suppressed
+    }
+
+    pub fn dismiss(&mut self, tree: &mut AppTree, trigger: NodeId) -> bool {
+        self.suppressed = self.active;
+        close_hover_card(tree, trigger)
+    }
+
+    /// Returns a paint change and time to the next transition, if any.
+    pub fn update(
+        &mut self,
+        tree: &mut AppTree,
+        trigger: NodeId,
+        active: bool,
+        now: T,
+    ) -> (bool, Option<Duration>) {
+        if self.active != active {
+            self.since = now;
+            self.active = active;
+            self.suppressed = false;
+        }
+        let Some(state) = read_trigger_state(tree, trigger) else {
+            return (false, None);
+        };
+        if state.disabled || self.suppressed {
+            return (self.dismiss(tree, trigger), None);
+        }
+        let elapsed = now - self.since;
+        let open = Duration::from_millis(state.open_delay_ms);
+        let close = Duration::from_millis(state.close_delay_ms);
+        let next = should_be_open(state.open, active, elapsed, open, close);
+        let changed = next != state.open
+            && if next {
+                open_hover_card(tree, trigger)
+            } else {
+                close_hover_card(tree, trigger)
+            };
+        (
+            changed,
+            pending_deadline(next, active, elapsed, open, close),
+        )
+    }
 }
 
 /// Pure decision, no clock access: given whether the pointer/focus is
@@ -357,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn open_then_close_toggles_state_and_content_visibility() {
+    fn open_then_close_keeps_preview_out_of_flow() {
         let mut app = Mikui::new().child(HoverCard::new("Hover me").content("Details"));
         let id = trigger_id(&app);
         assert!(!is_hover_card_open(app.tree(), id));
@@ -365,7 +405,8 @@ mod tests {
         assert!(open_hover_card(app.tree_mut(), id));
         assert!(is_hover_card_open(app.tree(), id));
         let content_id = content_id_of(app.tree(), id).unwrap();
-        assert!(!app.tree().get(content_id).unwrap().resolved.hidden);
+        assert!(app.tree().get(content_id).unwrap().resolved.hidden);
+        assert_eq!(content(app.tree(), id), Some("Details"));
 
         assert!(close_hover_card(app.tree_mut(), id));
         assert!(!is_hover_card_open(app.tree(), id));
@@ -520,5 +561,57 @@ mod tests {
             ),
             Some(Duration::from_millis(200))
         );
+    }
+
+    #[test]
+    fn programmatic_switch_is_exclusive_and_rejects_stale_content() {
+        let mut app = Mikui::new()
+            .child(HoverCard::new("One"))
+            .child(HoverCard::new("Two"));
+        let tree = app.tree_mut();
+        let ids = all_trigger_ids(tree);
+        assert!(open_hover_card(tree, ids[0]));
+        assert!(open_hover_card(tree, ids[1]));
+        assert!(!is_hover_card_open(tree, ids[0]));
+        let first = content_id_of(tree, ids[0]).unwrap();
+        tree.remove_node(first);
+        assert!(!open_hover_card(tree, ids[0]));
+        assert!(is_hover_card_open(tree, ids[1]));
+        assert_eq!(trigger_for(tree, first), None);
+    }
+
+    #[test]
+    fn stable_deadlines_and_suppression_until_exit() {
+        let mut app = Mikui::new().child(HoverCard::new("Link"));
+        let id = trigger_id(&app);
+        let mut card = Interaction::new(Duration::ZERO);
+        let ms = Duration::from_millis;
+        let tree = app.tree_mut();
+        assert_eq!(card.update(tree, id, true, ms(20)), (false, Some(ms(700))));
+        assert_eq!(card.update(tree, id, true, ms(710)), (false, Some(ms(10))));
+        assert_eq!(card.update(tree, id, true, ms(720)), (true, None));
+        assert_eq!(
+            card.update(tree, id, false, ms(800)),
+            (false, Some(ms(300)))
+        );
+        assert_eq!(card.update(tree, id, true, ms(1099)), (false, None));
+        assert!(card.dismiss(tree, id));
+        assert_eq!(card.update(tree, id, true, ms(2400)), (false, None));
+        card.update(tree, id, false, ms(2401));
+        assert_eq!(
+            card.update(tree, id, true, ms(2402)),
+            (false, Some(ms(700)))
+        );
+    }
+
+    #[test]
+    fn centered_flipped_and_bounded_placement() {
+        use crate::geometry::Point;
+        let anchor = Rect::new(Point::new(155., 60.), Size::new(50., 20.));
+        let below = placement(anchor, 48., Size::new(360., 150.)).unwrap();
+        assert_eq!(below.origin, Point::new(52., 84.));
+        let above = placement(anchor, 96., Size::new(200., 120.)).unwrap();
+        assert_eq!(above, Rect::new(Point::new(0., 0.), Size::new(200., 56.)));
+        assert_eq!(placement(anchor, 96., Size::new(0., 120.)), None);
     }
 }

@@ -29,6 +29,18 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Hover Card
+
+Choose **Components → Hover Card** or open `#hover-card-preview`. Hover
+over either profile or Tab to it. Move into the preview to keep it open.
+Escape dismisses the preview while leaving keyboard focus in place.
+
+After building the showcase, run the browser check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --hover-card
+```
+
 ## Kbd
 
 Choose **Components → Kbd** to see a single key and two chords. Tab skips

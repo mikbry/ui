@@ -32,6 +32,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "resizable",
         "data-table",
         "kbd",
+        "hover-card",
         "menubar",
         "progress",
         "toast",
@@ -50,7 +51,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
-    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n  kbd\n"));
+    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n  kbd\n  hover-card\n"));
     for (group, id) in [
         ("Actions\n", "  menubar"),
         ("Layout\n", "  resizable"),
