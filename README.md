@@ -368,6 +368,7 @@ Experience Mik/ui across different platforms and languages:
 cargo run -p components -- button
 cargo run -p components -- menubar
 cargo run -p components -- empty
+cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- toast

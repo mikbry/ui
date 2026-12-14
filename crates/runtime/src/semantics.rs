@@ -110,6 +110,8 @@ pub enum AccessRole {
     /// A checkable control and its displayed value. Keep new variants at
     /// the end to preserve the indices used by positional serializers.
     Checkbox(AccessChecked),
+    /// Non-interactive progress toward completion of a task.
+    ProgressBar,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -534,6 +536,10 @@ mod tests {
                 Checkbox(state)
             );
         }
+        // Checkbox occupies index 16 with a payload. New unit roles follow it.
+        let variant = U32Deserializer::<Error>::new(17);
+        assert_eq!(AccessRole::deserialize(variant).unwrap(), ProgressBar);
+        assert_eq!(serde_json::to_value(ProgressBar).unwrap(), "progress_bar");
     }
 
     #[test]

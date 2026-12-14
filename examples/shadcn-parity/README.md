@@ -111,7 +111,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
-| progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
+| progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
+| sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | attachment, bubble, button-group, chart, direction, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
@@ -119,6 +120,15 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
 
 Qualifications and evidence:
+
+- **Progress (#276)** uses a [shared range](../../crates/core/src/headless/progress.rs)
+  and exposes a named, non-focusable status. The [DOM check](../web-showcase/check-progress.mjs)
+  covers native values, accessibility, trusted input, pixels and reduced motion.
+  The [WGPU renderer](../../crates/wgpu/src/components/progress_bar.rs) uses a static
+  centered segment for unknown progress in both text lanes. Canvas shares that
+  renderer. Its entry reflects source coverage only. The [Console projection](../../crates/console/src/components/progress.rs)
+  prints a bounded bar and a percentage or “In progress”. Run
+  `cargo run -p components -- progress` for the native preview.
 
 - **Verified main update (2026-12-12):** merged
   [#687](https://github.com/mikbry/ui/pull/687) (`f72ef830`) aligns WGPU
@@ -150,8 +160,7 @@ Qualifications and evidence:
   [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
   a flat selection list; its backend renderers do not make it a Menubar.
   WGPU has [dialog](../../crates/wgpu/src/components/dialog.rs),
-  [tooltip](../../crates/wgpu/src/components/tooltip.rs),
-  [progress](../../crates/wgpu/src/components/progress_bar.rs) and
+  [tooltip](../../crates/wgpu/src/components/tooltip.rs) and
   [toast](../../crates/wgpu/src/components/toast.rs) scene helpers.
   Its registered `tooltip` renderer also requires caller-owned visibility
   and anchor geometry; there is no shared Tooltip builder/interaction.
