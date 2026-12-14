@@ -300,18 +300,18 @@ impl WgpuApp {
         true
     }
 
-    pub(super) fn combobox_press(&mut self, cursor: Point) -> bool {
+    pub(super) fn combobox_press(&mut self, cursor: Point, had_preedit: bool) -> bool {
         self.comboboxes.press = None;
         let Some(popup) = &self.comboboxes.popup else {
             return false;
         };
         if crate::types::rect_contains(popup.rect, cursor) {
-            self.pointer.cancel();
-            // A marked-text session owns confirmation until commit or cancel.
-            if self.preedit.is_none() {
-                self.comboboxes.press = Some(popup.press(cursor));
-            } else {
+            if had_preedit {
+                // Consume the matching release even if the popup loses focus.
                 self.cancel_pending_gestures();
+            } else {
+                self.pointer.cancel();
+                self.comboboxes.press = Some(popup.press(cursor));
             }
             return true;
         }

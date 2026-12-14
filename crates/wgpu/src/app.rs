@@ -5430,6 +5430,12 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        // Keep ownership of this press even after resetting marked text.
+        // The popup still shows results for the last committed query.
+        let had_preedit = self.preedit.is_some();
+        if had_preedit {
+            self.reset_native_text_field_ime(self.ime_target);
+        }
         let key_cancelled = self.cancel_pending_activation_key();
         // A fresh press supersedes a release lost while unfocused.
         self.left_press = LeftPress::Active;
@@ -5442,10 +5448,10 @@ impl WgpuApp {
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
-            return self.cancel_pending_gestures() || key_cancelled;
+            return self.cancel_pending_gestures() || key_cancelled || had_preedit;
         }
         // Popup rows paint above the page, including any covered menu triggers.
-        if self.combobox_press(cursor) {
+        if self.combobox_press(cursor, had_preedit) {
             return true;
         }
         let popup_closed =
@@ -5454,7 +5460,7 @@ impl WgpuApp {
             // Refresh the hit list before routing the same press to the page.
             self.rebuild_scene_from_tree();
         }
-        let needs_redraw = key_cancelled || popup_closed;
+        let needs_redraw = key_cancelled || had_preedit || popup_closed;
         // The drawer clips its controls, but a Menubar popup paints above
         // that clip. Let its visible hits claim the press before the backdrop.
         if let Some(changed) = self.route_menubar_press(cursor) {
@@ -7700,12 +7706,7 @@ impl ApplicationHandler for WgpuApp {
                 };
                 match state {
                     ElementState::Pressed => {
-                        let had_preedit = self.preedit.is_some();
-                        if had_preedit {
-                            self.reset_native_text_field_ime(self.ime_target);
-                        }
-                        if self.handle_mouse_press(cursor, std::time::Instant::now()) || had_preedit
-                        {
+                        if self.handle_mouse_press(cursor, std::time::Instant::now()) {
                             self.rebuild_scene_from_tree();
                             if let Some(state) = self.state.as_ref() {
                                 state.window.request_redraw();

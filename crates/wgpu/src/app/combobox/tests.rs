@@ -95,6 +95,15 @@ impl Fixture {
         self.app.rebuild_scene_from_tree();
     }
 
+    fn compose(&mut self) {
+        self.app.ime_target = Some(self.editor);
+        self.app.apply_text_field_ime(Ime::Enabled);
+        assert!(self
+            .app
+            .apply_text_field_ime(Ime::Preedit("桃".into(), Some((3, 3)))));
+        self.app.rebuild_scene_from_tree();
+    }
+
     fn row(&self, slot: usize) -> Point {
         let popup = self.app.comboboxes.popup.as_ref().unwrap();
         let rect = popup.rect.inset(self.app.theme.panel_compact().padding);
@@ -200,13 +209,8 @@ fn preedit_is_transient_and_escape_cancels_composition_before_popup() {
     let mut f = Fixture::new();
     f.tab();
     f.key(KeyCode::ArrowDown);
-    f.app.ime_target = Some(f.editor);
-    f.app.apply_text_field_ime(Ime::Enabled);
-    assert!(f
-        .app
-        .apply_text_field_ime(Ime::Preedit("桃".into(), Some((3, 3)))));
+    f.compose();
     f.key(KeyCode::Enter);
-    f.click(f.row(0));
     assert!(f.hits.borrow().is_empty());
     assert_eq!(f.state().model.query(), "");
     assert!(f.app.apply_escape_press());
@@ -219,6 +223,97 @@ fn preedit_is_transient_and_escape_cancels_composition_before_popup() {
     assert_eq!(f.state().model.query(), "桃");
     f.key(KeyCode::Enter);
     assert_eq!(*f.hits.borrow(), [8]);
+}
+
+#[test]
+fn composing_popup_press_owns_release_after_native_ime_reset() {
+    let mut f = Fixture::new();
+    f.tab();
+    f.input("A");
+    f.compose();
+    let row = f.row(0);
+    assert!(f.app.handle_mouse_press(row, Instant::now()));
+    assert!(f.app.preedit.is_none());
+    f.app.rebuild_scene_from_tree();
+    f.app.flush_native_text_field_ime();
+    assert!(!f.app.apply_text_field_ime(Ime::Commit("stale".into())));
+    f.app.handle_mouse_release(row);
+    f.app.rebuild_scene_from_tree();
+    assert!(f.hits.borrow().is_empty());
+    assert_eq!(f.state().model.value(), Some(3));
+    assert_eq!(f.state().model.query(), "A");
+    assert!(f.state().model.is_open());
+    assert_eq!(f.app.focused_node, Some(f.editor));
+
+    f.click(row);
+    assert_eq!(*f.hits.borrow(), [0]);
+    assert_eq!(f.field().value, "Apple");
+}
+
+#[test]
+fn composing_release_cannot_blur_new_focus_or_survive_window_cancellation() {
+    let mut f = Fixture::new();
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    f.compose();
+    let row = f.row(0);
+    f.app.handle_mouse_press(row, Instant::now());
+    f.app.handle_cursor_left();
+    f.tab();
+    let after = f.app.focus_order()[1];
+    f.app.handle_mouse_release(row);
+    assert_eq!(f.app.focused_node, Some(after));
+    assert!(!f.state().model.is_open());
+    assert!(f.hits.borrow().is_empty());
+
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    f.app.flush_native_text_field_ime();
+    f.compose();
+    f.app.handle_mouse_press(f.row(0), Instant::now());
+    assert!(f.app.blur_combobox());
+    f.app.rebuild_scene_from_tree();
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    f.app.handle_mouse_release(f.row(0));
+    assert_eq!(f.app.focused_node, Some(f.editor));
+    assert!(f.hits.borrow().is_empty());
+    f.click(f.row(2));
+    assert_eq!(*f.hits.borrow(), [2]);
+}
+
+#[test]
+fn composing_outside_press_still_focuses_an_unrelated_field() {
+    let mut f = Fixture::new();
+    // Keep the other field exposed beside the open results.
+    f.app
+        .core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .set_class(f.id, "w-32")
+        .unwrap();
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    f.compose();
+    let after = f.app.focus_order()[1];
+    let point = f
+        .app
+        .hit_tests
+        .iter()
+        .find(|h| h.node == after)
+        .unwrap()
+        .rect
+        .center();
+    assert!(!crate::types::rect_contains(
+        f.app.comboboxes.popup.as_ref().unwrap().rect,
+        point
+    ));
+    f.click(point);
+    assert!(f.app.preedit.is_none());
+    assert_eq!(f.app.focused_node, Some(after));
+    assert!(!f.state().model.is_open());
+    assert!(f.hits.borrow().is_empty());
 }
 
 #[test]

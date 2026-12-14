@@ -9,12 +9,14 @@ from carousel_pty import run
 def resizable(session):
     session.expect("Resizable panels", "Left pane", "Right pane", "Edit within the pane")
     initial = session.clears
-    before = session.text.index("Right pane") - session.text.index("Left pane")
     os.write(session.master, b"\x1b[B")
     session.expect("Home/End: Limits")
+    # End repaints the divider in place. Both labels also exist in the old frame.
+    before = next(line for line in session.text.splitlines() if "Left pane" in line)
     os.write(session.master, b"\x1b[F")
-    session.expect("Right pane")
-    assert session.text.index("Right pane") - session.text.index("Left pane") > before
+    session.expect("Left pane", "Right pane", absent=(before,))
+    after = next(line for line in session.text.splitlines() if "Left pane" in line)
+    assert after.index("Right pane") > before.index("Right pane")
     os.write(session.master, b"\x1b[B\x1b[H")
     session.expect("Bottom pane", absent=("Top pane",))
     assert session.clears == initial, "divider input cleared the screen"
