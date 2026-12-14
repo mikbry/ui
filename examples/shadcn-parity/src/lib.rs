@@ -564,6 +564,20 @@ pub fn alerts(harness: bool) -> View {
         )
 }
 
+/// Standalone Feedback preview for the native catalogue.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn spinners(_harness: bool) -> View {
+    View::new()
+        .class("flex items-center gap-4")
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("w-6 h-6 text-muted-foreground"),
+        )
+        .child(Text::new("Saving changes"))
+}
+
 /// Skeleton row (#582): a couple of placeholder bars of different widths.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn skeletons(harness: bool) -> View {

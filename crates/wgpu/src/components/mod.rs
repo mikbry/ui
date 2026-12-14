@@ -111,6 +111,7 @@ mod skeleton;
 // descendant, so a private `mod shadow` would be out of its reach.
 pub(crate) mod shadow;
 mod slider;
+pub(crate) mod spinner;
 mod swatch;
 mod text;
 mod text_field;

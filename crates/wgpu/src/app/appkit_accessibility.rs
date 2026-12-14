@@ -539,6 +539,11 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (_, AccessRole::Status)
+                if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
+            {
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
             (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
                 AccessibilityRole::Button
@@ -558,10 +563,15 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks and checkboxes to their nearest published group.
+        // Lift menu bars, landmarks, checkboxes and statuses to their nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
-        if menu_bar || matches!(node.role, AccessRole::Navigation | AccessRole::Checkbox(_)) {
+        if menu_bar
+            || matches!(
+                node.role,
+                AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::Status
+            )
+        {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
@@ -931,6 +941,28 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn spinner_publishes_a_passive_name_inside_a_scroll_area() {
+        use mikui_core::components::{ScrollArea, Spinner};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-10")
+                .child(Spinner::new().label("Saving changes")),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [status] = frame.nodes.as_slice() else {
+            panic!("{:?}", frame.nodes)
+        };
+        assert_eq!(status.name.as_deref(), Some("Saving changes"));
+        assert_eq!(status.role, AccessibilityRole::StaticText);
+        assert!(!status.focusable && !status.pressable);
     }
 
     #[test]

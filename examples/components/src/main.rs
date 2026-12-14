@@ -5,6 +5,8 @@ mod data_table;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
+mod spinner;
+#[cfg(not(target_arch = "wasm32"))]
 mod toast;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,6 +33,7 @@ mod desktop {
 
     enum Smoke {
         Redraws(u8),
+        Spinner(crate::spinner::WindowSmoke),
         PendingToast(&'static Entry),
         Toast(crate::toast::WindowSmoke),
     }
@@ -69,7 +72,13 @@ mod desktop {
             }
             self.app.about_to_wait(event_loop);
             let flow = event_loop.control_flow();
-            match &self.smoke {
+            match &mut self.smoke {
+                Some(Smoke::Spinner(smoke)) => {
+                    if smoke.check(&mut self.app, &mut self.catalogue, event_loop)? {
+                        self.smoke = None;
+                        event_loop.exit();
+                    }
+                }
                 Some(Smoke::PendingToast(_)) => {
                     self.smoke = Some(Smoke::Toast(crate::toast::WindowSmoke::start(
                         &self.app,
@@ -190,7 +199,13 @@ mod desktop {
             Some(Smoke::PendingToast(entry))
         } else {
             catalogue.select(&mut app, entry)?;
-            (mode == Mode::WindowSmoke).then_some(Smoke::Redraws(3))
+            (mode == Mode::WindowSmoke).then(|| {
+                if entry.id == "spinner" {
+                    Smoke::Spinner(crate::spinner::WindowSmoke::new())
+                } else {
+                    Smoke::Redraws(3)
+                }
+            })
         };
         let mut desktop = Desktop {
             app,
@@ -201,7 +216,7 @@ mod desktop {
         if desktop.smoke.is_some() {
             return Err("component window smoke did not finish".into());
         }
-        if mode == Mode::WindowSmoke && entry.id != "toast" {
+        if mode == Mode::WindowSmoke && !matches!(entry.id, "toast" | "spinner") {
             println!("Component window redrew three times: {}", entry.id);
         }
         Ok(())

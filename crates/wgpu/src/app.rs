@@ -74,6 +74,8 @@ use winit::event::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
+mod spinner;
+#[cfg(not(target_arch = "wasm32"))]
 mod toast;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -171,6 +173,8 @@ pub struct WgpuApp {
     /// Keep a cancelled navigation gesture's release from behaving like an outside click.
     navigation_pointer_press: bool,
     scene: Scene,
+    #[cfg(not(target_arch = "wasm32"))]
+    spinners: spinner::Spinners,
     text_system: Arc<dyn TextSystem>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
     retained_view_labels: Option<ViewLabelRequest>,
@@ -933,6 +937,8 @@ impl WgpuApp {
     pub fn new(scene: Scene) -> Self {
         Self {
             scene,
+            #[cfg(not(target_arch = "wasm32"))]
+            spinners: Default::default(),
             text_system: Arc::new(BitmapTextSystem::new()),
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             retained_view_labels: None,
@@ -1131,6 +1137,10 @@ impl WgpuApp {
 
     pub fn set_scene(&mut self, scene: Scene) {
         self.scene = scene;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.spinners = Default::default();
+        }
         #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
         {
             self.shaped_view_labels.clear();
@@ -2001,6 +2011,8 @@ impl WgpuApp {
             let mut pass_snapshot = None;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             let mut shaped_view_labels = Vec::new();
+            // The retained transforms belong to this particular scene only.
+            registry.spinner_slots.replace(Some(Vec::new()));
             let (output, scroll_areas, menubar_closed) = {
                 let mut core_ref = core.borrow_mut();
                 self.menubars
@@ -2057,6 +2069,8 @@ impl WgpuApp {
                     ) {
                         Ok((out, _stats)) => out,
                         Err(err) => {
+                            registry.spinner_slots.take();
+                            self.spinners = Default::default();
                             eprintln!("mikui-wgpu: walk_app_tree error: {err}");
                             return false;
                         }
@@ -2099,6 +2113,11 @@ impl WgpuApp {
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
+            self.spinners.mount(
+                registry.spinner_slots.take().unwrap_or_default(),
+                &mut self.scene,
+                std::time::Instant::now(),
+            );
             let drawer_open = self.sidebar_modal().is_some();
             self.toasts.paint(
                 core.borrow().tree(),
@@ -2175,7 +2194,8 @@ impl WgpuApp {
     ///
     /// Returns `true` only when the scene was actually replaced (the host
     /// should re-tessellate / re-upload against the new `scene()`).
-    /// Returns `false` when the tree is clean, when the app is in
+    /// A due Spinner updates only its retained transform on a clean tree.
+    /// Returns `false` when the tree and motion are idle, when the app is in
     /// scene-only mode (`with_scene` — no tree to be dirty), and when a
     /// custom renderer's `walk_app_tree` call errors (the tree stays
     /// dirty in that case, so the next frame's call retries).
@@ -2189,7 +2209,9 @@ impl WgpuApp {
             return false;
         };
         if !core.borrow().tree().is_dirty() {
-            return false;
+            return self
+                .spinners
+                .tick(&mut self.scene, std::time::Instant::now());
         }
         self.try_rebuild_scene_from_tree()
     }
@@ -7774,7 +7796,7 @@ impl ApplicationHandler for WgpuApp {
     /// not a 60-tick swapchain-transition bridge). Cleared unconditionally
     /// every tick — a one-shot ask, not a standing need.
     ///
-    /// Sleep until the earliest caret transition, HoverCard transition or
+    /// Sleep until the earliest Spinner frame, caret or HoverCard transition,
     /// Toast expiry or presentation retry. Without a deadline the window
     /// can wait indefinitely.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -7851,7 +7873,11 @@ impl WgpuApp {
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         let now = std::time::Instant::now();
+        let spinner_changed = !self.surface_occluded
+            && self.toasts.retry_at.is_none()
+            && self.spinners.tick(&mut self.scene, now);
         if self.take_scheduled_redraw(now)
+            || spinner_changed
             || self.focus_ring_fade_in_progress()
             || blink_restarted_from_clipboard
         {
@@ -7879,6 +7905,11 @@ impl WgpuApp {
             .into_iter()
             .chain(self.toasts.deadline())
             .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .chain(
+                self.spinners
+                    .deadline()
+                    .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
+            )
             .min();
         if !focused {
             self.caret_blink_last_visible = None;

@@ -290,11 +290,14 @@ pub struct WgpuRenderCtx<'a> {
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<usize>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
+    pub(crate) spinner_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -304,11 +307,14 @@ impl WgpuRendererRegistry {
     pub fn new() -> Self {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
+            spinner_slots: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
+            spinner_geometry: false,
             #[cfg(test)]
             probe_builtin_separator: false,
         }
@@ -340,6 +346,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::AlertRenderer);
         registry.register(crate::components::progress_bar::ProgressRenderer);
         registry.register(builtins::SkeletonRenderer);
+        registry.register(crate::components::spinner::SpinnerRenderer);
         registry.register(builtins::BreadcrumbRenderer);
         registry.register(builtins::InputOtpRenderer);
         registry.register(builtins::CommandQueryRenderer);
@@ -364,6 +371,10 @@ impl WgpuRendererRegistry {
 
         let type_name = component.type_name().to_string();
         match type_name.as_str() {
+            mikui_core::components::Spinner::TYPE_NAME => {
+                self.spinner_geometry =
+                    TypeId::of::<T>() == TypeId::of::<crate::components::spinner::SpinnerRenderer>()
+            }
             "checkbox" => {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
