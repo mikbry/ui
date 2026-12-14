@@ -9,7 +9,7 @@ native shared walker/app and Toggle integration #601 are untouched.
 
 ## Trusted browser evidence
 
-The [measurements](measurements.json) contain 54 compositor samples from
+The [measurements](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276-fixed/measurements.json) contain 54 compositor samples from
 Chrome 158, 1280 × 800 CSS pixels, DPR 1, with 500ms settling per state.
 The equipped shared-host capture was verified against this checkout's
 adapter source and built canvas Wasm SHA-256 hashes, both recorded in the
@@ -37,21 +37,25 @@ themes: maximum channel difference **0**, including the previous **23**
 channel level of difference in light hover/held/re-entry, and zero outside.
 This is settled interior-fill evidence, not whole-image or timing parity.
 
-Contact sheets: [shadcn light](shadcn-light.png), [shadcn dark](shadcn-dark.png),
-[Mikui DOM light](mikui-light.png), [Mikui DOM dark](mikui-dark.png),
-[WebGPU light](webgpu-light.png), [WebGPU dark](webgpu-dark.png).
+Contact sheets: [shadcn light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276-fixed/shadcn-light.png), [shadcn dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276-fixed/shadcn-dark.png),
+[Mikui DOM light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276-fixed/mikui-light.png), [Mikui DOM dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276-fixed/mikui-dark.png),
+[WebGPU light](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276-fixed/webgpu-light.png), [WebGPU dark](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/button-drag-276-fixed/webgpu-dark.png).
 
 ## Reproduce and validation
 
-Build the fixture using `examples/shadcn-parity/build.sh`, then run:
+From the current repository root, install both locked dependency sets
+and build the fixture before running the regression check.
 
 ```sh
+npm ci --prefix examples/web-showcase
+npm ci --prefix examples/shadcn-parity/reference
+examples/shadcn-parity/build.sh
 node examples/shadcn-parity/measure-button-drag.mjs
 ```
 
 `CHROME_BIN`, `CHROME_EXTRA_ARGS` and `BUTTON_DRAG_OUT` select the browser,
 additional flags and output directory. Failed runs record incomplete
-results. The original [#717 baseline](../button-drag-276/README.md) is
+results. The default output is `target/button-drag-276-fixed/`. The original [#717 baseline](../button-drag-276/README.md) is
 preserved. The reference remains vendored pinned shadcn markup/CSS, not a
 mounted Radix application.
 

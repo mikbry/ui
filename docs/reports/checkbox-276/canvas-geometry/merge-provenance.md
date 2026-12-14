@@ -44,8 +44,10 @@ landed version. Historical equality remains mandatory for Checkbox paint,
 bridge, theme and DOM CSS. The real pre-edit capture must still match the
 new same-bundle 18px replay's Checkbox paint probes and visual errors.
 
-Fresh reports live in [main-71fd](main-71fd/summary.json); earlier captures
-and their source maps remain available as historical evidence.
+The [main-71fd summary](main-71fd/summary.json) describes the four capture
+directories used by the retained CI verifier. The verifier also reads
+`before-slug/measurements.json` for the pre-edit baseline. The report
+links to the other historical captures and their source maps.
 
 The local current-bundle verifier checks measured source bytes, the complete
 Rust build source inventory, generated reference assets and release Wasm.

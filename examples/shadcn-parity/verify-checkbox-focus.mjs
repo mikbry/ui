@@ -9,7 +9,7 @@ import { measurePaint, assertBoxGeometry, geometryNegativeControls } from './che
 import { buildSources } from './checkbox-sources.mjs';
 
 const indicators = process.argv.includes('--indicators');
-const root = resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'docs/reports/checkbox-276/canvas-focus/space-repeat-shell');
+const root = resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'target/checkbox-focus/fresh-host');
 const variants = indicators
   ? [['baseline', 'measured', 'legacy'], ['reference', 'measured', 'reference']]
   : [['legacy', 'legacy', 'legacy'], ['measured', 'measured', 'legacy']];
