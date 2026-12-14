@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use mikui_core::components::{AlertDialog, LowerToTree, Mikui, TextField, ToastViewport};
 use mikui_core::headless::toast::ToastTarget;
 use winit::event::ElementState::{Pressed, Released};
@@ -52,6 +50,20 @@ fn pointer(app: &mut WgpuApp, point: Point, state: ElementState) -> bool {
         device_id: DeviceId::dummy(),
         button: MouseButton::Left,
         state,
+    })
+}
+
+fn touch(app: &WgpuApp, id: u64, phase: TouchPhase, point: Point) -> WindowEvent {
+    let scale = app.cursor_scale_factor();
+    WindowEvent::Touch(Touch {
+        device_id: DeviceId::dummy(),
+        phase,
+        location: winit::dpi::PhysicalPosition::new(
+            f64::from(point.x) * scale,
+            f64::from(point.y) * scale,
+        ),
+        force: None,
+        id,
     })
 }
 
@@ -373,8 +385,217 @@ fn retained_toast_expiry_masks_the_page_until_a_successful_replacement() {
 }
 
 #[test]
+fn retained_toast_last_expiry_retries_skips_without_polling() {
+    let (mut app, mount, _) = fixture();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let id = app
+        .push_toast(mount, ToastVariant::Info, "Timed", Some(deadline))
+        .unwrap();
+    rebuild_and_present(&mut app);
+    let point = rect(&app, mount, ToastTarget::Dismiss(id)).center();
+    assert_eq!(app.on_about_to_wait_tick(), Some(deadline));
+    assert!(app.refresh_toasts(deadline));
+    assert!(app.update_frame());
+    assert!(app.toasts.deadline().is_none());
+    for _ in 0..3 {
+        let before = Instant::now();
+        assert!(!app.handle_render_outcome_for_redraw(RenderOutcome::Skipped));
+        let wake = app
+            .on_about_to_wait_tick()
+            .expect("retry with no live rows");
+        assert!(wake > before);
+        assert!(!app.take_scheduled_redraw(before));
+        assert!(app.route_toast(&touch(&app, 1, TouchPhase::Started, point)));
+        assert!(app.route_toast(&touch(&app, 1, TouchPhase::Ended, point)));
+        assert!(app.take_scheduled_redraw(wake));
+        assert!(!app.take_scheduled_redraw(wake));
+    }
+    assert_eq!(app.toast_stack(mount).unwrap().stack().history().len(), 1);
+    assert!(!app.handle_render_outcome_for_redraw(RenderOutcome::Skipped));
+    assert!(app.on_about_to_wait_tick().is_some());
+    present(&mut app);
+    assert_eq!(app.on_about_to_wait_tick(), None);
+    assert!(!app.route_toast(&touch(&app, 2, TouchPhase::Started, point)));
+    assert!(!app.handle_render_outcome_for_redraw(RenderOutcome::Skipped));
+    assert_eq!(app.on_about_to_wait_tick(), None);
+}
+
+#[test]
+fn retained_toast_unmount_retries_pause_with_the_surface() {
+    let (mut app, mount, _) = fixture();
+    let id = app
+        .push_toast(mount, ToastVariant::Info, "Old", None)
+        .unwrap();
+    rebuild_and_present(&mut app);
+    let point = rect(&app, mount, ToastTarget::Dismiss(id)).center();
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .remove_node(mount)
+        .unwrap();
+    assert_eq!(app.on_about_to_wait_tick(), None);
+    assert!(app.toasts.stacks.is_empty());
+    app.arm_resize_redraw_pump();
+    assert!(!app.handle_render_outcome_for_redraw(RenderOutcome::Skipped));
+    let wake = app.on_about_to_wait_tick().unwrap();
+    assert!(!app.take_scheduled_redraw(wake - RETRY_DELAY));
+    app.surface_occluded = true;
+    assert_eq!(app.on_about_to_wait_tick(), None);
+    assert!(!app.take_scheduled_redraw(wake));
+    app.surface_occluded = false;
+    app.surface_zero_sized = true;
+    assert_eq!(app.on_about_to_wait_tick(), None);
+    app.surface_zero_sized = false;
+    assert!(app.take_scheduled_redraw(wake));
+    assert!(!app.handle_render_outcome_for_redraw(RenderOutcome::Skipped));
+    app.set_surface_suspended(true);
+    assert_eq!(app.on_about_to_wait_tick(), None);
+    assert!(app.toasts.retry_at.is_none());
+    app.set_surface_suspended(false);
+    assert!(app.redraw_requested);
+    assert!(pointer(&mut app, point, Pressed));
+    present(&mut app);
+    assert!(pointer(&mut app, point, Released));
+    assert!(!pointer(&mut app, point, Pressed));
+    assert_eq!(app.on_about_to_wait_tick(), None);
+}
+
+#[test]
+fn retained_toast_window_teardown_stops_retry_but_preserves_history() {
+    let (mut app, mount, _) = fixture();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let id = app
+        .push_toast(mount, ToastVariant::Info, "Timed", Some(deadline))
+        .unwrap();
+    rebuild_and_present(&mut app);
+    let point = rect(&app, mount, ToastTarget::Dismiss(id)).center();
+    assert!(app.route_toast(&touch(&app, 1, TouchPhase::Started, point)));
+    assert!(pointer(&mut app, point, Pressed));
+    assert!(app.refresh_toasts(deadline));
+    assert!(app.update_frame());
+    assert!(!app.handle_render_outcome_for_redraw(RenderOutcome::Skipped));
+    assert!(app.toasts.retry_at.is_some());
+    app.set_surface_suspended(true);
+    app.toasts.clear_presentation();
+    assert!(app.toasts.retry_at.is_none());
+    assert_eq!(app.on_about_to_wait_tick(), None);
+    assert!(!pointer(&mut app, point, Released));
+    assert!(!app.route_toast(&touch(&app, 1, TouchPhase::Ended, point)));
+    assert_eq!(app.toast_stack(mount).unwrap().stack().history()[0].id, id);
+}
+
+#[test]
+fn retained_toast_owns_mouse_and_touch_above_a_divider_but_keeps_other_drags() {
+    use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
+    use winit::event::TouchPhase::{Cancelled, Ended, Moved, Started};
+
+    let mut core = Mikui::new();
+    let root = core.tree().root();
+    let mount = mount(&mut core);
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let limits = PanelLimits {
+        min: 20.0,
+        max: 80.0,
+    };
+    let split = app
+        .mount_resizable(
+            root,
+            "h-40",
+            Resizable::new(ResizableOrientation::Horizontal, 50.0, limits, limits).unwrap(),
+            false,
+            |_, _, _, _| {},
+        )
+        .unwrap();
+    app.set_ui_scale(2.0);
+    app.set_surface_size(640, 480, 1.0);
+    let id = app
+        .push_toast(mount, ToastVariant::Info, "Saved", None)
+        .unwrap();
+    rebuild_and_present(&mut app);
+    let divider = app
+        .hit_test_entries()
+        .iter()
+        .find(|hit| hit.node == split)
+        .unwrap()
+        .rect;
+    let body = rect(&app, mount, ToastTarget::MarkRead(id));
+    let covered = Point::new(divider.center().x, body.center().y);
+    let exposed = Point::new(covered.x, divider.height_end() - 5.0);
+    assert!(rect_contains(body, covered) && rect_contains(divider, covered));
+    assert!(!rect_contains(body, exposed));
+    assert!(pointer(&mut app, covered, Pressed));
+    assert!(pointer(&mut app, exposed, Released));
+    assert!(!app.toast_stack(mount).unwrap().stack().active()[0].read);
+    for (phase, point) in [(Started, covered), (Moved, exposed), (Cancelled, exposed)] {
+        assert!(app.route_toast(&touch(&app, 1, phase, point)));
+        assert!(app.resizable_input.press.is_none());
+    }
+    assert_eq!(app.resizable_sizes(split), Some([50.0, 50.0]));
+    assert_eq!(app.pointer.cursor_logical(2.0), Some(exposed));
+    assert!(app.route_toast(&touch(&app, 2, Started, covered)));
+    // A different contact can still drag the exposed divider through the row.
+    let start = touch(&app, 3, Started, exposed);
+    assert!(!app.route_toast(&start));
+    assert!(app.route_resizable(&start));
+    assert!(app.route_toast(&touch(&app, 2, Ended, covered)));
+    assert!(app.toast_stack(mount).unwrap().stack().active()[0].read);
+    let moved = Point::new(covered.x + 30.0, covered.y);
+    for phase in [Moved, Ended] {
+        let event = touch(&app, 3, phase, moved);
+        assert!(!app.route_toast(&event));
+        assert!(app.route_resizable(&event));
+    }
+    assert!(app.resizable_input.press.is_none());
+    assert!(app.resizable_sizes(split).unwrap()[0] > 50.0);
+    let start = touch(&app, 4, Started, moved);
+    assert!(app.route_toast(&start));
+    assert!(app.route_toast(&touch(&app, 4, Cancelled, moved)));
+    // Prove the same location actually reaches Resizable once uncovered.
+    click(&mut app, mount, ToastTarget::Dismiss(id));
+    assert!(!app.route_toast(&start));
+    assert!(app.route_resizable(&start));
+}
+
+#[test]
+fn retained_toast_touch_preserves_editing_and_cannot_retarget_after_resize() {
+    use winit::event::TouchPhase::{Ended, Started};
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    let (mut app, mount, field) = fixture();
+    app.set_surface_size(640, 360, 1.0);
+    app.handle_text_field_focus_click(Some(field));
+    let id = app
+        .push_toast(mount, ToastVariant::Info, "Notice", None)
+        .unwrap();
+    rebuild_and_present(&mut app);
+    let target = ToastTarget::Dismiss(id);
+    let point = rect(&app, mount, target).center();
+    assert!(app.route_toast(&touch(&app, 1, Started, point)));
+    assert!(!app.route_toast(&touch(&app, 2, Ended, point)));
+    let old_start = touch(&app, 2, Started, point);
+    app.set_ui_scale(2.0);
+    assert!(app.update_frame());
+    assert!(app.route_toast(&old_start));
+    present(&mut app);
+    let moved = rect(&app, mount, target).center();
+    for contact in [1, 2] {
+        assert!(app.route_toast(&touch(&app, contact, Ended, moved)));
+    }
+    assert_eq!(app.toast_stack(mount).unwrap().stack().active().len(), 1);
+    assert!(app.route_toast(&touch(&app, 3, Started, moved)));
+    assert!(app.route_toast(&touch(&app, 3, Ended, moved)));
+    assert!(app.toast_stack(mount).unwrap().stack().active().is_empty());
+    assert_eq!(
+        app.core().unwrap().borrow().tree().focused_text_field(),
+        Some(field)
+    );
+    assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyX), Some("x")));
+}
+
+#[test]
 fn retained_toast_resize_keeps_old_physical_coverage_until_present() {
-    use winit::event::{MouseScrollDelta, TouchPhase};
+    use winit::event::MouseScrollDelta;
 
     let (mut app, mount, _) = fixture();
     app.set_surface_size(640, 360, 1.0);

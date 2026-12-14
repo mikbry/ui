@@ -1,15 +1,20 @@
 //! Native retained Toast overlays live outside the walker's flow and clip stack.
 
-use std::time::Instant;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use mikui_core::components::{alert_dialog, ToastViewport};
 use mikui_core::headless::toast::{ToastId, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
-use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
 
 use super::WgpuApp;
 use crate::toast::{ToastPress, WgpuToastAction, WgpuToastStack};
 use crate::{rect_contains, Point, Scene, WgpuTheme};
+
+// Surface acquisition can keep timing out. Give the event loop time to sleep
+// between attempts even when there are no remaining row deadlines.
+const RETRY_DELAY: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub(super) struct RetainedToasts {
@@ -19,8 +24,10 @@ pub(super) struct RetainedToasts {
     painted: Vec<ToastPress>,
     presented: Vec<ToastPress>,
     presented_scale: f64,
+    pub(super) retry_at: Option<Instant>,
     modal: bool,
     press: Option<Gesture>,
+    touches: HashMap<(DeviceId, u64), Option<ToastPress>>,
 }
 
 struct Gesture {
@@ -30,10 +37,41 @@ struct Gesture {
 }
 
 impl RetainedToasts {
-    pub(super) fn cancel(&mut self) -> bool {
+    fn cancel_mouse(&mut self) -> bool {
         self.press
             .as_mut()
             .is_some_and(|press| press.armed.take().is_some())
+    }
+
+    pub(super) fn cancel(&mut self) -> bool {
+        let mut cancelled = self.cancel_mouse();
+        for armed in self.touches.values_mut() {
+            cancelled |= armed.take().is_some();
+        }
+        cancelled
+    }
+
+    pub(super) fn suspend(&mut self) {
+        self.cancel_mouse();
+        self.touches.clear();
+        self.retry_at = None;
+    }
+
+    // The host can still inspect history and unmount the viewport after
+    // run_app returns. Only displayed pixels and capture die with the window.
+    pub(super) fn clear_presentation(&mut self) {
+        self.press = None;
+        self.presented.clear();
+    }
+
+    pub(super) fn skipped(&mut self, scale: f64, now: Instant) {
+        if self.painted != self.presented
+            || (!self.presented.is_empty() && scale != self.presented_scale)
+        {
+            self.retry_at.get_or_insert(now + RETRY_DELAY);
+        } else {
+            self.retry_at = None;
+        }
     }
 
     fn refresh(&mut self, tree: &AppTree, now: Instant) -> bool {
@@ -75,6 +113,9 @@ impl RetainedToasts {
         if let Some(gesture) = &mut self.press {
             gesture.armed.take_if(|armed| !self.painted.contains(armed));
         }
+        for armed in self.touches.values_mut() {
+            armed.take_if(|armed| !self.painted.contains(armed));
+        }
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
@@ -93,6 +134,7 @@ impl RetainedToasts {
 
 impl WgpuApp {
     pub(super) fn present_toasts(&mut self) {
+        self.toasts.retry_at = None;
         if self.toasts.painted.is_empty() && self.toasts.presented.is_empty() {
             return;
         }
@@ -191,27 +233,36 @@ impl WgpuApp {
         false
     }
 
-    fn toast_hit(&self) -> Option<&ToastPress> {
-        if self.toasts.modal
-            || self.toasts.presented.is_empty()
-            || !self.pointer.is_cursor_present()
-        {
+    fn toast_hit(&self, point: Point) -> Option<&ToastPress> {
+        if self.toasts.modal {
             return None;
         }
-        let cursor = self.pointer.cursor_logical(self.toasts.presented_scale)?;
-        RetainedToasts::hit(&self.toasts.presented, cursor)
+        RetainedToasts::hit(&self.toasts.presented, point)
     }
 
     // Only the same topmost hit in both frames can activate. Outgoing pixels
     // still swallow input, even if expiry exposed a different Toast underneath.
-    fn live_toast_hit(&self) -> Option<&ToastPress> {
-        let presented = self.toast_hit()?;
-        let scale = self.cursor_scale_factor();
-        if scale != self.toasts.presented_scale {
+    fn live_toast_hit(&self, point: Point) -> Option<&ToastPress> {
+        let presented = self.toast_hit(point)?;
+        if self.cursor_scale_factor() != self.toasts.presented_scale {
             return None;
         }
-        RetainedToasts::hit(&self.toasts.painted, self.pointer.cursor_logical(scale)?)
-            .filter(|hit| *hit == presented)
+        RetainedToasts::hit(&self.toasts.painted, point).filter(|hit| *hit == presented)
+    }
+
+    fn toast_cursor(&self) -> Option<Point> {
+        if self.toasts.presented.is_empty() || !self.pointer.is_cursor_present() {
+            return None;
+        }
+        self.pointer.cursor_logical(self.toasts.presented_scale)
+    }
+
+    fn release_toast(&mut self, armed: Option<ToastPress>, point: Option<Point>) {
+        if let Some(press) = armed {
+            if point.and_then(|point| self.live_toast_hit(point)) == Some(&press) {
+                self.apply_toast(press.action);
+            }
+        }
     }
 
     pub(super) fn page_hover(&self, scale: f64) -> Option<NodeId> {
@@ -222,16 +273,58 @@ impl WgpuApp {
     }
 
     pub(super) fn over_toast(&self) -> bool {
-        self.toast_hit().is_some()
+        self.toast_cursor()
+            .and_then(|point| self.toast_hit(point))
+            .is_some()
+    }
+
+    // Touch coordinates belong to this contact, independent of the mouse
+    // cursor. Only a start on displayed pixels can claim the sequence.
+    fn route_toast_touch(&mut self, touch: &Touch) -> bool {
+        let key = (touch.device_id, touch.id);
+        match touch.phase {
+            TouchPhase::Moved => return self.toasts.touches.contains_key(&key),
+            TouchPhase::Cancelled => return self.toasts.touches.remove(&key).is_some(),
+            TouchPhase::Ended if !self.toasts.touches.contains_key(&key) => return false,
+            TouchPhase::Started => {
+                // A contact ID can be reused after a lost cancellation.
+                self.toasts.touches.remove(&key);
+            }
+            TouchPhase::Ended => {}
+        }
+        if self.update_frame() {
+            self.request_redraw();
+        }
+        let position = touch
+            .location
+            .to_logical::<f32>(self.toasts.presented_scale);
+        let point = Point::new(position.x, position.y);
+        if touch.phase == TouchPhase::Started {
+            if self.toast_hit(point).is_none() {
+                return false;
+            }
+            let armed = self.live_toast_hit(point).cloned();
+            self.toasts.touches.insert(key, armed);
+        } else if let Some(armed) = self.toasts.touches.remove(&key) {
+            self.release_toast(armed, Some(point));
+        }
+        true
     }
 
     pub(super) fn route_toast(&mut self, event: &WindowEvent) -> bool {
-        if self.toasts.presented.is_empty() && self.toasts.press.is_none() {
+        if self.toasts.presented.is_empty()
+            && self.toasts.press.is_none()
+            && self.toasts.touches.is_empty()
+        {
             return false;
         }
         match event {
-            WindowEvent::CursorLeft { .. }
-            | WindowEvent::Focused(false)
+            WindowEvent::Touch(touch) => return self.route_toast_touch(touch),
+            WindowEvent::CursorLeft { .. } => {
+                self.toasts.cancel_mouse();
+                return false;
+            }
+            WindowEvent::Focused(false)
             | WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. } => {
                 self.toasts.cancel();
@@ -270,24 +363,20 @@ impl WgpuApp {
             return true;
         }
         let previous = self.toasts.press.take();
+        let cursor = self.toast_cursor();
         if *state == ElementState::Released {
             if let Some(press) = previous {
-                if let Some(armed) = press
-                    .armed
-                    .filter(|armed| Some(armed) == self.live_toast_hit())
-                {
-                    self.apply_toast(armed.action);
-                }
+                self.release_toast(press.armed, cursor);
                 return true;
             }
         }
-        if !self.over_toast() {
+        let Some(point) = cursor.filter(|&point| self.toast_hit(point).is_some()) else {
             return false;
-        }
+        };
         if *state == ElementState::Pressed {
             self.toasts.press = Some(Gesture {
                 device: *device_id,
-                armed: self.live_toast_hit().cloned(),
+                armed: self.live_toast_hit(point).cloned(),
             });
         }
         // A newly covered page button must not fire or blur focus on release.
