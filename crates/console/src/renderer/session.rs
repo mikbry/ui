@@ -111,7 +111,8 @@ fn set_mode(
     if requested {
         if let Err(error) = execute!(output, enable) {
             // A partial write or failed flush may already have reached the tty.
-            let _ = execute!(output, disable);
+            // Keep the mode marked for teardown until a disable succeeds.
+            *owned = execute!(output, disable).is_err();
             return Err(error);
         }
     } else {
@@ -124,7 +125,72 @@ fn set_mode(
 // On Windows mouse capture uses the console API instead of the writer.
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{super::tests::FailingOutput, Reporting};
+    use super::{super::tests::FailingOutput, DisableFocusChange, DisableMouseCapture, Reporting};
+    use std::io::{self, Write};
+
+    #[test]
+    fn failed_focus_flush_preserves_enable_error_and_skips_mouse() {
+        // The entire focus command reaches the tty. Its flush fails, then
+        // the exhausted slice rejects the rollback with WriteZero.
+        struct FailFlush<'a>(&'a mut [u8]);
+
+        impl Write for FailFlush<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("enable flush"))
+            }
+        }
+
+        let mut reporting = Reporting::default();
+        let mut bytes = [0; 8];
+        let error = reporting
+            .set(&mut FailFlush(&mut bytes), true, true)
+            .unwrap_err();
+        assert_eq!(error.to_string(), "enable flush");
+        assert_eq!(&bytes, b"\x1b[?1004h");
+        assert!(reporting.focus && !reporting.mouse);
+
+        let mut recovered = Vec::new();
+        reporting.set(&mut recovered, false, false).unwrap();
+        assert_eq!(recovered, b"\x1b[?1004l");
+    }
+
+    #[test]
+    fn teardown_retries_partial_enable_after_failed_rollback() {
+        for (focus, mouse, prefix) in [
+            (true, false, "\x1b[?1004"),
+            (false, true, "\x1b[?1000h"),
+            (true, true, "\x1b[?1004h\x1b[?1000h"),
+        ] {
+            let mut reporting = Reporting::default();
+            // Exhaust the writer mid-enable, leaving no room for rollback.
+            let mut output = vec![0; prefix.len()];
+            let error = reporting
+                .set(&mut output.as_mut_slice(), focus, mouse)
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+            assert_eq!(output, prefix.as_bytes());
+            assert_eq!((reporting.focus, reporting.mouse), (focus, mouse));
+
+            let mut teardown = Vec::new();
+            if mouse {
+                crossterm::execute!(teardown, DisableMouseCapture).unwrap();
+            }
+            if focus {
+                crossterm::execute!(teardown, DisableFocusChange).unwrap();
+            }
+            output.clear();
+            reporting.set(&mut output, false, false).unwrap();
+            assert_eq!(output, teardown);
+            assert!(!reporting.focus && !reporting.mouse);
+            output.clear();
+            reporting.set(&mut output, false, false).unwrap();
+            assert!(output.is_empty());
+        }
+    }
 
     #[test]
     fn failed_enable_rolls_back_only_the_attempted_mode() {
