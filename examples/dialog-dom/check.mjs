@@ -198,12 +198,26 @@ async function run() {
     checks.push('nested top-only dismissal, parent control restoration and covered parent removal');
 
     await evaluate('recipe.open(0);recipe.foreign(true)');
+    const beforeForeignEscape = await reasons();
     await escape(); assert(await opened(0),'foreign top suspends Dialog');
     await evaluate('window.releaseForeign=true'); await escape(); assert(await opened(0),'same event cannot dismiss newly uncovered Dialog');
+    assert.equal(await evaluate('recipe.stack_len()'), 1, 'foreign overlay released during Escape');
+    assert.equal(await reasons(), beforeForeignEscape);
     await escape(); assert(!await opened(0));
-    await evaluate('recipe.open(0);recipe.foreign(true);window.releaseForeign=true');
-    await press('mousePressed'); await press('mouseReleased'); assert(await opened(0),'foreign press release cannot fall through');
-    await escape();
+    await evaluate('recipe.open(0);recipe.foreign(true);window.releaseForeign=true;gestures.length=0');
+    const beforeForeignPress = await reasons();
+    await press('mousePressed');
+    assert.equal(await evaluate('recipe.stack_len()'), 1, 'foreign overlay released during pointerdown');
+    assert(await opened(0), 'foreign press cannot dismiss newly uncovered Dialog');
+    await press('mouseReleased');
+    await until(() => evaluate(`['pointerup','click'].every(type=>
+      gestures.some(e=>e.type===type&&e.trusted&&e.prevented))`),
+      'trusted release and click stay with the original backdrop gesture');
+    assert(await opened(0), 'foreign press release cannot fall through');
+    assert.equal(await reasons(), beforeForeignPress);
+    await press('mousePressed'); await press('mouseReleased');
+    assert(!await opened(0), 'a fresh backdrop gesture dismisses the uncovered Dialog');
+    assert.equal(await reasons(), beforeForeignPress + ',outside');
     await evaluate(`recipe.open(0);window.foreignPanel=document.createElement('dialog');foreignPanel.innerHTML='<button id="foreign-focus">Foreign control</button>';document.body.append(foreignPanel);foreignPanel.showModal();recipe.foreign(true);recipe.close(0)`);
     assert(await active('#foreign-focus'),'covered close preserves current foreign native modal focus');
     await evaluate('foreignPanel.close();foreignPanel.remove();recipe.foreign(false)');
@@ -243,8 +257,9 @@ async function run() {
     await press('mouseReleased');
     assert(await opened(0), 'the rest of the same gesture leaves the Dialog open');
     assert.equal(await reasons(), beforeMenubarBackdrop);
-    await until(() => evaluate(`gestures.some(e=>e.type==='pointerup'&&e.trusted&&e.prevented)`),
-      'trusted Menubar backdrop release stays owned');
+    await until(() => evaluate(`['pointerup','click'].every(type=>
+      gestures.some(e=>e.type===type&&e.trusted&&e.prevented))`),
+      'trusted Menubar backdrop release and click stay owned');
     await press('mousePressed');
     await press('mouseReleased');
     assert(!await opened(0), 'a fresh backdrop press closes the Dialog');
@@ -253,7 +268,7 @@ async function run() {
     checks.push('Menubar in Dialog dismisses only the popup on the first trusted backdrop gesture');
 
     await evaluate(`window.shadowHost=document.createElement('div');
-      document.body.insertBefore(shadowHost,document.querySelector('#before'));
+      document.querySelector('#after').after(shadowHost);
       window.shadow=shadowHost.attachShadow({mode:'open'});
       window.shadowMount=shadow.appendChild(document.createElement('div'));
       window.shadowBar=recipe.mount_menubar(shadowMount);
@@ -288,6 +303,10 @@ async function run() {
     ]);
     await shadowPress('shadowTrigger');
     assert(await evaluate('!shadowMenu.hidden'));
+    assert(await evaluate(`(() => {
+      const button=document.querySelector('#before'), r=button.getBoundingClientRect();
+      return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===button;
+    })()`), 'outside control is reachable while the shadow popup is open');
     await click('#before');
     assert(await evaluate('shadowMenu.hidden'));
     assert(await active('#before'), 'outside press still dismisses the shadow popup');
