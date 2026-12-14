@@ -118,13 +118,81 @@ fn suspension_closes_the_popup_and_pauses_the_toast_wake() {
         .unwrap();
     present(&mut app);
     assert_eq!(app.on_about_to_wait_tick(), Some(deadline));
+    app.ctrl_held = true;
+    assert!(!escape(&mut app, true, false, false));
     app.set_surface_suspended(true);
     assert!(app.menubars.popup.is_none());
     assert_eq!(app.on_about_to_wait_tick(), None);
     app.set_surface_suspended(false);
+    // The suspended window missed key-up. A new press must work immediately.
+    app.ctrl_held = false;
     assert!(app.redraw_requested);
     assert_eq!(app.on_about_to_wait_tick(), Some(deadline));
     release(&mut app, item);
+    assert!(key(&mut app, KeyCode::ArrowDown));
+    hold_and_release_escape(&mut app);
+    assert!(app.menubars.popup.is_none());
+    assert!(seen.borrow().is_empty());
+}
+
+#[test]
+fn modified_escape_stays_with_the_drawer_popup_until_key_up() {
+    let (mut app, _, seen) = layers();
+    let sidebar = app.sidebar.as_ref().unwrap();
+    let (toggle, panel) = (sidebar.trigger, sidebar.panel);
+    assert!(app.activate_sidebar(toggle));
+    present(&mut app);
+    tab(&mut app, true);
+    app.shift_held = false;
+    let bar = app.focused_node.unwrap();
+    assert!(key(&mut app, KeyCode::ArrowDown));
+    assert!(key(&mut app, KeyCode::End));
+    let item = app.menubars.focus(Some(bar));
+    assert!(matches!(item, Some(MenubarFocus::Item(_))));
+
+    for (ctrl, cmd, alt) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, true, false),
+    ] {
+        for shift in [false, true] {
+            (app.ctrl_held, app.cmd_held, app.alt_held) = (ctrl, cmd, alt);
+            app.shift_held = shift;
+            assert!(!escape(&mut app, true, false, false));
+            assert!(!escape(&mut app, true, true, false));
+            // Release the shortcut modifiers first. Neither a repeat nor a
+            // second down without a key-up may become a plain Escape.
+            (app.ctrl_held, app.cmd_held, app.alt_held) = (false, false, false);
+            app.shift_held = false;
+            assert!(!escape(&mut app, true, true, false));
+            assert!(!escape(&mut app, true, false, false));
+            assert!(!escape(&mut app, false, false, false));
+            assert_eq!(app.sidebar_modal(), Some(panel));
+            assert_eq!(app.focused_node, Some(bar));
+            assert_eq!(app.menubars.focus(Some(bar)), item);
+            assert!(app.menubars.popup.is_some());
+        }
+    }
+
+    // Key-up also re-arms Escape when Command is still held.
+    app.cmd_held = true;
+    assert!(!escape(&mut app, true, false, false));
+    assert!(!escape(&mut app, false, false, false));
+    app.cmd_held = false;
+    app.shift_held = true;
+    hold_and_release_escape(&mut app);
+    assert!(app.menubars.popup.is_none());
+    assert_eq!(
+        app.menubars.focus(Some(bar)),
+        Some(MenubarFocus::Trigger(0))
+    );
+    assert_eq!(app.focused_node, Some(bar));
+    assert_eq!(app.sidebar_modal(), Some(panel));
+    app.shift_held = false;
+    hold_and_release_escape(&mut app);
+    assert_eq!(app.sidebar_modal(), None);
+    assert_eq!(app.focused_node, Some(toggle));
     assert!(seen.borrow().is_empty());
 }
 
@@ -229,6 +297,14 @@ fn gpu_drawer_popup_suppresses_toast_until_focus_returns_to_page() {
     let id = app
         .push_toast(mount, ToastVariant::Success, "Saved", None)
         .unwrap();
+    present(&mut app);
+    assert!(popup == capture(&app));
+    app.shift_held = false;
+    app.ctrl_held = true;
+    assert!(!escape(&mut app, true, false, false));
+    app.ctrl_held = false;
+    assert!(!escape(&mut app, true, true, false));
+    assert!(!escape(&mut app, false, false, false));
     present(&mut app);
     assert!(popup == capture(&app));
     hold_and_release_escape(&mut app);

@@ -448,13 +448,7 @@ impl WgpuApp {
         repeat: bool,
         synthetic: bool,
     ) -> Option<bool> {
-        if !pressed
-            || synthetic
-            || self.ctrl_held
-            || self.cmd_held
-            || self.alt_held
-            || !self.owns_menubars()
-        {
+        if !pressed || synthetic || !self.owns_menubars() {
             return None;
         }
         let key = match code {
@@ -471,10 +465,15 @@ impl WgpuApp {
             _ => return None,
         };
         let id = self.focused_node?;
-        let core = self.core.as_ref()?.borrow();
         if key == Key::Escape && self.menubars.overlays.escape_target() != Some(id) {
             return None;
         }
+        if self.ctrl_held || self.cmd_held || self.alt_held {
+            // The popup consumes modified Escape without changing focus.
+            // Returning None here would dismiss the drawer underneath it.
+            return (key == Key::Escape).then_some(false);
+        }
+        let core = self.core.as_ref()?.borrow();
         let before = self.menubars.model(core.tree(), id)?.focus_target()?;
         if core
             .tree()
