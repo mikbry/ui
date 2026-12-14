@@ -169,10 +169,11 @@
   :where([data-slot="field"][data-orientation="responsive"]) {
     flex-flow: row wrap;
   }
-  /* Below 28rem, round the width deficit up to a full line so content
-     wraps below the label. At wider sizes the minimum is zero. Resolving
-     against the Field itself keeps intrinsic sizing on consumer hosts. */
+  /* A percentage basis keeps the content's intrinsic contribution when
+     sizing the host, then resolves to zero so long messages can't force
+     a line break. Below 28rem the minimum takes the entire line. */
   :where([data-slot="field"][data-orientation="responsive"] > [data-slot="field-content"]) {
+    flex-basis: 0%;
     min-inline-size: clamp(0px, round(up, 28rem - 100%, 28rem), 100%);
   }
 

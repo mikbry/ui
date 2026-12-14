@@ -309,8 +309,9 @@ Bio, Language, Visibility and Weekly digest.
   radio group through `aria-labelledby`. Each option keeps its own label.
   Help and errors use `aria-describedby`. The [Chrome check](../web-showcase/check-field.mjs)
   covers names, descriptions, label activation and keyboard interaction.
-  It also checks a standalone responsive Field in fixed-width, fit-content,
-  inline-flex and inline-grid hosts.
+  It also checks that long help and validation messages wrap inside a
+  standalone responsive Field in fixed-width, fit-content, inline-flex and
+  inline-grid hosts, including unbroken text.
 - **Console** — Open the Field card or run
   `cargo run -p console-showcase --bin console-showcase -- --field`.
   Use Page Up and Page Down on short terminals. Up and Down move between

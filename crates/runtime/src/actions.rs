@@ -23,11 +23,12 @@
 //! See the crate-level docs.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tree::AppTree;
+use crate::tree::{AppTree, NodeId};
 
 /// Opaque action handle. The `index` points into [`ActionRegistry`]'s slot
 /// vector; `generation` distinguishes a recycled slot from the id that
@@ -80,7 +81,10 @@ pub struct ActionRegistry {
     /// Indices of removed slots, available for reuse by the next
     /// `register_local_action`/`register_remote` call (#83).
     free: Vec<u32>,
-    pub(crate) scoped_allocations: Option<Vec<ActionId>>,
+    // Record ownership at registration time. A nested builder can then
+    // transfer an outer action without waiting for either scope to exit.
+    pub(crate) allocation_owner: Option<NodeId>,
+    node_actions: HashMap<NodeId, Vec<ActionId>>,
     /// Optional hook [`fire`](Self::fire) calls for a live *remote* slot
     /// (#562) — see [`set_remote_hook`](Self::set_remote_hook).
     remote_hook: RefCell<Option<RemoteHook>>,
@@ -92,6 +96,7 @@ struct Slot {
     /// so a pre-removal `ActionId` is rejected once the slot is recycled.
     generation: u32,
     action: Option<LocalAction>,
+    owner: Option<NodeId>,
 }
 
 impl ActionRegistry {
@@ -99,7 +104,8 @@ impl ActionRegistry {
         Self {
             slots: self.slots.clone(),
             free: self.free.clone(),
-            scoped_allocations: self.scoped_allocations.clone(),
+            allocation_owner: self.allocation_owner,
+            node_actions: self.node_actions.clone(),
             // Dispatch hooks belong to the live owner, never the draft.
             remote_hook: RefCell::new(None),
         }
@@ -108,7 +114,8 @@ impl ActionRegistry {
     pub(crate) fn swap_allocations(&mut self, other: &mut Self) {
         std::mem::swap(&mut self.slots, &mut other.slots);
         std::mem::swap(&mut self.free, &mut other.free);
-        std::mem::swap(&mut self.scoped_allocations, &mut other.scoped_allocations);
+        std::mem::swap(&mut self.allocation_owner, &mut other.allocation_owner);
+        std::mem::swap(&mut self.node_actions, &mut other.node_actions);
     }
 
     pub fn new() -> Self {
@@ -182,6 +189,7 @@ impl ActionRegistry {
         let id = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
             slot.action = action;
+            slot.owner = self.allocation_owner;
             ActionId {
                 index,
                 generation: slot.generation,
@@ -191,16 +199,46 @@ impl ActionRegistry {
             self.slots.push(Slot {
                 generation: 0,
                 action,
+                owner: self.allocation_owner,
             });
             ActionId {
                 index,
                 generation: 0,
             }
         };
-        if let Some(record) = &mut self.scoped_allocations {
-            record.push(id);
+        if let Some(owner) = self.allocation_owner {
+            self.node_actions.entry(owner).or_default().push(id);
         }
         id
+    }
+
+    pub(crate) fn set_owner(&mut self, id: ActionId, owner: NodeId) -> bool {
+        if !self.contains(id) {
+            return false;
+        }
+        if self.slots[id.index as usize].owner == Some(owner) {
+            return true;
+        }
+        self.detach_owner(id);
+        self.slots[id.index as usize].owner = Some(owner);
+        self.node_actions.entry(owner).or_default().push(id);
+        true
+    }
+
+    fn detach_owner(&mut self, id: ActionId) {
+        if let Some(owner) = self.slots[id.index as usize].owner.take() {
+            if let Some(ids) = self.node_actions.get_mut(&owner) {
+                ids.retain(|&other| other != id);
+            }
+        }
+    }
+
+    pub(crate) fn remove_owned(&mut self, owner: NodeId) {
+        if let Some(ids) = self.node_actions.remove(&owner) {
+            for id in ids {
+                self.remove(id);
+            }
+        }
     }
 
     /// Remove `id`'s action: bump the slot's generation and return its index
@@ -216,6 +254,7 @@ impl ActionRegistry {
         }
         let action = slot.action.take();
         slot.generation = slot.generation.wrapping_add(1);
+        self.detach_owner(id);
         self.free.push(id.index);
         action
     }

@@ -394,6 +394,84 @@ mod tests {
     }
 
     #[test]
+    fn nested_rows_can_transfer_actions_before_and_after_scope_exit() {
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let owner = tree.push_view(tree.root(), "").unwrap();
+        let spec = WindowedRows {
+            count: 1,
+            row_height: NonZeroU32::new(24).unwrap(),
+        };
+        let ids = Rc::new(Cell::new(None));
+        let built = ids.clone();
+        tree.install_windowed_rows(area, spec, move |tree, row, _| {
+            let outer = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+            let nested = tree.push_scroll_area(row, "")?;
+            let inner = Rc::new(Cell::new(None));
+            let allocated = inner.clone();
+            tree.install_windowed_rows(nested, spec, move |tree, _, _| {
+                assert!(tree.own_action(owner, outer));
+                allocated.set(Some(
+                    tree.actions_mut().register_local(|ctx| ctx.mark_dirty()),
+                ));
+                Ok(())
+            });
+            tree.sync_windowed_rows(nested, 0..1)?;
+            let inner = inner.get().unwrap();
+            assert!(tree.own_action(owner, inner));
+            let tail = tree.actions_mut().register_remote();
+            built.set(Some((outer, inner, tail)));
+            Ok(())
+        });
+        tree.sync_windowed_rows(area, 0..1).unwrap();
+        let (outer, inner, tail) = ids.get().unwrap();
+        tree.sync_windowed_rows(area, 0..0).unwrap();
+        assert!(!tree.actions().contains(tail));
+        assert!(tree.fire_action(outer).is_dirty());
+        assert!(tree.fire_action(inner).is_dirty());
+        tree.remove_node(owner);
+        assert!(!tree.actions().contains(outer));
+        assert!(!tree.actions().contains(inner));
+    }
+
+    #[test]
+    fn nested_row_rollback_retires_only_actions_of_removed_owners() {
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let owner = tree.push_view(tree.root(), "").unwrap();
+        let spec = WindowedRows {
+            count: 1,
+            row_height: NonZeroU32::new(24).unwrap(),
+        };
+        let ids = Rc::new(Cell::new(None));
+        let built = ids.clone();
+        tree.install_windowed_rows(area, spec, move |tree, row, _| {
+            let survives = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+            let retired = tree.actions_mut().register_remote();
+            let nested = tree.push_scroll_area(row, "")?;
+            tree.install_windowed_rows(nested, spec, move |tree, child, _| {
+                assert!(tree.own_action(owner, survives));
+                assert!(tree.own_action(child, retired));
+                Err(ClassParseError::UnknownToken("inner".into()))
+            });
+            assert!(tree.sync_windowed_rows(nested, 0..1).is_err());
+            assert!(!tree.actions().contains(retired));
+            let replacement = tree.actions_mut().register_remote();
+            assert_eq!(replacement.index(), retired.index());
+            assert_ne!(replacement, retired);
+            built.set(Some((survives, replacement)));
+            Err(ClassParseError::UnknownToken("outer".into()))
+        });
+        assert!(tree.sync_windowed_rows(area, 0..1).is_err());
+        let (survives, replacement) = ids.get().unwrap();
+        assert!(tree.mounted_windowed_rows(area).is_empty());
+        assert!(!tree.actions().contains(replacement));
+        assert!(tree.fire_action(survives).is_dirty());
+        tree.remove_node(owner);
+        assert!(!tree.actions().contains(survives));
+    }
+
+    #[test]
     fn issue_275_failed_row_build_rolls_back_nodes_and_row_owned_actions() {
         let mut tree = AppTree::new();
         let area = tree.push_scroll_area(tree.root(), "").unwrap();

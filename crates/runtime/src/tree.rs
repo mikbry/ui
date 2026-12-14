@@ -506,7 +506,6 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -579,7 +578,6 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
-            node_actions: self.node_actions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -590,7 +588,6 @@ impl AppTree {
             std::mem::swap(&mut self.epoch, &mut draft.epoch);
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
-            std::mem::swap(&mut self.node_actions, &mut draft.node_actions);
             self.actions.swap_allocations(&mut draft.actions);
         }
         (result, draft)
@@ -601,7 +598,6 @@ impl AppTree {
         let mut tree = Self {
             identity: std::sync::Arc::new(()),
             collections: Default::default(),
-            node_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -717,17 +713,11 @@ impl AppTree {
 
     /// Tie a component's private action to its node. Removing the node
     /// unregisters the action, even when the ID lives in custom JSON props.
-    /// Explicit ownership takes precedence over the current windowed row.
+    /// Explicit ownership replaces any previous owner, including a windowed
+    /// row whose builder is still running.
     /// Use a separate registration for each owner.
     pub fn own_action(&mut self, node: NodeId, action: ActionId) -> bool {
-        if self.get(node).is_none() || !self.actions.contains(action) {
-            return false;
-        }
-        if let Some(scoped) = &mut self.actions.scoped_allocations {
-            scoped.retain(|id| *id != action);
-        }
-        self.node_actions.entry(node).or_default().push(action);
-        true
+        self.get(node).is_some() && self.actions.set_owner(action, node)
     }
 
     /// Fire `id` the way real interactive dispatch does (console
@@ -1777,13 +1767,9 @@ impl AppTree {
         node: NodeId,
         build: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let previous = self.actions.scoped_allocations.replace(Vec::new());
+        let previous = self.actions.allocation_owner.replace(node);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(self)));
-        let actions =
-            std::mem::replace(&mut self.actions.scoped_allocations, previous).unwrap_or_default();
-        if !actions.is_empty() {
-            self.node_actions.entry(node).or_default().extend(actions);
-        }
+        self.actions.allocation_owner = previous;
         match result {
             Ok(value) => value,
             Err(payload) => {
@@ -1805,11 +1791,7 @@ impl AppTree {
         for row in self.take_parked_windowed_rows(id) {
             self.free_subtree(row);
         }
-        if let Some(actions) = self.node_actions.remove(&id) {
-            for action in actions {
-                self.actions.remove(action);
-            }
-        }
+        self.actions.remove_owned(id);
         for child in node.children.clone() {
             self.free_subtree(child);
         }

@@ -144,8 +144,7 @@ export async function checkField({ evaluate, send, origin }) {
     document.body.append(standalone);
     window.edits = [];
     nameInput.addEventListener('input', e => edits.push(e.isTrusted))`);
-  for (const style of ['width:720px', 'width:447px', 'width:448px', 'width:260px',
-    'width:fit-content', 'display:inline-flex', 'display:inline-grid', 'width:720px']) {
+  const checkHost = async style => {
     const geometry = await evaluate(`(() => {
       standalone.style.cssText = '${style}';
       const box = standalone.getBoundingClientRect();
@@ -153,8 +152,10 @@ export async function checkField({ evaluate, send, origin }) {
       const input = nameInput.getBoundingClientRect();
       return {
         container: getComputedStyle(standalone).containerType,
-        fits: [label, input].every(r => r.width > 0 && r.left >= box.left && r.right <= box.right + 0.1),
-        aligned: box.width < 448 ? input.top >= label.bottom : input.left >= label.right,
+        fits: standalone.scrollWidth <= standalone.clientWidth &&
+          [label, input].every(r => r.width > 0 && r.left >= box.left && r.right <= box.right + 0.1),
+        aligned: box.width < 448 ? input.top >= label.bottom :
+          input.left >= label.right && input.top < label.bottom,
       };
     })()`);
     assert.deepEqual(geometry, { container: 'normal', fits: true, aligned: true }, style);
@@ -162,5 +163,24 @@ export async function checkField({ evaluate, send, origin }) {
     assert(await evaluate('document.activeElement === nameInput'), style);
     await send('Input.insertText', { text: 'é' });
     assert(await evaluate('edits.pop() && nameInput.value.includes("é")'), style);
+  };
+  const intrinsic = ['width:fit-content', 'display:inline-flex', 'display:inline-grid'];
+  for (const style of ['width:720px', 'width:447px', 'width:448px', 'width:260px',
+    ...intrinsic, 'width:720px']) {
+    await checkHost(style);
+  }
+
+  // Exercise the default Field CSS without the showcase's flex-1 utility.
+  await evaluate(`window.contentBox = nameInput.parentElement;
+    contentBox.classList.remove('flex-1');
+    contentBox.append(email.closest('[data-slot=field]').querySelector('[data-slot=field-error]'))`);
+  for (const selector of ['[data-slot=field-description]', 'li']) {
+    for (const word of ['Account recovery information. ', 'unbroken']) {
+      await evaluate(`contentBox.querySelector('${selector}').textContent = '${word}'.repeat(40)`);
+      for (const style of ['width:449px', 'width:720px', 'width:448px', 'width:447px', ...intrinsic]) {
+        await checkHost(style);
+      }
+      await evaluate(`contentBox.querySelector('${selector}').textContent = 'Short'`);
+    }
   }
 }

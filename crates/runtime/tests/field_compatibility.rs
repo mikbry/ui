@@ -66,3 +66,29 @@ fn failed_registration_restores_the_outer_action_scope() {
     assert!(!tree.actions().contains(owned.unwrap()));
     assert!(tree.actions().contains(shared));
 }
+
+#[test]
+fn staged_action_transfer_keeps_only_the_committed_owner() {
+    for commit in [false, true] {
+        let mut tree = AppTree::new();
+        let first = tree.push_view(tree.root(), "").unwrap();
+        let second = tree.push_view(tree.root(), "").unwrap();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        assert!(tree.own_action(first, action));
+        let (result, retired) = tree.edit_nodes(|draft| {
+            assert!(draft.own_action(second, action));
+            commit.then_some(()).ok_or(())
+        });
+        assert_eq!(result.is_ok(), commit);
+        drop(retired);
+        let (former, owner) = if commit {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        tree.remove_node(former);
+        assert!(tree.fire_action(action).is_dirty());
+        tree.remove_node(owner);
+        assert!(!tree.actions().contains(action));
+    }
+}

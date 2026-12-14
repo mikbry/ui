@@ -1062,9 +1062,14 @@ fn standalone_responsive_fields_follow_their_container_and_scope_generated_label
     style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
     document().body().unwrap().append_child(&style).unwrap();
     let mount = || {
-        render(CoreMikui::new().child(
-            Field::new("Name", TextField::new("")).orientation(FieldOrientation::Responsive),
-        ))
+        render(
+            CoreMikui::new().child(
+                Field::new("Name", TextField::new(""))
+                    .orientation(FieldOrientation::Responsive)
+                    .description("Long supporting text. ".repeat(30))
+                    .errors(["Required".to_owned(), "x".repeat(300)]),
+            ),
+        )
     };
     let first = mount();
     let second = mount();
@@ -1092,12 +1097,13 @@ fn standalone_responsive_fields_follow_their_container_and_scope_generated_label
             );
         }
     }
-    for width in [720, 260, 720] {
+    for width in [720, 449, 448, 447, 260, 720] {
         first
             .set_attribute("style", &format!("width:{width}px"))
             .unwrap();
         let caption = label.get_bounding_client_rect();
         let control = input.get_bounding_client_rect();
+        assert!(first.scroll_width() <= first.client_width(), "{width}px");
         assert!(
             control.width() > 0.
                 && control.right() <= first.get_bounding_client_rect().right() + 0.1
