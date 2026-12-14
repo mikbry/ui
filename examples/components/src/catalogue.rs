@@ -84,6 +84,11 @@ static GROUPS: &[Group] = &[
         name: "Feedback",
         entries: &[
             recipe!("alert", "Alert", alerts),
+            Entry {
+                id: "empty",
+                label: "Empty",
+                preview: Preview::Recipe(showcase_common::empty::previews),
+            },
             recipe!("skeleton", "Skeleton", skeletons),
             Entry {
                 id: "toast",
