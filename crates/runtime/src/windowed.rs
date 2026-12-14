@@ -87,7 +87,7 @@ impl crate::tree::TreeScope<'_> {
         area: NodeId,
         range: Range<usize>,
     ) -> Result<(), ClassParseError> {
-        AppTree::sync_windowed_rows(self, area, range)
+        self.reconcile_windowed_rows(area, range)
     }
 }
 
@@ -151,7 +151,24 @@ impl AppTree {
             .map_or(&[], |state| &state.mounted)
     }
 
-    fn sync_windowed_rows(
+    /// Reconcile an owned tree with a viewport, keeping overlapping rows.
+    /// A failed build leaves the previous window mounted. Discarded callbacks
+    /// are released before return unless an outer retirement scope is active.
+    ///
+    /// For a retained tree, use [`crate::tree::Retired::with_borrow`] and
+    /// [`crate::tree::TreeScope::sync_windowed_rows`] so destructors can
+    /// borrow the tree again.
+    pub fn sync_windowed_rows(
+        &mut self,
+        area: NodeId,
+        range: Range<usize>,
+    ) -> Result<(), ClassParseError> {
+        crate::tree::Retired::default()
+            .scope(self)
+            .sync_windowed_rows(area, range)
+    }
+
+    fn reconcile_windowed_rows(
         &mut self,
         area: NodeId,
         range: Range<usize>,
@@ -249,6 +266,25 @@ impl AppTree {
         indices.dedup();
         state.focusable_rows = Some(indices.into());
         true
+    }
+
+    /// Search an owned tree one temporary row at a time. Retained hosts
+    /// must use [`Self::probe_windowed_focus_row`] in a fresh borrow per row.
+    #[doc(hidden)]
+    pub fn find_windowed_focus_row(
+        &mut self,
+        area: NodeId,
+        mut range: Range<usize>,
+        reverse: bool,
+        mut inspect: impl FnMut(&AppTree, NodeId) -> bool,
+    ) -> Option<usize> {
+        loop {
+            if let ControlFlow::Break(found) =
+                self.probe_windowed_focus_row(area, &mut range, reverse, &mut inspect)
+            {
+                return found;
+            }
+        }
     }
 
     /// Advance one candidate in a logical gap. Hosts release their tree and

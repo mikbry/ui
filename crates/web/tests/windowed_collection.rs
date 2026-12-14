@@ -269,6 +269,23 @@ pub async fn issue_275_mount_canvas(
     let mut core = Mikui::new().child(ScrollArea::new().class("h-24"));
     let tree = core.tree_mut();
     let area = tree.get(tree.root()).unwrap().children[0];
+    // Keep the handle outside the row factory so the tree cannot own itself.
+    thread_local! {
+        static HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> = const { RefCell::new(None) };
+    }
+    struct ReadCanvas(web_sys::HtmlCanvasElement, usize);
+    impl Drop for ReadCanvas {
+        fn drop(&mut self) {
+            HANDLE.with_borrow(|handle| {
+                // This read panics if a probe or scene walk still borrows the app.
+                let _ = handle.as_ref().unwrap().active_render_mode();
+            });
+            self.0
+                .set_attribute(&format!("data-retired-{}", self.1), "yes")
+                .unwrap();
+        }
+    }
+
     let marker = canvas.clone();
     let lowering = LoweringRegistry::with_defaults();
     tree.install_windowed_rows(
@@ -278,6 +295,18 @@ pub async fn issue_275_mount_canvas(
             row_height: NonZeroU32::new(32).unwrap(),
         },
         move |tree, row, index| {
+            // Rows 10 and 11 are outside every painted window. The failed
+            // probe must retire before the next candidate starts.
+            if index == 11 {
+                assert!(marker.has_attribute("data-retired-10"));
+            }
+            let capture = ReadCanvas(marker.clone(), index);
+            tree.actions_mut().register_local(move |_| {
+                let _ = &capture;
+            });
+            if index == 10 {
+                return Err(mikui_runtime::ClassParseError::UnknownToken("probe".into()));
+            }
             let parent = match index {
                 0 | 76 => row,
                 20 | 50 | 108 => {
@@ -296,10 +325,10 @@ pub async fn issue_275_mount_canvas(
             Ok(())
         },
     );
-    tree.set_windowed_focusable_rows(area, [0, 20, 50, 76, 108]);
+    tree.set_windowed_focusable_rows(area, [0, 10, 11, 20, 50, 76, 108]);
     let mut registry = WgpuRendererRegistry::with_defaults();
     registry.register(HideChildren);
-    mikui_web::canvas::mount(
+    let handle = mikui_web::canvas::mount(
         canvas,
         core,
         registry,
@@ -310,6 +339,7 @@ pub async fn issue_275_mount_canvas(
         None,
     )
     .await?;
+    HANDLE.set(Some(handle));
     Ok(())
 }
 

@@ -2158,15 +2158,17 @@ impl WindowedTabGap {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn next_retained(
+    /// Release each temporary row after the enclosing renderer borrow.
+    #[doc(hidden)]
+    pub fn next_retained<T>(
         &mut self,
-        owner: &std::cell::RefCell<mikui_core::components::Mikui>,
+        owner: &std::cell::RefCell<T>,
         width: f32,
+        tree: impl Fn(&mut T) -> &mut AppTree,
     ) -> Option<WindowedTabTarget> {
         loop {
             let step = mikui_runtime::tree::Retired::with_borrow(owner, |core, retired| {
-                self.probe(&mut retired.scope(core.tree_mut()), width)
+                self.probe(&mut retired.scope(tree(core)), width)
             });
             if let std::ops::ControlFlow::Break(target) = step {
                 return target;

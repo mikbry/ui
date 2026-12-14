@@ -3946,7 +3946,7 @@ impl WgpuApp {
             if !self.sidebar_allows(core.borrow().tree(), gap.area) {
                 continue;
             }
-            let next = gap.next_retained(&core, width);
+            let next = gap.next_retained(&core, width, |core| core.tree_mut());
             let Some(mut target) = next else { continue };
             // A probe destructor can remove the collection before we park it.
             if core.borrow().tree().windowed_rows(gap.area).is_none() {
@@ -3962,7 +3962,7 @@ impl WgpuApp {
                         break Some(id);
                     }
                 }
-                let next = gap.next_retained(&core, width);
+                let next = gap.next_retained(&core, width, |core| core.tree_mut());
                 let Some(next) = next else {
                     self.scroll_offsets = original_offsets;
                     self.rebuild_scene_from_tree();

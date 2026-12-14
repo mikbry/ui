@@ -4,7 +4,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use mikui_console::components::{materialize_windowed_page, ScrollWindow};
+use mikui_console::components::{materialize_windowed_page_scoped, ScrollWindow};
 use mikui_core::components::{
     Button, Component, Empty, LowerToTree, Mikui, ScrollArea, Tabs, Text,
 };
@@ -30,7 +30,13 @@ impl Drop for ReadOwner {
 
 #[test]
 fn retained_rows_release_after_rollback_success_and_eviction() {
-    for console in [false, true] {
+    enum Sync {
+        Rows,
+        Page,
+        NestedRows,
+        NestedPage,
+    }
+    for sync_kind in [Sync::Rows, Sync::Page, Sync::NestedRows, Sync::NestedPage] {
         let (tree, registry) = Mikui::new().into_parts();
         let root = tree.root();
         let owner = Rc::new(RefCell::new(tree));
@@ -60,16 +66,18 @@ fn retained_rows_release_after_rollback_success_and_eviction() {
         let sync = || {
             Retired::with_borrow(&owner, |tree, retired| {
                 let mut scope = retired.scope(tree);
-                if console {
-                    materialize_windowed_page(
-                        &mut scope,
-                        &ScrollWindow {
-                            page_lines: 1,
-                            ..Default::default()
-                        },
-                    )
-                } else {
-                    scope.sync_windowed_rows(area, 0..1)
+                let scroll = ScrollWindow {
+                    page_lines: 1,
+                    ..Default::default()
+                };
+                match sync_kind {
+                    Sync::Rows => scope.sync_windowed_rows(area, 0..1),
+                    Sync::Page => materialize_windowed_page_scoped(&mut scope, &scroll),
+                    // A legacy helper may receive a deref-coerced scoped tree.
+                    Sync::NestedRows => AppTree::sync_windowed_rows(&mut scope, area, 0..1),
+                    Sync::NestedPage => {
+                        mikui_console::components::materialize_windowed_page(&mut scope, &scroll)
+                    }
                 }
             })
         };
@@ -100,6 +108,8 @@ fn materialization_stops_at_the_first_failed_collection() {
         page_lines: 1,
         ..Default::default()
     };
-    assert!(materialize_windowed_page(&mut retired.scope(core.tree_mut()), &scroll).is_err());
+    assert!(
+        materialize_windowed_page_scoped(&mut retired.scope(core.tree_mut()), &scroll).is_err()
+    );
     assert_eq!(calls.get(), 0);
 }
