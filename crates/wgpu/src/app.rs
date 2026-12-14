@@ -108,6 +108,17 @@ struct TextFieldPreedit {
     visible: bool,
 }
 
+/// A physical left press can outlive its hit target, or be blocked before
+/// arming one. Only a cancelled press owns an otherwise inert release.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default, PartialEq, Eq)]
+enum LeftPress {
+    #[default]
+    Idle,
+    Active,
+    Cancelled,
+}
+
 /// One `"hover_card_trigger"`'s open/close bookkeeping in [`WgpuApp::
 /// hover_card_anchors`] — see that field's own doc for the map.
 #[cfg(not(target_arch = "wasm32"))]
@@ -229,6 +240,8 @@ pub struct WgpuApp {
     walk_cache: WalkCache,
     #[cfg(not(target_arch = "wasm32"))]
     pointer: PointerState,
+    #[cfg(not(target_arch = "wasm32"))]
+    left_press: LeftPress,
     /// True until the freshly-created window has produced its first
     /// successfully-`Drawn` frame. While set, a `Skipped` render outcome
     /// (surface not yet ready) reschedules another redraw instead of
@@ -411,8 +424,6 @@ pub struct WgpuApp {
     alt_held: bool,
     #[cfg(not(target_arch = "wasm32"))]
     sidebar: Option<crate::sidebar::MountedSidebar>,
-    #[cfg(not(target_arch = "wasm32"))]
-    sidebar_swallow_release: bool,
     /// Live scroll offset per `ScrollArea` node (#328), in logical pixels
     /// down from the top. `NodeId`s are stable across frames (the tree
     /// persists; frames re-render a dirty tree rather than rebuilding it
@@ -925,6 +936,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             pointer: PointerState::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            left_press: LeftPress::Idle,
+            #[cfg(not(target_arch = "wasm32"))]
             first_paint_pending: true,
             #[cfg(not(target_arch = "wasm32"))]
             first_paint_skip_retries: FIRST_PAINT_MAX_SKIP_RETRIES,
@@ -966,8 +979,6 @@ impl WgpuApp {
             alt_held: false,
             #[cfg(not(target_arch = "wasm32"))]
             sidebar: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            sidebar_swallow_release: false,
             #[cfg(not(target_arch = "wasm32"))]
             scroll_offsets: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -3324,6 +3335,22 @@ impl WgpuApp {
         order
     }
 
+    /// Cancel held input when focus or modal ownership changes. A delayed
+    /// release must not run click-miss handling against the new focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cancel_pending_gestures(&mut self) -> bool {
+        if self.left_press == LeftPress::Active {
+            self.left_press = LeftPress::Cancelled;
+        }
+        self.pointer.cancel();
+        self.text_field_drag = None;
+        self.text_field_click_gesture = None;
+        self.key_pressed_button = None;
+        let scroll_ended = self.end_scroll_thumb_drag();
+        let slider_ended = self.end_slider_drag();
+        self.update_armed_node() || scroll_ended || slider_ended
+    }
+
     /// Apply a real `Escape` `KeyDown` — user-driven cancel. Clears the
     /// mouse's armed slot without firing, blurs any focused text field
     /// (#312), ends an in-progress scrollbar drag (#335), and (#588)
@@ -3347,33 +3374,7 @@ impl WgpuApp {
         {
             return true;
         }
-        self.pointer.cancel();
-        // #446: Escape is a cancel for an in-progress `TextField`
-        // drag-selection too, same as the scrollbar-thumb drag just below.
-        self.text_field_drag = None;
-        // #571 follow-up: and for an in-progress word-/select-all-click
-        // gesture — `blur_focused_text_field` below already blurs the
-        // field itself, but without also clearing this, the *next*
-        // `MouseInput::Released` would still see `text_field_click_gesture`
-        // pointing at it and wrongly re-focus the field Escape just
-        // blurred.
-        self.text_field_click_gesture = None;
-        // #588: and for an in-progress keyboard Enter/Space activation
-        // press on a focused `Button` — same user-driven cancel as the
-        // mouse's armed slot just below, so a held key that's then
-        // Escaped out of never fires on whatever `KeyUp` eventually
-        // arrives.
-        self.key_pressed_button = None;
-        // #366: `cancel` also clears the armed slot — repaint a mid-press
-        // button back to idle on Escape, too. One call covers both: the
-        // mouse's `pointer.cancel()` above and the `key_pressed_button`
-        // clear just above both feed the same merge in
-        // `update_armed_node`.
-        let armed_changed = self.update_armed_node();
-        let drag_ended = self.end_scroll_thumb_drag();
-        // #580/#598: Escape also cancels an in-progress `Slider` drag,
-        // same as the scrollbar-thumb drag just above.
-        let slider_drag_ended = self.end_slider_drag();
+        let gestures_cancelled = self.cancel_pending_gestures();
         // #581 review round 3: Escape also closes a focused, open
         // `"select"` without committing its highlight — the one key
         // `apply_custom_control_key_down` deliberately leaves to this
@@ -3421,9 +3422,7 @@ impl WgpuApp {
         let alert_dialog_closed = self.close_all_open_alert_dialogs();
         self.blur_focused_text_field()
             || select_closed
-            || drag_ended
-            || slider_drag_ended
-            || armed_changed
+            || gestures_cancelled
             || context_menu_closed
             || hover_card_closed
             || alert_dialog_closed
@@ -3564,6 +3563,7 @@ impl WgpuApp {
             node_id,
         );
         if opened {
+            self.cancel_pending_gestures();
             self.blur_focused_text_field();
             let cancel_id = {
                 let core_ref = core.borrow();
@@ -3610,6 +3610,9 @@ impl WgpuApp {
             core.borrow_mut().tree_mut(),
             trigger_id,
         );
+        if closed {
+            self.cancel_pending_gestures();
+        }
         self.focused_node = Some(trigger_id);
         closed
     }
@@ -3778,11 +3781,8 @@ impl WgpuApp {
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
     /// any, and refresh [`WgpuApp::armed_node`] to match (#588 review) —
-    /// the shared half of `Escape`'s and a lost window focus's own
-    /// cancellation, so a held key that's then interrupted by either never
-    /// fires on whatever `KeyUp` eventually arrives, and the pressed
-    /// visual doesn't linger. Returns `true` if a press was actually
-    /// cancelled.
+    /// so a later `KeyUp` cannot fire it. Returns `true` if a press was
+    /// actually cancelled.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_pending_activation_key(&mut self) -> bool {
         if self.key_pressed_button.take().is_none() {
@@ -5249,7 +5249,8 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
         let key_cancelled = self.cancel_pending_activation_key();
-        self.sidebar_swallow_release = false;
+        // A fresh press supersedes a release lost while unfocused.
+        self.left_press = LeftPress::Active;
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
@@ -5258,10 +5259,9 @@ impl WgpuApp {
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             // Cancelling a held activation key still needs to repaint
             // the button without its pressed chrome.
-            return key_cancelled;
+            return self.cancel_pending_gestures() || key_cancelled;
         }
-        self.sidebar_swallow_release = self.sidebar_outside(cursor);
-        if self.sidebar_swallow_release {
+        if self.sidebar_outside(cursor) {
             return self.close_sidebar_modal() || key_cancelled;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
@@ -5439,37 +5439,13 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
-        if std::mem::take(&mut self.sidebar_swallow_release) {
+        // Retire the press before dispatch: this release may itself toggle
+        // the Sidebar or dismiss a dialog and cancel pending gestures.
+        if std::mem::take(&mut self.left_press) == LeftPress::Cancelled {
             return false;
         }
-        // #672 round 3 review (adversarial self-review, same class as
-        // finding #3): mirrors `handle_mouse_press`'s own gate exactly
-        // — a release matching a press this same gate already
-        // swallowed must stay just as inert, or it falls through to
-        // the ordinary click-miss path below and wipes `focused_node`
-        // off Cancel/Action via `sync_focused_node_on_click(None)`
-        // (which treats "nothing armed" exactly like any other miss).
-        // No `AlertDialog` content ever contains a `TextField` (see its
-        // own "no nested interactive surfaces" scope decision), so
-        // gating before the text-field-drag captures just below can
-        // never cut off a legitimate drag-release-outside-the-dialog
-        // completion.
-        //
-        // Review (request-changes): this early return used to leave
-        // `self.pointer`'s own armed slot untouched — a press that
-        // legitimately armed Cancel/Action *inside* the dialog, then
-        // dragged outside before releasing, left that node still armed
-        // (`handle_mouse_press`'s matching gate never re-arms anything
-        // for a press outside, so nothing else ever clears it either).
-        // A later release landing back on that same button — even one
-        // whose own press was itself swallowed by this same gate —
-        // would then see `PointerState::on_release` compare against a
-        // stale armed node and wrongly fire it. `PointerState::cancel`
-        // clears the slot without firing, the same call `Escape`/
-        // `CursorLeft` already make; `update_armed_node`'s own
-        // `bool` return (whether the pressed visual needs to clear)
-        // replaces the unconditional `false` so that redraw still
-        // happens when needed.
+        // A press accepted on Cancel/Action can still drag outside the
+        // dialog. Clear its arm without firing or changing modal focus.
         if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
             self.pointer.cancel();
             return self.update_armed_node();
@@ -7277,7 +7253,7 @@ impl ApplicationHandler for WgpuApp {
                 // unfocused). Without this, a button the user was mid-hold
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
-                if self.cancel_pending_activation_key() || had_preedit {
+                if self.cancel_pending_gestures() || had_preedit {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -13209,7 +13185,7 @@ mod tests {
         assert_eq!(app.armed_node, Some(button_id));
 
         assert!(
-            app.cancel_pending_activation_key(),
+            app.cancel_pending_gestures(),
             "losing focus mid-hold must report a change — the pressed visual unarms"
         );
         assert!(app.key_pressed_button.is_none());

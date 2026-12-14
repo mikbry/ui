@@ -17,7 +17,7 @@ impl WgpuApp {
             .is_some_and(|sidebar| core.borrow().tree().get(sidebar.panel).is_none());
         if removed {
             self.sidebar = None;
-            self.cancel_sidebar_gestures();
+            self.cancel_pending_gestures();
             let stale_focus = self
                 .focused_node
                 .is_some_and(|id| core.borrow().tree().get(id).is_none());
@@ -73,7 +73,7 @@ impl WgpuApp {
         } else {
             None
         };
-        self.cancel_sidebar_gestures();
+        self.cancel_pending_gestures();
         if let Some(target) = target {
             self.focus_sidebar_button(target);
         }
@@ -150,23 +150,11 @@ impl WgpuApp {
                 None
             }
         };
-        self.cancel_sidebar_gestures();
+        self.cancel_pending_gestures();
         if let Some(target) = target {
             self.focus_sidebar_button(target);
         }
         true
-    }
-
-    fn cancel_sidebar_gestures(&mut self) {
-        // Consume the release of an armed press so a click miss cannot clear restored focus.
-        self.sidebar_swallow_release |= self.pointer.armed().is_some();
-        self.pointer.cancel();
-        self.text_field_drag = None;
-        self.text_field_click_gesture = None;
-        self.end_scroll_thumb_drag();
-        self.end_slider_drag();
-        self.cancel_pending_activation_key();
-        self.update_armed_node();
     }
 
     pub(super) fn focus_sidebar_button(&mut self, id: NodeId) {
@@ -626,6 +614,142 @@ mod tests {
         click(&mut app, background);
         assert_eq!(background_calls.get(), 1);
         assert_eq!(app.focused_node, None);
+    }
+
+    #[test]
+    fn resize_to_closed_drawer_consumes_a_press_blocked_by_the_alert_dialog() {
+        let Fixture {
+            mut app,
+            trigger,
+            alert,
+            background,
+            background_calls,
+            cancel_calls,
+            action_calls,
+            ..
+        } = fixture_with_navigation(SidebarSide::Left, 768.0, true, false, true);
+        click(&mut app, alert);
+        let point = rect(&app, background).unwrap().center();
+        assert!(!app.mouse_input_allowed_given_open_alert_dialog(point));
+        assert!(!app.handle_mouse_press(point, Instant::now()));
+        assert_eq!(app.pointer.armed(), None);
+
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        assert!(!app.has_open_alert_dialog());
+        assert_eq!(app.focused_node, Some(trigger));
+
+        let needs_redraw = app.handle_mouse_release(point);
+        assert_eq!(app.focused_node, Some(trigger));
+        assert!(!needs_redraw);
+        assert_eq!(cancel_calls.get(), 0);
+        assert_eq!(action_calls.get(), 0);
+        assert_eq!(background_calls.get(), 0);
+
+        click(&mut app, background);
+        assert_eq!(background_calls.get(), 1);
+        assert_eq!(app.focused_node, None);
+    }
+
+    #[test]
+    fn focus_loss_cancels_only_the_held_press_even_if_its_release_is_lost() {
+        let Fixture {
+            mut app,
+            trigger,
+            background,
+            background_calls,
+            ..
+        } = fixture(SidebarSide::Left, 768.0, true);
+        app.set_focused_node(Some(trigger));
+        let point = rect(&app, background).unwrap().center();
+        assert!(app.handle_mouse_press(point, Instant::now()));
+        assert!(app.cancel_pending_gestures());
+        assert_eq!(app.pointer.armed(), None);
+        assert_eq!(app.armed_node, None);
+        assert!(!app.handle_mouse_release(point));
+        assert_eq!(app.focused_node, Some(trigger));
+        assert_eq!(background_calls.get(), 0);
+
+        // A release outside the window may never arrive.
+        assert!(app.handle_mouse_press(point, Instant::now()));
+        assert!(app.cancel_pending_gestures());
+        click(&mut app, background);
+        assert_eq!(background_calls.get(), 1);
+        assert_eq!(app.focused_node, None);
+    }
+
+    #[test]
+    fn resize_after_cursor_exit_owns_exactly_one_release() {
+        let Fixture {
+            mut app,
+            trigger,
+            nav,
+            nav_calls,
+            ..
+        } = fixture(SidebarSide::Left, 768.0, true);
+        app.set_focused_node(Some(nav));
+        let point = rect(&app, nav).unwrap().center();
+        assert!(app.handle_mouse_press(point, Instant::now()));
+        app.handle_cursor_left();
+        assert_eq!(app.pointer.armed(), None);
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        app.resize_scene_viewport(Size::new(768.0, 420.0));
+        assert!(!app.handle_mouse_release(point));
+        assert_eq!(app.focused_node, Some(trigger));
+        assert_eq!(nav_calls.get(), 0);
+
+        // With no press pending, a breakpoint change must leave normal
+        // click-miss handling alone.
+        app.resize_scene_viewport(Size::new(767.0, 420.0));
+        assert!(app.handle_mouse_release(point));
+        assert_eq!(app.focused_node, None);
+    }
+
+    #[test]
+    fn keyboard_dialog_transitions_cancel_held_mouse_presses() {
+        let Fixture {
+            mut app,
+            alert,
+            background,
+            background_calls,
+            action_calls,
+            cancel_calls,
+            ..
+        } = fixture_with_navigation(SidebarSide::Left, 768.0, true, false, true);
+        let point = rect(&app, background).unwrap().center();
+        assert!(app.handle_mouse_press(point, Instant::now()));
+        app.set_focused_node(Some(alert));
+        assert!(app.apply_focused_alert_dialog_key(PhysicalKey::Code(KeyCode::Enter)));
+        app.rebuild_scene_from_tree();
+        let (cancel, action) = {
+            let core = app.core().unwrap().borrow();
+            (
+                alert_dialog::cancel_button_id(core.tree(), alert).unwrap(),
+                alert_dialog::action_button_id(core.tree(), alert).unwrap(),
+            )
+        };
+        let point = rect(&app, action).unwrap().center();
+        assert!(!app.handle_mouse_release(point));
+        assert_eq!(app.focused_node, Some(cancel));
+        assert_eq!(background_calls.get(), 0);
+
+        assert!(app.handle_mouse_press(point, Instant::now()));
+        // The pointer still owns the pressed visual, so key-down alone
+        // needs no repaint. Key-up activates the focused Cancel button.
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert_eq!(
+            app.route_activation_key(enter, true, false, false),
+            Some(false)
+        );
+        assert_eq!(
+            app.route_activation_key(enter, false, false, false),
+            Some(true)
+        );
+        app.rebuild_scene_from_tree();
+        assert!(!app.has_open_alert_dialog());
+        assert!(!app.handle_mouse_release(point));
+        assert_eq!(app.focused_node, Some(alert));
+        assert_eq!(cancel_calls.get(), 1);
+        assert_eq!(action_calls.get(), 0);
     }
 
     #[test]
