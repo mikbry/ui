@@ -366,6 +366,7 @@ Experience Mik/ui across different platforms and languages:
 
 ```bash
 cargo run -p components -- button
+cargo run -p components -- input-group
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- toast
@@ -391,6 +392,7 @@ showcase. The `--data-table` shortcut opens the same preview directly.
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --input-group
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

@@ -1,4 +1,6 @@
 pub mod data_table;
+mod input_group;
+pub use input_group::input_groups;
 #[cfg(any(feature = "web", feature = "console"))]
 mod menubar;
 
@@ -281,6 +283,17 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                         .invalid(true)
                                                 )
                                         )
+                                )
+                                .child(
+                                    Card::new()
+                                        .class("p-6")
+                                        .child(Text::new("Input Group").variant(TextVariant::Heading2))
+                                        .child(input_groups(|name| {
+                                            #[cfg(feature = "web")]
+                                            web_sys::console::log_1(&format!("Input Group: {name}").into());
+                                            #[cfg(not(feature = "web"))]
+                                            println!("Input Group: {name}");
+                                        }))
                                 )
                                 .child(
                                     // Image showcase section (#196) — the second
