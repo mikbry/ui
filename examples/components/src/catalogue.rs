@@ -86,6 +86,11 @@ static GROUPS: &[Group] = &[
                 label: "Data Table",
                 preview: Preview::DataTable,
             },
+            Entry {
+                id: "kbd",
+                label: "Kbd",
+                preview: Preview::Recipe(showcase_common::kbd::recipe),
+            },
         ],
     },
     Group {
@@ -415,6 +420,88 @@ mod tests {
             .select(&mut app, find("menubar").unwrap())
             .unwrap();
         assert_eq!(dropped.get(), 1);
+    }
+
+    #[test]
+    fn kbd_preview_keeps_all_legends_in_view_and_out_of_focus_order() {
+        use mikui_wgpu::{Primitive, TextAlign};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
+
+        for (width, height) in [(360, 600), (1024, 600), (320, 480), (900, 240)] {
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            let menu = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == catalogue.navigation[0].1)
+                .unwrap()
+                .clip_rect
+                .expect("navigation clip");
+            let nodes: Vec<_> = app
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .nodes()
+                .filter_map(|node| match &node.kind {
+                    mikui_runtime::NodeKind::Custom { type_name, .. }
+                        if matches!(type_name.as_str(), "kbd" | "kbd_group") =>
+                    {
+                        Some(node.id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(nodes.len(), 3);
+            for id in nodes {
+                assert!(!app.hit_test_entries().iter().any(|hit| hit.node == id));
+                assert!(!app.focus_node(id));
+            }
+
+            let expected = ["Enter", "⌘", "⇧", "⌥", "⌃", "Ctrl", "+", "B"];
+            let scene = app.scene();
+            let mut labels = Vec::new();
+            for (index, primitive) in scene.primitives.iter().enumerate() {
+                let Primitive::Text(text) = primitive else {
+                    continue;
+                };
+                if !expected.contains(&text.content.as_str()) {
+                    continue;
+                }
+                labels.push(text.content.as_str());
+                let rect = text.rect;
+                assert!(
+                    rect.origin.x >= 0.0
+                        && rect.origin.y >= 0.0
+                        && rect.width_end() <= width as f32
+                        && rect.height_end() <= height as f32
+                        && if width < 640 {
+                            rect.origin.y >= menu.height_end()
+                        } else {
+                            rect.origin.x >= menu.width_end()
+                        },
+                    "{text:?} outside preview at {width}×{height}, menu {menu:?}"
+                );
+                assert_eq!(text.style.align, TextAlign::Center);
+                if text.content == "+" {
+                    assert!(matches!(scene.primitives[index - 1], Primitive::Text(_)));
+                    continue;
+                }
+                assert!(rect.size.width >= 20.0);
+                assert_eq!(text.style.color, app.theme().tokens.muted_foreground);
+                let fill = match &scene.primitives[index - 1] {
+                    Primitive::Quad(q) => q.fill,
+                    #[cfg(feature = "slug")]
+                    Primitive::VectorPath(path) => path.fill_color.unwrap(),
+                    other => panic!("missing keycap before {text:?}: {other:?}"),
+                };
+                assert_eq!(fill, app.theme().tokens.muted);
+            }
+            assert_eq!(labels, expected);
+            app.toggle_theme();
+        }
     }
 
     #[test]

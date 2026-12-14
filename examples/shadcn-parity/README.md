@@ -114,7 +114,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, button-group, chart, direction, field, form, input-group, item, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
@@ -238,6 +239,42 @@ Qualifications and evidence:
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
 
+### Kbd recipe
+
+The [shared example](../showcase-common/src/kbd.rs) adds a single Enter key
+to the [pinned chords](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/kbd-demo.tsx).
+Following the [registry component](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/kbd.tsx),
+`KbdGroup::new().key("Ctrl").key("B").separator("+")` places the plus
+between caps. A literal `.key("+")` puts it inside a cap. Labels are static
+text and never register shortcuts.
+
+- **Native WGPU** — choose **Data display → Kbd**. Both Slug and bitmap
+  measure each label and center it on a muted cap. The bitmap font includes
+  ⌘, ⇧, ⌥ and ⌃ for faces missing those glyphs.
+- **DOM** — choose **Components → Kbd**. A group is a `kbd` containing
+  individual `kbd` elements with an optional plain separator. Tab skips
+  them. The opt-in WebGPU canvas has no separate verification here.
+- **Console** — choose **Data display → Kbd** or run the direct preview.
+  Brackets identify caps and a plus separates adjacent keys by default.
+  An ellipsis replaces keys that don't fit. Press Esc or q to leave the preview.
+
+Run the following checks after building the [web showcase](../web-showcase/README.md).
+The native tests check the key labels below the menu at 320 and 360 logical
+pixels wide and beside it at 1024×600 and 900×240.
+The PTY test resizes both launch paths from 100 columns down to one and
+back through the 22-column boundary where the full chord fits.
+
+```sh
+cargo run -p components -- kbd
+cargo test --locked -p components
+cargo test --locked -p components --no-default-features
+cargo run --locked -p components -- --window-smoke kbd
+cargo run --locked -p components --no-default-features -- --window-smoke kbd
+cargo build --locked -p console-showcase
+python3 crates/console/tests/kbd_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --kbd
+```
+
 ### Data Table recipe
 
 The [shared payments example](../showcase-common/src/data_table.rs) uses the
@@ -292,10 +329,11 @@ Open **Feedback → Empty** in the native catalogue, or use
 `cargo run -p components -- empty`. The catalogue tests check both buttons
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
-Console, Tab leaves the Menubar on **Data Table** and Down moves to
-**New project**. At 80×24, use Page Down once for **New project** and
-again for **Import**. The Console test also checks both buttons at 30 columns. The
-Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
+Console, Tab leaves the Menubar on **Data Table**. Press Down to reach
+**Kbd**, then Down again to reach **New project**. At 80×24, press Page Down
+twice from the first page to reach both actions. The Console test also checks
+both buttons at 30 columns and paging between them at 80×18.
+The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
 Canvas shares the underlying primitives but has no dedicated Empty input
 or visual comparison here.
 

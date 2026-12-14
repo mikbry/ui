@@ -13,10 +13,10 @@ def empty(session):
                    "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
     session.resize(30, 48, "No projects", "Create or import a project.",
                    "Personal workspace", "[ New project ]", "[ Import ]")
-    # Tab leaves the Menubar on the Data Table launcher. The next control
-    # is New project, skipping the static Empty content.
+    # Pass both Data display launchers and skip the static Empty content.
     step(session, b"\x1b[B", "[> File]")
     step(session, b"\t", "[File]", "[ Data Table ]")
+    step(session, b"\x1b[B", "[ Kbd ]")
     step(session, b"\x1b[B", "[ New project ]")
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 1
@@ -25,9 +25,17 @@ def empty(session):
     assert session.transcript.count(b"Empty: Import") == 1
     step(session, b"\x1b[A\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 2
-    # At ordinary terminal height the two actions straddle a page break.
-    session.resize(80, 24, "[ Data Table ]", absent=("[ New project ]", "[ Import ]"))
-    step(session, b"\x1b[6~", "No results", "No projects", "[ New project ]", absent=("[ Import ]",))
+    # At ordinary terminal height a page of static content precedes both actions.
+    actions = ("[ New project ]", "[ Import ]")
+    session.resize(80, 24, "[ Data Table ]", "[ Kbd ]", absent=actions)
+    step(session, b"\x1b[6~", "No results", "No projects", absent=actions)
+    step(session, b"\x1b[6~", *actions)
+    step(session, b"\x1b[5~", "No results", absent=actions)
+    step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
+    # At 18 rows the actions straddle a page break.
+    session.resize(80, 18, "[File]", absent=actions)
+    step(session, b"\x1b[6~", "[ Kbd ]", "No results", absent=actions)
+    step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3
     step(session, b"\x1b[6~", "[ Import ]", absent=("[ New project ]",))

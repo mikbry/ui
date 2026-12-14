@@ -1,26 +1,9 @@
-use std::{cell::RefCell, rc::Rc};
-
+use super::render;
 use mikui::TableSort;
-use mikui_web::{
-    document,
-    render::{dispose_windowed_collections, render_tree},
-    WebRendererRegistry,
-};
+use mikui_web::{document, render::dispose_windowed_collections};
 use showcase_common::data_table::{CoreMikui, Payments, Projection};
 use wasm_bindgen::{prelude::*, JsCast};
 use web_sys::{Element, Event, HtmlElement, HtmlInputElement};
-
-fn render(core: CoreMikui) -> Result<Element, JsValue> {
-    let owner = Rc::new(RefCell::new(core.into_parts().0));
-    let tree = owner.borrow();
-    render_tree(
-        &tree,
-        &document(),
-        &WebRendererRegistry::with_defaults(),
-        "",
-        &owner,
-    )
-}
 
 fn find(root: &Element, selector: &str) -> Result<Element, JsValue> {
     root.query_selector(selector)?
