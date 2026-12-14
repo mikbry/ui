@@ -56,7 +56,7 @@ oracle and its `TARGET_FORMAT` are unchanged; no goldens are regenerated.
 
 ## Measured result
 
-[Machine-readable evidence](opaque-msaa-results.json) contains all 32 storage
+[Machine-readable evidence](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/opaque-msaa-results.json) contains all 32 storage
 records, raw/display probes, five-row halo profiles, full-frame differences,
 raw/display SHA-256 hashes, adapter/driver metadata and the fixture source
 hash. The comparisons use identical scenes and authored colors for baseline

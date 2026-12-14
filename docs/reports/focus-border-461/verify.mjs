@@ -1,10 +1,17 @@
 // Verify the captured compositor samples, rather than nominal timer delays.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
-const read = async (path) => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'));
-const before = await read('../focus-ring-461/measurements.json');
-const after = await read('./measurements.json');
+// Compare with #706 even when the current checkout already has the border fix.
+const root = new URL('../../../', import.meta.url);
+const baseline = '8a7ceaa0e065757a9819a13d22aca1b35e5fa881:docs/reports/focus-ring-461/measurements.json';
+const before = JSON.parse(execFileSync('git', ['show', baseline], { cwd: root, encoding: 'utf8' }));
+const capture = process.env.FOCUS_CAPTURE_OUT != null
+  ? resolve(process.env.FOCUS_CAPTURE_OUT, 'measurements.json')
+  : new URL('target/focus-ring-461/measurements.json', root);
+const after = JSON.parse(await readFile(capture, 'utf8'));
 assert.equal(after.results.length, 8);
 for (const record of after.results) {
   assert.equal(record.samples.length, 6, record.label);

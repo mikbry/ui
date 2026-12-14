@@ -19,7 +19,7 @@ painter, but these captures exercise browser WebGPU only.
 
 ## Measured result
 
-[`measurements.json`](measurements.json) contains 48 compositor screenshot
+[`measurements.json`](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/measurements.json) contains 48 compositor screenshot
 samples across eight conditions. All **40 focused border samples** match
 the reference endpoint: `rgb(161,161,161)` in light and `rgb(115,115,115)`
 in dark. All sampled pixels have alpha 255. Against that endpoint, the
@@ -30,10 +30,10 @@ describe the captured samples, not every frame or whole-image parity.
 
 | Condition | First canvas capture bracket (ms) | First ring / border gray | Ring / border at requested 250 ms | Contact sheets |
 | --- | ---: | ---: | ---: | --- |
-| Light, normal | 6.0–67.2 | 240 / 161 | 208 / 161 | [Canvas](webgpu-light-normal.png), [reference](shadcn-light-normal.png) |
-| Dark, normal | 3.9–65.2 | 27 / 115 | 63 / 115 | [Canvas](webgpu-dark-normal.png), [reference](shadcn-dark-normal.png) |
-| Light, reduced | 17.5–71.3 | 208 / 161 | 208 / 161 | [Canvas](webgpu-light-reduced.png), [reference](shadcn-light-reduced.png) |
-| Dark, reduced | 9.1–38.1 | 63 / 115 | 63 / 115 | [Canvas](webgpu-dark-reduced.png), [reference](shadcn-dark-reduced.png) |
+| Light, normal | 6.0–67.2 | 240 / 161 | 208 / 161 | [Canvas](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/webgpu-light-normal.png), [reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/shadcn-light-normal.png) |
+| Dark, normal | 3.9–65.2 | 27 / 115 | 63 / 115 | [Canvas](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/webgpu-dark-normal.png), [reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/shadcn-dark-normal.png) |
+| Light, reduced | 17.5–71.3 | 208 / 161 | 208 / 161 | [Canvas](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/webgpu-light-reduced.png), [reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/shadcn-light-reduced.png) |
+| Dark, reduced | 9.1–38.1 | 63 / 115 | 63 / 115 | [Canvas](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/webgpu-dark-reduced.png), [reference](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/reports/focus-border-461/shadcn-dark-reduced.png) |
 
 Normal-motion ring pixels show intermediate output: light 240, 225, 208,
 208, 208 and dark 27, 48, 62, 63, 63 across requested delays 0, 50, 100,
@@ -52,21 +52,36 @@ invalid-focus animation, hardware-GPU or cross-browser parity is claimed.
 
 ## Reproduce and verify
 
-Build the fixture with `examples/shadcn-parity/build.sh`, then run from the
-repository root using Node with global `WebSocket`:
+The verifier reads the pre-fix #706 baseline directly with `git show`.
+In a shallow clone, fetch that commit first with
+`git fetch origin 8a7ceaa0e065757a9819a13d22aca1b35e5fa881`.
+
+Follow the [parity build instructions](../../../examples/shadcn-parity/README.md#build)
+to build the WebGPU pane, CSS and reference bundle. Run these commands
+from the repository root with Node 22 or later.
 
 ```sh
 CHROME_BIN=/path/to/chromium \
 CHROME_EXTRA_ARGS='--no-sandbox --enable-unsafe-webgpu --use-angle=swiftshader --enable-unsafe-swiftshader --use-vulkan=swiftshader --enable-features=Vulkan' \
-FOCUS_CAPTURE_OUT=docs/reports/focus-border-461 \
 node examples/shadcn-parity/measure-focus-ring.mjs
 node docs/reports/focus-border-461/verify.mjs
 ```
 
+Both commands use `target/focus-ring-461/` by default. Export
+`FOCUS_CAPTURE_OUT` before both commands to use a different directory.
+To replay the archived #723 comparison without Chrome, run these commands
+from the repository root with both commits available locally.
+
+```sh
+mkdir -p target/focus-border-461
+git show fc71d809ffca950176208fe2ef78d83ee0c6d094:docs/reports/focus-border-461/measurements.json > target/focus-border-461/measurements.json
+FOCUS_CAPTURE_OUT=target/focus-border-461 node docs/reports/focus-border-461/verify.mjs
+```
+
 The verifier checks all eight conditions, all focused border samples,
 intermediate normal halos, reduced canvas endpoints, and the settled ring
-at the requested 150 ms delay. It compares with #706's existing JSON.
-It does not equate requested delays with presentation times.
+at the requested 150 ms delay. It does not equate requested delays with
+presentation times.
 
 Environment: Chromium 156.0.8078.149, Debian bookworm ARM64 container,
 SwiftShader Vulkan, DPR 1, captured viewport 1280×657. The existing CDP

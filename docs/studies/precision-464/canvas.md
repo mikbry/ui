@@ -74,11 +74,11 @@ are untouched, and raw alpha is preserved in the evidence.
 
 ## Measured pixels and encoding controls
 
-[`canvas-results.json`](canvas-results.json) contains 17 cases, complete
+[`canvas-results.json`](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/canvas-results.json) contains 17 cases, complete
 descriptor traces, adapter metadata, raw/display/compositor probes,
 five-row halo profiles, frame differences, timing observations and SHA-256
 hashes of the fixtures, built WASM, raw/display frames and screenshots.
-[`canvas-evidence/`](canvas-evidence) contains all 17 actual CDP screenshots.
+[`canvas-evidence/`](https://github.com/mikbry/ui/tree/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/canvas-evidence) contains all 17 actual CDP screenshots.
 Uncompressed `.rgba` files remain reproducible under
 `target/precision-464/canvas/`; their RGB is never CPU gamma-converted.
 BGRA copies are only channel-swizzled to RGBA.
@@ -171,6 +171,13 @@ hosting/storage decision before any production switch.
 
 ## Reproduction and validation
 
+The study runner reads the original 17 SwiftShader cases with `git show`
+at #764 (`a11084a49360a1b69e3aaee706753fc03cbe47f4`) and hashes the same
+bytes for the source ledger. Both software and hardware studies need this
+commit locally. In a shallow clone, fetch it first with
+`git fetch origin a11084a49360a1b69e3aaee706753fc03cbe47f4`.
+The [production and parity checks](production-canvas.md) run independently.
+
 From the repository root, use a Rust toolchain with the WASM target installed
 and a wasm-bindgen CLI matching Cargo.lock (0.2.130 here):
 
@@ -195,7 +202,7 @@ modeled substitutes. Output is written only after all assertions pass to
 The CLI must be on the WASM toolchain's PATH; this host's Homebrew Rust lacked
 that target, while the rustup toolchain had it installed.
 
-The [validation manifest](canvas-validation.json) records exact locked
+The [validation manifest](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/canvas-validation.json) records exact locked
 commands and outcomes, with two jobs, debug info off and incremental off:
 
 | Check | Result |

@@ -1,5 +1,18 @@
 # Near-black storage study — public #464
 
+The reports describe the revisions measured at the time. For current
+production checks, see [Readable sRGB canvas](production-canvas.md).
+Historical JSON and PNG links point to the
+[archived study](https://github.com/mikbry/ui/tree/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464).
+Run the commands in each report from the repository root. Fresh measurements
+belong under ignored `target/precision-464/`. The following example reads
+the original embedded results from Git history into that directory.
+
+```sh
+mkdir -p target/precision-464/archive
+git show 3067776141fe3ffa5cae814b86946f6a5d7d3ff4:docs/studies/precision-464/embedded-results.json > target/precision-464/archive/embedded-results.json
+```
+
 After [#806](https://github.com/mikbry/ui/pull/806), the
 [native Card consumer qualification](card.md) measures the actual spatial
 halo, independent exterior/interior samples and consumer-only tuning limits

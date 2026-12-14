@@ -16,7 +16,7 @@ WebGPU adapter requests report vendor `apple`, architecture `metal-3`, and
 `isFallbackAdapter=false`; device and description are privacy-empty.
 Browser-target CDP identifies vendor **4203 / 0x106b**, driver Apple 15.7.3,
 and `ANGLE Metal Renderer: Apple M4 Max`. WebGPU and GPU compositing are
-reported enabled. The independently collected [Dawn diagnostics](hardware-canvas-dawn.json) include
+reported enabled. The independently collected [Dawn diagnostics](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/hardware-canvas-dawn.json) include
 `<Integrated GPU> Metal backend - Apple M4 Max` and a separate CPU Vulkan
 SwiftShader adapter. Enumeration of the latter does not mean it was used:
 the selected WebGPU adapter is Apple/non-fallback in every case.
@@ -31,8 +31,9 @@ Apple identity, a reported `metal-N` architecture, non-fallback status,
 an Apple browser GPU, a Metal renderer and no selected software identity.
 Unknown or privacy-empty required identity fails rather than skips.
 
-The successful independent-host command used the real WASM mount and normal
-multiprocess installed Chrome with these additional flags only:
+Follow the [canvas build and baseline instructions](canvas.md#reproduction-and-validation)
+through the wasm-bindgen step. For the hardware run, use installed Chrome
+with the same flags as the independent host:
 
 ```sh
 REQUIRE_APPLE_METAL=1 \
@@ -41,17 +42,17 @@ CHROME_EXTRA_ARGS='--enable-unsafe-webgpu --use-angle=metal' \
   node docs/studies/precision-464/run-canvas.mjs
 ```
 
-[Results](hardware-canvas-results.json) retain the executable, complete meaningful argv (ephemeral profile path normalized),
+[Results](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/hardware-canvas-results.json) retain the executable, complete meaningful argv (ephemeral profile path normalized),
 CDP GPU diagnostics, all descriptors, source/WASM hashes, probes,
-comparisons and screenshot hashes. [Screenshots](hardware-evidence/) retain
+comparisons and screenshot hashes. [Screenshots](https://github.com/mikbry/ui/tree/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/hardware-evidence) retain
 all 25 compositor captures. Uncompressed raw/display buffers stay ignored
 under `target/precision-464/hardware-canvas/`.
 The host recorded identical input hashes before/after the run and empty
-runner stderr. [Independent verification](hardware-canvas-verification.json)
+runner stderr. [Independent verification](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/hardware-canvas-verification.json)
 rechecked every adapter/capability record and all 75 raw/display/PNG hashes.
 The final independent-host recapture used the final canvas JS, runner,
 adapter checks, Rust fixture, production canvas/present sources and built
-WASM: every measured source hash matches the current file. Earlier Dawn
+WASM. Source hashes refer to that revision. Earlier Dawn
 diagnostics remain separately attributed to their original source hashes.
 
 ## Capabilities and measured behavior
@@ -145,7 +146,7 @@ Hardware mode rejects software, disabled-GPU, single-process and in-process-GPU
 flags. Success writes `hardware-canvas/results.json`; failure exits nonzero
 and writes `failure.json`. A previous results file is removed before starting.
 
-The [validation manifest](hardware-canvas-validation.json) records the
+The [validation manifest](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/hardware-canvas-validation.json) records the
 existing preflight and all 78 supplemental checks through the shared gate:
 
 | Check | Result |
