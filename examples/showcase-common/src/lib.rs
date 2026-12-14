@@ -4,6 +4,24 @@ use mikui_core::components::{
 };
 use mikui_core::headless::{ButtonVariant, TextVariant};
 
+#[cfg(feature = "web")]
+mod combobox;
+
+fn text_field_examples() -> View {
+    let fields = View::new()
+        .class("flex flex-col gap-4")
+        .child(TextField::new("").placeholder("Email"))
+        .child(TextField::new("disabled@example.com").disabled(true))
+        .child(
+            TextField::new("not-an-email")
+                .placeholder("Email")
+                .invalid(true),
+        );
+    #[cfg(feature = "web")]
+    let fields = fields.child(combobox::example());
+    fields
+}
+
 /// A 64x64 checkerboard with a distinct color pair per quadrant
 /// (orange/blue, red/yellow, green/purple, cyan/magenta — 8px cells),
 /// generated once at `python3 -c` time (see #355) rather than shipped
@@ -240,20 +258,7 @@ pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
                                                         .class("text-sm text-muted-foreground mt-2")
                                                 )
                                         )
-                                        .child(
-                                            View::new()
-                                                .class("flex flex-col gap-4")
-                                                .child(TextField::new("").placeholder("Email"))
-                                                .child(
-                                                    TextField::new("disabled@example.com")
-                                                        .disabled(true)
-                                                )
-                                                .child(
-                                                    TextField::new("not-an-email")
-                                                        .placeholder("Email")
-                                                        .invalid(true)
-                                                )
-                                        )
+                                        .child(text_field_examples())
                                 )
                                 .child(
                                     // Image showcase section (#196) — the second

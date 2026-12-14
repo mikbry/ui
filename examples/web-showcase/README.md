@@ -29,6 +29,20 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Combobox
+
+The **Text Field** section includes a searchable **Project framework**
+Combobox. Click the field or press an arrow key to open it. Type to filter,
+use the arrow keys to browse enabled matches, and press Enter or click a
+match to select it. Escape, Tab, and outside clicks dismiss the list.
+Reopening restores the filter. The closed field shows the committed choice.
+
+The DOM integration tests use a browser and the ordinary renderer.
+
+```sh
+wasm-pack test --headless --chrome crates/web --locked --test combobox_dom
+```
+
 ## Sidebar browser check
 
 The grouped showcase includes a left workspace Sidebar and a right project

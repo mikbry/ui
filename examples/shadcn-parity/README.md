@@ -106,7 +106,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
 | hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
-| dropdown-menu, combobox, popover | Headless `Dropdown`/`Combobox`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
+| dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
+| combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
 | menubar | `MenuList` is a flat-list building block, not a Menubar | None | None | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress, sonner, toast | WGPU `progress_bar`/`toast_stack` helpers; no integrated shared builder | None | None | None | None |
@@ -131,10 +132,14 @@ Qualifications and evidence:
   inline subset is not a complete typography recipe suite. This update
   verifies merged source and test coverage; it does not claim a fresh
   backend test run or change other rows to reflect in-flight PRs.
+- **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
+  uses the headless Combobox for substring filtering, wrapping keyboard navigation,
+  disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
+  exercises the ordinary DOM renderer. Native WGPU, WebGPU canvas, console,
+  and pinned visual comparison remain open.
 - **Building blocks excluded from component coverage:** shared headless
   [Dropdown](../../crates/core/src/headless/dropdown.rs) and
-  [Combobox](../../crates/core/src/headless/combobox.rs), plus
-  [PopoverState / overlay bindings](../../crates/core/src/overlay.rs),
+  [PopoverState / overlay bindings](../../crates/core/src/overlay.rs)
   require host composition on all four backend paths. The shared
   [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
   a flat selection list; its backend renderers do not make it a Menubar.
@@ -146,8 +151,8 @@ Qualifications and evidence:
   and anchor geometry; there is no shared Tooltip builder/interaction.
   Canvas shares that registry/walker, but does not thereby integrate the
   host scene helpers into catalogue components. DOM and console likewise
-  have no integrated equivalents for these entries. Thus all nine entries
-  are `None` per backend; the helpers, headless tests and overlay
+  have no integrated equivalents for these entries. Their rows are
+  `None` per backend; the helpers, headless tests and overlay
   conformance remain evidence of reusable building blocks.
 - **Shared source and dispatch:** [builders](../../crates/core/src/components/mod.rs),
   [runtime node kinds](../../crates/runtime/src/tree.rs),
