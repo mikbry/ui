@@ -92,3 +92,19 @@ The first WASM attempt used the Homebrew compiler, which lacked the WASM
 standard library (`E0463`). Both WASM builds and strict Clippy checks then
 passed using the installed rustup toolchain and target, with the same Rust
 1.100.1 compiler version. Both attempts remain in the local evidence.
+
+## Nested Dropdown
+
+Run the grouped showcase's Dropdown selector with `--window-smoke` for
+three normal surface redraws in each text mode:
+
+```sh
+cargo run --locked -p native-showcase -- --component=dropdown --window-smoke
+cargo run --locked -p native-showcase --no-default-features --features wgpu -- --component=dropdown --window-smoke
+```
+
+The existing acceptance binary now also checks opening and dismissing
+the child with owned AppKit key objects, selecting a child leaf using
+owned pointer objects, and reading back child chrome, label, and highlight
+pixels. Its Slug run compares the same scene with bitmap text to verify
+that the Slug font is actually selected.
