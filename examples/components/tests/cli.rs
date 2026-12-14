@@ -28,7 +28,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for id in ["resizable", "data-table", "menubar", "toast"] {
+    for id in ["input-group", "resizable", "data-table", "menubar", "toast"] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{output:?}");
@@ -45,17 +45,19 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let list = String::from_utf8(output.stdout).unwrap();
     assert!(list.contains("Data display\n  badge\n  table\n  data-table\n"));
     for (group, id) in [
-        ("Actions\n", "  menubar"),
-        ("Layout\n", "  resizable"),
-        ("Feedback\n", "  toast"),
+        ("Actions", "menubar"),
+        ("Inputs", "input-group"),
+        ("Layout", "resizable"),
+        ("Feedback", "toast"),
     ] {
-        assert!(list
-            .split_once(group)
-            .unwrap()
-            .1
-            .lines()
-            .take_while(|line| line.starts_with("  "))
-            .any(|line| line == id));
+        let mut lines = list.lines().skip_while(|line| *line != group);
+        assert_eq!(lines.next(), Some(group));
+        assert!(
+            lines
+                .take_while(|line| line.starts_with("  "))
+                .any(|line| line.strip_prefix("  ") == Some(id)),
+            "missing {id} under {group}"
+        );
     }
 
     let output = run(&["not-a-component"]);
