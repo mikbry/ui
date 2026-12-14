@@ -1,16 +1,10 @@
 //! Remote Menubar actions update the live tree without writing over retained rows.
 use mikui_console::Mikui;
-use mikui_core::components::{menubar, Button};
-use mikui_runtime::TextVariant;
+use mikui_core::components::menubar;
+use mikui_runtime::{ActionId, AppTree, ButtonVariant, TextVariant};
 use serde_json::json;
 
-fn main() -> std::io::Result<()> {
-    let mut core = mikui_core::components::Mikui::new().child(Button::new("Before"));
-    let tree = core.tree_mut();
-    let status = tree
-        .push_text(tree.root(), "Opened 0", TextVariant::Body, "")
-        .unwrap();
-    let open = tree.actions_mut().register_remote();
+fn mount_bar(tree: &mut AppTree, open: ActionId) {
     tree.push_custom(
         tree.root(),
         menubar::TYPE_NAME,
@@ -24,10 +18,36 @@ fn main() -> std::io::Result<()> {
         "",
     )
     .unwrap();
+}
+
+fn main() -> std::io::Result<()> {
+    let mut core = mikui_core::components::Mikui::new();
+    let tree = core.tree_mut();
+    let late = std::env::args().any(|arg| arg == "--late-mount");
+    let mount = late.then(|| tree.actions_mut().register_remote());
+    tree.push_button(tree.root(), "Before", ButtonVariant::Primary, "", mount)
+        .unwrap();
+    let initial = if late { "Waiting" } else { "Opened 0" };
+    let status = tree
+        .push_text(tree.root(), initial, TextVariant::Body, "")
+        .unwrap();
+    let open = tree.actions_mut().register_remote();
+    if !late {
+        mount_bar(tree, open);
+    }
     // PTY failure control: unwind while the session owns mouse capture.
     let panic_on_open = std::env::args().any(|arg| arg == "--panic-on-open");
     let mut count = 0;
+    let mut mounted = !late;
     tree.actions_mut().set_remote_hook(move |tree, action| {
+        if Some(action) == mount {
+            if !mounted {
+                mount_bar(tree, open);
+                tree.set_text(status, "Opened 0");
+                mounted = true;
+            }
+            return;
+        }
         assert_eq!(action, open);
         assert!(!panic_on_open, "Menubar PTY panic control");
         count += 1;

@@ -207,13 +207,13 @@ impl Mikui {
         mut navigation: Option<menubar::NavigationReceiver>,
         input_mode: &mut InputMode,
     ) -> std::io::Result<()> {
-        // Subscribe before sampling size so a resize cannot slip between
-        // that sample and the blocking read. A bar may start clipped.
-        #[cfg(windows)]
-        if self.has_menubar() {
-            input_mode.watch_resize()?;
-        }
         loop {
+            // An action can mount the first bar while it is clipped. Subscribe
+            // before sampling size so a resize cannot race the blocking read.
+            #[cfg(windows)]
+            if !input_mode.watches_resize() && self.has_menubar() {
+                input_mode.watch_resize()?;
+            }
             let current_size = self.app.renderer().size();
             if current_size != self.app.last_terminal_size() {
                 if presenter.is_none() {

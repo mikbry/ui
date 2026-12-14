@@ -5,15 +5,33 @@
 use std::io;
 
 // Match Crossterm's raw mode (processed, line and echo input off).
-const COOKED_INPUT: u32 = 0x0001 | 0x0002 | 0x0004;
+const ENABLE_LINE_INPUT: u32 = 0x0002;
+const ENABLE_ECHO_INPUT: u32 = 0x0004;
+const COOKED_INPUT: u32 = 0x0001 | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT;
 const ENABLE_WINDOW_INPUT: u32 = 0x0008;
 const ENABLE_MOUSE_INPUT: u32 = 0x0010;
 const ENABLE_QUICK_EDIT_MODE: u32 = 0x0040;
 const ENABLE_EXTENDED_FLAGS: u32 = 0x0080;
+const ERROR_INVALID_PARAMETER: i32 = 87;
 
 pub(crate) trait ConsoleInput {
     fn mode(&self) -> io::Result<u32>;
     fn set_mode(&self, mode: u32) -> io::Result<()>;
+
+    fn restore_mode(&self, saved: u32) -> io::Result<()> {
+        // Conhost can apply echo without line input before reporting an
+        // invalid parameter. Only an exact readback confirms success.
+        let Err(error) = self.set_mode(saved) else {
+            return Ok(());
+        };
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER)
+            && saved & (ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT) == ENABLE_ECHO_INPUT
+            && self.mode().ok() == Some(saved)
+        {
+            return Ok(());
+        }
+        Err(error)
+    }
 }
 
 pub(crate) struct Capture<I: ConsoleInput> {
@@ -45,6 +63,10 @@ impl<I: ConsoleInput> Capture<I> {
         Ok(())
     }
 
+    pub(crate) fn watches_resize(&self) -> bool {
+        self.current & ENABLE_WINDOW_INPUT != 0
+    }
+
     // Resize must keep waking the blocking reader even while the bar is
     // clipped and native selection has been returned to the user.
     pub(crate) fn watch_resize(&mut self) -> io::Result<()> {
@@ -66,7 +88,7 @@ impl<I: ConsoleInput> Capture<I> {
 
     pub(crate) fn restore(&mut self) -> io::Result<()> {
         if self.active {
-            self.input.set_mode(self.original)?;
+            self.input.restore_mode(self.original)?;
             self.active = false;
         }
         Ok(())
@@ -143,7 +165,7 @@ mod win32 {
         }
         let _guard = Capture::enter_with(input.try_clone()?)?;
         for initial in modes {
-            input.set_mode(initial)?;
+            input.restore_mode(initial)?;
             let mut session = Capture::enter()?;
             session.watch_resize()?;
             session.set_mouse(true)?;
@@ -175,6 +197,7 @@ mod tests {
         writes: RefCell<Vec<u32>>,
         fail_read: Cell<bool>,
         fail_next_write: Cell<bool>,
+        omit_next_flags: Cell<u32>,
     }
 
     impl Input {
@@ -208,6 +231,7 @@ mod tests {
 
         fn set_mode(&self, mode: u32) -> io::Result<()> {
             self.writes.borrow_mut().push(mode);
+            let mode = mode & !self.omit_next_flags.replace(0);
             // Conhost retains private settings when none of the private
             // flags are supplied. A later GetConsoleMode hides them.
             self.public.set(mode & !(PRIVATE | ENABLE_EXTENDED_FLAGS));
@@ -218,7 +242,43 @@ mod tests {
             if self.fail_next_write.replace(false) {
                 return Err(io::Error::other("write"));
             }
+            // Conhost can validate the echo/line combination after applying it.
+            if mode & ENABLE_ECHO_INPUT != 0 && mode & ENABLE_LINE_INPUT == 0 {
+                return Err(io::Error::from_raw_os_error(ERROR_INVALID_PARAMETER));
+            }
             Ok(())
+        }
+    }
+
+    #[test]
+    fn echo_without_line_restores_once_when_conhost_applies_the_saved_mode() {
+        let original = ENABLE_EXTENDED_FLAGS | PRIVATE | ENABLE_ECHO_INPUT;
+        let input = Input::new(original);
+        let mut session = Capture::enter_with(&input).unwrap();
+        session.set_mouse(true).unwrap();
+        session.restore().unwrap();
+        assert_eq!((&input).mode().unwrap(), original);
+        drop(session);
+        assert_eq!(input.writes.borrow().len(), 3); // raw, mouse, restore
+    }
+
+    #[test]
+    fn mismatched_or_unreadable_restore_preserves_the_error_and_retries_on_drop() {
+        let original = ENABLE_ECHO_INPUT | VT_INPUT;
+        for fail_read in [false, true] {
+            let input = Input::new(original);
+            let mut session = Capture::enter_with(&input).unwrap();
+            // Even when echo and line match, losing another flag is a failure.
+            if !fail_read {
+                input.omit_next_flags.set(VT_INPUT);
+            }
+            input.fail_read.set(fail_read);
+            let error = session.restore().unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(ERROR_INVALID_PARAMETER));
+            input.fail_read.set(false);
+            drop(session);
+            assert_eq!(*input.writes.borrow(), [VT_INPUT, original, original]);
+            assert_eq!((&input).mode().unwrap(), original);
         }
     }
 
@@ -253,12 +313,17 @@ mod tests {
         let input = Input::new(original);
         assert!(input.resize(80, 12).is_none());
         let mut session = Capture::enter_with(&input).unwrap();
-        // Start clipped, then grow, shrink and grow without a key or click.
+        // The first frame has no bar. An update mounts one while clipped.
+        session.set_mouse(false).unwrap();
+        assert!(!session.watches_resize());
+        assert!(input.resize(80, 12).is_none());
         let clipped = ENABLE_EXTENDED_FLAGS | PRIVATE | ENABLE_WINDOW_INPUT;
         let visible = (clipped | ENABLE_MOUSE_INPUT) & !ENABLE_QUICK_EDIT_MODE;
         session.watch_resize().unwrap();
         session.set_mouse(false).unwrap();
+        assert!(session.watches_resize());
         assert_eq!((&input).mode().unwrap(), clipped);
+        // Grow, shrink and grow without a key or click.
         for rows in [12, 4, 12] {
             let Some(Event::Resize(_, height)) = input.resize(80, rows) else {
                 panic!("blocked waiting for resize");

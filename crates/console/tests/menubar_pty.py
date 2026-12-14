@@ -69,6 +69,25 @@ def unwind(binary, *args):
     print("PASS: terminal restoration after callback panic", args or "retained")
 
 
+def late_mount(binary, *args):
+    session = Session(binary, *args, "--late-mount")
+    try:
+        session.expect("Before", "Waiting", absent=("[File]",))
+        session.resize(80, 5, "Waiting")
+        step(session, b"\r", "Opened 0", absent=("[File]",))
+        assert b"\x1b[?1006h" not in session.transcript
+
+        # Only the resize should wake the reader after the mount.
+        session.resize(80, 12, "[File]", "Opened 0")
+        assert session.transcript.count(b"\x1b[?1006h") == 1
+        step(session, click(session, "File"), "[v File]", "> Open")
+        step(session, click(session, "> Open"), "[> File]", "Opened 1")
+        finish(session)
+    finally:
+        session.close()
+    print("PASS: resize alone reveals a late-mounted Menubar", args or "retained")
+
+
 def remote(binary, *args):
     session = Session(binary, *args)
     try:
@@ -160,6 +179,8 @@ if __name__ == "__main__":
     main(os.path.abspath(sys.argv[1]))
     if len(sys.argv) > 2:
         fixture = os.path.abspath(sys.argv[2])
+        late_mount(fixture)
+        late_mount(fixture, "--fresh")
         remote(fixture)
         remote(fixture, "--fresh")
         unwind(fixture)
