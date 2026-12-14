@@ -7,6 +7,7 @@ import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { classifyAdapter, requireAppleMetal } from './adapter-evidence.mjs';
+import { loadSwiftShaderBaseline } from './canvas-baseline.mjs';
 import { checkProductionCanvas } from './check-production-canvas.mjs';
 import { checkParityCanvas } from './check-parity-canvas.mjs';
 
@@ -34,6 +35,7 @@ const mimeTypes = {
 const production = process.argv.includes('--production');
 const parity = process.argv.includes('--parity');
 assert.ok(!(production && parity), 'select one canvas probe');
+const baseline = production || parity ? null : loadSwiftShaderBaseline();
 const wasmPath = parity ? '/pkg-canvas/shadcn_parity_bg.wasm' : '/pkg/precision_canvas_bg.wasm';
 const wasm = production || parity ? await readFile(files.get(wasmPath)) : null;
 const evidence = wasm ? {
@@ -68,7 +70,7 @@ let stderr = '', failure, ws, gpu, browser;
 
 let closeBrowser = () => Promise.resolve();
 const chromeArgs = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--force-color-profile=srgb', '--window-size=800,600', ...extraArgs, 'about:blank'];
-const child = spawn(chrome, chromeArgs);
+const child = spawn(chrome, chromeArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
 child.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
 child.on('error', error => { failure = error; });
 child.on('exit', (code, signal) => { failure = new Error(`Chrome exited: ${code ?? signal}\n${stderr}`); });
@@ -129,6 +131,8 @@ try {
 } finally {
   await Promise.race([closeBrowser().catch(()=>{}), new Promise(resolve=>setTimeout(resolve,1000))]);
   clearTimeout(timer); ws?.close(); child.kill('SIGKILL'); server.closeAllConnections(); server.close();
+  // Chrome helpers can inherit stderr and keep Node alive after the report is complete.
+  child.stderr.destroy();
   // Only this runner's disposable Chrome profile is removed.
   await rm(profile, { recursive: true, force: true, maxRetries: 3 });
 }
@@ -244,14 +248,13 @@ async function runStudy({send, evaluate, gpu}) {
     assert.ok(bad.displayProbes.witness[0]>view.displayProbes.witness[0]+8,'negative alters partial-alpha gray');
     comparisons.push({transparent:true,samples,presentViews:diff(plain.display,view.display),opaquePresentNegative:diff(bad.display,view.display)});
   }
-  const baseline=JSON.parse(await readFile(new URL('canvas-results.json',import.meta.url),'utf8'));
   const priorSwiftShader=rows.filter(r=>!r.transparent).map(r=>{
     const prior=baseline.rows.find(b=>b.dark===r.dark&&b.mode===r.mode&&b.samples===r.samples&&b.repeat===r.repeat);
     assert.ok(prior,'existing #764 baseline case');
     return {artifact:r.artifact,priorAdapter:prior.adapter,rawProbes:diff(Object.keys(prior.rawProbes).flatMap(k=>r.rawProbes[k]),Object.values(prior.rawProbes).flat()),displayProbes:diff(Object.keys(prior.displayProbes).flatMap(k=>r.displayProbes[k]),Object.values(prior.displayProbes).flat()),rawHashEqual:r.rawSha256===prior.rawSha256,displayHashEqual:r.displaySha256===prior.displaySha256};
   });
-  const sources={};
-  for(const path of ['docs/studies/precision-464/adapter-evidence.mjs','docs/studies/precision-464/canvas-results.json','docs/studies/precision-464/canvas.mjs','docs/studies/precision-464/run-canvas.mjs','examples/precision-canvas/src/lib.rs','crates/web/src/canvas.rs','crates/wgpu/src/render/present.wgsl','examples/precision-canvas/pkg/precision_canvas_bg.wasm']) sources[path]=hash(await readFile(new URL(path,root)));
+  const sources={ [baseline.ref]:baseline.sha256 };
+  for(const path of ['docs/studies/precision-464/adapter-evidence.mjs','docs/studies/precision-464/canvas-baseline.mjs','docs/studies/precision-464/canvas.mjs','docs/studies/precision-464/run-canvas.mjs','examples/precision-canvas/src/lib.rs','crates/web/src/canvas.rs','crates/wgpu/src/render/present.wgsl','examples/precision-canvas/pkg/precision_canvas_bg.wasm']) sources[path]=hash(await readFile(new URL(path,root)));
   const result={hardwareRequired,gpu,chrome,chromeArgs,priorSwiftShader,browser:await send('Browser.getVersion'),chromeExtraArgs:process.env.CHROME_EXTRA_ARGS??'',sources,comparisons,rows:rows.map(({display,...r})=>r)};
   await writeFile(new URL('results.json',output),JSON.stringify(result,null,2)+'\n');
   await rm(new URL('failure.json',output),{force:true});

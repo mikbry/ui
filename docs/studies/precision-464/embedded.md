@@ -81,7 +81,7 @@ new golden images. The fixture separately measures omitted output encoding,
 double output encoding, incorrect opaque-present settings on transparent
 content, and the incompatible encoded fragment lane into sRGB storage.
 
-[Machine-readable results](embedded-results.json) retain adapter identity,
+[Machine-readable results](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/embedded-results.json) retain adapter identity,
 device features/core format guarantees, each positive and negative probe,
 full-frame storage/display hashes and cross-backend deltas. Real execution:
 Apple M4 Max / Metal / IntegratedGpu (Rust 1.100.1), and Linux ARM64
@@ -171,7 +171,7 @@ source/raw/display hashes. Untouched blue and later green are exact.
 These are opaque snapshot/blur results; transparent blur adoption is still
 open. No #250 blur region or production shader/renderer changes are made.
 
-[Validation](embedded-validation.json) records the passing matrix and the
+[Validation](https://github.com/mikbry/ui/blob/3067776141fe3ffa5cae814b86946f6a5d7d3ff4/docs/studies/precision-464/embedded-validation.json) records the passing matrix and the
 existing optional GPU lint failures. Raw/display `.rgba` files and
 complete logs stay ignored under `target/precision-464/embedded/`.
 

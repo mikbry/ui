@@ -2,6 +2,7 @@
 """Validate complete #230 stage captures and summarize each lane/phase.
 
 Usage: python3 summarize.py [slug.log bitmap.log]
+By default, read logs from target/embedded-budget-230/stage-attribution/.
 Accepts extracted evidence or full Cargo logs. No third-party dependencies.
 """
 
@@ -13,6 +14,7 @@ import statistics
 import sys
 
 
+CAPTURES = Path(__file__).resolve().parents[4] / "target/embedded-budget-230/stage-attribution"
 PHASES = ("cold", "warm_before", "mutation", "warm_after")
 UNAVAILABLE = ("cpu_tessellate_ms", "cpu_pack_ms", "cpu_buffer_create_ms",
                "cpu_pass_encode_ms", "gpu_cube_ms", "gpu_frame_ms")
@@ -138,7 +140,7 @@ def summarize(header, rows):
 
 def main():
     paths = ([Path(p) for p in sys.argv[1:]] or
-             [Path(__file__).parent / f"{lane}.log" for lane in ("slug", "bitmap")])
+             [CAPTURES / f"{lane}.log" for lane in ("slug", "bitmap")])
     require(len(paths) == 2, "expected one capture per text lane")
     result = {}
     for path in paths:
@@ -150,4 +152,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:
+        guide = Path(__file__).with_name("README.md")
+        sys.exit(f"Missing capture {error.filename}. See {guide} for capture and replay commands.")
