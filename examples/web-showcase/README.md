@@ -44,8 +44,9 @@ wasm-pack test --headless --chrome crates/web --locked --test combobox_dom
 ```
 
 After building the showcase, run the closed shadow root regression from the
-repository root with Node 22+ and Chrome. It checks trusted pointer input,
-focus and dismissal when an earlier host listener stops propagation.
+repository root with Node 22+ and Chrome. It checks focus and dismissal when
+an earlier host listener stops propagation, including trusted presses at
+fractional padding edges and a synthetic field press during host capture.
 
 ```sh
 node examples/dialog-dom/check.mjs --combobox

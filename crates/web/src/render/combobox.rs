@@ -49,15 +49,27 @@ struct Projection {
     options: Vec<HtmlElement>,
     was_connected: Cell<bool>,
     outside_listener: Cell<Option<AttachedListener>>,
-    pending_press: Cell<Option<PendingPress>>,
+    trusted_press: Cell<Option<PendingPress>>,
+    synthetic_press: Cell<Option<PendingPress>>,
 }
 
 impl Projection {
+    // A host listener can dispatch a synthetic press while the trusted event
+    // is still on its way to the shadow root. Keep their routes independent.
+    fn pending_press(&self, event: &Event) -> &Cell<Option<PendingPress>> {
+        if event.is_trusted() {
+            &self.trusted_press
+        } else {
+            &self.synthetic_press
+        }
+    }
+
     fn sync(&self, snapshot: &Snapshot) -> Result<(), JsValue> {
         let model = &snapshot.model;
         let open = model.is_open();
         if !open {
-            self.pending_press.take();
+            self.trusted_press.take();
+            self.synthetic_press.take();
         }
         let value = if open {
             model.query()
@@ -198,7 +210,10 @@ impl Projection {
             let Some(this) = projection.upgrade() else {
                 return;
             };
-            this.pending_press.take();
+            this.synthetic_press.take();
+            if event.is_trusted() {
+                this.trusted_press.take();
+            }
             // render_tree returns a detached wrapper. Only a disconnect
             // after a live interaction or document press retires the listener.
             if !this.root.is_connected() {
@@ -253,7 +268,7 @@ impl Projection {
                 let Some(this) = projection.upgrade() else {
                     return;
                 };
-                this.pending_press.take();
+                this.pending_press(&event).take();
                 if inside {
                     if let Err(error) = this.capture_press(&event) {
                         web_sys::console::error_1(&error);
@@ -268,7 +283,7 @@ impl Projection {
             _host: AttachedListener::attach(&host, "pointerdown", false, route(false))?,
             fallback: self.host_fallback(&shadow, event)?,
         };
-        self.pending_press.set(Some(pending));
+        self.pending_press(event).set(Some(pending));
         Ok(())
     }
 
@@ -281,12 +296,19 @@ impl Projection {
         // Snapshot the hit here, before that listener can also change layout.
         // Synthetic events have no native hit, so only their route can decide.
         let Some(pointer) = event
-            .dyn_ref::<web_sys::MouseEvent>()
+            .dyn_ref::<web_sys::PointerEvent>()
             .filter(|pointer| pointer.is_trusted())
         else {
             return Ok(None);
         };
-        let hit = shadow.element_from_point(pointer.client_x() as f32, pointer.client_y() as f32);
+        // The stable web-sys MouseEvent getters truncate to i32. A fractional
+        // PointerEvent can land just across the edge of the shadow content.
+        let x = js_sys::Reflect::get(pointer, &"clientX".into())?.as_f64();
+        let y = js_sys::Reflect::get(pointer, &"clientY".into())?.as_f64();
+        let (Some(x), Some(y)) = (x, y) else {
+            return Ok(None);
+        };
+        let hit = shadow.element_from_point(x as f32, y as f32);
         if hit != Some(shadow.host()) {
             return Ok(None);
         }
@@ -296,7 +318,7 @@ impl Projection {
         let projection = Rc::downgrade(self);
         let dismiss = Closure::<dyn FnMut()>::new(move || {
             if let Some(this) = projection.upgrade() {
-                this.pending_press.take();
+                this.trusted_press.take();
                 if this.is_open() && this.root.contains(Some(&this.popup)) {
                     this.interact(Interaction::Dismiss);
                 }
@@ -397,7 +419,8 @@ pub(super) fn render(
         options,
         was_connected: Cell::new(false),
         outside_listener: Cell::new(None),
-        pending_press: Cell::new(None),
+        trusted_press: Cell::new(None),
+        synthetic_press: Cell::new(None),
     });
     projection.sync(&snapshot)?;
     if snapshot.disabled {

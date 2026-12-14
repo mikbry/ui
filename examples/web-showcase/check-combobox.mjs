@@ -13,16 +13,26 @@ export async function checkCombobox({ evaluate, send, origin }) {
       if (mode === 'detach') event.stopPropagation();
     }, true);
     host.addEventListener('pointerdown', event => {
+      if (mode === 'reentrant' && !event.isTrusted) {
+        window.nested = event.target === host && event.composed && !popup.hidden;
+        return;
+      }
       if (mode !== 'normal') {
         event.preventDefault();
         if (mode === 'stop') event.stopPropagation();
         else event.stopImmediatePropagation();
       }
+      window.truncatedInside = box.contains(shadow.elementFromPoint(
+        Math.trunc(event.clientX), Math.trunc(event.clientY)));
       window.observed = {
         trusted: event.isTrusted, composed: event.composed, retargeted: event.target === host,
         padding: shadow.elementFromPoint(event.clientX, event.clientY) === host,
         prevented: event.defaultPrevented, open: !popup.hidden,
       };
+      if (mode === 'reentrant') {
+        window.nested = false;
+        field.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+      }
       if (mode === 'cover') {
         // A hit test deferred until after dispatch would now find shadow content.
         window.cover = document.createElement('div');
@@ -55,11 +65,16 @@ export async function checkCombobox({ evaluate, send, origin }) {
 
   // Inspect before mouseup. A click on the input could otherwise reopen a wrongly
   // dismissed list, and a click on an option should still commit normally.
-  const press = async (target, mode, open) => {
+  const press = async (target, mode, open, edge = '') => {
     const point = await evaluate(`(() => {
       window.mode = '${mode}';
       window.observed = null;
       const r = ${target}.getBoundingClientRect();
+      if ('${edge}') {
+        const bounds = box.getBoundingClientRect();
+        return '${edge}' === 'right' ? { x: bounds.right + 0.25, y: bounds.top + 5 }
+          : { x: bounds.left + 5, y: bounds.bottom + 0.25 };
+      }
       return ${target} === host ? { x: r.x + 5, y: r.y + 5 }
         : { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`);
@@ -70,9 +85,10 @@ export async function checkCombobox({ evaluate, send, origin }) {
       trusted: true, composed: true, retargeted: true, padding: target === 'host',
       prevented: mode !== 'normal', open: true,
     });
+    if (edge) assert(await evaluate('truncatedInside'), `truncation crosses the ${edge} edge`);
     assert.deepEqual(await evaluate(`[field.getAttribute('aria-expanded'), popup.hidden,
       shadow.activeElement === field, box.isConnected]`),
-      [String(open), !open, mode !== 'detach', mode !== 'detach'], `${mode} press on ${target}`);
+      [String(open), !open, mode !== 'detach', mode !== 'detach'], `${mode} press on ${target} ${edge}`);
     await send('Input.dispatchMouseEvent', { ...args, type: 'mouseReleased' });
   };
 
@@ -97,6 +113,19 @@ export async function checkCombobox({ evaluate, send, origin }) {
     await press('field', mode, true);
     await press('host', mode, false);
   }
+  await evaluate('field.click()');
+  // The actual point hits padding, but truncating either axis hits the control.
+  await evaluate(`
+    const { right, bottom } = box.getBoundingClientRect();
+    host.style.translate = (0.125 - right % 1) + 'px ' + (0.125 - bottom % 1) + 'px';
+  `);
+  for (const edge of ['right', 'bottom']) {
+    await press('host', 'immediate', false, edge);
+    await evaluate('field.click()');
+  }
+  await evaluate("host.style.translate = ''");
+  await press('host', 'reentrant', false);
+  assert(await evaluate('nested'), 'synthetic field press reached the host during capture');
   await evaluate('field.click()');
   await press('host', 'cover', false);
   await evaluate('cover.remove(); field.click()');
