@@ -82,6 +82,12 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                         .on_select(|index| println!("Menu item {index} activated")),
                 ),
         )
+        .child(
+            View::new()
+                .class("flex flex-col gap-4 p-6")
+                .child(mikui_core::components::Text::new("Progress"))
+                .child(shadcn_parity::progress(false)),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -305,6 +311,17 @@ mod tests {
             matches!(scroll_wrapper.kind, NodeKind::ScrollArea(_)),
             "showcase_root's own ScrollArea wrapper (#570/#328)"
         );
+        let progress = app.tree().get(scroll_wrapper.children[2]).unwrap();
+        let rows = app.tree().get(progress.children[1]).unwrap();
+        assert_eq!(rows.children.len(), 3);
+        for id in &rows.children {
+            let row = app.tree().get(*id).unwrap();
+            let bar = app.tree().get(row.children[1]).unwrap();
+            assert_eq!(
+                mikui_runtime::access_semantics(bar).role,
+                mikui_runtime::AccessRole::ProgressBar
+            );
+        }
         let menu_scroll = app.tree().get(scroll_wrapper.children[1]).unwrap();
         assert!(matches!(menu_scroll.kind, NodeKind::ScrollArea(_)));
         assert_eq!(menu_scroll.class.raw(), "h-32 shrink-0");

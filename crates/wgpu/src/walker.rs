@@ -1085,6 +1085,9 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 _max_width_px,
             );
         }
+        if type_name == "progress" {
+            return crate::components::progress_bar::measure(style, _max_width_px);
+        }
         if type_name == "menu_list" {
             let menu = mikui_core::components::menu_list::model(props);
             let body = self.theme.body_style();

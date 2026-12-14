@@ -28,7 +28,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "Component preview ready: checkbox"
     );
 
-    for id in ["resizable", "data-table", "toast"] {
+    for id in ["resizable", "data-table", "progress", "toast"] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
             assert!(output.status.success(), "{output:?}");

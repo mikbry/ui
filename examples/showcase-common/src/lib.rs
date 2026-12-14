@@ -1,6 +1,7 @@
 pub mod data_table;
 #[cfg(any(feature = "web", feature = "console"))]
 mod menubar;
+mod progress;
 
 use mikui::prelude::*;
 use mikui_core::components::{
@@ -148,6 +149,14 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .with_previews(section)
+                                .child(
+                                    Card::new()
+                                        .class("p-6")
+                                        .child(Text::new("Progress")
+                                            .variant(TextVariant::Heading2)
+                                            .class("text-2xl font-semibold mb-6"))
+                                        .child(progress::rows(cfg!(feature = "console")))
+                                )
                                 .child(
                                     // Button showcase section — a real `Card` node (#270), the
                                     // first component promoted beyond `Button` per ADR 0015,
