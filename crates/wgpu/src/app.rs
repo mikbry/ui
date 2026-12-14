@@ -148,6 +148,8 @@ pub struct WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     /// Keep a cancelled navigation gesture's release from behaving like an outside click.
     navigation_pointer_press: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    alt_held: bool,
     scene: Scene,
     text_system: Arc<dyn TextSystem>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
@@ -419,8 +421,6 @@ pub struct WgpuApp {
     /// Ctrl+A select-all on a focused `TextField`.
     #[cfg(not(target_arch = "wasm32"))]
     ctrl_held: bool,
-    #[cfg(not(target_arch = "wasm32"))]
-    alt_held: bool,
     /// Live Cmd/Super-key state (#329) — macOS's Command key, read from the
     /// same `ModifiersChanged` event as `ctrl_held`. Not wired to any
     /// shortcut of its own yet (that's still a documented follow-up,
@@ -3346,21 +3346,24 @@ impl WgpuApp {
             tree: &mikui_runtime::AppTree,
             id: NodeId,
             walked: &HashSet<NodeId>,
-            owns_menubars: bool,
             out: &mut Vec<NodeId>,
         ) {
             let Some(node) = tree.get(id) else {
                 return;
             };
-            if walked.contains(&id) && crate::walker::is_keyboard_focusable(node, owns_menubars) {
+            if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
                 out.push(id);
             }
             for &child in &node.children {
-                visit(tree, child, walked, owns_menubars, out);
+                visit(tree, child, walked, out);
             }
         }
 
         let mut walked = walked;
+        if !self.owns_menubars() {
+            // An explicit renderer owns its own focus handling.
+            walked.retain(|&id| crate::walker::menubar::props(tree, id).is_none());
+        }
         for menu in self
             .navigation_menus
             .iter()
@@ -3374,7 +3377,7 @@ impl WgpuApp {
             );
         }
         let mut order = Vec::new();
-        visit(tree, tree.root(), &walked, self.owns_menubars(), &mut order);
+        visit(tree, tree.root(), &walked, &mut order);
         order
     }
 
@@ -5303,13 +5306,8 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        let key_cancelled = self.cancel_pending_activation_key();
         self.navigation_pointer_press = false;
-        let mut key_cancelled = self.cancel_pending_activation_key();
-        if self.dismiss_menubar_outside(cursor) {
-            // Refresh the hit list before routing the same press to the page.
-            self.rebuild_scene_from_tree();
-            key_cancelled = true;
-        }
         // #672 round 2: a press outside an open `AlertDialog`'s own
         // trigger-plus-content subtree cannot arm a pointer gesture — checked
         // first, ahead of even the scrollbar-thumb/`Slider` press checks
@@ -5320,15 +5318,21 @@ impl WgpuApp {
             // the button without its pressed chrome.
             return key_cancelled;
         }
+        let menubar_closed = self.dismiss_menubar_outside(cursor);
+        if menubar_closed {
+            // Refresh the hit list before routing the same press to the page.
+            self.rebuild_scene_from_tree();
+        }
+        let needs_redraw = key_cancelled || menubar_closed;
         if let Some(changed) = self.route_menubar_press(cursor) {
-            return changed || key_cancelled;
+            return changed || needs_redraw;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
         // the normal press-to-arm click gesture — it must not also arm a
         // tree node, and (matching this arm's pre-#571 behavior) triggers
         // no rebuild of its own.
         if self.begin_scroll_thumb_drag(cursor) {
-            return key_cancelled;
+            return needs_redraw;
         }
         // #580/#598: same reasoning as the scrollbar-thumb check above,
         // for a `Slider` press — it also immediately jumps the value to
@@ -5393,7 +5397,7 @@ impl WgpuApp {
         self.update_armed_node()
             || text_field_hit.is_some()
             || textarea_hit.is_some()
-            || key_cancelled
+            || needs_redraw
             || navigation_closed
     }
 

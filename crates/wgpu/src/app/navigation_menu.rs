@@ -195,7 +195,10 @@ impl WgpuApp {
     }
 
     pub(super) fn update_navigation_hover(&mut self) -> bool {
-        if self.pointer.armed().is_some() || self.key_pressed_button.is_some() {
+        if self.pointer.armed().is_some()
+            || self.key_pressed_button.is_some()
+            || self.menubars.is_open(self.focused_node)
+        {
             return false;
         }
         let Some(core) = &self.core else { return false };
@@ -230,6 +233,7 @@ impl WgpuApp {
         let mut changed = false;
         let mut cancel_pointer = false;
         let mut clear_focus = None;
+        let menubar_open = self.menubars.is_open(self.focused_node);
         for menu in &mut self.navigation_menus {
             let bounds = self
                 .layouts
@@ -245,6 +249,11 @@ impl WgpuApp {
             menu.bounds = bounds;
             let old = menu.model.open_group();
             if let Some(bounds) = bounds {
+                // Keyboard opening a Menubar need not move either focus or
+                // the pointer. Retire a hover preview and its Tab stops.
+                if menubar_open {
+                    menu.model.pointer_left();
+                }
                 menu.model
                     .set_layout(layout(bounds, menu.model.items().len()));
             } else {

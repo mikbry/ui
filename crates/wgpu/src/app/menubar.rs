@@ -102,7 +102,7 @@ impl Menubars {
         self.mounts.get(&id?)?.model.focus_target()
     }
 
-    fn is_open(&self, id: Option<NodeId>) -> bool {
+    pub(super) fn is_open(&self, id: Option<NodeId>) -> bool {
         matches!(
             self.focus(id),
             Some(MenubarFocus::Popup(_) | MenubarFocus::Item(_))

@@ -1094,7 +1094,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             return crate::components::navigation_menu::retained::measure(
                 props,
                 style,
-                _max_width_px,
+                max_width_px,
             );
         }
         if type_name == "menu_list" {
@@ -1998,7 +1998,7 @@ pub(crate) fn walk_app_tree_windowed_with_snapshot(
     )
 }
 
-pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node, owns_menubars: bool) -> bool {
+pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node) -> bool {
     match &node.kind {
         NodeKind::Button(button) => !button.disabled && button.on_press.is_some(),
         NodeKind::TextField(field) => !field.disabled,
@@ -2006,7 +2006,7 @@ pub(crate) fn is_keyboard_focusable(node: &mikui_runtime::Node, owns_menubars: b
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::menubar::TYPE_NAME =>
         {
-            owns_menubars
+            cfg!(not(target_arch = "wasm32"))
                 && mikui_core::components::menubar::model(props)
                     .active_menu()
                     .is_some()
@@ -2087,7 +2087,7 @@ fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
     {
         return false;
     }
-    is_keyboard_focusable(node, cfg!(not(target_arch = "wasm32")))
+    is_keyboard_focusable(node)
         || tree.windowed_rows(id).is_some_and(|spec| spec.count > 0)
         || node
             .children

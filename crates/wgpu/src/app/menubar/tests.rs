@@ -169,6 +169,81 @@ fn native_focus_roves_and_tab_traverses_each_bar_once() {
 }
 
 #[test]
+fn navigation_preview_and_menubar_share_focus_and_pointer_ownership() {
+    use crate::components::WgpuNavigationMenu;
+    use mikui_core::headless::{NavigationItem, NavigationLink, NavigationMenu};
+
+    let seen = Selections::default();
+    let core = Mikui::new().child(bar(0, &seen));
+    let root = core.tree().root();
+    let commands = core.tree().get(root).unwrap().children[0];
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let menu = app
+        .mount_navigation_menu(
+            root,
+            "Navigation",
+            "",
+            WgpuNavigationMenu::new(
+                NavigationMenu::new(vec![NavigationItem::Group {
+                    label: "Learn".into(),
+                    links: vec![NavigationLink::new("Documentation", "/docs")],
+                }]),
+                false,
+            ),
+            |_, _, _| panic!("unexpected navigation"),
+        )
+        .unwrap();
+    app.resize_scene_viewport(Size::new(640.0, 400.0));
+    let [learn, docs]: [NodeId; 2] = app
+        .core()
+        .unwrap()
+        .borrow()
+        .tree()
+        .get(menu)
+        .unwrap()
+        .children
+        .clone()
+        .try_into()
+        .unwrap();
+    assert_eq!(app.focus_order(), [commands, learn]);
+    tab(&mut app, false);
+    let point = app
+        .hit_tests
+        .iter()
+        .find(|hit| hit.node == learn)
+        .unwrap()
+        .rect
+        .center();
+    app.pointer
+        .update_cursor_raw(point.x.into(), point.y.into());
+    assert!(app.update_navigation_hover());
+    app.rebuild_scene_from_tree();
+    assert_eq!(app.focus_order(), [commands, learn, docs]);
+
+    // The pointer is still over Learn when the keyboard opens File.
+    assert!(key(&mut app, KeyCode::ArrowDown));
+    assert!(app.menubars.popup.is_some());
+    assert_eq!(app.focus_order(), [commands, learn]);
+    assert!(!app.update_navigation_hover());
+
+    // A single outside click both dismisses File and pins Learn.
+    click(&mut app, point);
+    assert!(app.menubars.popup.is_none());
+    assert_eq!(app.focused_node, Some(learn));
+    assert_eq!(app.focus_order(), [commands, learn, docs]);
+    let file = trigger(&app, commands, 0);
+    click(&mut app, file);
+    assert_eq!(app.focus_order(), [commands, learn]);
+    let item = row(&app, 0);
+    press(&mut app, item);
+    tab(&mut app, false);
+    release(&mut app, item);
+    assert_eq!(app.focused_node, Some(learn));
+    assert!(app.menubars.popup.is_none());
+    assert!(seen.borrow().is_empty());
+}
+
+#[test]
 fn shortcuts_synthetic_presses_and_releases_cannot_select_a_command() {
     let (mut app, ids, seen) = fixture();
     let file = trigger(&app, ids[1], 0);
