@@ -295,6 +295,7 @@ pub struct WgpuRendererRegistry {
     fallback: Option<Box<dyn WgpuRenderable>>,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
+    pub(crate) toggle_geometry: [bool; 2],
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -309,6 +310,7 @@ impl WgpuRendererRegistry {
             fallback: None,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
+            toggle_geometry: [false; 2],
             #[cfg(test)]
             probe_builtin_separator: false,
         }
@@ -332,6 +334,9 @@ impl WgpuRendererRegistry {
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
+        for kind in ["toggle_group", "toggle_button"] {
+            registry.register(crate::components::toggle_group::ToggleRenderer(kind));
+        }
         registry.register(builtins::MenuListRenderer);
         registry.register(builtins::CheckboxRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
@@ -366,6 +371,10 @@ impl WgpuRendererRegistry {
 
         let type_name = component.type_name().to_string();
         match type_name.as_str() {
+            "toggle_group" | "toggle_button" => {
+                self.toggle_geometry[usize::from(type_name == "toggle_button")] = TypeId::of::<T>()
+                    == TypeId::of::<crate::components::toggle_group::ToggleRenderer>();
+            }
             "checkbox" => {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()

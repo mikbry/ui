@@ -89,6 +89,14 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(mikui_core::components::Text::new("Progress"))
                 .child(shadcn_parity::progress(false)),
         )
+        .child(
+            View::new()
+                .class("flex flex-col gap-3 px-6 py-2")
+                .child(mikui_core::components::Text::new("Toggle"))
+                .child(showcase_common::toggles::toggle())
+                .child(mikui_core::components::Text::new("Toggle Group"))
+                .child(showcase_common::toggles::group()),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -179,6 +187,28 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
     }
 }
 
+fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mikui::WgpuSidebar {
+    let navigation = mikui_core::components::MenuList::new()
+        .class("w-full")
+        .item("Overview")
+        .item("Components")
+        .item("Settings")
+        .on_select(|index| println!("Navigation item {} activated", index + 1));
+    // Grow from zero so the fixture cannot push the scroll viewport and
+    // footer past the window when nested inside the sidebar.
+    let content = View::new()
+        .class("flex flex-col flex-1 h-0")
+        .child(showcase_root())
+        .child(
+            View::new().class("border-t px-4 py-2").child(
+                Button::new("Toggle theme")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move || theme_toggle_flag.set(true)),
+            ),
+        );
+    mikui::WgpuSidebar::new("Navigation", navigation, content)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args()
         .skip(1)
@@ -191,24 +221,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = mikui::Mikui::new()?;
-    let theme_toggle_flag = app.theme_toggle_flag();
-    let navigation = mikui_core::components::MenuList::new()
-        .class("w-full")
-        .item("Overview")
-        .item("Components")
-        .item("Settings")
-        .on_select(|index| println!("Navigation item {} activated", index + 1));
-    let content = View::new()
-        .class("flex flex-col flex-1")
-        .child(showcase_root())
-        .child(
-            View::new().class("border-t px-4 py-2").child(
-                Button::new("Toggle theme")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move || theme_toggle_flag.set(true)),
-            ),
-        );
-    let app = app.with_sidebar(mikui::WgpuSidebar::new("Navigation", navigation, content));
+    let sidebar = showcase_sidebar(app.theme_toggle_flag());
+    let app = app.with_sidebar(sidebar);
 
     #[cfg(feature = "slug")]
     let app = {
@@ -288,6 +302,39 @@ mod tests {
     use super::showcase_root;
     use mikui_core::components::Mikui as CoreMikui;
     use mikui_runtime::NodeKind;
+
+    #[test]
+    fn sidebar_page_scrolls_to_all_toggle_buttons() {
+        for (width, height) in [(360, 512), (1280, 720)] {
+            let showcase = mikui_wgpu::Mikui::new().unwrap();
+            let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
+            let mut app = showcase.with_sidebar(sidebar).into_app();
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            // The navigation fits without scrolling. The first scrollable
+            // area in document order is the outer page.
+            assert!(app
+                .scroll_area_ids()
+                .into_iter()
+                .any(|id| app.scroll_area_by(id, f32::MAX)));
+            let core = app.core().unwrap().borrow();
+            let buttons = app.hit_test_entries().iter().filter(|hit| {
+                matches!(&core.tree().get(hit.node).unwrap().kind,
+                    NodeKind::Custom { type_name, .. } if type_name == "toggle_button")
+            });
+            let mut count = 0;
+            for hit in buttons {
+                assert!(
+                    hit.rect.origin.y >= 0.0
+                        && hit.rect.origin.y + hit.rect.size.height <= height as f32,
+                    "{:?}",
+                    hit.rect
+                );
+                count += 1;
+            }
+            assert_eq!(count, 8);
+        }
+    }
 
     #[test]
     fn retained_showcase_projects_the_shared_menubar() {

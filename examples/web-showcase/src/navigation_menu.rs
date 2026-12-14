@@ -29,6 +29,8 @@ pub(super) fn mount() -> Result<(), JsValue> {
                 NavigationLink::new("Sidebar", "#sidebar-showcase"),
                 NavigationLink::new("Data Table", "#data-table-preview"),
                 NavigationLink::new("Kbd", "#kbd-preview"),
+                NavigationLink::new("Toggle", "#toggle-preview"),
+                NavigationLink::new("Toggle Group", "#toggle-group-preview"),
             ],
         },
         NavigationItem::Link(NavigationLink::new("Showcase", "#app")),

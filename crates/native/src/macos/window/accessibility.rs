@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 extern "C" {
     static NSAccessibilityButtonRole: Id;
     static NSAccessibilityCheckBoxRole: Id;
+    static NSAccessibilityRadioButtonRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
     static NSAccessibilityMenuBarRole: Id;
@@ -66,6 +67,10 @@ impl AccessibilityRole {
 pub enum AccessibilityValue {
     /// Specializes a [AccessibilityRole::Button]. `None` means mixed.
     Checkbox(Option<bool>),
+    /// A button with a persistent pressed value.
+    ToggleButton(bool),
+    /// A single-selection toggle group item.
+    Radio(bool),
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
@@ -702,7 +707,9 @@ impl<'window> AccessibilityAttachment<'window> {
         }
         if values.iter().any(|(id, value)| {
             let expected = match value {
-                AccessibilityValue::Checkbox(_) => AccessibilityRole::Button,
+                AccessibilityValue::Checkbox(_)
+                | AccessibilityValue::ToggleButton(_)
+                | AccessibilityValue::Radio(_) => AccessibilityRole::Button,
                 AccessibilityValue::TextField(_) => AccessibilityRole::StaticText,
             };
             roles.get(id) != Some(&expected)
@@ -752,7 +759,16 @@ impl<'window> AccessibilityAttachment<'window> {
                         NSAccessibilityTextFieldRole
                     }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
-                    AccessibilityRole::Button if value.is_some() => NSAccessibilityCheckBoxRole,
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::Radio(_))) =>
+                    {
+                        NSAccessibilityRadioButtonRole
+                    }
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::Checkbox(_))) =>
+                    {
+                        NSAccessibilityCheckBoxRole
+                    }
                     AccessibilityRole::Button | AccessibilityRole::Disclosure { .. } => {
                         NSAccessibilityButtonRole
                     }
@@ -762,7 +778,15 @@ impl<'window> AccessibilityAttachment<'window> {
                 if let Some(AccessibilityValue::TextField(text)) = value {
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), ns_string(text));
                 }
-                if let Some(AccessibilityValue::Checkbox(checked)) = value {
+                let checked = match value {
+                    Some(AccessibilityValue::Checkbox(checked)) => Some(*checked),
+                    Some(
+                        AccessibilityValue::ToggleButton(pressed)
+                        | AccessibilityValue::Radio(pressed),
+                    ) => Some(Some(*pressed)),
+                    _ => None,
+                };
+                if let Some(checked) = checked {
                     // AX uses numeric 0/1/2 for off/on/mixed.
                     let value: Id = send1(
                         class("NSNumber"),

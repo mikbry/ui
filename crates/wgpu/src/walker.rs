@@ -1158,6 +1158,14 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or_else(|| self.theme.slider_height());
             return Measured::new(width, height);
         }
+        if type_name == "toggle_button" {
+            let size = crate::components::toggle_group::measure(
+                props,
+                self.text_system,
+                self.text_faces().for_weight(FontWeight::Medium),
+            );
+            return Measured::new(size.width, size.height);
+        }
         if type_name == "toggle" {
             // `"toggle"` is the one `measure_custom` arm an explicit `width`
             // prop can't simply replace the whole reservation for: both
@@ -2054,6 +2062,7 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
         && matches!(
             type_name,
             "toggle"
+                | "toggle_button"
                 | "checkbox"
                 | "radio_group"
                 | "select"
@@ -3250,7 +3259,7 @@ fn walk_node_dispatch(
             // Keycaps use the medium face for every run, including separators.
             // Give the renderer the same face that measured this chord.
             let regular = ctx.slug_font_id;
-            if matches!(type_name.as_str(), "kbd" | "kbd_group") {
+            if matches!(type_name.as_str(), "kbd" | "kbd_group" | "toggle_button") {
                 ctx.slug_font_id = layout
                     .text_measure
                     .text_faces()

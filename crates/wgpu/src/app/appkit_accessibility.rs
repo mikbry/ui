@@ -89,6 +89,7 @@ impl Plan {
 enum PressRoute {
     Button(ActionId),
     Checkbox,
+    ToggleButton,
     Sidebar(ActionId),
     Navigation,
 }
@@ -97,6 +98,7 @@ enum Dispatch {
     Focus(NodeId),
     Press(LocalAction),
     CheckboxPress(NodeId),
+    TogglePress(NodeId),
     SidebarPress(NodeId),
     NavigationPress(NodeId),
     Menubar(menus::Request),
@@ -331,6 +333,7 @@ impl Published {
                 PressRoute::Button(action) => {
                     tree.actions().get(action).cloned().map(Dispatch::Press)
                 }
+                PressRoute::ToggleButton => Some(Dispatch::TogglePress(source)),
                 PressRoute::Checkbox => Some(Dispatch::CheckboxPress(source)),
                 PressRoute::Sidebar(_) => Some(Dispatch::SidebarPress(source)),
                 PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
@@ -351,6 +354,24 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             } else {
                 app.focus_tab_stop(node);
             }
+        }
+        Some(Dispatch::TogglePress(node)) => {
+            let handler = {
+                let mut app = app.borrow_mut();
+                let Some(core) = app.core().cloned() else {
+                    return false;
+                };
+                let Some(action) = mikui_core::components::toggle_group::activate(
+                    core.borrow_mut().tree_mut(),
+                    node,
+                ) else {
+                    return false;
+                };
+                app.blur_focused_text_field();
+                app.sync_focused_node_on_click(Some(node));
+                action.and_then(|id| core.borrow().tree().actions().get(id).cloned())
+            };
+            return handler.is_none_or(|handler| invoke_handler(app, handler));
         }
         Some(Dispatch::CheckboxPress(node)) => {
             let handler = {
@@ -475,6 +496,7 @@ fn is_focus_control(tree: &AppTree, walk: &WalkSnapshot, id: NodeId) -> bool {
         matches!(node.kind, NodeKind::Button(_))
             || text_field::focusable(node, walk)
             || enabled_checkbox(node)
+            || mikui_core::components::toggle_group::enabled(tree, id)
             || crate::components::navigation_menu::retained::enabled(node)
     })
 }
@@ -488,6 +510,9 @@ fn press_route(
         return None;
     }
     let node = tree.get(hit.node)?;
+    if mikui_core::components::toggle_group::enabled(tree, hit.node) && hit.action.is_none() {
+        return Some(PressRoute::ToggleButton);
+    }
     if enabled_checkbox(node) && hit.action.is_none() {
         return Some(PressRoute::Checkbox);
     }
@@ -548,6 +573,14 @@ fn native_nodes(
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
             (NodeKind::TextField(_), AccessRole::TextField) => AccessibilityRole::StaticText,
+            (_, AccessRole::Group) if props(runtime, "toggle_group").is_some() => {
+                AccessibilityRole::Group
+            }
+            (_, AccessRole::ToggleButton(_) | AccessRole::Radio(_))
+                if props(runtime, "toggle_button").is_some() =>
+            {
+                AccessibilityRole::Button
+            }
             (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
                 AccessibilityRole::Button
             }
@@ -570,9 +603,14 @@ fn native_nodes(
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
         if menu_bar
+            || props(runtime, "toggle_group").is_some()
             || matches!(
                 node.role,
-                AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::TextField
+                AccessRole::Navigation
+                    | AccessRole::Checkbox(_)
+                    | AccessRole::TextField
+                    | AccessRole::ToggleButton(_)
+                    | AccessRole::Radio(_)
             )
         {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
@@ -602,7 +640,11 @@ fn native_nodes(
             groups.insert(node.id);
         }
         let id = node.id.value();
-        if let AccessRole::Checkbox(state) = node.role {
+        if let AccessRole::ToggleButton(pressed) = node.role {
+            values.insert(id, AccessibilityValue::ToggleButton(pressed));
+        } else if let AccessRole::Radio(checked) = node.role {
+            values.insert(id, AccessibilityValue::Radio(checked));
+        } else if let AccessRole::Checkbox(state) = node.role {
             let checked = match state {
                 AccessChecked::Unchecked => Some(false),
                 AccessChecked::Checked => Some(true),
@@ -957,6 +999,47 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn toggle_group_publishes_all_items_and_dispatches_a_non_tab_stop() {
+        use mikui_core::components::{ScrollArea, Toggle, ToggleGroup, ToggleGroupItem};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-64 h-48")
+                .child(Toggle::new().label("Bold").pressed(true))
+                .child(
+                    ToggleGroup::single("Alignment")
+                        .item(ToggleGroupItem::new("L").pressed(true))
+                        .item(ToggleGroupItem::new("C").disabled(true))
+                        .item(ToggleGroupItem::new("R").aria_label("Right")),
+                ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [bold, group, left, center, right] = first.nodes.as_slice() else {
+            panic!("{:?}", first.nodes)
+        };
+        assert_eq!(
+            first.values[&bold.id],
+            AccessibilityValue::ToggleButton(true)
+        );
+        assert_eq!(group.name.as_deref(), Some("Alignment"));
+        assert_eq!(right.parent, Some(group.id));
+        assert_eq!(right.name.as_deref(), Some("Right"));
+        assert!(!center.enabled && !center.focusable && !center.pressable);
+        assert!(right.focusable && right.pressable);
+        let id = *app.borrow().focus_order().last().unwrap();
+        assert_eq!(first.published.press_routes[&id], PressRoute::ToggleButton);
+        assert!(dispatch_action(&app, Some(Dispatch::TogglePress(id))));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let after = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        assert_eq!(after.values[&left.id], AccessibilityValue::Radio(false));
+        assert_eq!(after.values[&right.id], AccessibilityValue::Radio(true));
     }
 
     #[test]

@@ -96,7 +96,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
 | slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
-| toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
+| toggle, toggle-group | [`Toggle::pressed`, `ToggleGroup`](#toggle-and-toggle-group) | Yes | Yes | Partial | Yes |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
@@ -181,11 +181,11 @@ Qualifications and evidence:
   [#662](https://github.com/mikbry/ui/pull/662) and
   [#672](https://github.com/mikbry/ui/pull/672) are merged and present here;
   the old tracker rows saying these components are absent are obsolete.
-- **Form controls:** `Toggle` supplies checked/disabled switch behavior;
-  `SegmentedSelect` supplies single selection, not the full Toggle Group
-  multiple-selection API. Native and canvas Toggle/Slider/SegmentedSelect
-  have pointer handling but are absent from their Tab-focus allowlists;
-  do not infer keyboard completeness from their shared state machines.
+- **Form controls** — `Toggle::checked` supplies switch behavior. The
+  historical comparison fixture still uses that switch and the required
+  single selection in `SegmentedSelect`. The interactive catalogue exercises
+  the separate pressed button and group recipes below. Slider and
+  SegmentedSelect still have limited native and canvas keyboard support.
   DOM Select uses a native `<select>`, rather
   than reproducing a Radix popup. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
@@ -237,6 +237,43 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Toggle and Toggle Group
+
+The pinned [Toggle](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle.tsx)
+and [Toggle Group](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle-group.tsx)
+share a pressed button recipe. The [single](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-single.tsx)
+and [multiple](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-demo.tsx)
+examples use accessible names for short legends. The [shared Mikui previews](../showcase-common/src/toggles.rs)
+use text legends for both font paths and full names in the terminal.
+
+- `Toggle::new().label("Bold").pressed(false)` creates a named button.
+  The default and `.checked(...)` retain the existing switch schema.
+- `ToggleGroup::single("Alignment")` allows zero or one checked item.
+  `ToggleGroup::multiple("Formatting")` allows independent pressed items.
+  Append `ToggleGroupItem::new("B").aria_label("Bold")` with `.item(...)`.
+  A group's `.on_change(...)` receives the activated index and new boolean
+  once. A disabled item or group rejects activation.
+- DOM uses a named group with radio buttons and `aria-checked` in single
+  mode. Standalone and multiple buttons expose `aria-pressed`. DOM and
+  native WGPU have one Tab stop per group. Arrows wrap past disabled
+  items, Home and End focus the first and last enabled items, and Enter
+  or Space commits. Console keeps Up and Down for row navigation and
+  uses Left, Right, Home and End within the group.
+- Open **Actions** in the native catalogue and Console, or **Components**
+  on the web. The native showcase also includes both previews below
+  Progress. The opt-in canvas has no dedicated interaction coverage here.
+  This entry tracks functionality, with no pixel comparison for these previews.
+
+```sh
+cargo run --locked -p components -- toggle
+cargo run --locked -p components --no-default-features -- toggle-group
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle-group
+python3 crates/console/tests/toggles_pty.py target/debug/console-showcase
+# After building examples/web-showcase
+node examples/dialog-dom/check.mjs --toggles
+```
 
 ### Kbd recipe
 

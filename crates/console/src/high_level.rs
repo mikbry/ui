@@ -403,6 +403,7 @@ impl Mikui {
                 Event::Key(key) if self.toast.key(key) => {}
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
+                Event::Key(key) if self.handle_toggle_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -467,6 +468,37 @@ impl Mikui {
         }
 
         Ok(())
+    }
+
+    fn handle_toggle_key(&mut self, key: KeyEvent) -> bool {
+        use mikui_core::{components::toggle_group, input::Key};
+        let Some(Selectable::Toggle(toggle)) = self.selectables.get(self.app.selected_index())
+        else {
+            return false;
+        };
+        let id = toggle.node;
+        if !toggle_group::enabled(self.core.tree(), id) {
+            return false;
+        }
+        let navigation = match key.code {
+            KeyCode::Enter | KeyCode::Char(' ') => return key.kind == KeyEventKind::Repeat,
+            KeyCode::Left => Key::Left,
+            KeyCode::Right => Key::Right,
+            KeyCode::Home => Key::Home,
+            KeyCode::End => Key::End,
+            _ => return false,
+        };
+        let Some(target) = toggle_group::navigate(self.core.tree_mut(), id, navigation) else {
+            return false;
+        };
+        if let Some(index) = self
+            .selectables
+            .iter()
+            .position(|row| matches!(row,Selectable::Toggle(item) if item.node == target))
+        {
+            self.app.set_selected_index(index);
+        }
+        true
     }
 
     /// `run`'s own `KeyCode::Enter` arm, pulled out so a test can drive
@@ -1479,6 +1511,24 @@ impl Mikui {
                 (Some(bar), _) => menubar::instructions(&bar.model, width),
                 (_, Some(Selectable::ResizeHandle(handle))) => {
                     resize_footer(handle.orientation, width)
+                }
+                (_, Some(Selectable::Toggle(toggle)))
+                    if mikui_core::components::toggle_group::enabled(
+                        self.core.tree(),
+                        toggle.node,
+                    ) =>
+                {
+                    let hint = if mikui_core::components::toggle_group::group(
+                        self.core.tree(),
+                        toggle.node,
+                    )
+                    .is_some()
+                    {
+                        "↑↓ Row  ←→ Item  Space Toggle  q Quit"
+                    } else {
+                        "↑↓ Row  Space/Enter Toggle  q Quit"
+                    };
+                    hint.chars().take(width.saturating_sub(1)).collect()
                 }
                 _ => footer_instructions(
                     self.editing,
@@ -4530,6 +4580,36 @@ mod tests {
             "a non-editing box must always show from line zero, \
              regardless of where the caret happens to sit"
         );
+    }
+
+    #[test]
+    fn toggle_group_arrows_skip_disabled_rows_and_activation_keeps_focus() {
+        use mikui_core::components::{ToggleGroup, ToggleGroupItem};
+        let mut app = Mikui::new().unwrap().child(
+            ToggleGroup::multiple("Tools")
+                .item(ToggleGroupItem::new("A").pressed(true))
+                .item(ToggleGroupItem::new("B").disabled(true))
+                .item(ToggleGroupItem::new("C").aria_label("Copy")),
+        );
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 2);
+        assert!(app
+            .layout
+            .iter()
+            .any(|line| matches!(line,Line::Muted(text) if text.contains("B (disabled)"))));
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(app.handle_toggle_key(key(KeyCode::Right)));
+        assert_eq!(app.app.selected_index(), 1);
+        assert_eq!(app.selectables[1].label(), "Copy");
+        assert!(matches!(&app.selectables[1],Selectable::Toggle(t) if !t.checked));
+        app.handle_enter();
+        assert!(app
+            .selectables
+            .iter()
+            .all(|row| matches!(row,Selectable::Toggle(t) if t.checked)));
+        assert_eq!(app.app.selected_index(), 1);
+        assert!(app.handle_toggle_key(key(KeyCode::Right)));
+        assert_eq!(app.app.selected_index(), 0);
     }
 
     #[test]

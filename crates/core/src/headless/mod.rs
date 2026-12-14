@@ -28,6 +28,7 @@ pub mod text_edit;
 pub mod textarea;
 pub mod toast;
 pub mod toggle;
+pub mod toggle_group;
 pub mod tooltip;
 pub mod traits;
 
@@ -61,5 +62,6 @@ pub use text_edit::*;
 pub use textarea::*;
 pub use toast::*;
 pub use toggle::*;
+pub use toggle_group::*;
 pub use tooltip::*;
 pub use traits::*;

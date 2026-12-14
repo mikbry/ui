@@ -129,6 +129,10 @@ impl LeafMeasure for WebMeasure {
         Measured::new(estimate_width_px(text, fs) + 24.0, fs * 1.2 + 16.0)
     }
 
+    fn custom_container_insets(&self, node: &mikui_runtime::Node) -> Option<mikui_layout::Insets> {
+        matches!(&node.kind, mikui_runtime::NodeKind::Custom { type_name, .. } if type_name == "toggle_group").then(mikui_layout::Insets::default)
+    }
+
     // #274 review round 8 adversarial follow-up (same class of bug as
     // the review's own `MenuList` finding — measuring and rendering
     // drifting apart): `render.rs` hard-wires real, non-zero-width DOM
@@ -183,6 +187,14 @@ impl LeafMeasure for WebMeasure {
             // switch track is a fixed `2.25rem` (36px) regardless of
             // content — not text-driven at all, unlike everything
             // else this measurer estimates.
+            "toggle_button" => {
+                let scale = self.root_font_size / DEFAULT_ROOT_FONT_SIZE_PX;
+                let label = props["label"].as_str().unwrap_or_default();
+                Measured::new(
+                    (estimate_width_px(label, 14.0) + 24.0).max(36.0) * scale,
+                    36.0 * scale,
+                )
+            }
             "toggle" => {
                 const SWITCH_WIDTH_PX: f32 = 36.0;
                 let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");

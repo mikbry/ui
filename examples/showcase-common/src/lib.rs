@@ -2,6 +2,7 @@
 mod combobox;
 pub mod data_table;
 pub mod kbd;
+pub mod toggles;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;

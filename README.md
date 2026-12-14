@@ -366,6 +366,8 @@ Experience Mik/ui across different platforms and languages:
 
 ```bash
 cargo run -p components -- button
+cargo run -p components -- toggle
+cargo run -p components -- toggle-group
 cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
@@ -391,7 +393,8 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 Open **Data display → Data Table** with Enter. Press Esc to return to the
 showcase. The `--data-table` shortcut opens the same preview directly.
 Choose **Data display → Kbd** for [keyboard labels](examples/shadcn-parity/README.md#kbd-recipe)
-or use `--kbd`.
+or use `--kbd`. Under **Actions**, choose **Toggle** or **Toggle Group**.
+The direct shortcuts are `--toggle` and `--toggle-group`.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
@@ -401,7 +404,8 @@ cargo run -p console-showcase --bin console-showcase -- --data-table
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table** or **Components → Kbd** in the [web showcase](examples/web-showcase/README.md).
+Open **Components** in the [web showcase](examples/web-showcase/README.md)
+to try Data Table, Kbd, Toggle and Toggle Group.
 
 ```bash
 cd examples/web-showcase

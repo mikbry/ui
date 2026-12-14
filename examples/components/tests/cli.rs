@@ -32,6 +32,8 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "resizable",
         "data-table",
         "kbd",
+        "toggle",
+        "toggle-group",
         "menubar",
         "progress",
         "toast",

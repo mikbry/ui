@@ -29,6 +29,20 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Toggle and Toggle Group
+
+Choose **Components → Toggle** or **Components → Toggle Group**. The direct
+links are `#toggle-preview` and `#toggle-group-preview`. Use Tab to move
+between groups and arrow keys or Home/End to move within a group.
+Space or Enter changes the focused button. Pressing the selected alignment
+again clears it. Formatting buttons can be combined.
+
+After building the showcase, run the trusted Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --toggles
+```
+
 ## Kbd
 
 Choose **Components → Kbd** to see a single key and two chords. Tab skips

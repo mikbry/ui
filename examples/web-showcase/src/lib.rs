@@ -32,8 +32,15 @@ pub fn run_showcase() -> Result<(), JsValue> {
     #[cfg(target_arch = "wasm32")]
     {
         data_table::mount()?;
-        if let Some(host) = mikui_web::document().get_element_by_id("kbd-example") {
-            let core = showcase_common::CoreMikui::new().child(showcase_common::kbd::recipe());
+        for (id, recipe) in [
+            ("kbd-example", showcase_common::kbd::recipe()),
+            ("toggle-example", showcase_common::toggles::toggle()),
+            ("toggle-group-example", showcase_common::toggles::group()),
+        ] {
+            let Some(host) = mikui_web::document().get_element_by_id(id) else {
+                continue;
+            };
+            let core = showcase_common::CoreMikui::new().child(recipe);
             let preview = render(core)?;
             host.append_child(&preview)?;
         }

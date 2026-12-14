@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkToggles } from '../web-showcase/check-toggles.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
@@ -16,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'toggles', label: 'Toggle and Toggle Group', check: checkToggles },
   { name: 'kbd', label: 'Kbd', check: checkKbd },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
@@ -674,7 +676,7 @@ async function run() {
     }
     ws?.close();
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
     } else {
       child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
       console.error('Chrome did not exit; its temporary profile was retained.');

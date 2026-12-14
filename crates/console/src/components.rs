@@ -1681,6 +1681,41 @@ fn walk_children(
             NodeKind::Custom { type_name, .. } if type_name == "separator" => {
                 layout.push(dim_if_transparent(Line::Separator, opacity));
             }
+            NodeKind::Custom { type_name, .. } if type_name == "toggle_group" => {
+                if let Some(name) = mikui_runtime::access_semantics(node).name {
+                    layout.push(row_style.apply(Line::Body(name)));
+                }
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    area_id,
+                    stats,
+                    row_style,
+                );
+            }
+            NodeKind::Custom { type_name, props } if type_name == "toggle_button" => {
+                let label = mikui_runtime::access_semantics(node)
+                    .name
+                    .unwrap_or_default();
+                let checked = props["pressed"] == true;
+                if !mikui_core::components::toggle_group::enabled(tree, *child_id) {
+                    let text = crate::high_level::toggle_plain_text(checked, &label);
+                    layout.push(row_style.apply(Line::Muted(format!("{text} (disabled)"))));
+                    continue;
+                }
+                layout.push(Line::Toggle(selectables.len()));
+                selectables.push(Selectable::Toggle(ConsoleToggle {
+                    node: *child_id,
+                    label,
+                    checked,
+                    disabled: false,
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+            }
             NodeKind::Custom { type_name, props } if type_name == "toggle" => {
                 let index = selectables.len();
                 selectables.push(Selectable::Toggle(ConsoleToggle {
@@ -2820,6 +2855,10 @@ pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value)
         // rendering already uses (`crate::high_level`'s `*_plain_text`
         // helpers), so this can't drift from what that component
         // renders as a bare sibling.
+        "toggle_button" => Some(crate::high_level::toggle_plain_text(
+            props["pressed"] == true,
+            props["label"].as_str().unwrap_or_default(),
+        )),
         "toggle" => Some(crate::high_level::toggle_plain_text(
             props
                 .get("checked")

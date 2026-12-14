@@ -43,8 +43,16 @@ static GROUPS: &[Group] = &[
         name: "Actions",
         entries: &[
             recipe!("button", "Button", buttons),
-            recipe!("toggle", "Toggle", toggles),
-            recipe!("toggle-group", "Toggle Group", toggle_groups),
+            Entry {
+                id: "toggle",
+                label: "Toggle",
+                preview: Preview::Recipe(showcase_common::toggles::toggle),
+            },
+            Entry {
+                id: "toggle-group",
+                label: "Toggle Group",
+                preview: Preview::Recipe(showcase_common::toggles::group),
+            },
             Entry {
                 id: "menubar",
                 label: "Menubar",
@@ -214,8 +222,8 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1")
                 .lower_to_tree(tree, self.body, &registry)?;
-            // Leave room for all four keycaps beside the fixed sidebar at 360px.
-            let class = if entry.id == "kbd" {
+            // Leave room for the keycaps and toggle buttons beside the fixed sidebar at 360px.
+            let class = if matches!(entry.id, "kbd" | "toggle" | "toggle-group") {
                 "flex flex-col gap-6 px-2 py-8"
             } else {
                 "flex flex-col gap-6 p-8"
@@ -327,6 +335,43 @@ mod tests {
             panic!("expected selection")
         };
         assert_eq!(next.id, "toast");
+    }
+
+    #[test]
+    fn toggle_previews_keep_named_buttons_inside_narrow_viewport() {
+        use mikui_runtime::{access_semantics, AccessRole};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(360, 480, 1.0);
+        for (route, count) in [("toggle", 2), ("toggle-group", 6)] {
+            catalogue.select(&mut app, find(route).unwrap()).unwrap();
+            assert!(app.update_frame());
+            let core = app.core().unwrap().borrow();
+            let hits = app
+                .hit_test_entries()
+                .iter()
+                .filter(|hit| {
+                    let info = access_semantics(core.tree().get(hit.node).unwrap());
+                    if !matches!(
+                        info.role,
+                        AccessRole::ToggleButton(_) | AccessRole::Radio(_)
+                    ) {
+                        return false;
+                    }
+                    assert!(info.name.is_some());
+                    assert_eq!(hit.disabled, info.disabled);
+                    assert!(
+                        hit.rect.origin.x >= 224.0
+                            && hit.rect.origin.x + hit.rect.size.width <= 360.0,
+                        "{:?}",
+                        hit.rect
+                    );
+                    true
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(hits.len(), count);
+            assert_eq!(hits.iter().filter(|hit| hit.disabled).count(), 1);
+        }
     }
 
     #[test]

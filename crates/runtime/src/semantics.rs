@@ -112,6 +112,10 @@ pub enum AccessRole {
     Checkbox(AccessChecked),
     /// Non-interactive progress toward completion of a task.
     ProgressBar,
+    /// Pressed state of a standalone or multiple-selection toggle.
+    ToggleButton(bool),
+    /// Checked state of a single-selection toggle group item.
+    Radio(bool),
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -278,6 +282,37 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             },
             ..Default::default()
         },
+        NodeKind::Custom { type_name, props } if type_name == "toggle_group" => AccessSemantics {
+            role: AccessRole::Group,
+            name: props["label"].as_str().and_then(non_empty),
+            disabled: props["disabled"] == true,
+            ..Default::default()
+        },
+        NodeKind::Custom { type_name, props }
+            if type_name == "toggle_button" && props.is_object() =>
+        {
+            let disabled = props["disabled"] == true;
+            let pressed = props["pressed"] == true;
+            AccessSemantics {
+                role: if props["radio"] == true {
+                    AccessRole::Radio(pressed)
+                } else {
+                    AccessRole::ToggleButton(pressed)
+                },
+                name: props["aria_label"]
+                    .as_str()
+                    .and_then(non_empty)
+                    .or_else(|| props["label"].as_str().and_then(non_empty)),
+                disabled,
+                focusable: !disabled,
+                actions: if disabled {
+                    Vec::new()
+                } else {
+                    vec![AccessAction::Press]
+                },
+                ..Default::default()
+            }
+        }
         NodeKind::Custom { type_name, props } if type_name == "checkbox" && props.is_object() => {
             let disabled = props["disabled"] == true;
             let checked = if props["indeterminate"] == true {

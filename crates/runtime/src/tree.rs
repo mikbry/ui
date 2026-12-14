@@ -467,7 +467,7 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    pub(crate) row_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
+    pub(crate) node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -539,7 +539,7 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
-            row_actions: self.row_actions.clone(),
+            node_actions: self.node_actions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -550,7 +550,7 @@ impl AppTree {
             std::mem::swap(&mut self.epoch, &mut draft.epoch);
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
-            std::mem::swap(&mut self.row_actions, &mut draft.row_actions);
+            std::mem::swap(&mut self.node_actions, &mut draft.node_actions);
             self.actions.swap_allocations(&mut draft.actions);
         }
         (result, draft)
@@ -561,7 +561,7 @@ impl AppTree {
         let mut tree = Self {
             identity: std::sync::Arc::new(()),
             collections: Default::default(),
-            row_actions: Default::default(),
+            node_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -673,6 +673,20 @@ impl AppTree {
 
     pub fn actions_mut(&mut self) -> &mut ActionRegistry {
         &mut self.actions
+    }
+
+    /// Tie a local callback to the lifetime of a custom node. Ownership is
+    /// recorded separately from serializable props so a raw action reference
+    /// cannot retire another node's handler.
+    pub fn register_node_action(
+        &mut self,
+        node: NodeId,
+        handler: impl FnMut(&mut RuntimeCtx) + 'static,
+    ) -> Option<ActionId> {
+        self.get(node)?;
+        let action = self.actions.register_local(handler);
+        self.node_actions.entry(node).or_default().push(action);
+        Some(action)
     }
 
     /// Fire `id` the way real interactive dispatch does (console
@@ -1657,7 +1671,7 @@ impl AppTree {
         for row in self.take_parked_windowed_rows(id) {
             self.free_subtree(row);
         }
-        if let Some(actions) = self.row_actions.remove(&id) {
+        if let Some(actions) = self.node_actions.remove(&id) {
             for action in actions {
                 self.actions.remove(action);
             }

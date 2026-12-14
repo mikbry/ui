@@ -46,6 +46,7 @@ pub struct FrameSnapshot {
     nodes: HashMap<NodeId, Result<Rect, FrameError>>,
     navigation_geometry: bool,
     checkbox_geometry: bool,
+    toggle_geometry: [bool; 2],
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
     sidebar_overlay: Option<NodeId>,
@@ -77,6 +78,7 @@ impl FrameSnapshot {
             viewport,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
+            toggle_geometry: registry.toggle_geometry,
             menubar_geometry,
             menubar_transforms: HashMap::new(),
             sidebar_overlay,
@@ -134,7 +136,11 @@ impl FrameSnapshot {
                         && !props["x"].is_number() && !props["y"].is_number());
             let menubar = self.menubar_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == mikui_core::components::menubar::TYPE_NAME);
+            let supported_toggle = matches!(&node.kind, NodeKind::Custom {type_name,..}
+                if (type_name=="toggle_group" && self.toggle_geometry[0])
+                || (type_name=="toggle_button" && self.toggle_geometry[1] && node.children.is_empty()));
             if !panel
+                && !supported_toggle
                 && !menubar
                 && !supported_navigation
                 && !supported_checkbox
