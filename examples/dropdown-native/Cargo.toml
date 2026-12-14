@@ -13,7 +13,7 @@ acceptance = ["mikui-wgpu/offscreen", "dep:wgpu", "dep:png"]
 [dependencies]
 mikui-core = { path = "../../crates/core" }
 mikui-runtime = { path = "../../crates/runtime" }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
 winit.workspace = true
 serde_json.workspace = true
 wgpu = { workspace = true, optional = true }

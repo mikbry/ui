@@ -47,8 +47,9 @@ def matrix():
     for package in ["mikui-core", "mikui-runtime", "mikui-text", "mikui-web", "mikui-console",
                     "mikui-vector2d", "mikui-vector2d-wgpu"]:
         suite(package + "-features", ["-p", package, "--all-features"])
-    for package in ["atoms-on-wgpu", "text", "vector-showcase", "host-embed-wgpu", "mikui-wgpu"]:
+    for package in ["atoms-on-wgpu", "text", "vector-showcase", "host-embed-wgpu"]:
         suite(package + "-bitmap", ["-p", package, "--no-default-features"])
+    suite("mikui-wgpu-bitmap", ["-p", "mikui-wgpu", "--no-default-features", "--features", "winit"])
     suite("appkit-text-only", ["-p", "appkit-surface-probe", "--no-default-features"])
     suite("native-bitmap", ["-p", "native-showcase", "--no-default-features", "--features", "wgpu"])
     for package in ["atoms-on-wgpu", "text", "vector-showcase"]:

@@ -3,6 +3,8 @@ mod combobox;
 pub mod data_table;
 mod field;
 pub use field::field_example;
+pub mod kbd;
+pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
@@ -38,6 +40,10 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
+        let self_with_preview = match section {
+            Some(card) => self_with_preview.child(card),
+            None => self_with_preview,
+        };
         #[cfg(feature = "console")]
         let self_with_preview = self_with_preview.child(
             Card::new()
@@ -45,10 +51,7 @@ impl ShowcasePreviews for View {
                 .child(Text::new("Field").variant(TextVariant::Heading2))
                 .child(field_example()),
         );
-        match section {
-            Some(card) => self_with_preview.child(card),
-            None => self_with_preview,
-        }
+        self_with_preview
     }
 }
 

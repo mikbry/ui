@@ -33,7 +33,8 @@ def sha(path):
 def sources():
     names = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard'], text=True).splitlines()
     return {p: sha(p) for p in names if p.startswith(('crates/', 'examples/', 'bindings/', '.cargo/', '.github/'))
-            or p in ('Cargo.toml', 'Cargo.lock') or p == str(STUDY / 'validate-4k.py')}
+            or p in ('Cargo.toml', 'Cargo.lock', str(STUDY / 'validate-4k.py'),
+                     str(STUDY / 'validate-reconciled.py'))}
 
 
 def gpu_plan(backend):
@@ -63,9 +64,7 @@ def run(args):
                    SDKROOT='/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk',
                    CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER='/Library/Developer/CommandLineTools/usr/bin/clang')
     if args.phase == 'normal':
-        previous = json.loads((STUDY / 'historical-22d95593/host-region-validation.json').read_text())
-        plan = [(r['name'], r['commands'][0]) for r in previous['checks'][10:74]]
-        assert len(plan) == 64
+        plan = module('validate-reconciled').normal_plan(STUDY)
     elif args.phase == 'supplemental':
         plan = [(f'gpu-clippy-{lane}', ['cargo', 'clippy', '--locked', '-p', 'mikui-wgpu', *flags,
                  '--features', 'gpu-tests', '--all-targets', '--', '-D', 'warnings'])
