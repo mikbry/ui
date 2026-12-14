@@ -6,6 +6,8 @@ Build the second executable with cargo build --locked -p mikui-console --example
 
 import os
 import sys
+import termios
+import time
 
 from carousel_pty import Session
 
@@ -35,11 +37,36 @@ def click(session, label, button=0):
 
 def finish(session):
     session.finish(focus_reporting=False)
+    check_mouse_restored(session)
+
+
+def check_mouse_restored(session):
     for mode in (1000, 1002, 1003, 1015, 1006):
         enable = f"\x1b[?{mode}h".encode()
         disable = f"\x1b[?{mode}l".encode()
         assert session.transcript.count(enable) == session.transcript.count(disable) > 0
         assert session.transcript.rfind(enable) < session.transcript.rfind(disable)
+
+
+def unwind(binary, *args):
+    session = Session(binary, *args, "--panic-on-open")
+    try:
+        session.expect("[File]", "Opened 0")
+        step(session, click(session, "File"), "[v File]", "> Open")
+        os.write(session.master, click(session, "> Open"))
+        deadline = time.monotonic() + 5
+        while session.process.poll() is None and time.monotonic() < deadline:
+            session.read()
+        assert session.process.wait(timeout=1) != 0
+        while session.read(timeout=0.01):
+            pass
+        assert b"Menubar PTY panic control" in session.transcript
+        assert termios.tcgetattr(session.slave) == session.original
+        assert b"\x1b[?25h" in session.transcript
+        check_mouse_restored(session)
+    finally:
+        session.close()
+    print("PASS: terminal restoration after callback panic", args or "retained")
 
 
 def remote(binary, *args):
@@ -120,3 +147,5 @@ if __name__ == "__main__":
         fixture = os.path.abspath(sys.argv[2])
         remote(fixture)
         remote(fixture, "--fresh")
+        unwind(fixture)
+        unwind(fixture, "--fresh")

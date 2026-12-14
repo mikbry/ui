@@ -9,9 +9,10 @@
 //! describe *what* should appear without caring about ANSI escapes,
 //! cursor positioning, or raw-mode toggles.
 
+#[cfg(not(windows))]
+use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
-    event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     style::{Color, Print, ResetColor, SetForegroundColor},
     terminal::{disable_raw_mode, enable_raw_mode, size, Clear, ClearType},
@@ -20,6 +21,8 @@ use std::io::{self, stdout, Write};
 
 pub(crate) mod frame;
 mod retained;
+#[cfg(any(windows, test))]
+mod windows_mouse;
 pub(crate) use retained::visible_spans;
 pub use retained::RetainedPresenter;
 
@@ -31,15 +34,48 @@ pub use retained::RetainedPresenter;
 #[derive(Debug, Default)]
 pub struct ConsoleRenderer;
 
+/// Restore the terminal on unwind as well as on a normal or failed return.
+pub(crate) struct TerminalSession {
+    pub(crate) mouse: MouseCapture,
+    active: bool,
+}
+
+impl TerminalSession {
+    pub(crate) fn leave(&mut self) -> io::Result<()> {
+        self.active = false;
+        // The saved Windows mode includes raw input. Drop the capture (and
+        // retry any failed release) before switching back to cooked input.
+        let release = std::mem::take(&mut self.mouse).set(false);
+        release.and(ConsoleRenderer.leave_alt_screen())
+    }
+}
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.leave();
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) type MouseCapture = windows_mouse::Capture<std::fs::File>;
+
 /// Owned by one interactive session. Most Console trees never request mouse
 /// reports, so their terminal modes and native text selection stay untouched.
+#[cfg(not(windows))]
 #[derive(Default)]
 pub(crate) struct MouseCapture {
     enabled: bool,
 }
 
+#[cfg(not(windows))]
 impl MouseCapture {
-    pub fn set(&mut self, output: &mut impl Write, enabled: bool) -> io::Result<()> {
+    pub(crate) fn set(&mut self, enabled: bool) -> io::Result<()> {
+        self.set_with(&mut stdout(), enabled)
+    }
+
+    fn set_with(&mut self, output: &mut impl Write, enabled: bool) -> io::Result<()> {
         if self.enabled == enabled {
             return Ok(());
         }
@@ -64,6 +100,14 @@ impl ConsoleRenderer {
     /// the platform refuses to answer.
     pub fn size(&self) -> (u16, u16) {
         size().unwrap_or((80, 24))
+    }
+
+    pub(crate) fn enter_session(&self) -> io::Result<TerminalSession> {
+        self.enter_alt_screen()?;
+        Ok(TerminalSession {
+            mouse: MouseCapture::default(),
+            active: true,
+        })
     }
 
     pub fn enter_alt_screen(&self) -> io::Result<()> {
@@ -181,23 +225,24 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn mouse_capture_is_scoped_and_recovers_from_partial_entry() {
         let mut capture = MouseCapture::default();
         let mut output = Vec::new();
-        capture.set(&mut output, false).unwrap();
+        capture.set_with(&mut output, false).unwrap();
         assert!(output.is_empty());
         let mut broken = FailingOutput {
             fail_flush: Some(0),
             ..Default::default()
         };
-        assert!(capture.set(&mut broken, true).is_err());
-        capture.set(&mut output, false).unwrap();
+        assert!(capture.set_with(&mut broken, true).is_err());
+        capture.set_with(&mut output, false).unwrap();
         let mut expected = Vec::new();
         execute!(expected, DisableMouseCapture).unwrap();
         assert_eq!(output, expected);
         for enabled in [true, true, false, false] {
-            capture.set(&mut output, enabled).unwrap();
+            capture.set_with(&mut output, enabled).unwrap();
         }
         execute!(expected, EnableMouseCapture, DisableMouseCapture).unwrap();
         assert_eq!(output, expected);

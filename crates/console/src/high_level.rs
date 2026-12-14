@@ -193,15 +193,10 @@ impl Mikui {
         // any) the seeded selection lands in, rather than always area 0.
         self.sync_focused_scroll_area();
 
-        self.app.renderer().enter_alt_screen()?;
-
-        // Each session gets its own history. Cleanup also runs after errors.
+        let mut terminal = self.app.renderer().enter_session()?;
         let presenter = retained.then(|| RetainedPresenter::new(std::io::stdout()));
-        let mut mouse = MouseCapture::default();
-        let result = self.run_session(presenter, navigation, &mut mouse);
-        let release = mouse.set(&mut std::io::stdout(), false);
-        let cleanup = self.app.renderer().leave_alt_screen();
-        result.and(release).and(cleanup)
+        let result = self.run_session(presenter, navigation, &mut terminal.mouse);
+        result.and(terminal.leave())
     }
 
     fn run_session(
@@ -219,7 +214,7 @@ impl Mikui {
                 self.handle_resize(current_size);
             }
 
-            mouse.set(&mut std::io::stdout(), self.menubars.needs_mouse())?;
+            mouse.set(self.menubars.needs_mouse())?;
             if let Some(presenter) = presenter.as_mut() {
                 self.render_retained(presenter, current_size)?;
             } else {

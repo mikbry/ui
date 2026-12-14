@@ -24,9 +24,12 @@ fn main() -> std::io::Result<()> {
         "",
     )
     .unwrap();
+    // PTY failure control: unwind while the session owns mouse capture.
+    let panic_on_open = std::env::args().any(|arg| arg == "--panic-on-open");
     let mut count = 0;
     tree.actions_mut().set_remote_hook(move |tree, action| {
         assert_eq!(action, open);
+        assert!(!panic_on_open, "Menubar PTY panic control");
         count += 1;
         tree.set_text(status, &format!("Opened {count}"));
     });
