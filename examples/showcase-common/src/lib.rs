@@ -1,4 +1,4 @@
-#[cfg(feature = "web")]
+#[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 pub mod data_table;
 pub mod kbd;
@@ -24,7 +24,7 @@ fn text_field_examples() -> View {
                 .placeholder("Email")
                 .invalid(true),
         );
-    #[cfg(feature = "web")]
+    #[cfg(any(feature = "web", feature = "console"))]
     let fields = fields.child(combobox::example());
     fields
 }

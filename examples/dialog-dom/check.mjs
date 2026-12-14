@@ -105,23 +105,26 @@ async function run() {
     if (showcase) {
       await showcase.check({ evaluate, send, origin });
       if (showcase.sample) {
-        // A fresh document exercises fragment navigation before WASM mounts.
-        await send('Emulation.setDeviceMetricsOverride', {
-          width: 1024, height: 400, deviceScaleFactor: 1, mobile: false,
-        });
+        // Change the query to force a fresh document before each fragment scroll.
         const hash = `#${showcase.name}-preview`;
-        const navigation = await send('Page.navigate', { url: `${origin}/?direct${hash}` });
-        assert(!navigation.errorText);
-        const deadline = Date.now() + 10000;
-        while (!await evaluate(`location.search === '?direct' &&
-          !!document.querySelector('${hash}:target ${showcase.sample}')`)) {
-          assert(Date.now() < deadline, `direct ${hash} mounted`);
-          await delay(50);
+        for (const [width, height, search] of [[1024, 400, '?direct'], [360, 469, '']]) {
+          await send('Emulation.setDeviceMetricsOverride', {
+            width, height, deviceScaleFactor: 1, mobile: false,
+          });
+          const navigation = await send('Page.navigate', { url: `${origin}/${search}${hash}` });
+          assert(!navigation.errorText);
+          const deadline = Date.now() + 10000;
+          while (!await evaluate(`location.search === '${search}' &&
+            !!document.querySelector('${hash}:target ${showcase.sample}')`)) {
+            assert(Date.now() < deadline, `direct ${hash} mounted`);
+            await delay(50);
+          }
+          await evaluate('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
+          assert(await evaluate(`(() => {
+            const rect = document.querySelector('${hash} ${showcase.sample}').getBoundingClientRect();
+            return rect.top >= 0 && rect.height > 0 && rect.bottom <= innerHeight;
+          })()`), `direct ${hash} shows its first sample at ${width}×${height}`);
         }
-        assert(await evaluate(`document.fonts.ready.then(() => {
-          const rect = document.querySelector('${hash} ${showcase.sample}').getBoundingClientRect();
-          return rect.top >= 0 && rect.height > 0 && rect.bottom <= innerHeight;
-        })`), `direct ${hash} shows its first sample`);
       }
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
       console.log(`PASS: ${showcase.label} on ${browser.product}`);
