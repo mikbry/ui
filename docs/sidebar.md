@@ -26,3 +26,35 @@ the modal, detaches the navigation, and restores the button's attributes.
 
 See the [Web Showcase](../examples/web-showcase/README.md#sidebar-browser-check)
 for left and right examples and the Chromium interaction probe.
+
+## Console
+
+Run the Sidebar in the grouped Console Showcase. Add `--right` to dock it
+on the right edge.
+
+```sh
+cargo run --locked -p console-showcase --bin console-showcase -- --sidebar
+```
+
+Tab, Shift+Tab and Up/Down move focus. Enter or Space toggles the Sidebar
+or activates a destination. Escape closes an open panel and restores focus
+to the trigger. Desktop focus can leave the Sidebar in either direction.
+Below 56 terminal columns, the open panel covers the content, wraps focus
+and closes on destination activation. Both presentations remember their
+expansion independently. The same destinations and the host's content
+survive collapse and resize.
+
+`mikui_console::ConsoleSidebar` accepts stable destination IDs and a host
+activation callback. Call `refresh` after resizing, paint host content in
+`main_area`, then paint the Sidebar. Forward keyboard input with `key` or
+controller input through `NavigationDelegate` when the Sidebar owns focus.
+Use `focus_edge` to enter from an adjacent host control and `blur` when the
+scope loses focus. An open narrow panel owns the background's input until
+it closes. Call `suspend` when hiding the entire surface.
+
+Run the terminal interaction test with the built showcase binary.
+
+```sh
+cargo build --locked -p console-showcase --bin console-showcase
+python3 crates/console/tests/sidebar_pty.py target/debug/console-showcase
+```
