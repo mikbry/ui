@@ -194,10 +194,16 @@ static void on_signal(GDBusConnection *connection, const char *sender, const cha
                       const char *interface, const char *name, GVariant *parameters,
                       gpointer data) {
     Seen *seen = data;
+    if (EQ(interface, ATSPI_DBUS_INTERFACE_CACHE)) {
+        g_ptr_array_add(seen->seen, g_strdup(name));
+        return;
+    }
     const char *detail;
+    int state;
     g_variant_get_child(parameters, 0, "&s", &detail);
-    g_ptr_array_add(seen->seen, g_strdup_printf("%s:%s:%s", name,
-        EQ(name, "StateChanged") ? detail : "", path));
+    g_variant_get_child(parameters, 1, "i", &state);
+    g_ptr_array_add(seen->seen, g_strdup_printf("%s:%s:%d:%s", name,
+        EQ(name, "StateChanged") ? detail : "", state, path));
 }
 
 // A close after the tree was withdrawn and before a successful redraw still
@@ -227,10 +233,79 @@ static void close_after_withdrawal(void) {
         g_usleep(5000);
     }
     g_assert_cmpuint(seen.seen->len, ==, 2);
-    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "StateChanged:active:" BASE "/n0");
-    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "Deactivate::" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "StateChanged:active:0:" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "Deactivate::0:" BASE "/n0");
     g_dbus_connection_signal_unsubscribe(peer, object);
     g_dbus_connection_signal_unsubscribe(peer, window);
+    g_dbus_connection_close_sync(peer, NULL, NULL);
+    g_object_unref(peer);
+    g_ptr_array_unref(seen.seen);
+}
+
+static gboolean wait_seen(Seen *seen, guint count) {
+    for (int i = 0; i < 200 && seen->seen->len < count; i++) {
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(5000);
+    }
+    return seen->seen->len >= count;
+}
+
+// The tree, then activation, then focus: a client learns the objects and the
+// active window before it hears which control gained focus, on first activation
+// and again after a withdrawn tree is restored (which must not re-activate).
+static void activation_before_focus(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    GDBusConnection *peer = connect_bus(g_main_context_default());
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint ids[3] = {
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_EVENT_OBJECT,
+            "StateChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, "org.a11y.atspi.Event.Window",
+            NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_CACHE,
+            "AddAccessible", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+    };
+    const int32_t bounds[4] = { 0, 0, 10, 10 };
+    // Frame (id 0) with one button (id 1); frame inactive, nothing focused.
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 0);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 0, 0, 0);
+    mikui_atspi_commit(bus);
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_assert_true(wait_seen(&seen, 3));
+    g_assert_cmpuint(seen.seen->len, ==, 3);
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "StateChanged:active:1:" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "Activate::0:" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 2), ==, "StateChanged:focused:1:" BASE "/n1");
+
+    // Withdraw, then restore with the window still active and the button focused.
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_ptr_array_set_size(seen.seen, 0);
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_assert_true(wait_seen(&seen, 3));
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen.seen->len, ==, 3);
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "AddAccessible");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "AddAccessible");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 2), ==, "StateChanged:focused:1:" BASE "/n1");
+    mikui_atspi_close(bus);
+    for (int i = 0; i < 3; i++) g_dbus_connection_signal_unsubscribe(peer, ids[i]);
     g_dbus_connection_close_sync(peer, NULL, NULL);
     g_object_unref(peer);
     g_ptr_array_unref(seen.seen);
@@ -243,5 +318,6 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/dispatch-limits", dispatch_limits);
     g_test_add_func("/atspi/registry-assignment", registry_assignment);
     g_test_add_func("/atspi/close-after-withdrawal", close_after_withdrawal);
+    g_test_add_func("/atspi/activation-before-focus", activation_before_focus);
     return g_test_run();
 }

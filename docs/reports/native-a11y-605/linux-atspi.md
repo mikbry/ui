@@ -139,7 +139,9 @@ reinsertion and shutdown.
 The frame exports the `active` state with the window's keyboard focus,
 independent of focus on a button inside it. A change emits
 `StateChanged("active")` first, so libatspi's cached state is current, then
-`window:activate` or `window:deactivate`. Withdrawing the tree for a resize or
+`window:activate` or `window:deactivate`. A commit announces the tree, then
+activation, then which control gained focus (`/atspi/activation-before-focus`).
+Close flushes the deactivation before the transport shuts down. Withdrawing the tree for a resize or
 a failed presentation changes nothing, so a window that keeps focus is not
 re-activated. Closing an active window deactivates it before teardown, using the retained
 frame path even if the tree was withdrawn and not yet republished

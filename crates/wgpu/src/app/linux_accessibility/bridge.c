@@ -219,8 +219,10 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
                 event(bus, node->parent, "ChildrenChanged", adding ? "add" : "remove",
                       node->index, reference(bus, node));
         }
-        if (node->focused && (!other || !other->focused))
-            event(bus, node, "StateChanged", "focused", adding, g_variant_new_int32(0));
+        // Focus loss goes out with the removals. Gains wait until the new tree
+        // and the window activation have been announced (see focus_gains).
+        if (!adding && node->focused && (!other || !other->focused))
+            event(bus, node, "StateChanged", "focused", 0, g_variant_new_int32(0));
         if (!adding || !other)
             continue;
         if (node->disabled != other->disabled) {
@@ -241,6 +243,17 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
     }
 }
 
+// Announce focus last: a client must know the tree and the active window
+// before it hears which control gained focus.
+static void focus_gains(Bus *bus, GPtrArray *order, GHashTable *old) {
+    for (guint i = 0; i < order->len; i++) {
+        Node *node = g_ptr_array_index(order, i);
+        Node *other = g_hash_table_lookup(old, node->path);
+        if (node->focused && (!other || !other->focused))
+            event(bus, node, "StateChanged", "focused", 1, g_variant_new_int32(0));
+    }
+}
+
 void mikui_atspi_commit(Bus *bus) {
     GHashTable *old = bus->frame;
     GPtrArray *old_order = bus->order;
@@ -256,13 +269,11 @@ void mikui_atspi_commit(Bus *bus) {
     } else {
         // A withdrawn tree has no frame and leaves the announced state alone, so
         // a presentation retry never re-activates a window that kept focus.
-        gboolean survived = frame && g_hash_table_contains(old, frame->path);
         changes(bus, old_order, bus->frame, FALSE);
-        if (survived && frame->active != bus->announced_active)
-            set_active(bus, frame->path, frame->active);
         changes(bus, bus->order, old, TRUE);
-        if (frame && !survived && frame->active != bus->announced_active)
+        if (frame && frame->active != bus->announced_active)
             set_active(bus, frame->path, frame->active);
+        focus_gains(bus, bus->order, old);
         g_ptr_array_unref(old_order);
         g_hash_table_unref(old);
     }
@@ -494,8 +505,11 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
 
 void mikui_atspi_close(Bus *bus) {
         // Use the retained path: a withdrawn tree has no frame left to look up.
-    if (bus->announced_active && bus->active_path && bus->connection)
+    if (bus->announced_active && bus->active_path && bus->connection) {
         set_active(bus, bus->active_path, FALSE);
+        // GIO queues signals and drops them on close, so deliver them first.
+        g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    }
     bus->closing = TRUE;
     bus->accept = FALSE;
     bus->request = 0;

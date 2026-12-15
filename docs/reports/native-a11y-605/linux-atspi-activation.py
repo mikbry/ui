@@ -16,7 +16,9 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
 
 ACTIVE = Atspi.StateType.ACTIVE
-KINDS = ("object:state-changed:active", "window:activate", "window:deactivate")
+ACT = ("object:state-changed:active", "window:activate", "window:deactivate")
+FOCUS = "object:state-changed:focused"
+KINDS = ACT + (FOCUS,)
 
 
 def wait_for(description, check, timeout=10):
@@ -47,7 +49,7 @@ def children(node):
 
 class Session:
     def __init__(self):
-        self.events = []  # (type, bus name, detail1) in delivery order
+        self.events = []  # (type, bus name, detail1, path) in delivery order
         listener = Atspi.EventListener.new(self.record)
         for kind in KINDS:
             assert listener.register(kind), kind
@@ -59,7 +61,7 @@ class Session:
             bus = event.source.app.bus_name
         except (AttributeError, GLib.Error):
             return
-        self.events.append((event.type, bus, event.detail1))
+        self.events.append((event.type, bus, event.detail1, event.source.path))
 
     def application(self, pid):
         return next((a for a in children(self.desktop) if a.get_process_id() == pid), None)
@@ -110,27 +112,38 @@ def main():
         wait_for("second window active", lambda: other_frame.get_state_set().contains(ACTIVE))
         print("Loss reached the held frame in order")
 
+        # Queue focus on a control while the window is inactive, so the gain and
+        # the control's focus arrive in one publication.
+        button = children(children(frame)[0])[0]
+        queued = button.grab_focus()
         mark = len(session.events)
         focus(first.pid)
         expect_pair(session, app, frame, True, mark)
+        if queued:
+            wait_for("control focus", lambda: any(
+                e[0] == FOCUS and e[2] == 1 and e[3] == button.path
+                for e in session.events[mark:] if e[1] == app.app.bus_name))
+            order = [e[0] for e in session.events[mark:] if e[1] == app.app.bus_name]
+            assert order.index("window:activate") < order.index(FOCUS), order
+            print("Activation preceded control focus")
         print("Gain reached the same held frame in order")
 
         # A resize withdraws and republishes the tree while keyboard focus stays.
-        before = len(session.of(app, *KINDS))
+        before = len(session.of(app, *ACT))
         subprocess.run(["swaymsg", f"[pid={first.pid}] floating enable, resize set 640 420"],
                        check=True, stdout=subprocess.DEVNULL)
         settle(2.0)
         wait_for("republished frame", lambda: children(app) and children(app)[0].get_child_count())
-        assert len(session.of(app, *KINDS)) == before, session.of(app, *KINDS)[before:]
+        assert len(session.of(app, *ACT)) == before, session.of(app, *ACT)[before:]
         assert children(app)[0].get_state_set().contains(ACTIVE)
         print("Resize withdrawal left activation unchanged")
 
         # Closing the active window deactivates it before the registry drops it.
-        closing = len(session.of(app, *KINDS))
+        closing = len(session.of(app, *ACT))
         subprocess.run(["swaymsg", f"[pid={first.pid}] kill"], check=True, stdout=subprocess.DEVNULL)
         assert first.wait(timeout=10) == 0
-        wait_for("close deactivation", lambda: len(session.of(app, *KINDS)) > closing)
-        tail = [e[0] for _, e in session.of(app, *KINDS)[closing:]]
+        wait_for("close deactivation", lambda: len(session.of(app, *ACT)) > closing)
+        tail = [e[0] for _, e in session.of(app, *ACT)[closing:]]
         assert tail == ["object:state-changed:active", "window:deactivate"], tail
         print("Active close deactivated the frame")
 
