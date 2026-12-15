@@ -102,10 +102,11 @@ impl CffSource {
             current: [0.0, 0.0],
             matrix,
             tolerance: f64::from(units_per_em) * 0.0001,
+            failed: false,
         };
         charstring::evaluate(&context, charstring, &mut pen).map_err(|_| MALFORMED_CHARSTRING)?;
-        // A huge font matrix can push finite charstring values out of range.
-        if !pen.commands.iter().all(command_is_finite) {
+        // A limit was hit, or a font matrix pushed values out of range.
+        if pen.failed || !pen.commands.iter().all(command_is_finite) {
             return Err(MALFORMED_CHARSTRING);
         }
         Ok(GlyphOutline {
@@ -674,11 +675,23 @@ fn compose(outer: Matrix, inner: Matrix) -> Matrix {
 
 type Point = [f64; 2];
 
+/// Deepest cubic subdivision. Each level halves the parameter range and cuts
+/// the error bound by 8, so real outlines settle within a handful of levels;
+/// this only stops hostile ones. A curve emits at most `2^depth` quadratics.
+const MAX_SUBDIVISION_DEPTH: u32 = 12;
+/// Most commands one glyph may emit.
+const MAX_COMMANDS: usize = 1 << 16;
+/// Largest font-unit coordinate, so every `f32` cast stays finite.
+const MAX_COORDINATE: f64 = 1.0e9;
+
 struct QuadraticPen {
     commands: Vec<OutlineCommand>,
     current: Point,
     matrix: Option<Matrix>,
     tolerance: f64,
+    /// Set when a limit was hit or a coordinate was out of range. Nothing is
+    /// emitted afterwards, and the glyph is rejected.
+    failed: bool,
 }
 
 impl QuadraticPen {
@@ -689,17 +702,38 @@ impl QuadraticPen {
         }
     }
 
-    fn approximate_cubic(&mut self, [start, first, second, end]: [Point; 4]) {
+    fn valid(point: Point) -> bool {
+        point.iter().all(|c| c.abs() <= MAX_COORDINATE)
+    }
+
+    fn push(&mut self, command: OutlineCommand) {
+        if self.commands.len() >= MAX_COMMANDS {
+            self.failed = true;
+        } else {
+            self.commands.push(command);
+        }
+    }
+
+    fn approximate_cubic(&mut self, points: [Point; 4], depth: u32) {
+        let [start, first, second, end] = points;
+        if self.failed {
+            return;
+        }
+        // Rejects NaN and infinity too, which would defeat the tolerance test.
+        if !points.into_iter().all(Self::valid) {
+            self.failed = true;
+            return;
+        }
         // Match the endpoints and midpoint. Degree-elevating the quadratic
         // gives inner control deltas of ±(P0 - 3P1 + 3P2 - P3) / 6.
         // The convex hull of these deltas bounds the error at every t.
         let delta: Point =
             std::array::from_fn(|i| (start[i] - 3.0 * first[i] + 3.0 * second[i] - end[i]) / 6.0);
-        if delta[0].hypot(delta[1]) <= self.tolerance {
+        if depth >= MAX_SUBDIVISION_DEPTH || delta[0].hypot(delta[1]) <= self.tolerance {
             let [cx, cy] = std::array::from_fn::<_, 2, _>(|i| {
                 (3.0 * (first[i] + second[i]) - start[i] - end[i]) / 4.0
             });
-            self.commands.push(OutlineCommand::QuadTo {
+            self.push(OutlineCommand::QuadTo {
                 cx: cx as f32,
                 cy: cy as f32,
                 x: end[0] as f32,
@@ -715,8 +749,8 @@ impl QuadraticPen {
         let left = midpoint(a, b);
         let right = midpoint(b, c);
         let middle = midpoint(left, right);
-        self.approximate_cubic([start, a, left, middle]);
-        self.approximate_cubic([middle, right, c, end]);
+        self.approximate_cubic([start, a, left, middle], depth + 1);
+        self.approximate_cubic([middle, right, c, end], depth + 1);
     }
 }
 
@@ -726,25 +760,44 @@ fn midpoint(a: Point, b: Point) -> Point {
 
 impl Sink for QuadraticPen {
     fn move_to(&mut self, x: f64, y: f64) {
-        self.current = self.font_point([x, y]);
-        let [x, y] = self.current.map(|coordinate| coordinate as f32);
-        self.commands.push(OutlineCommand::MoveTo { x, y });
+        let point = self.font_point([x, y]);
+        if !Self::valid(point) {
+            self.failed = true;
+        }
+        if self.failed {
+            return;
+        }
+        self.current = point;
+        let [x, y] = point.map(|coordinate| coordinate as f32);
+        self.push(OutlineCommand::MoveTo { x, y });
     }
 
     fn line_to(&mut self, x: f64, y: f64) {
-        self.current = self.font_point([x, y]);
-        let [x, y] = self.current.map(|coordinate| coordinate as f32);
-        self.commands.push(OutlineCommand::LineTo { x, y });
+        let point = self.font_point([x, y]);
+        if !Self::valid(point) {
+            self.failed = true;
+        }
+        if self.failed {
+            return;
+        }
+        self.current = point;
+        let [x, y] = point.map(|coordinate| coordinate as f32);
+        self.push(OutlineCommand::LineTo { x, y });
     }
 
     fn curve_to(&mut self, c1: Point, c2: Point, end: Point) {
         let end = self.font_point(end);
-        self.approximate_cubic([self.current, self.font_point(c1), self.font_point(c2), end]);
+        self.approximate_cubic(
+            [self.current, self.font_point(c1), self.font_point(c2), end],
+            0,
+        );
         self.current = end;
     }
 
     fn close(&mut self) {
-        self.commands.push(OutlineCommand::Close);
+        if !self.failed {
+            self.push(OutlineCommand::Close);
+        }
     }
 }
 
@@ -1023,6 +1076,102 @@ mod tests {
         // Overflows even in f64 once scaled by the em.
         let overflow = font(["1E308", "0", "0", "1E308", "0", "0"]);
         assert_eq!(outline(&overflow, 2000, 1), Err(MALFORMED_CFF_TABLE));
+    }
+
+    fn pen() -> QuadraticPen {
+        QuadraticPen {
+            commands: Vec::new(),
+            current: [0.0, 0.0],
+            matrix: None,
+            tolerance: 0.1,
+            failed: false,
+        }
+    }
+
+    #[test]
+    fn subdivision_depth_is_capped() {
+        // A wide, sharp cubic needs far more than the cap to reach the
+        // tolerance; it stops at 2^depth quadratics instead.
+        let mut pen = pen();
+        pen.tolerance = 1.0e-9;
+        pen.move_to(0.0, 0.0);
+        pen.curve_to([1.0e8, 1.0e8], [-1.0e8, 1.0e8], [1.0e8, 0.0]);
+        assert!(!pen.failed);
+        assert_eq!(pen.commands.len(), 1 + (1 << MAX_SUBDIVISION_DEPTH));
+        // An ordinary curve still subdivides to the tolerance, not the cap.
+        let mut pen = self::pen();
+        pen.move_to(0.0, 0.0);
+        pen.curve_to([0.0, 50.0], [100.0, 50.0], [100.0, 0.0]);
+        assert!(!pen.failed);
+        assert!(pen.commands.len() > 2 && pen.commands.len() < 64);
+    }
+
+    #[test]
+    fn command_count_is_capped() {
+        let mut pen = pen();
+        pen.move_to(0.0, 0.0);
+        for _ in 0..64 {
+            pen.curve_to([1.0e8, 1.0e8], [-1.0e8, 1.0e8], [1.0e8, 0.0]);
+        }
+        assert!(pen.failed);
+        assert!(pen.commands.len() <= MAX_COMMANDS);
+        let before = pen.commands.len();
+        pen.line_to(1.0, 1.0);
+        pen.close();
+        assert_eq!(pen.commands.len(), before);
+    }
+
+    #[test]
+    fn out_of_range_and_non_finite_coordinates_fail_the_glyph() {
+        for bad in [f64::NAN, f64::INFINITY, -f64::INFINITY, 2.0e9] {
+            let mut pen = pen();
+            pen.move_to(0.0, 0.0);
+            // NaN would otherwise defeat the tolerance test and recurse
+            // without end.
+            pen.curve_to([bad, 0.0], [0.0, 0.0], [1.0, 1.0]);
+            assert!(pen.failed, "{bad}");
+            let mut pen = self::pen();
+            pen.line_to(bad, 0.0);
+            assert!(pen.failed, "{bad}");
+            let mut pen = self::pen();
+            pen.move_to(0.0, bad);
+            assert!(pen.failed, "{bad}");
+        }
+        // inf - inf from a matrix on large coordinates must also stop.
+        let mut pen = pen();
+        pen.matrix = Some([f64::MAX, 0.0, 0.0, f64::MAX, 0.0, 0.0]);
+        pen.move_to(0.0, 0.0);
+        pen.curve_to([1.0e9, 0.0], [-1.0e9, 0.0], [1.0, 1.0]);
+        assert!(pen.failed);
+    }
+
+    #[test]
+    fn a_hostile_curve_glyph_is_a_typed_error_and_ordinary_curves_are_unchanged() {
+        // The charstring moves the pen by the largest operands, then curves.
+        let hostile = [
+            cs(&[30000, 30000], &[21]),
+            cs(&[30000, -30000, -30000, 30000, 30000, -30000], &[8]),
+        ]
+        .concat();
+        let mut program = vec![vec![ENDCHAR]];
+        program.push([hostile.clone(), vec![ENDCHAR]].concat());
+        let font = Font {
+            charstrings: program,
+            matrix: Some(["1E5", "0", "0", "1E5", "0", "0"]),
+            ..Font::default()
+        }
+        .build();
+        // Scaled by 1e5 * upem the coordinates leave the supported range.
+        assert_eq!(outline(&font, 1000, 1), Err(MALFORMED_CHARSTRING));
+        // Without the matrix the same glyph is accepted and bounded.
+        let font = Font {
+            charstrings: vec![vec![ENDCHAR], [hostile, vec![ENDCHAR]].concat()],
+            ..Font::default()
+        }
+        .build();
+        let glyph = outline(&font, 1000, 1).unwrap();
+        assert!(glyph.commands.len() <= MAX_COMMANDS);
+        assert!(glyph.commands.iter().all(command_is_finite));
     }
 
     #[test]
