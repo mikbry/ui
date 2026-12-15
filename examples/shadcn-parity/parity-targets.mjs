@@ -74,10 +74,16 @@ export const BOUNDS_FIELDS = ['x', 'y', 'width', 'height'];
 // pinned input-group.tsx. Selectors share the `.parity-input-groups`
 // wrapper (fixture layout only); every other hook is a `data-slot`/
 // `data-align` attribute both sides really carry. mikui-core's lowering
-// puts a plain add-on straight under the group (block) or the inline row
-// and renders an action as a bare `<button>`; shadcn wraps each action in
-// its own `input-group-addon` div, so the action and "second inline-end
-// addon" selectors differ per side by design.
+// puts a plain add-on straight under the inline row and renders an action
+// as a bare `<button>`; shadcn wraps an inline action in its own
+// `input-group-addon` div, so the inline-end add-on selector differs per
+// side by design. Block add-ons compare the *footer/header box*: shadcn's
+// single block addon (label and button together, the pinned same-row
+// composition) against mikui's `.input-group-start`/`.input-group-end` row
+// when the production recipe lowers one, else the bare block `<p>` it
+// lowers on older bases (a real structural finding there, not a fixture
+// mismatch). The inline-end addon is the one mikui `<p>` against shadcn's
+// text addon (same box semantics: padding included).
 const IG = '.parity-input-groups > [data-slot="input-group"]';
 function inputGroupTargets() {
   const t = (name, state, mikui, shadcn, extra = {}) => ({
@@ -91,8 +97,8 @@ function inputGroupTargets() {
     t('input-group-inline-action', 'idle', `${IG}:nth-child(1) button`, `${IG}:nth-child(1) button`, { boundsRoot: `${IG}:nth-child(1)` }),
     t('input-group-textarea', 'idle', `${IG}:nth-child(2)`, `${IG}:nth-child(2)`, { boundsRoot: '.parity-input-groups' }),
     t('input-group-textarea-control', 'idle', `${IG}:nth-child(2) [data-slot="input-group-control"]`, `${IG}:nth-child(2) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(2)` }),
-    t('input-group-textarea-addon-block-start', 'idle', `${IG}:nth-child(2) [data-slot="input-group-addon"][data-align="block-start"]`, `${IG}:nth-child(2) [data-slot="input-group-addon"][data-align="block-start"]`, { boundsRoot: `${IG}:nth-child(2)` }),
-    t('input-group-textarea-addon-block-end', 'idle', `${IG}:nth-child(2) [data-slot="input-group-addon"][data-align="block-end"]`, `${IG}:nth-child(2) > [data-align="block-end"]:nth-of-type(2)`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-addon-block-start', 'idle', `${IG}:nth-child(2) > :is(.input-group-start, p[data-align="block-start"])`, `${IG}:nth-child(2) > [data-slot="input-group-addon"][data-align="block-start"]`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-addon-block-end', 'idle', `${IG}:nth-child(2) > :is(.input-group-end, p[data-align="block-end"])`, `${IG}:nth-child(2) > [data-slot="input-group-addon"][data-align="block-end"]`, { boundsRoot: `${IG}:nth-child(2)` }),
     t('input-group-textarea-action', 'idle', `${IG}:nth-child(2) button`, `${IG}:nth-child(2) button`, { boundsRoot: `${IG}:nth-child(2)` }),
     t('input-group-disabled', 'disabled', `${IG}:nth-child(3)`, `${IG}:nth-child(3)`, { boundsRoot: '.parity-input-groups' }),
     t('input-group-disabled-control', 'disabled', `${IG}:nth-child(3) [data-slot="input-group-control"]`, `${IG}:nth-child(3) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(3)` }),
@@ -532,6 +538,14 @@ export const UNVERIFIED = [
   { component: 'button', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
   { component: 'text-field', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
   { component: 'input-group', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
+  {
+    component: 'input-group',
+    backend: 'dom',
+    state: 'split-footer',
+    reason:
+      'Two separate block-end add-ons (the pinned docs composition) have no mikui-core counterpart: ' +
+      '`InputGroup` lowers every BlockEnd slot into one footer row. Only the same-row footer is compared.',
+  },
   { component: 'input-group', backend: 'dom', state: 'invalid', reason: 'Production recipe has an aria-invalid rule; fixture has no invalid group row yet.' },
   { component: 'button', backend: 'console', state: 'all', reason: 'Console interaction and semantics are tracked in their own evidence column.' },
 ];

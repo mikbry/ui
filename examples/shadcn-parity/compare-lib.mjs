@@ -193,7 +193,7 @@ export function buildCases(reports, targets, properties) {
  * "catch a regression" half of this allowlist's whole purpose) — a
  * `KNOWN_GAPS` key that matched zero actual findings this run.
  */
-export function partitionFindings(findings, knownGaps) {
+export function partitionFindings(findings, knownGaps, optionalKeys = new Set()) {
   const known = [];
   const unknown = [];
   const seenKeys = new Set();
@@ -206,7 +206,11 @@ export function partitionFindings(findings, knownGaps) {
       unknown.push(finding);
     }
   }
-  const staleKeys = Object.keys(knownGaps).filter((key) => !seenKeys.has(key));
+  // `optionalKeys` (known-gaps.mjs's PLATFORM_DEPENDENT_GAPS) may legitimately
+  // not reproduce on another platform's fonts, so they are never stale.
+  const staleKeys = Object.keys(knownGaps).filter(
+    (key) => !seenKeys.has(key) && !optionalKeys.has(key),
+  );
   return { known, unknown, staleKeys };
 }
 

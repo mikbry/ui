@@ -23,7 +23,14 @@ import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED } from './parity-targets.mjs';
 import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, formatFindings, partitionFindings } from './compare-lib.mjs';
-import { KNOWN_GAPS } from './known-gaps.mjs';
+import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
+
+// Keys this platform may legitimately not reproduce (see known-gaps.mjs).
+const OPTIONAL_HERE = new Set(
+  Object.entries(PLATFORM_ABSENT_GAPS)
+    .filter(([, platforms]) => platforms.includes(process.platform))
+    .map(([key]) => key),
+);
 
 // #590: the pinned shadcn/ui reference this whole fixture compares
 // against — see README.md's "Pinned reference" section. Shared by every
@@ -196,7 +203,7 @@ try {
   // first run already found (see that file's own doc and README.md's
   // "Computed-style diff workflow"); without this partition, wiring this
   // script into CI as a required check would be red on arrival.
-  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps);
+  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps, OPTIONAL_HERE);
   if (known.length > 0) {
     console.log(`\n${known.length} known (allowlisted) gap(s) found, not failing the build:`);
     for (const f of known) {

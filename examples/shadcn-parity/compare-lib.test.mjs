@@ -286,3 +286,14 @@ test('scopeKnownGaps keeps only gaps of selected targets so unrelated entries ar
   const all = [{ name: 'input-group-inline' }, { name: 'button-default' }, { name: 'toggle-group-item-2 (board)' }];
   assert.equal(Object.keys(scopeKnownGaps(known, all)).length, 3);
 });
+
+test('platform-optional known gaps are not stale where tolerated, other missing entries still are', () => {
+  const known = { 'button-default/bounds.width': 'text', 'card/height': 'real' };
+  const optional = new Set(['button-default/bounds.width']);
+  const { staleKeys, unknown } = partitionFindings([], known, optional);
+  assert.deepEqual(staleKeys, ['card/height']);
+  assert.deepEqual(unknown, []);
+  // Still classified as known when it does reproduce.
+  const hit = partitionFindings([{ target: 'button-default', property: 'bounds.width' }], known, optional);
+  assert.equal(hit.known.length, 1);
+});
