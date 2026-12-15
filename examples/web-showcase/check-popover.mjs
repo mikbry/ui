@@ -249,6 +249,7 @@ export async function checkPopupOwners({ evaluate, click, press }) {
 
   // Exercise an absent API separately from the real zoom and pan checks.
   await evaluate(`
+    window.viewportDescriptor = Object.getOwnPropertyDescriptor(window, 'visualViewport');
     Object.defineProperty(window, 'visualViewport', {configurable:true, value:undefined});
     window.fallback = mountSettings(document.body,'fallback');
   `);
@@ -256,6 +257,10 @@ export async function checkPopupOwners({ evaluate, click, press }) {
   assert(await evaluate(`fallback.panel.matches(':popover-open') &&
     parseFloat(fallback.panel.style.maxWidth) === document.documentElement.clientWidth &&
     parseFloat(fallback.panel.style.maxHeight) === document.documentElement.clientHeight`));
-  await evaluate('recipe.unmount_popup(fallback.root); delete window.visualViewport');
+  await evaluate(`
+    recipe.unmount_popup(fallback.root);
+    if (viewportDescriptor) void Object.defineProperty(window, 'visualViewport', viewportDescriptor);
+    else delete window.visualViewport;
+  `);
   assert.deepEqual(await counts(), baseline);
 }
