@@ -18,12 +18,14 @@ def step(session, keys, *expected, absent=()):
 
 
 def edit_profile(session, *, grouped):
-    session.expect("Display name", "[Ada]", "[ada]*", "Enter a domain.", "[Personal] (disabled)")
+    session.expect("Display name", "[Ada]", "[ada]*", "Enter a domain.")
+    if not grouped:
+        session.expect("[Personal] (disabled)")
     step(session, b"\rSam\r", "[Sam]")
     if grouped:
         # The Data display launchers push Bio to the next page. Its label
         # must move with the editor, and the first visible control gets focus.
-        step(session, PAGE_DOWN, "Bio", "| About you", "Language", "English")
+        step(session, PAGE_DOWN, "[Personal] (disabled)", "Bio", "| About you", "Language", "English")
     else:
         # Skip the disabled Plan on the way from Email to Bio.
         step(session, DOWN * 2, "Bio", "| About you")
@@ -41,9 +43,9 @@ def edit_profile(session, *, grouped):
 def grouped_field(session):
     session.expect("GitHub")
     session.resize(40, 24, "Data display", "[ Data Table ]", "[ Kbd ]")
-    step(session, PAGE_DOWN, "[ Item ]", "Field", "Profile", absent=("Bio", "About you"))
-    # Item is the first action on this page. Move to Display name.
-    step(session, DOWN, "[Ada]")
+    step(session, PAGE_DOWN, "[ Item ]", "[ Typography ]", "Field", "Profile", absent=("Bio", "About you"))
+    # Item is the first action on this page. Pass Typography to reach Display name.
+    step(session, DOWN * 2, "[Ada]")
     edit_profile(session, grouped=True)
 
 

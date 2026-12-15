@@ -8,6 +8,8 @@ mod resizable;
 mod sidebar;
 #[cfg(target_arch = "wasm32")]
 mod toast;
+#[cfg(target_arch = "wasm32")]
+mod typography;
 
 use showcase_common::create_showcase_ui;
 use wasm_bindgen::prelude::*;
@@ -48,6 +50,7 @@ pub fn run_showcase() -> Result<(), JsValue> {
                 .child(showcase_common::field_example())
                 .run()?;
         }
+        typography::mount()?;
     }
     sidebar::mount()?;
     navigation_menu::mount()

@@ -478,10 +478,27 @@ pub struct AriaAttributes {
 impl AriaAttributes {
     /// `(attribute-name, value)` pairs ready to set on an element, in a
     /// fixed order. Only attributes that actually apply are present.
+    /// For headings use [Self::attribute_pairs_for_role] to include the level.
     pub fn attribute_pairs(&self) -> Vec<(&'static str, String)> {
+        self.pairs(None)
+    }
+
+    /// Include the outline level carried by the source [AccessRole::Heading].
+    /// Use the role from the same access node or semantics as these attributes.
+    pub fn attribute_pairs_for_role(&self, role: AccessRole) -> Vec<(&'static str, String)> {
+        self.pairs(match (self.role, role) {
+            (Some("heading"), AccessRole::Heading(level)) => Some(level),
+            _ => None,
+        })
+    }
+
+    fn pairs(&self, level: Option<u8>) -> Vec<(&'static str, String)> {
         let mut pairs = Vec::new();
         if let Some(role) = self.role {
             pairs.push(("role", role.to_string()));
+        }
+        if let Some(level) = level {
+            pairs.push(("aria-level", level.to_string()));
         }
         if let Some(label) = &self.label {
             pairs.push(("aria-label", label.clone()));
@@ -557,6 +574,7 @@ fn resolve_aria_attributes(
         // content is already exposed as text to assistive tech; an
         // explicit `role="text"` is non-standard ARIA.
         AccessRole::StaticText => None,
+        AccessRole::Heading(_) => Some("heading"),
         AccessRole::Status => Some("status"),
         AccessRole::Button => Some("button"),
         AccessRole::Checkbox(_) => Some("checkbox"),
@@ -1024,7 +1042,13 @@ mod tests {
         assert!(view_node.bounds.size.width > 0.0 && view_node.bounds.size.height > 0.0);
 
         let text_node = access.get(text).expect("text must be in the tree");
-        assert_eq!(text_node.role, AccessRole::StaticText);
+        assert_eq!(text_node.role, AccessRole::Heading(2));
+        let aria = aria_attributes(text_node);
+        assert_eq!(aria.role, Some("heading"));
+        assert!(aria
+            .attribute_pairs_for_role(text_node.role)
+            .contains(&("aria-level", "2".into())));
+        assert!(!text_node.focusable);
         assert_eq!(text_node.name, Some("Profile".to_string()));
         assert_eq!(text_node.parent, Some(view));
         assert!(text_node.bounds.size.width > 0.0);
@@ -1285,7 +1309,7 @@ mod tests {
         // redundant one, even though the node does have a name.
         let mut tree = AppTree::new();
         let text = tree
-            .push_text(tree.root(), "Profile", TextVariant::Heading2, "")
+            .push_text(tree.root(), "Profile", TextVariant::Body, "")
             .unwrap();
         let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
         let access = compute_accessibility_tree(&tree, &layout);

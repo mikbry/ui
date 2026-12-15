@@ -10,7 +10,7 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 64, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
+    session.resize(100, 64, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Typography ]",
                    "Profile", "Language", "Visibility", "Weekly digest")
     down = b"\x1b[B"
     # Tab leaves the Menubar for Data Table. Page down to Spinner and Empty.
@@ -43,7 +43,7 @@ def button_group(session):
     activate(down + b" ", [b"Schedule"])
 
     # Leave room for Spinner and the stacked buttons, but not Schedule.
-    session.resize(24, 65, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
+    session.resize(24, 66, "[ Send ]", "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
     # Schedule shares the next page with the Combobox, which enables focus reporting.
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

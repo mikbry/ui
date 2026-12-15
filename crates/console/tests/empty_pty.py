@@ -18,6 +18,7 @@ def empty(session):
     step(session, b"\t", "[File]", "[ Data Table ]")
     step(session, b"\x1b[B", "[ Kbd ]")
     step(session, b"\x1b[B", "[ Item ]")
+    step(session, b"\x1b[B", "[ Typography ]")
     # Pass the six enabled Profile controls.
     step(session, b"\x1b[B" * 7, "[ New project ]")
     step(session, b"\r", "[ New project ]")
@@ -38,12 +39,11 @@ def empty(session):
     step(session, b"\x1b[5~", "Bio", absent=actions)
     step(session, b"\x1b[5~", "Profile", absent=actions)
     step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
-    # At 19 rows the actions straddle a page break.
-    session.resize(80, 19, "GitHub", absent=actions)
+    # At 22 rows the actions straddle a page break.
+    session.resize(80, 22, "GitHub", absent=actions)
     step(session, b"\x1b[6~", "[ Kbd ]", absent=actions)
     step(session, b"\x1b[6~", "Bio", absent=actions)
     step(session, b"\x1b[6~", "Weekly digest", absent=actions)
-    step(session, b"\x1b[6~", "No results", absent=actions)
     step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3

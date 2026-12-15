@@ -446,8 +446,15 @@ fn render_node(
                     "li"
                 }
                 _ if node.class.raw().starts_with("mikui-item-title ") => "div",
-                _ if t.variant == TextVariant::Label => "label",
-                _ => "p",
+                _ => match t.variant {
+                    TextVariant::Heading1 => "h1",
+                    TextVariant::Heading2 => "h2",
+                    TextVariant::Heading3 => "h3",
+                    TextVariant::Heading4 => "h4",
+                    TextVariant::Label => "label",
+                    TextVariant::Code => "code",
+                    _ => "p",
+                },
             };
             let el = document.create_element(tag)?;
             if let Some(class) = plain_class_attribute(node.class.raw()) {
@@ -1411,10 +1418,10 @@ fn observe_table_resize(
 /// `AccessKit` half stays separately tracked, blocked on #56).
 ///
 /// It never reads or clears an attribute a node's own render path set
-/// that isn't one of the five this function owns (`aria-invalid` on
+/// that isn't one of the six this function owns (`aria-invalid` on
 /// `TextField`, the native `disabled`/`src` et al.), since none of those
-/// overlap with `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
-/// `tabindex`. Those five it *fully reconciles* — set when the derived
+/// overlap with `role`/`aria-level`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+/// `tabindex`. Those six it *fully reconciles* — set when the derived
 /// [`mikui_a11y::AriaAttributes`] carries a value, removed when it
 /// doesn't — rather than only ever adding (#605 review): a
 /// `NodeKind::Custom` renderer that opted into the generated semantics
@@ -1477,11 +1484,16 @@ fn apply_aria_attributes(
     element: &Element,
     node: &mikui_runtime::Node,
 ) -> Result<(), JsValue> {
+    // Native heading tags already expose level and name. An aria-label
+    // would mask inline content and go stale on retained text updates.
+    if matches!(&node.kind, NodeKind::Text(t) if t.variant.heading_level().is_some()) {
+        return Ok(());
+    }
     let semantics = mikui_runtime::tree_access_semantics(tree, node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
     let pairs: Vec<(&str, String)> = aria
-        .attribute_pairs()
+        .attribute_pairs_for_role(semantics.role)
         .into_iter()
         // tabindex=-1 would still allow programmatic focus on a status SVG.
         .filter(|(name, _)| {
@@ -1491,6 +1503,7 @@ fn apply_aria_attributes(
         .collect();
     for name in [
         "role",
+        "aria-level",
         "aria-label",
         "aria-labelledby",
         "aria-disabled",
