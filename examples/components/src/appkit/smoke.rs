@@ -9,6 +9,7 @@ enum Stage {
     Combobox(usize),
     Sidebar,
     Kbd,
+    Item,
     Reading,
     Switch,
     Replaced,
@@ -53,7 +54,7 @@ impl Proof {
     pub(super) fn observe(&mut self, window: &AppKitWindow) {
         let view = window.content_view().as_raw().as_ptr();
         // SAFETY: On main, immediately after publishing the current view.
-        let (row, preview) = unsafe {
+        let (row, sidebar, preview) = unsafe {
             let app: Id = send0(class(c"NSApplication"), c"sharedApplication");
             assert_ne!(send0::<Bool>(app, c"isActive"), Bool::from(false));
             assert_ne!(
@@ -64,12 +65,16 @@ impl Proof {
             let roots = children(view);
             assert_eq!(roots.len(), 1);
             let row = roots[0];
-            let body = *children(row).last().unwrap();
+            let panes = children(row);
+            let &[sidebar, body] = panes.as_slice() else {
+                panic!("expected navigation and preview panes");
+            };
+            assert_eq!(text(sidebar, c"accessibilityRole"), "AXGroup");
             assert_eq!(text(body, c"accessibilityRole"), "AXGroup");
-            (row, body)
+            (row, sidebar, body)
         };
         let button = |label: &str| unsafe {
-            children(row).into_iter().find(|&node| {
+            children(sidebar).into_iter().find(|&node| {
                 text(node, c"accessibilityRole") == "AXButton"
                     && text(node, c"accessibilityLabel") == label
             })
@@ -159,6 +164,11 @@ impl Proof {
             }
             Stage::Kbd => {
                 assert_eq!(heading(), "Kbd");
+                assert!(press(button("Item").expect("visible Item button")));
+                self.stage = Stage::Item;
+            }
+            Stage::Item => {
+                assert_eq!(heading(), "Item");
                 assert!(press(
                     button("Typography").expect("visible Typography button")
                 ));
