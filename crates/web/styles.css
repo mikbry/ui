@@ -1508,6 +1508,14 @@
   box-shadow: none;
   transition: background-color 150ms, color 150ms, box-shadow 150ms;
 }
+
+/* A block-row action longer than its line is held inside the group. */
+.input-group > :is(.input-group-start, .input-group-end) > button.btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
 .input-group > div > button.btn-ghost {
   background: transparent;
   color: inherit;

@@ -3047,6 +3047,42 @@ mod tests {
     }
 
     #[test]
+    fn input_group_block_action_longer_than_the_line_stays_inside_in_both_directions() {
+        for rtl in [false, true] {
+            let mut tree = AppTree::new();
+            let group = tree
+                .push_view(tree.root(), "input-group flex flex-col")
+                .unwrap();
+            if rtl {
+                tree.set_direction(group, Some(mikui_runtime::Direction::Rtl));
+            }
+            let end = tree
+                .push_view(group, "input-group-end flex items-center gap-2")
+                .unwrap();
+            let send = tree
+                .push_button(
+                    end,
+                    "An action label that is much longer than the whole group is wide",
+                    ButtonVariant::Ghost,
+                    "",
+                    None,
+                )
+                .unwrap();
+            let result = compute_layout(&tree, Size::new(160.0, 300.0), &FakeMeasure::new());
+            let (row, action) = (result.get(end).unwrap(), result.get(send).unwrap());
+            assert_eq!(result.is_rtl(end), rtl);
+            assert!(
+                action.origin.x >= row.origin.x + 13.0 - 0.01,
+                "rtl={rtl}: action starts inside the left padding"
+            );
+            assert!(
+                action.origin.x + action.size.width <= row.origin.x + row.size.width - 13.0 + 0.01,
+                "rtl={rtl}: action ends inside the right padding ({action:?} in {row:?})"
+            );
+        }
+    }
+
+    #[test]
     fn input_group_textarea_keeps_its_configured_rows_and_explicit_height() {
         use mikui_runtime::NodeKind;
         let mut tree = AppTree::new();
@@ -3079,5 +3115,31 @@ mod tests {
         // Below md the 24px lines apply.
         let phone = compute_layout(&tree, Size::new(390.0, 600.0), &measure);
         assert_eq!(phone.get(area).unwrap().size.height, 8.0 * 24.0 + 24.0);
+
+        // A `height` prop beats `rows`; a class height beats the prop.
+        if let Some(node) = tree.get_mut(area) {
+            if let NodeKind::Custom { props, .. } = &mut node.kind {
+                props["height"] = serde_json::json!(100.0);
+            }
+        }
+        let prop = compute_layout(&tree, Size::new(1024.0, 600.0), &measure);
+        assert_eq!(prop.get(area).unwrap().size.height, 100.0);
+        let mut classed = AppTree::new();
+        let group = classed
+            .push_view(classed.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = classed
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let tall = classed
+            .push_custom(
+                row,
+                "textarea",
+                serde_json::json!({"value": "", "rows": 8, "height": 100.0}),
+                "h-32",
+            )
+            .unwrap();
+        let explicit = compute_layout(&classed, Size::new(1024.0, 600.0), &measure);
+        assert_eq!(explicit.get(tall).unwrap().size.height, 128.0);
     }
 }

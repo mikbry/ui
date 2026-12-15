@@ -113,6 +113,13 @@ pub(super) fn layout(
     // fit side by side they flow onto further lines, so an action is never
     // pushed past the group's edge (left in RTL once mirrored).
     let avail = (width - left - right).max(0.0);
+    if editor.is_none() {
+        // One item can be wider than any line (a long action label); it is
+        // held to the line so it stays inside the group on both sides.
+        for slot in children.iter_mut() {
+            slot.2.size.width = slot.2.size.width.min(avail);
+        }
+    }
     let mut lines: Vec<(Vec<usize>, f32)> = Vec::new();
     let (mut cur, mut cur_w, mut cur_h): (Vec<usize>, f32, f32) = (Vec::new(), 0.0, 0.0);
     for (i, slot) in children.iter().enumerate() {

@@ -131,6 +131,53 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   const labelled = await send('Accessibility.getFullAXTree');
   assert(labelled.nodes.some(n => n.role?.value === 'textbox' && n.name?.value === 'Public project'));
 
+  // A footer wider than a narrow group wraps; its action stays inside the group.
+  await send('Emulation.setDeviceMetricsOverride', {width:200, height:800, deviceScaleFactor:1, mobile:false});
+  const narrow = await evaluate(`(() => {
+    const box = el => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right, top: r.top, bottom: r.bottom}; };
+    const group = parts[7].closest('[data-slot="input-group"]');
+    const row = parts[7].parentElement;
+    return {action: box(parts[7]), label: box(parts[6]), row: box(row), group: box(group), rowClass: row.className, rowStyle: row.getAttribute('style'),
+      rules: [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return []; } })
+        .flatMap(r => r.cssRules ? [...r.cssRules] : [r])
+        .filter(r => r.selectorText && /input-group-end|input-group-start/.test(r.selectorText))
+        .map(r => r.selectorText + ' => ' + r.style.cssText.slice(0, 120)), rowWrap: getComputedStyle(row).flexWrap, rowDisplay: getComputedStyle(row).display, vw: innerWidth};
+  })()`);
+  assert(narrow.action.left >= narrow.group.left - 0.5 && narrow.action.right <= narrow.group.right + 0.5,
+    'footer action stays inside the group at 200px: ' + JSON.stringify(narrow));
+  // An action longer than the whole group is held inside it, in LTR and RTL.
+  const original = await evaluate('parts[7].textContent');
+  for (const dir of ['ltr', 'rtl']) {
+    const fit = await evaluate(`(() => {
+      parts[7].textContent = 'An action label that is much longer than the group is wide';
+      const group = parts[7].closest('[data-slot="input-group"]');
+      group.dir = ${JSON.stringify(dir)};
+      const a = parts[7].getBoundingClientRect(), g = group.getBoundingClientRect();
+      return {left: a.left - g.left, right: g.right - a.right};
+    })()`);
+    assert(fit.left >= -0.5 && fit.right >= -0.5, dir + ' long action stays inside the group: ' + JSON.stringify(fit));
+  }
+  await evaluate(`(() => { parts[7].textContent = ${JSON.stringify(original)}; parts[7].closest('[data-slot="input-group"]').dir = 'ltr'; })()`);
+  await send('Emulation.setDeviceMetricsOverride', {width:1024, height:800, deviceScaleFactor:1, mobile:false});
+  // An invalid dark group keeps a visible keyboard ring when no host token
+  // for --destructive exists (an invalid custom property drops the shadow).
+  await key('Tab', 8);
+  await evaluate(`(() => {
+    document.body.classList.add('dark');
+    for (const el of [document.documentElement, document.body]) el.style.setProperty('--destructive', 'initial');
+    parts[1].setAttribute('aria-invalid', 'true');
+    parts[1].focus();
+    return parts[1].matches(':focus-visible');
+  })()`);
+  await delay(400); // the group animates box-shadow for 150ms
+  const ring = await evaluate(`(() => {
+    const group = parts[1].closest('[data-slot="input-group"]');
+    return {focusVisible: parts[1].matches(':focus-visible'), shadow: getComputedStyle(group).boxShadow};
+  })()`);
+  assert(ring.focusVisible, 'the editor shows keyboard focus');
+  assert(/ 3px/.test(ring.shadow) && !/rgba\(0, 0, 0, 0\) 0px 0px 0px 3px/.test(ring.shadow),
+    'invalid dark ring survives with a visible colour: ' + ring.shadow);
+
   // A fresh load must also reach the field when the fragment precedes Wasm.
   await send('Page.navigate', {url:'about:blank'});
   await send('Page.navigate', {url:origin + '/#project-name'});

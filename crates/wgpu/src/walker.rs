@@ -3234,6 +3234,9 @@ fn walk_node_dispatch(
             rect.unwrap_or_else(fallback_rect),
             layouts,
             button_group::Edges::for_button(tree, node, layout.geometry),
+            node.parent
+                .and_then(|p| layout.geometry.get(p))
+                .map(layout_rect_to_wgpu),
         ),
         NodeKind::TextField(f) => {
             // #351: a focused field's caret visibility is the host's own
@@ -5012,6 +5015,7 @@ fn render_button(
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     edges: button_group::Edges,
+    parent_rect: Option<Rect>,
 ) {
     let grouped = mikui_core::components::input_group::slot_parent(ctx.tree, node).is_some();
     let theme = ctx.theme;
@@ -5276,10 +5280,20 @@ fn render_button(
         let hit_rect = if grouped {
             // Grow only to the 36px editor row height, vertically. Sideways
             // growth would take hits from the editor and add-ons next to it.
+            // Never past the row itself: a shorter row (a `h-8` textarea) sits
+            // flush against its neighbour, and the strip would win the tap.
             let extra = ((INPUT_GROUP_ROW_HEIGHT_PX - rect.size.height) * 0.5).max(0.0);
+            let (mut top, mut bottom) = (rect.origin.y - extra, rect.height_end() + extra);
+            if let Some(row) = parent_rect {
+                top = top.max(row.origin.y);
+                bottom = bottom.min(row.height_end());
+            }
             Rect::new(
-                Point::new(rect.origin.x, rect.origin.y - extra),
-                Size::new(rect.size.width, rect.size.height + 2.0 * extra),
+                Point::new(rect.origin.x, top.min(rect.origin.y)),
+                Size::new(
+                    rect.size.width,
+                    bottom.max(rect.height_end()) - top.min(rect.origin.y),
+                ),
             )
         } else {
             let hit_rect =
@@ -8489,6 +8503,70 @@ mod tests {
         assert!(bounds.size.height >= 36.0 - 0.1, "row-high target");
         assert!((bounds.origin.x - button.rect.origin.x).abs() < 1e-3);
         assert!((bounds.size.width - button.rect.size.width).abs() < 1e-3);
+    }
+
+    /// The row-high action target must never reach into the next group: with
+    /// a short (`h-8`) textarea row the strip is clipped to the row, and the
+    /// real hit winner above the row is the neighbour, in both directions.
+    #[test]
+    fn grouped_action_hit_winner_stays_inside_its_row_in_both_directions() {
+        use mikui_core::components::{
+            InputGroup, InputGroupAlign::InlineEnd, TextField, Textarea, View,
+        };
+        use mikui_core::layout::Direction;
+        for rtl in [false, true] {
+            let mut root = View::new().class("flex flex-col");
+            if rtl {
+                root = root.direction(Direction::Rtl);
+            }
+            let core = CoreMikui::new().child(
+                root.child(InputGroup::new(TextField::new("").placeholder("above")))
+                    .child(
+                        InputGroup::textarea(Textarea::new("").class("h-8")).action(
+                            InlineEnd,
+                            Button::new("Go")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|| {}),
+                        ),
+                    ),
+            );
+            let out = walk(&core);
+            let tree = core.tree();
+            let button = out
+                .layouts
+                .iter()
+                .find(|l| {
+                    matches!(
+                        tree.get(l.node).map(|n| &n.kind),
+                        Some(mikui_runtime::NodeKind::Button(_))
+                    )
+                })
+                .expect("button laid out");
+            let row_id = tree.get(button.node).and_then(|n| n.parent).unwrap();
+            let row = out.layouts.iter().find(|l| l.node == row_id).unwrap().rect;
+            let x = button.rect.origin.x + button.rect.size.width / 2.0;
+            let winner = |y: f32| {
+                crate::pointer::hit_entry(&out.hit_tests, Point::new(x, y)).map(|h| h.node)
+            };
+            assert_eq!(winner(button.rect.origin.y + 1.0), Some(button.node));
+            // Inside the row, above the painted button: still the action.
+            let inside = (row.origin.y + button.rect.origin.y) / 2.0 + 0.5;
+            if button.rect.origin.y - row.origin.y > 1.0 {
+                assert_eq!(winner(inside), Some(button.node), "rtl={rtl}");
+            }
+            // Above the row (the neighbour's bottom border/editor): never it.
+            for dy in [0.5, 1.5, 2.5] {
+                assert_ne!(
+                    winner(row.origin.y - dy),
+                    Some(button.node),
+                    "rtl={rtl}: tap {dy}px above the row must not hit the action"
+                );
+            }
+            assert!(
+                hit_bounds_for(&out.hit_tests, button.node).origin.y >= row.origin.y - 1e-3,
+                "rtl={rtl}: target clipped to the row"
+            );
+        }
     }
 
     /// #270: `NodeKind::Card` paints the same themed chrome
