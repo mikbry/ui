@@ -574,24 +574,48 @@ during confirmation. Blur, resize and leaving a menu retire its targets.
 
 With the optional `game` feature, the AppKit host suspends controller navigation
 on key loss or observed occlusion. AppKit delivers a pending `ResignedKey`
-before the next callback even if the window has already regained focus. On
-first activation and each return to a visible key window, the host drains
-`Gilrs::next_event` until it returns `None` before enabling navigation. These
-samples update held buttons and stick direction per device without acting on
-the menu. A held button needs a release and a held stick needs neutral or a
-reversal. A controller change to the active menu, focus or setting, or a Quit
-request, supersedes a queued AX action. Releases, repeats and unrelated axes
-leave the action queued.
+before the next callback even if the window has already regained focus. A
+controller change to the active menu, focus or setting, or a Quit request,
+supersedes a queued AX action on that edge. Releases, repeats, unrelated
+controls and background reconciliation leave it queued.
 
-On macOS, `gilrs-core` 0.6.8 sends connect, disconnect and input events from
-one IOHID run loop through the same FIFO. `gilrs` 0.11.2 returns its derived
-input events before polling that FIFO again. Disconnect clears only that ID
-and blocks it until Connected. Wall-clock adjustments cannot reorder these
-events. The boundary covers input available to the poller. Gilrs supplies no
-AppKit focus generation, so a physical press still awaiting its HID callback
-when the drain finishes can arrive as live input. Conversely, a new press
-already queued during the drain counts as held. The host also cannot
-distinguish an empty queue from a backend device error that returns `None`.
+#### Controller input boundary
+
+On macOS, `gilrs-core` 0.6.8 can return `None` on a failed device open or
+removal while more samples remain in its private queue. Any number of failures
+can precede a buffered press. The default filters in `gilrs` 0.11.2 can also
+skip an arbitrary number of dropped samples inside a single poll.
+
+The AppKit host therefore registers one IOHID manager on the main run loop in
+common modes. Its callbacks copy individual samples into a host-owned FIFO.
+No gilrs poller runs alongside it. The manager is unscheduled and closed
+before its callback context is released. The default winit path continues to
+use gilrs, including its device-specific mappings.
+
+* On first activation and each return to a visible key window, the host
+  records the length of the queued prefix in constant time. Each
+  `BeforeWaiting` processes at most 64 entries, including device failures.
+  A failure consumes one slot. Only reaching the recorded tail completes
+  reconciliation. Another focus transition fences the entire outstanding
+  queue. Repeated active callbacks leave the boundary alone.
+* All samples update held state in delivery order. The prefix cannot navigate.
+  A value delivered later must also have an original `IOHIDValueGetTimeStamp`
+  strictly after activation. IOHID supplies OS AbsoluteTime, the same native
+  ticks as `mach_absolute_time()`. No wall time, elapsed-time heuristic or
+  conversion is involved. Missing, equal and earlier timestamps establish
+  state only. The guarantee covers values as timestamped by the HID source.
+* Device matching establishes ownership. A duplicate match preserves held
+  controls. Removal clears only that device and blocks input until the next
+  match. A held button needs release, and a held stick or hat needs neutral
+  or a reversal. The host signals `wake_for_retry` for a nonempty tail even
+  if drawing is skipped. That wake does not itself request AX publication.
+
+This example recognizes gilrs's standard macOS native codes for Start, East,
+South and vertical D-pad buttons, Generic Desktop D-pad Up/Down, four- and
+eight-way hats and absolute Y. The AppKit path does not apply the SDL mapping
+database or environment overrides. Controller layouts that need those remaps
+may differ. The synthetic tests exercise these bindings and the queue
+boundary without asserting physical controller behavior.
 
 The Field guide and Call sign launch buttons belong to Pause. Their inner
 screens and the composed menu demo are outside these three routes. Opening

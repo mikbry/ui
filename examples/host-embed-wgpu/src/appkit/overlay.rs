@@ -251,40 +251,38 @@ mod tests {
     #[cfg(feature = "game")]
     #[test]
     fn ignored_gamepad_events_preserve_queued_ax_but_navigation_supersedes_it() {
-        use gilrs::{Axis, Button, EventType};
+        use gamepad::Input::*;
+        use gilrs::Button;
 
         let mut app = HostApp::new();
         let mut mount = Mount::default();
         let mut pads = gamepad::Gamepads::default();
-        let code = Button::South.to_nec().unwrap();
-        let tilt = |y| EventType::AxisChanged(Axis::LeftStickY, y, code);
-        let press = EventType::ButtonPressed(Button::South, code);
+        let press = Press(Button::South);
         key_down(&mut app, 53);
         let settings = draw(&mut app, &mut mount).nodes[2].id;
 
         // Model the attachment's single pending slot and between-frame
         // invalidation. The same live row must accept both Focus and Press.
         for action in [Action::Focus, Action::Press] {
-            pads.set_active(false, || None);
-            let mut buffered = Some((0, press));
-            pads.set_active(true, || buffered.take());
+            pads.set_active(false);
+            pads.enqueue(0, Connected);
+            pads.enqueue(0, press);
+            pads.set_active(true);
             let mut pending = Some((settings, action));
             for event in [
                 press, // Still held from before activation.
-                EventType::ButtonReleased(Button::South, code),
-                EventType::ButtonRepeated(Button::South, code),
-                EventType::ButtonChanged(Button::South, 1.0, code),
-                EventType::ButtonPressed(Button::North, code),
-                EventType::AxisChanged(Axis::LeftStickX, 1.0, code),
-                tilt(0.2),
-                EventType::Disconnected,
-                EventType::Connected,
+                Release(Button::South),
+                Press(Button::North),
+                Stick(0.2),
+                Disconnected,
+                Connected,
             ] {
-                assert!(!pads.dispatch(&mut app, 0, event, |app| {
-                    pending = None;
-                    mount.changed(app);
-                }));
+                pads.enqueue(0, event);
             }
+            assert!(!pads.flush(&mut app, |app| {
+                pending = None;
+                mount.changed(app);
+            }));
             let (id, action) = pending.take().unwrap();
             assert!(!mount.dispatch(&mut app, id, action));
             let tree = draw(&mut app, &mut mount);
@@ -299,19 +297,23 @@ mod tests {
         // and back. Route and ID validation alone cannot reject this press.
         let audio = draw(&mut app, &mut mount).nodes[1].id;
         let mut pending = Some((audio, Action::Press));
-        for event in [tilt(-0.9), tilt(0.9)] {
-            assert!(!pads.dispatch(&mut app, 0, event, |app| {
-                pending = None;
-                mount.changed(app);
-            }));
-        }
+        pads.enqueue(0, Stick(-0.9));
+        pads.enqueue(0, Stick(0.9));
+        let mut changes = 0;
+        assert!(!pads.flush(&mut app, |app| {
+            changes += 1;
+            pending = None;
+            mount.changed(app);
+        }));
+        assert_eq!(changes, 2);
         assert!(pending.is_none());
         assert_eq!(draw(&mut app, &mut mount).focus, Some(audio));
         assert!(!app.hud.mute);
 
         // A value change also expires a queued press on the very same row.
         let mut pending = Some((audio, Action::Press));
-        assert!(!pads.dispatch(&mut app, 0, press, |_| pending = None));
+        pads.enqueue(0, press);
+        assert!(!pads.flush(&mut app, |_| pending = None));
         assert!(pending.is_none());
         assert!(app.hud.mute);
         assert_eq!(draw(&mut app, &mut mount).focus, Some(audio));

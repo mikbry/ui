@@ -49,6 +49,11 @@ pub(super) fn run(mut app: HostApp) -> Result<(), Box<dyn std::error::Error>> {
         metrics: None,
         zoom: ui_scale(std::env::var("MIKUI_UI_SCALE").ok().as_deref()),
     };
+    #[cfg(feature = "game")]
+    let _source = host.gamepads.listen().or_else(|| {
+        eprintln!("gamepad support unavailable (IOHID)");
+        None
+    });
     application.run(&window, |event| host.handle(event));
     if let Some(gpu) = &host.gpu {
         gpu.device.poll(wgpu::PollType::Wait {
@@ -89,9 +94,7 @@ impl Host<'_> {
         }
         #[cfg(feature = "game")]
         self.gamepads
-            .set_active(self.input.is_active() && !self.window.is_occluded(), || {
-                gamepad::next_event(&mut self.app)
-            });
+            .set_active(self.input.is_active() && !self.window.is_occluded());
         match event {
             AppKitEvent::BeforeDispatch(event) => {
                 let Some(snapshot) = event.snapshot(&self.input) else {
@@ -136,15 +139,17 @@ impl Host<'_> {
             }
             AppKitEvent::BeforeWaiting => {
                 #[cfg(feature = "game")]
-                while let Some((id, event)) = gamepad::next_event(&mut self.app) {
-                    if self.gamepads.dispatch(&mut self.app, id, event, |app| {
+                if self.gamepads.turn(
+                    &mut self.app,
+                    |app| {
                         self.attachment.invalidate_between_frames();
                         self.mount.changed(app);
                         self.window.request_redraw();
-                    }) {
-                        self.window.close();
-                        return;
-                    }
+                    },
+                    || self.window.wake_for_retry(),
+                ) {
+                    self.window.close();
+                    return;
                 }
                 self.draw();
             }

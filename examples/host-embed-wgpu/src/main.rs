@@ -2750,7 +2750,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
     if std::env::var("MIKUI_APPKIT").as_deref() == Ok("1") {
-        return appkit::run(desktop_host());
+        return appkit::run(HostApp::new());
     }
     let event_loop = EventLoop::new()?;
     event_loop.run_app(&mut desktop_host())?;
