@@ -6,6 +6,7 @@ import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
+import { checkDirection } from '../web-showcase/check-direction.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
@@ -26,6 +27,7 @@ const showcase = [
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'popover', label: 'Popover', check: checkPopover },
   { name: 'empty', label: 'Empty', check: checkEmpty },
+  { name: 'direction', label: 'Direction', check: checkDirection },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },

@@ -5,6 +5,8 @@ mod combobox;
 mod conversation;
 pub use conversation::conversation;
 pub mod data_table;
+mod direction;
+pub use direction::{direction_preview, direction_section};
 pub mod empty;
 pub mod item;
 pub mod kbd;
@@ -67,24 +69,42 @@ fn button_group_preview() -> Card {
 
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_direction(self) -> Self;
     fn with_conversation(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
     fn with_previews(self, section: Option<Card>) -> Self {
         #[cfg(any(feature = "web", feature = "console"))]
-        let self_with_preview = self.child(menubar_section());
+        let previews = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
-        let self_with_preview = self;
+        let previews = self;
+        // Keep the Console Data Table launcher immediately after Menubar.
         let previews = match section {
-            Some(card) => self_with_preview.child(card),
-            None => self_with_preview,
+            Some(card) => previews.child(card),
+            None => previews,
         };
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews
             .child(popover_section())
             .child(Card::new().class("p-6").child(spinner_preview()));
         previews
+    }
+
+    fn with_direction(self) -> Self {
+        #[cfg(feature = "web")]
+        let preview = self.child(direction_section());
+        // Omit the two border rows so Direction adds exactly two pages at
+        // 40×14 and keeps the following attachment actions and status together.
+        #[cfg(feature = "console")]
+        let preview = self.child(
+            View::new()
+                .child(Text::new("Direction").variant(TextVariant::Heading2))
+                .child(direction_preview()),
+        );
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let preview = self;
+        preview
     }
 
     // Keep the existing Console pages and their keyboard order intact.
@@ -431,6 +451,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .with_direction()
                                 .with_conversation()
                         )
                 )
@@ -777,8 +798,15 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_menubar_popover_and_spinner_on_web_and_console() {
-        let app = CoreMikui::new().child(View::new().with_previews(None));
+    fn grouped_showcase_keeps_direction_scoped_before_conversation() {
+        use mikui_runtime::Direction::{Ltr, Rtl};
+
+        let app = CoreMikui::new().child(
+            View::new()
+                .with_previews(None)
+                .with_direction()
+                .with_conversation(),
+        );
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
         let group = tree.get(root.children[0]).unwrap();
@@ -788,18 +816,20 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 3);
-        let feedback = tree.get(group.children[2]).unwrap();
+        let [menubar, popover, spinner, direction, conversation] = group.children[..] else {
+            panic!("expected Menubar, Popover, Spinner, Direction and Conversation");
+        };
+        let feedback = tree.get(spinner).unwrap();
         let column = tree.get(feedback.children[0]).unwrap();
         assert!(matches!(&tree.get(column.children[1]).unwrap().kind,
             NodeKind::Text(text) if text.content == "Spinner"));
-        let popup_card = tree.get(group.children[1]).unwrap();
+        let popup_card = tree.get(popover).unwrap();
         let content = tree.get(popup_card.children[0]).unwrap();
         let popup = tree.get(content.children[1]).unwrap();
         assert!(
             mikui_core::components::popover::Parts::for_trigger(tree, popup.children[0]).is_some()
         );
-        let card = tree.get(group.children[0]).unwrap();
+        let card = tree.get(menubar).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(
             column.class.raw(),
@@ -819,6 +849,20 @@ mod tests {
         assert!(props["actions"][0][1].is_object());
         assert!(props["actions"][0][2].is_null());
         assert!(props["actions"][2][0].is_null());
+
+        let section = tree.get(direction).unwrap();
+        let preview = tree.get(section.children[1]).unwrap();
+        let [ltr, rtl] = preview.children[..] else {
+            panic!("expected one order per direction");
+        };
+        assert_eq!(tree.direction_scope(ltr), Some(Ltr));
+        assert_eq!(tree.direction_scope(rtl), Some(Rtl));
+        let [_, invoice, actions] = tree.get(rtl).unwrap().children[..] else {
+            panic!("expected a heading, invoice and actions");
+        };
+        assert_eq!(tree.direction(invoice), Ltr);
+        assert_eq!(tree.direction(actions), Rtl);
+        assert_eq!(tree.direction(conversation), Ltr);
     }
 
     /// #310 — the Button section must render all six `ButtonVariant`s

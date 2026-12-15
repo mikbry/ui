@@ -43,6 +43,15 @@ pub fn run_showcase() -> Result<(), JsValue> {
         )?;
         return Ok(());
     }
+    #[cfg(target_arch = "wasm32")]
+    if mikui_web::document()
+        .get_element_by_id("direction-example")
+        .is_some()
+    {
+        return mikui_web::Mikui::new_in("direction-example")?
+            .child(showcase_common::direction_section())
+            .run();
+    }
     mikui::run!(create_showcase_ui, web)?;
     #[cfg(target_arch = "wasm32")]
     {

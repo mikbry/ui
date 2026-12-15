@@ -370,6 +370,7 @@ cargo run -p components -- button-group
 cargo run -p components -- menubar
 cargo run -p components -- popover
 cargo run -p components -- empty
+cargo run -p components -- direction
 cargo run -p components -- progress
 cargo run -p components -- conversation
 cargo run -p components -- resizable
@@ -388,6 +389,8 @@ Select a component in the sidebar to switch the preview. The sidebar moves
 above the preview below 640 logical pixels, or below 768 for Item. Both panes
 scroll independently. Use `--check` to validate a selection without a window or
 GPU. The catalogue uses the shared shadcn parity recipes.
+[Layout → Direction](examples/shadcn-parity/README.md#direction) compares
+LTR and RTL orders with a nested LTR invoice and focusable actions.
 
 The [Popover example](docs/popover.md) includes an editable width, a checkbox,
 and a nested height panel in the native, DOM, and Console catalogues.
@@ -433,6 +436,7 @@ cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --typography
 cargo run -p console-showcase --bin console-showcase -- --spinner
+cargo run -p console-showcase --bin console-showcase -- --direction
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

@@ -116,6 +116,12 @@
                 }
                 return init();
             }
+            if (new URLSearchParams(location.search).get('component') === 'direction') {
+                const preview = document.createElement('main');
+                preview.id = 'direction-example';
+                document.body.replaceChildren(preview);
+                return init();
+            }
             await init();
             // WASM adds content above these recipes after the initial fragment scroll.
             document.querySelector('#kbd-preview:target, #typography-preview:target')
