@@ -340,3 +340,125 @@ fn a_pointer_outside_the_content_leaves_the_window() {
     });
     assert!(!app.pointer.is_cursor_present(), "stale hover is cleared");
 }
+
+#[test]
+fn an_expired_toast_retry_is_consumed_and_a_redraw_request_is_honored() {
+    use std::time::{Duration, Instant};
+    let (app, _mount) = owned_toast_fixture();
+    WgpuApp::present_owner_frame(&app, |_| true);
+    let mut app = app.borrow_mut();
+    let (due, _) = app.owner_tick();
+    assert!(!due, "an idle app asks for nothing");
+
+    // A retry whose delay has passed asks for one frame, then is gone, so a
+    // frame that skips again re-arms it with a fresh delay.
+    app.toasts.retry_at = Instant::now().checked_sub(Duration::from_millis(5));
+    let (due, _) = app.owner_tick();
+    assert!(due);
+    assert!(app.toasts.retry_at.is_none());
+    let (due, next) = app.owner_tick();
+    assert!(
+        !due && next.is_none(),
+        "the overdue deadline is not replayed"
+    );
+
+    // A request raised by post-presentation hover reconciliation is a frame.
+    app.request_redraw();
+    assert!(app.owner_tick().0);
+    assert!(!app.owner_tick().0);
+}
+
+#[test]
+fn the_enabled_f6_theme_toggle_works_on_the_owned_keyboard_path() {
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let light = app.theme().clone();
+    app.appkit_key(KeyCode::F6.into(), true, false, false);
+    assert_eq!(*app.theme(), light, "F6 does nothing until enabled");
+    app.set_theme_toggle_enabled(true);
+    app.appkit_key(KeyCode::F6.into(), true, false, false);
+    app.appkit_key(KeyCode::F6.into(), false, false, false);
+    assert_ne!(*app.theme(), light);
+    app.appkit_key(KeyCode::F6.into(), true, true, false);
+    assert_ne!(*app.theme(), light, "a held F6 does not strobe the theme");
+}
+
+#[test]
+fn a_held_key_repeat_does_not_edit_the_control_focused_after_it_started() {
+    let core = Mikui::new()
+        .child(Textarea::new("ab"))
+        .child(Textarea::new("ab"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let nodes: Vec<NodeId> = {
+        let core = app.core().unwrap().borrow();
+        core.tree()
+            .get(core.tree().root())
+            .unwrap()
+            .children
+            .clone()
+    };
+    let value = |app: &WgpuApp, id: NodeId| {
+        let core = app.core().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom textarea")
+        };
+        props["value"].as_str().unwrap().to_string()
+    };
+    assert!(app.handle_text_field_focus_click(Some(nodes[0])));
+    assert!(app.sync_focused_node_on_click(Some(nodes[0])));
+    app.appkit_key_text(KeyCode::KeyX.into(), true, false, false, Some("x"));
+    let first = value(&app, nodes[0]);
+    assert!(
+        first.contains('x'),
+        "the first press typed into its own control"
+    );
+
+    app.appkit_key_text(KeyCode::KeyX.into(), true, true, false, Some("x"));
+    assert!(
+        value(&app, nodes[0]).len() > first.len(),
+        "its own repeat still types"
+    );
+
+    // Focus moves while the key stays down.
+    assert!(app.handle_text_field_focus_click(Some(nodes[1])));
+    assert!(app.sync_focused_node_on_click(Some(nodes[1])));
+    app.appkit_key_text(KeyCode::KeyX.into(), true, true, false, Some("x"));
+    assert_eq!(value(&app, nodes[1]), "ab", "the repeat is not transferred");
+}
+
+#[test]
+fn leaving_the_view_clears_hover_but_an_outside_drag_keeps_updating() {
+    // Ordinary departure arrives as its own event.
+    let (app, mount) = owned_toast_fixture();
+    let center = toast_center(&app.borrow(), mount);
+    WgpuApp::present_owner_frame(&app, |_| true);
+    {
+        let mut app = app.borrow_mut();
+        app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+            position: at(center),
+        });
+        assert!(app.pointer.is_cursor_present());
+        app.dispatch_appkit_pointer(AppKitInput::PointerLeft);
+        assert!(!app.pointer.is_cursor_present());
+    }
+
+    // A divider drag keeps its updates beyond the viewport.
+    let (mut app, split) = divider_fixture();
+    let start = divider_center(&app, split);
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: at(start),
+    });
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: at(start),
+        button: 0,
+        pressed: true,
+    });
+    let beyond = crate::types::Point::new(start.x + 5000.0, start.y);
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: at(beyond),
+    });
+    assert_eq!(app.resizable_sizes(split), Some([75.0, 25.0]));
+    assert!(
+        app.resizable_input.press.is_some(),
+        "the drag still owns the pointer"
+    );
+}

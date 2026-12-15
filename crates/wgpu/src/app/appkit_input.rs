@@ -17,6 +17,7 @@ impl WgpuApp {
     /// never reached [`Self::appkit_key`] (an editor took it).
     pub(super) fn release_held_key(&mut self, key: PhysicalKey) {
         use crate::platform::{ElementState, Key, NamedKey};
+        self.appkit_key_owner.remove(&key);
         let _ = self.route_overlay_key(key, false, false, false);
         let _ = self.resizable_key(
             key,
@@ -81,6 +82,7 @@ impl WgpuApp {
             }
         }
         if !pressed {
+            self.appkit_key_owner.remove(&key);
             // A released Escape still belongs to the popup that consumed it.
             if self.route_overlay_key(key, false, false, false).is_none() {
                 self.route_activation_key(key, false, false, false);
@@ -96,6 +98,27 @@ impl WgpuApp {
         // ordinary focus handling, as in the winit shell.
         if self.route_overlay_key(key, true, repeat, false).is_some() {
             return;
+        }
+        // The enabled F6 theme toggle, ahead of control keys as in winit.
+        if self.theme_toggle_enabled && key == PhysicalKey::Code(KeyCode::F6) {
+            if !repeat {
+                self.toggle_theme();
+                self.request_redraw();
+            }
+            return;
+        }
+        // A held key belongs to the control it started on. Moving focus while
+        // it is down must not let the repeat edit the new control.
+        let owner = self
+            .text_field_ime_target()
+            .map(|(node, _)| node)
+            .or(self.focused_node);
+        if repeat {
+            if owner.is_none() || self.appkit_key_owner.get(&key) != owner.as_ref() {
+                return;
+            }
+        } else if let Some(owner) = owner {
+            self.appkit_key_owner.insert(key, owner);
         }
         match key {
             PhysicalKey::Code(KeyCode::Tab) => {

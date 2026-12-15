@@ -338,6 +338,23 @@ impl AppKitWindow {
                 panic!("AppKit window has no content view");
             };
             send0::<Id>(content.as_ptr(), sel("retain"));
+            // Report the pointer leaving the content view while the window
+            // stays key: AppKit sends no coordinate outside the view for it.
+            // MouseEnteredAndExited | ActiveInActiveApp | InVisibleRect.
+            let tracking: unsafe extern "C" fn(Id, Sel, NSRect, usize, Id, Id) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let area = tracking(
+                send0(class("NSTrackingArea"), sel("alloc")),
+                sel("initWithRect:options:owner:userInfo:"),
+                NSRect::default(),
+                0x01 | 0x40 | 0x200,
+                content.as_ptr(),
+                ptr::null_mut(),
+            );
+            if !area.is_null() {
+                send1::<_, ()>(content.as_ptr(), sel("addTrackingArea:"), area);
+                send0::<()>(area, sel("release"));
+            }
             send1::<_, ()>(window.as_ptr(), sel("setTitle:"), ns_string(title));
             if chrome == AppKitWindowChrome::Compact {
                 send1::<_, ()>(

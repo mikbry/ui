@@ -261,7 +261,14 @@ impl<'a> AppKitHost<'a> {
         if outcome? == RenderOutcome::NeedsReconfigure {
             renderer.resize(w, h);
         }
-        if !frame.published && fresh {
+        // A scene-only app has no accessibility lease to publish, so its
+        // success is the presentation itself.
+        let settled = if self.owner.has_tree() {
+            frame.published
+        } else {
+            frame.presented
+        };
+        if !settled && fresh {
             self.retry = true;
             self.window.wake_for_retry();
         }

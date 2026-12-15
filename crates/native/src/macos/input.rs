@@ -104,6 +104,8 @@ pub enum AppKitInput {
         position: AppKitPointerPosition,
         delta: AppKitScrollDelta,
     },
+    /// The pointer left the content view without the window losing key.
+    PointerLeft,
     Key {
         /// Hardware virtual key code independent of keyboard layout.
         code: u16,
@@ -279,6 +281,8 @@ impl AppKitInputSession<'_> {
                 pressed: kind == 10,
                 repeat: kind == 10 && unsafe { from_objc_bool(send0(event, sel("isARepeat"))) },
             },
+            // NSEventTypeMouseExited.
+            9 => AppKitInput::PointerLeft,
             12 => AppKitInput::ModifiersChanged,
             _ => return None,
         };

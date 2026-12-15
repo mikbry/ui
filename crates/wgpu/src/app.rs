@@ -758,6 +758,10 @@ pub struct WgpuApp {
     caret_blink_redraw_pending: bool,
     /// An owned host drives timers (caret, Toast, spinner) from its own loop.
     owner_loop: bool,
+    /// The control that had focus when each held key went down, so a repeat
+    /// that outlives a focus change never edits the newly focused control.
+    #[cfg(not(target_arch = "wasm32"))]
+    appkit_key_owner: HashMap<PhysicalKey, NodeId>,
     /// Per-`"hover_card_trigger"` anchor (#582) for `mikui_core::
     /// components::hover_card::should_be_open`/`pending_deadline`'s own
     /// `elapsed_since_hover_changed` parameter, plus a `suppressed` flag
@@ -1151,6 +1155,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
             owner_loop: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            appkit_key_owner: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             hover_card_anchors: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2436,6 +2442,13 @@ impl WgpuApp {
                 };
                 let _ = self.try_clipboard_shortcut(&Key::Character(text.into()));
             }
+            PhysicalKey::Code(KeyCode::KeyB) => {
+                // The sidebar shortcut, as in the winit shell.
+                if self.apply_sidebar_shortcut(&Key::Character("b".into()), false, false) {
+                    self.rebuild_scene_from_tree();
+                    self.request_redraw();
+                }
+            }
             _ => {}
         }
         self.cmd_held = previous;
@@ -2467,6 +2480,7 @@ impl WgpuApp {
             self.blur_focused_text_field();
             self.handle_cursor_left();
             // The same owners the winit shell resets when its window loses focus.
+            self.appkit_key_owner.clear();
             self.toasts.cancel();
             self.reset_resizable_input();
             self.menubars.lose_window_focus(self.focused_node);
@@ -2506,6 +2520,7 @@ impl WgpuApp {
             }
             AppKitInput::PointerMoved { .. }
             | AppKitInput::PointerButton { .. }
+            | AppKitInput::PointerLeft
             | AppKitInput::Scroll { .. } => self.dispatch_appkit_pointer(input),
             _ => {}
         }
@@ -2516,6 +2531,13 @@ impl WgpuApp {
     pub(crate) fn dispatch_appkit_pointer(&mut self, input: mikui_native::appkit::AppKitInput) {
         use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
 
+        if input == AppKitInput::PointerLeft {
+            // Ordinary departure from a window that stays key. An active drag
+            // keeps its owner and continues from the next outside coordinate.
+            self.toasts.cancel();
+            self.handle_cursor_left();
+            return;
+        }
         let position = match input {
             AppKitInput::PointerMoved { position }
             | AppKitInput::PointerButton {
@@ -2539,15 +2561,20 @@ impl WgpuApp {
         let device = crate::platform::DeviceId::dummy();
         match input {
             AppKitInput::PointerMoved { .. } => {
-                // A drag can run outside the content view: that is leaving it.
+                // An outside coordinate is a departure unless a drag owns the
+                // pointer; a drag keeps updating while it runs outside.
                 let size = self.scene.viewport;
-                if cursor.x < 0.0
-                    || cursor.y < 0.0
-                    || cursor.x > size.width
-                    || cursor.y > size.height
+                let dragging = self.resizable_input.press.is_some()
+                    || self.slider_drag.is_some()
+                    || self.scroll_drag.is_some()
+                    || self.text_field_drag.is_some();
+                if !dragging
+                    && (cursor.x < 0.0
+                        || cursor.y < 0.0
+                        || cursor.x > size.width
+                        || cursor.y > size.height)
                 {
                     self.handle_cursor_left();
-                    self.update_cursor_icon();
                     return;
                 }
                 if self.move_resizable_drag(pointer, cursor) {
@@ -8270,17 +8297,6 @@ impl WgpuApp {
         }
     }
 
-    /// `about_to_wait`'s actual logic, factored out so it's callable from
-    /// a unit test without a live `ActiveEventLoop` (which can't be
-    /// constructed outside a running winit event loop) — `about_to_wait`
-    /// itself never reads its `_event_loop` parameter beyond the
-    /// `set_control_flow` call this method's return value feeds, so
-    /// delegating costs nothing. See [`WgpuApp::redraw_requested`]'s doc
-    /// for why this tick also doubles as that flag's sole consumer.
-    ///
-    /// Returns the earliest pending wake. Only a change of blink phase
-    /// sets `caret_blink_redraw_pending`, even when other timers fire.
-    #[cfg(not(target_arch = "wasm32"))]
     /// One idle turn for a host that owns the loop: advance the retained
     /// timers the winit waiting tick advances. Returns whether a frame is
     /// due now and the next deadline still to arm.
@@ -8288,6 +8304,14 @@ impl WgpuApp {
     pub(crate) fn owner_tick(&mut self) -> (bool, Option<std::time::Instant>) {
         let now = std::time::Instant::now();
         let (hover_changed, hover_deadline) = self.update_hover_cards(now);
+        let mut due = hover_changed || std::mem::take(&mut self.redraw_requested);
+        // An expired retry is consumed here, as in the winit tick, so a frame
+        // that keeps skipping re-arms it with a fresh delay instead of
+        // finding the same overdue deadline every turn.
+        if self.toasts.retry_at.is_some_and(|at| at <= now) {
+            self.toasts.retry_at = None;
+            due = true;
+        }
         let mut deadline = hover_deadline
             .into_iter()
             .chain(self.toasts.deadline())
@@ -8298,7 +8322,6 @@ impl WgpuApp {
                     .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
             )
             .min();
-        let mut due = hover_changed;
         // The caret blinks only while a text field is focused, and the tree
         // is not dirty on a phase flip, so mark it for the next rebuild.
         let focused = self
@@ -8325,6 +8348,17 @@ impl WgpuApp {
         (due, deadline.filter(|&at| at > now))
     }
 
+    /// `about_to_wait`'s actual logic, factored out so it's callable from
+    /// a unit test without a live `ActiveEventLoop` (which can't be
+    /// constructed outside a running winit event loop) — `about_to_wait`
+    /// itself never reads its `_event_loop` parameter beyond the
+    /// `set_control_flow` call this method's return value feeds, so
+    /// delegating costs nothing. See [`WgpuApp::redraw_requested`]'s doc
+    /// for why this tick also doubles as that flag's sole consumer.
+    ///
+    /// Returns the earliest pending wake. Only a change of blink phase
+    /// sets `caret_blink_redraw_pending`, even when other timers fire.
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         if self.surface_suspended || self.surface_zero_sized {
             return None;
