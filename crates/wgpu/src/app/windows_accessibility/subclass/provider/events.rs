@@ -1,6 +1,6 @@
 //! Collect changes under the tree write lock. UIA delivery may synchronously
 //! reenter WM_GETOBJECT, so raise only after both tree and routes are public.
-use super::{name, nullable, string, Context, Provider};
+use super::{heading_level, name, nullable, progress_range, string, Context, Provider};
 use accesskit::{Action, Live};
 use accesskit_consumer::{Node, NodeId, TreeChangeHandler};
 use std::collections::HashMap;
@@ -24,6 +24,17 @@ impl Events {
         self.0
             .iter()
             .filter_map(|(provider, event)| matches!(event, Event::Children).then_some(provider))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn properties(&self) -> Vec<UIA_PROPERTY_ID> {
+        self.0
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Event::Property(id, ..) => Some(*id),
+                _ => None,
+            })
             .collect()
     }
 
@@ -103,6 +114,16 @@ impl TreeChangeHandler for Changes<'_> {
         if old.data().children() != new.data().children() {
             self.push(new, Event::Children);
         }
+        if old.level() != new.level() {
+            self.push(
+                new,
+                Event::Property(
+                    UIA_HeadingLevelPropertyId,
+                    heading_level(old).0.into(),
+                    heading_level(new).0.into(),
+                ),
+            );
+        }
         if name(old) != name(new) {
             self.push(
                 new,
@@ -125,7 +146,26 @@ impl TreeChangeHandler for Changes<'_> {
                 ),
             );
         }
+        // An unknown amount withdraws RangeValue. Never report a fabricated
+        // old/new number across that boundary, even when the last value was zero.
+        let before = progress_range(old);
+        let after = progress_range(new);
+        if let (Some(a), Some(b)) = (&before, &after) {
+            for (id, from, to) in [
+                (UIA_RangeValueMaximumPropertyId, a.max, b.max),
+                (UIA_RangeValueValuePropertyId, a.value, b.value),
+            ] {
+                if from != to {
+                    self.push(new, Event::Property(id, from.into(), to.into()));
+                }
+            }
+        }
         for (id, before, after) in [
+            (
+                UIA_IsRangeValuePatternAvailablePropertyId,
+                before.is_some(),
+                after.is_some(),
+            ),
             (
                 UIA_IsEnabledPropertyId,
                 !old.is_disabled(),

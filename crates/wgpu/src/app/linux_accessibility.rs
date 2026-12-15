@@ -49,6 +49,7 @@ enum Role {
     Panel,
     Label,
     Button,
+    ProgressBar,
 }
 
 fn nodes(
@@ -65,8 +66,9 @@ fn nodes(
         .map(|node| {
             let role = match node.role {
                 AccessRole::Window => Role::Frame,
-                AccessRole::StaticText => Role::Label,
+                AccessRole::StaticText | AccessRole::Heading(_) => Role::Label,
                 AccessRole::Button => Role::Button,
+                AccessRole::ProgressBar => Role::ProgressBar,
                 _ => Role::Panel,
             };
             let [left, top, right, bottom] = surface.bounds(walk, node.source);

@@ -1511,6 +1511,8 @@ pub static MIKUI_TEXT_CAPTION: c_int = 4;
 pub static MIKUI_TEXT_LABEL: c_int = 5;
 #[no_mangle]
 pub static MIKUI_TEXT_CODE: c_int = 6;
+#[no_mangle]
+pub static MIKUI_TEXT_HEADING_4: c_int = 7;
 
 // Image fit constants for C.
 #[no_mangle]

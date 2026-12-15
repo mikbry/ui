@@ -90,7 +90,7 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     )
 }
 
-fn painted_highlights(scene: &Scene) -> Vec<Rect> {
+pub(super) fn painted_highlights(scene: &Scene) -> Vec<Rect> {
     painted_rects(scene)
         .into_iter()
         .filter_map(|(p, rect)| {

@@ -39,20 +39,20 @@ def paged_showcase(session):
         os.write(session.master, keys)
         session.expect(*wanted, absent=absent)
 
-    send(page_down, "[ Item ]", "Loading...", "Saving changes...")
+    send(page_down, "[ Item ]", "[ Typography ]", "Loading...", "Saving changes...")
     send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
     send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
     send(b"\r" + down + b" ", "Personal workspace")
-    send(page_down, "[ Primary ]", "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]")
-    # Pass six individual buttons, history and zoom to activate the split actions.
-    send(down * 11 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
-    send(page_down, "Project framework", "Input Group", absent=("[Project name]",))
-    send(page_down, "https://[Project name].dev", "[ Check ]", "Plain text", "[ Send ]")
+    send(page_down, "[ Primary ]", "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))
+    # The split actions start the next page, ahead of the Combobox.
+    send(page_down, "[ Send ][ Schedule ]", "Project framework", absent=("[Project name]",))
+    send(b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    send(page_down, "Input Group", "https://[Project name].dev", "[ Check ]", "Plain text", "[ Send ]")
     send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
     send(down + b"\r" + down * 2 + b" ", "[ Check ]", "[ Send ]")
-    send(page_up, "Project framework", absent=("[ Send ]",))
-    send(page_up, "[ Send ][ Schedule ]")
-    send(page_down, "Project framework")
+    send(page_up, "[ Send ][ Schedule ]", "Project framework", absent=("[ Check ]",))
+    send(page_up, "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))
+    send(page_down, "[ Send ][ Schedule ]", "Project framework")
     send(page_down, "https://[test].dev", "[ Send ]", absent=("[ Schedule ]",))
     # Paging must not transfer activation to a retired action or the other Send.
     assert re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript) == [

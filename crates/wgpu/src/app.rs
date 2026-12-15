@@ -84,6 +84,10 @@ mod owner_frame_tests;
 
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 mod appkit_accessibility;
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+mod appkit_input;
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+pub use appkit_input::AppKitRetainedInput;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod combobox;
 #[cfg(not(target_arch = "wasm32"))]
@@ -135,6 +139,46 @@ mod slider_chrome_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_ime.rs"]
 mod macos_ime;
+
+// All native hosts publish the same live component state. A retained props
+// update can leave the lowering-time role and status missing or out of date.
+#[cfg(any(
+    all(target_os = "macos", feature = "appkit-accessibility"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+fn native_accessibility_tree(
+    tree: &mikui_runtime::AppTree,
+    walk: &WalkSnapshot,
+    root: NodeId,
+) -> mikui_a11y::AccessTree {
+    use mikui_a11y::{compute_accessibility_subtree_with, ReadOnlyRange};
+    use mikui_core::{components::progress, headless::progress_name};
+    use mikui_runtime::{AccessRole, AccessSemantics};
+
+    compute_accessibility_subtree_with(tree, &walk.layout, root, |node, semantics| {
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            return None;
+        };
+        if type_name != "progress" || !props.is_object() || !node.children.is_empty() {
+            return None;
+        }
+        let state = progress::model(props);
+        *semantics = AccessSemantics {
+            role: AccessRole::ProgressBar,
+            name: Some(progress_name(semantics.name.as_deref()).into()),
+            description: Some(state.status()),
+            disabled: semantics.disabled,
+            ..Default::default()
+        };
+        Some(ReadOnlyRange {
+            min: 0.0,
+            max: state.max(),
+            value: state.value(),
+        })
+    })
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 struct TextFieldPreedit {
@@ -2335,6 +2379,87 @@ impl WgpuApp {
         (result, if rebuilt { snapshot } else { None })
     }
 
+    /// Deliver primary pointer, scroll and keyboard navigation input inside
+    /// an owned AppKit frame update. Pass None on key-window loss to cancel
+    /// held gestures. The host owns the session and native event dispatch.
+    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    pub fn apply_appkit_input(
+        &mut self,
+        session: &mikui_native::appkit::AppKitInputSession<'_>,
+        snapshot: Option<&mikui_native::appkit::AppKitInputSnapshot>,
+    ) {
+        use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
+
+        let Some(snapshot) = snapshot else {
+            self.preedit = None;
+            self.cancel_window_input();
+            self.blur_focused_text_field();
+            self.handle_cursor_left();
+            return;
+        };
+        if !session.accepts(snapshot) {
+            return;
+        }
+        let input = snapshot.input();
+        let position = match input {
+            AppKitInput::PointerMoved { position }
+            | AppKitInput::PointerButton {
+                position,
+                button: 0,
+                ..
+            }
+            | AppKitInput::Scroll { position, .. } => position,
+            AppKitInput::Key {
+                code,
+                pressed,
+                repeat,
+            } if !pressed || !snapshot.modifiers().command() => {
+                use winit::platform::scancode::PhysicalKeyExtScancode;
+                let modifiers = snapshot.modifiers();
+                // Control and Option combinations belong to the native input context.
+                const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
+                if !pressed || modifiers.bits() & CONTROL_OR_OPTION == 0 {
+                    self.appkit_key(
+                        PhysicalKey::from_scancode(code.into()),
+                        pressed,
+                        repeat,
+                        modifiers.shift(),
+                    );
+                }
+                return;
+            }
+            _ => return,
+        };
+        // The host-owned app has no winit backing scale. AppKit already
+        // supplies logical points, leaving only the UI zoom to apply.
+        let [x, y] = position.logical;
+        self.pointer.update_cursor_raw(x, y);
+        let cursor = crate::Point::new(x as f32 / self.ui_scale, y as f32 / self.ui_scale);
+        match input {
+            AppKitInput::PointerMoved { .. } => {
+                self.update_scroll_thumb_drag(cursor);
+                self.update_hovered_node();
+            }
+            AppKitInput::PointerButton { pressed: true, .. } => {
+                self.handle_mouse_press(cursor, std::time::Instant::now());
+            }
+            AppKitInput::PointerButton { pressed: false, .. } => {
+                self.handle_mouse_release(cursor);
+            }
+            AppKitInput::Scroll { delta, .. } => {
+                use crate::scroll::WheelDelta;
+                let delta = match delta {
+                    AppKitScrollDelta::Lines([_, y]) => WheelDelta::Lines(-y as f32),
+                    AppKitScrollDelta::Points([_, y]) => {
+                        WheelDelta::Pixels(-y as f32 / self.ui_scale)
+                    }
+                };
+                self.apply_wheel_at(cursor, delta);
+            }
+            _ => {}
+        }
+    }
+
     /// Schedule a repaint from an owner-thread event handler, including a
     /// host's winit user-event handler after applying application data with
     /// tracked tree setters. Repeated requests coalesce until `about_to_wait`.
@@ -2894,7 +3019,7 @@ impl WgpuApp {
             })
     }
 
-    /// Routes wheel input to the Menubar popup under the cursor, otherwise
+    /// Routes wheel input to the Combobox or Menubar popup under the cursor, otherwise
     /// to the innermost `ScrollArea` (#328) — see [`Self::scroll_area_at`].
     /// Returns `true` when the caller should rebuild and redraw.
     ///
@@ -2929,6 +3054,15 @@ impl WgpuApp {
                 crate::scroll::WheelDelta::Pixels(-(pos.y / self.cursor_scale_factor()) as f32)
             }
         };
+        self.apply_wheel_at(cursor, wheel_delta)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_wheel_at(
+        &mut self,
+        cursor: crate::Point,
+        wheel_delta: crate::scroll::WheelDelta,
+    ) -> bool {
         if self.combobox_wheel(cursor, wheel_delta) {
             return true;
         }
@@ -3557,6 +3691,12 @@ impl WgpuApp {
             &mut order,
         );
         order
+    }
+
+    /// Both native hosts must retire open popups and held input on window blur.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cancel_window_input(&mut self) -> bool {
+        self.cancel_pending_gestures() | self.blur_navigation_menus() | self.blur_combobox()
     }
 
     /// Cancel held input when focus or modal ownership changes. A delayed
@@ -7593,9 +7733,7 @@ impl ApplicationHandler for WgpuApp {
                 // unfocused). Without this, a button the user was mid-hold
                 // on when they Alt-Tabbed away would otherwise stay
                 // visibly pressed indefinitely.
-                let gestures_cancelled = self.cancel_pending_gestures();
-                let navigation_closed = self.blur_navigation_menus() | self.blur_combobox();
-                if gestures_cancelled || had_preedit || navigation_closed {
+                if self.cancel_window_input() || had_preedit {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();

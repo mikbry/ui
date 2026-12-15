@@ -49,7 +49,7 @@ use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId, NodeKind,
+    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, Node, NodeId, NodeKind,
     TextVariant,
 };
 
@@ -86,6 +86,15 @@ pub struct AccessNode {
     pub bounds: Rect,
 }
 
+/// Exact numeric data supplied by the host alongside a human-readable description.
+/// An absent value denotes an indeterminate range. The host owns normalization.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadOnlyRange {
+    pub min: f32,
+    pub max: f32,
+    pub value: Option<f32>,
+}
+
 /// Flattened, `NodeId`-keyed accessibility tree — the output of
 /// [`compute_accessibility_tree`]. Mirrors [`mikui_layout::LayoutResult`]'s
 /// own shape (a pre-order `Vec` for deterministic iteration, a map for
@@ -95,9 +104,15 @@ pub struct AccessNode {
 pub struct AccessTree {
     order: Vec<NodeId>,
     nodes: HashMap<NodeId, AccessNode>,
+    ranges: HashMap<NodeId, ReadOnlyRange>,
 }
 
 impl AccessTree {
+    /// Read-only range, if supplied for this included node.
+    pub fn range(&self, id: NodeId) -> Option<ReadOnlyRange> {
+        self.ranges.get(&id).copied()
+    }
+
     pub fn get(&self, id: NodeId) -> Option<&AccessNode> {
         self.nodes.get(&id)
     }
@@ -130,6 +145,7 @@ impl AccessTree {
             if !include(node) {
                 parents.insert(id, parent);
                 self.nodes.remove(&id);
+                self.ranges.remove(&id);
                 return false;
             }
             parents.insert(id, Some(id));
@@ -165,20 +181,41 @@ pub fn compute_accessibility_subtree(
     layout: &LayoutResult,
     root: NodeId,
 ) -> AccessTree {
+    compute_accessibility_subtree_with(tree, layout, root, |_, _| None)
+}
+
+/// Let a host refine runtime hints and supply exact ranges during the same
+/// walk, before computing focus order and associating labels. The callback
+/// runs once per included node and never for the synthetic root.
+pub fn compute_accessibility_subtree_with(
+    tree: &AppTree,
+    layout: &LayoutResult,
+    root: NodeId,
+    mut refine: impl FnMut(&Node, &mut AccessSemantics) -> Option<ReadOnlyRange>,
+) -> AccessTree {
     let mut out = AccessTree::default();
     let mut focus_counter: u32 = 0;
     // Walk from the root through `children`, the same traversal
     // `mikui_runtime::snapshot` and `mikui_layout::compute_layout` use —
     // never the arena's own slot order, which free-list reuse can
     // reshuffle after a remove (#83).
+    let mut visit_root = |id| {
+        visit(
+            tree,
+            layout,
+            id,
+            None,
+            &mut out,
+            &mut focus_counter,
+            &mut refine,
+        );
+    };
     if root != tree.root() {
-        visit(tree, layout, root, None, &mut out, &mut focus_counter);
+        visit_root(root);
     } else if let Some(root_node) = tree.get(root) {
+        // The synthetic root has no entry. Its children have no parent here.
         for &child in &root_node.children {
-            // `None`, not `Some(tree.root())`: the synthetic root never
-            // gets its own entry in this tree, so a top-level node's
-            // parent must be `None` — see `AccessNode::parent`'s docs.
-            visit(tree, layout, child, None, &mut out, &mut focus_counter);
+            visit_root(child);
         }
     }
     associate_labels(tree, &mut out);
@@ -232,6 +269,7 @@ fn visit(
     parent: Option<NodeId>,
     out: &mut AccessTree,
     focus_counter: &mut u32,
+    refine: &mut impl FnMut(&Node, &mut AccessSemantics) -> Option<ReadOnlyRange>,
 ) -> bool {
     let Some(bounds) = layout.get(id) else {
         // Hidden or inside a dropped overlay subtree (ADR 0014) — omit
@@ -242,7 +280,10 @@ fn visit(
     let Some(node) = tree.get(id) else {
         return false;
     };
-    let semantics = access_semantics(node);
+    let mut semantics = access_semantics(node);
+    if let Some(range) = refine(node, &mut semantics) {
+        out.ranges.insert(id, range);
+    }
     let focus_order = if semantics.focusable {
         let order = *focus_counter;
         *focus_counter += 1;
@@ -271,7 +312,7 @@ fn visit(
 
     let mut children = Vec::new();
     for &child in &node.children {
-        if visit(tree, layout, child, Some(id), out, focus_counter) {
+        if visit(tree, layout, child, Some(id), out, focus_counter, refine) {
             children.push(child);
         }
     }
@@ -341,10 +382,27 @@ pub struct AriaAttributes {
 impl AriaAttributes {
     /// `(attribute-name, value)` pairs ready to set on an element, in a
     /// fixed order. Only attributes that actually apply are present.
+    /// For headings use [Self::attribute_pairs_for_role] to include the level.
     pub fn attribute_pairs(&self) -> Vec<(&'static str, String)> {
+        self.pairs(None)
+    }
+
+    /// Include the outline level carried by the source [AccessRole::Heading].
+    /// Use the role from the same access node or semantics as these attributes.
+    pub fn attribute_pairs_for_role(&self, role: AccessRole) -> Vec<(&'static str, String)> {
+        self.pairs(match (self.role, role) {
+            (Some("heading"), AccessRole::Heading(level)) => Some(level),
+            _ => None,
+        })
+    }
+
+    fn pairs(&self, level: Option<u8>) -> Vec<(&'static str, String)> {
         let mut pairs = Vec::new();
         if let Some(role) = self.role {
             pairs.push(("role", role.to_string()));
+        }
+        if let Some(level) = level {
+            pairs.push(("aria-level", level.to_string()));
         }
         if let Some(label) = &self.label {
             pairs.push(("aria-label", label.clone()));
@@ -420,6 +478,7 @@ fn resolve_aria_attributes(
         // content is already exposed as text to assistive tech; an
         // explicit `role="text"` is non-standard ARIA.
         AccessRole::StaticText => None,
+        AccessRole::Heading(_) => Some("heading"),
         AccessRole::Status => Some("status"),
         AccessRole::Button => Some("button"),
         AccessRole::Checkbox(_) => Some("checkbox"),
@@ -885,7 +944,13 @@ mod tests {
         assert!(view_node.bounds.size.width > 0.0 && view_node.bounds.size.height > 0.0);
 
         let text_node = access.get(text).expect("text must be in the tree");
-        assert_eq!(text_node.role, AccessRole::StaticText);
+        assert_eq!(text_node.role, AccessRole::Heading(2));
+        let aria = aria_attributes(text_node);
+        assert_eq!(aria.role, Some("heading"));
+        assert!(aria
+            .attribute_pairs_for_role(text_node.role)
+            .contains(&("aria-level", "2".into())));
+        assert!(!text_node.focusable);
         assert_eq!(text_node.name, Some("Profile".to_string()));
         assert_eq!(text_node.parent, Some(view));
         assert!(text_node.bounds.size.width > 0.0);
@@ -1146,7 +1211,7 @@ mod tests {
         // redundant one, even though the node does have a name.
         let mut tree = AppTree::new();
         let text = tree
-            .push_text(tree.root(), "Profile", TextVariant::Heading2, "")
+            .push_text(tree.root(), "Profile", TextVariant::Body, "")
             .unwrap();
         let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
         let access = compute_accessibility_tree(&tree, &layout);
