@@ -161,14 +161,19 @@ outstanding at a hard deadline (3 s), the bridge is handed whole to a detached
 reaper thread that keeps iterating the private context until every completion
 and the `closed` signal have arrived and then releases it, so no queued task,
 context or descriptor is stranded and nothing is freed under a late callback.
-Only if a thread cannot even be created for the reaper is the bridge leaked on
-purpose. Test seams and observations are per bridge and compiled only into the
+If a thread cannot be created for the reaper, the original owner keeps the
+bridge and drives the private context itself until the completions and the
+`closed` signal arrive (the transport is already shut down, so they do not
+depend on the peer), then releases it. That last-resort wait has no deadline of
+its own, because the alternative is stranding a queued task and its context. Test seams and observations are per bridge and compiled only into the
 test translation unit. Regressions: `/atspi/stalled-close`,
 `/atspi/stalled-registered-close`, `/atspi/unembed-unanswered`,
 `/atspi/no-watchdog-close`, `/atspi/no-watchdog-skips-unembed`,
 `/atspi/no-thread-close`, `/atspi/late-close-callback` (the owner gives up at
 100 ms, the close callback lands at 400 ms, and the connection must still be
-finalized with the descriptor count back to baseline) and
+finalized with the descriptor count back to baseline),
+`/atspi/late-close-without-reaper` (the same with reaper creation failing, so
+the owner drains it) and
 `/atspi/last-descriptor-close`, which runs in its own process with its own
 descriptor limit, lets the watchdog take the last descriptor, fills the table,
 and then closes a registered bridge; any synchronous call would abort it. Blur republishes the

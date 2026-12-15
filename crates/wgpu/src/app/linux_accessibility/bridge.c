@@ -107,7 +107,8 @@ typedef struct {
 #ifdef MIKUI_ATSPI_TESTING
     // Per-bridge test seams and observations, compiled out of production.
     int (*dup_fd)(int);
-    GThread *(*spawn)(GThreadFunc, gpointer);
+    GThread *(*spawn)(GThreadFunc, gpointer);        // watchdog thread
+    GThread *(*spawn_reaper)(GThreadFunc, gpointer); // reaper thread
     gint64 hard_us, close_delay_us;
     int *unembeds; // test-owned counter, valid after the bridge is freed
 #endif
@@ -565,12 +566,20 @@ static int duplicate_fd(Bus *bus, int fd) {
     return fcntl(fd, F_DUPFD_CLOEXEC, 3);
 }
 
-static GThread *spawn_thread(Bus *bus, GThreadFunc function, gpointer data) {
+static GThread *spawn_watchdog_thread(Bus *bus, GThreadFunc function, gpointer data) {
 #ifdef MIKUI_ATSPI_TESTING
     if (bus->spawn) return bus->spawn(function, data);
 #endif
     (void)bus;
     return g_thread_try_new("mikui-atspi-close", function, data, NULL);
+}
+
+static GThread *spawn_reaper_thread(Bus *bus, GThreadFunc function, gpointer data) {
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->spawn_reaper) return bus->spawn_reaper(function, data);
+#endif
+    (void)bus;
+    return g_thread_try_new("mikui-atspi-reap", function, data, NULL);
 }
 
 static gboolean watchdog_start(Bus *bus, Watchdog *dog) {
@@ -584,7 +593,7 @@ static gboolean watchdog_start(Bus *bus, Watchdog *dog) {
     g_cond_init(&dog->cond);
     dog->fd = own;
     dog->end = g_get_monotonic_time() + CLOSE_BUDGET_US;
-    dog->thread = spawn_thread(bus, watchdog_main, dog);
+    dog->thread = spawn_watchdog_thread(bus, watchdog_main, dog);
     if (!dog->thread) {
         close(own);
         g_mutex_clear(&dog->lock);
@@ -741,11 +750,18 @@ void mikui_atspi_close(Bus *bus) {
         finish_teardown(bus);
         return;
     }
-    // Completions are still outstanding past the hard deadline. Keep the bridge
-    // alive for a reaper; if even a thread cannot be created, leak it rather
-    // than free state a late callback would touch.
-    GThread *reaper = spawn_thread(bus, reap, bus);
-    if (reaper) g_thread_unref(reaper);
+    // Completions are still outstanding past the hard deadline. Hand the bridge
+    // to a reaper. If no thread can be created, keep ownership here: the
+    // transport has been shut down, so the close completes without the peer, and
+    // this thread drives the private context until it has, then releases it.
+    // This wait has no deadline of its own; it is the last resort, and the only
+    // alternative would be to leave a queued task and its context stranded.
+    GThread *reaper = spawn_reaper_thread(bus, reap, bus);
+    if (reaper) {
+        g_thread_unref(reaper);
+        return;
+    }
+    reap(bus);
 }
 
 static GDBusConnection *connect_bus(GMainContext *context) {

@@ -423,7 +423,7 @@ static gpointer drain_peer(gpointer data) {
     return NULL;
 }
 
-enum { NO_FAULT, DUP_FAILS, THREAD_FAILS, LAST_FD, LATE_CLOSE };
+enum { NO_FAULT, DUP_FAILS, THREAD_FAILS, LAST_FD, LATE_CLOSE, LATE_CLOSE_NO_REAPER };
 
 static void stalled_close_case(gboolean registered, gboolean draining, int fault) {
     int baseline = open_descriptors();
@@ -440,10 +440,11 @@ static void stalled_close_case(gboolean registered, gboolean draining, int fault
     if (fault == DUP_FAILS) bus->dup_fd = failing_dup;
     if (fault == THREAD_FAILS) bus->spawn = failing_spawn;
     if (fault == LAST_FD) bus->dup_fd = exhausting_dup;
-    if (fault == LATE_CLOSE) { // owner gives up at 100 ms; the callback lands at 400 ms
+    if (fault == LATE_CLOSE || fault == LATE_CLOSE_NO_REAPER) { // owner gives up at 100 ms; the callback lands at 400 ms
         bus->hard_us = 100 * 1000;
         bus->close_delay_us = 400 * 1000;
     }
+    if (fault == LATE_CLOSE_NO_REAPER) bus->spawn_reaper = failing_spawn; // watchdog still starts
     bus->title = g_strdup("Test");
     bus->context = g_main_context_new();
     g_main_context_push_thread_default(bus->context);
@@ -496,6 +497,8 @@ static void stalled_close_case(gboolean registered, gboolean draining, int fault
     g_assert_cmpint(elapsed, <, 1500 * 1000);
     if (draining && fault == NO_FAULT) g_assert_cmpint(elapsed, >=, 400 * 1000);
     if (fault == LATE_CLOSE) g_assert_cmpint(elapsed, <, 400 * 1000); // returned before the callback
+    // With no reaper the owner itself waits out the late callback, then releases.
+    if (fault == LATE_CLOSE_NO_REAPER) g_assert_cmpint(elapsed, >=, 350 * 1000);
     // After a late completion the reaper, not the owner, releases the bridge.
     for (int i = 0; i < 800 && g_atomic_int_get(&finalized) != before + 1; i++)
         g_usleep(5000);
@@ -518,6 +521,7 @@ static void no_watchdog_skips_unembed(void) { stalled_close_case(TRUE, TRUE, DUP
 static void no_thread_close(void) { stalled_close_case(TRUE, TRUE, THREAD_FAILS); }
 static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE, NO_FAULT); }
 static void late_close_callback(void) { stalled_close_case(TRUE, TRUE, LATE_CLOSE); }
+static void late_close_without_reaper(void) { stalled_close_case(TRUE, TRUE, LATE_CLOSE_NO_REAPER); }
 
 // Runs in a fresh process with its own descriptor limit, so exhausting the
 // table cannot affect the suite or the host: the watchdog's duplicate takes the
@@ -553,6 +557,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/no-watchdog-skips-unembed", no_watchdog_skips_unembed);
     g_test_add_func("/atspi/no-thread-close", no_thread_close);
     g_test_add_func("/atspi/late-close-callback", late_close_callback);
+    g_test_add_func("/atspi/late-close-without-reaper", late_close_without_reaper);
     g_test_add_func("/atspi/last-descriptor-close", last_descriptor_close);
     return g_test_run();
 }
