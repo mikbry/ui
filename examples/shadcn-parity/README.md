@@ -70,7 +70,7 @@ that path does and doesn't cover yet.
 Historical source audit at `86db6d4c` (2026-12-12, before #687 and #689),
 documented in `c720a130`, for the existing public
 [tracker #276](https://github.com/mikbry/ui/issues/276). The table records
-feature coverage at that snapshot, with a verified main update below.
+feature coverage at that snapshot, with later changes documented below.
 The visual oracle measures selected rendering states.
 WGPU, DOM and console are ADR 0013's three backends. WebGPU canvas shares
 WGPU's walker and has its own input dispatcher.
@@ -94,12 +94,15 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Pinned registry entries / recipe | Shared equivalent | WGPU | DOM | WebGPU canvas | Console |
 |---|---|---|---|---|---|
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
+| button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
 | slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
+| spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
+| empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
 | avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
@@ -107,17 +110,19 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
 | dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
-| combobox | `components::Combobox` using headless `Combobox` (#276) | None | Yes | None | None |
+| combobox | `components::Combobox` using headless `Combobox` (#276) | Yes | Yes | None | Yes |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | chart | [Chart](#chart) with grouped and signed bars, lines and area | Partial | Partial | Partial | Partial |
-| attachment, bubble, button-group, direction, empty, field, form, input-group, item, kbd, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, direction, field, form, input-group, marker, message, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
+| kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
+| item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
-| Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
+| Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
 
 Qualifications and evidence:
 
@@ -130,6 +135,19 @@ Qualifications and evidence:
   prints a bounded bar and a percentage or “In progress”. Run
   `cargo run -p components -- progress` for the native preview.
 
+- **Button Group (#276)** follows the [pinned connected edges and orientations](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/button-group.tsx).
+  The [shared preview](src/button_group.rs) shows disabled Redo, stacked zoom actions
+  and a split Send/Schedule action. Run `cargo run -p components -- button-group`
+  or add `--no-default-features` before `--` for bitmap text. Tab visits enabled
+  buttons independently. The [DOM check](../web-showcase/README.md#button-group)
+  covers trusted keyboard and pointer input. In `cargo run -p console-showcase --bin console-showcase`,
+  use Tab to leave the Menubar, arrows to move and Enter or Space to activate.
+  Narrow terminals stack the buttons. Use Page Down to see actions below the fold.
+  Run `python3 crates/console/tests/button_group_pty.py target/debug/console-showcase`
+  after building the Console showcase to check actions and resizing in a PTY.
+  Canvas shares the WGPU walker but has no group-specific browser check.
+  This preview is outside the pixel comparison fixture.
+
 - **Verified main update (2026-12-12):** merged
   [#687](https://github.com/mikbry/ui/pull/687) (`f72ef830`) aligns WGPU
   Destructive/Ghost Button hover colors in both themes and makes the
@@ -139,15 +157,18 @@ Qualifications and evidence:
   [#689](https://github.com/mikbry/ui/pull/689) (`0940e32b`) adds
   `Text::from_markup` inline formatting for host-sanitized markup in DOM
   and embedded WGPU, with DOM inline tests and WGPU layout/paint tests.
-  These changes retain Button's `Yes` and Typography's `Partial`: a safe
-  inline subset is not a complete typography recipe suite. This update
-  verifies merged source and test coverage; it does not claim a fresh
-  backend test run or change other rows to reflect in-flight PRs.
+  The [Typography recipes](#typography-recipes) below build on that inline
+  subset and update the historical coverage row.
 - **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
-  exercises the ordinary DOM renderer. Native WGPU, WebGPU canvas, console,
-  and pinned visual comparison remain open.
+  exercises the ordinary DOM renderer. Run `cargo run -p components -- combobox`
+  for the [retained native editor and popup](../../crates/wgpu/src/app/combobox.rs).
+  The [native tests](../../crates/wgpu/src/app/combobox/tests.rs) cover keyboard,
+  pointer, committed IME input and GPU readback with Slug and bitmap text.
+  The [Console showcase](../console-showcase/README.md#combobox) includes grouped
+  and direct examples with [PTY checks](../../crates/console/tests/retained_combobox_pty.py).
+  WebGPU canvas and pinned visual comparison remain open.
 - **Menubar (#1034)** uses the [shared builder](../../crates/core/src/components/menubar.rs)
   and [headless state](../../crates/core/src/headless/menubar.rs). The
   [grouped web showcase check](../web-showcase/README.md#menubar-browser-check)
@@ -238,6 +259,157 @@ Qualifications and evidence:
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
 
+### Spinner
+
+The [pinned Spinner](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/spinner.tsx)
+maps to `Spinner::new()`, a passive 16 px status named “Loading”.
+Use `.label("Saving changes")` for a task-specific name. Hide the node
+or remove it when work finishes.
+
+DOM exposes a named status and uses the inherited foreground. Native WGPU
+uses the same one-second turn with Slug and bitmap. Reduced motion keeps
+the arc still. The opt-in AppKit adapter exposes the name as nonfocusable
+static text. Screen readers decide whether to announce it. Console displays
+the name and adds dots when space permits. The opt-in canvas shares the
+static WGPU drawing only.
+
+Open **Feedback → Spinner** in the catalogue. The window checks exercise
+presentation, reduced motion and preview replacement. The [Chrome check](../web-showcase/README.md#spinner)
+uses the grouped web showcase.
+
+```sh
+cargo run -p components -- spinner
+cargo run -p components -- --window-smoke spinner
+cargo run -p components --no-default-features -- --window-smoke spinner
+cargo build --locked -p console-showcase
+python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+```
+
+### Kbd recipe
+
+The [shared example](../showcase-common/src/kbd.rs) adds a single Enter key
+to the [pinned chords](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/kbd-demo.tsx).
+Following the [registry component](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/kbd.tsx),
+`KbdGroup::new().key("Ctrl").key("B").separator("+")` places the plus
+between caps. A literal `.key("+")` puts it inside a cap. Labels are static
+text and never register shortcuts.
+
+- **Native WGPU** — choose **Data display → Kbd**. Both Slug and bitmap
+  measure each label and center it on a muted cap. The bitmap font includes
+  ⌘, ⇧, ⌥ and ⌃ for faces missing those glyphs.
+- **DOM** — choose **Components → Kbd**. A group is a `kbd` containing
+  individual `kbd` elements with an optional plain separator. Tab skips
+  them. The opt-in WebGPU canvas has no separate verification here.
+- **Console** — choose **Data display → Kbd** or run the direct preview.
+  Brackets identify caps and a plus separates adjacent keys by default.
+  An ellipsis replaces keys that don't fit. Press Esc or q to leave the preview.
+
+Run the following checks after building the [web showcase](../web-showcase/README.md).
+The native tests check the key labels below the menu at 320 and 360 logical
+pixels wide and beside it at 1024×600 and 900×240.
+The PTY test resizes both launch paths from 100 columns down to one and
+back through the 22-column boundary where the full chord fits.
+
+```sh
+cargo run -p components -- kbd
+cargo test --locked -p components
+cargo test --locked -p components --no-default-features
+cargo run --locked -p components -- --window-smoke kbd
+cargo run --locked -p components --no-default-features -- --window-smoke kbd
+cargo build --locked -p console-showcase
+python3 crates/console/tests/kbd_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --kbd
+```
+
+### Item recipe
+
+The [shared file list](../showcase-common/src/item.rs) follows the
+[pinned Item](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/item.tsx).
+[`Item::new(title)`](../../crates/core/src/components/item.rs) accepts
+a description, text or icon media, a cover-cropped image, an optional
+header and footer, and one or more `Button` actions. The default and
+small sizes work with the default, outline and muted variants.
+`ItemGroup` puts a decorative `Separator` between rows unless you use
+`.separated(false)`.
+
+Choose **Data display → Item** in the native or Console catalogue or
+**Components → Item** in the browser. Tab moves from **Open** to
+**Refresh**, skipping the disabled **Share** control and the informational
+**Offline copy** row. Enter and Space update the action count. Console
+also supports Up and Down for action traversal. Page Up and Page Down
+scroll the preview without changing the selected action. Esc or q closes it.
+The DOM exposes a list and list items. Native uses wrapping flex rows and
+places the Item preview below the catalogue at widths under 768 logical
+pixels. Both panes scroll independently. Console stacks the parts in
+reading order and uses its standard image placeholder.
+
+Run the browser check after building the [web showcase](../web-showcase/README.md).
+The checks cover the recipe's controls and layout. Pixel parity and
+the optional WebGPU canvas route remain unmeasured.
+
+```sh
+cargo run --locked -p components -- item
+cargo run --locked -p components -- --window-smoke item
+cargo run --locked -p components --no-default-features -- --window-smoke item
+cargo build --locked -p console-showcase
+python3 crates/console/tests/item_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --item
+```
+
+### Typography recipes
+
+The [shared examples](../showcase-common/src/typography.rs) follow the individual
+[pinned Typography samples](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/content/docs/components/radix/typography.mdx)
+in order. Four heading levels precede a paragraph, quotation, treasury table,
+list, inline code, lead, large, small and muted text. The paragraph uses a
+strong run to demonstrate inline emphasis.
+
+- **Native WGPU** — choose **Data display → Typography**. The preview has its
+  own scroll range. The shared accessibility tree carries heading levels,
+  names and table roles. With `MIKUI_APPKIT=1` on macOS, the
+  [AppKit owner](../appkit-surface-probe/README.md#owned-wgpu-accessibility)
+  exposes visible headings and static text, including cells in row order.
+  Slug uses Lato Italic for the quote. Bitmap retains
+  size, spacing and indentation with its single face.
+- **DOM** — choose **Components → Typography**. The browser uses native
+  `h1`–`h4`, `blockquote`, `ul`, `li`, `code`, `small` and table elements.
+  Chrome checks keyboard entry, the accessible outline and layout at
+  1024 and 360 CSS pixels.
+- **Console** — open **Data display → Typography** with Enter. Heading markers
+  convey level without color. Use Up, Down, Page Up, Page Down, Home and End
+  to read the document. Press q or Esc to return or exit the direct preview.
+
+Run the Chrome check after [building web-showcase](../web-showcase/README.md).
+The checks cover the grouped examples. WebGPU canvas and pixel comparison
+against the reference remain separate.
+
+```sh
+cargo run --locked -p components -- typography
+cargo run --locked -p components -- --window-smoke typography
+cargo run --locked -p components --no-default-features -- --window-smoke typography
+cargo build --locked -p console-showcase
+python3 crates/console/tests/typography_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --typography
+```
+
+On an unlocked macOS desktop, run both text paths separately. Each test
+launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
+then with `typography` and `combobox`. Keep the window in front. The grouped
+run presses Kbd through AppKit, checks its heading, then presses Typography
+in the same sidebar. Both Typography runs read the four heading levels and
+all 22 labels or values through native child arrays,
+check clipped frames and reading order while scrolling, switch back to
+Button and check retained elements after removal and close. The Combobox
+run posts native click and key events and reads the focused editor’s
+filter, highlight, selection and dismissal through AppKit. These checks
+cover in-process AppKit queries and actions. Physical IME input and
+VoiceOver output are unverified.
+
+```sh
+cargo test --locked -p components --test cli -- --ignored --nocapture
+cargo test --locked -p components --no-default-features --test cli -- --ignored --nocapture
+```
+
 ### Data Table recipe
 
 The [shared payments example](../showcase-common/src/data_table.rs) uses the
@@ -276,6 +448,42 @@ cargo run --locked -p components --no-default-features -- --window-smoke data-ta
 cargo build --locked -p console-showcase
 python3 crates/console/tests/data_table_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --data-table
+```
+
+### Empty (#276)
+
+The [shared showcase recipe](../showcase-common/src/empty.rs) shows plain,
+icon and actionable states. `Empty::new(title)` accepts optional
+`.description(...)` and either `.media(component)` or `.icon(symbol)`.
+Repeated `.content(component)` calls precede the `.action(button)` row.
+Buttons retain their own labels, variants, handlers and focus behavior.
+If a child fails to lower, the tree and its action registrations stay unchanged.
+The example logs **New project** and **Import** to the host console.
+
+Open **Feedback → Empty** in the native catalogue, or use
+`cargo run -p components -- empty`. The catalogue tests check both buttons
+against the viewport and preview clip at 320 and 360 logical pixels.
+The same examples appear in the native, web and Console showcases. In the
+Console, Tab leaves the Menubar on **Data Table**. Press Down four times
+through **Kbd**, **Item** and **Typography** to reach **New project**.
+At 80×24, press Page Down
+twice from the first page to reach both actions. The Console test also checks
+both buttons at 30 columns and paging between them at 80×12.
+The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
+Canvas shares the underlying primitives but has no dedicated Empty input
+or visual comparison here.
+
+Run these checks from the repository root after building the
+[web showcase](../web-showcase/README.md).
+
+```sh
+node examples/dialog-dom/check.mjs --empty
+cargo test --locked -p components empty_preview
+cargo test --locked -p components --no-default-features empty_preview
+cargo run --locked -p components -- --window-smoke empty
+cargo run --locked -p components --no-default-features -- --window-smoke empty
+cargo build --locked -p console-showcase
+python3 crates/console/tests/empty_pty.py target/debug/console-showcase
 ```
 
 ### Example and verification routes
@@ -406,8 +614,11 @@ temporary-profile cleanup; the retained-stderr control also verifies that the
 self-expiring descendant stays alive after the launcher reports. It requires OS
 permission to signal its children. CI also runs the separate
 `verify-checkbox-readiness.mjs` gate in real Chrome, including late mounting
-and missing, throwing, unresolved and blank reference modules. Startup keeps
-its 10-second port and connection limits, with no launch retries. Failures
+and missing, throwing, unresolved and blank reference modules. The first
+real Chrome launch (late mount) allows 20 seconds for a cold browser to
+publish its DevTools port. Other launches and CDP connections retain their
+10-second limits. The page deadline still starts at launch. No launch or
+fixture is retried. Failures
 include the binary/arguments, elapsed time, PID, exit code/signal and at most
 the final 16 KiB of stderr. The final stream drain has a 1-second bound before
 releasing stderr; profile cleanup runs even if signal cleanup times out.
@@ -1456,14 +1667,30 @@ with named series. Each series has a unique key, a label, an sRGB color
 and one finite value per category. Construction rejects missing values and
 duplicate keys. The shared scale includes zero and both signed extrema.
 
-The [previews](../showcase-common/src/chart.rs) use the January–June data from
-`chart-bar-multiple`, `chart-bar-negative`, `chart-line-multiple` and
-`chart-area-default`. In the DOM and native catalogue, hover or click a
-category band or use arrow keys while focused. The tooltip stays in the
-card and retains the most recent selection. The adjacent `Chart::table`
-provides the values in reading order. Console shows a sparkline and an
-exact readout per series. Up and Down choose a chart. Left and Right
-choose a category. Home and End jump to the endpoints.
+The registry entry wraps Recharts and depends on Card. Mikui uses its
+own renderers and shared Card. The [previews](../showcase-common/src/chart.rs)
+preserve the six ordered January–June samples in each of these
+[pinned recipes](https://github.com/shadcn-ui/ui/tree/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/charts).
+
+| Recipe | DOM and native WGPU |
+|---|---|
+| `chart-bar-multiple` | Desktop and Mobile share a domain and occupy separate slots per month. |
+| `chart-bar-negative` | Visitors uses the first swatch above zero and the second otherwise. March (−207) and May (−209) extend below zero. |
+| `chart-line-multiple` | Two monotone curves with markers at the selected month. |
+| `chart-area-default` | A natural cubic curve for Desktop with a 40% fill to zero. |
+
+Hover or click a category band or use arrow keys while focused. Home and
+End reach the first and last months. The readout stays in the card and
+retains the selection. The adjacent `Chart::table` provides the values in
+reading order. Curves use sampled segments clipped to the plot. Only the
+original data points drive selection, readouts and table rows.
+
+Console shows the same four datasets as sparklines with one exact readout
+per series. The selected Visitors value determines its row color. Page
+Down through the grouped showcase to reach Chart after Image Component.
+Up and Down choose a chart. Left and Right choose a category. Home and
+End jump to the endpoints. Console uses these text rows in place of
+geometric plots and separate data tables.
 
 Run the grouped [Chrome check](../web-showcase/README.md#chart), or use
 the following checks for native and Console.
@@ -1475,9 +1702,11 @@ cargo build --locked -p console-showcase
 python3 crates/console/tests/chart_pty.py target/debug/console-showcase
 ```
 
-The line and area previews connect samples with straight segments. Curved
-interpolation, stacking, pie, radar, radial charts, interactive range
-filters, custom tooltip formatters and theme-specific series overrides
-remain open. The opt-in WebGPU canvas shares the WGPU painter. Its keyboard
-and accessibility paths and pixel comparisons against Recharts remain
-unverified.
+Coverage is partial. Pie and donut, radar, radial, horizontal and stacked
+variants, range filtering and custom formatters are outside these recipes.
+The fixed sRGB palette, card content, sizing, grid, abbreviated axis labels
+(including signed bars), selection band and docked readout differ from the
+reference. Theme overrides, icons, floating tooltip indicator variants,
+per-bar label placement and animation are unsupported. The opt-in WebGPU
+canvas shares the WGPU painter. Its interaction and accessibility paths
+and pixel comparisons against Recharts remain unverified.

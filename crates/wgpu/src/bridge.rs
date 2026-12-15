@@ -197,7 +197,7 @@ pub struct WgpuRenderCtx<'a> {
     /// `Primitive::PushLayer`/`PopLayer` span for a disabled node's own
     /// chrome instead of emitting pre-dimmed colors directly. `true` only
     /// when this frame's real render pipeline can act on those markers
-    /// (today: only the native windowed [`crate::render::Renderer`]).
+    /// (today: only the native windowed [`crate::render::SurfaceRenderer`]).
     pub supports_disabled_layers: bool,
     /// The text system `render_text` measures wrapped line counts against
     /// (#179 review follow-up) — the same one the later render pass
@@ -289,12 +289,18 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    // Scene transform index and pixels per Spinner path unit, in paint order.
+    pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
+    pub(crate) combobox_geometry: bool,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
+    pub(crate) progress_geometry: bool,
+    pub(crate) spinner_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
     probe_builtin_separator: bool,
@@ -303,12 +309,17 @@ pub struct WgpuRendererRegistry {
 impl WgpuRendererRegistry {
     pub fn new() -> Self {
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            spinner_slots: Default::default(),
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
+            combobox_geometry: false,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
+            progress_geometry: false,
+            spinner_geometry: false,
             #[cfg(test)]
             probe_builtin_separator: false,
         }
@@ -327,6 +338,8 @@ impl WgpuRendererRegistry {
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(builtins::BadgeRenderer);
+        registry.register(crate::components::kbd::KbdRenderer("kbd"));
+        registry.register(crate::components::kbd::KbdRenderer("kbd_group"));
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
@@ -336,11 +349,14 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
+        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        registry.register(crate::app::combobox::Renderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
         registry.register(crate::components::progress_bar::ProgressRenderer);
         registry.register(crate::components::chart::ChartRenderer);
         registry.register(builtins::SkeletonRenderer);
+        registry.register(crate::components::spinner::SpinnerRenderer);
         registry.register(builtins::BreadcrumbRenderer);
         registry.register(builtins::InputOtpRenderer);
         registry.register(builtins::CommandQueryRenderer);
@@ -365,9 +381,22 @@ impl WgpuRendererRegistry {
 
         let type_name = component.type_name().to_string();
         match type_name.as_str() {
+            "progress" => {
+                self.progress_geometry = TypeId::of::<T>()
+                    == TypeId::of::<crate::components::progress_bar::ProgressRenderer>()
+            }
+            mikui_core::components::Spinner::TYPE_NAME => {
+                self.spinner_geometry =
+                    TypeId::of::<T>() == TypeId::of::<crate::components::spinner::SpinnerRenderer>()
+            }
             "checkbox" => {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
+            }
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            mikui_core::components::combobox::TYPE_NAME => {
+                self.combobox_geometry =
+                    TypeId::of::<T>() == TypeId::of::<crate::app::combobox::Renderer>()
             }
             MENU => self.navigation_geometry[0] = TypeId::of::<T>() == TypeId::of::<MenuRenderer>(),
             CONTROL => {
@@ -2966,6 +2995,14 @@ mod tests {
         assert!(registry.has_renderer_for("tooltip"));
         assert!(registry.has_renderer_for("toggle"));
         assert!(registry.has_renderer_for("checkbox"));
+        assert!(registry.has_renderer_for("kbd"));
+        assert!(registry.has_renderer_for("kbd_group"));
+        let has_editor = cfg!(all(feature = "winit", not(target_arch = "wasm32")));
+        assert_eq!(
+            registry.has_renderer_for(mikui_core::components::combobox::TYPE_NAME),
+            has_editor
+        );
+        assert_eq!(registry.combobox_geometry, has_editor);
         assert!(registry.has_renderer_for("segmented_select"));
         assert!(registry.has_renderer_for("radio_group"));
         assert!(registry.has_renderer_for("slider"));

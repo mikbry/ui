@@ -1,10 +1,9 @@
+use super::render;
 use mikui::TableSort;
 use mikui_web::{document, render::dispose_windowed_collections};
 use showcase_common::data_table::{CoreMikui, Payments, Projection};
 use wasm_bindgen::{prelude::*, JsCast};
 use web_sys::{Element, Event, HtmlElement, HtmlInputElement};
-
-use super::render;
 
 fn find(root: &Element, selector: &str) -> Result<Element, JsValue> {
     root.query_selector(selector)?

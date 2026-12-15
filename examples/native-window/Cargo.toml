@@ -5,10 +5,15 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
-[dependencies]
+[features]
+default = ["winit", "mikui-wgpu/slug"]
+winit = ["mikui-wgpu/winit"]
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 mikui-wgpu = { path = "../../crates/wgpu" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-core = { path = "../../crates/core" }
 mikui-native = { path = "../../crates/native" }
 mikui-runtime = { path = "../../crates/runtime" }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }

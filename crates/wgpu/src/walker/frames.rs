@@ -8,9 +8,10 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Button/Text/TextField/Checkbox and the retained
-//! Sidebar, Menubar and Navigation Menu with zero rotation. Other renderers may
-//! introduce scopes. They and all rotations fail closed, including quarter turns.
+//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Spinner
+//! and the retained Sidebar, Menubar and Navigation Menu with zero rotation.
+//! Other renderers may introduce scopes. They and all rotations fail closed,
+//! including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
 //! added. Hosts must bind this owned snapshot to their tree/window incarnation
 //! and publication generation, then convert it through their actual view.
@@ -44,10 +45,14 @@ pub enum FrameError {
 pub struct FrameSnapshot {
     viewport: Size,
     nodes: HashMap<NodeId, Result<Rect, FrameError>>,
+    // Only the built-in Combobox may expose its retained editor.
+    combobox_geometry: bool,
     navigation_geometry: bool,
     checkbox_geometry: bool,
+    progress_geometry: bool,
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
+    spinner_geometry: bool,
     sidebar_overlay: Option<NodeId>,
 }
 impl FrameSnapshot {
@@ -75,10 +80,13 @@ impl FrameSnapshot {
     ) -> Self {
         let mut out = Self {
             viewport,
+            combobox_geometry: registry.combobox_geometry,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
+            progress_geometry: registry.progress_geometry,
             menubar_geometry,
             menubar_transforms: HashMap::new(),
+            spinner_geometry: registry.spinner_geometry,
             sidebar_overlay,
             nodes: HashMap::new(),
         };
@@ -125,25 +133,49 @@ impl FrameSnapshot {
                 if type_name == crate::sidebar::PANEL);
             let supported_navigation = self.navigation_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == MENU || type_name == CONTROL);
+            let is_combobox = |node: &mikui_runtime::Node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                    if type_name == mikui_core::components::combobox::TYPE_NAME)
+            };
+            let supported_combo = self.combobox_geometry
+                && (is_combobox(node)
+                    || matches!(node.kind, NodeKind::TextField(_))
+                        && node
+                            .parent
+                            .and_then(|id| tree.get(id))
+                            .is_some_and(is_combobox));
             // Only the built-in leaf paints the layout box. Raw absolute
             // overrides can move paint independently of that box.
-            let supported_checkbox = self.checkbox_geometry
-                && node.children.is_empty()
+            let supported_leaf = node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, props }
-                    if type_name == "checkbox" && props.is_object()
-                        && !props["x"].is_number() && !props["y"].is_number());
+                    if ((type_name == "checkbox" && self.checkbox_geometry)
+                        || (type_name == "progress" && self.progress_geometry))
+                        && props.is_object() && !props["x"].is_number() && !props["y"].is_number());
             let menubar = self.menubar_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == mikui_core::components::menubar::TYPE_NAME);
+            // The arc rotates inside a fixed square. Only the leaf box
+            // contributes a frame, independent of the current phase.
+            let supported_spinner = self.spinner_geometry
+                && node.children.is_empty()
+                && matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                    if type_name == mikui_core::components::Spinner::TYPE_NAME);
             if !panel
+                && !supported_spinner
                 && !menubar
                 && !supported_navigation
-                && !supported_checkbox
+                && !supported_leaf
+                && !supported_combo
                 && !matches!(
                     node.kind,
                     NodeKind::Root
                         | NodeKind::View(_)
                         | NodeKind::Card(_)
                         | NodeKind::ScrollArea(_)
+                        // Table structure paints as ordinary flex boxes and row borders.
+                        | NodeKind::Table(_)
+                        | NodeKind::TableSection(_)
+                        | NodeKind::TableRow(_)
+                        | NodeKind::TableCell(_)
                         | NodeKind::Button(_)
                         | NodeKind::Text(_)
                         | NodeKind::TextField(_)

@@ -2,7 +2,7 @@ use mikui_runtime::{AccessRole, AppTree, ClassParseError, NodeId, NodeKind};
 use serde_json::{json, Value};
 
 use super::{Component, LowerToTree, LoweringRegistry, Table, TableCell, TableRow};
-use crate::headless::{ChartData, ChartKind, ChartSelection, ChartSeries};
+use crate::headless::{ChartCurve, ChartData, ChartKind, ChartSelection, ChartSeries};
 
 /// A focusable chart with one cursor shared by all series.
 pub struct Chart {
@@ -10,6 +10,8 @@ pub struct Chart {
     kind: ChartKind,
     data: ChartData,
     class: String,
+    curve: ChartCurve,
+    nonpositive_bar_color: Option<[u8; 3]>,
 }
 
 impl Chart {
@@ -24,11 +26,26 @@ impl Chart {
             kind,
             data,
             class: String::new(),
+            curve: ChartCurve::Linear,
+            nonpositive_bar_color: None,
         }
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();
+        self
+    }
+
+    /// Interpolate the line or area between categories. Bars ignore this setting.
+    pub fn curve(mut self, curve: ChartCurve) -> Self {
+        self.curve = curve;
+        self
+    }
+
+    /// Use a second swatch for bars at or below zero. The selected
+    /// value and legend follow the same mapping as the plotted cell.
+    pub fn nonpositive_bar_color(mut self, color: [u8; 3]) -> Self {
+        self.nonpositive_bar_color = Some(color);
         self
     }
 
@@ -64,6 +81,11 @@ impl LowerToTree for Chart {
             ChartKind::Line => "line",
             ChartKind::Area => "area",
         };
+        let curve = match self.curve {
+            ChartCurve::Linear => "linear",
+            ChartCurve::Monotone => "monotone",
+            ChartCurve::Natural => "natural",
+        };
         let series: Vec<_> = self
             .data
             .series()
@@ -76,6 +98,8 @@ impl LowerToTree for Chart {
             .collect();
         let props = json!({
             "kind":kind, "categories":self.data.categories(), "series":series, "selected":0,
+            "curve": curve,
+            "nonpositiveBarColor": self.nonpositive_bar_color,
             "a11y":{"role":AccessRole::Group, "name":self.title, "focusable":true,
                 "description":self.data.tooltip(0)}
         });
@@ -87,8 +111,21 @@ impl LowerToTree for Chart {
 pub struct ChartModel {
     pub title: String,
     pub kind: ChartKind,
+    pub curve: ChartCurve,
     pub data: ChartData,
     pub selected: usize,
+    pub nonpositive_bar_color: Option<[u8; 3]>,
+}
+
+impl ChartModel {
+    pub fn mark_color(&self, row: usize, column: usize) -> [u8; 3] {
+        let series = &self.data.series()[column];
+        if self.kind == ChartKind::Bar && series.values[row] <= 0. {
+            self.nonpositive_bar_color.unwrap_or(series.color)
+        } else {
+            series.color
+        }
+    }
 }
 
 /// Validate raw custom nodes just as strictly as authored data.
@@ -97,6 +134,12 @@ pub fn model(props: &Value) -> Option<ChartModel> {
         "bar" => ChartKind::Bar,
         "line" => ChartKind::Line,
         "area" => ChartKind::Area,
+        _ => return None,
+    };
+    let curve = match props.get("curve").map(Value::as_str) {
+        None | Some(Some("linear")) => ChartCurve::Linear,
+        Some(Some("monotone")) => ChartCurve::Monotone,
+        Some(Some("natural")) => ChartCurve::Natural,
         _ => return None,
     };
     let categories: Vec<String> = serde_json::from_value(props["categories"].clone()).ok()?;
@@ -118,8 +161,10 @@ pub fn model(props: &Value) -> Option<ChartModel> {
     Some(ChartModel {
         title: props["a11y"]["name"].as_str().unwrap_or("Chart").into(),
         kind,
+        curve,
         data,
         selected,
+        nonpositive_bar_color: serde_json::from_value(props["nonpositiveBarColor"].clone()).ok()?,
     })
 }
 
@@ -146,6 +191,36 @@ mod tests {
     use super::*;
     use crate::components::Mikui;
     use mikui_runtime::access_semantics;
+
+    #[test]
+    fn signed_cell_colors_are_opt_in_and_bar_only() {
+        let data = ChartData::new(
+            ["A", "B", "C"],
+            vec![ChartSeries::new("x", "Sales", [1; 3], [1., 0., -2.])],
+        )
+        .unwrap();
+        for kind in [ChartKind::Bar, ChartKind::Line, ChartKind::Area] {
+            let chart = Chart::new("Sales", kind, data.clone()).nonpositive_bar_color([2; 3]);
+            let app = Mikui::new().child(chart);
+            let tree = app.tree();
+            let id = tree.get(tree.root()).unwrap().children[0];
+            let NodeKind::Custom { props, .. } = &tree.get(id).unwrap().kind else {
+                panic!()
+            };
+            let chart = model(props).unwrap();
+            assert_eq!(chart.mark_color(0, 0), [1; 3]);
+            for row in [1, 2] {
+                assert_eq!(
+                    chart.mark_color(row, 0),
+                    if kind == ChartKind::Bar {
+                        [2; 3]
+                    } else {
+                        [1; 3]
+                    }
+                );
+            }
+        }
+    }
 
     #[test]
     fn selection_is_bounded_and_updates_the_accessible_readout() {

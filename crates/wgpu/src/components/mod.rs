@@ -79,6 +79,7 @@ mod chip_group;
 mod collection;
 mod counter_chip;
 mod dialog;
+pub(crate) mod kbd;
 pub(crate) use dialog::backdrop as dialog_backdrop;
 mod dot;
 mod image;
@@ -112,6 +113,7 @@ mod skeleton;
 // descendant, so a private `mod shadow` would be out of its reach.
 pub(crate) mod shadow;
 mod slider;
+pub(crate) mod spinner;
 mod swatch;
 mod text;
 mod text_field;
@@ -162,7 +164,7 @@ pub use button::BlendSpace;
 // focus-ring halo with the exact same shape/alpha convention
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
 pub(crate) use button::FOCUS_RING_HALO_ALPHA;
-pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
+pub(crate) use button::{emit_focus_ring, emit_focus_ring_with_radii, emit_inset_focus_ring};
 pub use card::card;
 pub use checkbox::{checkbox, CheckboxRegions};
 pub use chip_group::chip_group;
@@ -174,6 +176,8 @@ pub use dialog::{dialog, titled_dialog};
 pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub(crate) use menu::menu_row_height;
 pub use menu::{menu_rows, MenuRow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use overlay_binding::{OverlayBinding, RouteDismissal};
@@ -213,7 +217,7 @@ pub use textarea::{
     byte_offset_for_line_and_column, scroll_offset_x as textarea_scroll_offset_x,
     scroll_offset_y as textarea_scroll_offset_y, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) use toast::toast_rows;
 pub use toast::{toast_history, toast_stack};
 pub(crate) use toggle::measure_label_width;

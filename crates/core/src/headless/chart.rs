@@ -8,6 +8,82 @@ pub enum ChartKind {
     Area,
 }
 
+/// Interpolation between equally spaced categories. Only the plotted
+/// path is interpolated. Hit testing and readouts use the authored rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChartCurve {
+    #[default]
+    Linear,
+    Monotone,
+    Natural,
+}
+
+impl ChartCurve {
+    /// Normalized plot coordinates, shared by SVG and both native painters.
+    pub fn points(self, data: &ChartData, column: usize) -> Vec<(f32, f32)> {
+        let y: Vec<_> = data.series[column]
+            .values
+            .iter()
+            .map(|&v| data.y(v))
+            .collect();
+        let n = y.len();
+        if self == Self::Linear || n < 3 {
+            return y
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| (data.center(i), v))
+                .collect();
+        }
+        let mut slopes = vec![0.; n];
+        match self {
+            Self::Linear => unreachable!(),
+            Self::Monotone => {
+                // Steffen's slope limiter gives zero slope at local extrema.
+                for i in 1..n - 1 {
+                    let a = y[i] - y[i - 1];
+                    let b = y[i + 1] - y[i];
+                    slopes[i] =
+                        (a.signum() + b.signum()) * a.abs().min(b.abs()).min((a + b).abs() * 0.25);
+                }
+                slopes[0] = (3. * (y[1] - y[0]) - slopes[1]) * 0.5;
+                slopes[n - 1] = (3. * (y[n - 1] - y[n - 2]) - slopes[n - 2]) * 0.5;
+            }
+            Self::Natural => {
+                // Solve the tridiagonal system for first derivatives with
+                // zero second derivatives at the two ends.
+                let mut diagonal = vec![4.; n];
+                diagonal[0] = 2.;
+                diagonal[n - 1] = 2.;
+                slopes[0] = 3. * (y[1] - y[0]);
+                for i in 1..n {
+                    let rhs = 3. * (y[(i + 1).min(n - 1)] - y[i - 1]);
+                    diagonal[i] -= 1. / diagonal[i - 1];
+                    slopes[i] = rhs - slopes[i - 1] / diagonal[i - 1];
+                }
+                slopes[n - 1] /= diagonal[n - 1];
+                for i in (0..n - 1).rev() {
+                    slopes[i] = (slopes[i] - slopes[i + 1]) / diagonal[i];
+                }
+            }
+        }
+        // Sample cubic Hermite segments. Clamp natural overshoot to the
+        // plot so the fill and stroke cannot enter the labels.
+        const STEPS: usize = 16;
+        let mut points = Vec::with_capacity((n - 1) * STEPS + 1);
+        for i in 0..n - 1 {
+            for j in 0..STEPS {
+                let t = j as f32 / STEPS as f32;
+                let u = 1. - t;
+                let value = u * u * ((1. + 2. * t) * y[i] + t * slopes[i])
+                    + t * t * ((1. + 2. * u) * y[i + 1] - u * slopes[i + 1]);
+                points.push((data.center(i) + t * data.band(), value.clamp(0., 1.)));
+            }
+        }
+        points.push((data.center(n - 1), y[n - 1]));
+        points
+    }
+}
+
 /// A stable key, display label, sRGB swatch and one value per category.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartSeries {
@@ -211,6 +287,27 @@ mod tests {
             assert_eq!(data.y(0.), zero);
             assert!(values.iter().all(|&v| (0.0..=1.0).contains(&data.y(v))));
         }
+    }
+
+    #[test]
+    fn curves_pass_through_samples_and_keep_the_original_hit_bands() {
+        let data = ChartData::new(["A", "B", "C"], vec![column(&[-1., 1., -1.])]).unwrap();
+        for curve in [ChartCurve::Natural, ChartCurve::Monotone] {
+            let path = curve.points(&data, 0);
+            let steps = (path.len() - 1) / 2;
+            assert_eq!(path[steps / 2].1, 0.3125);
+            for (i, y) in [1., 0., 1.].into_iter().enumerate() {
+                assert_eq!(path[i * steps], (data.center(i), y));
+                assert_eq!(data.hit(path[i * steps].0), Some(i));
+            }
+            assert!(path.windows(2).all(|p| p[0].0 < p[1].0));
+            let single = ChartData::new(["A"], vec![column(&[0.])]).unwrap();
+            assert_eq!(curve.points(&single, 0), [(0.5, 1.)]);
+        }
+        let data = ChartData::new(["A", "B", "C", "D"], vec![column(&[0., 2., 2., 10.])]).unwrap();
+        let path = ChartCurve::Monotone.points(&data, 0);
+        assert!(path.windows(2).all(|p| p[0].1 + 1e-6 >= p[1].1));
+        assert_ne!(path, ChartCurve::Natural.points(&data, 0));
     }
 
     #[test]

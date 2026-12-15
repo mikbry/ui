@@ -57,7 +57,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::ops::Range;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -67,7 +67,7 @@ use bytemuck::{Pod, Zeroable};
 // `embedded::EmbeddedRenderer`) needs `create_buffer_init` on every
 // target, same as `embedded.rs`'s own unconditional import of this trait.
 use wgpu::util::DeviceExt;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use winit::window::Window;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -415,25 +415,21 @@ pub(crate) fn apply_clip_mask_primitive(
     let ancestor_mask = || mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
     match primitive {
         crate::types::Primitive::PushClipRounded(rect, radii) => {
-            let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
-            let screen_rect = match transform {
-                Some(t) => t.affine.transform_rect_bounds(*rect),
-                None => *rect,
-            };
+            let screen_rect = transform_clip_rect(*rect, transform);
+            let radii = transform_clip_radii(*radii, transform);
             let center = [
                 (screen_rect.origin.x + screen_rect.width_end()) * 0.5,
                 (screen_rect.origin.y + screen_rect.height_end()) * 0.5,
             ];
             let half_size = [screen_rect.size.width * 0.5, screen_rect.size.height * 0.5];
-            let scaled_radius = |r: f32| r * node_scale;
             let entry = ClipMaskEntry {
                 center,
                 half_size,
                 radii: [
-                    scaled_radius(radii.top_left),
-                    scaled_radius(radii.top_right),
-                    scaled_radius(radii.bottom_right),
-                    scaled_radius(radii.bottom_left),
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
                 ],
             };
             let mut entries = (*ancestor_mask()).clone();
@@ -544,8 +540,8 @@ impl LaneDraw {
 }
 
 /// Host-owned GPU and frame — borrowed-resources entry point for embedding
-/// mikui inside a third-party `wgpu` host (#175). Parallel to [`Renderer`]
-/// (which owns instance/adapter/device/queue/surface via winit): see
+/// mikui inside a third-party `wgpu` host (#175). Parallel to [`SurfaceRenderer`]
+/// (which configures the native surface for winit or AppKit): see
 /// [`embedded::EmbeddedRenderer`], which owns neither and records its pass
 /// into the host's own command encoder and texture view instead.
 pub mod embedded;
@@ -744,7 +740,7 @@ pub enum RenderOutcome {
 }
 
 /// Native renderer for a winit-owned window.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub type Renderer = SurfaceRenderer<'static, Arc<Window>>;
 
 /// The same renderer with a main-thread lease on an AppKit content view.
@@ -923,7 +919,7 @@ struct NativeFrame {
     slug_text_cache: SlugBlobCache,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 impl Renderer {
     /// Async constructor — requests an adapter, creates the device + queue,
     /// configures the surface, builds the UI pipeline.
@@ -1012,6 +1008,9 @@ impl<'window> AppKitRenderer<'window> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<'window, W> SurfaceRenderer<'window, W> {
+    // Both window owners share this constructor. An embedded-only build on
+    // other platforms has neither owner, but still shares the frame helpers.
+    #[cfg_attr(not(any(feature = "winit", target_os = "macos")), allow(dead_code))]
     async fn from_surface(
         window: W,
         instance: wgpu::Instance,
@@ -1266,7 +1265,7 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// Override the color this renderer clears to every frame (#549
     /// review — see this struct's own `clear_color` field doc). `color`'s
     /// alpha is ignored (forced opaque) **unless** this renderer was
-    /// constructed with `transparent: true` ([`Renderer::new`], #558
+    /// constructed with `transparent: true` (`Renderer::new`, #558
     /// vibrancy review Finding 2) — in which case `color`'s own alpha is
     /// kept as given, so a caller that wants the vibrancy blur to show
     /// through an otherwise-themed clear can pass a `color` with
@@ -1274,10 +1273,10 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     /// (non-transparent) window's clear is still never translucent, same
     /// as `native_clear_color`'s own authored literal. Public (not
     /// crate-private) because any direct consumer of this type — not just
-    /// [`WgpuApp`](crate::app::WgpuApp)'s own windowed path — legitimately
+    /// `WgpuApp`'s own windowed path — legitimately
     /// needs to keep this in sync with whatever theme it actually renders,
     /// the same way `WgpuApp` does on every
-    /// [`set_theme`](crate::app::WgpuApp::set_theme) call — including
+    /// `set_theme` call — including
     /// after a theme change, this renderer's own `transparent` flag (not
     /// anything the caller has to re-pass here) is what keeps the clear
     /// alpha honest on every subsequent call, not just the first one.
@@ -1294,13 +1293,13 @@ impl<'window, W> SurfaceRenderer<'window, W> {
     }
 
     /// Whether this renderer's surface is *really* transparent — the
-    /// `effective_transparent` result [`Renderer::new`] actually settled
+    /// `effective_transparent` result `Renderer::new` actually settled
     /// on, never the raw request a caller may have asked for (#558
     /// vibrancy review round 10, Finding 1). Public, same as
     /// [`Self::set_clear_color`]: a direct consumer of this type (not
-    /// just [`WgpuApp`](crate::app::WgpuApp)'s own windowed path) needs
+    /// just `WgpuApp`'s own windowed path) needs
     /// this to decide its own clear color — including a
-    /// [`WgpuApp`](crate::app::WgpuApp) window itself, whose
+    /// `WgpuApp` window itself, whose
     /// `clear_color_for_theme` must agree with this renderer's own
     /// fallback, not with whatever transparency it originally requested.
     pub fn is_transparent(&self) -> bool {
@@ -2727,18 +2726,6 @@ pub(crate) fn apply_clip_primitive(
             .copied()
             .unwrap_or(LogicalEdges::UNBOUNDED)
     };
-    // #267: a clip pushed inside an active rotation/scale scope must
-    // narrow against where its rect *actually* lands on screen, not its
-    // own untransformed logical coordinates — otherwise a scaled
-    // `ScrollArea`/`TextField` clips its (correctly scaled) content
-    // against a stale, unscaled box. `transform_rect_bounds` is exact
-    // under a pure scale; under rotation it is the documented
-    // axis-aligned-bounding-box fallback (see its own doc comment) since
-    // a GPU scissor rect can never itself be rotated.
-    let transform_rect = |rect: Rect| match transform {
-        Some(transform) => transform.affine.transform_rect_bounds(rect),
-        None => rect,
-    };
     match primitive {
         // #511: `PushClipRounded`'s rectangular containment narrows
         // `clip_stack`/`clip_logical_stack` exactly like `PushClip` —
@@ -2749,7 +2736,7 @@ pub(crate) fn apply_clip_primitive(
         // one function).
         crate::types::Primitive::PushClip(rect)
         | crate::types::Primitive::PushClipRounded(rect, _) => {
-            let rect = transform_rect(*rect);
+            let rect = transform_clip_rect(*rect, transform);
             let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(rect));
             let physical = if narrowed_logical.is_empty() {
                 PhysEdges::EMPTY
@@ -2761,7 +2748,7 @@ pub(crate) fn apply_clip_primitive(
             clip_logical_stack.push(narrowed_logical);
         }
         crate::types::Primitive::PushSelectionPass(highlight, pass) => {
-            let highlight = transform_rect(*highlight);
+            let highlight = transform_clip_rect(*highlight, transform);
             let snapped = snap_highlight(highlight, device_pixel_ratio_x, device_pixel_ratio_y);
             clip_stack.push(selection_pass_box(*pass, ancestor_physical(), snapped));
             clip_logical_stack.push(ancestor_logical());
@@ -2774,6 +2761,28 @@ pub(crate) fn apply_clip_primitive(
             "classify_primitive routes only PushClip/PushSelectionPass/PushClipRounded/PopClip \
              to RenderLane::Clip"
         ),
+    }
+}
+
+/// Resolve a clip at its push, before descendants introduce more transforms.
+/// GPU scissors use the axis-aligned bounding box under rotation (#267).
+pub(crate) fn transform_clip_rect(
+    rect: Rect,
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Rect {
+    transform.map_or(rect, |t| t.affine.transform_rect_bounds(rect))
+}
+
+pub(crate) fn transform_clip_radii(
+    radii: CornerRadii,
+    transform: Option<&crate::types::ActiveTransform>,
+) -> CornerRadii {
+    let scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+    CornerRadii {
+        top_left: radii.top_left * scale,
+        top_right: radii.top_right * scale,
+        bottom_right: radii.bottom_right * scale,
+        bottom_left: radii.bottom_left * scale,
     }
 }
 
@@ -2856,10 +2865,7 @@ pub(crate) fn resolved_scissor(
 /// warnings` (CI's own wasm32 lane) treats as a hard failure.
 /// A [`Primitive::PushLayer`] marker's own `rect`, mapped into the space
 /// its child geometry actually renders in (#533 review P1) — the
-/// `Transform`-lane counterpart of [`apply_clip_primitive`]'s own
-/// `transform_rect` closure, extracted as a named, independently-tested
-/// function because (unlike that closure) this one has exactly one call
-/// site but no cheap way to exercise it short of a full GPU render.
+/// layer scissor follows the same transform as a pushed clip.
 ///
 /// `marker.rect` is always recorded in the pushing node's own
 /// untransformed logical space — scene construction never bakes an
@@ -2876,10 +2882,7 @@ pub(crate) fn resolved_scissor(
 /// scale, the documented axis-aligned-bounding-box fallback under
 /// rotation (a GPU scissor can never itself be rotated).
 fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTransform>) -> Rect {
-    match transform {
-        Some(t) => t.affine.transform_rect_bounds(rect),
-        None => rect,
-    }
+    transform_clip_rect(rect, transform)
 }
 
 /// Enforces flat, balanced, backdrop-free layer spans as documented by

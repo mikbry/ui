@@ -44,10 +44,9 @@ fn plot(doc: &Document, chart: &ChartModel) -> Result<Element, JsValue> {
         group.set_attribute("data-series", &series.key)?;
         let ink = color(series.color);
         group.set_attribute("fill", &ink)?;
-        let mut points = Vec::new();
-        for (i, &v) in series.values.iter().enumerate() {
-            let y = data.y(v) * 200.;
-            if chart.kind == ChartKind::Bar {
+        if chart.kind == ChartKind::Bar {
+            for (i, &v) in series.values.iter().enumerate() {
+                let y = data.y(v) * 200.;
                 let (x, w) = data.bar(i, column);
                 let bar = svg(doc, "rect")?;
                 bar.set_attribute("x", &(x * 640.).to_string())?;
@@ -55,25 +54,22 @@ fn plot(doc: &Document, chart: &ChartModel) -> Result<Element, JsValue> {
                 bar.set_attribute("width", &(w * 640.).to_string())?;
                 bar.set_attribute("height", &(zero - y).abs().to_string())?;
                 bar.set_attribute("rx", "4")?;
+                bar.set_attribute("fill", &color(chart.mark_color(i, column)))?;
                 group.append_child(&bar)?;
-            } else {
-                let x = data.center(i) * 640.;
-                points.push(format!("{x},{y}"));
-                let dot = svg(doc, "circle")?;
-                dot.set_attribute("cx", &x.to_string())?;
-                dot.set_attribute("cy", &y.to_string())?;
-                dot.set_attribute("r", "3")?;
-                group.append_child(&dot)?;
             }
-        }
-        if !points.is_empty() {
-            let path = points.join(" ");
+        } else {
+            let points = chart.curve.points(data, column);
+            let path = points
+                .iter()
+                .map(|(x, y)| format!("{},{}", x * 640., y * 200.))
+                .collect::<Vec<_>>()
+                .join(" ");
             if chart.kind == ChartKind::Area {
                 let area = svg(doc, "polygon")?;
                 let start = 640. * data.center(0);
-                let end = 640. * data.center(points.len() - 1);
+                let end = 640. * data.center(series.values.len() - 1);
                 area.set_attribute("points", &format!("{start},{zero} {path} {end},{zero}"))?;
-                area.set_attribute("opacity", "0.22")?;
+                area.set_attribute("opacity", "0.4")?;
                 group.append_child(&area)?;
             }
             let line = svg(doc, "polyline")?;
@@ -83,6 +79,9 @@ fn plot(doc: &Document, chart: &ChartModel) -> Result<Element, JsValue> {
             line.set_attribute("stroke-width", "2")?;
             line.set_attribute("vector-effect", "non-scaling-stroke")?;
             group.append_child(&line)?;
+            let dot = svg(doc, "circle")?;
+            dot.set_attribute("r", "4")?;
+            group.append_child(&dot)?;
         }
         plot.append_child(&group)?;
     }
@@ -94,10 +93,34 @@ fn update(root: &Element, chart: &ChartModel, row: usize) -> Result<(), JsValue>
     if let Some(cursor) = root.query_selector("[data-cursor]")? {
         cursor.set_attribute("x", &(640. * chart.data.band() * row as f32).to_string())?;
     }
+    if chart.kind != ChartKind::Bar {
+        for (column, series) in chart.data.series().iter().enumerate() {
+            if let Some(dot) =
+                root.query_selector(&format!("g:nth-of-type({}) circle", column + 1))?
+            {
+                dot.set_attribute("cx", &(chart.data.center(row) * 640.).to_string())?;
+                dot.set_attribute("cy", &(chart.data.y(series.values[row]) * 200.).to_string())?;
+            }
+        }
+    } else if chart.nonpositive_bar_color.is_some() {
+        for column in 0..chart.data.series().len() {
+            let selector = format!("[data-slot=chart-legend] > :nth-child({})", column + 1);
+            if let Some(label) = root.query_selector(&selector)? {
+                label.set_attribute("style", &swatch(chart.mark_color(row, column)))?;
+            }
+        }
+    }
     if let Some(output) = root.query_selector("output")? {
         output.set_text_content(Some(&chart.data.tooltip(row)));
     }
     Ok(())
+}
+
+fn swatch(rgb: [u8; 3]) -> String {
+    format!(
+        "border-left:0.6rem solid {};padding-left:0.4rem",
+        color(rgb)
+    )
 }
 
 pub(super) fn render(
@@ -132,13 +155,7 @@ pub(super) fn render(
     )?;
     for series in chart.data.series() {
         let label = doc.create_element("span")?;
-        label.set_attribute(
-            "style",
-            &format!(
-                "border-left:0.6rem solid {};padding-left:0.4rem",
-                color(series.color)
-            ),
-        )?;
+        label.set_attribute("style", &swatch(series.color))?;
         label.set_text_content(Some(&series.label));
         legend.append_child(&label)?;
     }

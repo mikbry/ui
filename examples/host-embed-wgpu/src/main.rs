@@ -37,6 +37,8 @@
 //! scaled up — same as the pre-#259 standalone `BitmapTextSystem`).
 //! `HEADLESS=1 cargo run -p host-embed-wgpu` exits before opening a window,
 //! the same CI-smoke convention `native-window`/`native-showcase` use.
+//! On macOS, `MIKUI_APPKIT=1` with `--features appkit-accessibility` attaches
+//! native controls to the embedded HUD. See NAVIGATION.md for the AX tour.
 //! `cargo run -p host-embed-wgpu --release --features game` enables host-side
 //! controller input. Press Start to open or close the pause menu and use
 //! D-pad Up/Down or the left stick to move focus. South confirms; East backs
@@ -178,6 +180,8 @@
 //! `HEADLESS=1` never reaches any of this code (see `main` below), so the
 //! CI-smoke path pays none of it.
 
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+mod appkit;
 #[cfg(any(feature = "game", test))]
 mod controller;
 mod field_guide;
@@ -552,8 +556,10 @@ impl FrameStats {
 /// Everything the host owns: its own instance-derived device/queue/surface,
 /// its own lit 3D pipeline, and the one `EmbeddedRenderer` borrowing that
 /// device + the surface's format for mikui's HUD pass.
-struct Gpu {
-    surface: wgpu::Surface<'static>,
+struct Gpu<'window> {
+    surface: wgpu::Surface<'window>,
+    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    bounded_drawables: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -574,16 +580,25 @@ struct Gpu {
     static_gpu_memory_bytes: u64,
 }
 
-impl Gpu {
+impl Gpu<'static> {
     async fn new(window: Arc<Window>) -> Self {
         let size = window.inner_size();
-        let width = size.width.max(1);
-        let height = size.height.max(1);
-
         let instance = wgpu::Instance::default();
         let surface = instance
-            .create_surface(window.clone())
+            .create_surface(window)
             .expect("host-embed-wgpu: create_surface failed");
+        Self::from_surface(instance, surface, size).await
+    }
+}
+
+impl<'window> Gpu<'window> {
+    async fn from_surface(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'window>,
+        size: winit::dpi::PhysicalSize<u32>,
+    ) -> Self {
+        let width = size.width.max(1);
+        let height = size.height.max(1);
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -766,6 +781,8 @@ impl Gpu {
 
         Self {
             surface,
+            #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+            bounded_drawables: false,
             device,
             queue,
             config,
@@ -782,13 +799,21 @@ impl Gpu {
         }
     }
 
+    fn reconfigure(&self) {
+        self.surface.configure(&self.device, &self.config);
+        #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+        if self.bounded_drawables {
+            appkit::bounded_drawables(&self.surface);
+        }
+    }
+
     fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
         }
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        self.reconfigure();
         self.depth_view = create_depth_view(&self.device, width, height);
         self.static_gpu_memory_bytes = u64::from(self.cube_vertex_count)
             * std::mem::size_of::<CubeVertex>() as u64
@@ -825,7 +850,7 @@ impl Gpu {
             | wgpu::CurrentSurfaceTexture::Occluded
             | wgpu::CurrentSurfaceTexture::Validation => return None,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
+                self.reconfigure();
                 return None;
             }
         };
@@ -966,7 +991,7 @@ impl Gpu {
         drop(view);
         self.queue.present(frame);
         if reconfigure_after_present {
-            self.surface.configure(&self.device, &self.config);
+            self.reconfigure();
         }
 
         let gpu = match (&self.gpu_timing, resolve_slot) {
@@ -1135,6 +1160,7 @@ const COLLECTION_ROW: usize = 2;
 const CALL_SIGN_ROW: usize = 3;
 const AUDIO_SETTING: usize = 0;
 const VOLUME_SETTING: usize = 1;
+const QUALITY_LABELS: [&str; 3] = ["Low", "Medium", "High"];
 const QUALITY_SETTING: usize = 2;
 const BACK_SETTING: usize = 3;
 
@@ -1496,6 +1522,19 @@ impl HudState {
         }
     }
 
+    fn panel_title(&self) -> &'static str {
+        match self.overlay {
+            OverlayState::Collection => "Field guide",
+            OverlayState::CallSign => "Call sign",
+            OverlayState::Settings => "Settings",
+            _ => "Paused",
+        }
+    }
+
+    fn volume_label(&self) -> String {
+        format!("{:.0}%", self.volume * 100.0)
+    }
+
     fn toggle_mute(&mut self) {
         self.mute = !self.mute;
         let selected = self.settings_menu.selected_index();
@@ -1777,6 +1816,7 @@ fn pause_menu_row_rect(rect: Rect, index: usize) -> Rect {
 }
 
 const QUIT_ROW: usize = 4;
+const QUIT_TITLE: &str = "Quit to desktop?";
 const QUIT_TOOLTIP: &str = "Exit to desktop.";
 const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(400);
 const TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(120);
@@ -1897,12 +1937,7 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         Point::new(rect.width_end() - VALUE_WIDTH, slider_rect.origin.y - 20.0),
         Size::new(VALUE_WIDTH, value_style.line_height_px),
     );
-    label(
-        scene,
-        value_rect,
-        format!("{:.0}%", hud.volume * 100.0),
-        value_style,
-    );
+    label(scene, value_rect, hud.volume_label(), value_style);
     y += 36.0 + 16.0;
 
     label(
@@ -1915,7 +1950,6 @@ fn render_settings(scene: &mut Scene, rect: Rect, hud: &HudState, theme: &WgpuTh
         theme.text_style(TextVariant::Muted),
     );
     y += 20.0;
-    const QUALITY_LABELS: [&str; 3] = ["Low", "Medium", "High"];
     let select_rect = Rect::new(
         Point::new(rect.origin.x, y),
         Size::new((rect.size.width - 64.0).max(0.0), 28.0),
@@ -2010,6 +2044,10 @@ fn field_guide_rect(viewport: Size, theme: &WgpuTheme) -> Rect {
     Rect::new(menu.origin, Size::new(content.size.width, menu.size.height))
 }
 
+/// Panel and active column in the fitted coordinate space used by paint.
+/// Keep the actual body returned by titled_dialog, including its title inset.
+type OverlayLayout = (Rect, Rect);
+
 /// The pause/settings overlay's outer chrome (a `glass_panel`) plus its
 /// menu + settings columns, and — only in [`OverlayState::QuitConfirm`] —
 /// a second `titled_dialog` stacked on top asking to confirm quitting.
@@ -2020,9 +2058,14 @@ fn field_guide_rect(viewport: Size, theme: &WgpuTheme) -> Rect {
 /// `Blur` would paint a `Color::TRANSPARENT`-filled panel here, i.e. an
 /// outline with no visible chrome at all. `Solid` is the documented
 /// fallback for exactly this case — "no blur cost," by construction.
-fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: &WgpuTheme) {
+fn draw_pause_overlay(
+    scene: &mut Scene,
+    viewport: Size,
+    hud: &HudState,
+    theme: &WgpuTheme,
+) -> Option<OverlayLayout> {
     if viewport.width <= 0.0 || viewport.height <= 0.0 {
-        return; // A minimized/zero-sized surface cannot paint visible focus.
+        return None; // A minimized/zero-sized surface cannot paint visible focus.
     }
     let scale = pause_overlay_scale(viewport);
     if scale < 1.0 {
@@ -2033,10 +2076,11 @@ fn draw_pause_overlay(scene: &mut Scene, viewport: Size, hud: &HudState, theme: 
             opacity: 1.0,
         });
     }
-    draw_pause_overlay_content(scene, pause_overlay_viewport(viewport), hud, theme);
+    let layout = draw_pause_overlay_content(scene, pause_overlay_viewport(viewport), hud, theme);
     if scale < 1.0 {
         scene.pop_transform();
     }
+    layout
 }
 
 fn draw_pause_overlay_content(
@@ -2044,13 +2088,9 @@ fn draw_pause_overlay_content(
     viewport: Size,
     hud: &HudState,
     theme: &WgpuTheme,
-) {
-    let content = glass_panel(
-        scene,
-        pause_panel_rect(viewport),
-        theme.glass_panel_style(),
-        GlassMode::Solid,
-    );
+) -> Option<OverlayLayout> {
+    let panel = pause_panel_rect(viewport);
+    let content = glass_panel(scene, panel, theme.glass_panel_style(), GlassMode::Solid);
 
     let title_style = theme.title_style();
     label(
@@ -2059,21 +2099,13 @@ fn draw_pause_overlay_content(
             content.origin,
             Size::new(content.size.width, title_style.line_height_px),
         ),
-        if hud.overlay == OverlayState::Collection {
-            "Field guide"
-        } else if hud.overlay == OverlayState::CallSign {
-            "Call sign"
-        } else if hud.overlay == OverlayState::Settings {
-            "Settings"
-        } else {
-            "Paused"
-        },
+        hud.panel_title(),
         title_style,
     );
     let menu_rect = pause_menu_rect(content, title_style.line_height_px);
     if hud.overlay == OverlayState::CallSign {
         host_keyboard::render(scene, content, hud, theme);
-        return;
+        return None;
     }
     if hud.overlay == OverlayState::Collection {
         hud.field_guide.render(
@@ -2082,7 +2114,7 @@ fn draw_pause_overlay_content(
             theme,
             !hud.composed.is_open(),
         );
-        return;
+        return None;
     }
     const COLUMN_GAP: f32 = 24.0;
     let settings_rect = Rect::new(
@@ -2121,7 +2153,7 @@ fn draw_pause_overlay_content(
         let confirm_content = titled_dialog(
             scene,
             confirm_rect,
-            "Quit to desktop?",
+            QUIT_TITLE,
             theme.dialog(),
             theme.title_style(),
         );
@@ -2132,6 +2164,11 @@ fn draw_pause_overlay_content(
             theme,
             !hud.composed.is_open(),
         );
+        Some((confirm_rect, confirm_content))
+    } else if hud.overlay == OverlayState::Settings {
+        Some((panel, settings_rect))
+    } else {
+        Some((panel, menu_rect))
     }
 }
 
@@ -2147,21 +2184,35 @@ fn build_hud_scene(
     mvp: mat4::Mat4,
     world_anchor_layout: &mut WorldAnchorLayout,
 ) -> Scene {
+    build_hud_frame(viewport, elapsed_secs, hud, theme, mvp, world_anchor_layout).0
+}
+
+fn build_hud_frame(
+    viewport: Size,
+    elapsed_secs: f32,
+    hud: &HudState,
+    theme: &WgpuTheme,
+    mvp: mat4::Mat4,
+    world_anchor_layout: &mut WorldAnchorLayout,
+) -> (Scene, Option<OverlayLayout>) {
     let mut scene = Scene::new(viewport);
     draw_base_hud(&mut scene, viewport, elapsed_secs, hud, theme);
     world_labels::draw(&mut scene, mvp, theme, world_anchor_layout);
-    if hud.overlay != OverlayState::Closed {
-        draw_pause_overlay(&mut scene, viewport, hud, theme);
-    }
+    let layout = if hud.overlay != OverlayState::Closed {
+        draw_pause_overlay(&mut scene, viewport, hud, theme)
+    } else {
+        None
+    };
     if hud.composed.is_open() {
         render_composed_menu_demo(&mut scene, viewport, hud, theme);
+        return (scene, None);
     }
-    scene
+    (scene, layout)
 }
 
 struct HostApp {
     window: Option<Arc<Window>>,
-    gpu: Option<Gpu>,
+    gpu: Option<Gpu<'static>>,
     viewport: Size,
     theme: WgpuTheme,
     hud: HudState,
@@ -2225,6 +2276,46 @@ impl HostApp {
             toast_cycle: 0,
             cursor_pos: None,
         }
+    }
+
+    #[cfg(feature = "slug")]
+    fn configure_font(&self, gpu: &mut Gpu<'_>) {
+        gpu.embedded.set_slug_font(Some(self.hud_font_id));
+        // #261 manual visual check: `MIKUI_SLUG_HINTING=light` opts the HUD
+        // text into grid-fit glyph outlines, for an A/B screenshot against
+        // the unset (`HintingMode::None`, byte-identical pre-#261) default —
+        // see the #261 PR body for the exact comparison this drives.
+        if std::env::var("MIKUI_SLUG_HINTING").as_deref() == Ok("light") {
+            gpu.embedded
+                .set_slug_hinting(mikui_text::HintingMode::Light);
+        }
+    }
+
+    fn frame(&mut self) -> (mat4::Mat4, Scene, Option<OverlayLayout>, f64) {
+        self.poll_keyboard(Instant::now());
+        let elapsed = self.start.elapsed().as_secs_f32();
+        // #263: `cpu_update_ms` times only the pure-CPU scene-build
+        // work below — no GPU involvement — stopped before
+        // `Gpu::render` starts its own `cpu_render_ms` clock.
+        let update_start = Instant::now();
+        maybe_fire_toast(
+            &mut self.hud.toasts,
+            &mut self.last_toast_at,
+            &mut self.toast_cycle,
+            elapsed,
+        );
+        self.update_tooltip(update_start);
+        let mvp = world_labels::cube_mvp(self.viewport, elapsed);
+        let (scene, layout) = build_hud_frame(
+            self.viewport,
+            elapsed,
+            &self.hud,
+            &self.theme,
+            mvp,
+            &mut self.world_anchor_layout,
+        );
+        let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
+        (mvp, scene, layout, cpu_update_ms)
     }
 
     /// Re-registers the composed demo's stack-entry rect against its
@@ -2419,14 +2510,7 @@ impl HostApp {
 
     #[cfg(feature = "game")]
     fn handle_gamepad_button(&mut self, button: gilrs::Button, now: Instant) -> bool {
-        let intent = match button {
-            gilrs::Button::Start | gilrs::Button::East => NavigationIntent::Back,
-            gilrs::Button::South => NavigationIntent::Activate,
-            gilrs::Button::DPadUp => NavigationIntent::Previous,
-            gilrs::Button::DPadDown => NavigationIntent::Next,
-            _ => return false,
-        };
-        self.handle_intent(intent, now)
+        controller::button_intent(button).is_some_and(|intent| self.handle_intent(intent, now))
     }
 
     /// The actual gilrs polling boundary. IDs are context-local numeric keys;
@@ -2554,16 +2638,7 @@ impl ApplicationHandler for HostApp {
         #[cfg_attr(not(feature = "slug"), allow(unused_mut))]
         let mut gpu = pollster::block_on(Gpu::new(window.clone()));
         #[cfg(feature = "slug")]
-        gpu.embedded.set_slug_font(Some(self.hud_font_id));
-        // #261 manual visual check: `MIKUI_SLUG_HINTING=light` opts the HUD
-        // text into grid-fit glyph outlines, for an A/B screenshot against
-        // the unset (`HintingMode::None`, byte-identical pre-#261) default —
-        // see the #261 PR body for the exact comparison this drives.
-        #[cfg(feature = "slug")]
-        if std::env::var("MIKUI_SLUG_HINTING").as_deref() == Ok("light") {
-            gpu.embedded
-                .set_slug_hinting(mikui_text::HintingMode::Light);
-        }
+        self.configure_font(&mut gpu);
         self.gpu = Some(gpu);
         self.window = Some(window.clone());
         self.resize_hud(window.inner_size(), window.scale_factor());
@@ -2625,29 +2700,7 @@ impl ApplicationHandler for HostApp {
             WindowEvent::Focused(false) => self.on_focus_lost(),
             WindowEvent::Focused(true) => self.window_focused = true,
             WindowEvent::RedrawRequested => {
-                self.poll_keyboard(Instant::now());
-                let elapsed = self.start.elapsed().as_secs_f32();
-                // #263: `cpu_update_ms` times only the pure-CPU scene-build
-                // work below — no GPU involvement — stopped before
-                // `Gpu::render` starts its own `cpu_render_ms` clock.
-                let update_start = Instant::now();
-                maybe_fire_toast(
-                    &mut self.hud.toasts,
-                    &mut self.last_toast_at,
-                    &mut self.toast_cycle,
-                    elapsed,
-                );
-                self.update_tooltip(update_start);
-                let mvp = world_labels::cube_mvp(self.viewport, elapsed);
-                let scene = build_hud_scene(
-                    self.viewport,
-                    elapsed,
-                    &self.hud,
-                    &self.theme,
-                    mvp,
-                    &mut self.world_anchor_layout,
-                );
-                let cpu_update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
+                let (mvp, scene, _, cpu_update_ms) = self.frame();
                 if let Some(gpu) = self.gpu.as_mut() {
                     if let Some(stats) = gpu.render(mvp, &scene, &self.text_system) {
                         log_frame_stats(cpu_update_ms, &stats, gpu.config.width, gpu.config.height);
@@ -2695,15 +2748,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    if std::env::var("MIKUI_APPKIT").as_deref() == Ok("1") {
+        return appkit::run(HostApp::new());
+    }
     let event_loop = EventLoop::new()?;
+    event_loop.run_app(&mut desktop_host())?;
+    Ok(())
+}
+
+fn desktop_host() -> HostApp {
+    #[cfg_attr(not(feature = "game"), allow(unused_mut))]
     let mut app = HostApp::new();
     #[cfg(feature = "game")]
     match gilrs::Gilrs::new() {
         Ok(gamepad) => app.gamepad = Some(gamepad),
         Err(error) => eprintln!("gamepad support unavailable ({error})"),
     }
-    event_loop.run_app(&mut app)?;
-    Ok(())
+    app
 }
 
 #[cfg(test)]
@@ -3059,7 +3121,7 @@ mod tests {
         let period_ns = queue.get_timestamp_period();
         assert!(period_ns.is_finite() && period_ns > 0.0);
         println!(
-            "hud_profile schema=3 mode=offscreen backend={:?} text_lane={} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
+            "hud_profile schema=4 mode=offscreen backend={:?} text_lane={} target_px={width}x{height} scene_size={width}x{height} format={format:?} timestamp_period_ns={period_ns} cold_frames=1 warm_frames=60",
             info.backend, profile::TEXT_LANE
         );
         let (queries, resolve, readback) = make_gpu_timing_slot(&device);

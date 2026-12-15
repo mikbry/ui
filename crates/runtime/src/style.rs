@@ -332,6 +332,9 @@ pub struct ResolvedStyle {
     /// non-negative integer scale value is accepted (#269), not just the
     /// literals the showcase happens to use.
     pub gap: Option<u32>,
+    /// Half-step in addition to the integer gap scale (e.g. gap-2.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gap_half: bool,
     pub space_x: Option<u32>,
     pub space_y: Option<u32>,
     /// mb-* / mt-* / mt-N — vertical margin in tailwind half-rem units.
@@ -490,6 +493,8 @@ pub enum TextSize {
     Xl,
     Xl2,
     Xl4,
+    Lg,
+    Xl3,
 }
 
 /// Theme-role color tokens — renderers map these to their palette.
@@ -501,6 +506,9 @@ pub enum ColorRole {
     CardForeground,
     Foreground,
     MutedForeground,
+    Muted,
+    MutedHalf,
+    Transparent,
     Accent,
     AccentForeground,
 }
@@ -598,6 +606,8 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "h-auto" => out.height_auto = true,
         "max-w-4xl" => out.max_w_4xl = true,
         "text-sm" => out.text_size = Some(TextSize::Sm),
+        "text-lg" => out.text_size = Some(TextSize::Lg),
+        "text-3xl" => out.text_size = Some(TextSize::Xl3),
         "text-xl" => out.text_size = Some(TextSize::Xl),
         "text-2xl" => out.text_size = Some(TextSize::Xl2),
         "text-4xl" => out.text_size = Some(TextSize::Xl4),
@@ -611,6 +621,27 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "border-b" => out.border_bottom = true,
         "border-t" => out.border_top = true,
         "rounded-lg" => out.rounded_lg = true,
+        "bg-muted" => out.background = Some(ColorRole::Muted),
+        "bg-muted/50" => out.background = Some(ColorRole::MutedHalf),
+        "bg-transparent" => out.background = Some(ColorRole::Transparent),
+        // Structural markers consumed by the DOM and terminal projections.
+        "mikui-item-sm"
+        | "mikui-item-outline"
+        | "mikui-item-muted"
+        | "mikui-item-body"
+        | "mikui-item-art"
+        | "mikui-item"
+        | "mikui-item-group"
+        | "mikui-item-separator"
+        | "mikui-item-media"
+        | "mikui-item-icon"
+        | "mikui-item-image"
+        | "mikui-item-content"
+        | "mikui-item-title"
+        | "mikui-item-description"
+        | "mikui-item-actions"
+        | "mikui-item-header"
+        | "mikui-item-footer" => out.tier2_count += 1,
         "bg-card" => out.background = Some(ColorRole::Card),
         "text-card-foreground" => out.foreground = Some(ColorRole::CardForeground),
         "text-foreground" => out.foreground = Some(ColorRole::Foreground),
@@ -758,8 +789,10 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
         };
     }
 
-    if let Some(n) = scale_suffix(token, "gap-") {
+    let gap = token.strip_suffix(".5");
+    if let Some(n) = scale_suffix(gap.unwrap_or(token), "gap-") {
         out.gap = Some(n);
+        out.gap_half = gap.is_some();
         return true;
     }
     if let Some(n) = scale_suffix(token, "space-x-") {
@@ -877,6 +910,25 @@ mod tests {
             "T1_TOKENS list above contains the 44 utility classes used in the showcase \
              (43 pre-#63, plus `justify-center` — the README's own example)"
         );
+    }
+
+    #[test]
+    fn typography_sizes_preserve_existing_tokens_and_last_size_wins() {
+        for (class, size) in [
+            ("text-sm", TextSize::Sm),
+            ("text-lg", TextSize::Lg),
+            ("text-xl", TextSize::Xl),
+            ("text-2xl", TextSize::Xl2),
+            ("text-3xl", TextSize::Xl3),
+            ("text-4xl", TextSize::Xl4),
+        ] {
+            let style =
+                StyleClass::from_str(format!("text-3xl text-sm {class} text-muted-foreground"))
+                    .parse()
+                    .unwrap();
+            assert_eq!(style.text_size, Some(size));
+            assert_eq!(style.unknown_count, 0);
+        }
     }
 
     #[test]

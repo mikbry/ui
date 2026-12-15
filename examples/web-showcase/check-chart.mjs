@@ -23,10 +23,14 @@ export async function checkChart({ evaluate, send, origin }) {
   await evaluate(`
     window.charts = [...document.querySelectorAll('[data-slot=chart]')];
     window.readout = i => charts[i].querySelector('output').textContent;
-    const link = document.querySelector('#navigation-menu-example a[href="#chart-preview"]');
+    window.link = document.querySelector('#navigation-menu-example a[href="#chart-preview"]');
     link.closest('.mikui-navigation-item').querySelector('button').focus();
   `);
-  for (const action of ['Enter', 'Tab', 'Tab', 'Tab', 'Enter', 'Tab']) await key(action);
+  await key('Enter');
+  for (let i = 0; i < 10 && !await evaluate('document.activeElement === link'); i++) await key('Tab');
+  assert(await evaluate('document.activeElement === link'));
+  await key('Enter');
+  await key('Tab');
   assert(await evaluate('location.hash === "#chart-preview" && document.activeElement === charts[0]'), 'grouped navigation and Tab');
   assert.equal(await evaluate('readout(0)'), 'January  Desktop 186  Mobile 80');
   await key('ArrowRight');
@@ -42,7 +46,18 @@ export async function checkChart({ evaluate, send, origin }) {
     const label = charts[0].querySelector('[data-slot=chart-legend]').children[i];
     return [group.dataset.series, label.textContent, getComputedStyle(label).borderLeftColor === getComputedStyle(group).fill];
   })`), [['desktop', 'Desktop', true], ['mobile', 'Mobile', true]]);
-  assert(await evaluate(`[...document.querySelectorAll('#chart-preview tbody')][1].rows[2].innerText.includes('-207')`));
+  const months = ['January', 'February', 'March', 'April', 'May', 'June'];
+  const desktop = [186, 305, 237, 73, 209, 214];
+  const mobile = [80, 200, 120, 190, 130, 140];
+  const visitors = [186, 205, -207, 173, -209, 214];
+  const rows = (...columns) => months.map((month, i) => [month, ...columns.map(c => String(c[i]))]);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#chart-preview tbody')].map(body =>
+    [...body.rows].map(row => [...row.cells].map(cell => cell.textContent.trim())))`),
+    [rows(desktop, mobile), rows(visitors), rows(desktop, mobile), rows(desktop)]);
+  assert.deepEqual(await evaluate(`(() => {
+    const palette = [...charts[0].querySelectorAll('g[data-series]')].map(g => getComputedStyle(g).fill);
+    return [...charts[1].querySelectorAll('g rect')].map(bar => palette.indexOf(getComputedStyle(bar).fill));
+  })()`), [0, 0, 1, 0, 1, 0]);
   await size(320);
   assert(await evaluate('document.activeElement === charts[0] && charts.every(c => c.getBoundingClientRect().right <= 320)'),'resize preserves focus and fits');
   await key('End');
@@ -61,6 +76,8 @@ export async function checkChart({ evaluate, send, origin }) {
   assert(Math.abs(position.delta) < 0.001 && Math.abs(position.ratio-207/186) < 0.001);
   await send('Input.dispatchMouseEvent', {type:'mouseMoved',x:position.x,y:position.y});
   assert.equal(await evaluate('readout(1)'), 'March  Visitors -207');
+  assert(await evaluate(`getComputedStyle(charts[1].querySelector('[data-slot=chart-legend] span')).borderLeftColor ===
+    getComputedStyle(charts[1].querySelectorAll('g rect')[2]).fill`));
   assert.equal(await evaluate('readout(0)'), 'June  Desktop 214  Mobile 140');
   if (process.env.CHART_SCREENSHOT) {
     const { data } = await send('Page.captureScreenshot', { format:'png' });
@@ -84,4 +101,16 @@ export async function checkChart({ evaluate, send, origin }) {
   await key('Tab');
   await key('Home');
   assert.equal(await evaluate('readout(1)'), 'January  Visitors 186');
+  for (const i of [2, 3]) {
+    await key('Tab');
+    await key('ArrowRight');
+    assert.equal(await evaluate(`readout(${i})`), i === 2 ? 'February  Desktop 305  Mobile 200' : 'February  Desktop 305');
+    assert(await evaluate(`[...charts[${i}].querySelectorAll('g[data-series]')].every(g => {
+      const points = g.querySelector('polyline').points;
+      const dot = g.querySelector('circle');
+      const feb = points.getItem((points.length - 1) / 5);
+      return points.length > 6 && Math.abs(feb.x - 160) < 0.001 &&
+        dot.cx.baseVal.value === feb.x && dot.cy.baseVal.value === feb.y;
+    })`), 'active marker follows the authored sample on the interpolated curve');
+  }
 }

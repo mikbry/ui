@@ -18,13 +18,18 @@ def exercise(session):
 
 def grouped_chart(session):
     session.expect("GitHub")
-    session.resize(40, 26, "Data display", "[ Data Table ]")
-    os.write(session.master, b"\x1b[6~")
+    # Locate the section by its heading so additions earlier in the catalogue
+    # do not change which chart is first on the page after Page Down.
+    session.resize(40, 160, "Data display", "[ Data Table ]", "Project framework", "Chart / Jan-Jun 2024")
+    heading = next(i for i, line in enumerate(session.text.splitlines()) if "Chart / Jan-Jun" in line)
+    # Two header rows, three reserved rows below the content.
+    session.resize(40, heading + 3, "Image Component", absent=("Bar Chart - Multiple",))
+    session.step(b"\x1b[6~", "Bar Chart - Multiple", "Area Chart")
     exercise(session)
     session.resize(40, 12, "> Visitors March -207")
     os.write(session.master, b"\x1b[C")
     session.expect("> Visitors April 173")
-    session.finish(focus_reporting=False)
+    session.finish()
 
 
 def direct_chart(session):
@@ -34,6 +39,8 @@ def direct_chart(session):
     session.expect("> Visitors June 214")
     os.write(session.master, b"\x1b[H")
     session.expect("> Visitors January 186")
+    session.step(b"\x1b[B\x1b[F", "> Line Chart", "> Desktop June 214", "> Mobile June 140")
+    session.step(b"\x1b[B\x1b[C", "> Area Chart", "> Desktop February 305")
     session.finish(focus_reporting=False)
 
 

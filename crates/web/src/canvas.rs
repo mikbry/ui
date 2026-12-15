@@ -148,7 +148,7 @@ use std::rc::{Rc, Weak};
 
 use mikui_core::headless::{TextEditState, TextareaEditState};
 use mikui_core::input::Key;
-use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
+use mikui_runtime::{tree::Retired, ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::components::{word_range_at, ScrollAreaViewport};
 use mikui_wgpu::confirm_dialog::ConfirmDialogController;
@@ -246,6 +246,7 @@ struct CanvasApp {
     readable: Option<ReadableCanvas>,
     active_render_mode: CanvasRenderMode,
     core: mikui_core::components::Mikui,
+    retired: Retired,
     registry: WgpuRendererRegistry,
     text_system: Box<dyn TextSystem>,
     /// The `FontId` component text routes through the Slug lane against, or
@@ -444,21 +445,6 @@ struct CanvasApp {
     /// the concrete type so [`CanvasApp::on_key_down`]'s dispatch code
     /// doesn't need to know which implementation it's holding.
     platform_host: Rc<dyn mikui_core::platform::PlatformHost>,
-    /// Set by [`CanvasApp::on_key_down`] when it returns `true` to signal
-    /// an async clipboard dispatch is needed (#447 review follow-up):
-    /// Ctrl+V and Ctrl+X both need one (`PlatformHost::paste_from_clipboard`/
-    /// `copy_to_clipboard_then` are both callback-based for exactly this
-    /// reason — see their own docs), but with different post-resolution
-    /// behavior, so `on_key_down`'s own `bool` return can't carry enough
-    /// information by itself. [`wire_listeners`]'s keydown closure reads
-    /// (and clears) this immediately after `on_key_down` returns `true`,
-    /// then dispatches to [`spawn_clipboard_paste`]/[`spawn_clipboard_cut`]
-    /// accordingly. Always `None` again by the time `on_key_down` next
-    /// runs — a key that fires a second clipboard shortcut before the
-    /// first one's callback has resolved simply overwrites it, the same
-    /// "last request wins" tradeoff every other single-flight async
-    /// dispatch in this module already makes.
-    pending_clipboard_op: Option<PendingClipboardOp>,
     /// Anchor timestamp for the caret blink's phase (#425, porting #351's
     /// native blink onto the shared `mikui_runtime::animation` primitive
     /// and closing #444 — this canvas had no blink timer of any kind
@@ -625,19 +611,18 @@ struct FocusedTextFieldSnapshot {
     anchor: Option<usize>,
 }
 
-/// What async clipboard follow-up (#447 review follow-up)
-/// [`wire_listeners`]'s keydown closure must dispatch after
-/// [`CanvasApp::on_key_down`] returns `true` signaling one is pending —
-/// see [`CanvasApp::pending_clipboard_op`]'s own doc for why a plain
-/// `bool` isn't enough.
-enum PendingClipboardOp {
+/// Work that must start after releasing the key handler's canvas borrow.
+enum PendingKeyOp {
+    Tab,
     /// Ctrl/Cmd+V: dispatch [`spawn_clipboard_paste`] with the snapshot
     /// the paste must still match once the clipboard read resolves —
     /// same reasoning as `Cut`'s own snapshot below (review follow-up:
     /// without this, a paste that outlives a refocus to a different
     /// field would land in whichever field happens to be focused when
     /// the read settles, not the one Ctrl/Cmd+V was actually pressed in).
-    Paste { snapshot: FocusedTextFieldSnapshot },
+    Paste {
+        snapshot: FocusedTextFieldSnapshot,
+    },
     /// Ctrl/Cmd+X: dispatch [`spawn_clipboard_cut`] with the selection
     /// text already read (`attempt_copy`-free — collecting it is a pure
     /// `AppTree` read, no reason to defer it) and the snapshot the delete
@@ -649,6 +634,16 @@ enum PendingClipboardOp {
 }
 
 impl CanvasApp {
+    // All event paths that can rebuild a scene share this boundary. A walk
+    // may run more than once (e.g. direct blend fallback) within one borrow.
+    fn update<R>(owner: &RefCell<Self>, operation: impl FnOnce(&mut Self) -> R) -> R {
+        Retired::with_borrow(owner, |app, retired| {
+            let result = operation(app);
+            *retired = std::mem::take(&mut app.retired);
+            result
+        })
+    }
+
     /// Pixel line height for a wheel "notch" — same constant the native
     /// `WgpuApp` uses (`WHEEL_LINE_HEIGHT_PX`) for the conventional
     /// notch-to-pixel conversion; kept local since that constant is
@@ -1018,7 +1013,12 @@ impl CanvasApp {
             },
         };
         let output = loop {
-            match walk_app_tree_windowed(self.core.tree_mut(), &self.registry, &options, None) {
+            match walk_app_tree_windowed(
+                &mut self.retired.scope(self.core.tree_mut()),
+                &self.registry,
+                &options,
+                None,
+            ) {
                 Ok((output, _)) => {
                     // Linear group opacity is native-only. Walk again in the
                     // direct blend space so custom layers keep their usual paint.
@@ -1925,18 +1925,9 @@ impl CanvasApp {
     /// happens to coincide with a freshly recomputed `order`'s only
     /// entry) in a way that lets this branch run after all.
     ///
-    /// Returns `false` (and leaves `focused_node` untouched) when nothing
-    /// in the current frame is focusable, or the current focus is
-    /// already at the end of the cycle in the pressed direction. In
-    /// every `false` case, the caller ([`CanvasApp::on_key_down`]) must
-    /// not call `event.prevent_default()`, so the browser's own default
-    /// Tab action runs instead — moving real DOM focus off the canvas
-    /// entirely, at which point [`CanvasApp::on_canvas_blur`] clears
-    /// `focused_node` once that focus change actually lands.
-    fn apply_tab_press(&mut self, shift: bool) -> bool {
-        let Some(new_focus) = self.tab_target(self.focused_node, shift) else {
-            return false;
-        };
+    /// The listener resolves the target before borrowing the app here.
+    /// Leave default Tab navigation to the browser if focus did not move.
+    fn apply_tab_press(&mut self, new_focus: NodeId) -> bool {
         if Some(new_focus) == self.focused_node {
             return self.scroll_into_view(new_focus);
         }
@@ -1963,32 +1954,49 @@ impl CanvasApp {
         true
     }
 
-    fn tab_target(&mut self, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
-        let order = focus_order(self.core.tree(), &self.layouts);
-        let width = self.logical_size.0;
-        let gaps = mikui_wgpu::windowed_tab_gaps(self.core.tree(), &order, current, reverse, false);
+    fn tab_target(owner: &RefCell<Self>, current: Option<NodeId>, reverse: bool) -> Option<NodeId> {
+        let (order, width, gaps) = {
+            let app = owner.borrow();
+            let order = focus_order(app.core.tree(), &app.layouts);
+            let gaps =
+                mikui_wgpu::windowed_tab_gaps(app.core.tree(), &order, current, reverse, false);
+            (order, app.logical_size.0, gaps)
+        };
         for mut gap in gaps {
-            let Some(mut target) = gap.next(self.core.tree_mut(), width) else {
+            let mut next_target = || gap.next_retained(owner, width, |app| app.core.tree_mut());
+            let Some(mut target) = next_target() else {
                 continue;
             };
-            let original_offsets = self.scroll_offsets.clone();
-            self.core.tree_mut().retain_windowed_rows(gap.area);
+            let area = target.area;
+            let original_offsets = {
+                let mut app = owner.borrow_mut();
+                app.core.tree_mut().retain_windowed_rows(area);
+                app.scroll_offsets.clone()
+            };
             let focus = loop {
-                self.scroll_offsets.insert(gap.area, target.offset);
-                if self.rebuild_scene().is_some() {
-                    let order = focus_order(self.core.tree(), &self.layouts);
-                    if let Some(id) = target.focus(self.core.tree(), &order, reverse) {
-                        break Some(id);
-                    }
+                let found = Self::update(owner, |app| {
+                    app.scroll_offsets.insert(area, target.offset);
+                    app.rebuild_scene()?;
+                    let order = focus_order(app.core.tree(), &app.layouts);
+                    target.focus(app.core.tree(), &order, reverse)
+                });
+                if found.is_some() {
+                    break found;
                 }
-                let Some(next) = gap.next(self.core.tree_mut(), width) else {
-                    self.scroll_offsets = original_offsets;
-                    self.rebuild_scene();
+                let Some(next) = next_target() else {
+                    Self::update(owner, |app| {
+                        app.scroll_offsets = original_offsets;
+                        app.rebuild_scene();
+                    });
                     break None;
                 };
                 target = next;
             };
-            self.core.tree_mut().release_windowed_rows(gap.area);
+            Retired::with_borrow(owner, |app, retired| {
+                retired
+                    .scope(app.core.tree_mut())
+                    .release_windowed_rows(area);
+            });
             if focus.is_some() {
                 return focus;
             }
@@ -1996,7 +2004,7 @@ impl CanvasApp {
         if current.is_none() {
             return tab_in_entry(&order, reverse);
         }
-        if tab_escapes_canvas(self.core.tree(), &order, current, reverse) {
+        if tab_escapes_canvas(owner.borrow().core.tree(), &order, current, reverse) {
             return None;
         }
         next_tab_focus(&order, current, reverse)
@@ -2468,19 +2476,10 @@ impl CanvasApp {
     ///
     /// Ctrl/Cmd+C goes through `self.platform_host.copy_to_clipboard`
     /// synchronously and never mutates anything, so it's handled
-    /// entirely inline here. Ctrl/Cmd+X and +V instead set
-    /// [`Self::pending_clipboard_op`] and return `true`, expecting
-    /// [`wire_listeners`]'s `keydown` closure — this method's only
-    /// caller — to dispatch [`spawn_clipboard_cut`]/[`spawn_clipboard_paste`]
-    /// (review follow-up on #447): both need the real clipboard write/read
-    /// to actually *resolve*, not merely be requested, before deciding
-    /// whether to mutate — `PlatformHost::copy_to_clipboard_then`/
-    /// `paste_from_clipboard` are both callback-based for exactly this
-    /// reason (a web host's real clipboard access is `Promise`-based),
-    /// and nothing about applying an eventual callback result to
-    /// `self.core` can happen from inside this `&mut self` call without
-    /// first returning from it. Every other path returns `false`.
-    fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> bool {
+    /// entirely inline here. Clipboard callbacks and each Tab probe need
+    /// independent access to the app, so the listener dispatches them after
+    /// this borrow ends.
+    fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> Option<PendingKeyOp> {
         // #385: fed unconditionally — `shift_held`/`key_ownership` must
         // already be current the instant a dialog opens, not just once
         // one already has — see `route_confirm_dialog_pointer`'s doc
@@ -2527,7 +2526,7 @@ impl CanvasApp {
             self.key_pressed_button = None;
             event.prevent_default();
             self.rebuild_and_render();
-            return false;
+            return None;
         }
 
         let dom_key = event.key();
@@ -2549,7 +2548,7 @@ impl CanvasApp {
                 if self.scroll_into_view(target) {
                     self.rebuild_and_render();
                 }
-                return false;
+                return None;
             }
         }
         let key = key_from_dom_key_string(&dom_key);
@@ -2566,7 +2565,7 @@ impl CanvasApp {
             })
         {
             event.prevent_default();
-            return false;
+            return None;
         }
 
         if key == Key::Escape {
@@ -2652,15 +2651,11 @@ impl CanvasApp {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
-            return false;
+            return None;
         }
 
         if key == Key::Tab {
-            if self.apply_tab_press(event.shift_key()) {
-                event.prevent_default();
-                self.rebuild_and_render();
-            }
-            return false;
+            return Some(PendingKeyOp::Tab);
         }
 
         // Review (#672 round 4): the focused node's own key-repeat
@@ -2672,7 +2667,7 @@ impl CanvasApp {
         if key.is_activation() && !event.repeat() && self.activate_focused_alert_dialog_node() {
             event.prevent_default();
             self.rebuild_and_render();
-            return false;
+            return None;
         }
 
         // #582 round 4: Enter/Space on a focused disclosure trigger
@@ -2684,7 +2679,7 @@ impl CanvasApp {
                 if self.toggle_disclosure_if_trigger(focused) {
                     event.prevent_default();
                     self.rebuild_and_render();
-                    return false;
+                    return None;
                 }
             }
         }
@@ -2692,22 +2687,22 @@ impl CanvasApp {
         let ctrl_or_cmd = event.ctrl_key() || event.meta_key();
         let button_key = button_activation_key(event)
             .filter(|_| !ctrl_or_cmd && !event.alt_key() && !event.is_composing());
-        if let Some((code, id)) =
-            button_key.and_then(|code| self.focused_activation_target().map(|id| (code, id)))
-        {
-            event.prevent_default();
-            if !event.repeat() && self.key_pressed_button.is_none() {
-                if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
-                    self.core.tree(),
-                    id,
-                    self.logical_size.0,
-                    &event.key(),
-                ) {
-                    self.key_pressed_button = Some((id, code, press));
+        if let Some(code) = button_key {
+            if let Some(id) = self.focused_activation_target() {
+                event.prevent_default();
+                if !event.repeat() && self.key_pressed_button.is_none() {
+                    if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
+                        self.core.tree(),
+                        id,
+                        self.logical_size.0,
+                        &event.key(),
+                    ) {
+                        self.key_pressed_button = Some((id, code, press));
+                    }
+                    self.rebuild_and_render();
                 }
-                self.rebuild_and_render();
+                return None;
             }
-            return false;
         }
 
         if !ctrl_or_cmd
@@ -2717,7 +2712,7 @@ impl CanvasApp {
         {
             event.prevent_default();
             self.rebuild_and_render();
-            return false;
+            return None;
         }
 
         if ctrl_or_cmd && self.core.tree().focused_text_field().is_some() {
@@ -2728,22 +2723,17 @@ impl CanvasApp {
                     apply_copy_shortcut(self.core.tree(), |text| {
                         let _ = platform_host.copy_to_clipboard(text);
                     });
-                    return false;
+                    return None;
                 }
                 Key::Char('x') | Key::Char('X') => {
                     event.prevent_default();
-                    let Some(text) = copy_focused_text_field_selection(self.core.tree()) else {
-                        return false;
-                    };
+                    let text = copy_focused_text_field_selection(self.core.tree())?;
                     // #447 review regression: the snapshot here is what
                     // `delete_focused_text_field_selection_if_unchanged`
                     // re-checks once the deferred write resolves — see
                     // `spawn_clipboard_cut`'s own doc.
-                    let Some(snapshot) = focused_text_field_snapshot(self.core.tree()) else {
-                        return false;
-                    };
-                    self.pending_clipboard_op = Some(PendingClipboardOp::Cut { snapshot, text });
-                    return true;
+                    let snapshot = focused_text_field_snapshot(self.core.tree())?;
+                    return Some(PendingKeyOp::Cut { snapshot, text });
                 }
                 Key::Char('v') | Key::Char('V') => {
                     event.prevent_default();
@@ -2751,11 +2741,8 @@ impl CanvasApp {
                     // `paste_into_focused_text_field_if_unchanged`
                     // re-checks once the deferred read resolves — see
                     // `spawn_clipboard_paste`'s own doc.
-                    let Some(snapshot) = focused_text_field_snapshot(self.core.tree()) else {
-                        return false;
-                    };
-                    self.pending_clipboard_op = Some(PendingClipboardOp::Paste { snapshot });
-                    return true;
+                    let snapshot = focused_text_field_snapshot(self.core.tree())?;
+                    return Some(PendingKeyOp::Paste { snapshot });
                 }
                 _ => {}
             }
@@ -2797,7 +2784,7 @@ impl CanvasApp {
             // its sole caller.
             self.restart_caret_blink();
             self.rebuild_and_render();
-            return false;
+            return None;
         }
 
         // #581 review round 5: tried before the `ScrollArea` key handling
@@ -2869,7 +2856,7 @@ impl CanvasApp {
                     }
                 }
                 self.rebuild_and_render();
-                return false;
+                return None;
             }
         }
 
@@ -2890,7 +2877,7 @@ impl CanvasApp {
             event.prevent_default();
             self.rebuild_and_render();
         }
-        false
+        None
     }
 
     /// MenuList owns Up/Down before its ancestor ScrollArea. Held navigation
@@ -3092,19 +3079,8 @@ impl CanvasApp {
     /// `canvas.focus()` call, from inside an already-mutably-borrowed
     /// `CanvasApp` — never reaches this method body at all: see
     /// [`wire_listeners`]'s `focus` listener, which declines the call
-    /// itself via `try_borrow_mut`.
-    fn on_canvas_focus(&mut self, related_target: Option<web_sys::Node>) {
-        if self.pointer_press_active {
-            return;
-        }
-        if self.focused_node.is_some() {
-            return;
-        }
-        let arrived_from_after = related_target
-            .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
-        let Some(entry) = self.tab_target(None, arrived_from_after) else {
-            return;
-        };
+    /// itself via `try_borrow`.
+    fn on_canvas_focus(&mut self, entry: NodeId) {
         self.set_focused_node(Some(entry));
         // #416 review follow-up: `entry` may sit scrolled out of its
         // ancestor `ScrollArea`'s own viewport — bring it on screen the
@@ -5527,14 +5503,13 @@ impl mikui_core::platform::PlatformHost for WebClipboardHost {
 /// selection with the first field's paste). The callback closes over a
 /// cloned `Rc<RefCell<CanvasApp>>`, never `self`/`app` itself borrowed
 /// across the call — same reason [`CanvasApp::on_canvas_focus`]'s own
-/// doc gives for a `try_borrow_mut`-shaped reentrancy concern elsewhere
+/// doc gives for a `try_borrow`-shaped reentrancy concern elsewhere
 /// in this module: whatever fires this callback must not assume `app` is
 /// unborrowed at the moment it does.
 fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextFieldSnapshot) {
     let host = Rc::clone(&app.borrow().platform_host);
     host.paste_from_clipboard(Box::new(move |result| match result {
-        Ok(text) => {
-            let mut app = app.borrow_mut();
+        Ok(text) => CanvasApp::update(&app, |app| {
             if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
                 // #459: this is the real "after the async callback
                 // confirms" case the native backend's own #459 fix can
@@ -5545,7 +5520,7 @@ fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextField
                 app.restart_caret_blink();
                 app.rebuild_and_render();
             }
-        }
+        }),
         Err(err) => {
             web_sys::console::warn_1(&JsValue::from_str(&format!(
                 "mikui: clipboard paste declined: {err}"
@@ -5587,15 +5562,17 @@ fn spawn_clipboard_cut(
                 )));
                 return;
             }
-            let mut app = app.borrow_mut();
-            if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot) {
-                // #459: same reasoning as `spawn_clipboard_paste` above —
-                // the delete only actually applies once
-                // `copy_to_clipboard_then`'s callback confirms the write,
-                // which is exactly when this runs.
-                app.restart_caret_blink();
-                app.rebuild_and_render();
-            }
+            CanvasApp::update(&app, |app| {
+                if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot)
+                {
+                    // #459: same reasoning as `spawn_clipboard_paste` above —
+                    // the delete only actually applies once
+                    // `copy_to_clipboard_then`'s callback confirms the write,
+                    // which is exactly when this runs.
+                    app.restart_caret_blink();
+                    app.rebuild_and_render();
+                }
+            });
         }),
     );
 }
@@ -5618,7 +5595,7 @@ impl CanvasHandle {
     /// built-in light/dark pair — the caller supplies whichever
     /// [`WgpuTheme`] its own UI toggle selected.
     pub fn set_theme(&self, theme: WgpuTheme) {
-        self.inner.borrow_mut().set_theme(theme);
+        CanvasApp::update(&self.inner, |app| app.set_theme(theme));
     }
 
     /// Test/debug introspection only — whether a node is currently
@@ -5810,14 +5787,13 @@ impl CanvasHandle {
     /// `handle_text_field_focus_click`'s own doc describes, just with no
     /// matching guard on this call path to decline it.
     pub fn debug_open_confirm_dialog(&self, message: &str) {
-        let canvas = {
-            let mut app = self.inner.borrow_mut();
+        let canvas = CanvasApp::update(&self.inner, |app| {
             let viewport = app.visible_viewport();
             app.key_pressed_button = None;
             app.confirm_dialog.open(message, viewport);
             app.rebuild_and_render();
             app.canvas.clone()
-        };
+        });
         let _ = canvas.focus();
     }
 
@@ -6085,6 +6061,7 @@ pub async fn mount_with_render_mode(
         readable,
         active_render_mode: CanvasRenderMode::Direct,
         core,
+        retired: Retired::default(),
         registry,
         text_system,
         slug_font_id,
@@ -6111,7 +6088,6 @@ pub async fn mount_with_render_mode(
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
         platform_host: Rc::new(WebClipboardHost),
-        pending_clipboard_op: None,
         // #425 review follow-up: must be a real timestamp from construction,
         // not a "nothing focused yet" sentinel — see the field's own doc for
         // the regression this fixes (a tree handed to `mount` with a
@@ -6139,7 +6115,7 @@ pub async fn mount_with_render_mode(
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().self_weak = Rc::downgrade(&app);
-    app.borrow_mut().rebuild_and_render();
+    CanvasApp::update(&app, CanvasApp::rebuild_and_render);
 
     // #423 review round 6: two invisible, keyboard-focusable sentinel
     // elements flanking the canvas in the DOM — see the module doc's
@@ -6247,8 +6223,9 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut()
-                .on_pointer_move(x, y, event.pointer_id(), event.buttons());
+            CanvasApp::update(&app, |app| {
+                app.on_pointer_move(x, y, event.pointer_id(), event.buttons())
+            });
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointermove", closure.as_ref().unchecked_ref());
@@ -6268,7 +6245,7 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_down(x, y, event.pointer_id());
+            CanvasApp::update(&app, |app| app.on_pointer_down(x, y, event.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());
@@ -6284,7 +6261,7 @@ fn wire_listeners(
                     (f64::from(event.client_x()) - left) as f32,
                     (f64::from(event.client_y()) - top) as f32,
                 );
-                if app.borrow_mut().on_context_menu(cursor) {
+                if CanvasApp::update(&app, |app| app.on_context_menu(cursor)) {
                     event.prevent_default();
                 }
             }
@@ -6303,7 +6280,7 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_up(x, y, event.pointer_id());
+            CanvasApp::update(&app, |app| app.on_pointer_up(x, y, event.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("pointerup", closure.as_ref().unchecked_ref());
@@ -6313,7 +6290,7 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_leave(event.pointer_id());
+            CanvasApp::update(&app, |app| app.on_pointer_leave(event.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerleave", closure.as_ref().unchecked_ref());
@@ -6328,7 +6305,7 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
-            app.borrow_mut().on_lost_pointer_capture(event.pointer_id());
+            CanvasApp::update(&app, |app| app.on_lost_pointer_capture(event.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas.add_event_listener_with_callback(
             "lostpointercapture",
@@ -6345,7 +6322,7 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_cancel(event.pointer_id());
+            CanvasApp::update(&app, |app| app.on_pointer_cancel(event.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointercancel", closure.as_ref().unchecked_ref());
@@ -6355,34 +6332,26 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-            // Ctrl/Cmd+V's and +X's real-OS-clipboard access (#447) is
-            // callback-based (`PlatformHost::paste_from_clipboard`/
-            // `copy_to_clipboard_then`), so `on_key_down` itself can't
-            // drive either — it sets `pending_clipboard_op` and returns
-            // `true`, leaving the actual dispatch to this closure
-            // instead, the one place holding a clonable
-            // `Rc<RefCell<CanvasApp>>` to pass to `spawn_clipboard_paste`/
-            // `spawn_clipboard_cut`. Each `borrow_mut()` is bound to its
-            // own `let` so the `RefMut` drops at the end of *that*
-            // statement — important here, unlike the `if` above it: an
-            // `if` condition's temporaries drop before its block runs,
-            // but a `match` scrutinee's live for the whole `match`, so
-            // `match app.borrow_mut()....take() { ... }` would hold the
-            // borrow across every arm and panic the moment an arm calls
-            // `app.borrow()` again (both `spawn_clipboard_paste` and
-            // `spawn_clipboard_cut` do, immediately).
-            let dispatch = app.borrow_mut().on_key_down(&event);
-            if dispatch {
-                let pending_op = app.borrow_mut().pending_clipboard_op.take();
-                match pending_op {
-                    Some(PendingClipboardOp::Paste { snapshot }) => {
-                        spawn_clipboard_paste(Rc::clone(&app), snapshot)
+            let pending = CanvasApp::update(&app, |app| app.on_key_down(&event));
+            match pending {
+                Some(PendingKeyOp::Tab) => {
+                    let current = app.borrow().focused_node;
+                    if let Some(target) = CanvasApp::tab_target(&app, current, event.shift_key()) {
+                        CanvasApp::update(&app, |app| {
+                            if app.apply_tab_press(target) {
+                                event.prevent_default();
+                                app.rebuild_and_render();
+                            }
+                        });
                     }
-                    Some(PendingClipboardOp::Cut { snapshot, text }) => {
-                        spawn_clipboard_cut(Rc::clone(&app), snapshot, text)
-                    }
-                    None => {}
                 }
+                Some(PendingKeyOp::Paste { snapshot }) => {
+                    spawn_clipboard_paste(Rc::clone(&app), snapshot)
+                }
+                Some(PendingKeyOp::Cut { snapshot, text }) => {
+                    spawn_clipboard_cut(Rc::clone(&app), snapshot, text)
+                }
+                None => {}
             }
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ =
@@ -6395,7 +6364,7 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-            app.borrow_mut().on_key_up(&event);
+            CanvasApp::update(&app, |app| app.on_key_up(&event));
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ = canvas.add_event_listener_with_callback("keyup", closure.as_ref().unchecked_ref());
         closure.forget();
@@ -6404,7 +6373,7 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            app.borrow_mut().on_canvas_blur();
+            CanvasApp::update(&app, |app| app.on_canvas_blur());
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ = canvas.add_event_listener_with_callback("blur", closure.as_ref().unchecked_ref());
         closure.forget();
@@ -6413,26 +6382,21 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::FocusEvent| {
-            // `try_borrow_mut` (#423 review round 2), not `borrow_mut`: a
-            // click that lands on an enabled `TextField`
-            // (`CanvasApp::handle_text_field_focus_click`) calls
-            // `canvas.focus()` itself from *inside* an already-borrowed
-            // `CanvasApp` (via `CanvasApp::on_pointer_up`), which fires
-            // this same `focus` event synchronously, reentrantly, before
-            // that outer borrow is ever released — `borrow_mut` here would
-            // panic. A failed borrow unambiguously means this is that
-            // reentrant click-driven call, since every other path this
-            // listener can fire from happens outside any existing
-            // `CanvasApp` borrow; declining it is exactly correct, since
-            // `on_pointer_up` already owns setting `focused_node` to the
-            // actually-clicked node right after this call returns.
-            let Ok(mut app) = app.try_borrow_mut() else {
-                return;
+            // Pointer-driven focus can synchronously re-enter this listener.
+            // That path owns the clicked target and already holds a mutable borrow.
+            let reverse = {
+                let Ok(state) = app.try_borrow() else { return };
+                if state.pointer_press_active || state.focused_node.is_some() {
+                    return;
+                }
+                event
+                    .related_target()
+                    .and_then(|target| target.dyn_into::<web_sys::Node>().ok())
+                    .is_some_and(|related| node_follows(state.canvas.unchecked_ref(), &related))
             };
-            let related_target = event
-                .related_target()
-                .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
-            app.on_canvas_focus(related_target);
+            if let Some(entry) = CanvasApp::tab_target(&app, None, reverse) {
+                CanvasApp::update(&app, |app| app.on_canvas_focus(entry));
+            }
         }) as Box<dyn FnMut(web_sys::FocusEvent)>);
         let _ = canvas.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
         closure.forget();
@@ -6446,9 +6410,9 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            let consumed = app
-                .borrow_mut()
-                .on_wheel(x, y, event.delta_y(), event.delta_mode());
+            let consumed = CanvasApp::update(&app, |app| {
+                app.on_wheel(x, y, event.delta_y(), event.delta_mode())
+            });
             // #374 review round 5: only claim this wheel event when a
             // `ScrollArea`'s own offset actually moved — this element now
             // covers the whole page (`rebuild_and_render` grows it to its
@@ -6548,7 +6512,7 @@ fn wire_listeners(
 /// [`CanvasApp::on_canvas_focus`]/[`CanvasApp::on_canvas_blur`], which both
 /// decline to run in cases this toggle must not skip: `on_canvas_focus`
 /// returns early while [`CanvasApp::pointer_press_active`] is set, and its
-/// own listener's `try_borrow_mut` silently declines the reentrant call
+/// own listener's `try_borrow` silently declines the reentrant call
 /// [`CanvasApp::handle_text_field_focus_click`] makes (`CanvasApp` already
 /// borrowed mutably) — a click that focuses a `TextField` must still flip
 /// both sentinels to `-1`, or a subsequent forward Tab escaping the cycle
@@ -6604,8 +6568,9 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .map(|w| w.device_pixel_ratio())
         .unwrap_or(1.0)
         .max(0.0001);
-    app.borrow_mut()
-        .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+    CanvasApp::update(app, |app| {
+        app.resize(rect.width().max(1.0), rect.height().max(1.0), dpr)
+    });
 }
 
 /// `window`'s own `scroll` listener (review round 11, #385) — revisits
@@ -6627,13 +6592,14 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
 /// covers the geometry math, not this function's own unconditional
 /// re-render that used to follow it).
 fn recenter_confirm_dialog_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
-    let mut app = app.borrow_mut();
-    if !app.confirm_dialog.is_open() {
-        return;
-    }
-    let viewport = app.visible_viewport();
-    app.confirm_dialog.resize(viewport);
-    app.rebuild_and_render();
+    CanvasApp::update(app, |app| {
+        if !app.confirm_dialog.is_open() {
+            return;
+        }
+        let viewport = app.visible_viewport();
+        app.confirm_dialog.resize(viewport);
+        app.rebuild_and_render();
+    });
 }
 
 /// Current time in milliseconds from the browser's monotonic clock (#425)
@@ -6704,7 +6670,7 @@ fn start_caret_blink_timer(app: &Rc<RefCell<CanvasApp>>) {
     let closure = Closure::wrap(Box::new(move || {
         let should_redraw = app.borrow_mut().tick_caret_blink();
         if should_redraw {
-            app.borrow_mut().rebuild_and_render();
+            CanvasApp::update(&app, CanvasApp::rebuild_and_render);
         }
     }) as Box<dyn FnMut()>);
     let armed = web_sys::window().and_then(|window| {
@@ -6798,7 +6764,7 @@ fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFram
         let _ = cell.borrow_mut().take();
         return;
     }
-    app.borrow_mut().rebuild_and_render();
+    CanvasApp::update(app, CanvasApp::rebuild_and_render);
     if !app.borrow().tick_focus_ring_fade() {
         let _ = cell.borrow_mut().take();
         return;

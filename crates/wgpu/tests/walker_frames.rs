@@ -7,7 +7,7 @@ use mikui_wgpu::walker::{walk_app_tree_with_snapshot, WalkOptions, WalkOutput, W
 use mikui_wgpu::{bridge::WgpuRendererRegistry, theme::WgpuTheme, BlendSpace};
 use std::collections::HashMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 mod owner_focus {
     use super::*;
     use mikui_core::components::{Mikui, ScrollArea, TextField};
@@ -190,12 +190,12 @@ fn text_field_frame_follows_layout_and_rejects_unsupported_transforms() {
 }
 
 #[test]
-fn checkbox_frames_require_the_builtin_renderer_and_layout_position() {
+fn checkbox_and_progress_frames_require_the_builtin_renderer_and_layout_position() {
     use mikui_wgpu::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-    struct Replacement;
+    struct Replacement(&'static str);
     impl WgpuRenderable for Replacement {
         fn type_name(&self) -> &str {
-            "checkbox"
+            self.0
         }
 
         fn render(
@@ -219,7 +219,7 @@ fn checkbox_frames_require_the_builtin_renderer_and_layout_position() {
     assert_eq!(frame.size, Size::new(32.0, 32.0));
     assert!(paint.hit_tests[0].rect.size.width > frame.size.width);
     let mut registry = WgpuRendererRegistry::with_defaults();
-    registry.register(Replacement);
+    registry.register(Replacement("checkbox"));
     assert_eq!(
         walk_with_registry(&tree, &offsets, &registry)
             .1
@@ -230,6 +230,30 @@ fn checkbox_frames_require_the_builtin_renderer_and_layout_position() {
     tree.set_custom_props(id, &serde_json::json!({"x": 20}));
     assert_eq!(
         walk(&tree, &offsets).1.frames.get(id),
+        Err(FrameError::UnsupportedRenderer)
+    );
+
+    let progress = tree
+        .push_custom(
+            tree.root(),
+            "progress",
+            serde_json::json!({"value": 2.5}),
+            "w-40 h-2",
+        )
+        .unwrap();
+    let (_, snapshot) = walk_with_registry(&tree, &offsets, &registry);
+    assert_eq!(snapshot.frames.get(progress), Ok(rect(&snapshot, progress)));
+    registry.register(Replacement("progress"));
+    assert_eq!(
+        walk_with_registry(&tree, &offsets, &registry)
+            .1
+            .frames
+            .get(progress),
+        Err(FrameError::UnsupportedRenderer)
+    );
+    tree.set_custom_props(progress, &serde_json::json!({"y": 2}));
+    assert_eq!(
+        walk(&tree, &offsets).1.frames.get(progress),
         Err(FrameError::UnsupportedRenderer)
     );
 }

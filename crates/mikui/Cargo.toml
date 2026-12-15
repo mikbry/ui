@@ -16,7 +16,7 @@ mikui-console = { path = "../console", optional = true }
 # "does a consumer of this crate get Slug" up to *this* crate's own `slug`
 # feature (below) instead of leaving it to whatever `mikui-wgpu`'s crate
 # default happens to be — see the `slug` feature forward for why.
-mikui-wgpu = { path = "../wgpu", optional = true, default-features = false }
+mikui-wgpu = { path = "../wgpu", optional = true, default-features = false, features = ["winit"] }
 
 # Web-specific deps (only when web feature is enabled)
 wasm-bindgen = { workspace = true, optional = true }

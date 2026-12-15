@@ -1,26 +1,28 @@
 //! January–June 2024 from new-york-v4's chart-bar-multiple,
 //! chart-bar-negative, chart-line-multiple and chart-area-default.
 use mikui_core::components::{Card, Chart, Text, View};
-use mikui_core::headless::{ChartData, ChartKind, ChartSeries, TextVariant};
+use mikui_core::headless::{ChartCurve, ChartData, ChartKind, ChartSeries, TextVariant};
 
 fn recipes() -> [Chart; 4] {
+    let primary = [37, 99, 235];
+    let secondary = [13, 148, 136];
     let months = ["January", "February", "March", "April", "May", "June"];
     let desktop = ChartSeries::new(
         "desktop",
         "Desktop",
-        [37, 99, 235],
+        primary,
         [186., 305., 237., 73., 209., 214.],
     );
     let mobile = ChartSeries::new(
         "mobile",
         "Mobile",
-        [13, 148, 136],
+        secondary,
         [80., 200., 120., 190., 130., 140.],
     );
     let visitors = ChartSeries::new(
         "visitors",
         "Visitors",
-        [124, 92, 220],
+        primary,
         [186., 205., -207., 173., -209., 214.],
     );
     let devices = ChartData::new(months, vec![desktop.clone(), mobile]).unwrap();
@@ -30,13 +32,15 @@ fn recipes() -> [Chart; 4] {
             "Bar Chart - Negative",
             ChartKind::Bar,
             ChartData::new(months, vec![visitors]).unwrap(),
-        ),
-        Chart::new("Line Chart - Multiple", ChartKind::Line, devices),
+        )
+        .nonpositive_bar_color(secondary),
+        Chart::new("Line Chart - Multiple", ChartKind::Line, devices).curve(ChartCurve::Monotone),
         Chart::new(
             "Area Chart",
             ChartKind::Area,
             ChartData::new(months, vec![desktop]).unwrap(),
-        ),
+        )
+        .curve(ChartCurve::Natural),
     ]
 }
 

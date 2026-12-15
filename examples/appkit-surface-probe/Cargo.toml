@@ -10,13 +10,14 @@ publish = false
 default = ["surface", "slug"]
 slug = ["mikui-wgpu?/slug"]
 surface = ["dep:wgpu", "dep:pollster", "dep:raw-window-handle"]
-accessibility = ["surface", "dep:mikui-core", "dep:mikui-runtime", "dep:mikui-wgpu"]
+accessibility = ["surface", "dep:mikui-core", "dep:mikui-runtime", "dep:mikui-wgpu", "dep:showcase-common"]
 
 [[example]]
 name = "accessibility"
 required-features = ["accessibility"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+showcase-common = { path = "../showcase-common", default-features = false, optional = true }
 mikui-native = { path = "../../crates/native" }
 mikui-core = { path = "../../crates/core", optional = true }
 mikui-runtime = { path = "../../crates/runtime", optional = true }

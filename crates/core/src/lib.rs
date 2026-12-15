@@ -70,12 +70,14 @@ pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
-        BadgeSize, BadgeVariant, Breadcrumb, Button, Card, Chart, Checkbox, Collapsible,
-        Combobox as ComboboxComponent, Command, Component, ContextMenu, HoverCard, Image, ImageFit,
-        ImageSource, InputOtp, InputOtpKey, Label, MenuList, Menubar, MenubarMenu,
-        MenubarSelection, Mikui, Pagination, Progress, RadioGroup, ScrollArea, SegmentedSelect,
-        Select as SelectComponent, Separator, SeparatorOrientation, Skeleton, Slider, Table,
-        TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, Tooltip, View,
+        BadgeSize, BadgeVariant, Breadcrumb, Button, ButtonGroup, ButtonGroupOrientation, Card,
+        Chart, Checkbox, Collapsible, Combobox as ComboboxComponent, Command, Component,
+        ContextMenu, Empty, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey, Item,
+        ItemGroup, ItemMedia, ItemSize, ItemVariant, Kbd, KbdGroup, Label, MenuList, Menubar,
+        MenubarMenu, MenubarSelection, Mikui, Pagination, Progress, RadioGroup, ScrollArea,
+        SegmentedSelect, Select as SelectComponent, Separator, SeparatorOrientation, Skeleton,
+        Slider, Spinner, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
+        TextureHandle, Toggle, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -88,7 +90,7 @@ pub mod prelude {
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
         Carousel as HeadlessCarousel, CarouselBuilder, CarouselEvent, CarouselOrientation,
-        CarouselState, ChartData, ChartError, ChartKind, ChartSelection, ChartSeries,
+        CarouselState, ChartCurve, ChartData, ChartError, ChartKind, ChartSelection, ChartSeries,
         Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dialog,
         DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason, DialogOpened,
         Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,

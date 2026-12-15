@@ -88,7 +88,12 @@ impl WgpuRenderable for ChartRenderer {
                 }),
             });
         }
-        label(ctx, chart.title, rect(x, y, width, 16.), TextAlign::Start);
+        label(
+            ctx,
+            chart.title.clone(),
+            rect(x, y, width, 16.),
+            TextAlign::Start,
+        );
         label(
             ctx,
             data.categories()[chart.selected].clone(),
@@ -130,8 +135,11 @@ impl WgpuRenderable for ChartRenderer {
             }
         }
         for (column, series) in data.series().iter().enumerate() {
-            let [r, g, b] = series.color.map(|v| f32::from(v) / 255.);
-            let color = Color::from_srgb(r, g, b);
+            let mark_color = |row| {
+                let [r, g, b] = chart.mark_color(row, column).map(|v| f32::from(v) / 255.);
+                Color::from_srgb(r, g, b)
+            };
+            let color = mark_color(chart.selected);
             let line = y + 36. + column as f32 * 18.;
             fill(ctx.scene, rect(x, line + 4., 8., 8.), color, 2.);
             label(
@@ -140,22 +148,24 @@ impl WgpuRenderable for ChartRenderer {
                 rect(x + 12., line, (width - 12.).max(0.), 16.),
                 TextAlign::Start,
             );
-            let mut points = Vec::new();
-            for (row, &value) in series.values.iter().enumerate() {
-                let py = top + height * data.y(value);
-                if chart.kind == ChartKind::Bar {
+            if chart.kind == ChartKind::Bar {
+                for (row, &value) in series.values.iter().enumerate() {
+                    let py = top + height * data.y(value);
                     let (left, w) = data.bar(row, column);
                     fill(
                         ctx.scene,
                         rect(x + left * width, py.min(zero), w * width, (py - zero).abs()),
-                        color,
+                        mark_color(row),
                         4.,
                     );
-                } else {
-                    points.push(Point::new(x + data.center(row) * width, py));
                 }
-            }
-            if !points.is_empty() {
+            } else {
+                let points: Vec<_> = chart
+                    .curve
+                    .points(data, column)
+                    .into_iter()
+                    .map(|(px, py)| Point::new(x + px * width, top + py * height))
+                    .collect();
                 if points.len() > 1 {
                     curve(
                         ctx.scene,
@@ -165,15 +175,9 @@ impl WgpuRenderable for ChartRenderer {
                         (chart.kind == ChartKind::Area).then_some(zero),
                     );
                 }
-                for (i, p) in points.iter().enumerate() {
-                    let radius = if i == chart.selected { 4. } else { 2. };
-                    fill(
-                        ctx.scene,
-                        rect(p.x - radius, p.y - radius, radius * 2., radius * 2.),
-                        color,
-                        radius,
-                    );
-                }
+                let px = x + data.center(chart.selected) * width;
+                let py = top + data.y(series.values[chart.selected]) * height;
+                fill(ctx.scene, rect(px - 4., py - 4., 8., 8.), color, 4.);
             }
         }
         ctx.scene.pop_clip();
@@ -221,7 +225,7 @@ fn curve(scene: &mut Scene, plot: Rect, points: &[Point], color: Color, baseline
         scene.vector_path(crate::types::PlacedVectorPath {
             path: path(commands).into(),
             stroke: None,
-            fill_color: Some(color.multiply_alpha(0.22)),
+            fill_color: Some(color.multiply_alpha(0.4)),
             ..line
         });
     }
@@ -244,7 +248,7 @@ fn curve(scene: &mut Scene, _plot: Rect, points: &[Point], color: Color, baselin
                 fill(
                     scene,
                     rect(a.x + i as f32 * step, y.min(zero), step, (zero - y).abs()),
-                    color.multiply_alpha(0.22),
+                    color.multiply_alpha(0.4),
                     0.,
                 );
             }
@@ -289,7 +293,7 @@ pub(crate) fn point_at(
 fn chart_native_pixels_follow_the_data_in_each_projection() {
     use crate::{capture_scene_rgba, OffscreenRenderer, WgpuApp, WgpuRendererRegistry};
     use mikui_core::components::{Chart, Mikui};
-    use mikui_core::headless::{ChartData, ChartSeries};
+    use mikui_core::headless::{ChartCurve, ChartData, ChartSeries};
 
     let backend = if cfg!(target_os = "macos") {
         wgpu::Backend::Metal
@@ -299,31 +303,44 @@ fn chart_native_pixels_follow_the_data_in_each_projection() {
     let target = OffscreenRenderer::with_backends(backend.into(), 320, 256).unwrap();
     let data = ChartData::new(
         ["A", "B", "C"],
-        vec![ChartSeries::new("x", "Volume", [255, 0, 0], [1., 2., -2.])],
+        vec![ChartSeries::new("x", "Volume", [255, 0, 0], [1., 3., -1.])],
     )
     .unwrap();
-    for kind in [ChartKind::Bar, ChartKind::Line, ChartKind::Area] {
-        let core = Mikui::new().child(Chart::new("Sales", kind, data.clone()));
+    for (kind, curve, midpoint) in [
+        (ChartKind::Bar, ChartCurve::Linear, 0.),
+        (ChartKind::Line, ChartCurve::Linear, 2.),
+        (ChartKind::Area, ChartCurve::Linear, 2.),
+        (ChartKind::Line, ChartCurve::Monotone, 2.375),
+        (ChartKind::Area, ChartCurve::Natural, 2.5625),
+    ] {
+        let core = Mikui::new().child(
+            Chart::new("Sales", kind, data.clone())
+                .curve(curve)
+                .nonpositive_bar_color([0, 255, 0]),
+        );
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
         app.set_surface_size(320, 256, 1.);
         app.update_frame();
         let plot = app.hit_test_entries()[0].rect;
         let pixels =
             capture_scene_rgba(&target, app.scene(), app.text_system().as_ref(), None).unwrap();
-        let red = |x: f32, y: f64| {
+        let contrast = |x: f32, y: f64| {
             let x = (plot.origin.x + x * plot.size.width) as usize;
             let y = (plot.origin.y + data.y(y) * plot.size.height) as usize;
             let offset = (320 * y + x) * 4;
-            pixels[offset].saturating_sub(pixels[offset + 1])
+            i16::from(pixels[offset]) - i16::from(pixels[offset + 1])
         };
         let (a, b, c) = (data.center(0), data.center(1), data.center(2));
         if kind == ChartKind::Bar {
-            assert!(red(a, 0.5) > 200 && red(a, 1.5) < 10);
-            assert!(red(c, -1.) > 200 && red(c, 1.) < 10);
+            assert!(contrast(a, 0.5) > 200 && contrast(a, 1.5) < 10);
+            assert!(contrast(c, -0.5) < -200 && contrast(c, 1.).abs() < 10);
         } else {
             // Halfway along a rising segment, away from point markers.
-            assert!(red((a + b) * 0.5, 1.5) > 100, "missing {kind:?} stroke");
-            assert_eq!(red((a + b) * 0.5, 0.6) > 10, kind == ChartKind::Area);
+            assert!(
+                contrast((a + b) * 0.5, midpoint) > 100,
+                "missing {kind:?} {curve:?} stroke"
+            );
+            assert_eq!(contrast((a + b) * 0.5, 0.6) > 10, kind == ChartKind::Area);
         }
     }
 }

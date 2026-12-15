@@ -1,6 +1,11 @@
 //! Fixed-height collection geometry and keyed row reconciliation (#275).
 
-use std::{collections::HashMap, num::NonZeroU32, ops::Range, rc::Rc};
+use std::{
+    collections::HashMap,
+    num::NonZeroU32,
+    ops::{ControlFlow, Range},
+    rc::Rc,
+};
 
 use crate::{diff_keyed, AppTree, ClassParseError, DiffOp, NodeId, NodeKind, StyleClass};
 
@@ -74,6 +79,18 @@ pub(crate) struct Collection {
     focusable_rows: Option<Rc<[usize]>>,
 }
 
+impl crate::tree::TreeScope<'_> {
+    /// Apply a host's viewport range. Overlapping rows keep their nodes
+    /// and revisions. Failed row builds roll back newly attached wrappers.
+    pub fn sync_windowed_rows(
+        &mut self,
+        area: NodeId,
+        range: Range<usize>,
+    ) -> Result<(), ClassParseError> {
+        self.reconcile_windowed_rows(area, range)
+    }
+}
+
 impl AppTree {
     /// Install a lazy row factory on an empty ScrollArea. The factory adds
     /// content under its supplied row wrapper and owns any actions it creates.
@@ -134,9 +151,24 @@ impl AppTree {
             .map_or(&[], |state| &state.mounted)
     }
 
-    /// Apply a host's viewport range. Overlapping rows keep their nodes
-    /// and revisions. Failed row builds roll back newly attached wrappers.
+    /// Reconcile an owned tree with a viewport, keeping overlapping rows.
+    /// A failed build leaves the previous window mounted. Discarded callbacks
+    /// are released before return unless an outer retirement scope is active.
+    ///
+    /// For a retained tree, use [`crate::tree::Retired::with_borrow`] and
+    /// [`crate::tree::TreeScope::sync_windowed_rows`] so destructors can
+    /// borrow the tree again.
     pub fn sync_windowed_rows(
+        &mut self,
+        area: NodeId,
+        range: Range<usize>,
+    ) -> Result<(), ClassParseError> {
+        crate::tree::Retired::default()
+            .scope(self)
+            .sync_windowed_rows(area, range)
+    }
+
+    fn reconcile_windowed_rows(
         &mut self,
         area: NodeId,
         range: Range<usize>,
@@ -236,43 +268,67 @@ impl AppTree {
         true
     }
 
-    /// Find a candidate in a logical gap. Each probe owns just one temporary
-    /// row and releases its nodes and actions before trying the next index.
-    /// The callback inspects the row using the backend's focus rules.
+    /// Search an owned tree one temporary row at a time. Retained hosts
+    /// must use [`Self::probe_windowed_focus_row`] in a fresh borrow per row.
     #[doc(hidden)]
     pub fn find_windowed_focus_row(
         &mut self,
         area: NodeId,
-        range: Range<usize>,
+        mut range: Range<usize>,
         reverse: bool,
         mut inspect: impl FnMut(&AppTree, NodeId) -> bool,
     ) -> Option<usize> {
-        let state = self.collections.get(&area)?;
-        let range = range.start..range.end.min(state.spec.count);
-        let build = Rc::clone(&state.build);
-        let indices = state.focusable_rows.clone();
-        let probe = |&index: &usize| {
-            let (row, result) = self.build_windowed_row(area, index, &build);
-            let found = result.is_ok() && inspect(self, row);
-            self.remove_node(row);
-            found
+        loop {
+            if let ControlFlow::Break(found) =
+                self.probe_windowed_focus_row(area, &mut range, reverse, &mut inspect)
+            {
+                return found;
+            }
+        }
+    }
+
+    /// Advance one candidate in a logical gap. Hosts release their tree and
+    /// renderer borrows and drop this probe's retirements before continuing.
+    /// A sparse index skips arbitrary runs of non-interactive rows at once.
+    #[doc(hidden)]
+    pub fn probe_windowed_focus_row(
+        &mut self,
+        area: NodeId,
+        range: &mut Range<usize>,
+        reverse: bool,
+        inspect: impl FnOnce(&AppTree, NodeId) -> bool,
+    ) -> ControlFlow<Option<usize>> {
+        let Some(state) = self.collections.get(&area) else {
+            return ControlFlow::Break(None);
         };
-        if let Some(indices) = indices {
+        range.end = range.end.min(state.spec.count);
+        let index = if let Some(indices) = &state.focusable_rows {
             let start = indices.partition_point(|&index| index < range.start);
             let end = indices.partition_point(|&index| index < range.end);
             if start >= end {
-                return None;
+                return ControlFlow::Break(None);
             }
-            let candidates = &indices[start..end];
-            if reverse {
-                candidates.iter().copied().rfind(probe)
-            } else {
-                candidates.iter().copied().find(probe)
-            }
+            indices[if reverse { end - 1 } else { start }]
+        } else if range.start >= range.end {
+            return ControlFlow::Break(None);
         } else if reverse {
-            range.rev().find(probe)
+            range.end - 1
         } else {
-            range.clone().find(probe)
+            range.start
+        };
+        if reverse {
+            range.end = index;
+        } else {
+            range.start = index + 1;
+        }
+        let build = Rc::clone(&state.build);
+        let (row, result) = self.build_windowed_row(area, index, &build);
+        let found = result.is_ok() && inspect(self, row);
+        self.remove_node(row);
+        if found {
+            ControlFlow::Break(Some(index))
+        } else {
+            ControlFlow::Continue(())
         }
     }
 
@@ -287,9 +343,7 @@ impl AppTree {
         let result = build(self, row, index);
         let actions = std::mem::replace(&mut self.actions_mut().row_allocations, previous)
             .unwrap_or_default();
-        if !actions.is_empty() {
-            self.row_actions.insert(row, actions);
-        }
+        self.own_actions(row, actions);
         (row, result)
     }
 
@@ -304,6 +358,7 @@ impl AppTree {
         self.collections
             .remove(&area)
             .map_or_else(Vec::new, |state| {
+                self.retire(state.build);
                 state
                     .retained
                     .into_iter()
@@ -339,8 +394,8 @@ mod tests {
         tree.sync_windowed_rows(area, 0..3).unwrap();
         let mounted = tree.mounted_windowed_rows(area).to_vec();
         assert_eq!(
-            tree.find_windowed_focus_row(area, 3..1_000_000, false, |_, _| true),
-            Some(999_999)
+            tree.probe_windowed_focus_row(area, &mut (3..1_000_000), false, |_, _| true),
+            ControlFlow::Break(Some(999_999))
         );
         assert_eq!(*built.borrow(), [0, 1, 2, 999_999]);
         assert_eq!(tree.mounted_windowed_rows(area), mounted);

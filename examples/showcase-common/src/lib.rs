@@ -1,10 +1,16 @@
+#[path = "../../shadcn-parity/src/button_group.rs"]
+mod button_group;
 pub mod chart;
-#[cfg(feature = "web")]
+#[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 pub mod data_table;
+pub mod empty;
+pub mod item;
+pub mod kbd;
 mod menubar;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
+pub mod typography;
 
 use mikui::prelude::*;
 pub use mikui_core::components::Mikui as CoreMikui;
@@ -23,13 +29,42 @@ fn text_field_examples() -> View {
                 .placeholder("Email")
                 .invalid(true),
         );
-    #[cfg(feature = "web")]
+    #[cfg(any(feature = "web", feature = "console"))]
     let fields = fields.child(combobox::example());
     fields
 }
 
+#[cfg(any(feature = "web", feature = "console"))]
+pub fn spinner_preview() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Feedback").variant(TextVariant::Heading2))
+        .child(Text::new("Spinner").variant(TextVariant::Label))
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("text-muted-foreground"),
+        )
+}
+
+fn button_group_preview() -> Card {
+    Card::new().class("p-6").child(
+        View::new()
+            .class("flex flex-col gap-4")
+            .child(Text::new("Button Group").variant(TextVariant::Heading2))
+            .child(button_group::preview(|name| {
+                #[cfg(feature = "web")]
+                web_sys::console::log_1(&format!("Button Group: {name}").into());
+                #[cfg(not(feature = "web"))]
+                println!("Button Group: {name}");
+            })),
+    )
+}
+
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_charts(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
@@ -38,13 +73,22 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        let preview = match section {
+        let previews = match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
         };
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
+        previews
+    }
+
+    fn with_charts(self) -> Self {
+        // Keep earlier terminal page breaks and action order intact.
         #[cfg(feature = "console")]
-        let preview = preview.child(chart::console());
-        preview
+        let view = self.child(chart::console());
+        #[cfg(not(feature = "console"))]
+        let view = self;
+        view
     }
 }
 
@@ -171,6 +215,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .with_previews(section)
+                                .child(empty::section())
                                 .child(
                                     Card::new()
                                         .class("p-6")
@@ -275,6 +320,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .child(button_group_preview())
                                 .child(
                                     // Text field showcase section (#312) — promoted from
                                     // mikui-wgpu's wgpu-local chrome into the shared contract,
@@ -371,6 +417,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .with_charts()
                         )
                 )
                 .child(
@@ -458,7 +505,8 @@ pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
                     .child(text_field_section())
                     .child(scroll_area_section())
                     .child(image_section())
-                    .child(table_section()),
+                    .child(table_section())
+                    .child(empty::section()),
             ),
     ))
 }

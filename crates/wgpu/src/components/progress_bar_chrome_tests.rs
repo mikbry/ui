@@ -358,10 +358,10 @@ fn progress_transparency_preserves_visible_paints_and_bitmap_quads() {
 mod gpu;
 
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
-fn retained_progress_respects_layout_is_inert_and_sleeps() {
+fn retained_progress_respects_layout_and_is_inert() {
     use mikui_core::components::{Mikui, Progress};
 
+    let style = WgpuTheme::default().progress_bar();
     for (value, disabled, offset, width) in [
         (Some(1.0), false, 0.0, 48.0),
         (Some(4.0), true, 0.0, 192.0),
@@ -374,16 +374,26 @@ fn retained_progress_respects_layout_is_inert_and_sleeps() {
                 .disabled(disabled)
                 .class("w-48 h-3"),
         );
-        let mut app = crate::Mikui::from_core(core).unwrap().into_app();
-        assert!(app.update_frame());
-        assert!(app.hit_test_entries().is_empty());
-        assert!(app.scene().animations.is_empty());
-        assert!(!app.update_frame());
-        let mut color = app.theme().progress_bar().filled_fill;
+        let out = crate::walker::test_walk(&core);
+        assert!(out.hit_tests.is_empty());
+        assert!(out.scene.animations.is_empty());
+
+        // Only the standalone owner can tell us whether another frame is due.
+        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        {
+            let mut app = crate::Mikui::from_core(core).unwrap().into_app();
+            assert!(app.update_frame());
+            assert!(app.hit_test_entries().is_empty());
+            assert!(app.scene().animations.is_empty());
+            assert!(!app.update_frame());
+            assert_eq!(app.scene().primitives, out.scene.primitives);
+        }
+
+        let mut color = style.filled_fill;
         if disabled {
             color = color.multiply_alpha(crate::components::DISABLED_ALPHA_FACTOR);
         }
-        let primitives = &app.scene().primitives;
+        let primitives = &out.scene.primitives;
         #[cfg(feature = "slug")]
         {
             let [Primitive::VectorPathWithBorder { fill: track, .. }, Primitive::VectorPath(bar)] =
@@ -400,7 +410,7 @@ fn retained_progress_respects_layout_is_inert_and_sleeps() {
                 &bar.path.commands,
                 width,
                 12.0,
-                app.theme().progress_bar().corner_radius.min(6.0),
+                style.corner_radius.min(6.0),
             );
         }
         #[cfg(not(feature = "slug"))]

@@ -54,6 +54,8 @@ struct Published {
     walk: WalkSnapshot,
     press_routes: HashMap<NodeId, PressRoute>,
     projection: NativeProjection,
+    // Only the visible subset of the portable projection reaches AppKit.
+    controls: HashSet<u64>,
     menus: menus::Projection,
 }
 
@@ -178,6 +180,15 @@ impl<'window> AppKitAccessibility<'window> {
         self.turn(None, change, present)
     }
 
+    /// Reconcile the host's native editor with the last completed walk.
+    /// Call after each frame turn, before dispatching more native events.
+    pub fn sync_text_input(
+        &self,
+        input: &mut super::AppKitRetainedInput<'window>,
+    ) -> Result<(), mikui_core::error::MikuiError> {
+        input.sync(&self.app.borrow())
+    }
+
     /// Service a window redraw request. Revalidate and apply any queued native
     /// action, then rebuild. The presentation callback submits and presents
     /// that frame, returning false if it could not present. Accessibility
@@ -188,8 +199,21 @@ impl<'window> AppKitAccessibility<'window> {
     /// presentation callback must leave the app tree intact. The native tree
     /// includes reviewed roles and geometry from a completed walk.
     pub fn redraw(&mut self, present: impl FnOnce(&WgpuApp) -> bool) -> AppKitFrame {
+        self.redraw_with_input(|_| {}, present)
+    }
+
+    /// Service a redraw and native input queued for the same presented tree.
+    /// Resolve the pending AX request before invalidation, then dispatch it
+    /// and the input in one turn. In particular, a coalesced mouse move must
+    /// not silently cancel a valid Press. Use [Self::update] instead for
+    /// host changes such as replacing a route or changing the viewport.
+    pub fn redraw_with_input(
+        &mut self,
+        input: impl FnOnce(&mut WgpuApp),
+        present: impl FnOnce(&WgpuApp) -> bool,
+    ) -> AppKitFrame {
         let dispatch = self.resolve_action();
-        self.turn(dispatch, |_| {}, present)
+        self.turn(dispatch, input, present)
     }
 
     fn turn(
@@ -294,6 +318,9 @@ impl Published {
                 .menus
                 .resolve(app, tree, id, action)
                 .map(Dispatch::Menubar);
+        }
+        if !self.controls.contains(&id) {
+            return None;
         }
         let current = compute_accessibility_subtree(
             tree,
@@ -415,11 +442,8 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
     if previous.is_some_and(|p| !p.version.identity.ptr_eq(&version.identity)) {
         projection.retire();
     }
-    let access = compute_accessibility_subtree(
-        tree,
-        &walk.layout,
-        app.sidebar_modal().unwrap_or(tree.root()),
-    );
+    let access =
+        super::native_accessibility_tree(tree, &walk, app.sidebar_modal().unwrap_or(tree.root()));
     let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
     let press_routes: HashMap<_, _> = app
         .hit_test_entries()
@@ -450,6 +474,11 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
             walk,
             press_routes,
             projection,
+            controls: nodes
+                .iter()
+                .filter(|n| n.focusable || n.pressable)
+                .map(|n| n.id)
+                .collect(),
             menus,
         },
         nodes,
@@ -532,10 +561,25 @@ fn native_nodes(
         };
         let menu_bar = walk.frames.menubar_transforms.contains_key(&source);
         // Same built-in role and ancestor allowlist as the AppKit owner pilot.
+        let mut name = node.name.clone();
+        let mut help = node.description.clone();
+        let mut value = None;
         let role = match (&runtime.kind, node.role) {
-            (NodeKind::View(_), AccessRole::Generic) | (NodeKind::Card(_), AccessRole::Group) => {
-                AccessibilityRole::Group
+            (NodeKind::TextField(field), AccessRole::TextField) => {
+                if let Some((_, state)) = super::combobox::owner(tree, source) {
+                    help = Some(super::combobox::accessibility_help(&state, &field.value));
+                    name = Some(state.label);
+                    value = Some(AccessibilityValue::Combobox);
+                    AccessibilityRole::Disclosure {
+                        expanded: state.model.is_open(),
+                    }
+                } else {
+                    value = Some(text_field::committed_value(field));
+                    AccessibilityRole::StaticText
+                }
             }
+            (NodeKind::View(_), AccessRole::Generic | AccessRole::Group)
+            | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, _) if menu_bar => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
                 AccessibilityRole::Group
@@ -546,9 +590,35 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (NodeKind::Text(_), AccessRole::Heading(level)) => {
+                value = Some(AccessibilityValue::Heading(level));
+                AccessibilityRole::StaticText
+            }
+            (_, AccessRole::Status)
+                if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
+            {
+                AccessibilityRole::StaticText
+            }
+            (_, AccessRole::ProgressBar) => {
+                let Some(range) = snapshot.range(node.id) else {
+                    continue;
+                };
+                value = Some(match range.value {
+                    Some(value) => AccessibilityValue::Progress {
+                        value: value.into(),
+                        max: range.max.into(),
+                    },
+                    None => AccessibilityValue::IndeterminateProgress,
+                });
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
-            (NodeKind::TextField(_), AccessRole::TextField) => AccessibilityRole::StaticText,
-            (_, AccessRole::Checkbox(_)) if props(runtime, "checkbox").is_some() => {
+            (_, AccessRole::Checkbox(state)) if props(runtime, "checkbox").is_some() => {
+                value = Some(AccessibilityValue::Checkbox(match state {
+                    AccessChecked::Unchecked => Some(false),
+                    AccessChecked::Checked => Some(true),
+                    AccessChecked::Mixed => None,
+                }));
                 AccessibilityRole::Button
             }
             (_, AccessRole::Navigation) if props(runtime, MENU).is_some() => {
@@ -565,24 +635,54 @@ fn native_nodes(
             },
             _ => continue,
         };
-        // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks, checkboxes and text fields to their nearest published group.
-        // Navigation controls still require their published landmark.
+        // A scroll viewport has no AX element of its own. Preserve source
+        // preorder by attaching visible leaves to the nearest published group.
+        // Only text may cross table structure. Navigation controls still
+        // require their landmark and custom role hints cannot open a subtree.
+        let text = matches!(runtime.kind, NodeKind::Text(_));
         let mut parent = node.parent;
-        if menu_bar
+        // A scrolled catalogue button must have a live, hit-tested route.
+        // Never promote a custom Button hint or a hidden focus-only target.
+        let routed_button = matches!(runtime.kind, NodeKind::Button(_))
+            && node.actions.contains(&NativeAction::Press);
+        if text
+            || routed_button
+            || menu_bar
             || matches!(
                 node.role,
-                AccessRole::Navigation | AccessRole::Checkbox(_) | AccessRole::TextField
+                AccessRole::Navigation
+                    | AccessRole::Checkbox(_)
+                    | AccessRole::TextField
+                    | AccessRole::ProgressBar
+                    | AccessRole::Status
             )
         {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
                 let Some(ancestor) = snapshot.get(id) else {
                     break;
                 };
-                if !matches!(
-                    ancestor.role,
-                    AccessRole::ScrollView | AccessRole::Generic | AccessRole::Group
-                ) {
+                let Some(source) = ancestor.source else { break };
+                let Some(wrapper) = tree.get(source) else {
+                    break;
+                };
+                let transparent = match wrapper.kind {
+                    NodeKind::ScrollArea(_) | NodeKind::View(_) | NodeKind::Card(_) => true,
+                    // Only the retained editor may cross its own Combobox wrapper.
+                    NodeKind::Custom { .. } => {
+                        runtime.parent == Some(source)
+                            && matches!(value, Some(AccessibilityValue::Combobox))
+                    }
+                    NodeKind::Table(_)
+                    | NodeKind::TableSection(_)
+                    | NodeKind::TableRow(_)
+                    | NodeKind::TableCell(_) => text,
+                    _ => false,
+                };
+                // FrameSnapshot already intersects the leaf with the root and
+                // every scroll clip. A structural box may itself be empty or
+                // offscreen without clipping its overflowing text.
+                let requires_frame = !text || matches!(wrapper.kind, NodeKind::ScrollArea(_));
+                if !transparent || (requires_frame && walk.frames.get(source).is_err()) {
                     break;
                 }
                 parent = ancestor.parent;
@@ -602,15 +702,8 @@ fn native_nodes(
             groups.insert(node.id);
         }
         let id = node.id.value();
-        if let AccessRole::Checkbox(state) = node.role {
-            let checked = match state {
-                AccessChecked::Unchecked => Some(false),
-                AccessChecked::Checked => Some(true),
-                AccessChecked::Mixed => None,
-            };
-            values.insert(id, AccessibilityValue::Checkbox(checked));
-        } else if let NodeKind::TextField(field) = &runtime.kind {
-            values.insert(id, text_field::committed_value(field));
+        if let Some(value) = value {
+            values.insert(id, value);
         }
         let focusable = node.actions.contains(&NativeAction::Focus);
         if node.id == snapshot.focus && focusable {
@@ -620,8 +713,8 @@ fn native_nodes(
             id,
             parent: parent.map(NativeNodeId::value),
             role,
-            name: node.name.clone(),
-            help: node.description.clone(),
+            name,
+            help,
             bounds: [
                 frame.origin.x,
                 frame.origin.y,
@@ -880,6 +973,245 @@ mod tests {
     }
 
     #[test]
+    fn scrolled_document_keeps_visible_text_in_order_without_control_routes() {
+        use mikui_core::components::{ScrollArea, Table, TableCell, TableRow, Text, View};
+
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-80 h-64").child(
+                View::new()
+                    .class("flex flex-col")
+                    .child(Text::new("Été 東京").variant(TextVariant::Heading4))
+                    .child(Text::from_markup("A <strong>paragraph</strong>"))
+                    .child(
+                        Table::new()
+                            .header(TableRow::new().cell(TableCell::header_text("Name")))
+                            .row(TableRow::new().cell(TableCell::text("Ada"))),
+                    )
+                    .child(View::new().child(Text::new("- Item")))
+                    .child(View::new().class("hidden").child(Text::new("Hidden"))),
+            ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let plan = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(
+            plan.nodes
+                .iter()
+                .map(|n| n.name.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["Été 東京", "A paragraph", "Name", "Ada", "- Item"]
+        );
+        assert_eq!(
+            plan.values,
+            [(plan.nodes[0].id, AccessibilityValue::Heading(4))].into()
+        );
+        assert_eq!(plan.focus, None);
+        for node in &plan.nodes {
+            assert_eq!(node.role, AccessibilityRole::StaticText);
+            assert_eq!(node.parent, None);
+            assert!(!node.focusable && !node.pressable);
+            for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+                assert!(plan
+                    .published
+                    .resolve_action(&app.borrow(), node.id, action)
+                    .is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn visible_heading_overflows_a_zero_height_view_but_not_its_scroll_clip() {
+        use crate::walker::frames::FrameError;
+
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let group = tree.push_view(root, "w-64 h-48").unwrap();
+        let scroll = tree.push_scroll_area(group, "w-64 h-6").unwrap();
+        let wrapper = tree
+            .push_view(scroll, "flex flex-col h-0 shrink-0")
+            .unwrap();
+        let title = tree
+            .push_text(
+                wrapper,
+                "Visible title",
+                TextVariant::Heading2,
+                "h-12 shrink-0",
+            )
+            .unwrap();
+        tree.push_text(wrapper, "Clipped", TextVariant::Body, "h-8 shrink-0")
+            .unwrap();
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let walk = walk.unwrap();
+        assert_eq!(walk.frames.get(wrapper), Err(FrameError::FullyClipped));
+        let frame = walk.frames.get(title).unwrap();
+        assert_eq!(
+            frame.size.height,
+            app.borrow().scroll_viewports[&scroll].rect.size.height
+        );
+        let first = plan(&app.borrow(), None, walk).unwrap();
+        let [page, heading] = first.nodes.as_slice() else {
+            panic!("expected the group and visible heading: {:?}", first.nodes);
+        };
+        assert_eq!(heading.parent, Some(page.id));
+        assert_eq!(heading.name.as_deref(), Some("Visible title"));
+        assert_eq!(heading.bounds[3], f64::from(frame.size.height));
+        assert_eq!(first.values[&heading.id], AccessibilityValue::Heading(2));
+        for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+            assert!(first
+                .published
+                .resolve_action(&app.borrow(), heading.id, action)
+                .is_none());
+        }
+
+        let core = app.borrow().core().unwrap().clone();
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                core.borrow_mut()
+                    .tree_mut()
+                    .set_class(wrapper, "h-12")
+                    .unwrap();
+            },
+        );
+        let next = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        assert_eq!(next.nodes[1].id, heading.id);
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(core.borrow_mut().tree_mut().set_opacity(root, 0.0));
+            },
+        );
+        let hidden = plan(&app.borrow(), Some(&next.published), walk.unwrap()).unwrap();
+        assert!(hidden.nodes.is_empty() && hidden.values.is_empty());
+    }
+
+    #[test]
+    fn scrolled_buttons_require_a_visible_route_and_retire_on_scroll() {
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "w-64 h-12").unwrap();
+        let menu = tree.push_view(scroll, "flex flex-col").unwrap();
+        let action = tree.actions_mut().register_local(|_| {});
+        for (name, route) in [
+            ("Open", Some(action)),
+            ("No handler", None),
+            ("Other", Some(action)),
+        ] {
+            tree.push_button(menu, name, ButtonVariant::Ghost, "h-12 shrink-0", route)
+                .unwrap();
+        }
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [open] = first.nodes.as_slice() else {
+            panic!("expected only the first button: {:?}", first.nodes);
+        };
+        assert_eq!(open.name.as_deref(), Some("Open"));
+        assert!(matches!(
+            first
+                .published
+                .resolve_action(&app.borrow(), open.id, AccessibilityAction::Press),
+            Some(Dispatch::Press(_))
+        ));
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(app.borrow_mut().scroll_area_by(scroll, 48.0));
+            },
+        );
+        let next = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        let [other] = next.nodes.as_slice() else {
+            panic!("expected only the next routed button: {:?}", next.nodes);
+        };
+        assert_eq!(other.name.as_deref(), Some("Other"));
+        assert_ne!(other.id, open.id);
+        for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+            assert!(next
+                .published
+                .resolve_action(&app.borrow(), open.id, action)
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn clipped_and_invisible_wrappers_cannot_publish_or_dispatch_descendants() {
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "w-64 h-6").unwrap();
+        let wrapper = tree.push_view(scroll, "flex flex-col").unwrap();
+        tree.push_text(wrapper, "Title", TextVariant::Heading2, "text-3xl")
+            .unwrap();
+        tree.push_text(wrapper, "Later", TextVariant::Body, "")
+            .unwrap();
+        let field = tree
+            .push_text_field(
+                wrapper,
+                "",
+                "Editor",
+                "w-40 h-16 shrink-0",
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            Mikui::with_tree(tree),
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [title] = first.nodes.as_slice() else {
+            panic!("{:?}", first.nodes)
+        };
+        assert_eq!(title.name.as_deref(), Some("Title"));
+        assert_eq!(
+            title.bounds[3],
+            f64::from(app.borrow().scroll_viewports[&scroll].rect.size.height)
+        );
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(app.borrow_mut().scroll_area_by(scroll, 1000.0));
+            },
+        );
+        let last = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        let [editor] = last.nodes.as_slice() else {
+            panic!("{:?}", last.nodes)
+        };
+        assert_eq!(editor.name.as_deref(), Some("Editor"));
+        assert!(last.values.contains_key(&editor.id));
+        assert!(!last.values.contains_key(&title.id));
+        let core = app.borrow().core().unwrap().clone();
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(core.borrow_mut().tree_mut().set_opacity(wrapper, 0.0));
+                app.borrow_mut().set_focused_node(Some(field));
+            },
+        );
+        let hidden = plan(&app.borrow(), Some(&last.published), walk.unwrap()).unwrap();
+        assert!(hidden.nodes.is_empty() && hidden.values.is_empty());
+        assert_eq!(hidden.focus, None);
+        assert!(hidden
+            .published
+            .resolve_action(&app.borrow(), editor.id, AccessibilityAction::Focus)
+            .is_none());
+    }
+
+    #[test]
     fn bounded_publication_uses_walk_geometry_and_executable_routes() {
         let mut tree = AppTree::new();
         let group = tree.push_view(tree.root(), "w-64 h-48").unwrap();
@@ -896,7 +1228,7 @@ mod tests {
             )
             .unwrap();
         let scroll = tree.push_scroll_area(group, "w-48 h-20").unwrap();
-        tree.push_text(scroll, "Pruned descendant", TextVariant::Body, "h-8")
+        tree.push_text(scroll, "Scrolled text", TextVariant::Body, "h-8")
             .unwrap();
         let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
             Mikui::with_tree(tree),
@@ -915,12 +1247,14 @@ mod tests {
         let walk = walk.unwrap();
         let bounds = walk.frames.get(button).unwrap();
         let initial = plan(&app.borrow(), None, walk).unwrap();
-        let [group, label, button_node] = initial.nodes.as_slice() else {
+        let [group, label, button_node, scrolled] = initial.nodes.as_slice() else {
             panic!("expected only the reviewed roles: {:?}", initial.nodes);
         };
         assert_eq!(group.role, AccessibilityRole::Group);
         assert_eq!(label.role, AccessibilityRole::StaticText);
         assert_eq!(label.parent, Some(group.id));
+        assert_eq!(scrolled.name.as_deref(), Some("Scrolled text"));
+        assert_eq!(scrolled.parent, Some(group.id));
         assert_eq!(button_node.role, AccessibilityRole::Button);
         assert_eq!(button_node.parent, Some(group.id));
         assert_eq!(
@@ -957,6 +1291,154 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn spinner_publishes_a_passive_name_beside_a_scroll_area_editor() {
+        use mikui_core::components::{Progress, ScrollArea, Spinner, TextField};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(Spinner::new().label("Saving changes"))
+                .child(Progress::new("Upload").max(4.).value(1.))
+                .child(TextField::new("Jo").placeholder("Name")),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [status, upload, editor] = frame.nodes.as_slice() else {
+            panic!("{:?}", frame.nodes)
+        };
+        assert_eq!(status.name.as_deref(), Some("Saving changes"));
+        assert_eq!(status.role, AccessibilityRole::StaticText);
+        assert!(!status.focusable && !status.pressable);
+        assert!(!frame.values.contains_key(&status.id));
+        assert_eq!(upload.name.as_deref(), Some("Upload"));
+        assert!(!upload.focusable && !upload.pressable);
+        assert_eq!(
+            frame.values[&upload.id],
+            AccessibilityValue::Progress { value: 1., max: 4. }
+        );
+        assert!(editor.focusable && !editor.pressable);
+        assert_eq!(
+            frame.values[&editor.id],
+            AccessibilityValue::TextField("Jo".into())
+        );
+    }
+
+    #[test]
+    fn button_group_publishes_its_label_and_independent_button_actions() {
+        use mikui_core::components::{Button, ButtonGroup};
+        use std::cell::Cell;
+
+        let calls = Rc::new(Cell::new(0));
+        let button = |label, amount| {
+            let calls = calls.clone();
+            Button::new(label).on_press(move || calls.set(calls.get() + amount))
+        };
+        let core = Mikui::new().child(
+            ButtonGroup::new()
+                .label("Edit")
+                .child(button("Cut", 1))
+                .child(button("Copy", 2).disabled(true))
+                .child(button("Paste", 4)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [group, cut, copy, paste] = initial.nodes.as_slice() else {
+            panic!("expected the group and three buttons: {:?}", initial.nodes);
+        };
+        assert_eq!(group.role, AccessibilityRole::Group);
+        assert_eq!(group.name.as_deref(), Some("Edit"));
+        assert!(!group.focusable && !group.pressable);
+        for (node, label) in [(cut, "Cut"), (copy, "Copy"), (paste, "Paste")] {
+            assert_eq!(node.parent, Some(group.id));
+            assert_eq!(node.role, AccessibilityRole::Button);
+            assert_eq!(node.name.as_deref(), Some(label));
+            assert!(node.bounds[2] > 0. && node.bounds[3] > 0.);
+        }
+        assert!(!copy.enabled && !copy.focusable && !copy.pressable);
+        assert!(cut.focusable && cut.pressable && paste.focusable && paste.pressable);
+        let buttons = [(cut.id, 1), (paste.id, 5)];
+        let mut published = initial.publish(&app, true, |_, _, _| true).unwrap();
+        for (id, total) in buttons {
+            for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+                let dispatch = published.resolve_action(&app.borrow(), id, action);
+                let (applied, walk) =
+                    WgpuApp::update_owner_frame(&app, || {}, || dispatch_action(&app, dispatch));
+                assert!(applied);
+                let next = plan(&app.borrow(), Some(&published), walk.unwrap()).unwrap();
+                assert_eq!(next.focus, Some(id));
+                published = next.publish(&app, true, |_, _, _| true).unwrap();
+            }
+            assert_eq!(calls.get(), total);
+        }
+    }
+
+    #[test]
+    fn progress_uses_clipped_bounds_and_cannot_take_checkbox_focus() {
+        use mikui_core::components::{Checkbox, Progress, ScrollArea, View};
+        let core = Mikui::new().child(
+            View::new()
+                .class("w-64 h-48")
+                .child(
+                    ScrollArea::new()
+                        .class("w-48 h-10")
+                        .child(
+                            Progress::new("Upload")
+                                .value(1.125)
+                                .max(7.5)
+                                .class("w-16 h-16 shrink-0"),
+                        )
+                        .child(Progress::new("Clipped").class("w-16 h-16 shrink-0")),
+                )
+                .child(Progress::new("Sync").disabled(true))
+                .child(Checkbox::new().checked(true)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let plan = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [group, upload, sync, checkbox] = plan.nodes.as_slice() else {
+            panic!("unexpected tree: {:?}", plan.nodes);
+        };
+        assert_eq!(plan.values.len(), 3);
+        assert_eq!(
+            plan.values[&upload.id],
+            AccessibilityValue::Progress {
+                value: 1.125,
+                max: 7.5
+            }
+        );
+        assert_eq!(
+            plan.values[&sync.id],
+            AccessibilityValue::IndeterminateProgress
+        );
+        assert_eq!(
+            plan.values[&checkbox.id],
+            AccessibilityValue::Checkbox(Some(true))
+        );
+        assert_eq!(upload.name.as_deref(), Some("Upload"));
+        assert_eq!(upload.help.as_deref(), Some("15%"));
+        assert_eq!(sync.help.as_deref(), Some("In progress"));
+        assert!(!sync.enabled);
+        for node in [upload, sync] {
+            assert_eq!(node.parent, Some(group.id));
+            assert!(!node.focusable && !node.pressable);
+        }
+        assert_eq!(upload.bounds[2], 64.0);
+        assert!(upload.bounds[3] > 0.0 && upload.bounds[3] < 64.0);
+        assert!(checkbox.focusable && checkbox.pressable);
+        assert_eq!(app.borrow().focus_order().len(), 2);
     }
 
     #[test]
@@ -1088,6 +1570,88 @@ mod tests {
         assert_eq!(second.bounds[1], f64::from(viewport.origin.y));
         assert_eq!(last.name.as_deref(), Some("Third"));
         assert_eq!(last.parent, Some(menu.id));
+    }
+
+    #[test]
+    fn combobox_publishes_its_editor_and_accepts_native_focus() {
+        use mikui_core::components::{Combobox, Text, TextField};
+        let core = Mikui::new()
+            .child(Combobox::new("Fruit").item("Pear").value(0))
+            .child(Combobox::new("Locked").disabled(true))
+            .child(Text::new("Contact").variant(TextVariant::Heading2))
+            .child(TextField::new("  Joé  ").placeholder("Name"));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [field, disabled, heading, plain] = initial.nodes.as_slice() else {
+            panic!("expected two comboboxes, a heading and a plain text field")
+        };
+        assert_eq!(initial.values[&field.id], AccessibilityValue::Combobox);
+        assert_eq!(field.name.as_deref(), Some("Fruit"));
+        assert_eq!(field.help.as_deref(), Some("Pear"));
+        assert_eq!(
+            field.role,
+            AccessibilityRole::Disclosure { expanded: false }
+        );
+        assert!(field.focusable && !field.pressable);
+        assert!(!disabled.enabled && !disabled.focusable);
+        assert_eq!(initial.values[&heading.id], AccessibilityValue::Heading(2));
+        assert!(!heading.focusable && !heading.pressable);
+        assert_eq!(
+            initial.values[&plain.id],
+            AccessibilityValue::TextField("  Joé  ".into())
+        );
+        let id = app.borrow().focus_order()[0];
+        let focus = |plan: &Plan, target| {
+            let action =
+                plan.published
+                    .resolve_action(&app.borrow(), target, AccessibilityAction::Focus);
+            assert!(dispatch_action(&app, action));
+        };
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                focus(&initial, field.id);
+                assert!(app.borrow_mut().open_combobox(id));
+            },
+        );
+        let open = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();
+        assert_eq!(open.focus, Some(field.id));
+        assert_eq!(open.values[&heading.id], AccessibilityValue::Heading(2));
+        assert!(open
+            .published
+            .resolve_action(&app.borrow(), heading.id, AccessibilityAction::Focus)
+            .is_none());
+        assert_eq!(
+            open.nodes[0].role,
+            AccessibilityRole::Disclosure { expanded: true }
+        );
+        assert_eq!(
+            app.borrow()
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(id)
+        );
+
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || focus(&open, plain.id));
+        let moved = plan(&app.borrow(), Some(&open.published), walk.unwrap()).unwrap();
+        assert_eq!(moved.focus, Some(plain.id));
+        assert_eq!(moved.values, initial.values);
+        assert_eq!(
+            moved.nodes[0].role,
+            AccessibilityRole::Disclosure { expanded: false }
+        );
+        assert_eq!(
+            app.borrow().text_field_ime_target().unwrap().0,
+            app.borrow().focus_order()[1]
+        );
     }
 
     #[test]

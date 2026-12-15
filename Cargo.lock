@@ -238,6 +238,7 @@ dependencies = [
  "mikui-wgpu",
  "pollster",
  "raw-window-handle",
+ "showcase-common",
  "wgpu",
 ]
 
@@ -1727,7 +1728,9 @@ dependencies = [
 name = "components"
 version = "0.10.0"
 dependencies = [
+ "mikui-a11y",
  "mikui-core",
+ "mikui-native",
  "mikui-runtime",
  "mikui-wgpu",
  "shadcn-parity",
@@ -2635,6 +2638,7 @@ dependencies = [
  "bytemuck",
  "gilrs",
  "mikui-core",
+ "mikui-native",
  "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",

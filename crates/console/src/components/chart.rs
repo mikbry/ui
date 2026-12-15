@@ -63,8 +63,10 @@ mod tests {
         let chart = ChartModel {
             title: "Signed".into(),
             kind: ChartKind::Bar,
+            curve: Default::default(),
             data,
             selected: 2,
+            nonpositive_bar_color: None,
         };
         for width in [0, 1, 2, 6, 9, 16, 24, 40, usize::MAX] {
             let text = series_row(&chart, 0, width);
