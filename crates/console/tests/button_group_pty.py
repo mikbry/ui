@@ -12,14 +12,14 @@ def button_group(session):
     session.expect("GitHub")
     # Fit the Spinner card and wide actions, but keep narrow Schedule on page two.
     rows = 62
-    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "Loading...", "Saving changes...",
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "Loading...", "Saving changes...",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # Tab leaves the Menubar for Data Table. Pass Kbd and six individual buttons.
-    os.write(session.master, down + b"\t" + down * 8)
+    # Tab leaves the Menubar for Data Table. Pass Kbd, Item and six individual buttons.
+    os.write(session.master, down + b"\t" + down * 9)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):

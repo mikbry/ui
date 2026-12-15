@@ -57,6 +57,7 @@ pub mod disclosure;
 pub mod hover_card;
 pub mod image;
 pub mod input_otp;
+pub mod item;
 pub mod kbd;
 pub mod label;
 pub mod menu_list;
@@ -139,6 +140,7 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use image::*;
 pub use input_otp::*;
+pub use item::*;
 pub use kbd::{Kbd, KbdGroup};
 pub use label::*;
 pub use menu_list::*;
@@ -250,6 +252,8 @@ impl LoweringRegistry {
         reg.register::<SegmentedSelect>();
         reg.register::<RadioGroup>();
         reg.register::<Separator>();
+        reg.register::<Item>();
+        reg.register::<ItemGroup>();
         reg.register::<Textarea>();
         reg.register::<Tabs>();
         reg.register::<Select>();

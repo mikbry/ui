@@ -1,5 +1,6 @@
 mod combobox;
 mod data_table;
+mod item;
 mod kbd;
 mod navigation_menu;
 mod resizable;
@@ -23,6 +24,7 @@ fn data_display() -> Card {
         .child(Text::new("Data display").variant(TextVariant::Heading2))
         .child(launcher("Data Table", data_table::preview))
         .child(launcher("Kbd", kbd::preview))
+        .child(launcher("Item", item::preview))
 }
 
 fn main() -> std::io::Result<()> {
@@ -31,6 +33,7 @@ fn main() -> std::io::Result<()> {
         match arg.as_str() {
             "--combobox" => return combobox::run(&args),
             "--data-table" => return data_table::run(),
+            "--item" => return item::run(),
             "--kbd" => return kbd::run(),
             "--navigation-menu" => return navigation_menu::run(),
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
