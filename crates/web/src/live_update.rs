@@ -1129,6 +1129,12 @@ impl DomMount {
             .collect();
         let element = self.dom.targets.borrow().nodes[&child].clone();
         let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
+        // Controls keep association lists such as aria-describedby by element
+        // id. Capture the retiring ids and the nearest Field before removal.
+        let retiring = element_ids(&element)?;
+        let field = parent_element
+            .closest("[data-slot=field]")
+            .map_err(DomUpdateError::Dom)?;
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
         parent_element
             .remove_child(&element)
@@ -1146,6 +1152,11 @@ impl DomMount {
         drop(tree);
         crate::render::dispose_windowed_collections(&element);
         drop(keep_actions);
+        // The tree and bindings are settled. Drop references to ids that left
+        // the document while keeping help and other surviving references.
+        if let Some(field) = field {
+            drop_retired_references(&field, &retiring)?;
+        }
         Ok(())
     }
 
@@ -1517,6 +1528,61 @@ impl DomBindings {
     }
 }
 
+/// Non-empty ids on an element and its descendants.
+fn element_ids(element: &Element) -> Result<Vec<String>, DomUpdateError> {
+    let mut ids = Vec::new();
+    if !element.id().is_empty() {
+        ids.push(element.id());
+    }
+    let tagged = element
+        .query_selector_all("[id]")
+        .map_err(DomUpdateError::Dom)?;
+    for at in 0..tagged.length() {
+        if let Some(node) = tagged.get(at) {
+            if let Ok(tagged) = node.dyn_into::<Element>() {
+                ids.push(tagged.id());
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Remove retired ids from every `aria-describedby` inside `scope`. Surviving
+/// ids keep their order. A list that becomes empty drops the attribute.
+fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), DomUpdateError> {
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let referrers = scope
+        .query_selector_all("[aria-describedby]")
+        .map_err(DomUpdateError::Dom)?;
+    for at in 0..referrers.length() {
+        let Some(Ok(referrer)) = referrers.get(at).map(|node| node.dyn_into::<Element>()) else {
+            continue;
+        };
+        let current = referrer
+            .get_attribute("aria-describedby")
+            .unwrap_or_default();
+        let kept: Vec<_> = current
+            .split_whitespace()
+            .filter(|token| !retired.iter().any(|id| id == token))
+            .collect();
+        if kept.len() == current.split_whitespace().count() {
+            continue;
+        }
+        if kept.is_empty() {
+            referrer
+                .remove_attribute("aria-describedby")
+                .map_err(DomUpdateError::Dom)?;
+        } else {
+            referrer
+                .set_attribute("aria-describedby", &kept.join(" "))
+                .map_err(DomUpdateError::Dom)?;
+        }
+    }
+    Ok(())
+}
+
 fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
     let mut pending = vec![(root, 1)];
     let mut count = 0;
@@ -1551,6 +1617,11 @@ fn copy_insertion(
 ) -> NodeId {
     let node = source.get(id).expect("validated insertion");
     let new_id = target.push_view_unchecked(parent, node.class.clone());
+    // Local direction lives in the arena, not in the cloned node. Copy it
+    // while the slot is still a View, so inserted scopes keep their override.
+    if let Some(direction) = source.local_direction(id) {
+        target.set_direction(new_id, Some(direction));
+    }
     let mut copied = node.clone();
     copied.id = new_id;
     copied.parent = Some(parent);

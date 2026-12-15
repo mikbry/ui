@@ -39,8 +39,22 @@ def paged_showcase(session):
         os.write(session.master, keys)
         session.expect(*wanted, absent=absent)
 
-    send(page_down, "[ Item ]", "[ Typography ]", "Loading...", "Saving changes...")
-    send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
+    # The Field card (Profile) now sits between Typography and Spinner, so
+    # the number of pages before Spinner depends on its height. Page forward
+    # until each target appears instead of fixing the page count.
+    def page_until(*wanted, absent=()):
+        for _ in range(12):
+            if all(text in session.text for text in wanted) and not any(
+                    text in session.text for text in absent):
+                return
+            previous = session.text
+            send(page_down)
+            assert session.text != previous, session.text
+        raise AssertionError((wanted, session.text))
+
+    send(page_down, "[ Item ]", "[ Typography ]")
+    page_until("Loading...", "Saving changes...")
+    page_until("No results", "No projects", absent=("[ New project ]", "[ Import ]"))
     send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
     send(b"\r" + down + b" ", "Personal workspace")
     send(page_down, "[ Primary ]", "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))

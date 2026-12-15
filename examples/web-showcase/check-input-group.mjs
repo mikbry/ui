@@ -58,7 +58,7 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   const entry = `document.querySelector('#navigation-menu-example a[href="#project-name"]')`;
   await evaluate(`${entry}.closest('.mikui-navigation-item').querySelector('button').focus()`);
   await key('Enter');
-  for (let i = 0; i < 5; i++) await key('Tab');
+  for (let i = 0; i < 6; i++) await key('Tab');
   assert(await evaluate(`document.activeElement === ${entry}`));
   await key('Enter');
   assert.equal(await active(), field);
