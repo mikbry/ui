@@ -31,6 +31,8 @@ export async function checkHoverCard({ evaluate, send, origin }) {
     `);
     await key('Enter', 13);
     for (let i = 0; i < 4; i++) await key('Tab', 9);
+    assert(await evaluate('document.activeElement.hash === "#item-preview"'));
+    await key('Tab', 9);
     assert(await evaluate('document.activeElement === link'));
     await key('Enter', 13);
     assert(await evaluate('location.hash === link.hash && document.activeElement === section'));

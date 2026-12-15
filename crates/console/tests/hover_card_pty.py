@@ -22,14 +22,21 @@ def direct_hover_card(session):
 
 def grouped_hover_card(session):
     session.expect("GitHub")
-    session.resize(100, 26, "[File]", "Data display", "[ Hover Card ]")
+    session.resize(100, 26, "[File]", "Data display", "[ Item ]", "[ Hover Card ]")
     os.write(session.master, b"\x1b[B")
     session.expect("[> File]")
-    os.write(session.master, b"\t\x1b[B\x1b[B\r")
+    os.write(session.master, b"\t" + b"\x1b[B" * 3 + b"\r")
     exercise(session)
     session.resize(100, 26, "> @nextjs")
     os.write(session.master, b"\x1b")
     session.expect("Data display", "[ Hover Card ]", absent=("Creators of", "The React Framework"))
+    # Esc restores the Hover Card launcher. Move back one to open Item.
+    os.write(session.master, b"\x1b[A\r")
+    session.expect("Project files", "> [Open]", "No actions yet")
+    os.write(session.master, b"\r")
+    session.expect("Open (1)", absent=("The React Framework",))
+    os.write(session.master, b"\x1b")
+    session.expect("Data display", "[ Item ]", absent=("Project files",))
     session.finish(focus_reporting=False)
 
 

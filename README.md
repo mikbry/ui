@@ -372,6 +372,7 @@ cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
+cargo run -p components -- item
 cargo run -p components -- hover-card
 cargo run -p components -- toast
 cargo run -p components -- --list
@@ -379,8 +380,9 @@ cargo run -p components -- --check button
 cargo run -p components -- --check combobox
 ```
 
-The left sidebar switches the preview. Use `--check` to validate a selection
-without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+The menu switches the preview. It moves above the preview below 640 logical
+pixels, or below 768 for Item. Both panes scroll independently. Use `--check`
+to validate a selection without a window or GPU.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
@@ -391,24 +393,24 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 
-Open **Data display → Data Table** with Enter. Press Esc to return to the
-showcase. The `--data-table` shortcut opens the same preview directly.
-Choose **Data display → Kbd** for [keyboard labels](examples/shadcn-parity/README.md#kbd-recipe)
-or use `--kbd`.
-Choose **Data display → Hover Card** or use `--hover-card`. Up, Down and
-Tab switch the selected profile and its preview immediately. Esc returns
-to the catalogue or exits the direct preview.
+Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe),
+[**Item**](examples/shadcn-parity/README.md#item-recipe) or [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe)
+and press Enter. In Hover Card, Up, Down and Tab switch profiles.
+Press Esc to return to the showcase. Each preview also has a shortcut.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --kbd
+cargo run -p console-showcase --bin console-showcase -- --item
+cargo run -p console-showcase --bin console-showcase -- --hover-card
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
 The [web showcase](examples/web-showcase/README.md) lists Data Table,
-Kbd and [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe)
+Kbd, Item and [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe)
 under **Components**.
 
 ```bash
