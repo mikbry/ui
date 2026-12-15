@@ -10,6 +10,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
+| `--direction` | Compare LTR and RTL order actions with a nested LTR invoice number |
 | `--input-group` | Edit a project name or message and activate Check or Send |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
@@ -70,7 +71,7 @@ become read-only labels.
 
 ## Terminal checks
 
-To check the grouped catalogue and all twelve selectors on a Unix host, run
+To check the grouped catalogue and all thirteen selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
@@ -78,6 +79,7 @@ python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcas
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/direction_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase

@@ -110,6 +110,12 @@
         import init, { set_resizable_preview_visible, set_toast_preview, show_toast } from './pkg/web_showcase.js';
         
         async function run() {
+            if (new URLSearchParams(location.search).get('component') === 'direction') {
+                const preview = document.createElement('main');
+                preview.id = 'direction-example';
+                document.body.replaceChildren(preview);
+                return init();
+            }
             await init();
             // The browser can resolve the fragment before Wasm mounts the editor.
             if (location.hash === '#project-name') {

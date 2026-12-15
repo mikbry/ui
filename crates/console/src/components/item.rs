@@ -26,7 +26,7 @@ pub(super) fn push_text(
                     end = space;
                 }
             }
-            layout.push(style.apply(kind(rest[..end].trim_end().into())));
+            layout.push(style.apply(kind(style.align_start(rest[..end].trim_end(), width))));
             rest = rest[end..].trim_start();
         }
     }

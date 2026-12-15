@@ -92,3 +92,25 @@ fn narrower_terminal_and_hidden_frame_do_not_keep_stale_geometry() {
         assert!(selectables.is_empty());
     }
 }
+
+#[test]
+fn rtl_text_aligns_to_the_twenty_column_frame_on_an_eighty_column_terminal() {
+    use mikui_runtime::Direction::{Ltr, Rtl};
+    let app = Mikui::new().child(
+        View::new().direction(Rtl).class("max-w-40").child(
+            AspectRatio::new()
+                .child(Text::new("界 12"))
+                .child(View::new().direction(Ltr).child(Text::new("INV"))),
+        ),
+    );
+    let mut lines = Vec::new();
+    walk_tree_with_width(
+        app.tree(),
+        &mut lines,
+        &mut Vec::new(),
+        ScrollWindow::default(),
+        80,
+    );
+    assert_eq!(lines[0], Line::Body(format!("{}界 12", " ".repeat(15))));
+    assert_eq!(lines[2], Line::Body(format!("INV{}", " ".repeat(17))));
+}

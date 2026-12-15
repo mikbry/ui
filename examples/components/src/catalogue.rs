@@ -105,6 +105,11 @@ static GROUPS: &[Group] = &[
         name: "Layout",
         entries: &[
             recipe!("card", "Card", card),
+            Entry {
+                id: "direction",
+                label: "Direction",
+                preview: Preview::Recipe(showcase_common::direction_preview),
+            },
             recipe!("scroll-area", "Scroll Area", scroll_area),
             recipe!("separator", "Separator", separators),
             Entry {
@@ -941,6 +946,76 @@ mod tests {
                 t.style.font_size_px == 14. && t.rect.origin.y > 0. &&
                 t.rect.origin.y + t.rect.size.height <= 480.
         )));
+    }
+
+    #[test]
+    fn direction_preview_mirrors_hits_without_changing_focus_or_callbacks() {
+        use mikui_core::layout::Direction;
+        use mikui_wgpu::{Primitive, TextAlign};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1000, 800, 1.0);
+        catalogue
+            .select(&mut app, find("direction").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        let controls = |app: &WgpuApp| {
+            let core = core.borrow();
+            let mut seen = HashSet::new();
+            app.hit_test_entries()
+                .iter()
+                .filter(|hit| seen.insert(hit.node))
+                .filter_map(|hit| {
+                    let NodeKind::Button(button) = &core.tree().get(hit.node)?.kind else {
+                        return None;
+                    };
+                    matches!(button.label.as_str(), "Edit order" | "Confirm").then_some((
+                        hit.node,
+                        hit.action,
+                        hit.rect.center(),
+                    ))
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = controls(&app);
+        let [edit, confirm, rtl_edit, rtl_confirm] = before[..] else {
+            panic!("two action rows")
+        };
+        assert!(edit.2.x < confirm.2.x && rtl_edit.2.x > rtl_confirm.2.x);
+        assert!(rtl_edit.1.is_some() && rtl_edit.1 != rtl_confirm.1);
+        let hit = hit_test(app.hit_test_entries(), rtl_edit.2).unwrap();
+        assert_eq!((hit.node, hit.action), (rtl_edit.0, rtl_edit.1));
+        let heading = |app: &WgpuApp| {
+            app.scene().primitives.iter().find_map(|p| match p {
+                Primitive::Text(t) if t.content.contains("طلب") => Some(t.style.align),
+                _ => None,
+            })
+        };
+        assert_eq!(heading(&app), Some(TextAlign::End));
+        assert!(app.focus_node(rtl_edit.0));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node(), Some(rtl_confirm.0));
+        assert!(app.apply_tab_press(true));
+        {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let row = tree.get(rtl_edit.0).unwrap().parent.unwrap();
+            let scope = tree.get(row).unwrap().parent.unwrap();
+            assert!(tree.set_direction(scope, Some(Direction::Ltr)));
+        }
+        assert!(app.update_frame());
+        assert_eq!(heading(&app), Some(TextAlign::Start));
+        assert_eq!(app.focused_node(), Some(rtl_edit.0));
+        let after = controls(&app);
+        assert!(after[2].2.x < after[3].2.x);
+        for (i, (node, action, point)) in after.iter().enumerate() {
+            assert_eq!((*node, *action), (before[i].0, before[i].1));
+            assert_eq!(
+                hit_test(app.hit_test_entries(), *point).unwrap().node,
+                *node
+            );
+        }
     }
 
     fn select_from_sidebar(id: &str) -> WgpuApp {
