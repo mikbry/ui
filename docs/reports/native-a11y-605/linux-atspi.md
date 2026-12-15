@@ -212,15 +212,19 @@ cannot honestly have: `onNameChanged` and `isPresentableTextChangedEventForLocus
 require the object (or its parent) to be the locus of focus, and text-changed
 events from a `label` role are ignored outright; `onShowingChanged` speaks only
 `notification` roles, which would change the control's role and duplicate the
-`Announcement` in a newer Orca. Moving focus to the label would steal it. So no
-event or role projection that is both standard and free of duplicates exists for
-Orca 43, and the bridge keeps emitting the single `Announcement` after the name
+`Announcement` in a newer Orca. Moving focus to the label would steal it. In the packaged Orca 43.1 default script no route
+was found that avoids both a role or focus change and duplicate speech in a newer
+Orca; this is a reading of that one script, not a claim about every possible
+projection. The bridge keeps emitting the single `Announcement` after the name
 change. `linux-atspi-live.py` records three observations separately (system
 AT-SPI event, Orca's debug log, Orca's `SPEECH OUTPUT:` lines). Use
 `--expect silence` to document the Orca 43 gap and `--expect speech` as the
 acceptance check on an Orca that handles `Announcement`. Audible output stays
-unexamined. Live-region speech remains open until that check passes on an
-allocated exact head with a newer Orca.
+unexamined. The Debian 12 / Orca 43.1 result above is the measured one. A replay on
+Debian 13 with Orca 48.1, whose default script registers `object:announcement`
+in upstream source, is prospective and has not been run. Live-region speech
+remains open until `--expect speech` passes on an allocated exact head with
+such an Orca.
 
 Screen coordinates stay `INT32_MIN`. Wayland offers a client no global
 origin, and moving the window in Sway changed the compositor's rectangle
