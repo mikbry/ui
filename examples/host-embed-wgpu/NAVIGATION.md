@@ -598,6 +598,17 @@ use gilrs, including its device-specific mappings.
   A failure consumes one slot. Only reaching the recorded tail completes
   reconciliation. Another focus transition fences the entire outstanding
   queue. Repeated active callbacks leave the boundary alone.
+* The FIFO holds at most 256 entries, four full turns. When full, a callback
+  applies exactly one oldest entry to device state without navigating. It
+  appends the incoming entry and marks the entire retained queue through
+  that entry for reconciliation. Each subsequent overflow moves the boundary
+  forward. This deliberately discards navigation from the overloaded burst,
+  including any queued confirmation, without discarding releases or device
+  changes. No callback drains the queue or touches the HUD or AX.
+* Once overflow stops, the owner reaches the last marked entry in at most
+  four turns unless another focus change moves the boundary. Samples appended
+  after that mark can navigate in order once the owner reaches them. A held
+  control still needs a new edge. No second queue or replay is needed.
 * All samples update held state in delivery order. The prefix cannot navigate.
   A value delivered later must also have an original `IOHIDValueGetTimeStamp`
   strictly after activation. IOHID supplies OS AbsoluteTime, the same native
@@ -606,9 +617,12 @@ use gilrs, including its device-specific mappings.
   state only. The guarantee covers values as timestamped by the HID source.
 * Device matching establishes ownership. A duplicate match preserves held
   controls. Removal clears only that device and blocks input until the next
-  match. A held button needs release, and a held stick or hat needs neutral
-  or a reversal. The host signals `wake_for_retry` for a nonempty tail even
-  if drawing is skipped. That wake does not itself request AX publication.
+  match. The host tracks at most 256 simultaneous devices. If full, it
+  ignores additional matches and their input until a new match arrives with
+  space available. A held button needs release, and a held stick or hat
+  needs neutral or a reversal. The host signals `wake_for_retry` for a
+  nonempty tail even if drawing is skipped. That wake does not itself
+  request AX publication.
 
 This example recognizes gilrs's standard macOS native codes for Start, East,
 South and vertical D-pad buttons, Generic Desktop D-pad Up/Down, four- and

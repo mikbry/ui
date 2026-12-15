@@ -1,9 +1,8 @@
 //! IOHID on the AppKit run loop. gilrs-core 0.6.8 hides its receiver and
 //! returns the same None for a failed open/removal as for an empty FIFO.
 //! Own that FIFO here so focus changes can mark its tail synchronously.
-use super::{Button, Input, Queue, Sample};
+use super::{Buffer, Button, Input, Queue, Sample};
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
 use std::rc::Rc;
@@ -132,8 +131,8 @@ impl Drop for Source {
 // SAFETY: Source owns the callback context. No queue borrow spans an
 // AppKit call. Only numeric identities and copied values leave a callback.
 unsafe fn push(ctx: Object, sample: Option<Sample>) {
-    let queue = &*ctx.cast::<RefCell<VecDeque<Option<Sample>>>>();
-    queue.borrow_mut().push_back(sample);
+    let queue = &*ctx.cast::<RefCell<Buffer>>();
+    queue.borrow_mut().push(sample);
 }
 
 unsafe extern "C" fn connected(ctx: Object, result: i32, _: Object, device: Object) {
@@ -232,6 +231,7 @@ fn decode(page: u32, usage: u32, value: isize, min: isize, max: isize) -> Option
 
 #[cfg(test)]
 mod tests {
+    use super::super::CAPACITY;
     use super::*;
     use Input::*;
 
@@ -249,7 +249,7 @@ mod tests {
             value(ctx, -1, device, null);
             disconnected(ctx, 0, null, device);
         }
-        let mut events = queue.borrow_mut();
+        let events = &mut queue.borrow_mut().pending;
         let first = events.pop_front().unwrap().unwrap();
         assert_eq!(first.input, Connected);
         assert!(events.pop_front().unwrap().is_none());
@@ -286,5 +286,28 @@ mod tests {
         assert_eq!(decode(1, 0x39, 1, 1, 8), Some(Hat(1.0)));
         assert_eq!(decode(1, 0x39, 2, 0, 3), Some(Hat(-1.0)));
         assert_eq!(decode(1, 0x39, 8, 0, 7), Some(Hat(0.0)));
+    }
+
+    #[test]
+    fn native_producer_bounds_sustained_overload() {
+        let queue = Queue::default();
+        let ctx = Rc::as_ptr(&queue).cast();
+        // SAFETY: Same context and enqueue path as the real callbacks.
+        unsafe {
+            for _ in 0..1_000_001 {
+                push(
+                    ctx,
+                    Some(Sample {
+                        id: 1,
+                        input: Press(Button::South),
+                        ticks: 42,
+                    }),
+                );
+            }
+        }
+        let buffer = queue.borrow();
+        assert_eq!(buffer.pending.len(), CAPACITY);
+        assert_eq!(buffer.pending.capacity(), CAPACITY);
+        assert_eq!(buffer.remaining, CAPACITY);
     }
 }
