@@ -2,7 +2,7 @@
 //! that would silently fill in a new required field.
 
 use mikui_a11y::native::{NativeAction, NativeNode, NativeNodeId};
-use mikui_a11y::{aria_attributes, aria_attributes_for_semantics, AccessNode};
+use mikui_a11y::{aria_attributes, aria_attributes_for_semantics, AccessNode, AriaAttributes};
 use mikui_layout::Rect;
 use mikui_runtime::{AccessAction, AccessRole, AccessSemantics, AppTree, ButtonVariant};
 use serde_json::json;
@@ -59,6 +59,17 @@ fn existing_struct_literals_and_button_wire_format_still_work() {
     assert_eq!(
         aria_attributes(&node),
         aria_attributes_for_semantics(&semantics)
+    );
+    let aria = AriaAttributes {
+        role: Some("button"),
+        label: Some("Save".into()),
+        disabled: None,
+        tabindex: Some(0),
+    };
+    assert_eq!(aria_attributes(&node), aria);
+    assert_eq!(
+        aria.attribute_pairs_for_role(node.role),
+        aria.attribute_pairs()
     );
     assert_eq!(native.role, AccessRole::Button);
 }

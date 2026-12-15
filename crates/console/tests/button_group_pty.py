@@ -11,8 +11,8 @@ from retained_toast_pty import check_modes
 def button_group(session):
     session.expect("GitHub")
     # Fit the wide actions, but keep narrow Send and Schedule on page two.
-    rows = 94
-    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
+    rows = 95
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Typography ]",
                    "Choose a fruit", "Loading...", "Saving changes...",
                    "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
@@ -20,8 +20,8 @@ def button_group(session):
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # Tab leaves the Menubar for Data Table. Pass Kbd, Item and Fruit to reach Delivery.
-    os.write(session.master, down + b"\t" + down * 4 + b"\x1b[D")
+    # Tab leaves the Menubar for Data Table. Pass Kbd, Item, Typography and Fruit to reach Delivery.
+    os.write(session.master, down + b"\t" + down * 5 + b"\x1b[D")
     session.expect("Standard", "Europe (disabled)")
     # Disabled Region is skipped. Pass both Empty actions and six individual buttons to reach Undo.
     os.write(session.master, down * 9)

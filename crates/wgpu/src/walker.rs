@@ -5771,6 +5771,8 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
     if let Some(size) = style.text_size {
         return match size {
             mikui_runtime::style::TextSize::Sm => 14.0,
+            mikui_runtime::style::TextSize::Lg => 18.0,
+            mikui_runtime::style::TextSize::Xl3 => 30.0,
             mikui_runtime::style::TextSize::Xl => 20.0,
             mikui_runtime::style::TextSize::Xl2 => 24.0,
             mikui_runtime::style::TextSize::Xl4 => 36.0,
@@ -5782,6 +5784,7 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
         TextVariant::Heading1 => 32.0,
         TextVariant::Heading2 => 24.0,
         TextVariant::Heading3 => 20.0,
+        TextVariant::Heading4 => 18.0,
         TextVariant::Body | TextVariant::Code => 16.0,
         TextVariant::Caption | TextVariant::Label => 14.0,
         _ => 16.0,
@@ -5815,9 +5818,7 @@ pub(crate) fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle)
 #[allow(dead_code)]
 fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
     match v {
-        TextVariant::Heading1 | TextVariant::Heading2 | TextVariant::Heading3 => {
-            ThemeTextVariant::Heading
-        }
+        variant if variant.heading_level().is_some() => ThemeTextVariant::Heading,
         TextVariant::Caption | TextVariant::Label => ThemeTextVariant::Muted,
         TextVariant::Body | TextVariant::Code => ThemeTextVariant::Body,
         _ => ThemeTextVariant::Body,

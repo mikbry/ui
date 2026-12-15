@@ -16,11 +16,12 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
+| `--typography` | Read the document under **Data display → Typography** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
 
 ## Native Select
 
-In the grouped catalogue, move down past **Data display → Item** to **Fruit**.
+In the grouped catalogue, move down past **Data display → Typography** to **Fruit**.
 For the same controls in a separate preview, run
 
 ```sh
@@ -82,4 +83,5 @@ python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-show
 python3 -B crates/console/tests/resizable_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/sidebar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/typography_pty.py target/debug/console-showcase
 ```

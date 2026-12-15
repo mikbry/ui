@@ -57,10 +57,17 @@ export async function checkItem({ evaluate, send, origin }) {
     rows.every(r => r.role === 'listitem' && !r.hasAttribute('tabindex')) &&
     host.querySelectorAll('[data-slot=item-separator][role=none]').length === 2 &&
     buttons[1].disabled && !rows[1].querySelector('button, [tabindex]')`));
+  // Typography also renders a three-entry list. Inspect the exact Item list.
+  const { root } = await send('DOM.getDocument');
+  const { nodeId } = await send('DOM.querySelector', {
+    nodeId: root.nodeId, selector: '#item-preview [role=list]',
+  });
+  const { node } = await send('DOM.describeNode', { nodeId });
   const { nodes } = await send('Accessibility.getFullAXTree');
-  const list = nodes.find(n => n.role.value === 'list' &&
-    n.childIds.filter(id => nodes.some(c => c.nodeId === id && c.role.value === 'listitem')).length === 3);
-  assert(list, 'three list items in the accessibility tree');
+  const list = nodes.find(n => n.backendDOMNodeId === node.backendNodeId);
+  assert.equal(list?.role.value, 'list');
+  assert.equal(list.childIds.filter(id => nodes.some(c =>
+    c.nodeId === id && c.role.value === 'listitem')).length, 3);
   const ids = new Set([list.nodeId]);
   for (const id of ids) {
     for (const child of nodes.find(n => n.nodeId === id).childIds ?? []) ids.add(child);
