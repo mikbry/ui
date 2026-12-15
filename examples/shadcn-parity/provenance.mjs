@@ -31,6 +31,49 @@ export const BUNDLE_FILES = [
   'fonts/lato/Lato-Bold.ttf',
 ];
 
+/**
+ * #276: opt-in reference font modes for the shadcn pane. `lato` is the labelled
+ * same-font normalization (the default diagnostic); `geist` is the pin-faithful
+ * Latin face, whose bytes are pinned here and checked before a run.
+ */
+export const REFERENCE_FONTS = {
+  lato: { family: 'Lato', label: 'normalized-lato', files: {} },
+  geist: {
+    family: 'Geist',
+    label: 'pin-faithful-latin',
+    release: 'vercel/geist-font v1.10.0',
+    css: 'fonts/geist/geist.css',
+    files: {
+      'fonts/geist/Geist-Regular.woff2': '67134cb0365180315035d6495c16472aba5131a1199d45f3a269145212bf046e',
+      'fonts/geist/Geist-Medium.woff2': 'da21ed62b9e20289afbd1431aed040f7235a77bb06e1b17a52664dc696280439',
+      'fonts/geist/Geist-SemiBold.woff2': '8f6d7e7ed5edd4ef2d58ca0cfa78f028da3a1ae2f401e5a6654bcb5cd3e50adb',
+      'fonts/geist/Geist-Bold.woff2': '057975b0aee7fd4a336bd7369d628d4a01d09fb2fc29e6c272f3fa06734229b6',
+    },
+  },
+};
+
+/** Hash the staged reference font files; `ok` only when every pinned byte matches (no silent substitution). */
+export function referenceFontIdentity(dir = here, mode = 'lato') {
+  const spec = REFERENCE_FONTS[mode];
+  if (!spec) return { mode, ok: false, problems: [`unknown reference font mode ${JSON.stringify(mode)}`], files: {} };
+  const files = {};
+  const problems = [];
+  const cssPath = spec.css ? join(dir, spec.css) : null;
+  if (cssPath) {
+    if (existsSync(cssPath)) files[spec.css] = sha256(readFileSync(cssPath));
+    else problems.push(`${spec.css} is missing`);
+  }
+  for (const [name, expected] of Object.entries(spec.files)) {
+    const file = join(dir, name);
+    if (!existsSync(file)) problems.push(`${name} is missing`);
+    else {
+      files[name] = sha256(readFileSync(file));
+      if (files[name] !== expected) problems.push(`${name} differs from the pinned bytes`);
+    }
+  }
+  return { mode, family: spec.family, label: spec.label, release: spec.release ?? null, ok: problems.length === 0, problems, files };
+}
+
 /** Workspace inputs that change what a build produces without touching `crates/`. */
 export const WORKSPACE_FILES = [
   'Cargo.toml',

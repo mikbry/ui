@@ -413,8 +413,8 @@ export function stateOf(target, focusMode) {
  * `unverified`, never omitted. Raw per-combo captures stay out of this
  * file; it is a summary meant for CI artifacts and the Catalogue app.
  */
-export function buildResult({ run = null, scopeContext = {}, scenarioKnownGaps = {}, scenarios = null, themes = null, valueScopes = {}, reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
-  const font = fontBlock(reports, fontReports, targets);
+export function buildResult({ referenceFont = 'lato', run = null, scopeContext = {}, scenarioKnownGaps = {}, scenarios = null, themes = null, valueScopes = {}, reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
+  const font = { ...fontBlock(reports, fontReports, targets, referenceFont), referenceFont };
   const rows = [];
   // A target that selects the very same nodes as an always-present one (the
   // focus ring on the first group) would otherwise emit identical idle rows
@@ -597,11 +597,12 @@ export function captureFileName(component, side, job) {
  * theme, viewport and state; `compared` is always false (the images are
  * captured for viewing, no pixel diff is made).
  */
-export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, observed = {} }) {
+export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, observed = {}, referenceFont = null }) {
+  const shadcnFamily = referenceFont?.mode === 'geist' ? 'Geist' : 'Lato';
   const manifest = {
     schema: 'mikui-parity-captures/1',
     component,
-    reference,
+    reference: referenceFont ? { ...reference, font: referenceFont } : reference,
     command,
     candidate,
     compared: false,
@@ -624,7 +625,7 @@ export function buildCaptureManifest({ component, jobs, reference, command, cand
         mikui: digests[captureFileName(component, 'mikui', job)] ?? null,
       },
       font: {
-        shadcn: fontFromObserved(observed[`shadcn:${captureFileName(component, 'shadcn', job)}`]),
+        shadcn: fontFromObserved(observed[`shadcn:${captureFileName(component, 'shadcn', job)}`], shadcnFamily),
         mikui: fontFromObserved(observed[`mikui:${captureFileName(component, 'mikui', job)}`]),
       },
     })),
@@ -637,7 +638,7 @@ export function buildCaptureManifest({ component, jobs, reference, command, cand
     const values = new Set(all.map((f) => f.normalized));
     return { family: all[0].family, normalized: values.size === 1 ? all[0].normalized : null, mixed: values.size > 1, source: 'per-capture page observation (document.fonts and computed editor font-family)' };
   };
-  manifest.font = { shadcn: aggregate('shadcn'), mikui: aggregate('mikui') };
+  manifest.font = { shadcn: aggregate('shadcn'), mikui: aggregate('mikui'), mode: shadcnFamily === 'Geist' ? 'pin-faithful-latin' : 'normalized-lato' };
   return manifest;
 }
 
@@ -885,15 +886,15 @@ export function stillCurrent(stored, fresh) {
 export const FACE_STATUSES = ['unloaded', 'loading', 'loaded', 'error'];
 
 /** Lato load state from one page's `captureFonts()` report; `invalid` when malformed. */
-function latoState(info) {
+function faceState(info, family = 'Lato') {
   if (!info || typeof info !== 'object' || !Array.isArray(info.faces)) return { invalid: true };
   const ok = info.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && FACE_STATUSES.includes(x.status));
   if (!ok) return { invalid: true };
-  const lato = info.faces.filter((x) => /Lato/i.test(x.family));
+  const lato = info.faces.filter((x) => new RegExp(family, 'i').test(x.family));
   return { faces: lato, loaded: lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading') };
 }
 
-export function fontBlock(reports, fontReports = {}, targets = null) {
+export function fontBlock(reports, fontReports = {}, targets = null, referenceFont = 'lato') {
   const names = targets ? new Set(targets.map((t) => t.name)) : null;
   // The computed families of the selected targets in every measured combo and
   // scenario (not just the first one found on the page).
@@ -910,18 +911,25 @@ export function fontBlock(reports, fontReports = {}, targets = null) {
   const one = (side) => {
     const fams = families(side);
     const infos = Object.values(fontReports).map((perSide) => perSide?.[side]).filter(Boolean);
-    const states = infos.map(latoState);
+    const pinned = side === 'shadcn' && referenceFont === 'geist';
+    const want = pinned ? 'Geist' : 'Lato';
+    const states = infos.map((x) => faceState(x, want));
     const invalid = states.some((x) => x.invalid);
     const valid = states.filter((x) => !x.invalid);
     const loaded = !infos.length || invalid ? null : valid.every((x) => x.loaded);
-    const declaresLato = fams.length ? fams.every((f) => /\bLato\b/i.test(f)) : null;
+    const declaresLato = fams.length ? fams.every((f) => new RegExp(`\\b${want}\\b`, 'i').test(f)) : null;
     return {
       family: fams[0] ?? null,
       families: fams,
       mixed: fams.length > 1,
       override: infos.length ? { variable: '--font-sans', value: infos[0].override ?? null, declared: declaresLato } : null,
       loadStatus: infos.length ? { loaded, faces: valid[0]?.faces ?? null, invalid, observations: infos.length } : null,
-      normalized: declaresLato === null ? null : declaresLato && loaded === true,
+      // `normalized` means the same-font Lato diagnostic only; the pin-faithful
+      // reference face is a different font than the product's and never normalizes.
+      mode: pinned ? 'pin-faithful-latin' : 'normalized-lato',
+      expectedFamily: want,
+      pinFaithful: pinned ? (declaresLato === null ? null : declaresLato && loaded === true) : null,
+      normalized: pinned ? false : declaresLato === null ? null : declaresLato && loaded === true,
       source: fams.length ? 'computed font-family of the selected targets across every measured combo and document.fonts load status of each pane' : 'not measured',
     };
   };
@@ -978,15 +986,15 @@ export function validateCaptureManifest(manifest) {
  * group and its editor resolved the requested direction, the start addon sits
  * on the start side, and focus is where the state says. Returns problems.
  */
-export function checkShotReport(report, pair) {
+export function checkShotReport(report, pair, { expectFamily = null } = {}) {
   try {
-    return checkShotReportUnsafe(report, pair);
+    return checkShotReportUnsafe(report, pair, expectFamily);
   } catch (error) {
     return [`malformed observation: ${error.message}`];
   }
 }
 
-function checkShotReportUnsafe(report, pair) {
+function checkShotReportUnsafe(report, pair, expectFamily = null) {
   const problems = [];
   if (!report || typeof report !== 'object') return ['no shot report'];
   if (report.ready !== true) problems.push('page self-check did not pass');
@@ -1007,9 +1015,13 @@ function checkShotReportUnsafe(report, pair) {
   } else if (report.focus?.withinGroup !== false || report.focus?.editorFocused === true) {
     problems.push('focus is inside the group but the state is idle');
   }
-  const font = fontFromObserved(report);
+  const font = fontFromObserved(report, expectFamily ?? 'Lato');
   if (!font) problems.push('no computed editor font-family and well-formed font faces from this page');
-  else if (font.declaresLato && font.loaded !== true) problems.push('Lato is declared but no Lato face loaded or one failed');
+  else if (expectFamily) {
+    // The pin-faithful reference must really be that face, declared and loaded; never a fallback.
+    if (!font.declaresLato) problems.push(`expected the computed editor font-family to name ${expectFamily}, got ${font.family}`);
+    else if (font.loaded !== true) problems.push(`${expectFamily} is declared but no ${expectFamily} face loaded or one failed`);
+  } else if (font.declaresLato && font.loaded !== true) problems.push('Lato is declared but no Lato face loaded or one failed');
   return problems;
 }
 
@@ -1122,13 +1134,13 @@ export function decodePng(bytes) {
 export const safePairs = (manifest) => (Array.isArray(manifest?.pairs) ? manifest.pairs.filter((p) => p && typeof p === 'object') : []);
 
 /** A per-PNG font summary from that capture page's own observation. */
-export function fontFromObserved(report) {
+export function fontFromObserved(report, want = 'Lato') {
   const f = report?.fonts;
   const family = typeof report?.editorFamily === 'string' ? report.editorFamily.trim() : '';
   if (!family || !f || typeof f !== 'object' || !Array.isArray(f.faces)) return null;
   if (!f.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && typeof x.status === 'string')) return null;
-  const lato = f.faces.filter((x) => /Lato/i.test(x.family));
-  const declaresLato = /\bLato\b/i.test(family);
+  const lato = f.faces.filter((x) => new RegExp(want, 'i').test(x.family));
+  const declaresLato = new RegExp(`\\b${want}\\b`, 'i').test(family);
   // On-demand faces the page never needs stay `unloaded`; what matters is that
   // at least one Lato face loaded and none failed or is still loading.
   const loaded = lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading');
@@ -1155,10 +1167,11 @@ export function candidateOptionalKeys(candidate, dependentKeys, candidateTrees) 
  * #276: the command actually run, rebuilt from the parsed options so a result
  * never claims it came from a different scenario than it measured.
  */
-export function commandLine({ component = null, reportPath = null, outDir = null, themeArg = 'both', directions = [], groupWidths = [] }) {
+export function commandLine({ component = null, reportPath = null, outDir = null, themeArg = 'both', directions = [], groupWidths = [], referenceFont = 'lato' }) {
   const parts = ['node examples/shadcn-parity/compare-computed-styles.mjs'];
   if (component) parts.push(`--component ${component}`);
   if (themeArg && themeArg !== 'both') parts.push(`--theme ${themeArg}`);
+  if (referenceFont && referenceFont !== 'lato') parts.push(`--reference-font ${referenceFont}`);
   for (const d of [...new Set(directions)]) parts.push(`--direction ${d}`);
   for (const w of [...new Set(groupWidths)]) parts.push(`--group-width ${w}`);
   if (outDir) parts.push(`--out-dir ${outDir}`);

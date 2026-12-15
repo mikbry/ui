@@ -112,3 +112,9 @@ test('a run that fails before measuring replaces an older report with an incompl
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('an unknown --reference-font exits 2 before any browser work', () => {
+  const r = run('--component', 'input-group', '--reference-font', 'comic-sans');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--reference-font must be one of lato, geist/);
+});

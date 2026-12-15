@@ -994,3 +994,69 @@ test('a failed invocation leaves an explicit incomplete marker, and older output
     rm(dir, { recursive: true, force: true });
   }
 });
+
+// #276: pin-faithful Latin reference font mode (Geist v1.10.0), reference pane only.
+import { REFERENCE_FONTS, referenceFontIdentity, sha256 as sha } from './provenance.mjs';
+import { readFileSync as rf } from 'node:fs';
+import { fileURLToPath as fup } from 'node:url';
+
+test('the staged Geist files are exactly the pinned v1.10.0 bytes and a change is reported, not substituted', () => {
+  const id = referenceFontIdentity(undefined, 'geist');
+  assert.equal(id.ok, true, id.problems.join('; '));
+  assert.equal(REFERENCE_FONTS.geist.files['fonts/geist/Geist-Regular.woff2'], '67134cb0365180315035d6495c16472aba5131a1199d45f3a269145212bf046e');
+  assert.deepEqual(Object.keys(REFERENCE_FONTS.geist.files).map((f) => f.split('-')[1]), ['Regular.woff2', 'Medium.woff2', 'SemiBold.woff2', 'Bold.woff2']);
+  const dir = mkdtempSync(j(td(), 'geist-'));
+  try {
+    const bad = referenceFontIdentity(dir, 'geist');
+    assert.equal(bad.ok, false);
+    assert.ok(bad.problems.some((p) => /missing/.test(p)));
+    assert.equal(referenceFontIdentity(undefined, 'nope').ok, false);
+    assert.equal(referenceFontIdentity(undefined, 'lato').ok, true);
+  } finally {
+    rm(dir, { recursive: true, force: true });
+  }
+  const here = fup(new URL('.', import.meta.url));
+  const css = rf(j(here, 'fonts/geist/geist.css'), 'utf8');
+  for (const w of [400, 500, 600, 700]) assert.match(css, new RegExp(`font-weight: ${w};`));
+  assert.match(rf(j(here, 'fonts/geist/OFL.txt'), 'utf8'), /SIL OPEN FONT LICENSE/i);
+  // Opt-in only: the reference page loads Geist solely under ?refFont=geist, and the product page never.
+  const shadcn = rf(j(here, 'shadcn.html'), 'utf8');
+  assert.match(shadcn, /get\('refFont'\) === 'geist'/);
+  assert.doesNotMatch(rf(j(here, 'mikui.html'), 'utf8'), /geist/i);
+  assert.doesNotMatch(rf(j(here, 'tokens.css'), 'utf8'), /geist/i);
+});
+
+test('geist mode is labelled pin-faithful, never normalized, and the product stays Lato', () => {
+  const lato = 'Lato, sans-serif';
+  const geist = 'Geist, ui-sans-serif, system-ui, sans-serif';
+  const reports = { a: { mikui: { e: { fontFamily: lato } }, shadcn: { e: { fontFamily: geist } } } };
+  const faces = (family, status = 'loaded') => ({ override: family, faces: [{ family, weight: '400', status }] });
+  const fr = { a: { mikui: faces('Lato'), shadcn: faces('Geist') } };
+  const b = fontBlock(reports, fr, [{ name: 'e' }], 'geist');
+  assert.deepEqual([b.shadcn.mode, b.shadcn.pinFaithful, b.shadcn.normalized], ['pin-faithful-latin', true, false]);
+  assert.deepEqual([b.mikui.mode, b.mikui.normalized, b.mikui.pinFaithful], ['normalized-lato', true, null]);
+  // Geist declared but not loaded, or a fallback family: not pin-faithful.
+  assert.equal(fontBlock(reports, { a: { mikui: faces('Lato'), shadcn: faces('Geist', 'error') } }, [{ name: 'e' }], 'geist').shadcn.pinFaithful, false);
+  const fallback = { a: { mikui: reports.a.mikui, shadcn: { e: { fontFamily: 'system-ui' } } } };
+  assert.equal(fontBlock(fallback, fr, [{ name: 'e' }], 'geist').shadcn.pinFaithful, false);
+  // Default mode is unchanged: the Lato pane stays the labelled normalization diagnostic.
+  const dflt = fontBlock({ a: rep2(lato) }, { a: { mikui: faces('Lato'), shadcn: faces('Lato') } }, [{ name: 'e' }]);
+  assert.deepEqual([dflt.shadcn.mode, dflt.shadcn.normalized, dflt.shadcn.pinFaithful], ['normalized-lato', true, null]);
+  assert.equal(buildResult({ referenceFont: 'geist', scenarios: buildScenarios(), knownGaps: {}, reports: {}, bounds: {}, targets: [], properties: [], boundsFields: [], unverified: [], reference: {}, command: 'c' }).font.referenceFont, 'geist');
+  assert.match(commandLine({ component: 'input-group', referenceFont: 'geist', reportPath: 'r.json' }), /--reference-font geist/);
+  assert.doesNotMatch(commandLine({ component: 'input-group', reportPath: 'r.json' }), /reference-font/);
+  function rep2(f) { return { mikui: { e: { fontFamily: f } }, shadcn: { e: { fontFamily: f } } }; }
+});
+
+test('a capture page must really use the expected reference face', () => {
+  const pair = { direction: 'ltr', state: 'idle', viewport: { width: 1280, height: 420 }, groupWidth: null };
+  const geist = (status, family = 'Geist, system-ui') => okReport({ editorFamily: family, fonts: { declared: family, faces: [{ family: 'Geist', weight: '400', status }] } });
+  assert.deepEqual(checkShotReport(geist('loaded'), pair, { expectFamily: 'Geist' }), []);
+  assert.match(checkShotReport(geist('error'), pair, { expectFamily: 'Geist' }).join(), /no Geist face loaded/);
+  assert.match(checkShotReport(geist('loaded', 'Lato, sans-serif'), pair, { expectFamily: 'Geist' }).join(), /to name Geist, got Lato/);
+  assert.match(checkShotReport(okReport({ editorFamily: 'system-ui', fonts: { faces: [] } }), pair, { expectFamily: 'Geist' }).join(), /to name Geist/);
+  const m = buildCaptureManifest({ component: 'input-group', jobs: [], reference: { pin: 'p' }, command: 'c', referenceFont: { mode: 'geist', family: 'Geist', release: 'vercel/geist-font v1.10.0', files: {} } });
+  assert.equal(m.reference.font.mode, 'geist');
+  assert.equal(m.font.mode, 'pin-faithful-latin');
+  assert.equal(buildCaptureManifest({ component: 'x', jobs: [], reference: {}, command: 'c' }).font.mode, 'normalized-lato');
+});

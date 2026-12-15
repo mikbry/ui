@@ -24,7 +24,7 @@ import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
 import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildScenarios, comboKey, commandLine, deriveUnverified, incompleteResult, isStampedCandidate, supersede, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES, KNOWN_GAP_VALUE_SCOPES } from './known-gaps.mjs';
-import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, sha256 } from './provenance.mjs';
+import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, sha256, referenceFontIdentity, REFERENCE_FONTS } from './provenance.mjs';
 
 // Keys this platform may legitimately not reproduce (see known-gaps.mjs).
 const OPTIONAL_HERE = new Set(
@@ -140,6 +140,15 @@ for (const w of groupWidths) {
 // #276: the measured scenarios (direction x group width); the default LTR /
 // fixture-width scenario keeps the legacy combo keys and known-gaps map.
 const scenarios = buildScenarios(directionArgs, groupWidths);
+// #276: `--reference-font lato|geist` (default lato = the labelled same-font
+// normalization). `geist` swaps only the shadcn reference pane to the pinned
+// Latin face; the product DOM is untouched and mismatches are reported.
+const refFontIdx = process.argv.indexOf('--reference-font');
+const referenceFont = refFontIdx !== -1 ? process.argv[refFontIdx + 1] : 'lato';
+if (!Object.hasOwn(REFERENCE_FONTS, referenceFont)) {
+  console.error(`--reference-font must be one of ${Object.keys(REFERENCE_FONTS).join(', ')}, got ${JSON.stringify(referenceFont)}`);
+  process.exit(2);
+}
 const componentArg = process.argv.indexOf('--component');
 // #276: classify `--component` before the server starts or Chrome opens.
 // Aliases (`text-field` -> `input`, ...) live in compare-lib.mjs.
@@ -259,7 +268,7 @@ function extractReport(dom, name, id = 'computed-report') {
 }
 
 try {
-  const actualCommand = commandLine({ component: componentFilter, reportPath: reportPath ?? null, outDir, themeArg, directions: directionArgs, groupWidths });
+  const actualCommand = commandLine({ component: componentFilter, reportPath: reportPath ?? null, outDir, themeArg, directions: directionArgs, groupWidths, referenceFont });
   if (reportPath) {
     // An earlier report at this path is kept aside (history), and the path
     // holds an explicit incomplete marker until this run finishes.
@@ -269,6 +278,9 @@ try {
   const chrome = chromeBinary();
   execFileSync(chrome, ['--version']);
 
+  // The staged reference font bytes must be exactly the pinned ones; never substituted silently.
+  const refFontNow = referenceFontIdentity(here, referenceFont);
+  if (!refFontNow.ok) throw new Error(`reference font ${referenceFont}: ${refFontNow.problems.join('; ')}`);
   // #276: identity of what is being measured: source (committed vs dirty)
   // and the bundle actually served, checked against the build stamp.
   const sourceNow = sourceIdentity();
@@ -280,7 +292,7 @@ try {
   const withServed = (...maps) => {
     const merged = {};
     for (const map of maps) for (const [k, v] of Object.entries(map)) for (const d of v) (merged[k] ??= new Set()).add(d);
-    return buildCandidate({ source: sourceNow, bundle: bundleNow, stamp: stampNow, tooling: toolingNow, served: checkServed(bundleNow.files, merged) });
+    return buildCandidate({ source: sourceNow, bundle: bundleNow, stamp: stampNow, tooling: toolingNow, served: checkServed({ ...bundleNow.files, ...refFontNow.files }, merged) });
   };
   console.log(`candidate evidence: ${candidate.evidence}${candidate.reason ? ` (${candidate.reason})` : ''}; bundle ${candidate.bundle.digest.slice(0, 12)}${candidate.source.digest ? `, source ${candidate.source.digest.slice(0, 12)}` : ''}`);
 
@@ -302,7 +314,7 @@ try {
         bounds[key] = {};
         for (const page of pages) {
           const name = `${page}-${key}`;
-          const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}&computed=1${scenario.direction === 'rtl' ? '&dir=rtl' : ''}${scenario.groupWidth ? `&groupWidth=${scenario.groupWidth}` : ''}`;
+          const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}&computed=1${referenceFont === 'geist' ? '&refFont=geist' : ''}${scenario.direction === 'rtl' ? '&dir=rtl' : ''}${scenario.groupWidth ? `&groupWidth=${scenario.groupWidth}` : ''}`;
           // One retry for a transient Chrome start/exit (killed, null status or
           // a non-zero exit), for this capture only; a persistent failure or a
           // failed in-page self-check is still thrown below.
@@ -419,8 +431,9 @@ try {
       run: { outcome: unknown.length > 0 ? 'new-mismatches' : staleKeys.length > 0 ? 'stale-known-gaps' : 'clean', exitCode: unknown.length > 0 || staleKeys.length > 0 ? 1 : 0, newMismatches: unknown.length, staleKeys, staleChecked: staleCheck, component: componentFilter }, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
       unverified: deriveUnverified(componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED, { scenarios, measuredThemes, allThemes: themes }),
-      reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
+      reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion, font: { mode: referenceFont, family: REFERENCE_FONTS[referenceFont].family, release: REFERENCE_FONTS[referenceFont].release ?? null, files: refFontNow.files } },
       candidate,
+      referenceFont,
       command: actualCommand,
     });
     await writeFile(reportPath, JSON.stringify(result, null, 2));
@@ -452,14 +465,14 @@ try {
         for (const job of jobs) {
           for (const side of pages) {
             const file = join(outDir, captureFileName(componentFilter, side, job));
-            const url = `http://127.0.0.1:${cdp.port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}${job.direction && job.direction !== 'ltr' ? `&dir=${job.direction}` : ''}`;
+            const url = `http://127.0.0.1:${cdp.port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${referenceFont === 'geist' ? '&refFont=geist' : ''}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}${job.direction && job.direction !== 'ltr' ? `&dir=${job.direction}` : ''}`;
             const one = async () => cdp.withPage(url, async (page) => {
               await page.send('Emulation.setDeviceMetricsOverride', { width: job.width, height: job.height, deviceScaleFactor: 1, mobile: false });
               await cdp.evaluate(page, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
               await new Promise((r) => setTimeout(r, 150));
               const report = await cdp.evaluate(page, 'typeof window.__shotReport === "function" ? window.__shotReport() : null');
               if (!report) throw new Error(`${side}: the page published no shot report (self-check failed or ?shot= not applied)`);
-              const problems = checkShotReport(report, { ...job, viewport: { width: job.width, height: job.height } });
+              const problems = checkShotReport(report, { ...job, viewport: { width: job.width, height: job.height } }, { expectFamily: side === 'shadcn' && referenceFont === 'geist' ? 'Geist' : null });
               if (problems.length) throw new Error(`${side} ${captureFileName(componentFilter, side, job)}: ${problems.join('; ')}`);
               const shot = await page.send('Page.captureScreenshot', { format: 'png' });
               return { report, png: Buffer.from(shot.data, 'base64') };
@@ -492,8 +505,9 @@ try {
         candidate: withServed(served, cdp.served),
         digests,
         observed,
+        referenceFont: referenceFont === 'lato' ? null : { mode: referenceFont, family: REFERENCE_FONTS[referenceFont].family, release: REFERENCE_FONTS[referenceFont].release, files: refFontNow.files, scripts: 'latin only; Noto Sans Arabic for lang=ar is not staged' },
         reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: execFileSync(chrome, ['--version']).toString().trim() },
-        command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${componentFilter} --out-dir <dir>`,
+        command: actualCommand,
       });
       await writeFile(join(outDir, `${componentFilter}-captures.json`), JSON.stringify(manifest, null, 2));
       console.log(`\nWrote ${jobs.length * pages.length} PNGs and ${componentFilter}-captures.json to ${outDir}`);

@@ -984,6 +984,17 @@ writes an explicit `incomplete` marker first, so a crash cannot leave an older
 passing report; give each run a fresh `--report`/`--out-dir` id to keep runs
 side by side.
 
+Reference font modes: the default pane is the labelled same-font Lato
+normalization (a diagnostic). `--reference-font geist` loads the pin-faithful
+Latin face (Geist v1.10.0, `fonts/geist/PROVENANCE.md`, OFL) in the shadcn pane
+only, as the pin's `apps/v4/lib/fonts.ts` names it; the product DOM keeps Lato
+and the typography mismatch is reported, not normalized. The staged bytes are
+hash-pinned (`REFERENCE_FONTS`) and checked before the run, all four weights are
+loaded and served, and the result/manifest record the mode
+(`pin-faithful-latin` vs `normalized-lato`). Latin only: the pin switches to Noto
+Sans Arabic by `lang`, which is not staged; direction (`dir`) and language are
+distinct.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build

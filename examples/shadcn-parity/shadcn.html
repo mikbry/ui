@@ -256,6 +256,18 @@
     // rather than always-on.
 
     const params = new URLSearchParams(location.search);
+    // #276: `?refFont=geist` swaps only this reference pane to the pin-faithful Latin face
+    // (Geist v1.10.0, fonts/geist/PROVENANCE.md). Default: the labelled Lato normalization.
+    if (params.get('refFont') === 'geist') {
+      const fontLink = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: './fonts/geist/geist.css' });
+      const fontLinkDone = new Promise((done) => { fontLink.onload = done; fontLink.onerror = done; });
+      document.head.append(fontLink);
+      await fontLinkDone;
+      // Load every pinned weight up front so each staged file is served and observed, used or not.
+      await Promise.all([400, 500, 600, 700].map((weight) => document.fonts.load(`${weight} 14px Geist`)));
+      document.head.append(Object.assign(document.createElement('style'), { textContent: ':root{--font-sans:"Geist",ui-sans-serif,system-ui,sans-serif}' }));
+      document.documentElement.dataset.refFont = 'geist';
+    }
     // #276: `?groupWidth=<px>` caps the Input Group wrapper on both pages (narrow-group captures).
     if (/^\d+$/.test(params.get('groupWidth') ?? '')) {
       document.head.append(Object.assign(document.createElement('style'), { textContent: `.parity-input-groups{max-width:${params.get('groupWidth')}px!important}` }));
