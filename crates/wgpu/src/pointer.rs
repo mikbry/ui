@@ -1014,15 +1014,17 @@ pub fn textarea_caret_hit_for_viewport(
     );
 
     let line_count = lines.len();
-    // A click in the padding (or past the last visible row of a short box)
-    // lands on the nearest *visible* row, never on a line that is scrolled
-    // out of the viewport.
-    let visible_height = visible_rows * line_height;
+    // Resolve the row inside the viewport first, as an integer, and only
+    // then add the first visible row. The last hittable row is the last one
+    // the paint clip (`text_rect`) shows at all, so a partially visible row
+    // stays clickable, while padding above or below the clip lands on the
+    // nearest visible row, never on one scrolled out of view.
     let line_index = if line_height > 0.0 {
-        (((y - text_rect.origin.y).clamp(0.0, (visible_height - 1e-3).max(0.0)) + scroll_offset_y)
-            / line_height)
-            .floor()
-            .max(0.0) as usize
+        let last_visible_row =
+            ((text_rect.size.height / line_height).ceil() as usize).saturating_sub(1);
+        let viewport_row = ((y - text_rect.origin.y).max(0.0) / line_height).floor() as usize;
+        let first_visible_row = (scroll_offset_y / line_height).round() as usize;
+        first_visible_row + viewport_row.min(last_visible_row)
     } else {
         0
     };
@@ -2274,6 +2276,119 @@ mod tests {
                 "scrolled row, viewport {viewport}"
             );
             assert_eq!(hit(&app, viewport, 30.0), 3, "padding, viewport {viewport}");
+        }
+    }
+
+    /// Hit rows come from the paint clip: a partially visible row is
+    /// clickable, padding lands on the nearest visible row, and none of it
+    /// drifts at deep scroll offsets at either line height.
+    #[test]
+    fn textarea_click_rows_follow_the_paint_clip_including_partial_rows_and_deep_scroll() {
+        use mikui_runtime::NodeKind;
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let field_of = |app: &mikui_core::components::Mikui| {
+            app.tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+                .expect("textarea")
+                .id
+        };
+        let hit = |app: &mikui_core::components::Mikui,
+                   field: NodeId,
+                   rect: Rect,
+                   viewport: f32,
+                   dy: f32| {
+            let hits = vec![HitTestEntry {
+                rect,
+                node: field,
+                action: None,
+                disabled: false,
+                corner_radii: CornerRadii::all(0.0),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            }];
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hits,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                rect.origin.x + 10_000.0,
+                rect.origin.y + dy,
+                viewport,
+            )
+            .expect("click resolves")
+            .1
+        };
+
+        // 39px of text viewport at 20px rows: the second row is 19px visible.
+        let app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(mikui_core::components::Textarea::new(
+                "a\nb\nc",
+            )),
+        );
+        let field = field_of(&app);
+        let style = crate::walker::input_group::area_style(
+            app.tree(),
+            app.tree().get(field).unwrap(),
+            &theme,
+            1280.0,
+            theme.input(true),
+        );
+        let (top, bottom) = (style.padding.top, style.padding.bottom);
+        let rect = Rect::new(
+            Point::new(10.0, 10.0),
+            Size::new(300.0, 39.0 + top + bottom),
+        );
+        assert_eq!(hit(&app, field, rect, 1280.0, top + 5.0), 1, "first row");
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 30.0),
+            3,
+            "partial second row"
+        );
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 38.9),
+            3,
+            "bottom of the partial row"
+        );
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 39.0 + bottom),
+            3,
+            "bottom padding"
+        );
+        assert_eq!(hit(&app, field, rect, 1280.0, 1.0), 1, "top padding");
+
+        // Deep scroll: one visible row showing row 2000 of 2100.
+        let value = (0..2100)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start_of_2000: usize = (0..2000).map(|n: usize| n.to_string().len() + 1).sum();
+        let end_of_2000 = start_of_2000 + "2000".len();
+        for viewport in [1280.0, 390.0] {
+            let mut app = mikui_core::components::Mikui::new().child(
+                mikui_core::components::InputGroup::textarea(
+                    mikui_core::components::Textarea::new(&value).class("h-8"),
+                ),
+            );
+            let field = field_of(&app);
+            if let Some(node) = app.tree_mut().get_mut(field) {
+                if let NodeKind::Custom { props, .. } = &mut node.kind {
+                    props["caret"] = serde_json::json!(start_of_2000);
+                }
+            }
+            app.tree_mut().focus_text_field(field);
+            let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 32.0));
+            for dy in [0.5, 10.0, 16.0, 28.0, 31.5] {
+                assert_eq!(
+                    hit(&app, field, rect, viewport, dy),
+                    end_of_2000,
+                    "deep scroll, viewport {viewport}, dy {dy}"
+                );
+            }
         }
     }
 
