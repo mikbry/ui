@@ -357,3 +357,23 @@ fn live_errors_cover_every_field_control_and_reject_other_nodes() {
     assert!(mount.set_field_errors(root, ["x"]).is_err());
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn clearing_after_a_supported_message_removal_drops_the_empty_alert() {
+    let (host, mount, input) = mounted_field();
+    let field = field_nodes(&mount)[0];
+    let error = slot(&mount, FieldSlot::Error);
+    let message = slot(&mount, FieldSlot::Message);
+    mount.remove_child(error, message).unwrap();
+    // The supported removal leaves the container and its reference behind.
+    assert_eq!(count(mount.root(), "[role=alert]"), 1);
+    assert_eq!(describedby(&input).len(), 2);
+    assert!(mount.set_field_errors(field, Vec::<String>::new()).unwrap());
+    assert_eq!(count(mount.root(), "[role=alert]"), 0);
+    assert_eq!(describedby(&input).len(), 1);
+    assert!(!input.has_attribute("aria-invalid"));
+    // The cleared Field takes messages again.
+    assert!(mount.set_field_errors(field, ["Back"]).unwrap());
+    assert_eq!(count(mount.root(), "[role=alert]"), 1);
+    host.remove();
+}

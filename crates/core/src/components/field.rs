@@ -602,7 +602,22 @@ pub fn set_field_errors(
         .map(|id| current_messages(tree, id))
         .unwrap_or_default();
     let invalid = declared_invalid || !errors.is_empty();
-    if existing == errors && current == invalid {
+    // The container, list and messages must match what lowering would build.
+    // Messages removed through the supported node API can leave an empty alert
+    // or a one-item list that text comparison alone would accept.
+    let listed = error.is_some_and(|id| {
+        tree.get(id).is_some_and(|node| {
+            node.children
+                .iter()
+                .any(|child| tree.field_slot(*child) == Some(FieldSlot::ErrorList))
+        })
+    });
+    let canonical = match (error, errors.len()) {
+        (None, 0) => true,
+        (Some(_), count) if count > 0 => existing == errors && listed == (count > 1),
+        _ => false,
+    };
+    if canonical && current == invalid {
         return Ok(None);
     }
 
@@ -618,7 +633,7 @@ pub fn set_field_errors(
         attached: Vec::new(),
         attached_to: None,
     };
-    if existing != errors {
+    if !canonical {
         const CLASS: &str = "flex flex-col gap-1";
         match (error, errors.is_empty()) {
             (Some(error), true) => {
@@ -825,6 +840,54 @@ mod tests {
             .unwrap();
         assert!(again.error.is_some());
         assert_eq!(texts(tree, FieldSlot::Message), ["Required"]);
+    }
+
+    #[test]
+    fn clearing_removes_an_alert_whose_messages_were_removed_through_the_tree() {
+        let mut app = Mikui::new().child(
+            Field::new("Email", TextField::new("").id("email"))
+                .description("For receipts")
+                .invalid(true),
+        );
+        let tree = app.tree_mut();
+        let field = only_field(tree);
+        set_field_errors(tree, field, ["Missing @"])
+            .unwrap()
+            .unwrap();
+        let error = parts(tree, FieldSlot::Error)[0];
+        // A supported removal leaves an empty container behind.
+        tree.remove_node(parts(tree, FieldSlot::Message)[0])
+            .unwrap();
+        assert!(tree.get(error).unwrap().children.is_empty());
+        let cleared = set_field_errors(tree, field, Vec::<String>::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(cleared.removed_roots, [error]);
+        assert_eq!(cleared.error, None);
+        assert!(parts(tree, FieldSlot::Error).is_empty());
+        // Declared invalidity survives, and a repeat is quiet.
+        assert_eq!(field_state(tree, field), (true, true));
+        assert_eq!(
+            set_field_errors(tree, field, Vec::<String>::new()).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_one_item_list_left_by_a_removal_is_rebuilt_to_the_canonical_shape() {
+        let mut app = Mikui::new().child(Field::new("Email", TextField::new("").id("email")));
+        let tree = app.tree_mut();
+        let field = only_field(tree);
+        set_field_errors(tree, field, ["A", "B"]).unwrap().unwrap();
+        assert_eq!(parts(tree, FieldSlot::ErrorList).len(), 1);
+        tree.remove_node(parts(tree, FieldSlot::Message)[1])
+            .unwrap();
+        // The text matches the request, but the list no longer belongs.
+        let rebuilt = set_field_errors(tree, field, ["A"]).unwrap().unwrap();
+        assert!(!rebuilt.removed.is_empty());
+        assert!(parts(tree, FieldSlot::ErrorList).is_empty());
+        assert_eq!(texts(tree, FieldSlot::Message), ["A"]);
+        assert_eq!(set_field_errors(tree, field, ["A"]).unwrap(), None);
     }
 
     #[test]
