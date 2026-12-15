@@ -370,6 +370,7 @@ cargo run -p components -- button-group
 cargo run -p components -- menubar
 cargo run -p components -- empty
 cargo run -p components -- progress
+cargo run -p components -- conversation
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- chart
@@ -426,13 +427,14 @@ Press Esc to return to the showcase. Each preview also has a shortcut.
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
 labels. Use `--spinner` to view them on their own.
 
-Chart follows Image Component in the grouped view. Use Page Down to reach it
+Chart follows Conversation in the grouped view. Use Page Down to reach it
 on short terminals. Up and Down move between charts. Left and Right
 move the brackets along the sparkline and update the exact values.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --conversation
 cargo run -p console-showcase --bin console-showcase -- --chart
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
