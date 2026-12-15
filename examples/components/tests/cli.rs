@@ -32,7 +32,9 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "button-group",
         "combobox",
         "resizable",
+        "conversation",
         "data-table",
+        "direction",
         "empty",
         "kbd",
         "item",
@@ -59,7 +61,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let list = String::from_utf8(output.stdout).unwrap();
     assert!(list.contains("Actions\n  button\n  button-group\n"));
     assert!(list.contains(
-        "Data display\n  badge\n  table\n  data-table\n  kbd\n  item\n  hover-card\n  typography\n"
+        "Data display\n  badge\n  conversation\n  table\n  data-table\n  kbd\n  item\n  hover-card\n  typography\n"
     ));
     assert!(
         list.contains("Feedback\n  alert\n  empty\n  progress\n  skeleton\n  spinner\n  toast\n")
@@ -68,6 +70,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         ("Actions\n", "  menubar"),
         ("Inputs\n", "  combobox"),
         ("Layout\n", "  resizable"),
+        ("Layout\n", "  direction"),
         ("Feedback\n", "  progress"),
         ("Feedback\n", "  toast"),
         ("Feedback\n", "  spinner"),

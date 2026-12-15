@@ -67,17 +67,18 @@ pub mod theme;
 pub mod world_anchor;
 
 pub mod prelude {
+    pub use crate::components::conversation::*;
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
         BadgeSize, BadgeVariant, Breadcrumb, Button, ButtonGroup, ButtonGroupOrientation, Card,
         Checkbox, Collapsible, Combobox as ComboboxComponent, Command, Component, ContextMenu,
-        Empty, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey, Item, ItemGroup,
-        ItemMedia, ItemSize, ItemVariant, Kbd, KbdGroup, Label, MenuList, Menubar, MenubarMenu,
-        MenubarSelection, Mikui, Pagination, Progress, RadioGroup, ScrollArea, SegmentedSelect,
-        Select as SelectComponent, Separator, SeparatorOrientation, Skeleton, Slider, Spinner,
-        Table, TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle,
-        Tooltip, View,
+        DirectionProvider, Empty, HoverCard, Image, ImageFit, ImageSource, InputOtp, InputOtpKey,
+        Item, ItemGroup, ItemMedia, ItemSize, ItemVariant, Kbd, KbdGroup, Label, MenuList, Menubar,
+        MenubarMenu, MenubarSelection, Mikui, Pagination, Progress, RadioGroup, ScrollArea,
+        SegmentedSelect, Select as SelectComponent, Separator, SeparatorOrientation, Skeleton,
+        Slider, Spinner, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
+        TextureHandle, Toggle, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half

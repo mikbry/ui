@@ -660,6 +660,48 @@ mod view_host {
         );
     }
 
+    #[cfg(feature = "slug")]
+    #[test]
+    fn direction_scopes_shape_identical_mixed_labels_with_independent_base_levels() {
+        use mikui_runtime::Direction;
+        use mikui_text::shaping::Direction as Run;
+        let (system, spec, lato) = setup(14.0);
+        let app = setup_app(
+            Mikui::new().child(
+                View::new()
+                    .class("p-4")
+                    .direction(Direction::Rtl)
+                    .child(Label::new(MIXED))
+                    .child(
+                        View::new()
+                            .direction(Direction::Ltr)
+                            .child(Label::new(MIXED)),
+                    ),
+            ),
+            &system,
+        );
+        let mut app = app.borrow_mut();
+        app.set_retained_view_labels(Some(multiple_request(&system, [lato, spec.font_id])));
+        assert!(app.update_frame());
+        let labels = app.shaped_view_labels();
+        assert_eq!(labels.len(), 2);
+        for ((_, shape), expected) in labels.iter().zip([Run::Rtl, Run::Ltr]) {
+            assert_eq!(shape.layout().source(), MIXED);
+            assert_eq!(shape.layout().plan().paragraphs()[0].direction, expected);
+        }
+        let origins: Vec<_> = app
+            .scene()
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::PositionedText { origin, .. } => Some(origin.x),
+                _ => None,
+            })
+            .collect();
+        assert!(origins[0] > 256.0);
+        assert_eq!(*origins.last().unwrap(), 16.0);
+    }
+
     #[test]
     fn multiple_label_request_with_rich_sibling_uses_the_complete_ordinary_walk() {
         let (system, spec, lato) = setup(14.0);

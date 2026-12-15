@@ -164,6 +164,24 @@ The showcase demonstrates:
 - Event handling
 - Tailwind-like styling system
 
+## Conversation
+
+The Conversation card shows both message alignments, seven bubble variants,
+reaction badges, timeline markers and five attachment states. The Route.pdf
+trigger and Save button log distinct events. Retry is disabled. The demo
+performs no file or network operations. Use Tab to move between controls
+and scroll the attachment strip horizontally at narrow widths.
+
+The Chrome check exercises both actions, keyboard focus and Combobox draft
+dismissal at 1200 and 360 CSS pixels. It checks nested Message styles,
+long attachment titles and wrapped vertical actions with and without media.
+The 360 px run covers both text directions. Run it from the repository root
+after building the showcase.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --conversation
+```
+
 ## Progress
 
 The Progress card shows a 60% upload, an indeterminate task and a disabled
@@ -216,6 +234,19 @@ node examples/web-showcase/check-resizable.mjs
 Set `CHROME_BIN` to choose a Chrome binary. The regression loads the normal
 showcase page and uses Chrome DevTools input events for keyboard, mouse, and
 touch interactions.
+
+## Direction browser check
+
+The Direction card compares the same order in two reading directions.
+Open it in the grouped showcase or append `?component=direction` to the URL
+to see just the card. The Chrome check exercises both routes.
+The invoice number stays on the left. In the RTL order, Tab reaches Edit
+order on the right before Confirm on the left. After building the showcase,
+run the Chrome check from the repository root with Node 22+.
+
+```sh
+node examples/dialog-dom/check.mjs --direction
+```
 
 ## Menubar browser check
 

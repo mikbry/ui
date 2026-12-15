@@ -58,6 +58,7 @@
 
 pub mod actions;
 pub mod animation;
+pub mod conversation;
 pub mod diff;
 pub mod interact;
 pub mod props;
@@ -89,8 +90,8 @@ pub use style::{
     BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
 pub use tree::{
-    AppTree, AspectRatioValue, ButtonProps, ImageProps, ImageSource, Node, NodeId, NodeKind,
-    TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
+    AppTree, AspectRatioValue, ButtonProps, Direction, ImageProps, ImageSource, Node, NodeId,
+    NodeKind, TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
 };
 
 pub mod windowed;

@@ -222,7 +222,8 @@ pub struct RetainedViewLabel {
 ///
 /// The host surface and tree restrictions are those of [`RetainedViewLabel`].
 /// Transparent nested column Views may contain more Views and plain Text leaves.
-/// Each leaf tries the same ordered face candidates and paragraph direction
+/// Each leaf tries the same ordered face candidates and uses the nearest
+/// explicit Direction scope, falling back to the requested paragraph direction
 /// independently. A plain leaf whose source, outlines or final bounds refuse
 /// shaping uses ordinary measurement and paint in the same frame.
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
@@ -273,7 +274,7 @@ impl ViewLabelRequest {
         // Validate the entire topology before preparing any leaf.
         let mut leaves = Vec::new();
         collect_view_labels(tree, view, &mut leaves)?;
-        // Faces and direction are fixed for the frame. Reuse preparation
+        // Include the local base direction when sharing preparation
         // for identical source and metrics, while checking each origin.
         let mut prepared_sources = HashMap::new();
         let mut candidates: HashMap<_, _> = leaves
@@ -283,7 +284,9 @@ impl ViewLabelRequest {
                     return None;
                 }
                 let spec = label_spec(node, text);
+                let scope = tree.direction_scope(node.id);
                 let key = (
+                    scope,
                     text.content.as_str(),
                     spec.font_size_px.to_bits(),
                     spec.line_height_px.to_bits(),
@@ -294,7 +297,11 @@ impl ViewLabelRequest {
                         &spec,
                         labels.system.clone(),
                         &labels.candidates,
-                        labels.direction,
+                        match scope {
+                            Some(mikui_runtime::Direction::Rtl) => ParagraphDirection::Rtl,
+                            Some(mikui_runtime::Direction::Ltr) => ParagraphDirection::Ltr,
+                            None => labels.direction,
+                        },
                     )
                 });
                 Some((node.id, shape.as_ref()?.clone()))
@@ -345,7 +352,13 @@ impl ViewLabelRequest {
                 };
                 let rect = snapshot.layout.get(id)?;
                 let (pad_x, pad_y) = mikui_layout::leaf_padding_px(&node.resolved);
-                let origin = Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y);
+                let origin = label_origin(
+                    &snapshot.layout,
+                    id,
+                    rect.origin.x + pad_x,
+                    rect.origin.y + pad_y,
+                    shape,
+                )?;
                 let isolated = shape.scene(origin, options.viewport, *color).ok()?;
                 let span = &isolated.primitives;
                 if !line_fits(&snapshot, id, shape) || !paint.by_ref().take(span.len()).eq(span) {
@@ -405,6 +418,25 @@ fn collect_view_labels<'a>(
 }
 
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+fn label_origin(
+    layout: &LayoutResult,
+    id: NodeId,
+    x: f32,
+    y: f32,
+    shape: &GuardedBidiText,
+) -> Option<Point> {
+    let offset = if layout.is_rtl(id) {
+        crate::walker::label_start_offset(
+            layout.text_content_width_px(id)?,
+            shape.layout().measured().logical_width_px,
+        )
+    } else {
+        0.0
+    };
+    Some(Point::new(x + offset, y))
+}
+
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 fn settle_view_labels(
     tree: &AppTree,
     view: &Node,
@@ -428,11 +460,11 @@ fn settle_view_labels(
             let rect = ordinary.get(id)?;
             let width = ordinary.text_content_width_px(id)?;
             let (pad_x, pad_y) = mikui_layout::leaf_padding_px(&node.resolved);
-            let origin = Point::new(rect.origin.x + pad_x, node_y + pad_y);
-            if let Some(shape) = candidates
-                .remove(&id)
-                .filter(|shape| width_fits(width, shape) && shape.ink_fits(origin, viewport))
-            {
+            if let Some(shape) = candidates.remove(&id).filter(|shape| {
+                width_fits(width, shape)
+                    && label_origin(ordinary, id, rect.origin.x + pad_x, node_y + pad_y, shape)
+                        .is_some_and(|origin| shape.ink_fits(origin, viewport))
+            }) {
                 let height = shape.layout().measured().block_height_px + pad_y * 2.0;
                 shaped.push((id, shape));
                 height
