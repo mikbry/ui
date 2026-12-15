@@ -546,9 +546,8 @@ fn native_nodes(
                     AccessibilityRole::StaticText
                 }
             }
-            (NodeKind::View(_), AccessRole::Generic) | (NodeKind::Card(_), AccessRole::Group) => {
-                AccessibilityRole::Group
-            }
+            (NodeKind::View(_), AccessRole::Generic | AccessRole::Group)
+            | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, _) if menu_bar => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
                 AccessibilityRole::Group
@@ -983,6 +982,59 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn button_group_publishes_its_label_and_independent_button_actions() {
+        use mikui_core::components::{Button, ButtonGroup};
+        use std::cell::Cell;
+
+        let calls = Rc::new(Cell::new(0));
+        let button = |label, amount| {
+            let calls = calls.clone();
+            Button::new(label).on_press(move || calls.set(calls.get() + amount))
+        };
+        let core = Mikui::new().child(
+            ButtonGroup::new()
+                .label("Edit")
+                .child(button("Cut", 1))
+                .child(button("Copy", 2).disabled(true))
+                .child(button("Paste", 4)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [group, cut, copy, paste] = initial.nodes.as_slice() else {
+            panic!("expected the group and three buttons: {:?}", initial.nodes);
+        };
+        assert_eq!(group.role, AccessibilityRole::Group);
+        assert_eq!(group.name.as_deref(), Some("Edit"));
+        assert!(!group.focusable && !group.pressable);
+        for (node, label) in [(cut, "Cut"), (copy, "Copy"), (paste, "Paste")] {
+            assert_eq!(node.parent, Some(group.id));
+            assert_eq!(node.role, AccessibilityRole::Button);
+            assert_eq!(node.name.as_deref(), Some(label));
+            assert!(node.bounds[2] > 0. && node.bounds[3] > 0.);
+        }
+        assert!(!copy.enabled && !copy.focusable && !copy.pressable);
+        assert!(cut.focusable && cut.pressable && paste.focusable && paste.pressable);
+        let buttons = [(cut.id, 1), (paste.id, 5)];
+        let mut published = initial.publish(&app, true, |_, _, _| true).unwrap();
+        for (id, total) in buttons {
+            for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+                let dispatch = published.resolve_action(&app.borrow(), id, action);
+                let (applied, walk) =
+                    WgpuApp::update_owner_frame(&app, || {}, || dispatch_action(&app, dispatch));
+                assert!(applied);
+                let next = plan(&app.borrow(), Some(&published), walk.unwrap()).unwrap();
+                assert_eq!(next.focus, Some(id));
+                published = next.publish(&app, true, |_, _, _| true).unwrap();
+            }
+            assert_eq!(calls.get(), total);
+        }
     }
 
     #[test]
