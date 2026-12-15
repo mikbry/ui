@@ -1810,6 +1810,22 @@ mod canvas_demo {
 
 #[cfg(test)]
 mod tests {
+    /// #276: the native per-component capture builds the same shared recipe
+    /// as the DOM pane and refuses ids it cannot render.
+    #[test]
+    fn native_component_root_wraps_the_input_group_recipe_and_rejects_unknown_ids() {
+        assert!(super::native_component_root("input-group", true).is_some());
+        assert!(super::native_component_root("button", true).is_none());
+        let core = mikui_core::components::Mikui::new()
+            .child(super::native_component_root("input-group", true).unwrap());
+        let groups = core
+            .tree()
+            .nodes()
+            .filter(|node| node.class.raw().starts_with("input-group "))
+            .count();
+        assert_eq!(groups, 3, "inline, textarea and disabled groups");
+    }
+
     use super::*;
     use mikui_runtime::{NodeId, NodeKind};
     use mikui_wgpu::{Color, WgpuTheme};

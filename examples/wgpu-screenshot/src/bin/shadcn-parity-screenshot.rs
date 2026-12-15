@@ -45,7 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // without it this binary keeps its original aggregate canvas capture
     // (same fixture, output directory and manifest format).
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--component" || a.starts_with("--component=")) {
+    if args
+        .iter()
+        .any(|a| a == "--component" || a.starts_with("--component="))
+    {
         return component::run(&args);
     }
 
@@ -136,9 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// here compares a capture against the pinned reference.
 #[cfg(feature = "offscreen")]
 mod component {
-    use super::{
-        build_text_system, natural_height, page_background, walk_options, write_png,
-    };
+    use super::{build_text_system, natural_height, page_background, walk_options, write_png};
     use std::path::PathBuf;
 
     struct Args {
@@ -182,7 +183,8 @@ mod component {
                 },
                 "--width" => {
                     let v = value()?;
-                    out.widths.push(v.parse().map_err(|_| format!("bad width {v:?}"))?);
+                    out.widths
+                        .push(v.parse().map_err(|_| format!("bad width {v:?}"))?);
                 }
                 "--state" => out.states.push(value()?),
                 "--scale" => out.scales.push(value()?),
@@ -223,7 +225,9 @@ mod component {
         use mikui_runtime::NodeKind;
         let mut out = Vec::new();
         for l in layouts {
-            let Some(node) = tree.get(l.node) else { continue };
+            let Some(node) = tree.get(l.node) else {
+                continue;
+            };
             let class = node.class.raw();
             let role = match &node.kind {
                 _ if class.starts_with("input-group-row ") => "input-group-row",
@@ -250,8 +254,16 @@ mod component {
             )
             .into());
         };
-        let lane = if cfg!(feature = "slug") { "slug" } else { "bitmap" };
-        let font = if cfg!(feature = "slug") { "Lato" } else { "bitmap fallback" };
+        let lane = if cfg!(feature = "slug") {
+            "slug"
+        } else {
+            "bitmap"
+        };
+        let font = if cfg!(feature = "slug") {
+            "Lato"
+        } else {
+            "bitmap fallback"
+        };
         let dir = args.out_dir.join(&args.component);
         std::fs::create_dir_all(&dir)?;
 
@@ -287,8 +299,15 @@ mod component {
         let mut captures = Vec::new();
         for &width in &args.widths {
             let measure = walk_options(
-                width, 4096.0, shadcn_parity::light_theme(), None, text_system,
-                lato, lato_bold, lato_medium, &empty,
+                width,
+                4096.0,
+                shadcn_parity::light_theme(),
+                None,
+                text_system,
+                lato,
+                lato_bold,
+                lato_medium,
+                &empty,
             );
             let measured = mikui_wgpu::walk_app_tree(core.tree(), &registry, &measure)?;
             let height = natural_height(core.tree(), &measured.layouts);
@@ -296,16 +315,30 @@ mod component {
                 let theme = shadcn_parity::theme_for(Some(theme_name));
                 let backdrop = page_background(&theme);
                 let options = walk_options(
-                    width, height, theme, Some(backdrop), text_system,
-                    lato, lato_bold, lato_medium, &empty,
+                    width,
+                    height,
+                    theme,
+                    Some(backdrop),
+                    text_system,
+                    lato,
+                    lato_bold,
+                    lato_medium,
+                    &empty,
                 );
                 let output = mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)?;
                 let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
-                    wgpu::Backends::PRIMARY, width as u32, height as u32,
+                    wgpu::Backends::PRIMARY,
+                    width as u32,
+                    height as u32,
                 )?;
                 let info = offscreen.adapter_info();
                 let pixels = mikui_wgpu::capture_scene_rgba_with_slug_weights(
-                    &offscreen, &output.scene, text_system, lato, lato_bold, lato_medium,
+                    &offscreen,
+                    &output.scene,
+                    text_system,
+                    lato,
+                    lato_bold,
+                    lato_medium,
                     Some(backdrop),
                 )?;
                 let file = format!(
@@ -319,7 +352,11 @@ mod component {
                     .map(|(role, r)| {
                         format!(
                             "{{\"role\":{},\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
-                            json_str(&role), r.origin.x, r.origin.y, r.size.width, r.size.height
+                            json_str(&role),
+                            r.origin.x,
+                            r.origin.y,
+                            r.size.width,
+                            r.size.height
                         )
                     })
                     .collect::<Vec<_>>()
@@ -338,7 +375,9 @@ mod component {
             .map(|(k, v, why)| {
                 format!(
                     "{{\"input\":{},\"value\":{},\"status\":\"unsupported\",\"reason\":{}}}",
-                    json_str(k), json_str(v), json_str(why)
+                    json_str(k),
+                    json_str(v),
+                    json_str(why)
                 )
             })
             .collect::<Vec<_>>()
