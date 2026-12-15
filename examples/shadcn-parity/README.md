@@ -1030,6 +1030,22 @@ that declares `reference.font.mode: geist` must observe a loaded Geist
 reference and a loaded Lato product on every pair, and its `font.mode` label
 must agree; Lato on both sides is the labelled same-font diagnostic.
 
+Round 7 (Sol, daf361c2): the exit hook, the report marker and the active
+capture-manifest marker are all in place before any other filesystem work, so a
+staging error cannot leave an older passing report or manifest looking active.
+A requested `--out-dir` for a planned, unimplemented or full-matrix run exits 2
+with a `failed` report and creates nothing. A capture set is current only with
+a valid UUID `invocationId`; older archives without one verify as `stale`
+(`historical-capture`), never `verified`. In the supported RGB/RGBA streams a
+`PLTE` chunk is accepted only as a well-formed suggested palette (whole RGB
+triples, 3-768 bytes, once, before the image data); the renderer output is not
+changed. Both directions of the font-mode contract are checked offline: the
+default (diagnostic) mode must prove an exactly resolved, loaded Lato on both
+panes and Geist mode an exact Geist reference with a Lato product. The computed
+font summary needs the selected targets' `fontFamily` in every measured
+combination, otherwise it is neither `normalized` nor `pinFaithful`
+(`incompleteFamilies` lists the holes).
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build

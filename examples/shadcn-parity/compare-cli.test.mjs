@@ -197,3 +197,110 @@ test('an early failure replaces only the active capture manifest, with the same 
     rmSync(other, { recursive: true, force: true });
   }
 });
+
+// #276 round 7: command-level regressions, all runnable from a clean archive (no bundle, no Chrome).
+import { writeCaptureSet, makePng } from './png-fixture.mjs';
+import { existsSync } from 'node:fs';
+
+const verifyCli = (manifestPath, reportPath) => spawnSync(process.execPath, [script, '--verify', manifestPath, '--report', reportPath], { encoding: 'utf8', timeout: 30000 });
+const withTmp = (name, fn) => {
+  const dir = mkdtempSync(join(tmpdir(), name));
+  try { return fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+
+test('a requested --out-dir fails for planned and unimplemented components and the full matrix, creating nothing', () => {
+  for (const args of [['--component', 'popover'], ['--component', 'button'], []]) {
+    withTmp('parity-planned-out-', (dir) => {
+      const report = join(dir, 'result.json');
+      writeFileSync(report, JSON.stringify(seeded));
+      const out = join(dir, 'shots');
+      const r = spawnSync(process.execPath, [script, ...args, '--out-dir', out, '--report', report], { encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' } });
+      assert.notEqual(r.status, 0, args.join(' '));
+      assert.match(r.stderr, /requested output cannot be produced/);
+      const result = JSON.parse(readFileSync(report, 'utf8'));
+      assert.equal(result.run.outcome, 'failed');
+      assert.match(result.run.invocationId, /^[0-9a-f-]{36}$/);
+      assert.equal(existsSync(out), false);
+    });
+  }
+});
+
+test('a staging failure still replaces the active report and manifest with failures carrying the invocation id', () => {
+  withTmp('parity-staging-', (dir) => {
+    const shots = join(dir, 'shots');
+    mkdirSync(shots);
+    writeFileSync(join(shots, 'superseded'), 'a file where the history directory must go');
+    writeFileSync(join(shots, 'input-group-captures.json'), JSON.stringify({ schema: 'mikui-parity-captures/1', component: 'input-group', pairs: [{ old: true }], candidate: { evidence: 'current' } }));
+    const report = join(dir, 'result.json');
+    writeFileSync(report, JSON.stringify(seeded));
+    const r = spawnSync(process.execPath, [script, '--component', 'input-group', '--out-dir', shots, '--report', report], { encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' } });
+    assert.notEqual(r.status, 0);
+    const result = JSON.parse(readFileSync(report, 'utf8'));
+    const manifest = JSON.parse(readFileSync(join(shots, 'input-group-captures.json'), 'utf8'));
+    assert.notEqual(result.run.outcome, 'clean');
+    assert.deepEqual(manifest.pairs, []);
+    assert.equal(manifest.invocationId, result.run.invocationId);
+  });
+});
+
+test('offline verification: capture sets without a valid invocation id are historical, never verified', () => {
+  for (const invocationId of [undefined, '', 'not-a-uuid']) {
+    withTmp('parity-historical-', (dir) => {
+      const manifest = writeCaptureSet(dir, { manifest: { invocationId } });
+      const out = join(dir, 'verify.json');
+      const r = verifyCli(manifest, out);
+      assert.equal(r.status, 1);
+      const v = JSON.parse(readFileSync(out, 'utf8'));
+      assert.notEqual(v.status, 'verified');
+      assert.ok(v.problems.some((p) => p.code === 'historical-capture' || /invocation id/.test(p.detail)), JSON.stringify(v.problems));
+    });
+  }
+  withTmp('parity-current-id-', (dir) => {
+    const out = join(dir, 'verify.json');
+    verifyCli(writeCaptureSet(dir), out);
+    const v = JSON.parse(readFileSync(out, 'utf8'));
+    assert.ok(!v.problems.some((p) => p.code === 'historical-capture'));
+    assert.equal(v.run.invocationId.length, 36);
+  });
+});
+
+test('offline verification: a malformed PLTE inside an otherwise supported RGB stream is rejected', () => {
+  for (const [name, plte] of [['one byte', Buffer.from([1])], ['not RGB triples', Buffer.alloc(4)], ['too long', Buffer.alloc(771)], ['empty', Buffer.alloc(0)]]) {
+    withTmp('parity-plte-', (dir) => {
+      const out = join(dir, 'verify.json');
+      const r = verifyCli(writeCaptureSet(dir, { png: { plte } }), out);
+      assert.equal(r.status, 1, name);
+      const v = JSON.parse(readFileSync(out, 'utf8'));
+      assert.equal(v.status, 'failed', name);
+      assert.ok(v.problems.some((p) => p.code === 'png-invalid' && /malformed PLTE/.test(p.detail)), name);
+    });
+  }
+  withTmp('parity-plte-ok-', (dir) => {
+    const out = join(dir, 'verify.json');
+    verifyCli(writeCaptureSet(dir, { png: { plte: Buffer.from([1, 2, 3]) } }), out);
+    assert.ok(!JSON.parse(readFileSync(out, 'utf8')).problems.some((p) => p.code === 'png-invalid'));
+  });
+  // The fixture itself is a real, supported PNG.
+  assert.ok(makePng(2, 2).length > 40 && makePng(2, 2, { channels: 4 }).length > 40);
+});
+
+test('offline verification: both directions of the font-mode contract', () => {
+  const problemsFor = (opts) => withTmp('parity-font-', (dir) => {
+    const out = join(dir, 'verify.json');
+    verifyCli(writeCaptureSet(dir, opts), out);
+    return JSON.parse(readFileSync(out, 'utf8')).problems.filter((p) => p.code === 'font-mode-mismatch');
+  });
+  const geistRef = { reference: { pin: 'p', font: { mode: 'geist' } }, font: { mode: 'pin-faithful-latin' } };
+  // Diagnostic (default) mode must prove Lato on BOTH panes: a Geist reference observation is rejected.
+  assert.ok(problemsFor({ shadcn: ['Geist, system-ui', 'Geist'] }).length > 0);
+  assert.ok(problemsFor({ mikui: ['Geist, system-ui', 'Geist'] }).length > 0);
+  assert.deepEqual(problemsFor({}), []);
+  // Canonical Geist mode must prove exact Geist on the reference and Lato on the product.
+  assert.deepEqual(problemsFor({ manifest: geistRef, shadcn: ['Geist, system-ui', 'Geist'] }), []);
+  assert.ok(problemsFor({ manifest: geistRef }).length > 0, 'Lato on both sides declared as Geist');
+  assert.ok(problemsFor({ manifest: geistRef, shadcn: ['system-ui, Geist', 'Geist'] }).length > 0);
+  assert.ok(problemsFor({ manifest: geistRef, shadcn: ['Geist, system-ui', 'NotGeist'] }).length > 0);
+  assert.ok(problemsFor({ manifest: geistRef, shadcn: ['Geist, system-ui', 'Geist'], mikui: ['Geist, system-ui', 'Geist'] }).length > 0);
+  // The label must agree with the declared mode.
+  assert.ok(problemsFor({ manifest: { font: { mode: 'pin-faithful-latin' } } }).length > 0);
+});

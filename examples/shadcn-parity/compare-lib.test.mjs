@@ -431,7 +431,8 @@ const goodPair = (over = {}) => ({
   shadcn: 'a.png', mikui: 'b.png', sha256: { shadcn: H('a'), mikui: H('b') },
   observed: { shadcn: okReport(), mikui: okReport() }, ...over,
 });
-const mkManifest = (candidate, pairs = [goodPair()]) => ({ schema: 'mikui-parity-captures/1', component: 'input-group', candidate, pairs });
+const INV = '0b2f6c1e-5d3a-4c8e-9a1f-7e6d5c4b3a29';
+const mkManifest = (candidate, pairs = [goodPair()]) => ({ schema: 'mikui-parity-captures/1', invocationId: INV, component: 'input-group', candidate, pairs });
 const disk = (over = {}) => {
   const m = { 'a.png': H('a'), 'b.png': H('b'), ...over };
   return (f) => (f in m ? m[f] : null);
@@ -1119,7 +1120,7 @@ test('decodePng supports only the producer contract (8-bit RGB/RGBA, non-interla
   // Sol's two invalid indexed examples: PLTE after IDAT, and a pixel index beyond a one-entry palette.
   const afterIdat = decodePng(png(3, 8, Buffer.from([0, 0, 0]), { plte: Buffer.from([1, 2, 3]), plteAfterIdat: true }));
   assert.equal(afterIdat.ok, false);
-  assert.match(afterIdat.reason, /unsupported PNG encoding \(color type 3/);
+  assert.match(afterIdat.reason, /PLTE after IDAT|unsupported PNG encoding/);
   const outOfRange = decodePng(png(3, 8, Buffer.from([0, 0, 1]), { plte: Buffer.from([1, 2, 3]) }));
   assert.equal(outOfRange.ok, false);
   assert.match(outOfRange.reason, /unsupported PNG encoding/);
@@ -1206,4 +1207,22 @@ test('a Geist capture manifest is labelled pin-faithful, and offline verificatio
   assert.deepEqual(validateCaptureManifest(withPair(lato)).filter((p) => /font/.test(p.code)), []);
   // The invocation id is carried when given.
   assert.equal(buildCaptureManifest({ component: 'x', jobs: [], reference: {}, command: 'c', invocationId: 'abc' }).invocationId, 'abc');
+});
+
+test('computed font summary needs the selected target family in every measured combination', () => {
+  const face = (family) => ({ override: family, faces: [{ family, weight: '400', status: 'loaded' }] });
+  const both = (mikui, shadcn) => ({ mikui, shadcn });
+  const sel = [{ name: 'e' }];
+  const fonts = { a: both(face('Lato'), face('Geist')), b: both(face('Lato'), face('Geist')) };
+  const full = { a: both({ e: { fontFamily: 'Lato' } }, { e: { fontFamily: 'Geist, system-ui' } }), b: both({ e: { fontFamily: 'Lato' } }, { e: { fontFamily: 'Geist, system-ui' } }) };
+  assert.equal(fontBlock(full, fonts, sel, 'geist').shadcn.pinFaithful, true);
+  // One combination lacks the selected target's fontFamily: never pin-faithful, and the gap is listed.
+  const hole = { ...full, b: both({ e: { fontFamily: 'Lato' } }, { e: {} }) };
+  const h = fontBlock(hole, fonts, sel, 'geist').shadcn;
+  assert.deepEqual([h.pinFaithful, h.normalized], [false, false]);
+  assert.deepEqual(h.incompleteFamilies, ['b: e']);
+  // A combination with no selected target at all is incomplete too, for the Lato diagnostic as well.
+  const empty = { ...full, b: both({}, {}) };
+  assert.equal(fontBlock(empty, fonts, sel).mikui.normalized, false);
+  assert.equal(fontBlock(empty, fonts, sel, 'geist').shadcn.pinFaithful, false);
 });

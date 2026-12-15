@@ -770,6 +770,7 @@ export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
   }
   const servedIssue = servedProblem(candidate.served);
   if (servedIssue) problems.push(`${servedIssue.code}: ${servedIssue.detail}`);
+  if (!isInvocationId(manifest.invocationId)) problems.push('historical-capture: no valid invocation id');
   let evidence = candidate.evidence;
   if (current) {
     const sameBundle = current.bundle?.digest === candidate.bundle?.digest;
@@ -849,10 +850,12 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     if (moved) problems.push({ code: 'candidate-moved', detail: 'captured from a different source or served bundle than the current one' });
     const servedIssue = candidate ? servedProblem(candidate.served) : null;
     if (servedIssue) problems.push(servedIssue);
+    const historical = !isInvocationId(manifest?.invocationId);
+    if (historical) problems.push({ code: 'historical-capture', detail: 'the capture manifest has no valid invocation id: an older archive, historical and not current' });
     if (candidate && candidate.evidence !== 'current') problems.push({ code: 'recorded-evidence-not-current', detail: `${candidate.evidence}: ${candidate.reason ?? ''}` });
     if (tampered) status = 'failed';
     else if (structural.length > 0 || unlisted.length > 0) status = 'unverified';
-    else if (moved) status = 'stale';
+    else if (moved || historical) status = 'stale';
     else if (base.ok && !expectedMissing && problems.length === 0) status = 'verified';
     else status = 'unverified';
   }
@@ -929,8 +932,26 @@ export function fontBlock(reports, fontReports = {}, targets = null, referenceFo
     }
     return [...found];
   };
+  // Every selected target measured in any combo must carry a computed fontFamily in every combo,
+  // and every combo must contribute at least one.
+  const incompleteFamilies = (side) => {
+    const missing = [];
+    const everMeasured = new Set();
+    for (const perSide of Object.values(reports)) {
+      for (const [name, props] of Object.entries(perSide?.[side] ?? {})) {
+        if ((!names || names.has(name)) && typeof props?.fontFamily === 'string') everMeasured.add(name);
+      }
+    }
+    for (const [combo, perSide] of Object.entries(reports)) {
+      const here = perSide?.[side] ?? {};
+      if (!everMeasured.size || [...everMeasured].every((n) => typeof here[n]?.fontFamily !== 'string')) missing.push(`${combo}: no selected target font-family`);
+      else for (const n of everMeasured) if (typeof here[n]?.fontFamily !== 'string') missing.push(`${combo}: ${n}`);
+    }
+    return missing;
+  };
   const one = (side) => {
     const fams = families(side);
+    const incomplete = incompleteFamilies(side);
     const combos = Object.keys(reports);
     const missing = combos.filter((c) => !fontReports[c]?.[side]);
     const infos = combos.map((c) => fontReports[c]?.[side]).filter(Boolean);
@@ -940,11 +961,12 @@ export function fontBlock(reports, fontReports = {}, targets = null, referenceFo
     const invalid = states.some((x) => x.invalid);
     const valid = states.filter((x) => !x.invalid);
     const loaded = !infos.length || invalid || missing.length ? null : valid.every((x) => x.loaded);
-    const declaresLato = fams.length ? fams.every((f) => resolvedFamily(f) === want) : null;
+    const declaresLato = fams.length && !incomplete.length ? fams.every((f) => resolvedFamily(f) === want) : fams.length ? false : null;
     return {
       family: fams[0] ?? null,
       families: fams,
       mixed: fams.length > 1,
+      incompleteFamilies: incomplete,
       override: infos.length ? { variable: '--font-sans', value: infos[0].override ?? null, declared: declaresLato } : null,
       loadStatus: infos.length || missing.length ? { loaded, faces: valid[0]?.faces ?? null, invalid, observations: infos.length, missingObservations: missing } : null,
       // `normalized` means the same-font Lato diagnostic only; the pin-faithful
@@ -967,6 +989,9 @@ const FILE_NAME = /^[A-Za-z0-9._-]+\.png$/;
  * plain file names is invalid and can never verify (an empty capture set must
  * not read as "verified").
  */
+const INVOCATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const isInvocationId = (value) => typeof value === 'string' && INVOCATION_ID.test(value);
+
 export function validateCaptureManifest(manifest) {
   const problems = [];
   const bad = (code, detail) => problems.push({ code, detail });
@@ -979,7 +1004,8 @@ export function validateCaptureManifest(manifest) {
   const geist = declaredMode === 'geist';
   // The declared reference face must agree with the labelled summary and the observations below.
   if (manifest.font?.mode !== undefined && manifest.font.mode !== (geist ? 'pin-faithful-latin' : 'normalized-lato')) bad('font-mode-mismatch', `manifest.font.mode ${JSON.stringify(manifest.font.mode)} does not match the declared reference font ${declaredMode}`);
-  if (manifest.invocationId !== undefined && typeof manifest.invocationId !== 'string') bad('invalid-manifest', 'invocationId is not a string');
+  // A current, verifiable capture set carries the invocation that produced it; older archives without one are historical.
+  if (manifest.invocationId !== undefined && manifest.invocationId !== null && !isInvocationId(manifest.invocationId)) bad('invalid-manifest', 'invocationId is not a valid invocation id');
   if (!Array.isArray(manifest.pairs)) bad('invalid-manifest', 'pairs is missing or not an array');
   else if (manifest.pairs.length === 0) bad('empty-capture-set', 'pairs is empty');
   else {
@@ -1002,8 +1028,8 @@ export function validateCaptureManifest(manifest) {
         for (const side of ['shadcn', 'mikui']) {
           // Geist mode: the reference must resolve to a loaded Geist face and the product to a loaded Lato face
           // (Lato on both sides is the same-font diagnostic, not a pin-faithful capture).
-          const expectFamily = geist ? (side === 'shadcn' ? 'Geist' : 'Lato') : null;
-          for (const problem of checkShotReport(pair.observed[side], pair, { expectFamily })) bad(geist ? 'font-mode-mismatch' : 'capture-check-failed', `${at}.${side}: ${problem}`);
+          const expectFamily = geist && side === 'shadcn' ? 'Geist' : 'Lato';
+          for (const problem of checkShotReport(pair.observed[side], pair, { expectFamily })) bad(/font|Geist|Lato/.test(problem) ? 'font-mode-mismatch' : 'capture-check-failed', `${at}.${side}: ${problem}`);
         }
       }
     });
@@ -1105,6 +1131,7 @@ export function decodePng(bytes) {
   let offset = 8;
   let header = null;
   const idat = [];
+  let hasPalette = false;
   let ended = false;
   while (offset + 12 <= buf.length) {
     const length = buf.readUInt32BE(offset);
@@ -1116,6 +1143,12 @@ export function decodePng(bytes) {
     if (type === 'IHDR') {
       if (length !== 13) return fail('bad IHDR length');
       header = { width: data.readUInt32BE(0), height: data.readUInt32BE(4), depth: data[8], color: data[9], compression: data[10], filterMethod: data[11], interlace: data[12] };
+    } else if (type === 'PLTE') {
+      // Only a suggested palette may appear in RGB/RGBA: before the image data, once, whole RGB triples.
+      if (idat.length > 0) return fail('PLTE after IDAT');
+      if (hasPalette) return fail('more than one PLTE chunk');
+      if (length === 0 || length % 3 !== 0 || length > 768) return fail(`malformed PLTE (${length} bytes)`);
+      hasPalette = true;
     } else if (type === 'IDAT') idat.push(data);
     else if (type === 'IEND') {
       ended = true;

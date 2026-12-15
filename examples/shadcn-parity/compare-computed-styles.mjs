@@ -71,27 +71,35 @@ const lifeComp = lifeCompIdx !== -1 ? process.argv[lifeCompIdx + 1] : null;
 const lifeManifest = lifeOut && lifeComp && Object.hasOwn(SHOT_TARGETS, lifeComp) && !lifeVerify ? join(lifeOut, `${lifeComp}-captures.json`) : null;
 let manifestFinalized = false;
 const manifestMarker = (extra = {}) => ({ schema: 'mikui-parity-captures/1', invocationId, component: lifeComp, command: rawCommand, run: { outcome: 'incomplete', ...extra }, pairs: [] });
+const marker = (extra = {}) => (lifeVerify ? incompleteVerification : incompleteResult)({ command: rawCommand, invocationId, ...extra });
+// 1. The exit hook comes before ANY filesystem work, so every later failure (including a staging error)
+//    leaves an explicit failure with this invocation id instead of an older passing report.
+process.on('exit', (code) => {
+  const exitCode = code === 0 ? 1 : code;
+  if (lifeManifest && !manifestFinalized) {
+    try { writeFileSync(lifeManifest, JSON.stringify(manifestMarker({ outcome: 'failed', exitCode }), null, 2)); } catch { /* best effort */ }
+  }
+  if (finalized || !lifeReport) return;
+  try {
+    writeFileSync(lifeReport, JSON.stringify(marker({ outcome: 'failed', exitCode, reason: `the invocation exited (${code}) before its requested outputs finished` }), null, 2));
+  } catch { /* nothing more can be done at exit */ }
+});
+// 2. Invalidate the requested report: the old file is kept aside when possible, but the live path is
+//    overwritten with the marker either way.
+if (lifeReport) {
+  try { supersede(lifeReport); } catch { /* the marker below still replaces it */ }
+  writeFileSync(lifeReport, JSON.stringify(marker(), null, 2));
+}
+// 3. Stage the active capture publication the same way.
 if (lifeManifest) {
-  supersede(lifeManifest, join(lifeOut, 'superseded'));
+  try { supersede(lifeManifest, join(lifeOut, 'superseded')); } catch { /* the marker below still replaces it */ }
   mkdirSync(lifeOut, { recursive: true });
   writeFileSync(lifeManifest, JSON.stringify(manifestMarker(), null, 2));
 }
-const marker = (extra = {}) => (lifeVerify ? incompleteVerification : incompleteResult)({ command: rawCommand, invocationId, ...extra });
-if (lifeReport || lifeManifest) {
-  if (lifeReport) {
-    supersede(lifeReport);
-    writeFileSync(lifeReport, JSON.stringify(marker(), null, 2));
-  }
-  // Any exit before finalization (throw, bad argument, process.exit) leaves an explicit failure with this id.
-  process.on('exit', (code) => {
-    if (lifeManifest && !manifestFinalized) {
-      try { writeFileSync(lifeManifest, JSON.stringify(manifestMarker({ outcome: 'failed', exitCode: code === 0 ? 1 : code }), null, 2)); } catch { /* best effort */ }
-    }
-    if (finalized || !lifeReport) return;
-    try {
-      writeFileSync(lifeReport, JSON.stringify(marker({ outcome: 'failed', exitCode: code === 0 ? 1 : code, reason: `the invocation exited (${code}) before its requested outputs finished` }), null, 2));
-    } catch { /* nothing more can be done at exit */ }
-  });
+// 4. A requested --out-dir that this invocation can never fill (planned, unimplemented or the full matrix) is a failure.
+if (lifeOut && !lifeVerify && !lifeManifest) {
+  console.error(`--out-dir: no paired screenshots for ${lifeComp ?? 'the full matrix'} (supported: ${Object.keys(SHOT_TARGETS).join(', ')}); the requested output cannot be produced`);
+  process.exit(2);
 }
 const finalize = async (path, object) => {
   await writeFile(path, JSON.stringify(object, null, 2));
