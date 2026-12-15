@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 // Standalone so the descriptor count belongs to this test process. Exercise
 // the production callbacks without exporting a test ABI or needing a display.
 #include "bridge.c"
@@ -184,11 +185,25 @@ static void registry_assignment(void) {
     g_object_unref(second);
     int iterations = 0;
     ready(bus, repeat, &iterations);
+    int before = g_atomic_int_get(&finalized);
+    g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
     mikui_atspi_close(bus);
     g_assert_cmpint(iterations, <=, 32);
+    for (int i = 0; i < 400 && g_atomic_int_get(&finalized) != before + 1; i++)
+        g_usleep(5000);
+    g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
 }
 
 typedef struct { GPtrArray *seen; } Seen;
+
+// signal_subscribe sends AddMatch without waiting. The daemon handles messages
+// in order, so a round trip proves the matches are installed before any emit.
+static void settle(GDBusConnection *peer) {
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(peer, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", NULL, NULL,
+        G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+    g_assert_nonnull(reply);
+}
 
 static void on_signal(GDBusConnection *connection, const char *sender, const char *path,
                       const char *interface, const char *name, GVariant *parameters,
@@ -220,6 +235,7 @@ static void close_after_withdrawal(void) {
         "StateChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL);
     guint window = g_dbus_connection_signal_subscribe(peer, NULL, "org.a11y.atspi.Event.Window",
         NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL);
+    settle(peer);
     const int32_t bounds[4] = { 0, 0, 10, 10 };
     mikui_atspi_begin(bus);
     mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
@@ -270,6 +286,7 @@ static void activation_before_focus(void) {
         g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_CACHE,
             "AddAccessible", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
     };
+    settle(peer);
     const int32_t bounds[4] = { 0, 0, 10, 10 };
     // Frame (id 0) with one button (id 1); frame inactive, nothing focused.
     mikui_atspi_begin(bus);
@@ -331,6 +348,7 @@ static void first_publication(void) {
         g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_CACHE,
             "AddAccessible", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
     };
+    settle(peer);
     const int32_t bounds[4] = { 0, 0, 10, 10 };
     mikui_atspi_begin(bus);
     mikui_atspi_commit(bus); // Root only.
@@ -358,7 +376,24 @@ static void first_publication(void) {
 // A peer that never reads must not stall owner-thread teardown of an active
 // window, whether or not the attachment is registered with the registry. The
 // whole close shares one budget, and the connection must still be finalized.
-static void stalled_close_case(gboolean registered) {
+typedef struct { int fd; volatile gint unembed; } Drain;
+
+// Reads everything the bridge sends and records when Unembed arrives, but
+// never replies, like a registry that accepted the call and went silent.
+static gpointer drain_peer(gpointer data) {
+    Drain *drain = data;
+    char window[4096];
+    gsize kept = 0;
+    ssize_t n;
+    while ((n = read(drain->fd, window + kept, sizeof window - kept)) > 0) {
+        kept += n;
+        if (memmem(window, kept, "Unembed", 7)) g_atomic_int_set(&drain->unembed, 1);
+        if (kept > 16) { memmove(window, window + kept - 16, 16); kept = 16; }
+    }
+    return NULL;
+}
+
+static void stalled_close_case(gboolean registered, gboolean draining) {
     int pair[2];
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
     int small = 4096;
@@ -398,8 +433,10 @@ static void stalled_close_case(gboolean registered) {
     }
     bus->announced_active = TRUE;
     bus->active_path = g_strdup(BASE "/n0");
+    Drain drain = { .fd = pair[1] };
+    GThread *peer = draining ? g_thread_new("drain", drain_peer, &drain) : NULL;
     g_autofree char *big = g_strnfill(4096, 'x');
-    for (int i = 0; i < 512; i++)
+    for (int i = 0; i < (draining ? 0 : 512); i++)
         g_dbus_connection_emit_signal(bus->connection, NULL, BASE "/n0",
             ATSPI_DBUS_INTERFACE_EVENT_OBJECT, "PropertyChange",
             g_variant_new("(siiva{sv})", "accessible-name", 0, 0, g_variant_new_string(big), NULL),
@@ -409,16 +446,23 @@ static void stalled_close_case(gboolean registered) {
     mikui_atspi_close(bus);
     gint64 elapsed = g_get_monotonic_time() - start;
     alarm(0);
-    // One budget for flush, Unembed, close and drain: under Unembed's own 2 s.
+    // The watchdog cuts the wait at 500 ms after close begins. Teardown around
+    // it is local, so allow a margin; Unembed's own timeout is 2 s.
     g_assert_cmpint(elapsed, <, 1500 * 1000);
+    if (draining) g_assert_cmpint(elapsed, >=, 400 * 1000); // waited for the reply
     for (int i = 0; i < 400 && g_atomic_int_get(&finalized) != before + 1; i++)
         g_usleep(5000);
     g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
+    if (peer) {
+        g_thread_join(peer); // EOF after the watchdog's shutdown ends the reader
+        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, 1);
+    }
     close(pair[1]);
 }
 
-static void stalled_close(void) { stalled_close_case(FALSE); }
-static void stalled_registered_close(void) { stalled_close_case(TRUE); }
+static void stalled_close(void) { stalled_close_case(FALSE, FALSE); }
+static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE); }
+static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE); }
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
@@ -431,5 +475,6 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/first-publication", first_publication);
     g_test_add_func("/atspi/stalled-close", stalled_close);
     g_test_add_func("/atspi/stalled-registered-close", stalled_registered_close);
+    g_test_add_func("/atspi/unembed-unanswered", unembed_unanswered);
     return g_test_run();
 }

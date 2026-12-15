@@ -2,6 +2,9 @@
 // The owner dispatches the private GMainContext during poll and final close.
 // Resolve paths against the current frame on every call, never cache a Node
 // in GIO. The owner swaps frames and tears down outside context dispatch.
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <gio/gio.h>
 #include <atspi/atspi-constants.h>
 #include <stdint.h>
@@ -505,39 +508,46 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
         reply, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
 }
 
-// One budget for the whole synchronous close. Delivery, Unembed, close and the
-// drain are plain blocking calls on the owner thread; a watchdog thread shuts the
-// socket down at the deadline so every one of them fails fast instead of waiting
-// on a transport that stopped reading. Nothing asynchronous outlives the close,
-// so no completion can be stranded on the private context.
+// Close is synchronous on the owner thread: delivery, Unembed, close and the
+// drain are blocking calls on a transport that may have stopped reading. A
+// watchdog thread bounds the transport waits. It never touches GIO objects:
+// it owns a duplicate of the socket descriptor, so GIO closing its own
+// descriptor cannot race the watchdog or redirect its shutdown to a reused
+// number. Shutting down the shared socket makes every blocked call fail fast
+// and lets GIO observe EOF. The budget counts from the start of close; it
+// bounds transport waiting, not local teardown, so tests assert a margin.
 #define CLOSE_BUDGET_US (500 * 1000)
 
 typedef struct {
     GMutex lock;
     GCond cond;
     gboolean done;
-    GSocket *socket;
+    int fd;
+    gint64 end;
     GThread *thread;
 } Watchdog;
 
 static gpointer watchdog_main(gpointer data) {
     Watchdog *dog = data;
-    gint64 end = g_get_monotonic_time() + CLOSE_BUDGET_US;
     g_mutex_lock(&dog->lock);
-    while (!dog->done && g_cond_wait_until(&dog->cond, &dog->lock, end)) {}
+    while (!dog->done && g_cond_wait_until(&dog->cond, &dog->lock, dog->end)) {}
     gboolean expired = !dog->done;
+    if (expired) shutdown(dog->fd, SHUT_RDWR); // under the lock: fd is closed only after join
     g_mutex_unlock(&dog->lock);
-    if (expired) g_socket_shutdown(dog->socket, TRUE, TRUE, NULL);
     return NULL;
 }
 
 static Watchdog *watchdog_start(GDBusConnection *connection) {
     GIOStream *stream = connection ? g_dbus_connection_get_stream(connection) : NULL;
     if (!G_IS_SOCKET_CONNECTION(stream)) return NULL;
+    int fd = g_socket_get_fd(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)));
+    int own = fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 3) : -1;
+    if (own < 0) return NULL;
     Watchdog *dog = g_new0(Watchdog, 1);
     g_mutex_init(&dog->lock);
     g_cond_init(&dog->cond);
-    dog->socket = g_object_ref(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)));
+    dog->fd = own;
+    dog->end = g_get_monotonic_time() + CLOSE_BUDGET_US;
     dog->thread = g_thread_new("mikui-atspi-close", watchdog_main, dog);
     return dog;
 }
@@ -549,7 +559,7 @@ static void watchdog_stop(Watchdog *dog) {
     g_cond_signal(&dog->cond);
     g_mutex_unlock(&dog->lock);
     g_thread_join(dog->thread);
-    g_object_unref(dog->socket);
+    close(dog->fd);
     g_mutex_clear(&dog->lock);
     g_cond_clear(&dog->cond);
     g_free(dog);
