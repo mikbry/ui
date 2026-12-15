@@ -480,7 +480,7 @@ fn settle_view_labels(
     Some(cursor_y + view_pad_y * 2.0)
 }
 
-#[cfg(all(test, feature = "slug", feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "slug", winit_shell, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::{components::BlendSpace, theme::WgpuTheme, walker::RETAINED_LABEL_WALKS, Size};

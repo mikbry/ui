@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn ax_focus_activates_the_editor_for_keys_and_preserves_a_live_composition() {
         use winit::{event::Ime, keyboard::KeyCode};

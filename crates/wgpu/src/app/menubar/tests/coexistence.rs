@@ -3,7 +3,7 @@ use std::time::Duration;
 use crate::platform::{DeviceId, MouseButton};
 use mikui_core::components::ToastViewport;
 use mikui_core::headless::toast::{ToastTarget, ToastVariant};
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::ElementState::*;
 
 use super::*;

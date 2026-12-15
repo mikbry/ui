@@ -502,7 +502,7 @@ impl Mikui {
             );
         }
 
-        #[cfg(feature = "winit")]
+        #[cfg(winit_shell)]
         {
             let event_loop = winit::event_loop::EventLoop::new()
                 .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
@@ -510,7 +510,7 @@ impl Mikui {
                 .run_app(&mut app)
                 .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
         }
-        #[cfg(not(feature = "winit"))]
+        #[cfg(not(winit_shell))]
         Err(MikuiError::initialization(
             "this build has only the AppKit host; rebuild with the `winit` feature for MIKUI_APPKIT=winit",
         ))

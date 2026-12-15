@@ -118,15 +118,15 @@ pub use generic_dialog::{WgpuDialogCloseRequest, WgpuDialogGeneration};
 
 use std::collections::HashMap;
 
-#[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(test, winit_shell, not(target_arch = "wasm32")))]
 use crate::platform::MouseButton;
-#[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(test, winit_shell, not(target_arch = "wasm32")))]
 use crate::platform::PhysicalPosition;
 #[cfg(native_shell)]
 use crate::platform::{DeviceId, ElementState};
 #[cfg(native_shell)]
 use crate::platform::{KeyCode, PhysicalKey};
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::{DeviceEvent, WindowEvent};
 
 use mikui_core::input::Routed;
@@ -1185,7 +1185,7 @@ impl InputRouter {
         self.pointer.hovered(hit_entries, scale_factor)
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Route one `winit::WindowEvent` against the current frame's
     /// `hit_entries`. `scale_factor` converts a `MouseInput`'s latched
     /// physical cursor position to the logical coordinates `hit_entries`
@@ -1265,7 +1265,7 @@ impl InputRouter {
         }
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Forward winit device events to end a Drawer grip if its device is removed.
     /// Returns whether a held grip was cleared, so the host can repaint.
     #[cfg(native_shell)]
@@ -1579,7 +1579,7 @@ impl InputRouter {
 
     /// [`InputRouter::route_key_with_hits`] with an empty focusable set.
     /// Winit tests use this because `KeyEvent` has no public constructor.
-    #[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(all(test, winit_shell, not(target_arch = "wasm32")))]
     fn route_key(
         &mut self,
         physical_key: PhysicalKey,
@@ -2016,7 +2016,7 @@ impl InputRouter {
 // module's own header doc for the parallel neutral-API coverage that
 // isn't winit-shaped, and `router_key_tests`/`dom_adapter_tests` below for
 // the handful of tests that exercise the DOM-facing half directly.
-#[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(test, winit_shell, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::platform::DeviceId;
@@ -2082,7 +2082,7 @@ mod tests {
         Rect::new(Point::new(200.0, 200.0), Size::new(300.0, 200.0))
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn modifiers_changed(shift: bool) -> WindowEvent {
         let mut state = winit::keyboard::ModifiersState::empty();
         if shift {
@@ -2091,7 +2091,7 @@ mod tests {
         WindowEvent::ModifiersChanged(state.into())
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn cursor_moved(x: f64, y: f64) -> WindowEvent {
         WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
@@ -2099,7 +2099,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn mouse_input(state: ElementState) -> WindowEvent {
         WindowEvent::MouseInput {
             device_id: DeviceId::dummy(),

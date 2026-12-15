@@ -406,5 +406,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 mod tests;

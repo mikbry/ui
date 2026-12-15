@@ -565,7 +565,7 @@ fn toast_paints_above_the_popup_without_taking_editor_focus() {
         components::{LowerToTree, ToastViewport},
         headless::toast::ToastVariant,
     };
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     use winit::event::WindowEvent;
     let mut f = Fixture::new();
     f.tab();

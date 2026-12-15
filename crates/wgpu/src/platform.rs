@@ -5,7 +5,7 @@
 //! small stand-ins with the same names and variants the shell reads, so
 //! `WgpuApp` compiles without winit or its window-side objc2 crates.
 
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 pub use winit::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase},
@@ -14,13 +14,13 @@ pub use winit::{
 };
 
 /// The physical key for a macOS virtual key code, as AppKit reports it.
-#[cfg(all(feature = "winit", feature = "appkit-host", target_os = "macos"))]
+#[cfg(all(winit_shell, feature = "appkit-host", target_os = "macos"))]
 pub fn physical_key_from_mac_code(code: u16) -> PhysicalKey {
     use winit::platform::scancode::PhysicalKeyExtScancode;
     PhysicalKey::from_scancode(code.into())
 }
 
-#[cfg(all(not(feature = "winit"), feature = "appkit-host", target_os = "macos"))]
+#[cfg(all(not(winit_shell), feature = "appkit-host", target_os = "macos"))]
 pub fn physical_key_from_mac_code(code: u16) -> PhysicalKey {
     // Carbon `kVK_*` values for the keys the shell reads.
     let key = match code {
@@ -57,10 +57,10 @@ pub fn physical_key_from_mac_code(code: u16) -> PhysicalKey {
     PhysicalKey::Code(key)
 }
 
-#[cfg(not(feature = "winit"))]
+#[cfg(not(winit_shell))]
 pub use stand_in::*;
 
-#[cfg(not(feature = "winit"))]
+#[cfg(not(winit_shell))]
 mod stand_in {
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct PhysicalPosition<P> {

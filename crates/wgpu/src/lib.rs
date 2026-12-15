@@ -6,10 +6,7 @@
 // (toast, resizable drag, menubar and sidebar keys, caret and spinner
 // deadlines). They stay compiled for the compatibility shell, so the owned
 // build leaves them unreferenced until they are wired to AppKit input (#605).
-#![cfg_attr(
-    all(native_shell, not(feature = "winit")),
-    allow(dead_code, unused_imports)
-)]
+#![cfg_attr(all(native_shell, not(winit_shell)), allow(dead_code, unused_imports))]
 //! WGPU backend for mikui.
 //! Renders `mikui-runtime::AppTree` data and low-level `Scene` primitive streams
 //! through a WGPU surface.
@@ -159,10 +156,10 @@ pub mod retained_label;
 mod rich_text;
 mod tessellation;
 
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 pub use app::__debug_apply_vibrancy;
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 pub use app::__debug_embedded_titlebar_window_attributes;
 #[cfg(any(native_shell, target_arch = "wasm32"))]

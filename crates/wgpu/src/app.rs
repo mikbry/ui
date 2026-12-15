@@ -43,7 +43,7 @@ mod plain_font;
 pub use plain_font::{FontFaces, FontMode, FontPreference};
 
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -140,7 +140,7 @@ mod windowed_tab_tests;
 #[path = "app_slider_chrome_tests.rs"]
 mod slider_chrome_tests;
 
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[path = "macos_ime.rs"]
 mod macos_ime;
 
@@ -2863,7 +2863,7 @@ impl WgpuApp {
         self.arm_resize_redraw_pump();
     }
 
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
     fn window_attributes(&self) -> WindowAttributes {
         let viewport = self.scene.viewport;
         let attrs = Window::default_attributes()
@@ -6349,7 +6349,7 @@ impl WgpuApp {
         if let Some(state) = &self.state {
             if self.ime_target.is_some() {
                 state.window.set_ime_allowed(false);
-                #[cfg(all(feature = "winit", target_os = "macos"))]
+                #[cfg(all(winit_shell, target_os = "macos"))]
                 macos_ime::discard_marked_text(&state.window);
             }
             if target.is_some() {
@@ -7346,7 +7346,7 @@ fn logical_viewport_from_physical_size(
 /// field was last set. So the actual constraint this crate must hold is
 /// "never call `with_decorations(false)`", not "call it only before the
 /// titlebar flags".
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 fn apply_embedded_titlebar(attrs: WindowAttributes) -> WindowAttributes {
     use winit::platform::macos::WindowAttributesExtMacOS;
     attrs
@@ -7365,7 +7365,7 @@ fn apply_embedded_titlebar(attrs: WindowAttributes) -> WindowAttributes {
 /// that through this exact seam — rather than reimplementing the flag
 /// combination in the test — is what makes the test actually verify
 /// production code instead of its own copy of it.
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
     apply_embedded_titlebar(Window::default_attributes())
@@ -7406,7 +7406,7 @@ pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
 /// threads this into `WgpuAppState` so it lives exactly as long as the
 /// window itself; dropping it immediately instead would remove the
 /// installed view right away.
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[allow(unsafe_code)] // second FFI seam in the crate — see crate-root `deny` rationale
 #[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
 fn apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
@@ -7442,16 +7442,16 @@ fn apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
 /// needs to exercise the exact production call, not a reimplementation
 /// of it. The caller must keep the returned handle alive — see
 /// [`apply_vibrancy`]'s own doc.
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 #[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
 pub fn __debug_apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
     apply_vibrancy(window)
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 impl ApplicationHandler for WgpuApp {
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Headless mode: walk once for the smoke gate, then exit without
         // ever creating a window or wgpu surface. Lets CI validate the
@@ -7576,12 +7576,12 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.set_surface_suspended(true);
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -8043,7 +8043,7 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Resize-active redraw pump (#99). macOS fires `Resized` continuously
     /// during a live-resize gesture; between events the OS may present a
     /// frame at the new layer size before the next rendered frame catches
@@ -11110,7 +11110,7 @@ mod tests {
     /// (`close_focused_open_select`) from Enter/Space's own
     /// `apply_custom_control_key_down`, so it needed its own,
     /// independent fix and its own, independent regression test.
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn escaping_a_select_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view() {
@@ -13490,7 +13490,7 @@ mod tests {
     // `titleVisibility`, and do the traffic-light buttons survive) lives
     // in `crates/wgpu/tests/macos_embedded_titlebar.rs` instead, which
     // can inspect the live AppKit object this unit test cannot reach.
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[cfg(target_os = "macos")]
     #[test]
     fn window_attributes_builds_with_embedded_titlebar_on_macos() {
@@ -13517,7 +13517,7 @@ mod tests {
     // 0.30.13's `src/window.rs`), so this is checkable here without a
     // real window, unlike the AppKit-side structural checks that live in
     // `crates/wgpu/tests/macos_vibrancy.rs` instead.
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[cfg(target_os = "macos")]
     #[test]
     fn window_attributes_requests_transparent_window_when_vibrancy_armed() {

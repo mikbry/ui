@@ -11,11 +11,11 @@ use mikui_a11y::native::{NativeAction, NativeSnapshot};
 use mikui_runtime::{AccessRole, NodeId};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::WindowEvent;
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::window::Window;
 
 /// A retained WGPU window registered on the Linux accessibility bus.
@@ -135,7 +135,7 @@ impl LinuxAccessibility {
         self
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Run up to 32 nonblocking GLib iterations, admitting at most one action.
     /// Each iteration may dispatch multiple ready sources at the highest
     /// priority. Keep any earlier host deadline.
@@ -177,7 +177,7 @@ impl LinuxAccessibility {
         self.window.request_redraw();
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Route resize, focus, modifier and retained button keyboard input.
     pub fn window_event(&mut self, event: &WindowEvent) {
         match event {

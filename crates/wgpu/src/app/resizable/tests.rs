@@ -2,7 +2,7 @@ use mikui_core::{
     components::{Button, LowerToTree, Mikui},
     headless::{PanelLimits, ResizableOrientation},
 };
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::{event::Touch, keyboard::KeyCode};
 
 use super::*;

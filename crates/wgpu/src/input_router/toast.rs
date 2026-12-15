@@ -1,13 +1,13 @@
 use crate::platform::ElementState;
 use mikui_core::headless::toast::ToastTarget;
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::WindowEvent;
 
 use super::{left_button_state, DrawerDevice, HitTestEntry, InputRouter, RouteOutcome};
 use crate::toast::WgpuToastStack;
 
 impl InputRouter {
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Route one native event with a floating Toast viewport. A completed
     /// Toast gesture yields a typed target instead of a focusable control.
     /// Apply it to the same viewport and repaint after routing.
@@ -144,7 +144,7 @@ mod tests {
         (button.rect, button.target)
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn pointer(
         router: &mut InputRouter,
         pressed: bool,
@@ -160,7 +160,7 @@ mod tests {
         )
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     fn pointer_from(
         router: &mut InputRouter,
         pressed: bool,
@@ -186,7 +186,7 @@ mod tests {
         )
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn toast_owns_only_its_pointer_gesture_and_preserves_control_focus() {
         let (tree, _, mut toast, mut router) = setup();
@@ -223,7 +223,7 @@ mod tests {
             .is_consumed());
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn dialog_priority_blocks_overlapping_toast_targets_and_preserves_the_trap() {
         let (tree, _, mut toast, mut router) = setup();
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(toast.stack().active().len(), 1);
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn toast_route_preserves_the_native_drawer_grip_and_its_dismissal() {
         use winit::{
@@ -372,7 +372,7 @@ mod tests {
         assert!(toast.apply(target));
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn toast_appearing_mid_press_masks_the_underlying_control_on_release() {
         let (tree, _, mut toast, mut router) = setup();
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(action, None);
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn overlapping_dismiss_bounds_after_relayout_cancel_the_press() {
         let (tree, _, mut toast, mut router) = setup();
@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(action, None);
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn replacing_the_toast_owner_on_the_same_mount_cancels_the_held_press() {
         let (tree, mount, mut toast, mut router) = setup();
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(action, Some(target));
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     #[test]
     fn expiry_and_cancellation_keep_a_stale_release_from_clicking_through() {
         let (tree, _, mut toast, mut router) = setup();

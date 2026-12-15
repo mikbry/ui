@@ -7,7 +7,7 @@ use crate::platform::{
 };
 use mikui_core::headless::Resizable;
 use mikui_runtime::NodeId;
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::WindowEvent;
 
 use super::WgpuApp;
@@ -208,7 +208,7 @@ impl WgpuApp {
         self.request_redraw();
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     pub(super) fn route_resizable(&mut self, event: &WindowEvent) -> bool {
         match event {
             WindowEvent::CursorMoved {
@@ -294,5 +294,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 mod tests;

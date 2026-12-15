@@ -250,5 +250,5 @@ impl InputRouter {
     }
 }
 
-#[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(test, winit_shell, not(target_arch = "wasm32")))]
 pub(super) mod tests;

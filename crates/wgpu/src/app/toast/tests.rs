@@ -1,7 +1,7 @@
 use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::{AlertDialog, LowerToTree, Mikui, TextField, ToastViewport};
 use mikui_core::headless::toast::ToastTarget;
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::ElementState::{Pressed, Released};
 
 use super::*;
@@ -64,7 +64,7 @@ fn pointer(app: &mut WgpuApp, point: Point, state: ElementState) -> bool {
     })
 }
 
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 fn touch(app: &WgpuApp, id: u64, phase: TouchPhase, point: Point) -> WindowEvent {
     let scale = app.cursor_scale_factor();
     WindowEvent::Touch(Touch {

@@ -7,7 +7,7 @@ use crate::platform::{DeviceId, ElementState, MouseButton, Touch, TouchPhase};
 use mikui_core::components::{alert_dialog, ToastViewport};
 use mikui_core::headless::toast::{ToastId, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::WindowEvent;
 
 use super::{LeftPress, WgpuApp};
@@ -315,7 +315,7 @@ impl WgpuApp {
         true
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     pub(super) fn route_toast(&mut self, event: &WindowEvent) -> bool {
         if self.toasts.presented.is_empty()
             && self.toasts.press.is_none()
@@ -399,5 +399,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 mod tests;

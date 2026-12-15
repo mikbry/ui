@@ -5,11 +5,11 @@ use accesskit::{Action, ActionRequest, TreeId};
 use mikui_runtime::NodeId as SourceId;
 use std::sync::{Arc, Mutex, Weak};
 use windows::Win32::Foundation::HWND;
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::WindowEvent;
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::window::Window;
 
 pub(super) struct Actions<F> {
@@ -143,7 +143,7 @@ impl WindowsAccessibility {
         published && self.adapter.alive()
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Route host geometry and retained button keyboard input. The subclass
     /// independently tracks whether the HWND has system keyboard focus.
     pub fn window_event(&mut self, event: &WindowEvent) {

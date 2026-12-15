@@ -8,7 +8,7 @@ use mikui_core::input::Key;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use serde_json::Value;
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 use winit::event::WindowEvent;
 
 use super::WgpuApp;
@@ -379,7 +379,7 @@ impl WgpuApp {
         changed
     }
 
-    #[cfg(feature = "winit")]
+    #[cfg(winit_shell)]
     /// Handle popup keys and Escape before ordinary window shortcuts.
     /// Focus loss also has to reach the other retained input owners.
     pub(super) fn route_menubar_event(&mut self, event: &WindowEvent) -> bool {
@@ -553,5 +553,5 @@ impl WgpuApp {
 pub(super) mod accessibility;
 
 #[cfg(test)]
-#[cfg(feature = "winit")]
+#[cfg(winit_shell)]
 mod tests;
