@@ -377,3 +377,116 @@ fn clearing_after_a_supported_message_removal_drops_the_empty_alert() {
     assert_eq!(count(mount.root(), "[role=alert]"), 1);
     host.remove();
 }
+
+fn has_slot(mount: &DomMount, part: FieldSlot) -> bool {
+    let tree = mount.tree();
+    let found = tree
+        .nodes()
+        .any(|node| tree.field_slot(node.id) == Some(part));
+    found
+}
+
+fn block_append(target: &Element) {
+    let fail = js_sys::Function::new_no_args("throw new Error('append blocked')");
+    js_sys::Reflect::set(target, &"appendChild".into(), &fail).unwrap();
+}
+
+fn allow_append(target: &Element) {
+    js_sys::Reflect::delete_property(target, &"appendChild".into()).unwrap();
+}
+
+#[wasm_bindgen_test]
+fn a_failed_append_leaves_tree_and_dom_unchanged_and_an_identical_retry_mounts() {
+    let (host, app) = host_app();
+    let mount = app
+        .child(Field::new("Name", TextField::new("Ada").id("name")).description("Shown"))
+        .mount()
+        .unwrap();
+    let field = field_nodes(&mount)[0];
+    let input: HtmlInputElement = mount
+        .root()
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    input.focus().unwrap();
+    input.set_selection_range(1, 3).unwrap();
+    let before = tokens(&input);
+    let content = mount
+        .root()
+        .query_selector("[data-slot=field-content]")
+        .unwrap()
+        .unwrap();
+    let html = mount.root().inner_html();
+
+    block_append(&content);
+    assert!(mount.set_field_errors(field, ["Required"]).is_err());
+    allow_append(&content);
+    assert!(!has_slot(&mount, FieldSlot::Error));
+    assert_eq!(count(mount.root(), "[role=alert]"), 0);
+    assert_eq!(mount.root().inner_html(), html);
+    assert_eq!(tokens(&input), before);
+    assert!(!input.has_attribute("aria-invalid"));
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(input.unchecked_ref())
+    );
+    assert_eq!(input.selection_start().unwrap(), Some(1));
+    assert_eq!(input.selection_end().unwrap(), Some(3));
+
+    // The same request now succeeds, because nothing was committed early.
+    assert!(mount.set_field_errors(field, ["Required"]).unwrap());
+    assert_eq!(count(mount.root(), "[role=alert]"), 1);
+    assert_eq!(tokens(&input).len(), 2);
+    assert_eq!(input.get_attribute("aria-invalid").as_deref(), Some("true"));
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(input.unchecked_ref())
+    );
+    assert_eq!(input.selection_start().unwrap(), Some(1));
+    assert!(!mount.set_field_errors(field, ["Required"]).unwrap());
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_failed_replace_restores_the_removed_messages_and_retries_cleanly() {
+    let (host, mount, input) = mounted_field();
+    let field = field_nodes(&mount)[0];
+    input.focus().unwrap();
+    input.set_selection_range(0, 1).unwrap();
+    let alert = mount
+        .root()
+        .query_selector("[role=alert]")
+        .unwrap()
+        .unwrap();
+    let before = (mount.root().inner_html(), tokens(&input));
+    assert_eq!(alert.text_content().as_deref(), Some("Required"));
+
+    // The old message leaves before the list is appended; rollback must
+    // put it back in place.
+    block_append(&alert);
+    assert!(mount
+        .set_field_errors(field, ["Too short", "No digits"])
+        .is_err());
+    allow_append(&alert);
+    assert_eq!((mount.root().inner_html(), tokens(&input)), before);
+    assert_eq!(alert.text_content().as_deref(), Some("Required"));
+    assert_eq!(count(mount.root(), "[data-slot=field-error] ul"), 0);
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(input.unchecked_ref())
+    );
+    assert_eq!(input.selection_end().unwrap(), Some(1));
+
+    assert!(mount
+        .set_field_errors(field, ["Too short", "No digits"])
+        .unwrap());
+    assert_eq!(count(mount.root(), "[role=alert]"), 1);
+    assert_eq!(count(mount.root(), "[data-slot=field-error] ul"), 1);
+    let text = alert.text_content().unwrap();
+    assert!(text.contains("Too short") && text.contains("No digits"));
+    assert!(!text.contains("Required"));
+    assert_eq!(tokens(&input).len(), 2);
+    host.remove();
+}

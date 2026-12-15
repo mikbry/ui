@@ -1202,16 +1202,19 @@ impl DomMount {
             (get(field)?, get(content)?, error.map(get).transpose()?)
         };
 
-        // Render new message subtrees detached. The live DOM changes only
-        // after the tree edit has succeeded.
-        let mut rendered = Vec::new();
-        let mut new_targets = DomTargets::default();
+        // Everything fallible happens inside the staged edit: rendering, the
+        // DOM writes (with an undo log) and the attribute sync. A failure
+        // restores the DOM and discards the draft, so the tree and the target
+        // bindings never run ahead of the document and an identical retry
+        // starts from the original state.
         let (result, retired) = tree.edit_nodes(|draft| {
             let Some(update) = set_field_errors(draft, field, errors)
                 .map_err(|_| DomUpdateError::UnsupportedScope(field))?
             else {
                 return Ok(None);
             };
+            let mut rendered = Vec::new();
+            let mut new_targets = DomTargets::default();
             for root in &update.attached {
                 let (element, targets) = capture_targets(&self.owner, true, || {
                     crate::render::render_ordinary_child(
@@ -1227,33 +1230,37 @@ impl DomMount {
                 new_targets.buttons.extend(targets.buttons);
                 new_targets.text_fields.extend(targets.text_fields);
             }
-            Ok(Some(update))
+            let parent = match update.attached_to {
+                Some(parent) if parent == content => Some(&content_element),
+                Some(_) => error_element.as_ref(),
+                None => None,
+            };
+            let mut writes = FieldWrites::default();
+            let targets = self.dom.targets.borrow();
+            match write_field_update(
+                &targets,
+                draft,
+                &update,
+                &field_element,
+                parent,
+                &rendered,
+                &mut writes,
+            ) {
+                Ok(removed) => Ok(Some((update, new_targets, removed))),
+                Err(error) => {
+                    writes.undo();
+                    Err(error)
+                }
+            }
         });
-        let update = match result {
-            Ok(Some(update)) => update,
+        let (update, new_targets, removed) = match result {
+            Ok(Some(done)) => done,
             other => {
                 drop(tree);
                 drop(retired);
                 return other.map(|_| false);
             }
         };
-
-        let parent = match update.attached_to {
-            Some(parent) if parent == content => Some(content_element),
-            Some(_) => error_element,
-            None => None,
-        };
-        let removed: Vec<Element> = {
-            let targets = self.dom.targets.borrow();
-            update
-                .removed_roots
-                .iter()
-                .filter_map(|id| targets.nodes.get(id).cloned())
-                .collect()
-        };
-        for element in &removed {
-            element.remove();
-        }
         {
             let mut targets = self.dom.targets.borrow_mut();
             for id in &update.removed {
@@ -1266,26 +1273,6 @@ impl DomMount {
             targets.text.extend(new_targets.text);
             targets.buttons.extend(new_targets.buttons);
             targets.text_fields.extend(new_targets.text_fields);
-        }
-        if let Some(parent) = parent {
-            for element in &rendered {
-                parent.append_child(element).map_err(DomUpdateError::Dom)?;
-            }
-        }
-        crate::render::sync_field_messages(&field_element, update.invalid)
-            .map_err(DomUpdateError::Dom)?;
-        if let Some(label) = field_element
-            .query_selector("[data-slot=field-label]")
-            .map_err(DomUpdateError::Dom)?
-        {
-            let class = tree
-                .get(update.label)
-                .map(|node| node.class.raw().to_owned())
-                .unwrap_or_default();
-            write_attributes(
-                &label,
-                &[("class", crate::render::plain_class_attribute(&class))],
-            )?;
         }
         drop(tree);
         drop(retired);
@@ -1724,6 +1711,102 @@ impl DomBindings {
         }
         Ok(())
     }
+}
+
+/// DOM writes made for one Field update. Undone in reverse order if a later
+/// write fails, so the document matches the discarded tree draft again.
+#[derive(Default)]
+struct FieldWrites {
+    removed: Vec<(Element, Option<Node>, Option<Node>)>,
+    appended: Vec<Element>,
+    attributes: Vec<(Element, &'static str, Option<String>)>,
+}
+
+impl FieldWrites {
+    fn detach(&mut self, element: &Element) {
+        self.removed.push((
+            element.clone(),
+            element.parent_node(),
+            element.next_sibling(),
+        ));
+        element.remove();
+    }
+
+    fn remember(&mut self, element: &Element, name: &'static str) {
+        self.attributes
+            .push((element.clone(), name, element.get_attribute(name)));
+    }
+
+    fn undo(self) {
+        for (element, name, value) in self.attributes.into_iter().rev() {
+            let _ = match value {
+                Some(value) => element.set_attribute(name, &value),
+                None => element.remove_attribute(name),
+            };
+        }
+        for element in self.appended.iter().rev() {
+            element.remove();
+        }
+        for (element, parent, next) in self.removed.into_iter().rev() {
+            if let Some(parent) = parent {
+                let _ = parent.insert_before(&element, next.as_ref());
+            }
+        }
+    }
+}
+
+/// Apply one Field validation update to the document: retire old message
+/// elements, attach the new ones, then rewrite the control relations and the
+/// label colour. Returns the retired elements. Every write is logged.
+fn write_field_update(
+    targets: &DomTargets,
+    tree: &AppTree,
+    update: &mikui_core::components::field::FieldValidationUpdate,
+    field: &Element,
+    parent: Option<&Element>,
+    rendered: &[Element],
+    writes: &mut FieldWrites,
+) -> Result<Vec<Element>, DomUpdateError> {
+    let removed: Vec<Element> = update
+        .removed_roots
+        .iter()
+        .filter_map(|id| targets.nodes.get(id).cloned())
+        .collect();
+    for element in &removed {
+        writes.detach(element);
+    }
+    if let Some(parent) = parent {
+        for element in rendered {
+            parent.append_child(element).map_err(DomUpdateError::Dom)?;
+            writes.appended.push(element.clone());
+        }
+    }
+    let control = field
+        .query_selector("[data-slot=field-control]")
+        .map_err(DomUpdateError::Dom)?;
+    let label = field
+        .query_selector("[data-slot=field-label]")
+        .map_err(DomUpdateError::Dom)?;
+    writes.remember(field, "data-invalid");
+    if let Some(control) = &control {
+        writes.remember(control, "aria-invalid");
+        writes.remember(control, "aria-describedby");
+    }
+    if let Some(label) = &label {
+        writes.remember(label, "class");
+    }
+    crate::render::sync_field_messages(field, update.invalid).map_err(DomUpdateError::Dom)?;
+    if let Some(label) = label {
+        let class = tree
+            .get(update.label)
+            .map(|node| node.class.raw().to_owned())
+            .unwrap_or_default();
+        write_attributes(
+            &label,
+            &[("class", crate::render::plain_class_attribute(&class))],
+        )?;
+    }
+    Ok(removed)
 }
 
 /// Non-empty ids on an element and its descendants.
