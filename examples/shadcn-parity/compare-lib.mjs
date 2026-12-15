@@ -320,6 +320,7 @@ export function stateOf(target, focusMode) {
  * file; it is a summary meant for CI artifacts and the Catalogue app.
  */
 export function buildResult({ reports, bounds, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
+  const font = fontBlock(reports);
   const rows = [];
   const push = (combo, target, property, mikui, shadcn, pass) => {
     const { theme, viewport, focusMode } = parseCombo(combo);
@@ -361,6 +362,7 @@ export function buildResult({ reports, bounds, targets, properties, boundsFields
     // `buildCandidate`); consumers must treat `evidence !== 'current'` as
     // unverified.
     candidate,
+    font,
     summary: {
       measured: rows.length,
       pass: rows.length - gaps.length,
@@ -457,13 +459,15 @@ export async function withRetry(fn, shouldRetry, { attempts = 2, onRetry = () =>
  * each producing a pair (reference + Mikui DOM) under the same scripted
  * `?focus=` mode, viewport width and theme the measured styles use.
  */
-export function captureJobs(shotTarget, themes, viewports, groupWidths = [null]) {
+export function captureJobs(shotTarget, themes, viewports, groupWidths = [null], directions = ['ltr']) {
   const jobs = [];
   for (const { name: viewport, width } of viewports) {
     for (const theme of themes) {
       for (const [state, focus] of Object.entries(shotTarget.focus)) {
-        for (const groupWidth of groupWidths) {
-          jobs.push({ theme, viewport, width, height: shotTarget.height, state, focus, ...(groupWidth ? { groupWidth } : {}) });
+        for (const direction of directions) {
+          for (const groupWidth of groupWidths) {
+            jobs.push({ theme, viewport, width, height: shotTarget.height, state, focus, direction, ...(groupWidth ? { groupWidth } : {}) });
+          }
         }
       }
     }
@@ -473,7 +477,8 @@ export function captureJobs(shotTarget, themes, viewports, groupWidths = [null])
 
 export function captureFileName(component, side, job) {
   const gw = job.groupWidth ? `-gw${job.groupWidth}` : '';
-  return `${component}-${side}-${job.theme}-${job.viewport}-${job.state}${gw}.png`;
+  const dir = job.direction && job.direction !== 'ltr' ? `-${job.direction}` : '';
+  return `${component}-${side}-${job.theme}-${job.viewport}-${job.state}${gw}${dir}.png`;
 }
 
 /**
@@ -482,20 +487,25 @@ export function captureFileName(component, side, job) {
  * theme, viewport and state; `compared` is always false (the images are
  * captured for viewing, no pixel diff is made).
  */
-export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {} }) {
+export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, font = null, effectiveDirection = {} }) {
   return {
     schema: 'mikui-parity-captures/1',
     component,
     reference,
     command,
     candidate,
+    font,
     compared: false,
     pairs: jobs.map((job) => ({
       theme: job.theme,
       viewport: { name: job.viewport, width: job.width, height: job.height, scale: 1 },
       state: job.state,
       focusMode: job.focus,
-      direction: 'ltr',
+      direction: job.direction ?? 'ltr',
+      effectiveDirection: {
+        shadcn: effectiveDirection[`shadcn:${job.direction ?? 'ltr'}`] ?? null,
+        mikui: effectiveDirection[`mikui:${job.direction ?? 'ltr'}`] ?? null,
+      },
       groupWidth: job.groupWidth ?? null,
       backend: 'dom',
       shadcn: captureFileName(component, 'shadcn', job),
@@ -677,4 +687,28 @@ export function stillCurrent(stored, fresh) {
   const same = JSON.stringify(stored.checked) === JSON.stringify(fresh.checked);
   const sameFiles = JSON.stringify(stored.files) === JSON.stringify(fresh.files);
   return same && sameFiles;
+}
+
+/**
+ * #276: the `font` block for results and capture manifests, from the
+ * computed `font-family` each pane actually reported (`reports[key][side]`
+ * maps target -> property -> value). `normalized` is true when the pane
+ * resolves the fixture's Lato override instead of the pinned default stack,
+ * so a consumer can show "pinned default" only when both panes report
+ * `normalized: false`. Unmeasured sides stay null (never assumed).
+ */
+export function fontBlock(reports) {
+  const family = (side) => {
+    for (const perSide of Object.values(reports)) {
+      for (const props of Object.values(perSide?.[side] ?? {})) {
+        if (typeof props?.fontFamily === 'string') return props.fontFamily;
+      }
+    }
+    return null;
+  };
+  const one = (side) => {
+    const f = family(side);
+    return { family: f, normalized: f === null ? null : /\bLato\b/i.test(f), source: f === null ? 'not measured' : 'computed font-family of the pane' };
+  };
+  return { shadcn: one('shadcn'), mikui: one('mikui') };
 }

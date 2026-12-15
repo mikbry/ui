@@ -148,7 +148,7 @@
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
       // #276: `?shot=<selector>` isolates one component for a paired screenshot.
-      if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'));
+      if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'));
     } catch (error) {
       result.textContent = `FAIL: ${error.stack ?? error}`;
       document.documentElement.dataset.smoke = 'fail';

@@ -68,3 +68,22 @@ test('bundleIdentity digests the served files and changes when one changes', () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { buildNativeCandidate, stampNativeManifest } from './native-provenance.mjs';
+
+test('native candidate is a baseline only when the built production tree equals the candidate', () => {
+  const trees = { revProduction: 't1', candidateProduction: 't1', fixture: {} };
+  assert.equal(buildNativeCandidate({ rev: 'r', candidate: 'c', trees, binary: {}, stampedAt: 'x' }).evidence, 'baseline');
+  const moved = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { ...trees, candidateProduction: 't2' }, binary: {}, stampedAt: 'x' });
+  assert.equal(moved.evidence, 'mismatch');
+  assert.equal(moved.productionVerified, false);
+});
+
+test('stampNativeManifest adds the candidate, a font block and per-PNG digests', () => {
+  const m = { schema: 'mikui-parity-native/1', captures: [{ file: 'a.png', textLane: 'slug', font: 'Lato' }] };
+  const out = stampNativeManifest(m, { candidate: { evidence: 'baseline' }, fileDigest: (f) => `d-${f}` });
+  assert.equal(out.candidate.evidence, 'baseline');
+  assert.deepEqual([out.font.family, out.font.normalized], ['Lato', true]);
+  assert.equal(out.captures[0].sha256, 'd-a.png');
+  assert.equal(m.captures[0].sha256, undefined);
+});

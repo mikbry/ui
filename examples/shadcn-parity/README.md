@@ -891,6 +891,23 @@ an unreadable manifest; never `verified` by default). Exit 0 only for
 and file digests, so a changed PNG, bundle or source never keeps showing as
 verified.
 
+**Narrow groups, direction and font.** With `--out-dir`, repeatable
+`--group-width <px>` (160, 240, 320) caps the group wrapper on both pages
+(`?groupWidth=`) and repeatable `--direction ltr|rtl` sets `dir` on the
+wrapper (`?dir=`), the DOM equivalent of the shared Direction provider. Each
+pair records the requested `direction` and the `effectiveDirection` each page
+resolved (read back from computed style), `groupWidth`, and the manifest and
+result carry a `font` block per pane (`family` = computed font-family,
+`normalized` = true when the Lato fixture override is in effect, so only
+`normalized:false` on both panes means the pinned default stack). In the DOM
+the wrapper's own box stays at the start side; native RTL right-aligns it in
+the viewport. `native-provenance.mjs` stamps native manifests with the
+candidate sha, the overlay revision, production/fixture tree ids, the
+binary digest (when known), a `font` block and per-PNG digests; `evidence`
+is `baseline` only when the built production tree equals the candidate's.
+Capture integrity (`--verify`) is separate from the visual rows: a verified
+capture set says nothing about whether the measured differences are gone.
+
 The first run measured the Input Group recipe against the pinned
 `input-group.tsx`: the inline group is 43 px high against 36 px, the
 add-ons miss the pinned padding and weight, and the editor padding differs.

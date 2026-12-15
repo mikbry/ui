@@ -591,9 +591,14 @@ export const SHOT_TARGETS = {
  * here simply loses focus, which is how the `idle` state drops the focus
  * ring of the (otherwise unrelated) button focus target.
  */
-export function isolateForShot(selector) {
+export function isolateForShot(selector, dir = null) {
   const target = document.querySelector(selector);
   if (!target) throw new Error(`shot: selector "${selector}" matched nothing`);
+  // #276: `?dir=rtl|ltr` scopes the component like the shared Direction
+  // provider (a `dir` attribute on its wrapper); the effective direction the
+  // browser resolved is published for the runner to record per pair.
+  if (dir === 'rtl' || dir === 'ltr') target.setAttribute('dir', dir);
+  document.documentElement.dataset.shotDirection = getComputedStyle(target).direction;
   for (let node = target; node !== document.body; node = node.parentElement) {
     for (const sibling of node.parentElement.children) {
       if (sibling !== node) sibling.style.display = 'none';

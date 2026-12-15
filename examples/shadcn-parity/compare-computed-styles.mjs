@@ -22,7 +22,7 @@ import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, fontBlock, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, sha256 } from './provenance.mjs';
 
@@ -102,6 +102,14 @@ const outDirArg = process.argv.indexOf('--out-dir');
 const outDir = outDirArg !== -1 ? process.argv[outDirArg + 1] : null;
 // #276: repeatable `--group-width <px>` (with `--out-dir`) caps the group wrapper.
 const groupWidths = process.argv.flatMap((a, i) => (a === '--group-width' ? [Number(process.argv[i + 1])] : []));
+// #276: repeatable `--direction ltr|rtl` (with `--out-dir`); default ltr.
+const directionArgs = process.argv.flatMap((a, i) => (a === '--direction' ? [process.argv[i + 1]] : []));
+for (const d of directionArgs) {
+  if (d !== 'ltr' && d !== 'rtl') {
+    console.error(`--direction must be ltr or rtl, got ${JSON.stringify(d)}`);
+    process.exit(2);
+  }
+}
 const componentArg = process.argv.indexOf('--component');
 // #276: classify `--component` before the server starts or Chrome opens.
 // Aliases (`text-field` -> `input`, ...) live in compare-lib.mjs.
@@ -336,12 +344,20 @@ try {
       console.log(`\n--out-dir: no paired screenshots for ${componentFilter ?? 'the full matrix'} yet (supported: ${Object.keys(SHOT_TARGETS).join(', ')}); nothing written.`);
     } else {
       mkdirSync(outDir, { recursive: true });
-      const jobs = captureJobs(shotTarget, themes, viewports, groupWidths.length ? groupWidths : [null]);
+      const jobs = captureJobs(shotTarget, themes, viewports, groupWidths.length ? groupWidths : [null], directionArgs.length ? [...new Set(directionArgs)] : ['ltr']);
+      // Effective direction each page resolves per requested direction.
+      const effectiveDirection = {};
+      for (const dir of new Set(jobs.map((j) => j.direction))) {
+        for (const side of pages) {
+          const dump = await run(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'mikui-parity-dir-'))}`, '--virtual-time-budget=4000', ...EXTRA_CHROME_ARGS, '--dump-dom', `http://127.0.0.1:${port}/${side}.html?theme=light&focus=button&shot=${encodeURIComponent(shotTarget.selector)}&dir=${dir}`], { timeout: 30000 });
+          effectiveDirection[`${side}:${dir}`] = /data-shot-direction="(ltr|rtl)"/.exec(dump.stdout)?.[1] ?? null;
+        }
+      }
       const digests = {};
       for (const job of jobs) {
         for (const side of pages) {
           const file = join(outDir, captureFileName(componentFilter, side, job));
-          const url = `http://127.0.0.1:${port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}`;
+          const url = `http://127.0.0.1:${port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}${job.direction && job.direction !== 'ltr' ? `&dir=${job.direction}` : ''}`;
           const result = await withRetry(
             async () => {
               const dataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-shot-'));
@@ -373,6 +389,8 @@ try {
         jobs,
         candidate,
         digests,
+        font: fontBlock(reports),
+        effectiveDirection,
         reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: execFileSync(chrome, ['--version']).toString().trim() },
         command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${componentFilter} --out-dir <dir>`,
       });

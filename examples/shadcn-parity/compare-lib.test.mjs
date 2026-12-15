@@ -353,7 +353,7 @@ test('captureJobs covers theme x viewport x state with the measured focus modes'
   const viewports = [{ name: 'desktop', width: 1280 }, { name: 'narrow', width: 500 }];
   const jobs = captureJobs(shot, ['light', 'dark'], viewports);
   assert.equal(jobs.length, 8);
-  assert.deepEqual(jobs[0], { theme: 'light', viewport: 'desktop', width: 1280, height: 420, state: 'idle', focus: 'button' });
+  assert.deepEqual(jobs[0], { theme: 'light', viewport: 'desktop', width: 1280, height: 420, state: 'idle', focus: 'button', direction: 'ltr' });
   assert.ok(jobs.some((j) => j.viewport === 'narrow' && j.theme === 'dark' && j.state === 'focus-visible' && j.focus === 'input-group'));
 });
 
@@ -507,4 +507,35 @@ test('stillCurrent: a stored verified result is only current if a fresh run matc
   assert.equal(stillCurrent(stored, null), false);
   const unverified = verify(mkManifest(c), disk(), null);
   assert.equal(stillCurrent(unverified, unverified), false);
+});
+
+// #276: font normalization block and per-pair direction.
+import { fontBlock } from './compare-lib.mjs';
+
+test('fontBlock reports each pane computed family and only flags the Lato override as normalized', () => {
+  const reports = { k: { shadcn: { t: { fontFamily: 'ui-sans-serif, system-ui, sans-serif' } }, mikui: { t: { fontFamily: 'Lato, sans-serif' } } } };
+  const f = fontBlock(reports);
+  assert.deepEqual([f.shadcn.normalized, f.mikui.normalized], [false, true]);
+  assert.equal(f.mikui.family, 'Lato, sans-serif');
+  const none = fontBlock({});
+  assert.deepEqual([none.shadcn.family, none.shadcn.normalized], [null, null]);
+});
+
+test('captureJobs expands directions, names RTL files apart and manifest records effective direction per side', () => {
+  const shot = { selector: '.x', focus: { idle: 'button' }, height: 420 };
+  const jobs = captureJobs(shot, ['light'], [{ name: 'desktop', width: 1280 }], [160], ['ltr', 'rtl']);
+  assert.equal(jobs.length, 2);
+  assert.equal(captureFileName('input-group', 'mikui', jobs[0]), 'input-group-mikui-light-desktop-idle-gw160.png');
+  assert.equal(captureFileName('input-group', 'mikui', jobs[1]), 'input-group-mikui-light-desktop-idle-gw160-rtl.png');
+  const m = buildCaptureManifest({
+    component: 'input-group', jobs, reference: {}, command: 'c',
+    effectiveDirection: { 'shadcn:ltr': 'ltr', 'mikui:ltr': 'ltr', 'shadcn:rtl': 'rtl', 'mikui:rtl': 'ltr' },
+    font: { shadcn: { normalized: false } },
+  });
+  const rtl = m.pairs.find((p) => p.direction === 'rtl');
+  assert.deepEqual(rtl.effectiveDirection, { shadcn: 'rtl', mikui: 'ltr' });
+  assert.equal(m.compared, false);
+  assert.equal(m.font.shadcn.normalized, false);
+  // Default stays LTR-only with unchanged names.
+  assert.equal(captureJobs(shot, ['light'], [{ name: 'd', width: 1 }]).length, 1);
 });
