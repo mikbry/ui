@@ -569,6 +569,9 @@ pub(crate) struct WalkPaint<'a> {
 /// subsumes position *and* the width the node was laid out against.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct CacheKey {
+    // A direction change can leave both the descendant revision and
+    // border box unchanged while moving its glyphs or children.
+    rtl: bool,
     subtree_revision: u64,
     rect: Rect,
     foreground: Color,
@@ -2513,6 +2516,12 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<No
     out
 }
 
+/// Prepared runs have intrinsic coordinates. Align their complete line,
+/// excluding the measurement tolerance, for both the ink guard and paint.
+pub(crate) fn label_start_offset(width: f32, advance: f32) -> f32 {
+    (width - mikui_layout::WIDTH_RECOVERY_EPSILON_PX - advance).max(0.0)
+}
+
 pub(crate) struct PreparedLabel<'a> {
     pub measured: &'a mikui_text::TextLayout,
     pub paint_runs: &'a [mikui_text::LayoutRun],
@@ -2985,6 +2994,7 @@ fn walk_node_or_cached(
     };
 
     let key = CacheKey {
+        rtl: layout.geometry.is_rtl(node.id),
         subtree_revision,
         rect,
         foreground: ctx.current_foreground,
@@ -4555,6 +4565,8 @@ fn render_text(
 
     let align = if style.text_center {
         TextAlign::Center
+    } else if layout.geometry.is_rtl(node.id) {
+        TextAlign::End
     } else {
         TextAlign::Start
     };
@@ -4643,13 +4655,17 @@ fn render_text(
     // — same text system, same spec, same width, so the two can never
     // disagree.
     if let Some(label) = layout.labels.and_then(|labels| labels.get(&node.id)) {
+        let mut origin = content_rect.origin;
+        if layout.geometry.is_rtl(node.id) {
+            origin.x += label_start_offset(inner_width, label.measured.logical_width_px);
+        }
         ctx.scene.primitives.extend(
             label
                 .paint_runs
                 .iter()
                 .map(|run| Primitive::PositionedText {
                     run: Arc::new(run.clone()),
-                    origin: content_rect.origin,
+                    origin,
                     color,
                 }),
         );

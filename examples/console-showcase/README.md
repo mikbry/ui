@@ -11,6 +11,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
+| `--direction` | Compare left-to-right and right-to-left order controls |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
@@ -52,7 +53,7 @@ The popup temporarily covers adjacent rows and leaves the focus order intact.
 
 ## Conversation
 
-The grouped Conversation card follows the Image examples.
+The grouped Conversation card follows Direction and comes before Chart.
 Use Page Down to reach Route.pdf, then the arrow keys and Enter to activate
 Open or Save. Each action logs its own event. Neither accesses a file.
 Retry is disabled. At widths too small for button borders the controls
