@@ -112,6 +112,8 @@ pub enum AccessRole {
     Checkbox(AccessChecked),
     /// Non-interactive progress toward completion of a task.
     ProgressBar,
+    /// A named, passive update such as an indeterminate loading indicator.
+    Status,
     /// A select trigger with a single choice.
     ComboBox,
     /// One keyboard stop for mutually exclusive choices.
@@ -580,9 +582,21 @@ mod tests {
             );
         }
         // Checkbox occupies index 16 with a payload. New unit roles follow it.
-        let variant = U32Deserializer::<Error>::new(17);
-        assert_eq!(AccessRole::deserialize(variant).unwrap(), ProgressBar);
-        assert_eq!(serde_json::to_value(ProgressBar).unwrap(), "progress_bar");
+        for (index, role, name) in [
+            (17, ProgressBar, "progress_bar"),
+            (18, Status, "status"),
+            (19, ComboBox, "combo_box"),
+            (20, RadioGroup, "radio_group"),
+            (21, Textarea, "textarea"),
+        ] {
+            let variant = U32Deserializer::<Error>::new(index);
+            assert_eq!(AccessRole::deserialize(variant).unwrap(), role);
+            assert_eq!(serde_json::to_value(role).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<AccessRole>(json!(name)).unwrap(),
+                role
+            );
+        }
     }
 
     #[test]

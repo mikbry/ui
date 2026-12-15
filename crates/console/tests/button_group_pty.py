@@ -14,7 +14,8 @@ def button_group(session):
     down = b"\x1b[B"
     # Tab leaves the Menubar for Data Table. Page down into the rest of Profile.
     os.write(session.master, down + b"\t\x1b[6~")
-    session.expect("Visibility", "Weekly digest", "[ Undo ][ Redo ][ Reset ]",
+    session.expect("Visibility", "Weekly digest", "Loading...", "Saving changes...",
+                   "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
@@ -39,7 +40,8 @@ def button_group(session):
     activate(down + b"\r", [b"Send"])
     activate(down + b" ", [b"Schedule"])
 
-    session.resize(24, 51, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
+    # Leave room for Spinner and the stacked buttons, but not Schedule.
+    session.resize(24, 55, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
     # Schedule shares the next page with the Combobox, which enables focus reporting.
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

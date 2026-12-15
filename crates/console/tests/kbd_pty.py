@@ -47,9 +47,13 @@ def grouped_kbd(session):
     os.write(session.master, b"\t\x1b[B\r")
     session.expect("[Enter]", "[Ctrl] + [B]")
     exercise(session)
-    session.resize(100, 26, "[Enter]")
+    # Fit the Field and Spinner cards together when the Kbd preview closes.
+    session.resize(100, 72, "[Enter]", absent=("Loading...", "Saving changes..."))
     os.write(session.master, b"\x1b")
-    session.expect("Data display", "[ Kbd ]", absent=("q/Esc Close",))
+    session.expect(
+        "Data display", "[ Kbd ]", "Field", "Feedback", "Spinner", "Loading...", "Saving changes...",
+        absent=("q/Esc Close",),
+    )
     session.finish(focus_reporting=False)
 
 

@@ -33,6 +33,20 @@ fn text_field_examples() -> View {
     fields
 }
 
+#[cfg(any(feature = "web", feature = "console"))]
+pub fn spinner_preview() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Feedback").variant(TextVariant::Heading2))
+        .child(Text::new("Spinner").variant(TextVariant::Label))
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("text-muted-foreground"),
+        )
+}
+
 fn button_group_preview() -> Card {
     Card::new().class("p-6").child(
         View::new()
@@ -57,18 +71,20 @@ impl ShowcasePreviews for View {
         let self_with_preview = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
         let self_with_preview = self;
-        let self_with_preview = match section {
+        let previews = match section {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
         };
         #[cfg(feature = "console")]
-        let self_with_preview = self_with_preview.child(
+        let previews = previews.child(
             Card::new()
                 .class("p-6")
                 .child(Text::new("Field").variant(TextVariant::Heading2))
                 .child(field_example()),
         );
-        self_with_preview
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
+        previews
     }
 }
 
@@ -753,7 +769,7 @@ mod tests {
 
         assert_eq!(
             group.children.len(),
-            if cfg!(feature = "console") { 2 } else { 1 }
+            if cfg!(feature = "console") { 3 } else { 2 }
         );
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
