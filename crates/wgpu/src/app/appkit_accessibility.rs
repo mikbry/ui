@@ -655,7 +655,12 @@ fn native_nodes(
         // Never promote a custom Button hint or a hidden focus-only target.
         let routed_button = matches!(runtime.kind, NodeKind::Button(_))
             && node.actions.contains(&NativeAction::Press);
+        // The panel is a group, but its trigger may have crossed unpublished
+        // scroll wrappers. Attach both to the same visible ancestor so the
+        // panel and its actions survive the catalogue's preview ScrollArea.
+        let open_panel = app.popovers.panels().any(|parts| parts.panel == source);
         if text
+            || open_panel
             || routed_button
             || menu_bar
             || matches!(
@@ -830,11 +835,14 @@ mod tests {
 
     #[test]
     fn popover_press_publishes_only_the_open_editors_committed_value_and_focus() {
-        use mikui_core::components::{Popover, TextField};
+        use mikui_core::components::{Popover, ScrollArea, TextField, View};
         use winit::event::Ime;
 
-        let core =
-            Mikui::new().child(Popover::new("Show", "Settings").child(TextField::new("abc")));
+        // Like the grouped catalogue, the preview scrolls inside a published
+        // group. Its intermediate wrappers have no native AX elements.
+        let core = Mikui::new().child(View::new().child(ScrollArea::new().class("h-64").child(
+            View::new().child(Popover::new("Show", "Settings").child(TextField::new("abc"))),
+        )));
         let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
             core,
             WgpuRendererRegistry::with_defaults(),
