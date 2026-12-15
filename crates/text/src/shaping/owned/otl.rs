@@ -4,7 +4,9 @@
 //! slice directly or panics on malformed input.
 
 pub(super) fn u16_at(d: &[u8], o: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(d.get(o..o.checked_add(2)?)?.try_into().ok()?))
+    Some(u16::from_be_bytes(
+        d.get(o..o.checked_add(2)?)?.try_into().ok()?,
+    ))
 }
 
 pub(super) fn i16_at(d: &[u8], o: usize) -> Option<i16> {
@@ -12,7 +14,9 @@ pub(super) fn i16_at(d: &[u8], o: usize) -> Option<i16> {
 }
 
 pub(super) fn u32_at(d: &[u8], o: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(d.get(o..o.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_be_bytes(
+        d.get(o..o.checked_add(4)?)?.try_into().ok()?,
+    ))
 }
 
 pub(super) fn tag_at(d: &[u8], o: usize) -> Option<[u8; 4]> {
@@ -237,15 +241,13 @@ impl<'a> LayoutTable<'a> {
         let find = |tag: &[u8; 4]| -> Option<&'a [u8]> {
             (0..count).find_map(|i| {
                 let rec = 2 + i * 6;
-                (tag_at(list, rec)? == *tag).then(|| {
-                    u16_at(list, rec + 4)
-                        .and_then(|o| list.get(usize::from(o)..))
-                })?
+                (tag_at(list, rec)? == *tag)
+                    .then(|| u16_at(list, rec + 4).and_then(|o| list.get(usize::from(o)..)))?
             })
         };
         let script = scripts
             .iter()
-            .chain([b"DFLT", b"dflt", b"latn"].into_iter())
+            .chain([b"DFLT", b"dflt", b"latn"])
             .find_map(find)?;
         // Default LangSys (language "und" selects it).
         let lang = offset16(script, 0)?;
@@ -268,7 +270,9 @@ impl<'a> LayoutTable<'a> {
     /// Lookup indices referenced by feature `index`.
     pub(super) fn feature_lookups(&self, index: u16) -> Option<Vec<u16>> {
         let rec = 2 + usize::from(index) * 6;
-        let feat = self.features.get(usize::from(u16_at(self.features, rec + 4)?)..)?;
+        let feat = self
+            .features
+            .get(usize::from(u16_at(self.features, rec + 4)?)..)?;
         let n = usize::from(u16_at(feat, 2)?);
         (0..n).map(|i| u16_at(feat, 4 + i * 2)).collect()
     }

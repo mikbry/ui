@@ -3,9 +3,48 @@
 
 use super::normalize_data::{CCC, COMPOSE, DECOMPOSE};
 
+/// Canonical combining class with the shaper's modification: Arabic fixed
+/// classes 27-33 are permuted so shadda (33) orders before the vowel marks.
 pub(super) fn ccc(c: char) -> u8 {
-    CCC.binary_search_by_key(&(c as u32), |&(cp, _)| cp)
-        .map_or(0, |i| CCC[i].1)
+    let k = CCC
+        .binary_search_by_key(&(c as u32), |&(cp, _)| cp)
+        .map_or(0, |i| CCC[i].1);
+    match k {
+        27..=32 => k + 1,
+        33 => 27,
+        _ => k,
+    }
+}
+
+/// Arabic modifier combining marks that must sit next to the base.
+fn is_modifier_mark(c: char) -> bool {
+    matches!(c, '\u{0654}' | '\u{0655}' | '\u{0658}')
+}
+
+/// Move runs of class-220 then class-230 modifier marks to the front.
+fn reorder_arabic(marks: &mut [char]) {
+    let (mut start, mut i) = (0, 0);
+    for cc in [220u8, 230] {
+        while i < marks.len() && ccc(marks[i]) < cc {
+            i += 1;
+        }
+        if i == marks.len() {
+            break;
+        }
+        if ccc(marks[i]) > cc {
+            continue;
+        }
+        let mut j = i;
+        while j < marks.len() && ccc(marks[j]) == cc && is_modifier_mark(marks[j]) {
+            j += 1;
+        }
+        if i == j {
+            continue;
+        }
+        marks[start..j].rotate_right(j - i);
+        start += j - i;
+        i = j;
+    }
 }
 
 /// Unicode marks in the repertoire (Latin combining marks, Arabic marks).
@@ -44,7 +83,7 @@ pub(super) struct NChar {
 /// onto the base whenever the font maps the composite and no earlier mark of
 /// equal or higher class blocks it. Every output scalar carries the byte
 /// offset of its grapheme's first scalar (monotone grapheme clusters).
-pub(super) fn normalize(source: &str, glyph: &dyn Fn(char) -> u16) -> Vec<NChar> {
+pub(super) fn normalize(source: &str, arabic: bool, glyph: &dyn Fn(char) -> u16) -> Vec<NChar> {
     let chars: Vec<(usize, char)> = source.char_indices().collect();
     let mut out = Vec::with_capacity(chars.len());
     let mut i = 0;
@@ -56,12 +95,17 @@ pub(super) fn normalize(source: &str, glyph: &dyn Fn(char) -> u16) -> Vec<NChar>
         }
         let cluster = start as u32;
         let mut starter = Vec::new();
-        decompose_base(base, glyph, &mut starter, 0);
-        let mut marks: Vec<char> = chars[i + 1..j].iter().map(|&(_, c)| c).collect();
+        decompose_base(base, glyph, &mut starter, j > i + 1);
+        // Decomposed non-base parts join the marks for canonical ordering.
+        let head0 = starter.first().copied().unwrap_or(base);
+        let mut marks: Vec<char> = starter.iter().skip(1).copied().collect();
+        marks.extend(chars[i + 1..j].iter().map(|&(_, c)| c));
         // Canonical ordering: stable by combining class.
         marks.sort_by_key(|&m| ccc(m));
-        // Recompose onto the last scalar of the starter sequence.
-        let mut head = starter.pop().unwrap_or(base);
+        if arabic {
+            reorder_arabic(&mut marks);
+        }
+        let mut head = head0;
         let mut kept: Vec<char> = Vec::new();
         for m in marks {
             let blocked = kept.last().is_some_and(|&k| ccc(k) >= ccc(m));
@@ -75,7 +119,7 @@ pub(super) fn normalize(source: &str, glyph: &dyn Fn(char) -> u16) -> Vec<NChar>
             }
             kept.push(m);
         }
-        for c in starter.into_iter().chain([head]).chain(kept) {
+        for c in [head].into_iter().chain(kept) {
             out.push(NChar {
                 cp: c,
                 cluster,
@@ -87,18 +131,37 @@ pub(super) fn normalize(source: &str, glyph: &dyn Fn(char) -> u16) -> Vec<NChar>
     out
 }
 
-fn decompose_base(c: char, glyph: &dyn Fn(char) -> u16, out: &mut Vec<char>, depth: u8) {
-    if glyph(c) != 0 || depth > 4 {
+/// Decompose a starter. A starter the font maps stays whole unless marks
+/// follow (`full`), in which case it decomposes as far as the font maps the
+/// parts, so marks can recompose with the innermost base.
+fn decompose_base(c: char, glyph: &dyn Fn(char) -> u16, out: &mut Vec<char>, full: bool) {
+    if !full && glyph(c) != 0 {
         out.push(c);
         return;
     }
-    match decompose(c) {
-        Some((a, b)) => {
-            decompose_base(a, glyph, out, depth + 1);
-            decompose_base(b, glyph, out, depth + 1);
-        }
+    match split(c, glyph, 0) {
+        Some(parts) => out.extend(parts),
         None => out.push(c),
     }
+}
+
+/// Recursive 1:2 decomposition; `None` when `c` cannot be split with every
+/// part mapped by the font.
+fn split(c: char, glyph: &dyn Fn(char) -> u16, depth: u8) -> Option<Vec<char>> {
+    if depth > 4 {
+        return None;
+    }
+    let (a, b) = decompose(c)?;
+    if glyph(b) == 0 {
+        return None;
+    }
+    let mut parts = match split(a, glyph, depth + 1) {
+        Some(p) => p,
+        None if glyph(a) != 0 => vec![a],
+        None => return None,
+    };
+    parts.push(b);
+    Some(parts)
 }
 
 /// Bidi mirroring partner for the bounded repertoire.
@@ -133,11 +196,18 @@ pub(super) enum Join {
 /// Arabic joining type for the bounded repertoire (ArabicShaping.txt).
 pub(super) fn joining(c: char) -> Join {
     match c {
-        '\u{0622}'..='\u{0625}' | '\u{0627}' | '\u{0629}' | '\u{062f}'..='\u{0632}' | '\u{0648}' => {
-            Join::R
-        }
-        '\u{0626}' | '\u{0628}' | '\u{062a}'..='\u{062e}' | '\u{0633}'..='\u{063a}'
-        | '\u{0640}'..='\u{0647}' | '\u{0649}' | '\u{064a}' => Join::D,
+        '\u{0622}'..='\u{0625}'
+        | '\u{0627}'
+        | '\u{0629}'
+        | '\u{062f}'..='\u{0632}'
+        | '\u{0648}' => Join::R,
+        '\u{0626}'
+        | '\u{0628}'
+        | '\u{062a}'..='\u{062e}'
+        | '\u{0633}'..='\u{063a}'
+        | '\u{0640}'..='\u{0647}'
+        | '\u{0649}'
+        | '\u{064a}' => Join::D,
         c if is_mark(c) => Join::T,
         _ => Join::U,
     }

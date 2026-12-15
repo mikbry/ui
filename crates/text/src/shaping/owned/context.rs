@@ -62,7 +62,10 @@ fn run_rule(
     forward(buf, m, last, ahead.len(), &|k, gid| eq(ahead[k], gid))?;
     let mut positions = vec![i];
     positions.extend(rest);
-    Some(Match { positions, records: recs })
+    Some(Match {
+        positions,
+        records: recs,
+    })
 }
 
 /// Match a sequence-context subtable (GSUB 5 / GPOS 7).
@@ -108,7 +111,10 @@ pub(super) fn match_context(sub: &[u8], buf: &Buffer, m: &Matcher, i: usize) -> 
             let glyphs = usize::from(u16_at(sub, 2)?);
             let nrec = usize::from(u16_at(sub, 4)?);
             let covs: Vec<Coverage> = (0..glyphs)
-                .map(|k| sub.get(usize::from(u16_at(sub, 6 + k * 2)?)..).and_then(Coverage::new))
+                .map(|k| {
+                    sub.get(usize::from(u16_at(sub, 6 + k * 2)?)..)
+                        .and_then(Coverage::new)
+                })
                 .collect::<Option<_>>()?;
             if !covs.first()?.contains(gid) {
                 return None;
@@ -117,7 +123,10 @@ pub(super) fn match_context(sub: &[u8], buf: &Buffer, m: &Matcher, i: usize) -> 
             let rest = forward(buf, m, i, glyphs - 1, &|k, g| covs[k + 1].contains(g))?;
             let mut positions = vec![i];
             positions.extend(rest);
-            Some(Match { positions, records: recs })
+            Some(Match {
+                positions,
+                records: recs,
+            })
         }
         _ => None,
     }
@@ -159,26 +168,34 @@ pub(super) fn match_chain(sub: &[u8], buf: &Buffer, m: &Matcher, i: usize) -> Op
                 })?;
                 let last = rest.last().copied().unwrap_or(i);
                 backward(buf, m, i, back.len(), &|k, g| back_cd.class(g) == back[k])?;
-                forward(buf, m, last, ahead.len(), &|k, g| ahead_cd.class(g) == ahead[k])?;
+                forward(buf, m, last, ahead.len(), &|k, g| {
+                    ahead_cd.class(g) == ahead[k]
+                })?;
                 let mut positions = vec![i];
                 positions.extend(rest);
-                Some(Match { positions, records: recs })
+                Some(Match {
+                    positions,
+                    records: recs,
+                })
             })
         }
         3 => {
             let nb = usize::from(u16_at(sub, 2)?);
             let cov_at = |at: usize| -> Option<Coverage> {
-                sub.get(usize::from(u16_at(sub, at)?)..).and_then(Coverage::new)
+                sub.get(usize::from(u16_at(sub, at)?)..)
+                    .and_then(Coverage::new)
             };
             let back: Vec<Coverage> = (0..nb).map(|k| cov_at(4 + k * 2)).collect::<Option<_>>()?;
             let ni_at = 4 + nb * 2;
             let ni = usize::from(u16_at(sub, ni_at)?);
-            let input: Vec<Coverage> =
-                (0..ni).map(|k| cov_at(ni_at + 2 + k * 2)).collect::<Option<_>>()?;
+            let input: Vec<Coverage> = (0..ni)
+                .map(|k| cov_at(ni_at + 2 + k * 2))
+                .collect::<Option<_>>()?;
             let na_at = ni_at + 2 + ni * 2;
             let na = usize::from(u16_at(sub, na_at)?);
-            let ahead: Vec<Coverage> =
-                (0..na).map(|k| cov_at(na_at + 2 + k * 2)).collect::<Option<_>>()?;
+            let ahead: Vec<Coverage> = (0..na)
+                .map(|k| cov_at(na_at + 2 + k * 2))
+                .collect::<Option<_>>()?;
             let nrec_at = na_at + 2 + na * 2;
             let recs = records(sub, nrec_at + 2, usize::from(u16_at(sub, nrec_at)?))?;
             if !input.first()?.contains(gid) {
@@ -190,7 +207,10 @@ pub(super) fn match_chain(sub: &[u8], buf: &Buffer, m: &Matcher, i: usize) -> Op
             forward(buf, m, last, na, &|k, g| ahead[k].contains(g))?;
             let mut positions = vec![i];
             positions.extend(rest);
-            Some(Match { positions, records: recs })
+            Some(Match {
+                positions,
+                records: recs,
+            })
         }
         _ => None,
     }

@@ -11,8 +11,6 @@ pub(super) struct Glyph {
     pub(super) gid: u16,
     /// Original UTF-8 byte offset of the cluster start.
     pub(super) cluster: u32,
-    /// Source scalar this glyph began as (for joining and mirroring).
-    pub(super) cp: char,
     pub(super) mask: u32,
     /// GDEF class of the current glyph (0 when unclassified).
     pub(super) class: u8,

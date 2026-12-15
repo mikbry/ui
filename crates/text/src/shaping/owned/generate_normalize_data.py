@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Regenerates normalize_data.rs from Python's unicodedata (stdlib only).
 
-Covers the shaper's bounded repertoire: U+00A0-U+024F, U+0300-U+036F and the
+Covers the shaper bounded repertoire: U+00A0-U+024F, U+0300-U+036F, U+1E00-U+1EFF
+(composites only) and the
 Arabic block U+0600-U+06FF. Run from the repository root:
 
     python3 crates/text/src/shaping/owned/generate_normalize_data.py
 """
 import unicodedata as ud
 
-RANGES = [(0xA0, 0x24F), (0x300, 0x36F), (0x600, 0x6FF)]
+RANGES = [(0xA0, 0x24F), (0x300, 0x36F), (0x600, 0x6FF), (0x1E00, 0x1EFF)]
 cps = [c for lo, hi in RANGES for c in range(lo, hi + 1)]
 
 ccc = sorted((c, ud.combining(chr(c))) for c in cps if ud.combining(chr(c)))

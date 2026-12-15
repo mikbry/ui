@@ -196,8 +196,8 @@ fn validate(source: &str, script: Script) -> Result<(), OwnedShapeError> {
                 base = false;
                 matches!(
                     ch,
-                    '\u{060c}' | '\u{061b}' | '\u{061f}' | '\u{0660}'..='\u{0669}'
-                        | '\u{a0}' | '\u{ab}' | '\u{bb}'
+                    '\u{060c}' | '\u{061b}' | '\u{061f}' | '\u{0660}'
+                        ..='\u{0669}' | '\u{a0}' | '\u{ab}' | '\u{bb}'
                 ) || (' '..='~').contains(&ch) && !ch.is_ascii_alphabetic()
             }
         };
@@ -238,7 +238,7 @@ fn try_face(
             _ => c,
         })
         .collect();
-    let chars = normalize::normalize(&mirrored, &glyph);
+    let chars = normalize::normalize(&mirrored, script == Script::Arabic, &glyph);
     if chars.is_empty() || chars.len() > MAX_OUTPUT_GLYPHS {
         return None;
     }
@@ -274,7 +274,6 @@ fn try_face(
         buf.push(Glyph {
             gid: n.gid,
             cluster: n.cluster,
-            cp: n.cp,
             mask,
             class,
             lig_id: 0,
@@ -336,11 +335,7 @@ fn try_face(
 }
 
 /// Lookup index -> union of mask bits, over features of `stage` the font lists.
-fn lookups_for(
-    table: &otl::LayoutTable,
-    features: &[u16],
-    stage: &Stage,
-) -> BTreeMap<u16, u32> {
+fn lookups_for(table: &otl::LayoutTable, features: &[u16], stage: &Stage) -> BTreeMap<u16, u32> {
     let mut out = BTreeMap::new();
     for &fi in features {
         let Some(tag) = table.feature_tag(fi) else {

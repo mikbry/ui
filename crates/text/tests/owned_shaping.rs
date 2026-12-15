@@ -172,4 +172,3 @@ fn rejects_out_of_repertoire_source_and_orphan_marks() {
         OwnedShapeError::NoUsableFace
     );
 }
-

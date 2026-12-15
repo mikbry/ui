@@ -1,32 +1,98 @@
-//! Prints the lookup kinds reachable from the default features of the pinned
-//! fixture fonts, so the engine implements exactly the covered set.
+//! Lookup coverage evidence: every lookup the plan can reach in the pinned
+//! fixture fonts is of a kind the engine implements. Anything else would fail
+//! the whole span rather than shape it partially.
 use super::font::LayoutFont;
+use super::{lookups_for, stages, Script, Stage};
 
-const FONTS: &[(&str, &[u8], &[[u8; 4]])] = &[
-    ("Lato-Regular", include_bytes!("../../../tests/fixtures/lato/Lato-Regular.ttf"), &[*b"latn"]),
-    ("Lato-Italic", include_bytes!("../../../tests/fixtures/lato/Lato-Italic.ttf"), &[*b"latn"]),
-    ("Amiri-latn", include_bytes!("../../../tests/fixtures/amiri/Amiri-Regular.ttf"), &[*b"latn"]),
-    ("Amiri-arab", include_bytes!("../../../tests/fixtures/amiri/Amiri-Regular.ttf"), &[*b"arab"]),
+type Case = (&'static str, &'static [u8], Script, bool);
+
+const FONTS: &[Case] = &[
+    (
+        "Lato-Regular",
+        include_bytes!("../../../tests/fixtures/lato/Lato-Regular.ttf"),
+        Script::Latin,
+        false,
+    ),
+    (
+        "Lato-Italic",
+        include_bytes!("../../../tests/fixtures/lato/Lato-Italic.ttf"),
+        Script::Latin,
+        false,
+    ),
+    (
+        "Lato-Bold",
+        include_bytes!("../../../tests/fixtures/lato/Lato-Bold.ttf"),
+        Script::Latin,
+        false,
+    ),
+    (
+        "Lato-Medium",
+        include_bytes!("../../../tests/fixtures/lato/Lato-Medium.ttf"),
+        Script::Latin,
+        false,
+    ),
+    (
+        "Amiri-latn",
+        include_bytes!("../../../tests/fixtures/amiri/Amiri-Regular.ttf"),
+        Script::Latin,
+        false,
+    ),
+    (
+        "Amiri-latn-rtl",
+        include_bytes!("../../../tests/fixtures/amiri/Amiri-Regular.ttf"),
+        Script::Latin,
+        true,
+    ),
+    (
+        "Amiri-arab",
+        include_bytes!("../../../tests/fixtures/amiri/Amiri-Regular.ttf"),
+        Script::Arabic,
+        true,
+    ),
 ];
 
 #[test]
-fn dump() {
-    for (name, data, script) in FONTS {
-        let f = LayoutFont::parse(data, 0).unwrap();
-        for (tn, t) in [("GSUB", f.gsub), ("GPOS", f.gpos)] {
-            let Some(t) = t else { continue };
-            let feats = t.feature_indices(script).unwrap_or_default();
-            let mut rows = std::collections::BTreeMap::new();
-            for fi in feats {
-                let tag = String::from_utf8_lossy(&t.feature_tag(fi).unwrap()).to_string();
-                for li in t.feature_lookups(fi).unwrap() {
-                    let l = t.lookup(li).unwrap();
-                    rows.entry((li, tag.clone())).or_insert((l.kind, l.flags, l.subtables.len()));
+fn every_reachable_lookup_kind_is_implemented() {
+    let mut seen = std::collections::BTreeSet::new();
+    for &(name, data, script, rtl) in FONTS {
+        let font = LayoutFont::parse(data, 0).unwrap();
+        let plan = stages(script, rtl);
+        let all: Stage = plan.iter().flatten().copied().collect();
+        for (is_gsub, table, supported) in [
+            (true, font.gsub, &[1u16, 2, 4, 5, 6][..]),
+            (false, font.gpos, &[1u16, 2, 3, 4, 6, 7, 8][..]),
+        ] {
+            let table = table.unwrap();
+            let features = table.feature_indices(&[script.tag()]).unwrap();
+            let stage_lists: Vec<&Stage> = if is_gsub {
+                plan.iter().collect()
+            } else {
+                vec![&all]
+            };
+            for stage in stage_lists {
+                for (index, _) in lookups_for(&table, &features, stage) {
+                    let kind = table.lookup(index).unwrap().kind;
+                    assert!(
+                        supported.contains(&kind),
+                        "{name} lookup {index} kind {kind}"
+                    );
+                    seen.insert((is_gsub, kind));
                 }
             }
-            for ((li, tag), (k, fl, n)) in rows {
-                println!("{name} {tn} {tag} lookup{li} type{k} flags{fl:#x} subtables{n}");
-            }
         }
+    }
+    // The fixtures genuinely exercise the contextual, ligature, cursive and
+    // mark engines (not just single/pair lookups).
+    for want in [
+        (true, 4),
+        (true, 5),
+        (true, 6),
+        (false, 2),
+        (false, 3),
+        (false, 4),
+        (false, 6),
+        (false, 8),
+    ] {
+        assert!(seen.contains(&want), "fixtures never reach {want:?}");
     }
 }

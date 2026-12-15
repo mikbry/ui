@@ -57,7 +57,12 @@ fn anchor(d: &[u8], at: usize) -> Option<(i32, i32)> {
 }
 
 impl<'a> Gpos<'a> {
-    pub(super) fn new(table: LayoutTable<'a>, gdef: &'a Gdef<'a>, budget: usize, rtl: bool) -> Self {
+    pub(super) fn new(
+        table: LayoutTable<'a>,
+        gdef: &'a Gdef<'a>,
+        budget: usize,
+        rtl: bool,
+    ) -> Self {
         Self {
             lookups: (0..table.lookup_count()).map(|_| OnceCell::new()).collect(),
             table,
@@ -479,7 +484,9 @@ impl<'a> Gpos<'a> {
                     (i, j, 1)
                 };
                 let d = sign * (sums[end] - sums[start]);
-                this.x_off = (i64::from(this.x_off) + d).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                this.x_off = (i64::from(this.x_off) + d)
+                    .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                    as i32;
             }
             ATTACH_CURSIVE => {
                 this.y_off = this.y_off.saturating_add(parent.y_off);
