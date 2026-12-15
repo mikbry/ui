@@ -95,6 +95,17 @@ mod desktop {
         }
     }
 
+    // Reuse Tab's scroll-into-view path against the new layout. Only do
+    // this on resize so wheel scrolling can still move away from focus.
+    pub(super) fn reveal_focus_after_resize(app: &mut WgpuApp) {
+        if let Some(node) = app.focused_node() {
+            if app.focus_node(node) {
+                app.rebuild_scene_from_tree();
+                app.request_redraw();
+            }
+        }
+    }
+
     impl ApplicationHandler<Event> for Desktop {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             self.app.resumed(event_loop);
@@ -102,7 +113,11 @@ mod desktop {
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
+            let viewport = self.app.scene().viewport;
             self.app.window_event(event_loop, id, event);
+            if self.app.scene().viewport != viewport {
+                reveal_focus_after_resize(&mut self.app);
+            }
             if let Err(error) = self.catalogue.sync(&mut self.app) {
                 eprintln!("Could not update Data Table: {error}");
             }

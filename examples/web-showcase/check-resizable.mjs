@@ -95,6 +95,12 @@ async function run() {
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
       return;
     }
+    if (process.argv.includes('--button-group')) {
+      const { checkButtonGroup } = await import('./check-button-group.mjs');
+      await checkButtonGroup({ send, evaluate, origin });
+      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+      return;
+    }
     if (process.argv.includes('--toast')) {
       const { checkToast } = await import('./check-toast.mjs');
       await checkToast({ send, evaluate, origin });
@@ -314,6 +320,11 @@ async function run() {
     await mouse('mouseReleased', contested);
 
     await evaluate(`(() => {
+      // Spinner repaints can make Chrome deliver gotpointercapture before
+      // the delayed handoff. Keep capture pending until the next input.
+      for (const spinner of document.querySelectorAll('.mikui-spinner')) {
+        for (const animation of spinner.getAnimations({ subtree: true })) animation.pause();
+      }
       const separator = handle(horizontal);
       const ancestor = horizontal.parentElement;
       window.delayedHandoff = { separatorEvents: inputEvents.length };
