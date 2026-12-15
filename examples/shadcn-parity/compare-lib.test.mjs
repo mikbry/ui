@@ -439,3 +439,72 @@ test('result and capture manifests carry the candidate block', () => {
   assert.equal(m.candidate.bundle.digest, 'b1');
   assert.deepEqual(m.pairs[0].sha256, { shadcn: 'x', mikui: 'y' });
 });
+
+// #276: fresh verification result and stored-result reuse.
+import { buildVerificationResult, stillCurrent } from './compare-lib.mjs';
+
+const mkManifest = (candidate) => ({
+  component: 'input-group',
+  candidate,
+  pairs: [{ shadcn: 'a.png', mikui: 'b.png', sha256: { shadcn: 'aa', mikui: 'bb' } }],
+});
+const disk = (over = {}) => {
+  const m = { 'a.png': 'aa', 'b.png': 'bb', ...over };
+  return (f) => m[f] ?? null;
+};
+const cand = (s, b) => buildCandidate({ source: src(s), bundle: bun(b), stamp: stampOf(s, b) });
+const verify = (manifest, digestOf, current) =>
+  buildVerificationResult({ manifest, manifestSha256: 'm', digestOf, current, verifiedAt: 't' });
+
+test('verification: matching manifest, PNGs, source and bundle is verified', () => {
+  const c = cand('s1', 'b1');
+  const r = verify(mkManifest(c), disk(), c);
+  assert.equal(r.schema, 'mikui-parity-verification/1');
+  assert.equal(r.status, 'verified');
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.checked.expectedSourceDigest, 's1');
+});
+
+test('verification: stale source and changed served bundle are stale, not verified', () => {
+  const old = mkManifest(cand('s1', 'b1'));
+  const newSource = verify(old, disk(), cand('s2', 'b1'));
+  assert.equal(newSource.status, 'stale');
+  assert.ok(newSource.problems.some((p) => p.code === 'candidate-moved'));
+  const newBundle = verify(old, disk(), cand('s1', 'b2'));
+  assert.equal(newBundle.status, 'stale');
+});
+
+test('verification: tampered or missing PNG fails and names the file', () => {
+  const c = cand('s1', 'b1');
+  const changed = verify(mkManifest(c), disk({ 'b.png': 'zz' }), c);
+  assert.equal(changed.status, 'failed');
+  assert.deepEqual(changed.problems.map((p) => [p.code, p.detail]), [['png-changed', 'b.png']]);
+  const missing = verify(mkManifest(c), disk({ 'a.png': null }), c);
+  assert.equal(missing.status, 'failed');
+  assert.equal(missing.problems[0].code, 'png-missing');
+});
+
+test('verification: missing expected identity or provenance stays unverified', () => {
+  const c = cand('s1', 'b1');
+  const noStamp = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: null });
+  assert.equal(verify(mkManifest(c), disk(), noStamp).status, 'unverified');
+  const noGit = buildCandidate({ source: { available: false }, bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
+  const r = verify(mkManifest(c), disk(), noGit);
+  assert.equal(r.status, 'unverified');
+  assert.ok(r.problems.some((p) => p.code === 'expected-identity-missing'));
+  assert.equal(verify(mkManifest(c), disk(), null).status, 'unverified');
+  assert.equal(verify(mkManifest(undefined), disk(), c).status, 'unverified');
+  assert.equal(verify(null, disk(), c).status, 'unverified');
+});
+
+test('stillCurrent: a stored verified result is only current if a fresh run matches exactly', () => {
+  const c = cand('s1', 'b1');
+  const stored = verify(mkManifest(c), disk(), c);
+  assert.equal(stillCurrent(stored, verify(mkManifest(c), disk(), c)), true);
+  assert.equal(stillCurrent(stored, verify(mkManifest(c), disk({ 'a.png': 'zz' }), c)), false);
+  assert.equal(stillCurrent(stored, verify(mkManifest(c), disk(), cand('s2', 'b1'))), false);
+  assert.equal(stillCurrent(stored, verify(mkManifest(c), disk(), cand('s1', 'b2'))), false);
+  assert.equal(stillCurrent(stored, null), false);
+  const unverified = verify(mkManifest(c), disk(), null);
+  assert.equal(stillCurrent(unverified, unverified), false);
+});

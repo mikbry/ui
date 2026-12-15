@@ -15,14 +15,14 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { extname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, sha256 } from './provenance.mjs';
 
@@ -49,6 +49,43 @@ const SHADCN_PIN = 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4';
 // }`), needed by the wgpu-backend consumer for properties (font-size)
 // `diffReports`/`buildCases`'s own mikui-vs-shadcn comparison doesn't
 // cover (mikui-web's own DOM values, not mikui-wgpu's).
+// #276: `--verify <captures.json> [--report <path>]` re-checks a capture
+// manifest without Chrome or a build: it hashes the PNGs on disk and
+// recomputes the expected source and bundle identity now, then writes a
+// `mikui-parity-verification/1` result (exit 0 only when `verified`).
+const verifyArg = process.argv.indexOf('--verify');
+if (verifyArg !== -1) {
+  const manifestPath = process.argv[verifyArg + 1];
+  const reportArg = process.argv.indexOf('--report');
+  let manifest = null;
+  let manifestSha256 = null;
+  const dirOf = dirname(resolve(manifestPath ?? '.'));
+  try {
+    const bytes = readFileSync(manifestPath);
+    manifestSha256 = sha256(bytes);
+    manifest = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    manifest = null;
+  }
+  const digestOf = (file) => {
+    try {
+      return sha256(readFileSync(join(dirOf, file)));
+    } catch {
+      return null;
+    }
+  };
+  const fixtureDir = resolve(fileURLToPath(import.meta.url), '..');
+  const current = buildCandidate({ source: sourceIdentity(), bundle: bundleIdentity(fixtureDir), stamp: readBuildStamp(fixtureDir) });
+  const result = buildVerificationResult({
+    manifest, manifestSha256, digestOf, current,
+    verifiedAt: new Date().toISOString(),
+    command: 'node examples/shadcn-parity/compare-computed-styles.mjs --verify <captures.json> --report <path>',
+  });
+  if (reportArg !== -1) await writeFile(process.argv[reportArg + 1], JSON.stringify(result, null, 2));
+  console.log(`verification: ${result.status}${result.problems.length ? ` (${result.problems.map((p) => p.code).join(', ')})` : ''}`);
+  process.exit(result.status === 'verified' ? 0 : 1);
+}
+
 const exportPathArg = process.argv.indexOf('--export');
 const exportPath = exportPathArg !== -1 ? process.argv[exportPathArg + 1] : null;
 

@@ -592,3 +592,85 @@ export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
   if (problems.length > 0 && evidence === 'current') evidence = 'unverified';
   return { ok: problems.length === 0, evidence, problems };
 }
+
+/**
+ * #276: `mikui-parity-verification/1`, the skinny result of a fresh
+ * verification of a capture manifest (`--verify`). `status`:
+ *  - `verified`: manifest, every PNG, and the source/bundle identity measured
+ *    now all agree and the build is stamped current;
+ *  - `stale`: the manifest was captured from a different source or served
+ *    bundle than the current one;
+ *  - `failed`: a PNG is missing or changed since capture;
+ *  - `unverified`: provenance or the expected identity is missing/unknown
+ *    (no manifest provenance, no build stamp, no git), or the manifest is
+ *    unreadable. Never `verified` by default.
+ * The result is a snapshot: `checked` records exactly what was compared, and
+ * `stillCurrent` is the only way to reuse a stored one.
+ */
+export function buildVerificationResult({ manifest, manifestSha256 = null, digestOf, current, verifiedAt, command = null }) {
+  const problems = [];
+  const files = [];
+  let status;
+  if (!manifest) {
+    status = 'unverified';
+    problems.push({ code: 'manifest-unreadable', detail: 'the capture manifest could not be read' });
+  } else {
+    const base = verifyCaptureManifest(manifest, { digestOf, current });
+    const candidate = manifest.candidate;
+    let tampered = false;
+    for (const pair of manifest.pairs ?? []) {
+      for (const side of ['shadcn', 'mikui']) {
+        const recorded = pair.sha256?.[side] ?? null;
+        const actual = digestOf(pair[side]);
+        let state = 'ok';
+        if (!recorded) state = 'no-recorded-digest';
+        else if (actual === null) state = 'missing';
+        else if (actual !== recorded) state = 'changed';
+        if (state === 'missing' || state === 'changed') tampered = true;
+        files.push({ file: pair[side], state, sha256: actual });
+        if (state !== 'ok') problems.push({ code: `png-${state}`, detail: pair[side] });
+      }
+    }
+    const expectedMissing = !current || current.evidence === 'unknown' || !current.source?.digest || !current.bundle?.digest;
+    if (!candidate) problems.push({ code: 'no-provenance', detail: 'manifest has no candidate block' });
+    if (expectedMissing) problems.push({ code: 'expected-identity-missing', detail: current?.reason ?? 'no expected source/bundle identity' });
+    const moved = candidate && !expectedMissing && (candidate.source?.digest !== current.source?.digest || candidate.bundle?.digest !== current.bundle?.digest);
+    if (moved) problems.push({ code: 'candidate-moved', detail: 'captured from a different source or served bundle than the current one' });
+    if (candidate && candidate.evidence !== 'current') problems.push({ code: 'recorded-evidence-not-current', detail: `${candidate.evidence}: ${candidate.reason ?? ''}` });
+    if (tampered) status = 'failed';
+    else if (moved) status = 'stale';
+    else if (base.ok && !expectedMissing) status = 'verified';
+    else status = 'unverified';
+  }
+  return {
+    schema: 'mikui-parity-verification/1',
+    status,
+    verifiedAt,
+    command,
+    component: manifest?.component ?? null,
+    problems,
+    files,
+    checked: {
+      manifestSha256,
+      recordedSourceDigest: manifest?.candidate?.source?.digest ?? null,
+      recordedBundleDigest: manifest?.candidate?.bundle?.digest ?? null,
+      expectedSourceDigest: current?.source?.digest ?? null,
+      expectedBundleDigest: current?.bundle?.digest ?? null,
+      expectedEvidence: current?.evidence ?? null,
+    },
+  };
+}
+
+/**
+ * Can a stored verification still be shown as currently verified? Only when
+ * it said `verified` and a fresh run on the same manifest, PNG bytes, source
+ * and bundle identity would produce the identical `checked` block and file
+ * digests. Anything else (including a missing fresh result) is `false`: the
+ * stored result is then only "last verified" history.
+ */
+export function stillCurrent(stored, fresh) {
+  if (!stored || !fresh || stored.status !== 'verified' || fresh.status !== 'verified') return false;
+  const same = JSON.stringify(stored.checked) === JSON.stringify(fresh.checked);
+  const sameFiles = JSON.stringify(stored.files) === JSON.stringify(fresh.files);
+  return same && sameFiles;
+}

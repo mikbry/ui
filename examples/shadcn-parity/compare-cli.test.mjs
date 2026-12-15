@@ -36,3 +36,19 @@ test('a known page without a fixture writes an unverified-only report and exits 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// #276: --verify runs without Chrome; an unreadable manifest is unverified.
+test('--verify on an unreadable manifest reports unverified and exits 1', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-verify-'));
+  try {
+    const out = join(dir, 'v.json');
+    const r = run('--verify', join(dir, 'missing.json'), '--report', out);
+    assert.equal(r.status, 1);
+    const v = JSON.parse(readFileSync(out, 'utf8'));
+    assert.equal(v.schema, 'mikui-parity-verification/1');
+    assert.equal(v.status, 'unverified');
+    assert.equal(v.problems[0].code, 'manifest-unreadable');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

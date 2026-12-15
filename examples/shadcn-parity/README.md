@@ -878,6 +878,19 @@ or changed since capture, or a manifest produced from a different source or
 bundle than the current build. Only `build.sh` can produce `current`
 evidence; a bundle built any other way reports `unknown`.
 
+**Fresh verification (`--verify`).** `node examples/shadcn-parity/compare-computed-styles.mjs --verify <captures.json> [--report <path>]`
+needs no Chrome or build. It hashes the PNGs next to the manifest, recomputes
+the expected source and bundle identity now, and writes
+`mikui-parity-verification/1`: `{ status, verifiedAt, component, problems[{code,detail}], files[{file,state,sha256}], checked{manifestSha256, recorded/expected source+bundle digests, expectedEvidence} }`.
+`status` is `verified` (everything agrees and the build is stamped current),
+`stale` (captured from another source or served bundle), `failed` (a PNG is
+missing or changed) or `unverified` (no provenance, no build stamp, no git, or
+an unreadable manifest; never `verified` by default). Exit 0 only for
+`verified`. A stored result is history: `stillCurrent(stored, fresh)` in
+`compare-lib.mjs` is true only if both are `verified` with identical `checked`
+and file digests, so a changed PNG, bundle or source never keeps showing as
+verified.
+
 The first run measured the Input Group recipe against the pinned
 `input-group.tsx`: the inline group is 43 px high against 36 px, the
 add-ons miss the pinned padding and weight, and the editor padding differs.
