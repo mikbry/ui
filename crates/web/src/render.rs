@@ -48,6 +48,7 @@ use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
 mod context_menu;
+mod conversation;
 mod item;
 mod menubar;
 mod progress;
@@ -873,6 +874,9 @@ fn render_node(
     };
     if !item::project(tree, node, &element)? && apply_generic_aria {
         apply_aria_attributes(&element, node)?;
+    }
+    if let Some(slot) = node.class.conversation() {
+        conversation::attributes(&element, slot)?;
     }
     // Review (#672 round 4): an `AlertDialog`'s content `View` had no
     // dialog semantics at all — a screen reader could announce "Cancel"

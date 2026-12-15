@@ -39,6 +39,15 @@ fn main() -> std::io::Result<()> {
                     .child(showcase_common::context_menu::recipe());
                 return mikui_console::Mikui::from_core(core)?.run();
             }
+            "--conversation" => {
+                return mikui_console::Mikui::new()?
+                    .child(
+                        mikui::ScrollArea::new()
+                            .class("flex-1")
+                            .child(showcase_common::conversation()),
+                    )
+                    .run();
+            }
             "--data-table" => return data_table::run(),
             "--item" => return item::run(),
             "--kbd" => return kbd::run(),
