@@ -1,8 +1,8 @@
 """Live-region check for the Linux AT-SPI bridge. Run it inside the isolated
 Sway/D-Bus session that already has Orca running against the `linux_atspi`
-example, with Orca's speech routed to a log (see linux-atspi.md).
+example and writing `--debug-file` output (see linux-atspi.md).
 
-    python3 linux-atspi-live.py SPOKEN_LOG ORCA_DEBUG_LOG [--expect speech|silence]
+    python3 linux-atspi-live.py ORCA_DEBUG_LOG [--expect speech|silence]
 
 It performs one real Action.DoAction(0) on "Increment", which makes the example
 change its retained status label ("Count N") and the bridge emit an
@@ -10,7 +10,8 @@ change its retained status label ("Count N") and the bridge emit an
 
   1. system AT-SPI event: an independent libatspi listener received the event;
   2. Orca receipt: the new part of Orca's debug log mentions the announcement;
-  3. Orca submission: the new part of the speech log contains the status text.
+  3. Orca submission: a new `SPEECH OUTPUT:` line of Orca's debug log contains
+     the status text (what Orca handed to its speech layer).
 
 None of these is audible output. Exit status follows --expect: `speech`
 (default) needs 1 and 3; `silence` needs 1 and no 3, which is what Orca 43 is
@@ -59,7 +60,7 @@ def size(path):
 
 
 def main():
-    spoken_log, debug_log = sys.argv[1:3]
+    debug_log = sys.argv[1]
     expect = sys.argv[sys.argv.index("--expect") + 1] if "--expect" in sys.argv else "speech"
     desktop = Atspi.get_desktop(0)
     app = next(desktop.get_child_at_index(i) for i in range(desktop.get_child_count())
@@ -71,7 +72,7 @@ def main():
         lambda event: heard.append((event.source.get_path() if hasattr(event.source, "get_path")
                                     else None, event.type, event.any_data)))
     listener.register("object:announcement")
-    spoken_at, debug_at = size(spoken_log), size(debug_log)
+    debug_at = size(debug_log)
     assert button.do_action(0), "Increment refused the action"
     deadline = time.monotonic() + 10
     while status.get_name() == before and time.monotonic() < deadline:
@@ -80,8 +81,9 @@ def main():
     assert after != before, "status label did not change"
     pump(4)  # Orca batches live messages for roughly 100 ms; allow for speech latency
     event = any(after in str(item[2]) for item in heard)
-    receipt = "announcement" in tail(debug_log, debug_at).lower()
-    submitted = after in tail(spoken_log, spoken_at)
+    new = tail(debug_log, debug_at)
+    receipt = "announcement" in new.lower()
+    submitted = any("SPEECH OUTPUT:" in line and after in line for line in new.splitlines())
     print(f"status {before!r} -> {after!r}")
     print(f"system AT-SPI object:announcement received by an independent listener: {event}")
     print(f"Orca debug log mentions the announcement: {receipt}")
