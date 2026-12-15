@@ -2908,4 +2908,70 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn input_group_row_gives_the_editor_the_remaining_width_and_keeps_actions_inside() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let prefix = tree
+            .push_text(row, "https://", TextVariant::Body, "text-sm")
+            .unwrap();
+        let field = tree
+            .push_text_field(row, "", "domain", "", false, false, None)
+            .unwrap();
+        let action = tree
+            .push_button(row, "Go", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        for width in [300.0_f32, 120.0] {
+            let result = compute_layout(&tree, Size::new(width, 200.0), &FakeMeasure::new());
+            let (prefix, field, action) = (
+                result.get(prefix).unwrap(),
+                result.get(field).unwrap(),
+                result.get(action).unwrap(),
+            );
+            // Add-on text edge 13px (12px pad + 1px border), action edge 5.8px.
+            let used = prefix.size.width + action.size.width;
+            assert!((field.size.width - (width - used - 13.0 - 5.8)).abs() < 0.01);
+            assert!(action.origin.x + action.size.width <= width - 5.8 + 0.01);
+            assert!(prefix.origin.x + prefix.size.width <= field.origin.x + 0.01);
+            assert!(field.origin.x + field.size.width <= action.origin.x + 0.01);
+            assert_eq!(field.size.height, 36.0);
+            assert_eq!(action.size.height, 24.0);
+            assert!((action.origin.y + 12.0 - (field.origin.y + 18.0)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn input_group_block_rows_pad_toward_the_editor() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let start = tree
+            .push_view(group, "input-group-start flex items-center gap-2")
+            .unwrap();
+        tree.push_text(start, "Title", TextVariant::Body, "text-sm")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        tree.push_text_field(row, "", "Name", "", false, false, None)
+            .unwrap();
+        let end = tree
+            .push_view(group, "input-group-end flex items-center gap-2")
+            .unwrap();
+        tree.push_text(end, "Footer", TextVariant::Body, "text-sm")
+            .unwrap();
+        let result = compute_layout(&tree, Size::new(240.0, 300.0), &FakeMeasure::new());
+        // 20px line plus 13px outer and 6px inner padding on each block row.
+        assert_eq!(result.get(start).unwrap().size.height, 39.0);
+        assert_eq!(result.get(end).unwrap().size.height, 39.0);
+        assert_eq!(result.get(row).unwrap().size.height, 36.0);
+        assert_eq!(result.get(group).unwrap().size.height, 39.0 + 36.0 + 39.0);
+    }
 }

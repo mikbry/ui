@@ -1,0 +1,113 @@
+//! Group chrome lives on the outer view. Keep the retained controls and
+//! their hit geometry, text editing, selection and IME paths intact.
+use super::*;
+use mikui_core::components::input_group::{editor_id, slot_parent};
+use mikui_runtime::Node;
+
+pub(crate) fn editor_style(tree: &AppTree, node: &Node, mut style: InputStyle) -> InputStyle {
+    if !matches!(slot_parent(tree, node), Some((_, true))) {
+        return style;
+    }
+    style.stroke_width = 0.0;
+    style.corner_radius = 0.0;
+    style.fill = Color::TRANSPARENT;
+    style.stroke = Color::TRANSPARENT;
+    let row = tree.get(node.parent.unwrap()).unwrap();
+    if matches!(node.kind, NodeKind::TextField(_)) {
+        let start = if row.children.first() == Some(&node.id) {
+            12.0
+        } else {
+            8.0
+        };
+        let end = if row.children.last() == Some(&node.id) {
+            12.0
+        } else {
+            8.0
+        };
+        (style.padding.left, style.padding.right) =
+            if tree.direction(node.id) == mikui_runtime::Direction::Rtl {
+                (end, start)
+            } else {
+                (start, end)
+            };
+    } else {
+        style.padding = crate::types::Insets::all(12.0);
+    }
+    style
+}
+
+pub(crate) fn area_style(
+    tree: &AppTree,
+    node: &Node,
+    theme: &WgpuTheme,
+    viewport: f32,
+    mut style: InputStyle,
+) -> InputStyle {
+    if slot_parent(tree, node).is_some() {
+        style.text_style = theme.input_for_viewport(false, viewport).text_style;
+        style = editor_style(tree, node, style);
+    }
+    style
+}
+
+pub(super) fn chrome(ctx: &mut WgpuRenderCtx<'_>, group: &Node, rect: Rect) -> Option<Color> {
+    let editor = ctx.tree.get(editor_id(ctx.tree, group)?)?;
+    let invalid = matches!(&editor.kind, NodeKind::TextField(f) if f.invalid);
+    let focused = ctx.tree.focused_text_field() == Some(editor.id);
+    let (style, _) = resolve_text_field_style(
+        ctx.theme,
+        TextFieldStyleInput {
+            resolved: &group.resolved,
+            invalid,
+            disabled: false,
+            focused,
+            viewport_width: ctx.viewport_width,
+            blend_space: ctx.blend_space,
+            backdrop: ctx.current_background,
+        },
+    );
+    let radius = ctx.theme.tokens.spacing.radius_card;
+    ctx.scene.quad(Quad {
+        rect,
+        fill: style.fill,
+        corner_radii: CornerRadii::all(radius),
+        stroke: Some(Stroke {
+            color: style.stroke,
+            width: style.stroke_width,
+        }),
+    });
+    if focused {
+        let delta = if mikui_runtime::reduced_motion() {
+            1.0
+        } else {
+            ctx.focus_ring_fade_delta
+        };
+        editor_ring(ctx, rect, radius, invalid, delta);
+    }
+    Some(composite_over(
+        style.fill,
+        ctx.current_background,
+        ctx.blend_space,
+    ))
+}
+
+pub(super) fn editor_ring(
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    radius: f32,
+    invalid: bool,
+    delta: f32,
+) {
+    let tokens = &ctx.theme.tokens;
+    let (color, alpha) = if invalid {
+        (tokens.destructive, tokens.input_invalid_focus_ring_alpha)
+    } else {
+        (tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
+    };
+    emit_focus_ring(
+        ctx.scene,
+        rect,
+        radius,
+        color.multiply_alpha(alpha).multiply_alpha(delta),
+    );
+}

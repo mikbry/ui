@@ -840,7 +840,11 @@ pub fn text_field_caret_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input_for_viewport(true, viewport_width);
+    let style = crate::walker::input_group::editor_style(
+        tree,
+        tree.get(node_id)?,
+        theme.input_for_viewport(true, viewport_width),
+    );
     let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, caret))
 }
@@ -873,7 +877,11 @@ pub fn text_field_word_click_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input_for_viewport(true, viewport_width);
+    let style = crate::walker::input_group::editor_style(
+        tree,
+        tree.get(node_id)?,
+        theme.input_for_viewport(true, viewport_width),
+    );
     let at = word_click_byte_at_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, at))
 }
@@ -926,6 +934,31 @@ pub fn textarea_caret_hit(
     x: f32,
     y: f32,
 ) -> Option<(NodeId, usize)> {
+    textarea_caret_hit_for_viewport(
+        tree,
+        hit_entries,
+        text_system,
+        font_id,
+        theme,
+        target,
+        x,
+        y,
+        f32::INFINITY,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn textarea_caret_hit_for_viewport(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    text_system: &dyn mikui_text::TextSystem,
+    font_id: mikui_text::FontId,
+    theme: &WgpuTheme,
+    target: Option<NodeId>,
+    x: f32,
+    y: f32,
+    viewport: f32,
+) -> Option<(NodeId, usize)> {
     let node_id = target?;
     let (value, caret) = match tree.get(node_id).map(|node| &node.kind) {
         Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
@@ -946,7 +979,13 @@ pub fn textarea_caret_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input(true);
+    let style = crate::walker::input_group::area_style(
+        tree,
+        tree.get(node_id)?,
+        theme,
+        viewport,
+        theme.input(true),
+    );
     let text_rect = field_rect.inset(style.padding);
     let line_height = style
         .text_style

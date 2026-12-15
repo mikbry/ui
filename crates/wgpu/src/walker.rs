@@ -144,6 +144,7 @@ use crate::types::{
 
 mod button_group;
 pub mod frames;
+pub(crate) mod input_group;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) mod menubar;
 
@@ -3428,6 +3429,7 @@ fn render_view(
     let style = &node.resolved;
 
     conversation::container(ctx, node, layout, rect);
+    let group = mikui_core::components::input_group::is_group(node);
 
     // `bg-card` (today the only class that sets `ResolvedStyle::background`)
     // paints a themed quad behind the container's children — previously
@@ -3476,6 +3478,12 @@ fn render_view(
     ctx.current_background =
         view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space);
 
+    if group {
+        if let Some(background) = input_group::chrome(ctx, node, rect) {
+            ctx.current_background = background;
+        }
+    }
+
     // Paint the focused segment last so adjacent fills cannot cover its
     // ring. Focus traversal still follows the tree. Cache the whole group,
     // since sibling changes affect a child's chrome without revising it.
@@ -3499,7 +3507,7 @@ fn render_view(
         layout,
         rect.origin.x,
         layouts,
-        if grouped { None } else { cache },
+        if grouped || group { None } else { cache },
         stats,
     )?;
 
@@ -4561,9 +4569,22 @@ fn render_text(
     let font_size = text_font_size_px(text.variant, style);
     let line_height = leading_none_line_height_px(font_size, style);
 
+    let group = mikui_core::components::input_group::slot_parent(ctx.tree, node);
+    let line_height = if group.is_some() { 20.0 } else { line_height };
     let body_style = ctx.theme.body_style();
     let color = resolve_text_color(style, ctx.theme, ctx.current_foreground);
 
+    let color = if group.is_some_and(|(group, _)| {
+        group
+            .class
+            .raw()
+            .split_whitespace()
+            .any(|c| c == "input-group-disabled")
+    }) {
+        color.multiply_alpha(DISABLED_ALPHA_FACTOR)
+    } else {
+        color
+    };
     let color = conversation::text(ctx, node, rect, color);
     let slot = node.class.conversation();
     if slot.is_some() {
@@ -4824,6 +4845,16 @@ pub(crate) fn resolve_button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
+    button_colors(theme, variant, size, input, false)
+}
+
+fn button_colors(
+    theme: &WgpuTheme,
+    variant: ThemeButtonVariant,
+    size: ButtonSize,
+    input: ButtonColorInput<'_>,
+    grouped: bool,
+) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
     // frame actually composites against, not a hardcoded
     // `BlendSpace::Linear`/`tokens.card_fill` guess — `ButtonVariant::
@@ -4832,8 +4863,22 @@ pub(crate) fn resolve_button_colors(
     // own doc comment), the same reason this function already threads
     // `input.blend_space`/`input.backdrop` through `disabled_dim`/
     // `composite_over` below rather than assuming one.
-    let style =
+    let mut style =
         theme.button_style_for_blend_space(variant, size, input.blend_space, input.backdrop);
+    if grouped {
+        style.corner_radius = (theme.tokens.spacing.radius_relaxed - 5.0).max(0.0);
+        style.label_style.font_size_px = 14.0;
+        style.label_style.line_height_px = 20.0;
+        if variant == ThemeButtonVariant::Ghost {
+            style.idle_fill = Color::TRANSPARENT;
+            style.idle_label = theme.tokens.muted_foreground;
+            style.active_fill = theme
+                .tokens
+                .accent
+                .multiply_alpha(1.0 - 0.5 * theme.tokens.input_idle_fill_opacity);
+            style.active_label = theme.tokens.accent_foreground;
+        }
+    }
 
     // #245: a disabled button dims fill/stroke/label by the exact same
     // sRGB-correct `disabled_dim` helper `components::button::button_with`
@@ -4968,10 +5013,11 @@ fn render_button(
     layouts: &mut Vec<NodeLayout>,
     edges: button_group::Edges,
 ) {
+    let grouped = mikui_core::components::input_group::slot_parent(ctx.tree, node).is_some();
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let (style, fill, stroke_color, label_color, base_fill, base_stroke, base_label) =
-        resolve_button_colors(
+        button_colors(
             theme,
             variant,
             ButtonSize::Default,
@@ -4984,6 +5030,7 @@ fn render_button(
                 backdrop: ctx.current_background,
                 blend_space: ctx.blend_space,
             },
+            grouped,
         );
 
     // #533: a disabled button on a pipeline with layer support paints its *enabled*-look
@@ -5225,7 +5272,7 @@ fn render_button(
         rounded_clip: None,
         value_rect: None,
     });
-    if !button.disabled {
+    if !button.disabled && !grouped {
         let hit_rect = rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
         let hit_rect = edges.constrain(rect, hit_rect);
         for padding in touch_target_padding_strips(rect, hit_rect)
@@ -5476,7 +5523,8 @@ fn render_text_field(
         ctx.scene
             .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
     }
-    let paint_style = if use_layer { base_style } else { style };
+    let paint_style =
+        input_group::editor_style(tree, node, if use_layer { base_style } else { style });
 
     let committed;
     let (state, show_caret) = if let Some(preedit) = preedit.filter(|_| focused) {
@@ -5515,22 +5563,13 @@ fn render_text_field(
     // already uses for its own ring via `FOCUS_RING_HALO_ALPHA`. Further
     // scaled by `focus_ring_fade_delta` so the halo fades in (#457).
     // The border switches immediately, matching the pinned Input (#461).
-    if focused {
-        let (ring_color, ring_alpha) = if field.invalid {
-            (
-                theme.tokens.destructive,
-                theme.tokens.input_invalid_focus_ring_alpha,
-            )
-        } else {
-            (theme.tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
-        };
-        emit_focus_ring(
-            ctx.scene,
+    if focused && mikui_core::components::input_group::slot_parent(tree, node).is_none() {
+        input_group::editor_ring(
+            ctx,
             rect,
             style.corner_radius,
-            ring_color
-                .multiply_alpha(ring_alpha)
-                .multiply_alpha(focus_ring_fade_delta),
+            field.invalid,
+            focus_ring_fade_delta,
         );
     }
 
@@ -5564,7 +5603,7 @@ fn render_text_field(
         // disabled/action-less `Button` hit already produces.
         action: None,
         disabled: field.disabled,
-        corner_radii: CornerRadii::all(style.corner_radius),
+        corner_radii: CornerRadii::all(paint_style.corner_radius),
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,

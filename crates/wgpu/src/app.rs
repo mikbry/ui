@@ -5455,7 +5455,7 @@ impl WgpuApp {
         let font_id = self.text_field_font_id();
         let hit = {
             let core_ref = core.borrow();
-            crate::pointer::textarea_caret_hit(
+            crate::pointer::textarea_caret_hit_for_viewport(
                 core_ref.tree(),
                 &self.hit_tests,
                 self.text_system.as_ref(),
@@ -5464,6 +5464,7 @@ impl WgpuApp {
                 armed,
                 cursor.x,
                 cursor.y,
+                self.scene.viewport.width,
             )
         };
         let (node_id, caret) = hit?;

@@ -346,7 +346,7 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
     for i in 0..addons.length() {
         let Some(addon) = addons.get(i) else { continue };
         let addon = addon.dyn_into::<Element>()?;
-        let inline = addon.parent_element().as_ref() != Some(group);
+        let inline = addon.closest(".input-group-row")?.is_some();
         let before = addon.compare_document_position(&editor)
             & web_sys::Node::DOCUMENT_POSITION_FOLLOWING
             != 0;
