@@ -490,3 +490,46 @@ fn a_failed_replace_restores_the_removed_messages_and_retries_cleanly() {
     assert_eq!(tokens(&input).len(), 2);
     host.remove();
 }
+
+fn computed(element: &Element, property: &str) -> String {
+    web_sys::window()
+        .unwrap()
+        .get_computed_style(element)
+        .unwrap()
+        .unwrap()
+        .get_property_value(property)
+        .unwrap()
+}
+
+#[wasm_bindgen_test]
+fn error_lists_indent_from_the_logical_start_in_ltr_and_rtl() {
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().body().unwrap().append_child(&style).unwrap();
+    let (host, app) = host_app();
+    let scoped = |name: &'static str, direction| {
+        View::new().direction(direction).child(
+            Field::new(name, TextField::new("").id(name))
+                .errors(["First message", "Second message"]),
+        )
+    };
+    let mount = app
+        .child(scoped("rtl-name", Rtl))
+        .child(scoped("ltr-name", Ltr))
+        .mount()
+        .unwrap();
+    let lists = mount
+        .root()
+        .query_selector_all("[data-slot=field-error] ul")
+        .unwrap();
+    assert_eq!(lists.length(), 2);
+    let rtl: Element = lists.get(0).unwrap().dyn_into().unwrap();
+    let ltr: Element = lists.get(1).unwrap().dyn_into().unwrap();
+    // 1rem is 16px at the default root size; the opposite side stays flush.
+    assert_eq!(computed(&rtl, "padding-right"), "16px");
+    assert_eq!(computed(&rtl, "padding-left"), "0px");
+    assert_eq!(computed(&ltr, "padding-left"), "16px");
+    assert_eq!(computed(&ltr, "padding-right"), "0px");
+    style.remove();
+    host.remove();
+}

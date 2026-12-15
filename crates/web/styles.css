@@ -156,7 +156,8 @@
     color: var(--destructive, oklch(0.577 0.245 27.325));
   }
   :where([data-slot="field-error"]) { gap: 0.25rem; }
-  :where([data-slot="field-error"] ul) { list-style: disc; padding-left: 1rem; }
+  /* Indent from the logical start so an RTL scope mirrors the list. */
+  :where([data-slot="field-error"] ul) { list-style: disc; padding-inline-start: 1rem; }
   :where([data-slot="field"] p) { margin: 0; }
   :where([data-slot="field-control"]:is(input[type="text"], textarea, select)) {
     width: 100%; min-width: 0; box-sizing: border-box;
