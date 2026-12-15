@@ -324,3 +324,88 @@ fn invalid_cluster_boundaries_are_rejected() {
         ClusterError::SplitsRun
     );
 }
+
+#[test]
+fn empty_text_and_trailing_newline_have_a_defined_contract() {
+    // No paragraphs, no levels, no runs, and no panic.
+    let empty = BidiInfo::new("", BaseDirection::Auto);
+    assert!(empty.paragraphs().is_empty());
+    assert!(empty.line_levels(0..0).is_empty());
+    assert!(empty.visual_runs(0..0).is_empty());
+    let caret = CaretLine::empty(0, 0);
+    assert_eq!(caret.slot_count(), 1);
+    assert_eq!(caret.slot_for_offset(0, Affinity::Upstream), Some(0));
+    assert_eq!(caret.slot_for_offset(0, Affinity::Downstream), Some(0));
+    assert_eq!(caret.offset_for_slot(0).map(|p| p.0), Some(0));
+    assert_eq!(
+        caret.move_visual(0, Affinity::Downstream, Move::Right),
+        None
+    );
+    assert_eq!(caret.selection(0..0), Some(vec![]));
+
+    // "ab\n": the separator is part of line 1; the caret after it sits on an
+    // empty last line that has no paragraph of its own.
+    let info = BidiInfo::new("ab\n", BaseDirection::Auto);
+    assert_eq!(info.paragraphs().len(), 1);
+    assert!(info.line_levels(3..3).is_empty());
+    let after = CaretLine::empty(3, info.paragraphs()[0].level);
+    assert_eq!(after.offset_for_slot(0).map(|p| p.0), Some(3));
+    // A blank paragraph is just its separator: one invisible cluster, one slot.
+    let blank = BidiInfo::new("\n", BaseDirection::Rtl);
+    let l = CaretLine::with_visibility(&blank, 0..1, &[0, 1], &[false]).unwrap();
+    assert_eq!(l.slot_count(), 1);
+    assert_eq!(l.slot_for_offset(1, Affinity::Downstream), Some(0));
+    assert_eq!(l.slot_for_offset(0, Affinity::Upstream), Some(0));
+}
+
+#[test]
+fn zero_width_isolate_controls_own_no_slot_and_no_selection_geometry() {
+    let t = format!("ab \u{2067}{A}{B}\u{2069} cd");
+    let info = BidiInfo::new(&t, BaseDirection::Ltr);
+    let bounds = cluster_boundaries(&info, 0..16);
+    // RLI (3..6) and PDI (10..13) are clusters 3 and 6; they have no advance.
+    let visible: Vec<bool> = bounds
+        .windows(2)
+        .map(|w| !matches!(&t[w[0]..w[1]], "\u{2067}" | "\u{2069}"))
+        .collect();
+    assert_eq!(visible.iter().filter(|&&v| !v).count(), 2);
+    let l = CaretLine::with_visibility(&info, 0..16, &bounds, &visible).unwrap();
+    // 8 visible clusters => 9 slots (the all-visible model had 11).
+    assert_eq!(l.slot_count(), 9);
+    // Visual order is unchanged: the controls keep their place.
+    assert_eq!(
+        l.visual_clusters(),
+        vec![
+            0..1,
+            1..2,
+            2..3,
+            3..6,
+            8..10,
+            6..8,
+            10..13,
+            13..14,
+            14..15,
+            15..16
+        ]
+    );
+    // The offsets either side of the RLI share a slot: no stop on the control.
+    assert_eq!(
+        l.slot_for_offset(3, Affinity::Upstream),
+        l.slot_for_offset(6, Affinity::Upstream).map(|_| 3)
+    );
+    assert_eq!(l.slot_for_offset(3, Affinity::Upstream), Some(3));
+    // Visual walk never reports an offset strictly inside a control.
+    let walked: Vec<usize> = (0..l.slot_count())
+        .map(|s| l.offset_for_slot(s).unwrap().0)
+        .collect();
+    assert!(walked
+        .iter()
+        .all(|&o| o != 4 && o != 5 && o != 11 && o != 12));
+    // Selecting only the controls yields no geometry; selecting across them
+    // yields geometry for the visible clusters only.
+    assert_eq!(l.selection(3..6), Some(vec![]));
+    let sel = l.selection(2..8).unwrap();
+    assert!(sel
+        .iter()
+        .all(|s| s.bytes.iter().all(|b| b.end - b.start != 3)));
+}

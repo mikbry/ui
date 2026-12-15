@@ -217,9 +217,18 @@ impl BidiInfo {
     /// characters, and any such run before a segment or paragraph separator,
     /// reset to the paragraph level.
     ///
+    /// An empty `line` returns an empty vector (empty text and the empty line
+    /// after a trailing separator have no paragraph of their own).
+    ///
     /// # Panics
-    /// If `line` is not character aligned or spans more than one paragraph.
+    /// If a non-empty `line` is not character aligned or spans more than one
+    /// paragraph.
     pub fn line_levels(&self, line: Range<usize>) -> Vec<u8> {
+        if line.is_empty() {
+            // Empty text, an empty trailing line, or a blank slice: no
+            // characters, nothing to resolve. Never panics.
+            return Vec::new();
+        }
         let para = self.line_paragraph(&line);
         let mut out = self.levels[line.clone()].to_vec();
         let mut reset = true;
@@ -252,6 +261,9 @@ impl BidiInfo {
     /// # Panics
     /// Same as [`BidiInfo::line_levels`].
     pub fn visual_runs(&self, line: Range<usize>) -> Vec<LevelRun> {
+        if line.is_empty() {
+            return Vec::new();
+        }
         let levels = self.line_levels(line.clone());
         reorder::visual_runs(&self.text, line, &levels)
     }
@@ -261,11 +273,6 @@ impl BidiInfo {
             self.text.is_char_boundary(line.start) && self.text.is_char_boundary(line.end),
             "line must be character aligned"
         );
-        if line.is_empty() {
-            return self
-                .paragraph_at(line.start.min(self.text.len().saturating_sub(1)))
-                .expect("non-empty text has a paragraph");
-        }
         let para = self.paragraph_at(line.start).expect("line inside text");
         assert!(line.end <= para.range.end, "line spans paragraphs");
         para

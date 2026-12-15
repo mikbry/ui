@@ -86,7 +86,7 @@ impl BidiPlan {
     }
 }
 
-struct Item {
+pub(super) struct Item {
     bytes: Range<usize>,
     level: u8,
     script: PlanScript,
@@ -159,56 +159,15 @@ fn try_plan(
     let mut glyph_count = 0;
     for (p, items) in bidi.paragraphs().iter().zip(items) {
         let start = clusters.len();
-        let mut levels: Vec<u8> = Vec::new();
-        let mut runs = Vec::new();
-        for item in items {
-            let cluster_start = clusters.len();
-            let direction = if item.level % 2 == 1 {
-                Direction::Rtl
-            } else {
-                Direction::Ltr
-            };
-            if item.script == PlanScript::Invisible {
-                clusters.push(SourceCluster {
-                    bytes: item.bytes.clone(),
-                    direction,
-                    font_id: font,
-                    render_class: system.render_class(font)?,
-                    glyphs: vec![],
-                });
-            } else {
-                let shaped = shape_face(
-                    system,
-                    &source[item.bytes.clone()],
-                    size,
-                    font,
-                    direction,
-                    match item.script {
-                        PlanScript::Arabic => Script::ARABIC,
-                        _ => Script::LATIN,
-                    },
-                )?;
-                for mut cluster in shaped.clusters {
-                    cluster.bytes.start += item.bytes.start;
-                    cluster.bytes.end += item.bytes.start;
-                    glyph_count += cluster.glyphs.len();
-                    if glyph_count > MAX_OUTPUT_GLYPHS {
-                        return None;
-                    }
-                    clusters.push(cluster);
-                }
-            }
-            levels.extend(std::iter::repeat_n(
-                item.level,
-                clusters.len() - cluster_start,
-            ));
-            runs.push(PlannedRun {
-                bytes: item.bytes.clone(),
-                clusters: cluster_start..clusters.len(),
-                level: item.level,
-                script: item.script,
-            });
-        }
+        let (levels, runs) = shape_items(
+            system,
+            source,
+            size,
+            font,
+            items,
+            &mut clusters,
+            &mut glyph_count,
+        )?;
         // L2 operates on indivisible shaped clusters, after L1 reset and
         // script itemization. L3 mark order/attachment stays inside HarfRust's
         // monotone grapheme groups; RTL glyphs already carry L4 mirroring.
@@ -234,8 +193,73 @@ fn try_plan(
     })
 }
 
+/// Shape itemized runs of one paragraph or line into `clusters` (global byte
+/// ranges). Returns each new cluster's level and the planned runs, whose
+/// `clusters` ranges index `clusters` as passed in.
+pub(super) fn shape_items(
+    system: &CompositeTextSystem,
+    source: &str,
+    size: f32,
+    font: FontId,
+    items: &[Item],
+    clusters: &mut Vec<SourceCluster>,
+    glyph_count: &mut usize,
+) -> Option<(Vec<u8>, Vec<PlannedRun>)> {
+    let mut levels: Vec<u8> = Vec::new();
+    let mut runs = Vec::new();
+    for item in items {
+        let cluster_start = clusters.len();
+        let direction = if item.level % 2 == 1 {
+            Direction::Rtl
+        } else {
+            Direction::Ltr
+        };
+        if item.script == PlanScript::Invisible {
+            clusters.push(SourceCluster {
+                bytes: item.bytes.clone(),
+                direction,
+                font_id: font,
+                render_class: system.render_class(font)?,
+                glyphs: vec![],
+            });
+        } else {
+            let shaped = shape_face(
+                system,
+                &source[item.bytes.clone()],
+                size,
+                font,
+                direction,
+                match item.script {
+                    PlanScript::Arabic => Script::ARABIC,
+                    _ => Script::LATIN,
+                },
+            )?;
+            for mut cluster in shaped.clusters {
+                cluster.bytes.start += item.bytes.start;
+                cluster.bytes.end += item.bytes.start;
+                *glyph_count += cluster.glyphs.len();
+                if *glyph_count > MAX_OUTPUT_GLYPHS {
+                    return None;
+                }
+                clusters.push(cluster);
+            }
+        }
+        levels.extend(std::iter::repeat_n(
+            item.level,
+            clusters.len() - cluster_start,
+        ));
+        runs.push(PlannedRun {
+            bytes: item.bytes.clone(),
+            clusters: cluster_start..clusters.len(),
+            level: item.level,
+            script: item.script,
+        });
+    }
+    Some((levels, runs))
+}
+
 /// `levels` is indexed relative to `bytes.start`.
-fn itemize(source: &str, bytes: Range<usize>, levels: &[u8]) -> Vec<Item> {
+pub(super) fn itemize(source: &str, bytes: Range<usize>, levels: &[u8]) -> Vec<Item> {
     let units: Vec<_> = source[bytes.clone()]
         .char_indices()
         .map(|(i, ch)| (bytes.start + i, ch, script(ch)))
@@ -307,7 +331,7 @@ fn script(ch: char) -> Option<PlanScript> {
     }
 }
 
-fn validate_source(source: &str) -> Result<(), ShapeError> {
+pub(super) fn validate_source(source: &str) -> Result<(), ShapeError> {
     let mut base = None;
     let mut opens = 0;
     let mut arabic_before_control = false;

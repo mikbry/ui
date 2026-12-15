@@ -114,22 +114,29 @@ fn first_strong_isolate_uses_its_own_content() {
 }
 
 #[test]
-fn explicit_embedding_depth_overflows_without_panicking() {
-    let mut text = String::new();
-    for _ in 0..200 {
-        text.push('\u{202B}'); // RLE
-    }
-    text.push('a');
-    let i = info(&text, BaseDirection::Ltr);
-    let lv = i.line_levels(0..text.len());
-    assert!(lv.iter().all(|&l| l <= 126));
-    let mut text = String::new();
-    for _ in 0..200 {
-        text.push('\u{2067}'); // RLI
-    }
-    text.push(ALEF);
+fn explicit_depth_overflow_recovers_after_matching_closing_controls() {
+    // 63 RLEs reach level 125 (the maximum); the other 67 overflow. Each PDF
+    // first retires an overflow RLE, then pops a real one, so "b" returns to
+    // the paragraph level.
+    let text = format!("{}a{}b", "\u{202B}".repeat(130), "\u{202C}".repeat(130));
+    let lv = info(&text, BaseDirection::Ltr).line_levels(0..text.len());
+    let a = text.find('a').unwrap();
+    let b = text.find('b').unwrap();
+    assert_eq!(lv[a], 126, "L at odd level 125 resolves one higher");
+    assert_eq!(lv[b], 0);
+    // One PDF fewer than needed leaves "b" inside the deepest embedding.
+    let text = format!("{}a{}b", "\u{202B}".repeat(130), "\u{202C}".repeat(129));
+    let lv = info(&text, BaseDirection::Ltr).line_levels(0..text.len());
+    assert_eq!(lv[text.find('b').unwrap()], 2);
+    // Isolates overflow the same way and recover on their PDIs.
+    let text = format!(
+        "{}{ALEF}{}x",
+        "\u{2067}".repeat(200),
+        "\u{2069}".repeat(200)
+    );
     let lv = info(&text, BaseDirection::Ltr).line_levels(0..text.len());
     assert!(lv.iter().all(|&l| l <= 126));
+    assert_eq!(lv[text.find('x').unwrap()], 0);
 }
 
 #[test]
@@ -170,17 +177,23 @@ fn canonical_equivalent_angle_brackets_pair() {
 }
 
 #[test]
-fn bracket_stack_overflow_stops_pairing_without_panicking() {
-    let mut text = String::from("a");
-    for _ in 0..100 {
-        text.push('(');
+fn bracket_stack_overflow_stops_pairing_exactly_at_the_64th_opener() {
+    // RTL paragraph: "b (^N c )^N alef". With every pair found (N <= 63) the
+    // pairs enclose Latin after Latin context, so N0 sets the closers to L
+    // (level 2). On the 64th opener BD16 stops with no pairs, and the closers
+    // between Latin and Arabic fall back to the paragraph direction (level 1).
+    for (n, closer_level) in [(1usize, 2u8), (63, 2), (64, 1), (100, 1)] {
+        let text = format!("b{}c{}{ALEF}", "(".repeat(n), ")".repeat(n));
+        let lv = info(&text, BaseDirection::Rtl).line_levels(0..text.len());
+        let first_close = text.find(')').unwrap();
+        assert!(
+            (first_close..first_close + n).all(|i| lv[i] == closer_level),
+            "n={n}: {:?}",
+            &lv[first_close..first_close + n]
+        );
+        // The openers sit between Latin and Latin either way.
+        assert!(lv[1..1 + n].iter().all(|&l| l == 2), "n={n}");
     }
-    text.push(ALEF);
-    for _ in 0..100 {
-        text.push(')');
-    }
-    let i = info(&text, BaseDirection::Ltr);
-    assert_eq!(i.line_levels(0..text.len()).len(), text.len());
 }
 
 #[test]
