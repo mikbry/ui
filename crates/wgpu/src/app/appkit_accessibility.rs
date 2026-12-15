@@ -586,7 +586,7 @@ fn native_nodes(
             | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
             (_, AccessRole::Group) if props(runtime, "chart").is_some() => {
                 if !node.actions.contains(&NativeAction::Focus)
-                    || !name.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    || name.as_deref().is_none_or(|s| s.trim().is_empty())
                 {
                     continue;
                 }
