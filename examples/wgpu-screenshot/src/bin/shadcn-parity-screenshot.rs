@@ -41,6 +41,14 @@ fn main() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::Path;
 
+    // #276: `--component <id>` selects the per-component native parity mode;
+    // without it this binary keeps its original aggregate canvas capture
+    // (same fixture, output directory and manifest format).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--component" || a.starts_with("--component=")) {
+        return component::run(&args);
+    }
+
     let out_dir = Path::new("examples/wgpu-screenshot/screenshots/shadcn-parity");
     std::fs::create_dir_all(out_dir)?;
 
@@ -109,6 +117,250 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// #276: per-component native parity capture. Usage:
+///
+/// ```sh
+/// cargo run -p wgpu-screenshot --release --features offscreen \
+///   --bin shadcn-parity-screenshot -- --component input-group \
+///   [--theme light|dark|both] [--width 1280 --width 500] [--state idle] \
+///   [--scale 1] [--direction ltr] [--out-dir target/parity/native]
+/// ```
+///
+/// Add `--no-default-features` for the bitmap text lane (Slug is the
+/// default). Writes one PNG per theme and width plus
+/// `<out-dir>/<component>/manifest.json` (`mikui-parity-native/1`) with
+/// provenance (text lane, font, adapter, backend) and the captured layout
+/// rects. Requested values this binary cannot honour (a focus state, RTL,
+/// a scale other than 1) are listed under `unsupported`, never rendered as
+/// something else. A manifest means "captured", not "verified": nothing
+/// here compares a capture against the pinned reference.
+#[cfg(feature = "offscreen")]
+mod component {
+    use super::{
+        build_text_system, natural_height, page_background, walk_options, write_png,
+    };
+    use std::path::PathBuf;
+
+    struct Args {
+        component: String,
+        themes: Vec<String>,
+        widths: Vec<f32>,
+        states: Vec<String>,
+        scales: Vec<String>,
+        directions: Vec<String>,
+        out_dir: PathBuf,
+    }
+
+    fn parse(args: &[String]) -> Result<Args, String> {
+        let mut out = Args {
+            component: String::new(),
+            themes: Vec::new(),
+            widths: Vec::new(),
+            states: Vec::new(),
+            scales: Vec::new(),
+            directions: Vec::new(),
+            out_dir: PathBuf::from("target/parity/native"),
+        };
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            let (key, inline) = match arg.split_once('=') {
+                Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                None => (arg.clone(), None),
+            };
+            let mut value = || {
+                inline
+                    .clone()
+                    .or_else(|| it.next().cloned())
+                    .ok_or_else(|| format!("{key} needs a value"))
+            };
+            match key.as_str() {
+                "--component" => out.component = value()?,
+                "--theme" => match value()?.as_str() {
+                    "both" => out.themes.extend(["light".to_string(), "dark".to_string()]),
+                    t @ ("light" | "dark") => out.themes.push(t.to_string()),
+                    other => return Err(format!("unknown theme {other:?}")),
+                },
+                "--width" => {
+                    let v = value()?;
+                    out.widths.push(v.parse().map_err(|_| format!("bad width {v:?}"))?);
+                }
+                "--state" => out.states.push(value()?),
+                "--scale" => out.scales.push(value()?),
+                "--direction" => out.directions.push(value()?),
+                "--out-dir" => out.out_dir = PathBuf::from(value()?),
+                other => return Err(format!("unknown argument {other:?}")),
+            }
+        }
+        if out.themes.is_empty() {
+            out.themes = vec!["light".into(), "dark".into()];
+        }
+        if out.widths.is_empty() {
+            // The DOM runner's two viewports (desktop 1280, narrow 500).
+            out.widths = vec![1280.0, 500.0];
+        }
+        for (list, default) in [
+            (&mut out.states, "idle"),
+            (&mut out.scales, "1"),
+            (&mut out.directions, "ltr"),
+        ] {
+            if list.is_empty() {
+                list.push(default.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    fn json_str(s: &str) -> String {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+
+    /// `(role, rect)` for the nodes a parity consumer compares, derived from
+    /// the real lowered tree's classes and kinds — never from fixture markers.
+    fn layout_fields(
+        tree: &mikui_runtime::AppTree,
+        layouts: &[mikui_wgpu::NodeLayout],
+    ) -> Vec<(String, mikui_wgpu::Rect)> {
+        use mikui_runtime::NodeKind;
+        let mut out = Vec::new();
+        for l in layouts {
+            let Some(node) = tree.get(l.node) else { continue };
+            let class = node.class.raw();
+            let role = match &node.kind {
+                _ if class.starts_with("input-group-row ") => "input-group-row",
+                _ if class.starts_with("input-group-start ") => "input-group-start",
+                _ if class.starts_with("input-group-end ") => "input-group-end",
+                _ if class.starts_with("input-group ") => "input-group",
+                NodeKind::TextField(_) => "editor",
+                NodeKind::Custom { type_name, .. } if type_name == "textarea" => "editor",
+                NodeKind::Button(_) => "action",
+                NodeKind::Text(_) => "text",
+                _ => continue,
+            };
+            out.push((role.to_string(), l.rect));
+        }
+        out
+    }
+
+    pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+        let args = parse(args)?;
+        let Some(root) = shadcn_parity::native_component_root(&args.component, true) else {
+            return Err(format!(
+                "unsupported native component {:?}; supported: input-group",
+                args.component
+            )
+            .into());
+        };
+        let lane = if cfg!(feature = "slug") { "slug" } else { "bitmap" };
+        let font = if cfg!(feature = "slug") { "Lato" } else { "bitmap fallback" };
+        let dir = args.out_dir.join(&args.component);
+        std::fs::create_dir_all(&dir)?;
+
+        let mut unsupported: Vec<(String, String, String)> = Vec::new();
+        for state in args.states.iter().filter(|s| *s != "idle") {
+            unsupported.push((
+                "state".into(),
+                state.clone(),
+                "only the idle/disabled rows are captured; the walker's focused_node is not wired to the group editor yet".into(),
+            ));
+        }
+        for scale in args.scales.iter().filter(|s| *s != "1") {
+            unsupported.push((
+                "scale".into(),
+                scale.clone(),
+                "OffscreenRenderer captures at logical scale 1 only".into(),
+            ));
+        }
+        for dir_ in args.directions.iter().filter(|d| *d != "ltr") {
+            unsupported.push((
+                "direction".into(),
+                dir_.clone(),
+                "the fixture does not wrap the group in a DirectionProvider yet".into(),
+            ));
+        }
+
+        let (text_system, lato, lato_bold, lato_medium) = build_text_system();
+        let text_system = text_system.as_ref();
+        let core = mikui_core::components::Mikui::new().child(root);
+        let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+        let empty = std::collections::HashMap::new();
+
+        let mut captures = Vec::new();
+        for &width in &args.widths {
+            let measure = walk_options(
+                width, 4096.0, shadcn_parity::light_theme(), None, text_system,
+                lato, lato_bold, lato_medium, &empty,
+            );
+            let measured = mikui_wgpu::walk_app_tree(core.tree(), &registry, &measure)?;
+            let height = natural_height(core.tree(), &measured.layouts);
+            for theme_name in &args.themes {
+                let theme = shadcn_parity::theme_for(Some(theme_name));
+                let backdrop = page_background(&theme);
+                let options = walk_options(
+                    width, height, theme, Some(backdrop), text_system,
+                    lato, lato_bold, lato_medium, &empty,
+                );
+                let output = mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)?;
+                let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
+                    wgpu::Backends::PRIMARY, width as u32, height as u32,
+                )?;
+                let info = offscreen.adapter_info();
+                let pixels = mikui_wgpu::capture_scene_rgba_with_slug_weights(
+                    &offscreen, &output.scene, text_system, lato, lato_bold, lato_medium,
+                    Some(backdrop),
+                )?;
+                let file = format!(
+                    "native-{}-{lane}-{theme_name}-{}.png",
+                    args.component, width as u32
+                );
+                write_png(&dir.join(&file), width as u32, height as u32, &pixels)?;
+                println!("wrote {}", dir.join(&file).display());
+                let layout = layout_fields(core.tree(), &output.layouts)
+                    .into_iter()
+                    .map(|(role, r)| {
+                        format!(
+                            "{{\"role\":{},\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
+                            json_str(&role), r.origin.x, r.origin.y, r.size.width, r.size.height
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                captures.push(format!(
+                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":\"ltr\",\"backend\":\"native-wgpu\",\"textLane\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
+                    json_str(&file), json_str(theme_name), width as u32, height as u32,
+                    json_str(lane), json_str(font), json_str(&info.name),
+                    json_str(&format!("{:?}", info.backend)),
+                    json_str(&format!("{:?}", info.device_type)), layout
+                ));
+            }
+        }
+        let unsupported_json = unsupported
+            .iter()
+            .map(|(k, v, why)| {
+                format!(
+                    "{{\"input\":{},\"value\":{},\"status\":\"unsupported\",\"reason\":{}}}",
+                    json_str(k), json_str(v), json_str(why)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let manifest = format!(
+            "{{\"schema\":\"mikui-parity-native/1\",\"component\":{},\"status\":\"captured\",\"note\":\"captured, not compared: no pixel or layout comparison against the pinned reference is made here\",\"command\":{},\"captures\":[{}],\"unsupported\":[{}]}}\n",
+            json_str(&args.component),
+            json_str(&format!(
+                "cargo run -p wgpu-screenshot --release{} --features offscreen --bin shadcn-parity-screenshot -- --component {}",
+                if cfg!(feature = "slug") { "" } else { " --no-default-features" },
+                args.component
+            )),
+            captures.join(","),
+            unsupported_json
+        );
+        let path = dir.join(format!("manifest-{lane}.json"));
+        std::fs::write(&path, manifest)?;
+        println!("wrote {}", path.display());
+        Ok(())
+    }
+}
+
 /// One capture's recorded metadata, mirroring `wgpu-screenshot`'s own
 /// `main.rs::Shot` shape (#354) — see that struct's doc comment for why:
 /// goldens here are adapter-specific, so this is the record future-you (or
@@ -122,6 +374,12 @@ struct Shot {
     adapter_name: String,
     backend: String,
     device_type: String,
+}
+
+/// Natural content height of a laid-out tree (see `main`'s measuring pass).
+#[cfg(feature = "offscreen")]
+fn natural_height(tree: &mikui_runtime::AppTree, layouts: &[mikui_wgpu::NodeLayout]) -> f32 {
+    mikui_wgpu::natural_content_height(tree, layouts)
 }
 
 /// The real page background behind this fixture's canvas in a browser

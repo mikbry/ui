@@ -767,7 +767,7 @@ pub fn input_groups(harness: bool) -> View {
     let action = |label: &'static str| Button::new(label).variant(ButtonVariant::Ghost);
     View::new()
         .class(harness_class(
-            "parity-input-groups flex flex-col gap-3 mt-6",
+            "parity-input-groups flex flex-col gap-3 mt-6 max-w-80",
             harness,
         ))
         .child(
@@ -788,6 +788,21 @@ pub fn input_groups(harness: bool) -> View {
                 .action(InlineEnd, action("Edit"))
                 .disabled(true),
         )
+}
+
+/// #276: the page-margin wrapper for one native per-component capture
+/// (`wgpu-screenshot`'s `shadcn-parity-screenshot --component <id>`),
+/// built from the same shared recipe builders the DOM pane and the
+/// aggregate canvas use. Only `input-group` is wired so far; any other id
+/// returns `None` so the caller can report it as unsupported instead of
+/// silently rendering something else.
+#[cfg(any(test, feature = "native-screenshot"))]
+pub fn native_component_root(component: &str, harness: bool) -> Option<View> {
+    let rows = match component {
+        "input-group" => input_groups(harness),
+        _ => return None,
+    };
+    Some(View::new().class("flex flex-col p-6").child(rows))
 }
 
 /// Checkbox row (#581): unchecked, checked, indeterminate, and disabled —
