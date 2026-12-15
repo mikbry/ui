@@ -71,6 +71,7 @@ python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-sh
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/native_select_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-showcase

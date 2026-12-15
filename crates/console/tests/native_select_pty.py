@@ -16,9 +16,17 @@ def grouped_native_select(session):
     exercise(session)
 
 
+def narrow_grouped_native_select(session):
+    session.expect("GitHub")
+    session.resize(40, 24, "[ Data Table ]", "[ Kbd ]")
+    step(session, b"\x1b[6~", "Native Select", "Choose a fruit", "Europe (disabled)")
+    step(session, b"\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
+    exercise(session)
+
+
 def direct_native_select(session):
     session.expect("Native Select", "Choose a fruit")
-    session.resize(80, 24, "Europe (disabled)")
+    session.resize(40, 24, "Europe (disabled)")
     step(session, b"\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
     exercise(session)
 
@@ -34,4 +42,5 @@ def exercise(session):
 
 if __name__ == "__main__":
     run(sys.argv[1], (), grouped_native_select)
+    run(sys.argv[1], (), narrow_grouped_native_select)
     run(sys.argv[1], ("--native-select",), direct_native_select)
