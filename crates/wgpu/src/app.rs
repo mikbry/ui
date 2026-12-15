@@ -74,6 +74,8 @@ use winit::event::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
+mod spinner;
+#[cfg(not(target_arch = "wasm32"))]
 mod toast;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -168,6 +170,8 @@ pub struct WgpuApp {
     /// Keep a cancelled navigation gesture's release from behaving like an outside click.
     navigation_pointer_press: bool,
     scene: Scene,
+    #[cfg(not(target_arch = "wasm32"))]
+    spinners: spinner::Spinners,
     text_system: Arc<dyn TextSystem>,
     #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
     retained_view_labels: Option<ViewLabelRequest>,
@@ -921,6 +925,8 @@ impl WgpuApp {
     pub fn new(scene: Scene) -> Self {
         Self {
             scene,
+            #[cfg(not(target_arch = "wasm32"))]
+            spinners: Default::default(),
             text_system: Arc::new(BitmapTextSystem::new()),
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             retained_view_labels: None,
@@ -1121,6 +1127,10 @@ impl WgpuApp {
 
     pub fn set_scene(&mut self, scene: Scene) {
         self.scene = scene;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.spinners = Default::default();
+        }
         #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
         {
             self.shaped_view_labels.clear();
@@ -2000,6 +2010,8 @@ impl WgpuApp {
             let mut pass_snapshot = None;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             let mut shaped_view_labels = Vec::new();
+            // The retained transforms belong to this particular scene only.
+            registry.spinner_slots.replace(Some(Vec::new()));
             let (output, scroll_areas, menubar_closed) = {
                 let mut core_ref = core.borrow_mut();
                 self.menubars
@@ -2056,6 +2068,8 @@ impl WgpuApp {
                     ) {
                         Ok((out, _stats)) => out,
                         Err(err) => {
+                            registry.spinner_slots.take();
+                            self.spinners = Default::default();
                             // Layout may have retired rows before a later failure.
                             drop(core_ref);
                             self.clear_retired_focus();
@@ -2101,7 +2115,20 @@ impl WgpuApp {
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
-
+            let surface = self
+                .state
+                .as_ref()
+                .map(|state| state.renderer.size())
+                .or_else(|| self.last_surface_size.map(|(w, h, _)| (w, h)));
+            let pixel = surface.map_or(1.0, |(w, h)| {
+                (self.scene.viewport.width / w as f32).max(self.scene.viewport.height / h as f32)
+            });
+            self.spinners.mount(
+                registry.spinner_slots.take().unwrap_or_default(),
+                &mut self.scene,
+                pixel,
+                std::time::Instant::now(),
+            );
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             {
                 self.shaped_view_labels = shaped_view_labels;
@@ -2186,9 +2213,10 @@ impl WgpuApp {
     /// `self.scene` / `self.hit_tests` from the last rebuild are left in
     /// place for the host to keep drawing.
     ///
-    /// Returns `true` only when the scene was actually replaced (the host
-    /// should re-tessellate / re-upload against the new `scene()`).
-    /// Returns `false` when the tree is clean, when the app is in
+    /// Returns `true` when the scene changed and the host should
+    /// re-tessellate / re-upload against the updated `scene()`.
+    /// A due Spinner updates only its retained transform on a clean tree.
+    /// Returns `false` when the tree and motion are idle, when the app is in
     /// scene-only mode (`with_scene` — no tree to be dirty), and when a
     /// custom renderer's `walk_app_tree` call errors (the tree stays
     /// dirty in that case, so the next frame's call retries).
@@ -2202,7 +2230,9 @@ impl WgpuApp {
             return false;
         };
         if !core.borrow().tree().is_dirty() {
-            return false;
+            return self
+                .spinners
+                .tick(&mut self.scene, std::time::Instant::now());
         }
         self.try_rebuild_scene_from_tree()
     }
@@ -7659,7 +7689,7 @@ impl ApplicationHandler for WgpuApp {
     /// not a 60-tick swapchain-transition bridge). Cleared unconditionally
     /// every tick — a one-shot ask, not a standing need.
     ///
-    /// Sleep until the earliest caret transition, HoverCard transition or
+    /// Sleep until the earliest Spinner frame, caret or HoverCard transition,
     /// Toast expiry or presentation retry. Without a deadline the window
     /// can wait indefinitely.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -7736,7 +7766,11 @@ impl WgpuApp {
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         let now = std::time::Instant::now();
+        let spinner_changed = !self.surface_occluded
+            && self.toasts.retry_at.is_none()
+            && self.spinners.tick(&mut self.scene, now);
         if self.take_scheduled_redraw(now)
+            || spinner_changed
             || self.focus_ring_fade_in_progress()
             || blink_restarted_from_clipboard
         {
@@ -7764,6 +7798,11 @@ impl WgpuApp {
             .into_iter()
             .chain(self.toasts.deadline())
             .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .chain(
+                self.spinners
+                    .deadline()
+                    .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
+            )
             .min();
         if !focused {
             self.caret_blink_last_visible = None;
@@ -12861,7 +12900,7 @@ mod tests {
         // and hit-tests are left in place, and the tree must stay dirty
         // so a future frame retries instead of going silently quiet.
         use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-        use mikui_core::components::Mikui as CoreMikui;
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Spinner, TextField};
         use mikui_core::error::MikuiError;
         use mikui_runtime::Node;
 
@@ -12880,10 +12919,32 @@ mod tests {
             }
         }
 
-        let core = CoreMikui::new();
+        let core = CoreMikui::new().child(Spinner::new()).child(
+            ScrollArea::windowed(80, std::num::NonZeroU32::new(40).unwrap(), |_| {
+                TextField::new("Jo")
+            })
+            .class("w-80 h-24"),
+        );
+        let area = core.tree().get(core.tree().root()).unwrap().children[1];
         let mut registry = WgpuRendererRegistry::with_defaults();
         registry.register(FailingWidget);
         let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        assert!(app.spinners.deadline().is_some());
+        let field = {
+            let core = app.core().unwrap().borrow();
+            let tree = core.tree();
+            let row = tree.mounted_windowed_rows(area)[0].1;
+            tree.get(row).unwrap().children[0]
+        };
+        assert!(app.focus_node(field));
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("仮".into(), None)));
+
+        // Layout retires the editor before the last renderer fails. Neither
+        // its composition nor the previous scene's deadline can survive.
+        app.scroll_offsets.insert(area, 800.0);
         {
             let core = app.core().unwrap();
             let mut core = core.borrow_mut();
@@ -12897,6 +12958,19 @@ mod tests {
             !app.update_frame(),
             "a walker error must not be reported as a successful rebuild"
         );
+        assert!(app.core().unwrap().borrow().tree().get(field).is_none());
+        assert_eq!(app.focused_node, None);
+        assert!(app.preedit.is_none());
+        assert_eq!(app.pending_ime_target, Some(None));
+        assert!(!app.apply_text_field_ime(Ime::Commit("late".into())));
+        assert!(app.spinners.deadline().is_none());
+        assert!(app
+            .registry
+            .as_ref()
+            .unwrap()
+            .spinner_slots
+            .borrow()
+            .is_none());
         assert!(
             app.core().unwrap().borrow().tree().is_dirty(),
             "the tree must stay dirty so a future frame retries"

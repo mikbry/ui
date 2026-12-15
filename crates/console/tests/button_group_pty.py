@@ -10,7 +10,10 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 54, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]",
+    # Fit the Spinner card and wide actions, but keep narrow Schedule on page two.
+    rows = 63
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]",
+                   "Loading...", "Saving changes...",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
@@ -39,7 +42,7 @@ def button_group(session):
 
     # Split the action row across pages. Schedule must be the first selectable
     # on the next page, which also enables focus reporting for the Combobox.
-    session.resize(24, 55, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Send ]",
+    session.resize(24, rows, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Send ]",
                    absent=("[ Schedule ]",))
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

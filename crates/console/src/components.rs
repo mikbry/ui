@@ -1950,6 +1950,26 @@ fn walk_children(
             NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
                 push_skeleton_line(props, layout, opacity);
             }
+            // A stable text status works with blocking input and retained output.
+            // Spend the available columns on the name before adding decoration.
+            NodeKind::Custom { type_name, .. }
+                if type_name == mikui_core::components::Spinner::TYPE_NAME =>
+            {
+                let name = mikui_runtime::access_semantics(node).name;
+                let text = sanitize_cell_text(
+                    name.as_deref()
+                        .unwrap_or(mikui_core::components::Spinner::DEFAULT_LABEL),
+                );
+                let columns = crate::terminal_text::column_width(&text);
+                let text = if columns > stats.term_width {
+                    crate::terminal_text::fit_to_columns(&text, stats.term_width)
+                } else if columns + 3 <= stats.term_width {
+                    format!("{text}...")
+                } else {
+                    text
+                };
+                layout.push(row_style.apply(Line::Body(text)));
+            }
             NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
                 push_breadcrumb_line(props, layout, selectables, opacity, area_id, *child_id);
             }
@@ -3706,6 +3726,39 @@ mod tests {
                 Line::Spacer,
             ]
         );
+    }
+
+    #[test]
+    fn spinner_keeps_its_name_in_narrow_rows_without_a_tab_stop() {
+        use mikui_core::components::Spinner;
+
+        let app = Mikui::new()
+            .child(Spinner::new())
+            .child(Spinner::new().label("保存\n中"))
+            .child(Spinner::new().class("hidden"));
+        for width in 0..=40 {
+            let mut rows = Vec::new();
+            let mut controls = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut controls,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(controls.is_empty());
+            let [Line::Body(default), Line::Body(custom)] = &rows[..] else {
+                panic!("{rows:?}")
+            };
+            for text in [default, custom] {
+                assert!(crate::terminal_text::column_width(text) <= width);
+                assert!(!text.contains(char::is_control));
+            }
+            if width >= 7 {
+                assert!(default.starts_with("Loading"));
+                assert!(custom.starts_with("保存 中"));
+            }
+        }
     }
 
     #[test]
