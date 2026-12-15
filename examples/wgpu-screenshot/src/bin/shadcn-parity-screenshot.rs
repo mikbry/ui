@@ -156,6 +156,7 @@ mod component {
         states: Vec<String>,
         scales: Vec<String>,
         directions: Vec<String>,
+        group_widths: Vec<u32>,
         out_dir: PathBuf,
     }
 
@@ -167,6 +168,7 @@ mod component {
             states: Vec::new(),
             scales: Vec::new(),
             directions: Vec::new(),
+            group_widths: Vec::new(),
             out_dir: PathBuf::from("target/parity/native"),
         };
         let mut it = args.iter();
@@ -196,6 +198,14 @@ mod component {
                 "--state" => out.states.push(value()?),
                 "--scale" => out.scales.push(value()?),
                 "--direction" => out.directions.push(value()?),
+                "--group-width" => {
+                    let v = value()?;
+                    let px: u32 = v.parse().map_err(|_| format!("bad group width {v:?}"))?;
+                    if px == 0 || px % 4 != 0 {
+                        return Err(format!("group width {px} must be a positive multiple of 4"));
+                    }
+                    out.group_widths.push(px);
+                }
                 "--out-dir" => out.out_dir = PathBuf::from(value()?),
                 other => return Err(format!("unknown argument {other:?}")),
             }
@@ -206,6 +216,9 @@ mod component {
         if out.widths.is_empty() {
             // The DOM runner's two viewports (desktop 1280, narrow 500).
             out.widths = vec![1280.0, 500.0];
+        }
+        if out.group_widths.is_empty() {
+            out.group_widths.push(320);
         }
         for (list, default) in [
             (&mut out.states, "idle"),
@@ -267,6 +280,7 @@ mod component {
             &args.component,
             true,
             mikui_core::layout::Direction::Ltr,
+            80,
         )
         .is_none()
         {
@@ -326,10 +340,19 @@ mod component {
         let empty = std::collections::HashMap::new();
 
         let mut captures = Vec::new();
-        for &(dir_name, dir_value) in &directions {
+        let combos: Vec<(&str, mikui_core::layout::Direction, u32)> = directions
+            .iter()
+            .flat_map(|&(n, d)| args.group_widths.iter().map(move |&g| (n, d, g)))
+            .collect();
+        for &(dir_name, dir_value, group_width) in &combos {
             let core = mikui_core::components::Mikui::new().child(
-                shadcn_parity::native_component_root(&args.component, true, dir_value)
-                    .expect("component checked above"),
+                shadcn_parity::native_component_root(
+                    &args.component,
+                    true,
+                    dir_value,
+                    group_width / 4,
+                )
+                .expect("component checked above"),
             );
             let resolved = resolved_direction(core.tree());
             for &width in &args.widths {
@@ -377,11 +400,14 @@ mod component {
                         Some(backdrop),
                     )?;
                     // ltr keeps the original file names; rtl gets a suffix.
-                    let suffix = if dir_name == "ltr" {
+                    let mut suffix = if dir_name == "ltr" {
                         String::new()
                     } else {
                         format!("-{dir_name}")
                     };
+                    if group_width != 320 {
+                        suffix.push_str(&format!("-gw{group_width}"));
+                    }
                     let file = format!(
                         "native-{}-{lane}-{theme_name}-{}{suffix}.png",
                         args.component, width as u32
@@ -403,9 +429,9 @@ mod component {
                         .collect::<Vec<_>>()
                         .join(",");
                     captures.push(format!(
-                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":{},\"requestedDirection\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
+                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":{},\"requestedDirection\":{},\"groupWidth\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
                     json_str(&file), json_str(theme_name), width as u32, height as u32,
-                    json_str(resolved), json_str(dir_name),
+                    json_str(resolved), json_str(dir_name), group_width,
                     json_str(lane), json_str(if cfg!(debug_assertions) { "dev" } else { "release" }), json_str(font), json_str(&info.name),
                     json_str(&format!("{:?}", info.backend)),
                     json_str(&format!("{:?}", info.device_type)), layout

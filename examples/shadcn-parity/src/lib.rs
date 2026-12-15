@@ -762,12 +762,20 @@ pub fn alert_dialogs(harness: bool) -> View {
 /// any difference from `shadcn.html`'s pinned markup is a real finding.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn input_groups(harness: bool) -> View {
+    input_groups_with_max_w(harness, 80)
+}
+
+/// `input_groups` with the wrapper capped at `max-w-<step>` (Tailwind
+/// scale: 40 = 160px, 60 = 240px, 80 = 320px, the control) so native
+/// captures can exercise narrow groups.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn input_groups_with_max_w(harness: bool, step: u32) -> View {
     use mikui_core::components::InputGroupAlign::*;
     use mikui_core::headless::ButtonVariant;
     let action = |label: &'static str| Button::new(label).variant(ButtonVariant::Ghost);
     View::new()
         .class(harness_class(
-            "parity-input-groups flex flex-col gap-3 mt-6 max-w-80",
+            &format!("parity-input-groups flex flex-col gap-3 mt-6 max-w-{step}"),
             harness,
         ))
         .child(
@@ -801,9 +809,10 @@ pub fn native_component_root(
     component: &str,
     harness: bool,
     direction: mikui_core::layout::Direction,
+    max_w_step: u32,
 ) -> Option<View> {
     let rows = match component {
-        "input-group" => input_groups(harness),
+        "input-group" => input_groups_with_max_w(harness, max_w_step),
         _ => return None,
     };
     // The shared `DirectionProvider` scopes the recipe for the requested
@@ -1825,10 +1834,10 @@ mod tests {
     #[test]
     fn native_component_root_wraps_the_input_group_recipe_and_rejects_unknown_ids() {
         use mikui_core::layout::Direction;
-        assert!(super::native_component_root("input-group", true, Direction::Ltr).is_some());
-        assert!(super::native_component_root("button", true, Direction::Ltr).is_none());
+        assert!(super::native_component_root("input-group", true, Direction::Ltr, 80).is_some());
+        assert!(super::native_component_root("button", true, Direction::Ltr, 80).is_none());
         let core = mikui_core::components::Mikui::new()
-            .child(super::native_component_root("input-group", true, Direction::Ltr).unwrap());
+            .child(super::native_component_root("input-group", true, Direction::Ltr, 80).unwrap());
         let groups = core
             .tree()
             .nodes()
@@ -1842,7 +1851,7 @@ mod tests {
         use mikui_core::layout::Direction;
         for requested in [Direction::Ltr, Direction::Rtl] {
             let core = mikui_core::components::Mikui::new()
-                .child(super::native_component_root("input-group", true, requested).unwrap());
+                .child(super::native_component_root("input-group", true, requested, 80).unwrap());
             let tree = core.tree();
             let groups: Vec<_> = tree
                 .nodes()
