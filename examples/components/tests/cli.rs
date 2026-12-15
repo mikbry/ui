@@ -39,6 +39,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "menubar",
         "progress",
         "toast",
+        "spinner",
     ] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
@@ -63,6 +64,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         ("Layout", "resizable"),
         ("Feedback", "progress"),
         ("Feedback", "toast"),
+        ("Feedback", "spinner"),
     ] {
         let mut lines = list.lines().skip_while(|line| *line != group);
         assert_eq!(lines.next(), Some(group));

@@ -1126,6 +1126,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 padding.top + padding.bottom + menu.len() as f32 * (body.line_height_px + 8.0),
             );
         }
+        if type_name == mikui_core::components::Spinner::TYPE_NAME {
+            let size = mikui_core::components::Spinner::SIZE;
+            return Measured::new(
+                mikui_layout::explicit_width_px(style).unwrap_or(size),
+                mikui_layout::explicit_height_px(style).unwrap_or(size),
+            );
+        }
         if type_name == "slider" {
             // #580/#598 review follow-up: every built-in container honors
             // an explicit `w-*`/`h-*` class by having `layout_container`
@@ -5842,6 +5849,29 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn spinner_paints_a_static_arc_without_an_app_clock() {
+        use mikui_core::components::Spinner;
+
+        let core = CoreMikui::new().child(Spinner::new());
+        let tree = core.tree();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        let out = walk(&core);
+        let rect = out.layouts.iter().find(|l| l.node == id).unwrap().rect;
+        assert_eq!(rect.size, Size::new(Spinner::SIZE, Spinner::SIZE));
+        assert!(out.hit_tests.is_empty());
+        assert!(out.scene.primitives.windows(2).any(|pair| {
+            let Primitive::PushTransform(t) = &pair[0] else {
+                return false;
+            };
+            #[cfg(feature = "slug")]
+            let arc = matches!(pair[1], Primitive::VectorPath(_));
+            #[cfg(not(feature = "slug"))]
+            let arc = matches!(pair[1], Primitive::Quad(_));
+            t.pivot == rect.center() && t.rotation == 0.0 && arc
+        }));
     }
 
     #[cfg(not(feature = "winit"))]

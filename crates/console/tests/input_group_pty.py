@@ -32,19 +32,31 @@ def grouped_showcase(session):
 def paged_showcase(session):
     session.expect("GitHub")
     session.resize(40, 20, "[File]")
-    down, up = b"\x1b[6~", b"\x1b[5~"
-    for marker in ("[ Item ]", "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]",
-                   "https://[Project name].dev"):
-        os.write(session.master, down)
-        session.expect(marker)
-    # Page Down selects the first editor. Leave it before paging back to
-    # the split action, whose Send button has the same label as the draft's.
-    os.write(session.master, b"\rtest\r")
-    session.expect("https://[test].dev", "[ Send ]", absent=("Type to edit",))
-    os.write(session.master, up)
-    session.expect("[ Send ][ Schedule ]", "Project framework")
-    os.write(session.master, down)
-    session.expect("https://[test].dev", "[ Check ]", "[ Send ]", absent=("[ Schedule ]",))
+    page_down, page_up, down = b"\x1b[6~", b"\x1b[5~", b"\x1b[B"
+
+    def send(keys, *wanted, absent=()):
+        os.write(session.master, keys)
+        session.expect(*wanted, absent=absent)
+
+    send(page_down, "[ Item ]", "Loading...", "Saving changes...")
+    send(page_down, "Progress", "Processing", "In progress")
+    send(page_down, "[ Ghost ]", "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]")
+    # Pass Ghost, Disabled, history and zoom to activate the split actions.
+    send(down * 7 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    send(page_down, "Project framework", "https://[Project name].dev", "[ Check ]")
+    # The three standalone fields and Combobox precede the project editor.
+    send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
+    send(down + b"\r", "[ Check ]")
+    send(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
+    send(down + b" ", "[ Send ]")
+    send(page_up, "https://[test].dev", "[ Check ]")
+    send(page_up, "[ Send ][ Schedule ]")
+    send(page_down, "https://[test].dev", absent=("[ Schedule ]",))
+    # The two Send buttons must each dispatch to their own group exactly once.
+    assert re.findall(rb"(?:Button|Input) Group: [^\r\n]+", session.transcript) == [
+        b"Button Group: Send", b"Button Group: Schedule",
+        b"Input Group: Check", b"Input Group: Send",
+    ]
     session.finish()
 
 

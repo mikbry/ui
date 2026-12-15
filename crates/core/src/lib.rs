@@ -76,7 +76,7 @@ pub mod prelude {
         InputOtpKey, Item, ItemGroup, ItemMedia, ItemSize, ItemVariant, Kbd, KbdGroup, Label,
         MenuList, Menubar, MenubarMenu, MenubarSelection, Mikui, Pagination, Progress, RadioGroup,
         ScrollArea, SegmentedSelect, Select as SelectComponent, Separator, SeparatorOrientation,
-        Skeleton, Slider, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
+        Skeleton, Slider, Spinner, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea,
         TextureHandle, Toggle, Tooltip, View,
     };
 
