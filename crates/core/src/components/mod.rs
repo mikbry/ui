@@ -46,6 +46,7 @@ pub mod avatar;
 pub mod badge;
 pub mod breadcrumb;
 pub mod button;
+pub mod button_group;
 pub mod card;
 pub mod checkbox;
 pub mod collapsible;
@@ -95,6 +96,7 @@ pub use avatar::*;
 pub use badge::*;
 pub use breadcrumb::*;
 pub use button::*;
+pub use button_group::*;
 pub use card::*;
 // `checkbox`/`toggle` both name their write-back helper `activate`, and
 // `radio_group`/`segmented_select`/`select`/`tabs` all name theirs
@@ -233,6 +235,7 @@ impl LoweringRegistry {
         reg.register::<FieldGroup>();
         reg.register::<FieldSet>();
         reg.register::<Button>();
+        reg.register::<ButtonGroup>();
         reg.register::<Card>();
         reg.register::<ScrollArea>();
         reg.register::<TextField>();

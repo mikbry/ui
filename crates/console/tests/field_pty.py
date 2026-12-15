@@ -81,8 +81,9 @@ def short_profile(session, *, grouped):
     before = len(session.transcript)
     session.resize(90, 60)
     if grouped:
-        # This page exposes the Combobox. Leaving it must stop focus reports.
-        session.expect("Project framework")
+        # The resized catalogue lands on the last page. Page back through
+        # Button Group and the Combobox, then leave them to stop focus reports.
+        step(session, PAGE_UP, "[ Undo ][ Redo ][ Reset ]", "Project framework")
         assert b"\x1b[?1004h" in session.transcript[before:]
         exposed = len(session.transcript)
         step(session, PAGE_UP, "[ Kbd ]", absent=("Project framework",))

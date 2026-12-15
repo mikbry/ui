@@ -1499,7 +1499,7 @@ fn layout_container(
             node.resolved.at_viewport(viewport_width).as_ref(),
         )
     };
-    let (mut children, content_height) = match dir {
+    let (mut children, mut content_height) = match dir {
         Direction::Row => {
             // An explicit `h-*` is a definite cross size for a *single*
             // wrapped line — align-items (stretch or center) resolves
@@ -1544,6 +1544,48 @@ fn layout_container(
             (children, size.height)
         }
     };
+
+    // A connected group fits its buttons. Stretch leaves on the cross
+    // axis, ignoring the standalone Separator's placeholder length.
+    if matches!(&node.kind, NodeKind::View(props) if props.button_group.is_some()) {
+        let vertical = dir == Direction::Column;
+        let cross = children
+            .iter()
+            .filter(|(id, _, _)| {
+                matches!(tree.get(*id).map(|n| &n.kind), Some(NodeKind::Button(_)))
+            })
+            .map(|(_, _, child)| {
+                if vertical {
+                    child.size.width
+                } else {
+                    child.size.height
+                }
+            })
+            .fold(0.0_f32, f32::max);
+        if vertical {
+            if style.width.is_none() {
+                box_width = cross + horizontal_padding;
+            }
+        } else {
+            content_height = cross;
+            if style.width.is_none() {
+                box_width = children
+                    .iter()
+                    .map(|(_, origin, child)| origin.x + child.size.width)
+                    .fold(0.0_f32, f32::max)
+                    + horizontal_padding;
+            }
+        }
+        for (_, origin, child) in &mut children {
+            if vertical {
+                origin.x = 0.0;
+                child.size.width = (box_width - horizontal_padding).max(0.0);
+            } else {
+                origin.y = 0.0;
+                child.size.height = cross;
+            }
+        }
+    }
 
     for (_, origin, _) in children.iter_mut() {
         *origin = *origin + content_offset;
