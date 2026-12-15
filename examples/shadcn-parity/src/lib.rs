@@ -28,6 +28,13 @@ pub fn progress(_harness: bool) -> View {
     progress_recipe::rows(false)
 }
 
+mod button_group;
+
+/// Native catalogue preview, kept outside the measured parity fixture.
+pub fn button_groups(_harness: bool) -> mikui_core::components::View {
+    button_group::preview(|name| println!("Button Group: {name}"))
+}
+
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 

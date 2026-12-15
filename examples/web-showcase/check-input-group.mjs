@@ -17,7 +17,10 @@ export async function checkInputGroup({ evaluate, send, origin }) {
       }, true);
     }
     const log = console.log;
-    console.log = (...args) => { if (args[0]?.startsWith?.('Input Group:')) actions.push(args[0]); log(...args); };
+    console.log = (...args) => {
+      if (/^(Input|Button) Group:/.test(args[0])) actions.push(args[0]);
+      log(...args);
+    };
     return groups[0].querySelector('input') === document.getElementById('project-name')
       && parts[9].disabled && parts[10].disabled;
   })()`), 'the grouped showcase mounts enabled and disabled examples');
@@ -103,7 +106,10 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   await click(locked);
   await click(edit);
   assert.equal(await active(), -1);
-  assert.deepEqual(await evaluate('actions'), ['Input Group: Check', 'Input Group: Send']);
+  // Both previews have a Send button. Each must fire its own action once.
+  await evaluate(`document.querySelector('[data-slot="button-group"][aria-label="Delivery"] button').focus()`);
+  await key('Enter');
+  assert.deepEqual(await evaluate('actions'), ['Input Group: Check', 'Input Group: Send', 'Button Group: Send']);
   assert.deepEqual(await evaluate('[...new Set(trustedEvents)].sort()'),
     ['click', 'compositionstart', 'input', 'keydown', 'mousedown']);
   const {nodes} = await send('Accessibility.getFullAXTree');

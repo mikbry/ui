@@ -191,7 +191,10 @@ fn collect_leaves<'a>(
         match &node.kind {
             // The normal walker emits no rows or geometry for a plain View.
             // Ratio Views fit and pad their descendants using shared layout.
-            NodeKind::View(ViewProps { aspect_ratio: None }) => {
+            NodeKind::View(ViewProps {
+                aspect_ratio: None,
+                button_group: None,
+            }) => {
                 // Inline add-ons depend on sibling order, not just leaf data.
                 !mikui_core::components::input_group::is_group(node)
                     && view_depth < MAX_VIEW_DEPTH
