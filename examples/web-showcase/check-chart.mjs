@@ -64,9 +64,15 @@ export async function checkChart({ evaluate, send, origin }) {
   assert.equal(await evaluate('readout(0)'), 'June  Desktop 214  Mobile 140');
   await key('Tab');
   assert(await evaluate('document.activeElement === charts[1]'));
+  // Let Chrome commit the scroll before dispatching pointer input. Layout
+  // can already report the new box while hit testing uses the old frame.
+  const centerPlot = i => evaluate(`new Promise(resolve => {
+    charts[${i}].querySelector('svg').scrollIntoView({ block: 'center', behavior: 'instant' });
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+  })`);
+  await centerPlot(1);
   const position = await evaluate(`(() => {
     const svg = charts[1].querySelector('svg');
-    svg.scrollIntoView({block:'center',behavior:'instant'});
     const rect = svg.getBoundingClientRect();
     const bars = svg.querySelectorAll('g rect');
     const baseline = bars[0].y.baseVal.value + bars[0].height.baseVal.value;
@@ -85,9 +91,9 @@ export async function checkChart({ evaluate, send, origin }) {
   }
   // Move onto the first plot without stealing focus. A click then moves
   // focus and selection together, even after the viewport change.
+  await centerPlot(0);
   const point = await evaluate(`(() => {
     const svg = charts[0].querySelector('svg');
-    svg.scrollIntoView({ block: 'center', behavior: 'instant' });
     const rect = svg.getBoundingClientRect();
     return { x: rect.left + rect.width * 4.5 / 6, y: rect.top + rect.height / 2 };
   })()`);
@@ -121,13 +127,12 @@ export async function checkChart({ evaluate, send, origin }) {
     const rtl = [...document.querySelectorAll('#app [dir=rtl]')].find(el => el.textContent.includes('طلب 2048'));
     rtl.append(document.querySelector('#chart-example'));
     const chart = charts[1];
-    const svg = chart.querySelector('svg');
-    svg.scrollIntoView({ block: 'center', behavior: 'instant' });
     window.clicks = [];
     chart.addEventListener('click', e => clicks.push([e.isTrusted, readout(1)]), true);
     return [getComputedStyle(document.documentElement).direction, getComputedStyle(chart).direction,
       getComputedStyle(chart.querySelector('output')).direction];
   })()`), ['ltr', 'rtl', 'rtl']);
+  await centerPlot(1);
   for (const i of [2, 5, 0]) {
     const label = months[i].slice(0, 3);
     const target = await evaluate(`(() => {
