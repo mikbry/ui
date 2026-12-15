@@ -29,6 +29,8 @@ mod appkit {
         static NSAccessibilityLayoutChangedNotification: Id;
         static NSAccessibilityValueChangedNotification: Id;
         static NSAccessibilityFocusedUIElementChangedNotification: Id;
+        static NSAccessibilityFocusedAttribute: Id;
+        static NSAccessibilityValueAttribute: Id;
         static NSWindowDidChangeBackingPropertiesNotification: Id;
         static NSWindowDidChangeOcclusionStateNotification: Id;
         static NSWindowDidEndLiveResizeNotification: Id;
@@ -148,6 +150,29 @@ mod appkit {
             query::<Bool>(element, c"isAccessibilityFocused"),
             Bool::from(true)
         );
+        let allowed: unsafe extern "C" fn(Id, Sel, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        let settable: unsafe extern "C" fn(Id, Sel, Id) -> Bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        let writable = |attribute| {
+            settable(
+                element,
+                sel_registerName(c"accessibilityIsAttributeSettable:".as_ptr()),
+                attribute,
+            ) != Bool::from(false)
+        };
+        assert!(writable(NSAccessibilityFocusedAttribute));
+        assert!(!writable(NSAccessibilityValueAttribute));
+        for selector in [c"setAccessibilityValue:", c"setAccessibilitySelectedText:"] {
+            assert_eq!(
+                allowed(
+                    element,
+                    sel_registerName(c"isAccessibilitySelectorAllowed:".as_ptr()),
+                    sel_registerName(selector.as_ptr())
+                ),
+                Bool::from(false)
+            );
+        }
         assert!(press(element));
         assert!(!press(element));
         assert_eq!(
@@ -239,9 +264,17 @@ mod appkit {
         assert!(attachment.take_action().is_none());
         assert!(child().is_null());
         assert!(!press(element));
+        assert!(!writable(NSAccessibilityFocusedAttribute));
         node.name = Some("Updated".to_owned());
+        node.focusable = false;
+        assert!(attachment.publish(attachment.generation().unwrap(), vec![node.clone()], None));
+        assert!(!writable(NSAccessibilityFocusedAttribute));
+        assert!(press(element));
+        attachment.invalidate();
+        node.focusable = true;
         node.enabled = false;
         assert!(attachment.publish(attachment.generation().unwrap(), vec![node], Some(1)));
+        assert!(!writable(NSAccessibilityFocusedAttribute));
         assert_eq!(child(), element);
         assert!(!press(element));
         assert_eq!(

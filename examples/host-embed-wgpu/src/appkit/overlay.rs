@@ -1,4 +1,4 @@
-//! Map the current host menu to a single native group. An ID is valid for
+//! Map the current host overlay to a single native group. An ID is valid for
 //! one continuous visit, even if the host leaves and returns before a draw.
 use super::*;
 use field_guide::FieldGuide;
@@ -8,51 +8,71 @@ use mikui_native::appkit::{
 };
 use std::collections::HashMap;
 
-fn active(app: &HostApp) -> Option<(&'static str, &MenuList)> {
-    if !app.window_focused || app.hud.composed.is_open() {
+// A request changes Back into Cancel. Retire both handles even when
+// activation and cancellation happen between two presented frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Pause,
+    Settings,
+    Quit,
+    Guide,
+    Detail(usize),
+    CallSign(NodeId, Option<host_keyboard::RequestId>),
+}
+
+fn active(app: &HostApp) -> Option<Scope> {
+    let hud = &app.hud;
+    if !app.window_focused || hud.composed.is_open() {
         return None;
     }
-    match app.hud.overlay {
-        OverlayState::Open => Some((app.hud.panel_title(), &app.hud.menu)),
-        OverlayState::Settings => Some((app.hud.panel_title(), &app.hud.settings_menu)),
-        OverlayState::QuitConfirm => Some((QUIT_TITLE, &app.hud.quit_menu)),
-        OverlayState::Collection => {
-            let guide = &app.hud.field_guide;
-            let menu = if guide.detail {
-                &guide.detail_menu
-            } else {
-                &guide.menu
-            };
-            Some((app.hud.panel_title(), menu))
+    Some(match hud.overlay {
+        OverlayState::Closed => return None,
+        OverlayState::Open => Scope::Pause,
+        OverlayState::Settings => Scope::Settings,
+        OverlayState::QuitConfirm => Scope::Quit,
+        OverlayState::Collection if hud.field_guide.detail => {
+            Scope::Detail(hud.field_guide.menu.selected_index()?)
         }
-        _ => None,
+        OverlayState::Collection => Scope::Guide,
+        OverlayState::CallSign => {
+            Scope::CallSign(hud.call_sign.live_target()?, hud.call_sign.pending_id())
+        }
+    })
+}
+
+impl Scope {
+    fn menu(self, hud: &HudState) -> Option<&MenuList> {
+        match self {
+            Self::Pause => Some(&hud.menu),
+            Self::Settings => Some(&hud.settings_menu),
+            Self::Quit => Some(&hud.quit_menu),
+            Self::Guide => Some(&hud.field_guide.menu),
+            Self::Detail(_) => Some(&hud.field_guide.detail_menu),
+            Self::CallSign(..) => None,
+        }
     }
-}
 
-// Browse and each entry's detail are distinct visits, even when both
-// menus have row zero selected.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Scope {
-    route: OverlayState,
-    detail: Option<usize>,
-}
+    fn can_press(self, hud: &HudState, row: usize) -> bool {
+        self != Self::Pause || row != CALL_SIGN_ROW || hud.call_sign.live_target().is_some()
+    }
 
-fn scope(hud: &HudState) -> Scope {
-    Scope {
-        route: hud.overlay,
-        detail: (hud.overlay == OverlayState::Collection && hud.field_guide.detail)
-            .then(|| hud.field_guide.menu.selected_index().unwrap()),
+    fn title(self, hud: &HudState) -> &'static str {
+        if self == Self::Quit {
+            QUIT_TITLE
+        } else {
+            hud.panel_title()
+        }
     }
 }
 
 /// The controller can change a menu's values without moving its focus.
 #[cfg(feature = "game")]
 pub(super) fn menu_state(app: &HostApp) -> impl PartialEq {
-    active(app).map(|(_, menu)| {
+    active(app).map(|visit| {
         let hud = &app.hud;
         (
-            scope(hud),
-            menu.selected_index(),
+            visit,
+            visit.menu(hud).and_then(MenuList::selected_index),
             hud.mute,
             hud.volume,
             hud.quality,
@@ -76,9 +96,9 @@ impl Mount {
 
     pub(super) fn changed(&mut self, app: &HostApp) {
         let Some((visit, _)) = self.group else { return };
-        if visit != scope(&app.hud) || active(app).is_none() {
+        if active(app) != Some(visit) {
             self.retire();
-        } else if visit.route == OverlayState::Collection && visit.detail.is_none() {
+        } else if visit == Scope::Guide {
             let rect = field_guide_rect(app.viewport, &app.theme);
             let mut rows = app.hud.field_guide.visible_rows(rect).map(|(i, _)| i);
             if let Some(first) = rows.next() {
@@ -92,13 +112,32 @@ impl Mount {
 
     pub(super) fn dispatch(&mut self, app: &mut HostApp, id: u64, action: Action) -> bool {
         self.changed(app);
+        let Some((visit, group)) = self.group else {
+            return false;
+        };
+        let Some(menu) = visit.menu(&app.hud) else {
+            // Focus already belongs to the field. The hint is a press-only
+            // shortcut, never a second keyboard navigation target.
+            let intent = if action != Action::Press {
+                return false;
+            } else if id == group + 1 && app.hud.call_sign.next_request().is_some() {
+                NavigationIntent::Activate
+            } else if id == group + 2 {
+                NavigationIntent::Back
+            } else {
+                return false;
+            };
+            let exit = app.handle_intent(intent, Instant::now());
+            self.changed(app);
+            return exit;
+        };
         let Some((&row, _)) = self.row_ids.iter().find(|(_, target)| **target == id) else {
             return false;
         };
-        let Some((_, menu)) = active(app) else {
-            return false;
-        };
-        if row >= menu.items().len() || menu.is_item_disabled(row) {
+        if row >= menu.items().len()
+            || menu.is_item_disabled(row)
+            || (action == Action::Press && !visit.can_press(&app.hud, row))
+        {
             return false;
         }
         match app.hud.overlay {
@@ -130,15 +169,15 @@ impl Mount {
         points: [f64; 2],
     ) -> Projection {
         self.changed(app);
-        let (Some((title, menu)), Some((panel, column))) = (active(app), layout) else {
+        let (Some(visit), Some((panel, column))) = (active(app), layout) else {
             self.retire();
             return Projection::default();
         };
         let (visit, group) = *self.group.get_or_insert_with(|| {
             let group = self.last_id.checked_add(1).expect("HUD IDs exhausted");
-            // Reserve two non-actionable IDs for guide position or detail text.
+            // Reserve two IDs for guide text or the Call sign controls.
             self.last_id = group.checked_add(2).expect("HUD IDs exhausted");
-            (scope(&app.hud), group)
+            (visit, group)
         });
         // The scene is in UI units. Apply its fit transform, then convert
         // to view points exactly once. AppKit handles the screen origin.
@@ -158,7 +197,7 @@ impl Mount {
             id: group,
             parent: None,
             role: Role::Group,
-            name: Some(title.into()),
+            name: Some(visit.title(&app.hud).into()),
             help: None,
             bounds: bounds(panel),
             enabled: true,
@@ -176,19 +215,62 @@ impl Mount {
             focusable: false,
             pressable: false,
         };
+        let Some(menu) = visit.menu(&app.hud) else {
+            let field = &app.hud.call_sign;
+            let pending = field.pending_id().is_some();
+            let available = field.next_request().is_some();
+            let value = field.display().text();
+            let mut control = text(
+                group + 1,
+                host_keyboard::focus_rect(column),
+                if pending {
+                    format!("Demo keyboard pending, {value}")
+                } else if available {
+                    format!("Request demo keyboard, {value}")
+                } else {
+                    format!("Demo keyboard unavailable, {value}")
+                },
+            );
+            // The field launches a service. There is no editor or AX setter.
+            // While the service owns the draft only cancellation is actionable.
+            if available {
+                control.role = Role::Button;
+                control.pressable = true;
+            }
+            control.focusable = true;
+            tree.focus = Some(control.id);
+            tree.nodes.push(control);
+            let back = if pending {
+                "Cancel demo keyboard"
+            } else {
+                "Back"
+            };
+            tree.nodes.push(Node {
+                id: group + 2,
+                parent: Some(group),
+                role: Role::Button,
+                name: Some(back.into()),
+                help: None,
+                bounds: bounds(host_keyboard::hint_rect(column, &app.theme, 1)),
+                enabled: true,
+                focusable: false,
+                pressable: true,
+            });
+            return tree;
+        };
         let guide = &app.hud.field_guide;
-        let rows: Vec<_> = match visit.route {
-            OverlayState::Collection if guide.detail => {
+        let rows: Vec<_> = match visit {
+            Scope::Detail(_) => {
                 for (i, (rect, label)) in guide.detail_text(column).into_iter().enumerate() {
                     tree.nodes
                         .push(text(group + 1 + i as u64, rect, label.into()));
                 }
                 vec![(0, FieldGuide::back_rect(column))]
             }
-            OverlayState::Collection => guide.visible_rows(column).collect(),
+            Scope::Guide => guide.visible_rows(column).collect(),
             _ => (0..menu.items().len())
                 .map(|row| {
-                    let rect = if visit.route == OverlayState::Settings {
+                    let rect = if visit == Scope::Settings {
                         settings_focus_rect(column, row)
                     } else {
                         pause_menu_row_rect(column, row)
@@ -206,7 +288,7 @@ impl Mount {
             let enabled = !item.is_disabled();
             let mut name = item.label().to_owned();
             let mut help = None;
-            if visit.route == OverlayState::Settings {
+            if visit == Scope::Settings {
                 // Both cycle controls have exactly one host action. Don't
                 // advertise slider adjustment or individual segment actions.
                 match row {
@@ -235,13 +317,13 @@ impl Mount {
                 bounds: bounds(rect),
                 enabled,
                 focusable: enabled,
-                pressable: enabled,
+                pressable: enabled && visit.can_press(&app.hud, row),
             });
             if enabled && menu.is_selected(row) {
                 tree.focus = Some(id);
             }
         }
-        if visit.route == OverlayState::Collection && !guide.detail {
+        if visit == Scope::Guide {
             let (rect, position) = guide.position(column);
             tree.nodes.push(text(group + 1, rect, position));
         }
@@ -426,22 +508,190 @@ mod tests {
         assert!(mount.dispatch(&mut app, restored.nodes[2].id, Action::Press));
     }
 
+    fn call_sign(app: &mut HostApp, mount: &mut Mount, value: &str, pending: bool) -> [u64; 2] {
+        let tree = draw(app, mount);
+        let [group, field, back] = tree.nodes.as_slice() else {
+            panic!("expected only Call sign")
+        };
+        assert_eq!(group.name.as_deref(), Some("Call sign"));
+        assert_eq!(group.role, Role::Group);
+        assert_eq!(field.parent, Some(group.id));
+        assert_eq!(tree.focus, Some(field.id));
+        assert!(field.enabled && field.focusable);
+        assert_eq!(field.pressable, !pending);
+        assert_eq!(
+            field.role,
+            if pending {
+                Role::StaticText
+            } else {
+                Role::Button
+            }
+        );
+        let action = if pending {
+            "Demo keyboard pending"
+        } else {
+            "Request demo keyboard"
+        };
+        assert_eq!(field.name, Some(format!("{action}, {value}")));
+        assert_eq!(back.parent, Some(group.id));
+        assert_eq!(back.role, Role::Button);
+        assert!(back.enabled && back.pressable && !back.focusable);
+        assert_eq!(
+            back.name.as_deref(),
+            Some(if pending {
+                "Cancel demo keyboard"
+            } else {
+                "Back"
+            })
+        );
+        assert!(tree.checkboxes.is_empty());
+        [field.id, back.id]
+    }
+
     #[test]
-    fn inactive_routes_retire_pause() {
-        for row in [0, CALL_SIGN_ROW] {
+    fn call_sign_actions_follow_the_displayed_draft_and_retire_with_each_request() {
+        let mut app = HostApp::new();
+        let mut mount = Mount::default();
+        key_down(&mut app, 53);
+        let pause = draw(&mut app, &mut mount);
+        let launch = pause.nodes[CALL_SIGN_ROW + 1].id;
+        assert!(!mount.dispatch(&mut app, launch, Action::Press));
+        let [request, back] = call_sign(&mut app, &mut mount, "Scout", false);
+        assert!(!mount.dispatch(&mut app, request, Action::Focus));
+        assert!(app.hud.call_sign.pending_id().is_none());
+        assert!(!mount.dispatch(&mut app, request, Action::Press));
+        let first = app.hud.call_sign.pending_id().unwrap();
+        let [draft, cancel] = call_sign(&mut app, &mut mount, "Scout", true);
+        for id in [launch, request, back, draft] {
+            assert!(!mount.dispatch(&mut app, id, Action::Press));
+        }
+        assert!(!mount.dispatch(&mut app, cancel, Action::Focus));
+        key_down(&mut app, 36);
+        assert_eq!(app.hud.call_sign.pending_id(), Some(first));
+        let now = Instant::now() + Duration::from_secs(1);
+        assert!(app.poll_keyboard(now));
+        assert_eq!(
+            call_sign(&mut app, &mut mount, "Rover", true),
+            [draft, cancel]
+        );
+        assert_eq!(app.hud.call_sign.value.text(), "Scout");
+        assert!(!mount.dispatch(&mut app, cancel, Action::Press));
+        let idle = call_sign(&mut app, &mut mount, "Scout", false);
+        assert_ne!(idle[0], request);
+        assert!(!mount.dispatch(&mut app, idle[0], Action::Press));
+        let second = app.hud.call_sign.pending_id().unwrap();
+        assert_ne!(first, second);
+        let pending = call_sign(&mut app, &mut mount, "Scout", true);
+        assert!(!mount.dispatch(&mut app, cancel, Action::Press));
+        assert_eq!(app.hud.call_sign.pending_id(), Some(second));
+        assert!(app.poll_keyboard(now + Duration::from_secs(1)));
+        assert!(app.poll_keyboard(now + Duration::from_secs(2)));
+        assert!(!app.poll_keyboard(now + Duration::from_secs(3)));
+        let current = call_sign(&mut app, &mut mount, "Rover", false);
+        assert!(!mount.dispatch(&mut app, pending[1], Action::Press));
+        assert!(!mount.dispatch(&mut app, current[1], Action::Press));
+        let restored = draw(&mut app, &mut mount);
+        assert_eq!(restored.focus, Some(restored.nodes[CALL_SIGN_ROW + 1].id));
+        assert!(!mount.dispatch(&mut app, restored.nodes[1].id, Action::Press));
+        assert!(draw(&mut app, &mut mount).nodes.is_empty());
+        key_down(&mut app, 53);
+        let resumed = draw(&mut app, &mut mount);
+        for id in [
+            launch,
+            request,
+            back,
+            cancel,
+            current[0],
+            current[1],
+            restored.nodes[1].id,
+        ] {
+            for action in [Action::Focus, Action::Press] {
+                assert!(!mount.dispatch(&mut app, id, action));
+            }
+        }
+        assert_eq!(draw(&mut app, &mut mount).focus, Some(resumed.nodes[1].id));
+    }
+
+    #[test]
+    fn call_sign_resize_preserves_the_request_but_loss_or_replacement_cancels_it() {
+        for loss in 0..5 {
             let mut app = HostApp::new();
             let mut mount = Mount::default();
-            key_down(&mut app, 53);
-            let id = draw(&mut app, &mut mount).nodes[row + 1].id;
-            assert!(!mount.dispatch(&mut app, id, Action::Press));
-            assert_ne!(app.hud.overlay, OverlayState::Open);
-            assert!(draw(&mut app, &mut mount).nodes.is_empty());
-            key_down(&mut app, 53);
-            let paused = draw(&mut app, &mut mount);
-            assert_ne!(paused.nodes[row + 1].id, id);
-            assert!(!mount.dispatch(&mut app, id, Action::Press));
-            assert_eq!(app.hud.overlay, OverlayState::Open);
+            host_keyboard_acceptance::enter(&mut app);
+            let request = call_sign(&mut app, &mut mount, "Scout", false)[0];
+            assert!(!mount.dispatch(&mut app, request, Action::Press));
+            let original = app.hud.call_sign.pending_id().unwrap();
+            let old = call_sign(&mut app, &mut mount, "Scout", true);
+            mount.retire();
+            app.resize_hud(PhysicalSize::new(480, 200), 2.0);
+            let resized = call_sign(&mut app, &mut mount, "Scout", true);
+            assert_ne!(old, resized);
+            assert!(!mount.dispatch(&mut app, old[1], Action::Press));
+            assert_eq!(app.hud.call_sign.pending_id(), Some(original));
+            match loss {
+                0 => app.on_focus_lost(),
+                1 => app.hud.composed.open(),
+                2 => app.hud.call_sign.enabled = false,
+                3 => app.hud.call_sign.target = None,
+                _ => app.hud.call_sign.target = Some(NodeId::from_raw(901, 1)),
+            }
+            assert!(!mount.dispatch(&mut app, resized[1], Action::Press));
+            app.poll_keyboard(Instant::now());
+            assert!(app.hud.call_sign.pending_id().is_none());
+            assert_eq!(
+                app.receive_keyboard(original, host_keyboard::Reply::Complete("late".into())),
+                Routed::Ignored
+            );
+            if loss < 2 {
+                assert!(draw(&mut app, &mut mount).nodes.is_empty());
+                app.on_focus_lost();
+                app.window_focused = true;
+            } else if loss < 4 {
+                let menu = draw(&mut app, &mut mount);
+                let launch = &menu.nodes[CALL_SIGN_ROW + 1];
+                assert_eq!(menu.focus, Some(launch.id));
+                assert!(!launch.pressable);
+                assert!(!mount.dispatch(&mut app, launch.id, Action::Press));
+                assert_eq!(app.hud.overlay, OverlayState::Open);
+                continue;
+            }
+            let current = call_sign(&mut app, &mut mount, "Scout", false);
+            assert_ne!(current[0], request);
+            assert!(!mount.dispatch(&mut app, resized[1], Action::Press));
+            assert_eq!(app.hud.overlay, OverlayState::CallSign);
         }
+    }
+
+    #[cfg(feature = "game")]
+    #[test]
+    fn call_sign_controller_request_and_cancel_between_frames_retire_both_handles() {
+        use gamepad::Input::*;
+        use gilrs::Button;
+        let mut app = HostApp::new();
+        let mut mount = Mount::default();
+        host_keyboard_acceptance::enter(&mut app);
+        let old = call_sign(&mut app, &mut mount, "Scout", false);
+        let mut pads = gamepad::Gamepads::default();
+        pads.set_active(true);
+        for event in [
+            Connected,
+            Press(Button::South),
+            Release(Button::South),
+            Press(Button::East),
+        ] {
+            pads.enqueue(0, event);
+        }
+        let mut changes = 0;
+        assert!(!pads.flush(&mut app, |app| {
+            mount.changed(app);
+            changes += 1;
+        }));
+        assert_eq!(changes, 2);
+        assert_ne!(old, call_sign(&mut app, &mut mount, "Scout", false));
+        for id in old {
+            assert!(!mount.dispatch(&mut app, id, Action::Press));
+        }
+        call_sign(&mut app, &mut mount, "Scout", false);
     }
 
     #[test]
@@ -621,7 +871,7 @@ mod tests {
         assert_eq!(highlights.len(), 1);
         let r = highlights[0];
         assert!(scene.primitives.iter().any(|p| matches!(
-            p, Primitive::Text(t) if t.content == active(app).unwrap().0
+            p, Primitive::Text(t) if t.content == active(app).unwrap().title(&app.hud)
                 && t.style.color == app.theme.title_style().color
         )));
         for (point, unit) in
@@ -656,9 +906,13 @@ mod tests {
                             OverlayState::Settings,
                             OverlayState::QuitConfirm,
                             OverlayState::Collection,
+                            OverlayState::CallSign,
                         ] {
                             app.hud.overlay = route;
-                            let count = active(&app).unwrap().1.items().len();
+                            let count = active(&app)
+                                .unwrap()
+                                .menu(&app.hud)
+                                .map_or(1, |menu| menu.items().len());
                             for _ in 0..count {
                                 assert_painted_focus(
                                     &mut app,
@@ -666,12 +920,13 @@ mod tests {
                                     [w.into(), h.into()],
                                     zoom,
                                 );
-                                if route == OverlayState::Collection
-                                    && !app
-                                        .hud
-                                        .field_guide
-                                        .menu
-                                        .is_selected(field_guide::ENTRIES.len())
+                                if route == OverlayState::CallSign
+                                    || (route == OverlayState::Collection
+                                        && !app
+                                            .hud
+                                            .field_guide
+                                            .menu
+                                            .is_selected(field_guide::ENTRIES.len()))
                                 {
                                     key_down(&mut app, 36);
                                     assert_painted_focus(

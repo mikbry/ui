@@ -2105,7 +2105,7 @@ fn draw_pause_overlay_content(
     let menu_rect = pause_menu_rect(content, title_style.line_height_px);
     if hud.overlay == OverlayState::CallSign {
         host_keyboard::render(scene, content, hud, theme);
-        return None;
+        return Some((panel, content));
     }
     if hud.overlay == OverlayState::Collection {
         let guide = field_guide_rect(viewport, theme);
@@ -2289,7 +2289,6 @@ impl HostApp {
     }
 
     fn frame(&mut self) -> (mat4::Mat4, Scene, Option<OverlayLayout>, f64) {
-        self.poll_keyboard(Instant::now());
         let elapsed = self.start.elapsed().as_secs_f32();
         // #263: `cpu_update_ms` times only the pure-CPU scene-build
         // work below — no GPU involvement — stopped before
@@ -2697,6 +2696,7 @@ impl ApplicationHandler for HostApp {
             WindowEvent::Focused(false) => self.on_focus_lost(),
             WindowEvent::Focused(true) => self.window_focused = true,
             WindowEvent::RedrawRequested => {
+                self.poll_keyboard(Instant::now());
                 let (mvp, scene, _, cpu_update_ms) = self.frame();
                 if let Some(gpu) = self.gpu.as_mut() {
                     if let Some(stats) = gpu.render(mvp, &scene, &self.text_system) {
