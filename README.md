@@ -369,6 +369,7 @@ cargo run -p components -- button
 cargo run -p components -- button-group
 cargo run -p components -- menubar
 cargo run -p components -- native-select
+cargo run -p components -- empty
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
@@ -381,9 +382,10 @@ cargo run -p components -- --check button
 cargo run -p components -- --check combobox
 ```
 
-The menu switches the preview. It moves above the preview below 640 logical
-pixels, or below 768 for Item. Both panes scroll independently. Use `--check`
-to validate a selection without a window or GPU.
+Select a component in the sidebar to switch the preview. The sidebar moves
+above the preview below 640 logical pixels, or below 768 for Item. Both panes
+scroll independently. Use `--check` to validate a selection without a window or
+GPU. The catalogue uses the shared shadcn parity recipes.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
@@ -399,7 +401,9 @@ or [**Item**](examples/shadcn-parity/README.md#item-recipe) and press Enter.
 Press Esc to return to the showcase. Move down past Item to try
 [**Native Select**](examples/console-showcase/README.md#native-select).
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
-labels. Use `--spinner` to view them on their own.
+labels. Use `--spinner` to view them on their own. The
+[Empty](examples/shadcn-parity/README.md#empty-276) examples follow with
+**New project** and **Import** actions.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase

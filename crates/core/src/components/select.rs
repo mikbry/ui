@@ -53,6 +53,7 @@ pub struct Select {
     selected: Option<usize>,
     disabled: bool,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
     on_value_change: Option<ValueHandler>,
 }
@@ -184,6 +185,7 @@ impl LowerToTree for Select {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let metadata = std::mem::take(&mut self.metadata);
         let enabled = |i: usize| !metadata[i].disabled;
@@ -227,8 +229,8 @@ impl LowerToTree for Select {
         // Finish fallible construction before allocating callbacks. Ownership
         // follows the node, independent of subsequent changes to its props.
         let id = tree.push_custom(parent, "select", props, std::mem::take(&mut self.class))?;
-        let on_change = self.on_change.take();
-        let on_value_change = self.on_value_change.take();
+        let on_change = super::take_handler(tree, &mut self.on_change);
+        let on_value_change = super::take_handler(tree, &mut self.on_value_change);
         let actions: Vec<Option<ActionId>> = metadata
             .iter()
             .enumerate()

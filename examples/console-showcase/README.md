@@ -72,6 +72,7 @@ cargo build --locked -p console-showcase
 python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/empty_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/native_select_pty.py target/debug/console-showcase

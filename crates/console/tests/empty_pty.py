@@ -1,0 +1,70 @@
+"""Exercise the Empty section in the normal grouped Console showcase."""
+
+import sys
+
+from carousel_pty import run
+from menubar_pty import finish, step
+from retained_toast_pty import finish as finish_with_focus_reporting
+
+
+def empty(session):
+    session.expect("GitHub")
+    session.resize(100, 68, "Saving changes...", "Empty", "No results", "Try a different search.",
+                   "@", "No mentions", "Mentions will appear here.",
+                   "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
+    session.resize(30, 68, "No projects", "Create or import a project.",
+                   "Personal workspace", "[ New project ]", "[ Import ]")
+    # Pass the launchers and both enabled inputs. Region and the static content are skipped.
+    step(session, b"\x1b[B", "[> File]")
+    step(session, b"\t", "[File]", "[ Data Table ]")
+    step(session, b"\x1b[B", "[ Kbd ]")
+    step(session, b"\x1b[B", "[ Item ]")
+    step(session, b"\x1b[B", "Choose a fruit")
+    step(session, b"\x1b[B", "Express")
+    step(session, b"\x1b[B", "[ New project ]")
+    step(session, b"\r", "[ New project ]")
+    assert session.transcript.count(b"Empty: New project") == 1
+    step(session, b"\x1b[B", "[ Import ]")
+    step(session, b" ", "[ Import ]")
+    assert session.transcript.count(b"Empty: Import") == 1
+    step(session, b"\x1b[A\r", "[ New project ]")
+    assert session.transcript.count(b"Empty: New project") == 2
+    # At ordinary terminal height a page of static content precedes both actions.
+    actions = ("[ New project ]", "[ Import ]")
+    session.resize(80, 24, "[ Data Table ]", "[ Kbd ]", absent=actions)
+    step(session, b"\x1b[6~", "[ Item ]", "Choose a fruit", "Spinner", absent=actions)
+    step(session, b"\x1b[6~", "No results", "No mentions", "No projects", absent=actions)
+    step(session, b"\x1b[6~", "Personal workspace", *actions)
+    step(session, b"\x1b[5~", "No results", absent=actions)
+    step(session, b"\x1b[5~", "Choose a fruit", absent=actions)
+    step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
+    # At 17 rows, pass two pages of static content before reaching both buttons.
+    session.resize(80, 17, "GitHub", absent=actions)
+    step(session, b"\x1b[6~", "[ Kbd ]", absent=actions)
+    step(session, b"\x1b[6~", "Choose a fruit", absent=actions)
+    step(session, b"\x1b[6~", "No results", absent=actions)
+    step(session, b"\x1b[6~", "No projects", absent=actions)
+    step(session, b"\x1b[6~", *actions)
+    assert session.transcript.count(b"Empty: ") == 3
+    finish(session)
+
+
+def split_actions(session):
+    session.expect("GitHub")
+    # New project ends page one. Import starts page two alongside the Combobox.
+    session.resize(80, 66, "[ New project ]", absent=("[ Import ]",))
+    step(session, b"\x1b[A\r", "[ New project ]")
+    assert session.transcript.count(b"Empty: New project") == 1
+    step(session, b"\x1b[B\x1b[6~", "[ Import ]", absent=("[ New project ]",))
+    step(session, b" ", "[ Import ]")
+    assert session.transcript.count(b"Empty: Import") == 1
+    step(session, b"\x1b[5~", "[ New project ]", absent=("[ Import ]",))
+    step(session, b"\x1b[A\r", "[ New project ]")
+    assert session.transcript.count(b"Empty: New project") == 2
+    assert session.transcript.count(b"Empty: ") == 3
+    finish_with_focus_reporting(session)
+
+
+if __name__ == "__main__":
+    run(sys.argv[1], (), empty)
+    run(sys.argv[1], (), split_actions)

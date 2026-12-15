@@ -12,7 +12,7 @@ pub(super) fn line(node: &Node, props: &serde_json::Value, width: usize, opacity
 
 pub(super) fn plain_text(props: &serde_json::Value, width: usize) -> String {
     let state = mikui_core::components::progress::model(props);
-    let name = props["a11y"]["name"].as_str().unwrap_or("Progress");
+    let name = mikui_core::headless::progress_name(props["a11y"]["name"].as_str());
     let status = state.status();
     // Drop the bar before sacrificing the value on narrow terminals.
     let room = width.saturating_sub(display_width(&status) + 1);
@@ -41,6 +41,8 @@ mod tests {
 
     #[test]
     fn status_text_uses_the_normalized_range() {
+        let blank = serde_json::json!({"value": 50, "a11y": {"name": "  "}});
+        assert_eq!(plain_text(&blank, 12), "Progress 50%");
         for (value, expected) in [
             (Some(-0.0), "Copy 0%"),
             (Some(0.0), "Copy 0%"),

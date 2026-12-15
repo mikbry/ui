@@ -10,10 +10,11 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    # Fit Native Select, Spinner and wide actions, but keep narrow Schedule on page two.
-    rows = 74
+    # Fit the wide actions, but keep narrow Send and Schedule on page two.
+    rows = 94
     session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
                    "Choose a fruit", "Loading...", "Saving changes...",
+                   "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
@@ -22,8 +23,8 @@ def button_group(session):
     # Tab leaves the Menubar for Data Table. Pass Kbd, Item and Fruit to reach Delivery.
     os.write(session.master, down + b"\t" + down * 4 + b"\x1b[D")
     session.expect("Standard", "Europe (disabled)")
-    # Disabled Region is skipped. Pass six individual buttons to reach Undo.
-    os.write(session.master, down * 7)
+    # Disabled Region is skipped. Pass both Empty actions and six individual buttons to reach Undo.
+    os.write(session.master, down * 9)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):
@@ -43,7 +44,8 @@ def button_group(session):
     activate(down + b"\r", [b"Send"])
     activate(down + b" ", [b"Schedule"])
 
-    session.resize(24, rows, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
+    session.resize(24, rows, "[ Undo ]\n    [ Redo ]\n    [ Reset ]",
+                   absent=("[ Send ]", "[ Schedule ]"))
     # Send and Schedule share the next page with the Combobox, which enables focus reporting.
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")
