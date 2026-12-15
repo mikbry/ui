@@ -3142,9 +3142,9 @@ mod tests {
         let explicit = compute_layout(&classed, Size::new(1024.0, 600.0), &measure);
         assert_eq!(explicit.get(tall).unwrap().size.height, 128.0);
 
-        // The default three rows (or fewer) sit on the recipe's 64px floor,
-        // at both line heights; only a taller count asks for more.
-        for (rows, desktop, phone) in [(3, 64.0, 64.0), (2, 64.0, 64.0), (4, 104.0, 120.0)] {
+        // Configured rows are always fully visible after the 12px paddings,
+        // at both line heights, with the recipe's 64px floor underneath.
+        for (rows, desktop, phone) in [(3, 84.0, 96.0), (2, 64.0, 72.0), (4, 104.0, 120.0)] {
             let mut t = AppTree::new();
             let g = t.push_view(t.root(), "input-group flex flex-col").unwrap();
             let r = t.push_view(g, "input-group-row flex items-center").unwrap();

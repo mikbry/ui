@@ -149,10 +149,24 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   // A short explicit textarea height survives the grouped recipe's floor.
   const short = await evaluate(`(() => {
     const area = parts[parts.length - 2];
-    return {tag: area.tagName, explicit: area.hasAttribute('data-explicit-height'), height: area.getBoundingClientRect().height};
+    const cs = getComputedStyle(area);
+    const line = parseFloat(cs.lineHeight);
+    const text = area.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    return {tag: area.tagName, explicit: area.hasAttribute('data-explicit-height'), height: area.getBoundingClientRect().height, line, text};
   })()`);
   assert.equal(short.tag, 'TEXTAREA');
   assert(short.explicit && Math.abs(short.height - 32) < 1, 'h-8 grouped textarea stays 32px: ' + JSON.stringify(short));
+  assert(short.text >= short.line - 0.5, 'the short editor shows a whole line: ' + JSON.stringify(short));
+  // The default three rows are all visible at both line heights.
+  for (const [width, line] of [[1024, 20], [390, 24]]) {
+    await send('Emulation.setDeviceMetricsOverride', {width, height:800, deviceScaleFactor:1, mobile:false});
+    const rowsFit = await evaluate(`(() => {
+      const cs = getComputedStyle(parts[5]);
+      return parts[5].clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    })()`);
+    assert(rowsFit >= 3 * line - 0.5, 'three rows visible at ' + width + ': ' + rowsFit);
+  }
+  await send('Emulation.setDeviceMetricsOverride', {width:1024, height:800, deviceScaleFactor:1, mobile:false});
   // An action longer than the whole group is held inside it, in LTR and RTL.
   const original = await evaluate('parts[7].textContent');
   for (const dir of ['ltr', 'rtl']) {

@@ -8681,6 +8681,104 @@ mod tests {
         assert!(clip.width_end() <= button.rect.width_end() + 1e-3);
     }
 
+    /// Rendered rows, not just the outer box: every configured row, and the
+    /// first line of a short explicit editor, must sit fully inside the
+    /// painted text viewport at both responsive line heights.
+    #[test]
+    fn grouped_textarea_text_viewport_shows_its_rows_and_a_short_editor_line() {
+        use mikui_core::components::{InputGroup, Textarea};
+        for (viewport, leading) in [(1280.0, 20.0), (390.0, 24.0)] {
+            for (class, value, lines, outer) in [
+                (
+                    "",
+                    "first\nsecond\nthird",
+                    3usize,
+                    Some(3.0 * leading + 24.0),
+                ),
+                ("h-8", "only line", 1, Some(32.0)),
+            ] {
+                let mut core = CoreMikui::new().child(InputGroup::textarea(
+                    Textarea::new(value).rows(3).class(class),
+                ));
+                let editor = core
+                    .tree()
+                    .nodes()
+                    .find(|n| matches!(&n.kind, mikui_runtime::NodeKind::Custom { .. }))
+                    .map(|n| n.id)
+                    .expect("textarea node");
+                core.tree_mut().focus_text_field(editor);
+                let out = walk_with_viewport(&core, Size::new(viewport, 800.0));
+                let area = out
+                    .layouts
+                    .iter()
+                    .find(|l| {
+                        matches!(
+                            core.tree().get(l.node).map(|n| &n.kind),
+                            Some(mikui_runtime::NodeKind::Custom { .. })
+                        )
+                    })
+                    .expect("textarea laid out")
+                    .rect;
+                assert_eq!(Some(area.size.height), outer, "{class} @{viewport}");
+                for (n, line) in value.split('\n').enumerate() {
+                    let at = out
+                        .scene
+                        .primitives
+                        .iter()
+                        .position(|p| matches!(p, Primitive::Text(t) if t.content == line))
+                        .unwrap_or_else(|| panic!("line {n} painted: {line}"));
+                    let Primitive::Text(text) = &out.scene.primitives[at] else {
+                        unreachable!()
+                    };
+                    let clip = out.scene.primitives[..at]
+                        .iter()
+                        .rev()
+                        .find_map(|p| match p {
+                            Primitive::PushClip(r) => Some(*r),
+                            _ => None,
+                        })
+                        .expect("line is inside the text viewport clip");
+                    assert!(
+                        clip.size.height >= lines as f32 * leading - 1e-3,
+                        "{class} @{viewport}: viewport {clip:?} shows {lines} rows"
+                    );
+                    assert!(
+                        text.rect.origin.y >= clip.origin.y - 1e-3
+                            && text.rect.height_end() <= clip.height_end() + 1e-3,
+                        "{class} @{viewport}: line {n} {:?} inside {clip:?}",
+                        text.rect
+                    );
+                    assert!(clip.height_end() <= area.height_end() + 1e-3);
+                }
+                // The focused caret is a painted bar and sits inside the same
+                // viewport, on the first line.
+                let caret_at = out
+                    .scene
+                    .primitives
+                    .iter()
+                    .position(|p| matches!(p, Primitive::Quad(q) if (q.rect.size.width - 1.5).abs() < 1e-3))
+                    .unwrap_or_else(|| panic!("{class} @{viewport}: caret painted"));
+                let Primitive::Quad(caret) = &out.scene.primitives[caret_at] else {
+                    unreachable!()
+                };
+                let caret_clip = out.scene.primitives[..caret_at]
+                    .iter()
+                    .rev()
+                    .find_map(|p| match p {
+                        Primitive::PushClip(r) => Some(*r),
+                        _ => None,
+                    })
+                    .expect("caret is inside the text viewport clip");
+                assert!(
+                    caret.rect.origin.y >= caret_clip.origin.y - 1e-3
+                        && caret.rect.height_end() <= caret_clip.height_end() + 1e-3,
+                    "{class} @{viewport}: caret {:?} inside {caret_clip:?}",
+                    caret.rect
+                );
+            }
+        }
+    }
+
     /// In a narrow group the editor can shrink to a few pixels. Its
     /// placeholder must stay inside the editor's own box instead of running
     /// over the add-on and action beside it.

@@ -39,7 +39,7 @@ pub(super) fn layout(
                 let h = match &child.kind {
                     NodeKind::Custom { props, .. } => {
                         // The configured contract: explicit height, then the
-                        // `height` prop, then `rows` lines (3 or fewer: the 64px floor) of the viewport's
+                        // `height` prop, then `rows` lines of the viewport's
                         // line height plus the editor's 12px padding. Content
                         // scrolls inside; it never grows the group.
                         let leading = if viewport < mikui_runtime::BREAKPOINT_MD_PX {
@@ -55,13 +55,7 @@ pub(super) fn layout(
                                     .and_then(|v| v.as_f64())
                                     .map(|v| v as f32)
                             })
-                            .unwrap_or(if rows <= 3.0 {
-                                // The recipe's own floor (`min-h-16`); only a
-                                // taller row count asks for more.
-                                64.0
-                            } else {
-                                rows * leading + 24.0
-                            })
+                            .unwrap_or((rows * leading + 24.0).max(64.0))
                     }
                     _ => 36.0,
                 };

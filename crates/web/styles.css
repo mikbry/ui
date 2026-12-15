@@ -822,12 +822,19 @@
   }
   /* Rows keep an intrinsic floor only when no explicit height is set. */
   :where(.input-group-row > textarea:not([data-explicit-height])) { min-height: 4rem; }
-  :where(.input-group-row > textarea[data-rows]:not([data-explicit-height])) {
-    min-height: calc(var(--rows) * 1.5rem + 1.5rem);
+  :where(.input-group-row > textarea[data-rows]) {
+    min-height: max(4rem, calc(var(--rows) * 1.5rem + 1.5rem));
+  }
+  /* A short explicit height gives the line its room before the padding. */
+  :where(.input-group-row > textarea[data-explicit-height]) {
+    padding-block: clamp(0px, calc((var(--textarea-height) - 1.5rem) / 2), 0.75rem);
   }
   @media (min-width: 48rem) {
-    :where(.input-group-row > textarea[data-rows]:not([data-explicit-height])) {
-      min-height: calc(var(--rows) * 1.25rem + 1.5rem);
+    :where(.input-group-row > textarea[data-rows]) {
+      min-height: max(4rem, calc(var(--rows) * 1.25rem + 1.5rem));
+    }
+    :where(.input-group-row > textarea[data-explicit-height]) {
+      padding-block: clamp(0px, calc((var(--textarea-height) - 1.25rem) / 2), 0.75rem);
     }
   }
   :where(.input-group:has([data-slot="input-group-control"]:focus-visible)) {

@@ -46,6 +46,22 @@ pub(crate) fn area_style(
     if slot_parent(tree, node).is_some() {
         style.text_style = theme.input_for_viewport(false, viewport).text_style;
         style = editor_style(tree, node, style);
+        // A short explicit height (`h-8`) cannot spend 12px on each edge and
+        // still show a line: give the line its room first, keeping the
+        // outer height as set. The default rows height already includes it.
+        let explicit =
+            mikui_layout::explicit_height_px(&node.resolved).or_else(|| match &node.kind {
+                NodeKind::Custom { props, .. } => props
+                    .get("height")
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32),
+                _ => None,
+            });
+        if let Some(height) = explicit {
+            let pad = ((height - style.text_style.line_height_px) / 2.0).clamp(0.0, 12.0);
+            style.padding.top = pad;
+            style.padding.bottom = pad;
+        }
     }
     style
 }
