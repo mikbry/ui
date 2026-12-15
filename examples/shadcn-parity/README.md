@@ -941,6 +941,17 @@ descendant) holds `:focus-visible`, and its computed editor font and
 `normalized` needs one loaded Lato face and none failed. Normalized (Lato
 fixture) typography is never reported as the canonical pinned stack.
 
+Round 3 (Sol, 514482ca): `verified` now requires no problems at all,
+including a completed served-byte check that is clean (`served-not-checked`
+and `served-bytes-unclean` keep it `unverified`); the PNG decoder rejects
+illegal scanline filter types; a page observation needs the computed editor
+font-family and well-formed font faces, and anything malformed is a
+structured problem rather than a throw. The six forced-colors outline rows
+are known only at the values measured on the #1150 candidate (Mikui
+`solid`/`2px`/transparent against the reference `none`/`3px`/ring colour,
+`KNOWN_GAP_VALUE_SCOPES`); a different value is a new mismatch, and on a
+stamped candidate tree the keys are required, so removing them is stale.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build

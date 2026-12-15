@@ -194,13 +194,24 @@ export function buildCases(reports, targets, properties) {
  * "catch a regression" half of this allowlist's whole purpose) — a
  * `KNOWN_GAPS` key that matched zero actual findings this run.
  */
-export function partitionFindings(findings, knownGaps, optionalKeys = new Set()) {
+/**
+ * #276: a value scope narrows a known gap to what was measured: the finding
+ * is known only if its mikui value is in `mikui` and its shadcn value in
+ * `shadcn`. Keys without a scope accept any value (the older behaviour).
+ */
+export function inValueScope(key, finding, valueScopes) {
+  const scope = valueScopes?.[key];
+  if (!scope) return true;
+  return scope.mikui.includes(finding.mikui) && scope.shadcn.includes(finding.shadcn);
+}
+
+export function partitionFindings(findings, knownGaps, optionalKeys = new Set(), valueScopes = {}) {
   const known = [];
   const unknown = [];
   const seenKeys = new Set();
   for (const finding of findings) {
     const key = `${finding.target}/${finding.property}`;
-    if (Object.hasOwn(knownGaps, key)) {
+    if (Object.hasOwn(knownGaps, key) && inValueScope(key, finding, valueScopes)) {
       seenKeys.add(key);
       known.push(finding);
     } else {
@@ -320,7 +331,7 @@ export function stateOf(target, focusMode) {
  * `unverified`, never omitted. Raw per-combo captures stay out of this
  * file; it is a summary meant for CI artifacts and the Catalogue app.
  */
-export function buildResult({ reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
+export function buildResult({ valueScopes = {}, reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
   const font = fontBlock(reports, fontReports);
   const rows = [];
   // A target that selects the very same nodes as an always-present one (the
@@ -346,7 +357,7 @@ export function buildResult({ reports, bounds, fontReports = {}, targets, proper
       mikui,
       shadcn,
       status: pass ? 'pass' : 'gap',
-      ...(pass ? {} : { known: Object.hasOwn(knownGaps, key) }),
+      ...(pass ? {} : { known: Object.hasOwn(knownGaps, key) && inValueScope(key, { mikui, shadcn }, valueScopes) }),
     });
   };
   for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
@@ -707,12 +718,13 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     if (expectedMissing) problems.push({ code: 'expected-identity-missing', detail: current?.reason ?? 'no expected source/bundle identity' });
     const moved = candidate && !expectedMissing && (candidate.source?.digest !== current.source?.digest || candidate.bundle?.digest !== current.bundle?.digest);
     if (moved) problems.push({ code: 'candidate-moved', detail: 'captured from a different source or served bundle than the current one' });
+    if (candidate?.served?.checked === true && ((candidate.served.mismatched?.length ?? 0) > 0 || (candidate.served.notServed?.length ?? 0) > 0)) problems.push({ code: 'served-bytes-unclean', detail: `mismatched: ${(candidate.served.mismatched ?? []).join(', ') || '-'}; not served: ${(candidate.served.notServed ?? []).join(', ') || '-'}` });
     if (candidate && candidate.served?.checked !== true) problems.push({ code: 'served-not-checked', detail: 'the manifest does not record that the served bytes were compared with the hashed bundle' });
     if (candidate && candidate.evidence !== 'current') problems.push({ code: 'recorded-evidence-not-current', detail: `${candidate.evidence}: ${candidate.reason ?? ''}` });
     if (tampered) status = 'failed';
     else if (structural.length > 0 || unlisted.length > 0) status = 'unverified';
     else if (moved) status = 'stale';
-    else if (base.ok && !expectedMissing) status = 'verified';
+    else if (base.ok && !expectedMissing && problems.length === 0) status = 'verified';
     else status = 'unverified';
   }
   return {
@@ -841,6 +853,14 @@ export function validateCaptureManifest(manifest) {
  * on the start side, and focus is where the state says. Returns problems.
  */
 export function checkShotReport(report, pair) {
+  try {
+    return checkShotReportUnsafe(report, pair);
+  } catch (error) {
+    return [`malformed observation: ${error.message}`];
+  }
+}
+
+function checkShotReportUnsafe(report, pair) {
   const problems = [];
   if (!report || typeof report !== 'object') return ['no shot report'];
   if (report.ready !== true) problems.push('page self-check did not pass');
@@ -862,7 +882,7 @@ export function checkShotReport(report, pair) {
     problems.push('focus is inside the group but the state is idle');
   }
   const font = fontFromObserved(report);
-  if (!font) problems.push('no font observation from this page');
+  if (!font) problems.push('no computed editor font-family and well-formed font faces from this page');
   else if (font.declaresLato && font.loaded !== true) problems.push('Lato is declared but no Lato face loaded or one failed');
   return problems;
 }
@@ -944,6 +964,9 @@ export function decodePng(bytes) {
   if (channels && header.interlace === 0 && header.depth >= 8) {
     const stride = Math.ceil((header.width * channels * header.depth) / 8);
     if (raw.length !== header.height * (1 + stride)) return fail('image data length does not match the dimensions');
+    for (let row = 0; row < header.height; row++) {
+      if (raw[row * (1 + stride)] > 4) return fail(`scanline ${row} has illegal filter type ${raw[row * (1 + stride)]}`);
+    }
   } else if (raw.length === 0) return fail('empty image data');
   return { ok: true, width: header.width, height: header.height, reason: null };
 }
@@ -954,18 +977,20 @@ export const safePairs = (manifest) => (Array.isArray(manifest?.pairs) ? manifes
 /** A per-PNG font summary from that capture page's own observation. */
 export function fontFromObserved(report) {
   const f = report?.fonts;
-  if (!f || !Array.isArray(f.faces)) return null;
+  const family = typeof report?.editorFamily === 'string' ? report.editorFamily.trim() : '';
+  if (!family || !f || typeof f !== 'object' || !Array.isArray(f.faces)) return null;
+  if (!f.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && typeof x.status === 'string')) return null;
   const lato = f.faces.filter((x) => /Lato/i.test(x.family));
-  const declaresLato = /\bLato\b/i.test(report.editorFamily ?? f.declared ?? '');
+  const declaresLato = /\bLato\b/i.test(family);
   // On-demand faces the page never needs stay `unloaded`; what matters is that
   // at least one Lato face loaded and none failed or is still loading.
   const loaded = lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading');
   return {
-    family: report.editorFamily ?? f.declared ?? null,
+    family,
     declaresLato,
     loaded: lato.length ? loaded : null,
     normalized: declaresLato && loaded,
-    override: f.override ?? null,
+    override: typeof f.override === 'string' ? f.override : null,
   };
 }
 

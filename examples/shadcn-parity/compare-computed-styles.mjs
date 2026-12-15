@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
 import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
-import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES } from './known-gaps.mjs';
+import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES, KNOWN_GAP_VALUE_SCOPES } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, sha256 } from './provenance.mjs';
 
 // Keys this platform may legitimately not reproduce (see known-gaps.mjs).
@@ -331,7 +331,7 @@ try {
   // first run already found (see that file's own doc and README.md's
   // "Computed-style diff workflow"); without this partition, wiring this
   // script into CI as a required check would be red on arrival.
-  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps, new Set([...OPTIONAL_HERE, ...candidateOptionalKeys(candidate, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES)]));
+  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps, new Set([...OPTIONAL_HERE, ...candidateOptionalKeys(candidate, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES)]), KNOWN_GAP_VALUE_SCOPES);
   if (known.length > 0) {
     console.log(`\n${known.length} known (allowlisted) gap(s) found, not failing the build:`);
     for (const f of known) {
@@ -366,7 +366,7 @@ try {
   if (reportPath) {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
-      reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
+      valueScopes: KNOWN_GAP_VALUE_SCOPES, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
       unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED,
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },

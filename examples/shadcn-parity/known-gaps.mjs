@@ -456,3 +456,19 @@ export const CANDIDATE_PRODUCTION_TREES = {
   af8bdf6a0aaafd3fecc3bc9fff690cd6bbb43281: '31eb2993dc9c2f4ae0fa1d50f395e1ed7cadfda9',
   '5342c2ad5362dcbd09dc058db525360a5726e2b2': 'c4b7bf66ab9fa108b2bda1a2abca7ad37b59820e',
 };
+
+/**
+ * #276: the forced-colors outline rows are known only at the values measured
+ * on the #1150 candidate (31eb2993): Mikui keeps `outline: 2px solid
+ * transparent`, the pinned reference `outline-style: none` with its 3px
+ * `outline-ring/50` ring colour per theme. A different Mikui value (for
+ * example `dashed`) is a regression, not this gap.
+ */
+const OUTLINE_SCOPE = {
+  outlineStyle: { mikui: ['solid'], shadcn: ['none'] },
+  outlineWidth: { mikui: ['2px'], shadcn: ['3px'] },
+  outlineColor: { mikui: ['rgba(0, 0, 0, 0)'], shadcn: ['oklab(0.708 0 0 / 0.5)', 'oklab(0.556 0 0 / 0.5)'] },
+};
+export const KNOWN_GAP_VALUE_SCOPES = Object.fromEntries(
+  CANDIDATE_DEPENDENT_GAPS.map((key) => [key, OUTLINE_SCOPE[key.split('/')[1]]]),
+);

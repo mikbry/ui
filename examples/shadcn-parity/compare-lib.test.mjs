@@ -469,7 +469,7 @@ test('checkShotReport enforces readiness, viewport, group width, direction, plac
   assert.deepEqual(checkShotReport(okReport({ focus: { withinGroup: true, editorFocused: true, active: 'INPUT' } }), { ...pair, state: 'focus-visible' }), []);
   assert.match(checkShotReport(okReport({ viewport: { width: 1280, height: 300, dpr: 1 } }), pair).join(), /viewport height/);
   assert.match(checkShotReport(okReport({ viewport: { width: 1280, height: 420, dpr: 2 } }), pair).join(), /pixel ratio/);
-  assert.match(checkShotReport(okReport({ fonts: undefined }), pair).join(), /font observation/);
+  assert.match(checkShotReport(okReport({ fonts: undefined }), pair).join(), /well-formed font faces/);
   assert.match(checkShotReport(okReport({ fonts: { declared: 'Lato', faces: [{ family: 'Lato', status: 'error' }] } }), pair).join(), /no Lato face loaded or one failed/);
   assert.match(checkShotReport(null, pair)[0], /no shot report/);
 });
@@ -733,4 +733,74 @@ test('candidate-dependent gaps are required on a stamped Input Group candidate a
   }
   // Both stamped candidates are listed with their full SHAs.
   assert.ok(Object.values(CPT).every((sha) => /^[0-9a-f]{40}$/.test(sha)));
+});
+
+// #276 round 3 (Sol on 514482ca): verified needs a clean served-byte check, strict PNG and font
+// observations, and the forced-colors exceptions scoped to measured values.
+import { inValueScope, fontFromObserved } from './compare-lib.mjs';
+import { KNOWN_GAP_VALUE_SCOPES as VS } from './known-gaps.mjs';
+
+test('a verified verdict needs a completed, clean served-byte check', () => {
+  const c = cand('s1', 'b1');
+  assert.equal(verify(mkManifest(c), disk(), c).status, 'verified');
+  const { served, ...rest } = c;
+  const noServed = verify(mkManifest(rest), disk(), c);
+  assert.equal(noServed.status, 'unverified');
+  assert.ok(noServed.problems.some((p) => p.code === 'served-not-checked'));
+  const dirty = verify(mkManifest({ ...c, served: { checked: true, mismatched: ['pkg/a.wasm'], notServed: ['dist/shadcn.css'] } }), disk(), c);
+  assert.equal(dirty.status, 'unverified');
+  assert.ok(dirty.problems.some((p) => p.code === 'served-bytes-unclean'));
+});
+
+test('decodePng rejects an illegal scanline filter even when every CRC is correct', () => {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(2, 0);
+  ihdr.writeUInt32BE(2, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const row = (filter) => Buffer.concat([Buffer.from([filter]), Buffer.alloc(8, 255)]);
+  const png = (raw) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+  assert.equal(decodePng(png(Buffer.concat([row(0), row(4)]))).ok, true);
+  const bad = decodePng(png(Buffer.concat([row(0), row(5)])));
+  assert.equal(bad.ok, false);
+  assert.match(bad.reason, /illegal filter type 5/);
+});
+
+test('malformed font observations give a structured problem, never a throw', () => {
+  const pair = { direction: 'ltr', state: 'idle', viewport: { width: 1280, height: 420 }, groupWidth: null };
+  for (const fonts of [{ declared: 'Lato', faces: [null] }, { faces: [1] }, { faces: 'x' }, { faces: [{ family: 5, status: 'loaded' }] }, null]) {
+    const problems = checkShotReport(okReport({ fonts }), pair);
+    assert.ok(problems.some((p) => /font/.test(p)), JSON.stringify(fonts));
+  }
+  assert.equal(fontFromObserved(okReport({ fonts: { faces: [null] } })), null);
+  // Missing computed editor family, or an empty face list while declaring Lato, is not evidence.
+  assert.match(checkShotReport(okReport({ editorFamily: undefined }), pair).join(), /font-family/);
+  assert.match(checkShotReport(okReport({ fonts: { declared: 'Lato', faces: [] } }), pair).join(), /no Lato face loaded/);
+  // A pinned-default page with no @font-face is a legitimate observation.
+  assert.deepEqual(checkShotReport(okReport({ editorFamily: 'ui-sans-serif, system-ui', fonts: { declared: 'ui-sans-serif', faces: [] } }), pair), []);
+  // Wild shapes are caught rather than thrown.
+  assert.match(checkShotReport({ viewport: 5, group: 'x', direction: null, placement: [], focus: 3, fonts: 7 }, pair).join(), /./);
+});
+
+test('the six forced-colors gaps are known only at their measured values', () => {
+  const key = 'input-group-textarea-control/outlineStyle';
+  const finding = (mikui, shadcn) => ({ target: 'input-group-textarea-control', property: 'outlineStyle', mikui, shadcn });
+  assert.equal(inValueScope(key, finding('solid', 'none'), VS), true);
+  assert.equal(inValueScope(key, finding('dashed', 'none'), VS), false);
+  const known = { [key]: KG[key] };
+  const ok = partitionFindings([finding('solid', 'none')], known, new Set(), VS);
+  assert.deepEqual([ok.known.length, ok.unknown.length, ok.staleKeys.length], [1, 0, 0]);
+  const regression = partitionFindings([finding('dashed', 'none')], known, new Set(), VS);
+  assert.deepEqual([regression.known.length, regression.unknown.length], [0, 1]);
+  // The same key stays visible on a stamped candidate when the rows vanish, and optional keys never hide a changed value.
+  const optional = partitionFindings([finding('dashed', 'none')], known, new Set([key]), VS);
+  assert.equal(optional.unknown.length, 1);
+  // Other known gaps keep their unscoped behaviour.
+  assert.equal(inValueScope('badge/width', { mikui: '1', shadcn: '2' }, VS), true);
+  // Result rows agree: an out-of-scope value is a gap that is not `known`.
+  const t = [{ name: 'input-group-textarea-control', component: 'input-group', mikui: '.x', shadcn: '.y' }];
+  const rep = (a, b) => ({ mikui: { 'input-group-textarea-control': { outlineStyle: a } }, shadcn: { 'input-group-textarea-control': { outlineStyle: b } } });
+  const res = (a, b) => buildResult({ valueScopes: VS, knownGaps: known, reports: { 'light-desktop-button': rep(a, b) }, bounds: {}, targets: t, properties: ['outlineStyle'], boundsFields: [], unverified: [], reference: {}, command: 'c' }).results[0];
+  assert.equal(res('solid', 'none').known, true);
+  assert.equal(res('dashed', 'none').known, false);
 });
