@@ -3,6 +3,8 @@ pub mod avatar;
 mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
+mod conversation;
+pub use conversation::conversation;
 pub mod data_table;
 pub mod empty;
 pub mod item;
@@ -64,6 +66,7 @@ fn button_group_preview() -> Card {
 
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_conversation(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
@@ -79,6 +82,24 @@ impl ShowcasePreviews for View {
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
         previews
+    }
+
+    // Keep the existing Console pages and their keyboard order intact.
+    fn with_conversation(self) -> Self {
+        #[cfg(any(feature = "web", feature = "console"))]
+        let view = self.child(
+            Card::new()
+                .class("p-6")
+                .child(
+                    Text::new("Conversation")
+                        .variant(TextVariant::Heading2)
+                        .class("text-2xl font-semibold mb-6"),
+                )
+                .child(conversation()),
+        );
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let view = self;
+        view
     }
 }
 
@@ -407,6 +428,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .with_conversation()
                         )
                 )
                 .child(
