@@ -82,6 +82,10 @@ mod owner_frame_tests;
 
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 mod appkit_accessibility;
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+mod appkit_input;
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+pub use appkit_input::AppKitRetainedInput;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod combobox;
 #[cfg(not(target_arch = "wasm32"))]
@@ -2283,7 +2287,9 @@ impl WgpuApp {
         use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
 
         let Some(snapshot) = snapshot else {
+            self.preedit = None;
             self.cancel_window_input();
+            self.blur_focused_text_field();
             self.handle_cursor_left();
             return;
         };
@@ -2303,20 +2309,18 @@ impl WgpuApp {
                 code,
                 pressed,
                 repeat,
-            } if !snapshot.modifiers().command() => {
-                match code {
-                    48 if pressed && !repeat => {
-                        self.apply_tab_press(snapshot.modifiers().shift());
-                    }
-                    36 | 49 | 76 => {
-                        let key = match code {
-                            36 => KeyCode::Enter,
-                            49 => KeyCode::Space,
-                            _ => KeyCode::NumpadEnter,
-                        };
-                        self.route_activation_key(PhysicalKey::Code(key), pressed, repeat, false);
-                    }
-                    _ => {}
+            } if !pressed || !snapshot.modifiers().command() => {
+                use winit::platform::scancode::PhysicalKeyExtScancode;
+                let modifiers = snapshot.modifiers();
+                // Control and Option combinations belong to the native input context.
+                const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
+                if !pressed || modifiers.bits() & CONTROL_OR_OPTION == 0 {
+                    self.appkit_key(
+                        PhysicalKey::from_scancode(code.into()),
+                        pressed,
+                        repeat,
+                        modifiers.shift(),
+                    );
                 }
                 return;
             }

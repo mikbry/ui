@@ -388,10 +388,13 @@ preview with the owned AppKit accessibility bridge. Scroll the sidebar to
 ```sh
 MIKUI_APPKIT=1 cargo run --locked -p components
 MIKUI_APPKIT=1 cargo run --locked -p components -- typography
+MIKUI_APPKIT=1 cargo run --locked -p components -- combobox
 ```
 
 The opt-in host supports sidebar clicks, Tab and Enter or Space, scrolling
-and native accessibility actions. The default window still uses winit.
+and native accessibility actions. In Combobox, type to filter, move with
+Up or Down, confirm with Enter, or dismiss with Escape. Marked text stays
+in the editor until committed. The default window still uses winit.
 See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
 for the foreground macOS tests.
 

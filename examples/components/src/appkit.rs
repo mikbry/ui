@@ -5,13 +5,12 @@ mod smoke;
 
 use crate::catalogue::{Catalogue, Entry, Event};
 use mikui_native::appkit::{
-    AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSession, AppKitInputSnapshot,
-    AppKitWindow,
+    AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSnapshot, AppKitWindow,
 };
 use mikui_native::{
     install_menu_bar, poll_actions, KeyEquivalent, Menu, MenuBar, MenuItem, Modifiers,
 };
-use mikui_wgpu::app::AppKitAccessibility;
+use mikui_wgpu::app::{AppKitAccessibility, AppKitRetainedInput};
 use mikui_wgpu::render::AppKitRenderer;
 use mikui_wgpu::{RenderOutcome, WgpuApp};
 use std::cell::RefCell;
@@ -53,7 +52,7 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
         catalogue,
         events,
         renderer: None,
-        session: window.input_session(),
+        keyboard: AppKitRetainedInput::new(&window),
         input: Vec::new(),
         retry: false,
         proof: smoke.then(|| smoke::Proof::new(entry)),
@@ -81,7 +80,7 @@ struct Host<'a> {
     catalogue: Catalogue,
     events: Rc<RefCell<Vec<Event>>>,
     renderer: Option<AppKitRenderer<'a>>,
-    session: AppKitInputSession<'a>,
+    keyboard: AppKitRetainedInput<'a>,
     input: Vec<Option<AppKitInputSnapshot>>,
     retry: bool,
     proof: Option<smoke::Proof>,
@@ -90,18 +89,25 @@ struct Host<'a> {
 impl Host<'_> {
     fn handle(&mut self, event: AppKitEvent<'_>) -> Result<()> {
         if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
-            if self.session.focus_lost() {
+            if self.keyboard.session().is_active() {
+                self.keyboard.focus_lost();
                 self.input.clear();
                 self.input.push(None);
                 self.window.request_redraw();
             }
         } else {
-            if !self.session.is_active() {
-                self.session.focus_gained();
+            if !self.keyboard.session().is_active() {
+                self.keyboard.focus_gained();
                 self.window.request_redraw();
             }
             if let AppKitEvent::BeforeDispatch(native) = &event {
-                if let Some(snapshot) = native.snapshot(&self.session) {
+                // Commit callbacks outside keyDown: against the selection
+                // they were sent to before capturing another event.
+                if self.keyboard.has_edits() {
+                    self.window.request_redraw();
+                    self.draw()?;
+                }
+                if let Some(snapshot) = native.snapshot(self.keyboard.session()) {
                     if matches!(
                         snapshot.input(),
                         AppKitInput::Key {
@@ -110,14 +116,33 @@ impl Host<'_> {
                             ..
                         }
                     ) {
-                        self.session.claim_keyboard();
+                        self.keyboard.session().claim_keyboard();
                     }
                     self.input.push(Some(snapshot));
                     self.window.request_redraw();
                 }
             }
         }
-        if !matches!(event, AppKitEvent::BeforeWaiting) || self.window.is_occluded() {
+        // Finish a focus change or edit before AppKit interprets the next
+        // key. Motion and scrolling can still coalesce until BeforeWaiting.
+        let discrete = matches!(event, AppKitEvent::AfterDispatch)
+            && self.input.last().is_some_and(|snapshot| {
+                matches!(
+                    snapshot.as_ref().map(AppKitInputSnapshot::input),
+                    Some(AppKitInput::PointerButton { .. } | AppKitInput::Key { .. })
+                )
+            });
+        if self.keyboard.has_edits() {
+            self.window.request_redraw();
+            self.draw()?;
+        } else if discrete || matches!(event, AppKitEvent::BeforeWaiting) {
+            self.draw()?;
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self) -> Result<()> {
+        if self.window.is_occluded() {
             return Ok(());
         }
         let fresh = self.window.take_redraw_request();
@@ -162,20 +187,24 @@ impl Host<'_> {
             self.owner.redraw_with_input(
                 |app| {
                     for snapshot in self.input.drain(..) {
-                        app.apply_appkit_input(&self.session, snapshot.as_ref());
+                        self.keyboard.apply(app, snapshot.as_ref());
                     }
-                    changed = self.catalogue.sync(app).map_err(Into::into);
+                    changed = self
+                        .keyboard
+                        .drain_edits(app)
+                        .map_err(Into::into)
+                        .and_then(|_| self.catalogue.sync(app).map_err(Into::into));
                 },
                 present,
             )
         } else {
             // Queued pointer and key events were captured against the outgoing
             // preview. Do not replay them on the newly selected controls.
-            let cancel = !self.input.is_empty();
+            let cancel = !self.input.is_empty() || self.keyboard.has_edits();
             self.input.clear();
             let apply = |app: &mut WgpuApp| -> Result<()> {
                 if cancel {
-                    app.apply_appkit_input(&self.session, None);
+                    self.keyboard.apply(app, None);
                 }
                 for event in events {
                     match event {
@@ -194,6 +223,7 @@ impl Host<'_> {
             self.owner.update(|app| changed = apply(app), present)
         };
         changed?;
+        self.owner.sync_text_input(&mut self.keyboard)?;
         if outcome? == RenderOutcome::NeedsReconfigure {
             renderer.resize(w, h);
         }

@@ -314,13 +314,16 @@ node examples/dialog-dom/check.mjs --typography
 
 On an unlocked macOS desktop, run both text paths separately. Each test
 launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
-then with `typography`. Keep the window in front. The grouped run presses
-Kbd through AppKit, checks its heading, then presses Typography in the
-same sidebar. Both runs read the
-four heading levels and all 22 labels or values through native child arrays,
+then with `typography` and `combobox`. Keep the window in front. The grouped
+run presses Kbd through AppKit, checks its heading, then presses Typography
+in the same sidebar. Both Typography runs read the four heading levels and
+all 22 labels or values through native child arrays,
 check clipped frames and reading order while scrolling, switch back to
-Button and check retained elements after removal and close. These checks
-cover in-process AppKit queries and actions. VoiceOver output is unverified.
+Button and check retained elements after removal and close. The Combobox
+run posts native click and key events and reads the focused editor’s
+filter, highlight, selection and dismissal through AppKit. These checks
+cover in-process AppKit queries and actions. Physical IME input and
+VoiceOver output are unverified.
 
 ```sh
 cargo test --locked -p components --test cli -- --ignored --nocapture

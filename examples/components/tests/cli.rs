@@ -95,8 +95,12 @@ fn headless_takes_precedence_over_the_appkit_opt_in() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a foreground macOS desktop with Metal"]
-fn appkit_catalogue_reads_grouped_and_direct_typography() {
-    for (args, route) in [(&[][..], "grouped"), (&["typography"][..], "direct")] {
+fn appkit_catalogue_reads_typography_and_edits_combobox() {
+    for (args, route) in [
+        (&[][..], "grouped"),
+        (&["typography"][..], "direct"),
+        (&["combobox"][..], "Combobox"),
+    ] {
         let output = Command::new(env!("CARGO_BIN_EXE_components"))
             .args(args)
             .env_remove("HEADLESS")

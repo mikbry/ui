@@ -6,6 +6,7 @@ use std::time::Duration;
 
 enum Stage {
     Initial,
+    Combobox(usize),
     Sidebar,
     Kbd,
     Reading,
@@ -26,7 +27,7 @@ pub(super) struct Proof {
 
 impl Proof {
     pub(super) fn new(entry: &Entry) -> Self {
-        assert!(matches!(entry.id, "button" | "typography"));
+        assert!(matches!(entry.id, "button" | "typography" | "combobox"));
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(30));
             eprintln!("Components AppKit smoke timed out");
@@ -34,7 +35,11 @@ impl Proof {
         });
         Self {
             grouped: entry.id == "button",
-            stage: Stage::Initial,
+            stage: if entry.id == "combobox" {
+                Stage::Combobox(0)
+            } else {
+                Stage::Initial
+            },
             scroll: None,
             document: Document::default(),
             button: None,
@@ -75,6 +80,64 @@ impl Proof {
             text(title, c"accessibilityLabel")
         };
         match self.stage {
+            Stage::Combobox(step) => {
+                // Check the published editor after real NSEvent dispatch. Send
+                // the click, text and navigation together to catch reordering.
+                let editor = unsafe {
+                    children(preview)
+                        .into_iter()
+                        .find(|&node| {
+                            text(node, c"accessibilityRole") == "AXComboBox"
+                                && text(node, c"accessibilityLabel") == "Project framework"
+                        })
+                        .unwrap()
+                };
+                let help = unsafe { text(editor, c"accessibilityHelp") };
+                let expanded = unsafe { send0::<Bool>(editor, c"isAccessibilityExpanded") }
+                    != Bool::from(false);
+                let focused = unsafe { send0::<Bool>(editor, c"isAccessibilityFocused") }
+                    != Bool::from(false);
+                let actual = (help.as_str(), expanded, focused);
+
+                match step {
+                    0 => {
+                        assert_eq!(actual, ("Yew", false, false));
+                        let bounds = unsafe { frame(row) };
+                        let target = unsafe { frame(editor) };
+                        window.__debug_post_click(
+                            target.x - bounds.x + target.width / 2.0,
+                            bounds.y + bounds.height - target.y - target.height / 2.0,
+                        );
+                        window.__debug_post_key(9, "v");
+                        window.__debug_post_key(125, "\u{f701}");
+                    }
+                    1 if actual == ("v · Vue", true, true) => window.__debug_post_key(36, "\r"),
+                    2 if actual == ("Vue", false, true) => {
+                        // Same hardware code as "s" below, different native text.
+                        window.__debug_post_key(1, "é");
+                    }
+                    3 if actual == ("No matching frameworks", true, true) => {
+                        window.__debug_post_key(51, "\u{7f}");
+                        window.__debug_post_key(1, "s");
+                    }
+                    4 if actual == ("s · Leptos", true, true) => {
+                        window.__debug_post_key(126, "\u{f700}")
+                    }
+                    5 if actual == ("s · Solid", true, true) => {
+                        window.__debug_post_key(53, "\u{1b}")
+                    }
+                    6 if actual == ("Vue", false, true) => window.__debug_post_key(48, "\t"),
+                    7 if actual == ("Vue", false, false) => {
+                        self.stage = Stage::Closed;
+                        window.close();
+                        return;
+                    }
+                    _ => return,
+                }
+                eprintln!("Combobox step {step} {actual:?}");
+                self.stage = Stage::Combobox(step + 1);
+                return;
+            }
             Stage::Initial => {
                 assert!(button("Typography").is_none());
                 if self.grouped {
@@ -158,7 +221,7 @@ impl Proof {
 
     pub(super) fn finish(self, window: &AppKitWindow) {
         assert!(matches!(self.stage, Stage::Closed) && window.is_closed());
-        self.button.unwrap().assert_detached();
+
         assert!(unsafe { children(window.content_view().as_raw().as_ptr()) }.is_empty());
         let route = if self.grouped { "grouped" } else { "direct" };
         let lane = if cfg!(feature = "slug") {
@@ -166,6 +229,11 @@ impl Proof {
         } else {
             "bitmap"
         };
+        let Some(button) = self.button else {
+            println!("Components AppKit Combobox {lane} passed click, filter, arrows, Enter, Backspace, Escape, Tab and teardown");
+            return;
+        };
+        button.assert_detached();
         println!("Components AppKit {route} {lane} passed 22 values, heading levels 1–4, order, clipping, AX Press, switch, click, Tab, Enter and teardown");
     }
 }

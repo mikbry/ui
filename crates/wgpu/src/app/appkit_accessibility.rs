@@ -180,6 +180,15 @@ impl<'window> AppKitAccessibility<'window> {
         self.turn(None, change, present)
     }
 
+    /// Reconcile the host's native editor with the last completed walk.
+    /// Call after each frame turn, before dispatching more native events.
+    pub fn sync_text_input(
+        &self,
+        input: &mut super::AppKitRetainedInput<'window>,
+    ) -> Result<(), mikui_core::error::MikuiError> {
+        input.sync(&self.app.borrow())
+    }
+
     /// Service a window redraw request. Revalidate and apply any queued native
     /// action, then rebuild. The presentation callback submits and presents
     /// that frame, returning false if it could not present. Accessibility
