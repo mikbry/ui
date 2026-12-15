@@ -102,6 +102,15 @@ typedef struct {
     char *active_path;
     int request;
     uint64_t target;
+    // Asynchronous teardown operations whose callbacks have not run yet.
+    int pending;
+#ifdef MIKUI_ATSPI_TESTING
+    // Per-bridge test seams and observations, compiled out of production.
+    int (*dup_fd)(int);
+    GThread *(*spawn)(GThreadFunc, gpointer);
+    gint64 hard_us, close_delay_us;
+    int *unembeds; // test-owned counter, valid after the bridge is freed
+#endif
 } Bus;
 
 static void free_node(gpointer data) {
@@ -489,12 +498,8 @@ static void own_connection(Bus *bus, GDBusConnection *connection) {
 static void dispatch_pending(Bus *bus) {
     // One iteration can dispatch every ready source of the highest priority.
     // request() enforces the single action slot even within that iteration.
-    for (int i = 0; i < POLL_ITERATIONS && !bus->request; i++) {
-        // Only teardown waits, and only for GIO's one-shot closed signal.
-        // An empty context can race the worker posting that signal.
-        gboolean wait = bus->closing && !bus->closed;
-        if (!g_main_context_iteration(bus->context, wait) && !wait) break;
-    }
+    for (int i = 0; i < POLL_ITERATIONS && !bus->request; i++)
+        if (!g_main_context_iteration(bus->context, FALSE)) break;
 }
 
 int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
@@ -506,23 +511,32 @@ int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
     return bus->request;
 }
 
-static int socket_calls; // synchronous registry calls issued; lets tests see a skipped one
 static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *reply) {
-    socket_calls++;
     return g_dbus_connection_call_sync(bus->connection, REGISTRY, ROOT,
         ATSPI_DBUS_INTERFACE_SOCKET, method, g_variant_new("((so))", unique(bus), ROOT),
         reply, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
 }
 
-// Close is synchronous on the owner thread: delivery, Unembed, close and the
-// drain are blocking calls on a transport that may have stopped reading. A
-// watchdog thread bounds the transport waits. It never touches GIO objects:
-// it owns a duplicate of the socket descriptor, so GIO closing its own
-// descriptor cannot race the watchdog or redirect its shutdown to a reused
-// number. Shutting down the shared socket makes every blocked call fail fast
-// and lets GIO observe EOF. The budget counts from the start of close; it
-// bounds transport waiting, not local teardown, so tests assert a margin.
+// Teardown runs on the bridge's private context and makes no synchronous GIO
+// call: those create a fresh main context (an eventfd or pipe) per call, and
+// GLib aborts when that cannot be allocated, which is exactly when descriptors
+// are scarce. Delivery, Unembed and close are asynchronous operations whose
+// callbacks run on the private context and only decrement `pending`.
+//
+// A watchdog thread bounds the transport waits. Its state lives on the owner's
+// stack and the thread is always joined before close returns. It never touches
+// a GIO object: it owns a duplicate of the descriptor, so GIO closing its own
+// descriptor cannot race it or redirect the shutdown to a reused number.
+// Shutting down the shared socket makes every pending operation complete with
+// an error and lets GIO observe EOF. The budget bounds transport waiting, not
+// local teardown.
+//
+// If the owner's hard deadline passes with completions still outstanding, the
+// whole bridge is handed to a detached reaper thread that keeps iterating the
+// private context until every completion and the closed signal have arrived,
+// then releases it. Nothing is freed while a callback can still run.
 #define CLOSE_BUDGET_US (500 * 1000)
+#define CLOSE_HARD_US (3 * 1000 * 1000)
 
 typedef struct {
     GMutex lock;
@@ -543,77 +557,44 @@ static gpointer watchdog_main(gpointer data) {
     return NULL;
 }
 
-static int duplicate_descriptor(int fd) { return fcntl(fd, F_DUPFD_CLOEXEC, 3); }
-// Replaced by tests to inject a duplication failure (EMFILE) without touching
-// the process's real descriptor limits.
-static int (*dup_descriptor)(int) = duplicate_descriptor;
-
-static GThread *spawn_watchdog(gpointer data) {
-    return g_thread_try_new("mikui-atspi-close", watchdog_main, data, NULL);
+static int duplicate_fd(Bus *bus, int fd) {
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->dup_fd) return bus->dup_fd(fd);
+#endif
+    (void)bus;
+    return fcntl(fd, F_DUPFD_CLOEXEC, 3);
 }
-// Replaced by tests to inject thread creation failure.
-static GThread *(*start_thread)(gpointer) = spawn_watchdog;
 
-static Watchdog *watchdog_start(GDBusConnection *connection) {
-    GIOStream *stream = connection ? g_dbus_connection_get_stream(connection) : NULL;
-    if (!G_IS_SOCKET_CONNECTION(stream)) return NULL;
+static GThread *spawn_thread(Bus *bus, GThreadFunc function, gpointer data) {
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->spawn) return bus->spawn(function, data);
+#endif
+    (void)bus;
+    return g_thread_try_new("mikui-atspi-close", function, data, NULL);
+}
+
+static gboolean watchdog_start(Bus *bus, Watchdog *dog) {
+    GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
+    if (!G_IS_SOCKET_CONNECTION(stream)) return FALSE;
     int fd = g_socket_get_fd(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)));
-    int own = fd >= 0 ? dup_descriptor(fd) : -1;
-    if (own < 0) return NULL;
-    Watchdog *dog = g_new0(Watchdog, 1);
+    int own = fd >= 0 ? duplicate_fd(bus, fd) : -1;
+    if (own < 0) return FALSE;
+    memset(dog, 0, sizeof *dog);
     g_mutex_init(&dog->lock);
     g_cond_init(&dog->cond);
     dog->fd = own;
     dog->end = g_get_monotonic_time() + CLOSE_BUDGET_US;
-    dog->thread = start_thread(dog);
+    dog->thread = spawn_thread(bus, watchdog_main, dog);
     if (!dog->thread) {
-        close(dog->fd);
+        close(own);
         g_mutex_clear(&dog->lock);
         g_cond_clear(&dog->cond);
-        g_free(dog);
-        return NULL;
+        return FALSE;
     }
-    return dog;
-}
-
-// No watchdog could be set up (for example descriptor exhaustion). Nothing is
-// left that could bound a flush, so abandon delivery and cut the transport now,
-// on the owner thread that is also the one that closes it, so every later
-// blocking call fails fast. The deactivation may be lost; teardown is not.
-static void abandon_transport(Bus *bus) {
-    GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
-    if (G_IS_SOCKET_CONNECTION(stream))
-        g_socket_shutdown(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)),
-                          TRUE, TRUE, NULL);
-}
-
-static void close_done(GObject *source, GAsyncResult *result, gpointer data) {
-    gboolean *done = data;
-    g_dbus_connection_close_finish(G_DBUS_CONNECTION(source), result, NULL);
-    *done = TRUE;
-    g_rc_box_release(done);
-}
-
-// Close without any synchronous GIO call: those create a fresh main context
-// (an eventfd or pipe) per call, and GLib aborts if that cannot be allocated.
-// The transport is already cut, so the close completes on the existing private
-// context. The callback holds its own reference to its flag, so a late
-// completion never touches freed state.
-static void close_on_context(Bus *bus) {
-    gboolean *done = g_rc_box_new0(gboolean);
-    g_main_context_push_thread_default(bus->context);
-    g_rc_box_acquire(done);
-    g_dbus_connection_close(bus->connection, NULL, close_done, done);
-    gint64 end = g_get_monotonic_time() + 250 * 1000;
-    while (!*done && g_get_monotonic_time() < end) {
-        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
-    }
-    g_main_context_pop_thread_default(bus->context);
-    g_rc_box_release(done);
+    return TRUE;
 }
 
 static void watchdog_stop(Watchdog *dog) {
-    if (!dog) return;
     g_mutex_lock(&dog->lock);
     dog->done = TRUE;
     g_cond_signal(&dog->cond);
@@ -622,46 +603,75 @@ static void watchdog_stop(Watchdog *dog) {
     close(dog->fd);
     g_mutex_clear(&dog->lock);
     g_cond_clear(&dog->cond);
-    g_free(dog);
 }
 
-void mikui_atspi_close(Bus *bus) {
-    Watchdog *dog = watchdog_start(bus->connection);
-    if (!dog) abandon_transport(bus);
-    // Use the retained path: a withdrawn tree has no frame left to look up.
-    if (dog && bus->announced_active && bus->active_path && bus->connection) {
-        set_active(bus, bus->active_path, FALSE);
-        // GIO queues signals and drops them on close, so try to deliver them first.
-        g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+// Cut the transport from the owner thread, which is also the only one that
+// closes it. Used when no watchdog could be set up, and at the hard deadline.
+static void abandon_transport(Bus *bus) {
+    GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
+    if (G_IS_SOCKET_CONNECTION(stream))
+        g_socket_shutdown(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)),
+                          TRUE, TRUE, NULL);
+}
+
+static void flush_done(GObject *source, GAsyncResult *result, gpointer data) {
+    Bus *bus = data;
+    g_dbus_connection_flush_finish(G_DBUS_CONNECTION(source), result, NULL);
+    bus->pending--;
+}
+
+static void unembed_done(GObject *source, GAsyncResult *result, gpointer data) {
+    Bus *bus = data;
+    g_autoptr(GVariant) reply =
+        g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+    bus->pending--;
+}
+
+#ifdef MIKUI_ATSPI_TESTING
+static gboolean delayed_close_done(gpointer data) {
+    Bus *bus = data;
+    bus->pending--;
+    return G_SOURCE_REMOVE;
+}
+#endif
+
+static void close_done(GObject *source, GAsyncResult *result, gpointer data) {
+    Bus *bus = data;
+    g_dbus_connection_close_finish(G_DBUS_CONNECTION(source), result, NULL);
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->close_delay_us) { // Complete late, as a loaded GIO worker might.
+        GSource *late = g_timeout_source_new(bus->close_delay_us / 1000);
+        g_source_set_callback(late, delayed_close_done, bus, NULL);
+        g_source_attach(late, bus->context);
+        g_source_unref(late);
+        return;
     }
-    bus->closing = TRUE;
-    bus->accept = FALSE;
-    bus->request = 0;
-    if (bus->cache_registration)
-        g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
-    if (bus->registration)
-        g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
-    // Without a watchdog the transport is already cut: skip the synchronous
-    // Unembed (its reply cannot arrive) and the synchronous close.
-    if (bus->desktop && dog) {
-        g_autoptr(GVariant) result = socket_call(bus, "Unembed", G_VARIANT_TYPE_UNIT);
+#endif
+    bus->pending--;
+}
+
+static gboolean idle(Bus *bus) { return bus->pending == 0; }
+static gboolean closed_and_idle(Bus *bus) { return bus->pending == 0 && bus->closed; }
+
+static gboolean wait_for(Bus *bus, gboolean (*done)(Bus *), gint64 deadline) {
+    while (!done(bus)) {
+        if (g_get_monotonic_time() >= deadline) return FALSE;
+        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
     }
+    return TRUE;
+}
+
+// Release everything. Only called once no callback can run any more.
+static void finish_teardown(Bus *bus) {
     if (bus->connection) {
-        if (dog)
-            g_dbus_connection_close_sync(bus->connection, NULL, NULL);
-        else
-            close_on_context(bus);
         g_clear_object(&bus->registry);
-        // close_sync finishes transport shutdown on a different context.
-        // The queued closed signal still owns the connection, which in turn
-        // owns our context. With ingress cut off, dispatch the remaining
-        // subtree lookups and their deferred calls, then release backing data.
-        // Cap the drain even if a source keeps returning G_SOURCE_CONTINUE.
+        // The queued closed signal still owns the connection, which in turn owns
+        // our context. With ingress cut off, dispatch the remaining subtree
+        // lookups and their deferred calls, then release backing data.
         dispatch_pending(bus);
         g_signal_handlers_disconnect_by_data(bus->connection, bus);
         g_object_unref(bus->connection);
     }
-    watchdog_stop(dog);
     g_main_context_unref(bus->context);
     g_clear_pointer(&bus->desktop, g_variant_unref);
     g_clear_pointer(&bus->info, g_dbus_node_info_unref);
@@ -670,6 +680,72 @@ void mikui_atspi_close(Bus *bus) {
     g_free(bus->active_path);
     g_free(bus->title);
     g_free(bus);
+}
+
+static gpointer reap(gpointer data) {
+    Bus *bus = data;
+    while (!closed_and_idle(bus))
+        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+    finish_teardown(bus);
+    return NULL;
+}
+
+void mikui_atspi_close(Bus *bus) {
+    Watchdog dog;
+    gboolean bounded = watchdog_start(bus, &dog);
+    gint64 hard = g_get_monotonic_time() + CLOSE_HARD_US;
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->hard_us) hard = g_get_monotonic_time() + bus->hard_us;
+#endif
+    if (!bounded) abandon_transport(bus); // nothing could bound a wait: skip delivery
+    g_main_context_push_thread_default(bus->context);
+    gboolean live = TRUE;
+    // Use the retained path: a withdrawn tree has no frame left to look up.
+    if (bounded && bus->announced_active && bus->active_path && bus->connection) {
+        set_active(bus, bus->active_path, FALSE);
+        // GIO queues signals and drops them on close, so try to deliver them first.
+        bus->pending++;
+        g_dbus_connection_flush(bus->connection, NULL, flush_done, bus);
+        live = wait_for(bus, idle, hard);
+    }
+    bus->closing = TRUE;
+    bus->accept = FALSE;
+    bus->request = 0;
+    if (bus->cache_registration)
+        g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
+    if (bus->registration)
+        g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
+    // Without a watchdog the transport is already cut and no reply can arrive.
+    if (bounded && live && bus->desktop && bus->connection) {
+#ifdef MIKUI_ATSPI_TESTING
+        if (bus->unembeds) ++*bus->unembeds;
+#endif
+        bus->pending++;
+        g_dbus_connection_call(bus->connection, REGISTRY, ROOT, ATSPI_DBUS_INTERFACE_SOCKET,
+            "Unembed", g_variant_new("((so))", unique(bus), ROOT), G_VARIANT_TYPE_UNIT,
+            G_DBUS_CALL_FLAGS_NONE, 2000, NULL, unembed_done, bus);
+        live = wait_for(bus, idle, hard);
+    }
+    if (bus->connection) {
+        if (!live) abandon_transport(bus); // let the reaper's wait end
+        bus->pending++;
+        g_dbus_connection_close(bus->connection, NULL, close_done, bus);
+        if (live) live = wait_for(bus, closed_and_idle, hard);
+    }
+    g_main_context_pop_thread_default(bus->context);
+    if (bounded) {
+        if (!live) shutdown(dog.fd, SHUT_RDWR);
+        watchdog_stop(&dog);
+    }
+    if (live) {
+        finish_teardown(bus);
+        return;
+    }
+    // Completions are still outstanding past the hard deadline. Keep the bridge
+    // alive for a reaper; if even a thread cannot be created, leak it rather
+    // than free state a late callback would touch.
+    GThread *reaper = spawn_thread(bus, reap, bus);
+    if (reaper) g_thread_unref(reaper);
 }
 
 static GDBusConnection *connect_bus(GMainContext *context) {

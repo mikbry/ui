@@ -1,7 +1,11 @@
 #define _GNU_SOURCE
+#define MIKUI_ATSPI_TESTING 1 // per-bridge seams; never defined in production
+#include <dirent.h>
+#include <sys/resource.h>
 // Standalone so the descriptor count belongs to this test process. Exercise
 // the production callbacks without exporting a test ABI or needing a display.
 #include <errno.h>
+#include <fcntl.h>
 #include "bridge.c"
 #include <sys/socket.h>
 #include <unistd.h>
@@ -188,8 +192,11 @@ static void registry_assignment(void) {
     ready(bus, repeat, &iterations);
     int before = g_atomic_int_get(&finalized);
     g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
+    gint64 started = g_get_monotonic_time();
     mikui_atspi_close(bus);
-    g_assert_cmpint(iterations, <=, 32);
+    // A source that never stops must not keep close from finishing: the waits
+    // end on completions and the final drain is capped (see dispatch-limits).
+    g_assert_cmpint(g_get_monotonic_time() - started, <, 1500 * 1000);
     for (int i = 0; i < 400 && g_atomic_int_get(&finalized) != before + 1; i++)
         g_usleep(5000);
     g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
@@ -379,11 +386,26 @@ static void first_publication(void) {
 // whole close shares one budget, and the connection must still be finalized.
 typedef struct { int fd; volatile gint unembed; } Drain;
 
-static GThread *failing_thread(gpointer data) { return NULL; }
-
 static int failing_dup(int fd) {
     errno = EMFILE;
     return -1;
+}
+
+static GThread *failing_spawn(GThreadFunc function, gpointer data) { return NULL; }
+
+// The duplicate takes the last descriptor this process may open.
+static int exhausting_dup(int fd) {
+    int own = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    while (open("/dev/null", O_RDONLY | O_CLOEXEC) >= 0) {}
+    return own;
+}
+
+static int open_descriptors(void) {
+    int count = 0;
+    DIR *dir = opendir("/proc/self/fd");
+    while (dir && readdir(dir)) count++;
+    if (dir) closedir(dir);
+    return count;
 }
 
 // Reads everything the bridge sends and records when Unembed arrives, but
@@ -401,9 +423,10 @@ static gpointer drain_peer(gpointer data) {
     return NULL;
 }
 
-static void stalled_close_case(gboolean registered, gboolean draining, int no_watchdog) {
-    if (no_watchdog == 1) dup_descriptor = failing_dup;
-    if (no_watchdog == 2) start_thread = failing_thread;
+enum { NO_FAULT, DUP_FAILS, THREAD_FAILS, LAST_FD, LATE_CLOSE };
+
+static void stalled_close_case(gboolean registered, gboolean draining, int fault) {
+    int baseline = open_descriptors();
     int pair[2];
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
     int small = 4096;
@@ -412,6 +435,15 @@ static void stalled_close_case(gboolean registered, gboolean draining, int no_wa
     GSocketConnection *stream = g_socket_connection_factory_create_connection(socket);
     g_object_unref(socket);
     Bus *bus = g_new0(Bus, 1);
+    int unembeds = 0;
+    bus->unembeds = &unembeds;
+    if (fault == DUP_FAILS) bus->dup_fd = failing_dup;
+    if (fault == THREAD_FAILS) bus->spawn = failing_spawn;
+    if (fault == LAST_FD) bus->dup_fd = exhausting_dup;
+    if (fault == LATE_CLOSE) { // owner gives up at 100 ms; the callback lands at 400 ms
+        bus->hard_us = 100 * 1000;
+        bus->close_delay_us = 400 * 1000;
+    }
     bus->title = g_strdup("Test");
     bus->context = g_main_context_new();
     g_main_context_push_thread_default(bus->context);
@@ -452,37 +484,58 @@ static void stalled_close_case(gboolean registered, gboolean draining, int no_wa
             g_variant_new("(siiva{sv})", "accessible-name", 0, 0, g_variant_new_string(big), NULL),
             NULL);
     alarm(30); // A regression hangs here; fail the process instead of the suite.
-    int calls = socket_calls;
     gint64 start = g_get_monotonic_time();
-    mikui_atspi_close(bus);
+    mikui_atspi_close(bus); // bus is released by close or, if late, by its reaper
     gint64 elapsed = g_get_monotonic_time() - start;
     alarm(0);
-    // A skipped Unembed must not even be attempted: the attempt allocates a context.
-    if (registered) g_assert_cmpint(socket_calls - calls, ==, no_watchdog ? 0 : 1);
-    dup_descriptor = duplicate_descriptor;
-    start_thread = spawn_watchdog;
-    if (no_watchdog) g_assert_cmpint(elapsed, <, 400 * 1000); // no wait at all
-    // The watchdog cuts the wait at 500 ms after close begins. Teardown around
-    // it is local, so allow a margin; Unembed's own timeout is 2 s.
+    gboolean unbounded = fault == DUP_FAILS || fault == THREAD_FAILS;
+    // A skipped Unembed must not even be attempted.
+    if (registered) g_assert_cmpint(unembeds, ==, unbounded ? 0 : 1);
+    if (unbounded) g_assert_cmpint(elapsed, <, 400 * 1000); // no wait at all
+    // The watchdog cuts the wait 500 ms after close begins; allow a margin.
     g_assert_cmpint(elapsed, <, 1500 * 1000);
-    if (draining && !no_watchdog) g_assert_cmpint(elapsed, >=, 400 * 1000); // waited for the reply
-    for (int i = 0; i < 400 && g_atomic_int_get(&finalized) != before + 1; i++)
+    if (draining && fault == NO_FAULT) g_assert_cmpint(elapsed, >=, 400 * 1000);
+    if (fault == LATE_CLOSE) g_assert_cmpint(elapsed, <, 400 * 1000); // returned before the callback
+    // After a late completion the reaper, not the owner, releases the bridge.
+    for (int i = 0; i < 800 && g_atomic_int_get(&finalized) != before + 1; i++)
         g_usleep(5000);
     g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
     if (peer) {
-        g_thread_join(peer); // EOF after the watchdog's shutdown ends the reader
-        // Without a watchdog the synchronous Unembed is skipped entirely.
-        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, no_watchdog ? 0 : 1);
+        g_thread_join(peer); // EOF after the shutdown ends the reader
+        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, unbounded ? 0 : 1);
     }
     close(pair[1]);
+    if (fault != LAST_FD) {
+        for (int i = 0; i < 400 && open_descriptors() != baseline; i++) g_usleep(5000);
+        g_assert_cmpint(open_descriptors(), ==, baseline); // no stranded wakeup or socket
+    }
 }
 
-static void stalled_close(void) { stalled_close_case(FALSE, FALSE, FALSE); }
-static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE, FALSE); }
-static void no_watchdog_close(void) { stalled_close_case(TRUE, FALSE, 1); }
-static void no_watchdog_skips_unembed(void) { stalled_close_case(TRUE, TRUE, 1); }
-static void no_thread_close(void) { stalled_close_case(TRUE, TRUE, 2); }
-static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE, FALSE); }
+static void stalled_close(void) { stalled_close_case(FALSE, FALSE, NO_FAULT); }
+static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE, NO_FAULT); }
+static void no_watchdog_close(void) { stalled_close_case(TRUE, FALSE, DUP_FAILS); }
+static void no_watchdog_skips_unembed(void) { stalled_close_case(TRUE, TRUE, DUP_FAILS); }
+static void no_thread_close(void) { stalled_close_case(TRUE, TRUE, THREAD_FAILS); }
+static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE, NO_FAULT); }
+static void late_close_callback(void) { stalled_close_case(TRUE, TRUE, LATE_CLOSE); }
+
+// Runs in a fresh process with its own descriptor limit, so exhausting the
+// table cannot affect the suite or the host: the watchdog's duplicate takes the
+// last descriptor, then every remaining open fails. Any synchronous GLib call
+// that needs a new main context would abort this process.
+static void last_descriptor_close(void) {
+    if (g_test_subprocess()) {
+        struct rlimit limit;
+        g_assert_cmpint(getrlimit(RLIMIT_NOFILE, &limit), ==, 0);
+        g_assert_cmpint(open_descriptors(), <, 128);
+        limit.rlim_cur = 128;
+        g_assert_cmpint(setrlimit(RLIMIT_NOFILE, &limit), ==, 0);
+        stalled_close_case(TRUE, TRUE, LAST_FD);
+        return;
+    }
+    g_test_trap_subprocess(NULL, 0, 0);
+    g_test_trap_assert_passed();
+}
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
@@ -499,5 +552,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/no-watchdog-close", no_watchdog_close);
     g_test_add_func("/atspi/no-watchdog-skips-unembed", no_watchdog_skips_unembed);
     g_test_add_func("/atspi/no-thread-close", no_thread_close);
+    g_test_add_func("/atspi/late-close-callback", late_close_callback);
+    g_test_add_func("/atspi/last-descriptor-close", last_descriptor_close);
     return g_test_run();
 }
