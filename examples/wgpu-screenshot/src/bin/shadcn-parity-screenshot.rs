@@ -362,9 +362,9 @@ mod component {
                     .collect::<Vec<_>>()
                     .join(",");
                 captures.push(format!(
-                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":\"ltr\",\"backend\":\"native-wgpu\",\"textLane\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
+                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":\"ltr\",\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
                     json_str(&file), json_str(theme_name), width as u32, height as u32,
-                    json_str(lane), json_str(font), json_str(&info.name),
+                    json_str(lane), json_str(if cfg!(debug_assertions) { "dev" } else { "release" }), json_str(font), json_str(&info.name),
                     json_str(&format!("{:?}", info.backend)),
                     json_str(&format!("{:?}", info.device_type)), layout
                 ));
