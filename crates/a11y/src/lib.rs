@@ -438,6 +438,7 @@ fn resolve_aria_attributes(
         // explicit `role="text"` is non-standard ARIA.
         AccessRole::StaticText => None,
         AccessRole::Heading(_) => Some("heading"),
+        AccessRole::Status => Some("status"),
         AccessRole::Button => Some("button"),
         AccessRole::Checkbox(_) => Some("checkbox"),
         AccessRole::ProgressBar => Some("progressbar"),
