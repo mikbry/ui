@@ -1,4 +1,4 @@
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 
 use std::cell::Cell;
 use std::rc::Rc;
