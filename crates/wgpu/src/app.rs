@@ -2411,19 +2411,8 @@ impl WgpuApp {
                 code,
                 pressed,
                 repeat,
-            } if !pressed || !snapshot.modifiers().command() => {
-                use winit::platform::scancode::PhysicalKeyExtScancode;
-                let modifiers = snapshot.modifiers();
-                // Control and Option combinations belong to the native input context.
-                const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
-                if !pressed || modifiers.bits() & CONTROL_OR_OPTION == 0 {
-                    self.appkit_key(
-                        PhysicalKey::from_scancode(code.into()),
-                        pressed,
-                        repeat,
-                        modifiers.shift(),
-                    );
-                }
+            } => {
+                self.appkit_key_event(snapshot, code, pressed, repeat);
                 return;
             }
             _ => return,
@@ -3622,7 +3611,14 @@ impl WgpuApp {
             .flatten()
             .collect();
         }
-        let walked: HashSet<NodeId> = self.layouts.iter().map(|layout| layout.node).collect();
+        // Use the allocated box before clipping. A Slider below the viewport
+        // still needs a Tab stop so scroll_into_view can reveal it.
+        let walked: HashSet<NodeId> = self
+            .layouts
+            .iter()
+            .filter(|layout| Self::has_focus_bounds(tree, layout))
+            .map(|layout| layout.node)
+            .collect();
 
         fn visit(
             tree: &mikui_runtime::AppTree,
@@ -4169,6 +4165,14 @@ impl WgpuApp {
         true
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_focus_bounds(tree: &mikui_runtime::AppTree, layout: &NodeLayout) -> bool {
+        let size = layout.rect.size;
+        (size.width > 0.0 && size.height > 0.0 && size.width.is_finite() && size.height.is_finite())
+            || !matches!(tree.get(layout.node).map(|node| &node.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "slider")
+    }
+
     // Windowed layout and Tab probing can retire a row after the pre-walk
     // checks. Only drop dead targets, after releasing the mutable tree borrow.
     // A clipped or temporarily retained row can still own a live composition.
@@ -4176,7 +4180,17 @@ impl WgpuApp {
     fn clear_retired_focus(&mut self) -> bool {
         let Some(core) = &self.core else { return false };
         let retired = |id| core.borrow().tree().get(id).is_none();
-        let focus_retired = self.focused_node.is_some_and(retired);
+        let focus_retired = self.focused_node.is_some_and(|id| {
+            let core = core.borrow();
+            let tree = core.tree();
+            tree.get(id).is_none_or(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "slider")
+                    && !self
+                        .layouts
+                        .iter()
+                        .any(|layout| layout.node == id && Self::has_focus_bounds(tree, layout))
+            })
+        });
         if self
             .pending_ime_target
             .unwrap_or(self.ime_target)

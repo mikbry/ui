@@ -443,14 +443,16 @@ node examples/dialog-dom/check.mjs --typography
 
 On an unlocked macOS desktop, run both text paths separately. Each test
 launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
-then with `typography` and `combobox`. Keep the window in front. The grouped
+then with `typography`, `combobox` and `slider`. Keep the window in front. The grouped
 run presses Kbd through AppKit, checks its heading, then presses Typography
 in the same sidebar. Both Typography runs read the four heading levels and
 all 22 labels or values through native child arrays,
 check clipped frames and reading order while scrolling, switch back to
 Button and check retained elements after removal and close. The Combobox
 run posts native click and key events and reads the focused editor’s
-filter, highlight, selection and dismissal through AppKit. These checks
+filter, highlight, selection and dismissal through AppKit. The Slider run
+checks Tab focus, a repeated arrow key, the exposed numeric range and
+value, disabled behavior, AX focus requests and route retirement. These checks
 cover in-process AppKit queries and actions. Physical IME input and
 VoiceOver output are unverified.
 

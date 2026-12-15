@@ -397,12 +397,16 @@ preview with the owned AppKit accessibility bridge. Scroll the sidebar to
 MIKUI_APPKIT=1 cargo run --locked -p components
 MIKUI_APPKIT=1 cargo run --locked -p components -- typography
 MIKUI_APPKIT=1 cargo run --locked -p components -- combobox
+MIKUI_APPKIT=1 cargo run --locked -p components -- slider
 ```
 
 The opt-in host supports sidebar clicks, Tab and Enter or Space, scrolling
 and native accessibility actions. In Combobox, type to filter, move with
 Up or Down, confirm with Enter, or dismiss with Escape. Marked text stays
-in the editor until committed. The default window still uses winit.
+in the editor until committed. Tab to the enabled Slider and hold an arrow
+key to change its value. AppKit exposes each visible Slider’s bounds, range,
+current value and focus. The enabled Slider accepts AX focus requests.
+The default window still uses winit.
 See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
 for the foreground macOS tests.
 

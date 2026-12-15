@@ -299,6 +299,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) combobox_geometry: bool,
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
+    pub(crate) slider_geometry: bool,
     pub(crate) progress_geometry: bool,
     pub(crate) spinner_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
@@ -318,6 +319,7 @@ impl WgpuRendererRegistry {
             combobox_geometry: false,
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
+            slider_geometry: false,
             progress_geometry: false,
             spinner_geometry: false,
             #[cfg(test)]
@@ -380,6 +382,9 @@ impl WgpuRendererRegistry {
 
         let type_name = component.type_name().to_string();
         match type_name.as_str() {
+            "slider" => {
+                self.slider_geometry = TypeId::of::<T>() == TypeId::of::<builtins::SliderRenderer>()
+            }
             "progress" => {
                 self.progress_geometry = TypeId::of::<T>()
                     == TypeId::of::<crate::components::progress_bar::ProgressRenderer>()

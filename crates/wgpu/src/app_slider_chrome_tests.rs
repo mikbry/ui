@@ -460,6 +460,44 @@ fn appkit_adjusts_only_the_focused_slider_on_key_down() {
 }
 
 #[test]
+fn slider_tab_skips_empty_allocations_but_reveals_clipped_tracks() {
+    use mikui_core::components::ScrollArea;
+    let core = Mikui::new().child(
+        ScrollArea::new().class("h-12").child(
+            View::new()
+                .class("flex flex-col")
+                .child(Slider::new().class("w-0"))
+                .child(Slider::new().class("h-0"))
+                .child(View::new().class("h-32 shrink-0"))
+                .child(Slider::new().class("w-32")),
+        ),
+    );
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    let order = app.focus_order();
+    let [area, slider] = order[..] else {
+        panic!("unexpected stops {order:?}")
+    };
+    assert!(!app.hit_tests.iter().any(|hit| hit.node == slider));
+    assert!(app.apply_tab_press(false));
+    assert_eq!(app.focused_node(), Some(area));
+    assert!(app.apply_tab_press(false));
+    assert_eq!(app.focused_node(), Some(slider));
+    app.rebuild_scene_from_tree();
+    assert!(app.scroll_offsets[&area] > 0.);
+    assert!(app.hit_tests.iter().any(|hit| hit.node == slider));
+    app.core()
+        .unwrap()
+        .borrow_mut()
+        .tree_mut()
+        .set_class(slider, "w-0")
+        .unwrap();
+    assert!(app.update_frame());
+    assert_eq!(app.focused_node(), None);
+    assert_eq!(app.focus_order(), [area]);
+}
+
+#[test]
 fn slider_navigation_consumes_repeats_and_endpoints_without_activating_or_scrolling() {
     use mikui_core::components::{ScrollArea, TextField};
     use winit::keyboard::{KeyCode::*, PhysicalKey::Code};
@@ -491,6 +529,8 @@ fn slider_navigation_consumes_repeats_and_endpoints_without_activating_or_scroll
         (PageDown, 0.0),
         (End, 31.0),
         (ArrowUp, 31.0),
+        (ArrowLeft, 30.0),
+        (ArrowLeft, 27.0),
     ] {
         assert!(app.apply_slider_key(Code(key)));
         assert_eq!(slider_props(&app, id)["value"], value);

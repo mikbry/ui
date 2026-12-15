@@ -25,6 +25,7 @@ extern "C" {
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityTextFieldRole: Id;
     static NSAccessibilityProgressIndicatorRole: Id;
+    static NSAccessibilitySliderRole: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -75,6 +76,9 @@ pub enum AccessibilityValue {
     Heading(u8),
     /// A named, read-only static text leaf with a zero minimum.
     Progress { value: f64, max: f64 },
+    /// A non-pressable static text leaf published as an AXSlider. The
+    /// retained owner supplies the range and handles keyboard adjustments.
+    Slider { min: f64, value: f64, max: f64 },
     /// A progress indicator with no numeric attributes.
     IndeterminateProgress,
     /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
@@ -96,6 +100,18 @@ impl PartialEq for AccessibilityValue {
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
                 equal(*a, *b) && equal(*m, *n)
             }
+            (
+                Self::Slider {
+                    min: l,
+                    value: a,
+                    max: m,
+                },
+                Self::Slider {
+                    min: r,
+                    value: b,
+                    max: n,
+                },
+            ) => equal(*l, *r) && equal(*a, *b) && equal(*m, *n),
             (Self::IndeterminateProgress, Self::IndeterminateProgress)
             | (Self::Combobox, Self::Combobox) => true,
             _ => false,
@@ -117,6 +133,16 @@ impl AccessibilityValue {
                     && !node.focusable
                     && !node.pressable
                     && (1..=6).contains(level)
+            }
+            Self::Slider { min, value, max } => {
+                node.role == AccessibilityRole::StaticText
+                    && !node.pressable
+                    && !bars.contains(&node.id)
+                    && popup != Some(node.id)
+                    && min.is_finite()
+                    && max.is_finite()
+                    && min < max
+                    && (*min..=*max).contains(value)
             }
             Self::Progress { value, max }
                 if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
@@ -871,6 +897,11 @@ impl<'window> AccessibilityAttachment<'window> {
                     {
                         NSAccessibilityTextFieldRole
                     }
+                    AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::Slider { .. })) =>
+                    {
+                        NSAccessibilitySliderRole
+                    }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
                     AccessibilityRole::Button if value.is_some() => NSAccessibilityCheckBoxRole,
                     AccessibilityRole::Disclosure { .. } if value.is_some() => {
@@ -897,6 +928,7 @@ impl<'window> AccessibilityAttachment<'window> {
                     )),
                     Some(
                         AccessibilityValue::Combobox
+                        | AccessibilityValue::Slider { .. }
                         | AccessibilityValue::Progress { .. }
                         | AccessibilityValue::IndeterminateProgress,
                     )
@@ -905,11 +937,18 @@ impl<'window> AccessibilityAttachment<'window> {
                 if let Some(value) = ax_value {
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
                 }
-                if let Some(AccessibilityValue::Progress { value, max }) = value {
+                let range = match value {
+                    Some(AccessibilityValue::Progress { value, max }) => Some((0., *value, *max)),
+                    Some(AccessibilityValue::Slider { min, value, max }) => {
+                        Some((*min, *value, *max))
+                    }
+                    _ => None,
+                };
+                if let Some((min, value, max)) = range {
                     for (setter, number) in [
-                        ("setAccessibilityMinValue:", 0.0),
-                        ("setAccessibilityMaxValue:", *max),
-                        ("setAccessibilityValue:", *value),
+                        ("setAccessibilityMinValue:", min),
+                        ("setAccessibilityMaxValue:", max),
+                        ("setAccessibilityValue:", value),
                     ] {
                         let number: Id = send1(class("NSNumber"), sel("numberWithDouble:"), number);
                         send1::<_, ()>(object, sel(setter), number);

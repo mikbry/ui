@@ -7,6 +7,7 @@ use std::time::Duration;
 enum Stage {
     Initial,
     Combobox(usize),
+    Slider(usize),
     Sidebar,
     Kbd,
     Item,
@@ -24,11 +25,15 @@ pub(super) struct Proof {
     scroll: Option<(usize, f32)>,
     document: Document,
     button: Option<Retained>,
+    sliders: Option<[Retained; 2]>,
 }
 
 impl Proof {
     pub(super) fn new(entry: &Entry) -> Self {
-        assert!(matches!(entry.id, "button" | "typography" | "combobox"));
+        assert!(matches!(
+            entry.id,
+            "button" | "typography" | "combobox" | "slider"
+        ));
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(30));
             eprintln!("Components AppKit smoke timed out");
@@ -36,7 +41,10 @@ impl Proof {
         });
         Self {
             grouped: entry.id == "button",
-            stage: if entry.id == "combobox" {
+            sliders: None,
+            stage: if entry.id == "slider" {
+                Stage::Slider(0)
+            } else if entry.id == "combobox" {
                 Stage::Combobox(0)
             } else {
                 Stage::Initial
@@ -85,6 +93,105 @@ impl Proof {
             text(title, c"accessibilityLabel")
         };
         match self.stage {
+            Stage::Slider(step) => {
+                use super::ax::{sel_registerName, send1};
+                let focus = |id| unsafe {
+                    send1::<_, ()>(id, c"setAccessibilityFocused:", Bool::from(true))
+                };
+                let focused = |id| unsafe {
+                    send0::<Bool>(id, c"isAccessibilityFocused") != Bool::from(false)
+                };
+                if step == 7 {
+                    assert_eq!(heading(), "Toast");
+                    for slider in self.sliders.as_ref().unwrap() {
+                        slider.assert_detached();
+                        for selector in [
+                            c"accessibilityValue",
+                            c"accessibilityMinValue",
+                            c"accessibilityMaxValue",
+                        ] {
+                            assert!(unsafe { send0::<Id>(slider.0, selector) }.is_null());
+                        }
+                    }
+
+                    self.stage = Stage::Closed;
+                    window.close();
+                    return;
+                }
+                let mut leaves = Vec::new();
+                collect_sliders(preview, &mut leaves);
+                let [slider, disabled] = leaves[..] else {
+                    panic!("expected two AXSliders")
+                };
+                if let Some(pair) = &self.sliders {
+                    assert_eq!([pair[0].0, pair[1].0], [slider, disabled]);
+                } else {
+                    self.sliders =
+                        Some(unsafe { [Retained::new(slider), Retained::new(disabled)] });
+                }
+                let number = |id, selector| unsafe {
+                    let n: Id = send0(id, selector);
+                    assert!(!n.is_null());
+                    send0::<f64>(n, c"doubleValue")
+                };
+                for (id, enabled) in [(slider, true), (disabled, false)] {
+                    let bounds = unsafe { frame(id) };
+                    assert!(bounds.width > 0. && bounds.height > 0.);
+                    assert_eq!(number(id, c"accessibilityMinValue"), 0.);
+                    assert_eq!(number(id, c"accessibilityMaxValue"), 100.);
+                    assert!(!press(id));
+                    unsafe {
+                        assert_eq!(
+                            send0::<Bool>(id, c"isAccessibilityEnabled"),
+                            Bool::from(enabled)
+                        );
+                        assert_eq!(
+                            send1::<_, Bool>(
+                                id,
+                                c"isAccessibilitySelectorAllowed:",
+                                sel_registerName(c"setAccessibilityFocused:".as_ptr())
+                            ),
+                            Bool::from(enabled)
+                        );
+                    }
+                }
+                assert!(!focused(disabled));
+                assert_eq!(number(disabled, c"accessibilityValue"), 30.);
+                let value = number(slider, c"accessibilityValue");
+                match step {
+                    0 => {
+                        assert!(!focused(slider));
+                        assert_eq!(value, 60.);
+                        self.scroll = Some((0, 10_000.));
+                    }
+                    1 => focus(button("Toast").unwrap()),
+                    2 if focused(button("Toast").unwrap()) => {
+                        // Cross the preview scroll stop into the first thumb.
+                        window.__debug_post_key(48, "\t");
+                        window.__debug_post_key(48, "\t");
+                    }
+                    3 if focused(slider) && value == 60. => {
+                        window.__debug_post_held_key(124, "\u{f703}", 3);
+                    }
+                    4 if focused(slider) && value == 64. => {
+                        window.__debug_post_key(48, "\t");
+                    }
+                    5 if !focused(slider) && value == 64. => {
+                        // A disabled request must not occupy the one pending slot.
+                        focus(disabled);
+                        focus(slider);
+                    }
+                    6 if focused(slider) && value == 64. => {
+                        assert!(press(button("Toast").unwrap()));
+                    }
+                    _ => return,
+                }
+                eprintln!(
+                    "AXSlider step {step}, focused {}, value {value}",
+                    focused(slider)
+                );
+                self.stage = Stage::Slider(step + 1);
+            }
             Stage::Combobox(step) => {
                 // Check the published editor after real NSEvent dispatch. Send
                 // the click, text and navigation together to catch reordering.
@@ -239,11 +346,25 @@ impl Proof {
         } else {
             "bitmap"
         };
+        if self.sliders.is_some() {
+            println!("Components AppKit Slider {lane} passed Tab, held Right, AX focus, numeric range, disabled and retirement");
+            return;
+        }
         let Some(button) = self.button else {
             println!("Components AppKit Combobox {lane} passed click, filter, arrows, Enter, Backspace, Escape, Tab and teardown");
             return;
         };
         button.assert_detached();
         println!("Components AppKit {route} {lane} passed 22 values, heading levels 1–4, order, clipping, AX Press, switch, click, Tab, Enter and teardown");
+    }
+}
+
+fn collect_sliders(parent: Id, sliders: &mut Vec<Id>) {
+    for child in unsafe { children(parent) } {
+        match unsafe { text(child, c"accessibilityRole") }.as_str() {
+            "AXSlider" => sliders.push(child),
+            "AXGroup" => collect_sliders(child, sliders),
+            _ => {}
+        }
     }
 }
