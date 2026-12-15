@@ -199,8 +199,8 @@ export async function checkContextMenu({ evaluate, send, origin }) {
   `);
   const closed = () => evaluate('trigger.ariaExpanded === "false" && menu.hidden && !menu.matches(":popover-open")');
   const listenerCounts = async () => (await send('Runtime.evaluate', {
-    expression: `[document, host, shadow, wrapper, menu, window].map(node =>
-      Object.values(getEventListeners(node)).flat().length)`,
+    expression: `[document, host, shadow, wrapper, menu, window, window.outerHost, window.outerRoot]
+      .filter(Boolean).map(node => Object.values(getEventListeners(node)).flat().length)`,
     includeCommandLineAPI: true, returnByValue: true,
   })).result.value;
   const initialCounts = await listenerCounts();
@@ -264,6 +264,60 @@ export async function checkContextMenu({ evaluate, send, origin }) {
     assert(await closed() && await focused(destination), `Tab should leave the menu for ${destination}`);
   }
   assert.deepEqual(await evaluate('tabs'), [[true, false, false], [true, true, false]]);
+
+  // Isolate silent top-layer removal from focusout and the opening toggle.
+  await evaluate(`
+    window.plain = document.createElement('div');
+    window.outerHost = document.createElement('div');
+    window.outerRoot = outerHost.attachShadow({mode:'closed'});
+    document.body.append(plain);
+    plain.append(outerHost);
+    outerRoot.append(host);
+    for (const root of [shadow, plain]) {
+      root.addEventListener('focusout', e => e.stopPropagation(), true);
+    }
+    window.opens = 0;
+    menu.addEventListener('beforetoggle', e => { if (e.newState === 'open') opens++; });
+    menu.addEventListener('toggle', e => { if (e.newState === 'open') shown.resolve(); });
+  `);
+  const idle = await listenerCounts();
+  for (const target of ['wrapper', 'host', 'outerHost', 'plain']) {
+    if (target === 'plain') await evaluate('plain.append(wrapper)');
+    await evaluate('window.shown = Promise.withResolvers(); trigger.focus()');
+    await key('F10', 121, 8);
+    await evaluate('shown.promise');
+    const active = await listenerCounts();
+    assert.notDeepEqual(active, idle);
+    await evaluate(`(() => {
+      const sibling = document.createElement('div');
+      ${target}.after(sibling);
+      sibling.remove();
+    })()`);
+    assert(await open() && await focused('rows[1]'), 'unrelated sibling mutations preserve the menu');
+    await evaluate(`(() => {
+      const node = ${target}, parent = node.parentNode, next = node.nextSibling;
+      node.remove();
+      parent.insertBefore(node, next);
+    })()`);
+    const state = await evaluate('({expanded:trigger.ariaExpanded, hidden:menu.hidden, top:menu.matches(":popover-open")})');
+    const after = await listenerCounts();
+    console.log({target, state, idle, active, after});
+    assert.deepEqual(state, {expanded:'false', hidden:true, top:false}, `${target} cleanup before input`);
+    assert.deepEqual(after, idle);
+    await evaluate('trigger.focus(); opens = 0');
+    await key('F10', 121, 8);
+    assert(await open() && await focused('rows[1]') && await evaluate('menu.matches(":popover-open")'));
+    assert.deepEqual(await listenerCounts(), active);
+    await key('ArrowDown', 40);
+    const handoff = await evaluate(`({opens, highlighted:rows.flatMap((row, i) =>
+      row.classList.contains('command-item-highlighted') ? [i] : [])})`);
+    console.log({target, handoff});
+    assert.deepEqual(handoff, {opens:1, highlighted:[3]});
+    assert(await focused('rows[3]'));
+    await key('Escape', 27);
+    assert(await closed() && await focused('trigger'));
+    assert.deepEqual(await listenerCounts(), idle);
+  }
   assert(await evaluate('trusted.every(Boolean)'));
   assert.deepEqual(await evaluate('commands'), ['Context command 1', 'Context command 3']);
 }

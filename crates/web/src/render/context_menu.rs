@@ -198,8 +198,8 @@ impl Popup {
         wrapper: &Node,
         content: &HtmlElement,
     ) -> Result<(), JsValue> {
-        // Removing a popover silently clears its top-layer state, even
-        // when it is reinserted before the observer runs. A normal
+        // Removing the panel or any ancestor can silently clear its top-layer
+        // state, even if reinserted before the observer runs. A normal
         // hidePopover() instead sends a (possibly coalesced) toggle.
         let weak = Rc::downgrade(self);
         let callback = Closure::<dyn Fn()>::new(move || {
@@ -207,15 +207,20 @@ impl Popup {
                 menu.reconcile_popover();
             }
         });
-        let observer = MutationObserver::new(callback.as_ref().unchecked_ref())?;
+        let popover = Popover {
+            panel: content.clone(),
+            observer: MutationObserver::new(callback.as_ref().unchecked_ref())?,
+            _callback: callback,
+        };
+        // Observe only direct child lists along this opening's path. Cross
+        // closed roots via their hosts. Sibling changes merely recheck :popover-open.
         let options = MutationObserverInit::new();
         options.set_child_list(true);
-        observer.observe_with_options(wrapper, &options)?;
-        self.popover.replace(Some(Popover {
-            panel: content.clone(),
-            observer,
-            _callback: callback,
-        }));
+        let parent = |node: &Node| node.parent_node().or_else(|| super::shadow_host(node));
+        for ancestor in std::iter::successors(Some(wrapper.clone()), parent) {
+            popover.observer.observe_with_options(&ancestor, &options)?;
+        }
+        self.popover.replace(Some(popover));
         self.listen(content, "toggle", false, |menu, _| menu.reconcile_popover())
     }
 

@@ -310,6 +310,43 @@ async fn removing_the_popover_reconciles_the_tree_and_releases_open_handlers() {
 }
 
 #[wasm_bindgen_test]
+async fn detaching_an_ancestor_closes_the_retained_menu_before_another_event() {
+    let (trigger, tree) = mount_context_menu(ContextMenu::new("Commands").item("Copy"));
+    let id = trigger_node_id(&tree);
+    let wrapper = trigger.parent_element().unwrap();
+    let host = wrapper.parent_element().unwrap();
+    let parent = host.parent_node().unwrap();
+    let panel = trigger.next_element_sibling().unwrap();
+    // Keep an incidental focusout from closing the menu during removal.
+    let stop =
+        wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(|event: web_sys::Event| {
+            event.stop_propagation()
+        });
+    host.add_event_listener_with_callback_and_bool("focusout", stop.as_ref().unchecked_ref(), true)
+        .unwrap();
+    dispatch_keydown(&trigger, "Enter");
+    assert!(panel.matches(":popover-open").unwrap());
+    host.remove();
+    parent.append_child(&host).unwrap();
+    assert!(!panel.matches(":popover-open").unwrap());
+    wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&wasm_bindgen::JsValue::NULL))
+        .await
+        .unwrap();
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        id
+    ));
+    assert!(panel.has_attribute("hidden"));
+    host.remove_event_listener_with_callback_and_bool(
+        "focusout",
+        stop.as_ref().unchecked_ref(),
+        true,
+    )
+    .unwrap();
+    host.remove();
+}
+
+#[wasm_bindgen_test]
 fn keyboard_anchor_escapes_a_transformed_clipping_parent() {
     let (trigger, _tree) = mount_context_menu(ContextMenu::new("Commands").item("Copy"));
     let wrapper = trigger.parent_element().unwrap();
