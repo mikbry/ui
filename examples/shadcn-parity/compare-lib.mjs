@@ -968,3 +968,15 @@ export function fontFromObserved(report) {
     override: f.override ?? null,
   };
 }
+
+/**
+ * #276: which candidate-dependent known-gap keys may be absent for this run.
+ * Required (an empty set) when the candidate's clean production tree is a
+ * listed Input Group candidate; tolerated for the base and for anything not
+ * explicitly identified (dirty or unknown trees).
+ */
+export function candidateOptionalKeys(candidate, dependentKeys, candidateTrees) {
+  const production = candidate?.source?.production;
+  const explicit = production && production.dirty === false && typeof production.tree === 'string' && Object.hasOwn(candidateTrees, production.tree);
+  return explicit ? new Set() : new Set(dependentKeys);
+}

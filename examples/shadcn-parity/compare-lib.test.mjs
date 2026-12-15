@@ -711,3 +711,26 @@ test('candidate-dependent outline gaps are known, forced-colors, and tolerated w
     assert.deepEqual(partitionFindings([], { [key]: KG[key] }, new Set()).staleKeys, [key]);
   }
 });
+
+import { candidateOptionalKeys } from './compare-lib.mjs';
+import { CANDIDATE_PRODUCTION_TREES as CPT } from './known-gaps.mjs';
+
+test('candidate-dependent gaps are required on a stamped Input Group candidate and optional on the base', () => {
+  const at = (tree, dirty = false) => ({ source: { production: { tree, dirty } } });
+  const listed = Object.keys(CPT)[0];
+  const keys = [...CDG];
+  // Stamped candidate (clean, listed production tree): nothing may be absent.
+  const required = candidateOptionalKeys(at(listed), keys, CPT);
+  assert.equal(required.size, 0);
+  // So the missing expected rows are reported stale there...
+  const missingOnCandidate = partitionFindings([], Object.fromEntries(keys.map((k) => [k, KG[k]])), required);
+  assert.deepEqual(missingOnCandidate.staleKeys.sort(), [...keys].sort());
+  // ...while the base tree, an unidentified tree and a dirty overlay stay tolerant.
+  for (const candidate of [at('0'.repeat(40)), at(listed, true), null, {}]) {
+    const optional = candidateOptionalKeys(candidate, keys, CPT);
+    assert.equal(optional.size, keys.length);
+    assert.deepEqual(partitionFindings([], Object.fromEntries(keys.map((k) => [k, KG[k]])), optional).staleKeys, []);
+  }
+  // Both stamped candidates are listed with their full SHAs.
+  assert.ok(Object.values(CPT).every((sha) => /^[0-9a-f]{40}$/.test(sha)));
+});

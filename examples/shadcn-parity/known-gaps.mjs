@@ -443,3 +443,16 @@ export const CANDIDATE_DEPENDENT_GAPS = [
   'input-group-disabled-control/outlineWidth',
   'input-group-disabled-control/outlineColor',
 ];
+
+/**
+ * #276: production `crates/` tree ids of Input Group candidates that carry the
+ * change which produces the CANDIDATE_DEPENDENT_GAPS rows. A run whose
+ * (clean) production tree is one of these must reproduce those rows: missing
+ * ones are stale, not tolerated. Any other tree (the base, or an unidentified
+ * or dirty one) keeps them optional. Add a candidate's tree id when its
+ * artifacts are stamped, never by relabelling older artifacts.
+ */
+export const CANDIDATE_PRODUCTION_TREES = {
+  af8bdf6a0aaafd3fecc3bc9fff690cd6bbb43281: '31eb2993dc9c2f4ae0fa1d50f395e1ed7cadfda9',
+  '5342c2ad5362dcbd09dc058db525360a5726e2b2': 'c4b7bf66ab9fa108b2bda1a2abca7ad37b59820e',
+};
