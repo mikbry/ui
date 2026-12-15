@@ -117,6 +117,10 @@
                 return init();
             }
             await init();
+            // The browser can resolve the fragment before Wasm mounts the editor.
+            if (location.hash === '#project-name') {
+                document.getElementById('project-name')?.focus();
+            }
             // WASM adds content above these recipes after the initial fragment scroll.
             document.querySelector('#kbd-preview:target, #typography-preview:target')
                 ?.scrollIntoView({ behavior: 'instant' });

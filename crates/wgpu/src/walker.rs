@@ -3208,14 +3208,24 @@ fn walk_node_dispatch(
             cache,
             stats,
         )?,
-        NodeKind::Text(t) => render_text(
-            node,
-            t,
-            ctx,
-            rect.unwrap_or_else(fallback_rect),
-            layout,
-            layouts,
-        ),
+        NodeKind::Text(t) => {
+            let rect = rect.unwrap_or_else(fallback_rect);
+            // Give the add-on its own hit identity. A press here must never
+            // begin a caret drag at an x position outside the editor.
+            if mikui_core::components::input_group::slot_parent(tree, node).is_some() {
+                ctx.hits.push(HitTestEntry {
+                    rect,
+                    node: node.id,
+                    action: None,
+                    disabled: false,
+                    corner_radii: CornerRadii::all(0.0),
+                    clip_rect: None,
+                    rounded_clip: None,
+                    value_rect: None,
+                });
+            }
+            render_text(node, t, ctx, rect, layout, layouts)
+        }
         NodeKind::Button(b) => render_button(
             node,
             b,
