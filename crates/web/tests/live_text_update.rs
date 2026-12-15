@@ -255,3 +255,43 @@ fn empty_text_updates_and_run_remains_page_lifetime() {
     mikui_web::render::dispose_windowed_collections(&host);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn direction_updates_keep_the_focused_button_and_nested_scope() {
+    use mikui_core::layout::Direction::{Ltr, Rtl};
+    let (host, app) = host_app();
+    let calls = Rc::new(Cell::new(0));
+    let counter = calls.clone();
+    let mount = app
+        .child(
+            View::new()
+                .direction(Rtl)
+                .child(Button::new("Pay").on_press(move || counter.set(counter.get() + 1)))
+                .child(View::new().direction(Ltr).child(Text::new("INV-42"))),
+        )
+        .mount()
+        .unwrap();
+    let id = {
+        let tree = mount.tree();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    let control = button(&mount);
+    control.focus().unwrap();
+    let element = control.parent_element().unwrap();
+    let nested = element.query_selector("[dir=ltr]").unwrap().unwrap();
+    assert_eq!(element.get_attribute("dir").as_deref(), Some("rtl"));
+    assert!(!mount.set_direction(id, Some(Rtl)).unwrap());
+    assert!(mount.set_direction(id, Some(Ltr)).unwrap());
+    assert_eq!(element.get_attribute("dir").as_deref(), Some("ltr"));
+    assert!(mount.set_direction(id, None).unwrap());
+    assert!(!element.has_attribute("dir"));
+    assert_eq!(nested.get_attribute("dir").as_deref(), Some("ltr"));
+    assert_eq!(button(&mount), control);
+    assert_eq!(document().active_element().unwrap(), control.clone().into());
+    control.click();
+    assert_eq!(calls.get(), 1);
+    element.set_attribute("dir", "rtl").unwrap();
+    assert!(mount.set_direction(id, Some(Ltr)).is_err());
+    assert_eq!(mount.tree().direction_scope(id), None);
+    host.remove();
+}
