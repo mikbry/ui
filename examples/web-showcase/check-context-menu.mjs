@@ -189,4 +189,81 @@ export async function checkContextMenu({ evaluate, send, origin }) {
   await evaluate('outside.focus()');
   assert(!await open() && await focused('outside'));
   assert.deepEqual(await evaluate('commands'), ['Context command 1', 'Context command 3']);
+
+  // Keep the secondary press from dismissing via an incidental focusout.
+  // Only a hit on the bare host skips shadow capture entirely.
+  await evaluate(`
+    host.style.cssText = 'position:fixed;left:540px;top:200px;width:120px;height:120px;z-index:60';
+    window.hostPress = [];
+    shadow.addEventListener('pointerdown', () => hostPress.push('shadow'), true);
+  `);
+  const closed = () => evaluate('trigger.ariaExpanded === "false" && menu.hidden && !menu.matches(":popover-open")');
+  const listenerCounts = async () => (await send('Runtime.evaluate', {
+    expression: `[document, host, shadow, wrapper, menu, window].map(node =>
+      Object.values(getEventListeners(node)).flat().length)`,
+    includeCommandLineAPI: true, returnByValue: true,
+  })).result.value;
+  const initialCounts = await listenerCounts();
+  assert.equal(initialCounts.length, 6);
+  for (const stop of [false, true]) {
+    await click('trigger', 'right');
+    assert(await focused('menu'));
+    await evaluate(`hostPress.length = 0;
+      host.addEventListener('contextmenu', e => e.stopImmediatePropagation(), { capture:true, once:true });
+      host.addEventListener('pointerdown', e => {
+        hostPress.push([e.target === host, shadow.elementFromPoint(e.clientX, e.clientY) === host, e.isTrusted, e.button]);
+        e.preventDefault();
+        if (${stop}) e.stopImmediatePropagation();
+      }, { capture:true, once:true })`);
+    const args = { ...await center('host'), button:'right', clickCount:1 };
+    await send('Input.dispatchMouseEvent', { type:'mousePressed', ...args });
+    await evaluate('new Promise(resolve => setTimeout(resolve, 0))');
+    assert.deepEqual(await evaluate('hostPress'), [[true, true, true, 2]]);
+    assert(await closed(), 'secondary press on the host dismisses');
+    await send('Input.dispatchMouseEvent', { type:'mouseReleased', ...args });
+  }
+
+  await click('trigger');
+  await key('F10', 121, 8);
+  assert(await focused('rows[1]'));
+  await evaluate('trigger.focus()');
+  assert(await open() && await focused('trigger'));
+  assert.notDeepEqual(await listenerCounts(), initialCounts);
+  await evaluate('menu.remove(); trigger.after(menu)');
+  assert(await closed() && await focused('trigger'), 'removal clears the open state without stealing focus');
+  assert.deepEqual(await listenerCounts(), initialCounts, 'removal retires open listeners');
+  await key('F10', 121, 8);
+  assert(await open() && await focused('rows[1]') && await evaluate('menu.matches(":popover-open")'));
+  await key('ArrowDown', 40);
+  assert(await focused('rows[3]'), 'one handler advances once after reinsertion');
+  await key('Escape', 27);
+
+  // The host can also explicitly dismiss while focus stays on the trigger.
+  await key('F10', 121, 8);
+  assert(await focused('rows[1]'));
+  await evaluate(`trigger.focus(); menu.hidePopover();
+    new Promise(resolve => menu.addEventListener('toggle', () => resolve(), { once:true }))`);
+  assert(await closed() && await focused('trigger'));
+  assert.deepEqual(await listenerCounts(), initialCounts);
+
+  await evaluate(`
+    window.previous = peer.cloneNode(true);
+    previous.textContent = 'Previous';
+    previous.style.left = '320px';
+    wrapper.before(previous);
+    window.tabs = [];
+    shadow.addEventListener('keydown', e => {
+      if (e.key === 'Tab') tabs.push([e.isTrusted, e.shiftKey, e.defaultPrevented]);
+    });
+  `);
+  for (const [modifiers, destination] of [[0, 'peer'], [8, 'previous']]) {
+    await click('trigger');
+    await key('F10', 121, 8);
+    assert(await focused('rows[1]'));
+    await key('Tab', 9, modifiers);
+    assert(await closed() && await focused(destination), `Tab should leave the menu for ${destination}`);
+  }
+  assert.deepEqual(await evaluate('tabs'), [[true, false, false], [true, true, false]]);
+  assert(await evaluate('trusted.every(Boolean)'));
+  assert.deepEqual(await evaluate('commands'), ['Context command 1', 'Context command 3']);
 }

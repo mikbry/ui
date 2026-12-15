@@ -69,7 +69,7 @@ thread_local! {
     static CLAIMED_BACKDROPS: js_sys::WeakSet = js_sys::WeakSet::new();
 }
 
-fn pointer_point(pointer: &PointerEvent) -> Option<Point> {
+pub(crate) fn pointer_point(pointer: &PointerEvent) -> Option<Point> {
     // Stable web-sys MouseEvent getters truncate to i32. Keep the same
     // subpixel precision as rect() for both popup claims and dismissal.
     let coordinate = |key: &str| js_sys::Reflect::get(pointer, &key.into()).ok()?.as_f64();

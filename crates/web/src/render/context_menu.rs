@@ -13,7 +13,8 @@ use std::{
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
-    Event, EventTarget, FocusEvent, HtmlButtonElement, HtmlElement, KeyboardEvent, MouseEvent, Node,
+    Event, EventTarget, FocusEvent, HtmlButtonElement, HtmlElement, KeyboardEvent, MouseEvent,
+    MutationObserver, MutationObserverInit, Node, ShadowRoot, ShadowRootMode,
 };
 
 thread_local! { static NEXT_ID: Cell<u64> = const { Cell::new(0) }; }
@@ -24,6 +25,19 @@ struct Popup {
     owner: Rc<RefCell<AppTree>>,
     anchor: Cell<Option<Point>>,
     listeners: RefCell<Vec<windowed::AttachedListener>>,
+    popover: RefCell<Option<Popover>>,
+}
+
+struct Popover {
+    panel: HtmlElement,
+    observer: MutationObserver,
+    _callback: Closure<dyn Fn()>,
+}
+
+impl Drop for Popover {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
 }
 
 impl Popup {
@@ -34,7 +48,7 @@ impl Popup {
         target: &EventTarget,
         name: &'static str,
         capture: bool,
-        handler: impl Fn(&Self, &Event) + 'static,
+        handler: impl Fn(&Rc<Self>, &Event) + 'static,
     ) -> Result<(), JsValue> {
         let weak = Rc::downgrade(self);
         let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
@@ -51,6 +65,9 @@ impl Popup {
 
     fn listen_while_open(self: &Rc<Self>, content: &HtmlElement) -> Result<(), JsValue> {
         let wrapper = self.trigger.parent_element().ok_or(JsValue::UNDEFINED)?;
+        if content.has_attribute("popover") {
+            self.watch_popover(&wrapper, content)?;
+        }
         self.listen(&wrapper, "keydown", false, |menu, event| {
             if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
                 menu.key(key);
@@ -86,18 +103,40 @@ impl Popup {
             }
         })?;
 
-        // A closed root hides its descendants from outer capture. Let the
-        // inner listener classify those events, including presses on peers.
+        // A closed root hides its descendants from outer capture. Track
+        // each dispatch only for this opening. Inner capture claims popup
+        // events before host bubble, even across nested closed roots.
+        let pending = Rc::new(js_sys::WeakSet::<Event>::new_typed());
         for root in ancestor_tree_roots(&self.trigger) {
             for name in ["pointerdown", "contextmenu", "click"] {
-                self.listen(&root, name, true, |menu, event| {
+                let deferred = pending.clone();
+                self.listen(&root, name, true, move |menu, event| {
                     let origin = event_path(event).next();
-                    if !menu.inside(event)
-                        && super::closed_shadow_at(&menu.trigger, origin.as_ref()).is_none()
+                    if menu.inside(event) {
+                        deferred.delete(event);
+                    } else if let Some(shadow) =
+                        super::closed_shadow_at(&menu.trigger, origin.as_ref())
                     {
+                        deferred.add(event);
+                        if name == "pointerdown" && event.is_trusted() {
+                            menu.watch_host_press(&shadow, event, &deferred);
+                        }
+                    } else {
                         menu.close(claim_popup_backdrop(event, &menu.trigger));
                     }
                 })?;
+                if let Some(shadow) = root
+                    .dyn_ref::<ShadowRoot>()
+                    .filter(|s| s.mode() == ShadowRootMode::Closed)
+                {
+                    let deferred = pending.clone();
+                    self.listen(&shadow.host(), name, false, move |menu, event| {
+                        // A hit on the host itself never entered its root.
+                        if deferred.delete(event) {
+                            menu.close(claim_popup_backdrop(event, &menu.trigger));
+                        }
+                    })?;
+                }
             }
             self.listen(&root, "scroll", true, |menu, event| {
                 if let Some(content) = menu.content() {
@@ -118,8 +157,77 @@ impl Popup {
         Ok(())
     }
 
+    // Host capture may stop both routes. Snapshot a real host hit before
+    // handlers can move the menu. A task (not a microtask) runs after all
+    // native listeners. Closing or reopening drops this opening's set.
+    fn watch_host_press(
+        self: &Rc<Self>,
+        shadow: &ShadowRoot,
+        event: &Event,
+        pending: &Rc<js_sys::WeakSet<Event>>,
+    ) {
+        let Some(point) = event.dyn_ref().and_then(crate::dialog::pointer_point) else {
+            return;
+        };
+        if shadow.element_from_point(point.x, point.y).as_ref() != Some(&shadow.host()) {
+            return;
+        }
+        let owner = Rc::downgrade(self);
+        let pending = Rc::downgrade(pending);
+        let event = event.clone();
+        let finish = Closure::once_into_js(move || {
+            if let (Some(menu), Some(pending)) = (owner.upgrade(), pending.upgrade()) {
+                if pending.delete(&event) && menu.trigger.is_connected() {
+                    menu.close(false);
+                }
+            }
+        });
+        let _ = crate::utils::window()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(finish.unchecked_ref(), 0);
+    }
+
     fn content(&self) -> Option<HtmlElement> {
+        if let Some(popover) = self.popover.borrow().as_ref() {
+            return Some(popover.panel.clone());
+        }
         self.trigger.next_element_sibling()?.dyn_into().ok()
+    }
+
+    fn watch_popover(
+        self: &Rc<Self>,
+        wrapper: &Node,
+        content: &HtmlElement,
+    ) -> Result<(), JsValue> {
+        // Removing a popover silently clears its top-layer state, even
+        // when it is reinserted before the observer runs. A normal
+        // hidePopover() instead sends a (possibly coalesced) toggle.
+        let weak = Rc::downgrade(self);
+        let callback = Closure::<dyn Fn()>::new(move || {
+            if let Some(menu) = weak.upgrade() {
+                menu.reconcile_popover();
+            }
+        });
+        let observer = MutationObserver::new(callback.as_ref().unchecked_ref())?;
+        let options = MutationObserverInit::new();
+        options.set_child_list(true);
+        observer.observe_with_options(wrapper, &options)?;
+        self.popover.replace(Some(Popover {
+            panel: content.clone(),
+            observer,
+            _callback: callback,
+        }));
+        self.listen(content, "toggle", false, |menu, _| menu.reconcile_popover())
+    }
+
+    fn reconcile_popover(&self) {
+        let dismissed = self
+            .popover
+            .borrow()
+            .as_ref()
+            .is_some_and(|popover| !popover.panel.matches(":popover-open").unwrap_or(false));
+        if dismissed {
+            self.close(false);
+        }
     }
 
     fn open(&self) -> bool {
@@ -260,7 +368,9 @@ impl Popup {
         self.listeners.borrow_mut().clear();
         let _ = self.trigger.set_attribute("aria-expanded", "false");
         if let Some(content) = self.content() {
-            if content.has_attribute("popover") {
+            self.popover.take();
+            if content.has_attribute("popover") && content.matches(":popover-open").unwrap_or(false)
+            {
                 let _ = content.hide_popover();
             }
             set_content_display(&content, false);
@@ -330,7 +440,13 @@ impl Popup {
                     }
                 }
             }
-            "Tab" | "ContextMenu" => {}
+            "Tab" => {
+                // Start native sequential navigation at the trigger so
+                // Shift+Tab reaches its predecessor instead of the trigger.
+                self.close(true);
+                return;
+            }
+            "ContextMenu" => {}
             "F10" if event.shift_key() => {}
             _ => return,
         }
@@ -365,6 +481,7 @@ pub(super) fn install(
         owner: owner.clone(),
         anchor: Cell::new(None),
         listeners: RefCell::new(Vec::new()),
+        popover: RefCell::new(None),
     });
     let menu = popup.clone();
     let context = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
@@ -391,6 +508,8 @@ pub(super) fn install(
         } else {
             matches!(key.as_str(), "ContextMenu" | "ArrowDown" | "Enter")
         };
+        // Input can arrive before a queued toggle or mutation callback.
+        menu.reconcile_popover();
         if invoke && !menu.open() && (event.repeat() || menu.show(None)) {
             event.prevent_default();
             event.stop_propagation();

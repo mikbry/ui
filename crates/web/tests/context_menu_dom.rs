@@ -278,6 +278,38 @@ fn closed_shadow_menu_tracks_focus_and_dispatches_once() {
 }
 
 #[wasm_bindgen_test]
+async fn removing_the_popover_reconciles_the_tree_and_releases_open_handlers() {
+    let (trigger, tree) = mount_context_menu(ContextMenu::new("Commands").item("Copy"));
+    let id = trigger_node_id(&tree);
+    let wrapper = trigger.parent_element().unwrap();
+    let panel = trigger.next_element_sibling().unwrap();
+    dispatch_keydown(&trigger, "Enter");
+    trigger.focus().unwrap();
+    assert!(panel.matches(":popover-open").unwrap());
+    panel.remove();
+    wrapper.append_child(&panel).unwrap();
+    assert!(!panel.matches(":popover-open").unwrap());
+    wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&wasm_bindgen::JsValue::NULL))
+        .await
+        .unwrap();
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        id
+    ));
+    assert!(panel.has_attribute("hidden"));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    assert!(!dispatch_keydown_with_repeat(&trigger, "Escape", false));
+    dispatch_keydown(&trigger, "ContextMenu");
+    assert!(panel.matches(":popover-open").unwrap());
+    assert_eq!(document().active_element(), panel.first_element_child());
+    dispatch_keydown(&trigger, "Escape");
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
 fn keyboard_anchor_escapes_a_transformed_clipping_parent() {
     let (trigger, _tree) = mount_context_menu(ContextMenu::new("Commands").item("Copy"));
     let wrapper = trigger.parent_element().unwrap();
