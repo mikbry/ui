@@ -32,21 +32,22 @@ def grouped_showcase(session):
 
 def paged_showcase(session):
     session.expect("GitHub")
-    session.resize(40, 20, "[File]")
+    session.resize(40, 21, "[File]")
     page_down, page_up, down = b"\x1b[6~", b"\x1b[5~", b"\x1b[B"
 
     def send(keys, *wanted, absent=()):
         os.write(session.master, keys)
         session.expect(*wanted, absent=absent)
 
-    send(page_down, "[ Item ]", "[ Typography ]", "Loading...", "Saving changes...")
-    send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
-    send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
+    send(page_down, "[ Item ]", "[ Typography ]", "Context Menu", "Document")
+    send(page_down, "Loading...", "Saving changes...", "No results", absent=("[ New project ]", "[ Import ]"))
+    send(page_down, "No projects", "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
     send(b"\r" + down + b" ", "Personal workspace")
     send(page_down, "[ Primary ]", "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))
-    # The split actions start the next page, ahead of the Combobox.
-    send(page_down, "[ Send ][ Schedule ]", "Project framework", absent=("[Project name]",))
-    send(b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    # The split actions follow the two zoom buttons on the next page.
+    send(page_down, "[ Zoom in ]", "[ Zoom out ]", "[ Send ][ Schedule ]", "Project framework",
+         absent=("[Project name]",))
+    send(down * 2 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
     send(page_down, "Input Group", "https://[Project name].dev", "[ Check ]", "Plain text", "[ Send ]")
     send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
     send(down + b"\r" + down * 2 + b" ", "[ Check ]", "[ Send ]")
