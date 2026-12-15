@@ -76,14 +76,19 @@ def focus(pid):
     subprocess.run(["swaymsg", f"[pid={pid}] focus"], check=True, stdout=subprocess.DEVNULL)
 
 
-def expect_pair(session, app, frame, active):
-    """The state change reaches the cached frame before its window event."""
+def expect_pair(session, app, frame, active, since):
+    """After `since`, the state change reaches the cached frame before its window event.
+
+    Only events delivered after the command that caused the change count, so an
+    earlier activation cannot satisfy a later check.
+    """
     state = "object:state-changed:active"
     window = "window:activate" if active else "window:deactivate"
-    wait_for(window, lambda: session.of(app, window))
-    pairs = session.of(app, state, window)
-    (si, s), (wi, w) = pairs[-2], pairs[-1]
-    assert (s[0], s[2]) == (state, int(active)) and w[0] == window and si < wi, pairs
+    fresh = lambda: [(i, e) for i, e in session.of(app, state, window) if i >= since]
+    wait_for(window, lambda: any(e[0] == window for _, e in fresh()))
+    pairs = fresh()
+    assert [(e[0], e[2]) for _, e in pairs] == [(state, int(active)), (window, 0)], pairs
+    assert pairs[0][0] < pairs[1][0]
     assert frame.get_state_set().contains(ACTIVE) == active
 
 
@@ -98,14 +103,16 @@ def main():
         focus(first.pid)
         wait_for("first window active", lambda: frame.get_state_set().contains(ACTIVE))
 
+        mark = len(session.events)
         second = subprocess.Popen([binary])
         other, other_frame = session.frame(second.pid)
-        expect_pair(session, app, frame, False)
+        expect_pair(session, app, frame, False, mark)
         wait_for("second window active", lambda: other_frame.get_state_set().contains(ACTIVE))
         print("Loss reached the held frame in order")
 
+        mark = len(session.events)
         focus(first.pid)
-        expect_pair(session, app, frame, True)
+        expect_pair(session, app, frame, True, mark)
         print("Gain reached the same held frame in order")
 
         # A resize withdraws and republishes the tree while keyboard focus stays.

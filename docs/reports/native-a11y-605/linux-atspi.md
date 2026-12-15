@@ -141,7 +141,9 @@ independent of focus on a button inside it. A change emits
 `StateChanged("active")` first, so libatspi's cached state is current, then
 `window:activate` or `window:deactivate`. Withdrawing the tree for a resize or
 a failed presentation changes nothing, so a window that keeps focus is not
-re-activated. Closing an active window deactivates it before teardown.
+re-activated. Closing an active window deactivates it before teardown, using the retained
+frame path even if the tree was withdrawn and not yet republished
+(`bridge_tests.c`, `/atspi/close-after-withdrawal`).
 [linux-atspi-activation.py](linux-atspi-activation.py) checks gain and loss
 on one held frame, the resize case, close and reopen, using the same Sway
 recipe as above.

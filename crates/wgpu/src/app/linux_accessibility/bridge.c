@@ -90,6 +90,9 @@ typedef struct {
     // Window activation last announced to clients. Tree withdrawal and retry
     // never change it; only a frame with a different state or close does.
     gboolean announced_active;
+    // Path of the frame that announced it, kept while the tree is withdrawn so
+    // close can still deactivate it.
+    char *active_path;
     int request;
     uint64_t target;
 } Bus;
@@ -165,12 +168,16 @@ static void event(Bus *bus, Node *node, const char *signal, const char *detail,
 
 // libatspi refreshes its cached state from the state-changed signal, so the
 // `active` change precedes the window event for a client holding the frame.
-static void set_active(Bus *bus, Node *frame, gboolean active) {
-    event(bus, frame, "StateChanged", "active", active, g_variant_new_int32(0));
-    g_dbus_connection_emit_signal(bus->connection, NULL, frame->path,
+static void set_active(Bus *bus, const char *path, gboolean active) {
+    g_dbus_connection_emit_signal(bus->connection, NULL, path,
+        ATSPI_DBUS_INTERFACE_EVENT_OBJECT, "StateChanged",
+        g_variant_new("(siiva{sv})", "active", active, 0, g_variant_new_int32(0), NULL), NULL);
+    g_dbus_connection_emit_signal(bus->connection, NULL, path,
         "org.a11y.atspi.Event.Window", active ? "Activate" : "Deactivate",
         g_variant_new("(siiva{sv})", "", 0, 0, g_variant_new_int32(0), NULL), NULL);
     bus->announced_active = active;
+    g_free(bus->active_path);
+    bus->active_path = active ? g_strdup(path) : NULL;
 }
 
 static Node *frame_of(GPtrArray *order) {
@@ -242,17 +249,20 @@ void mikui_atspi_commit(Bus *bus) {
     Node *frame = frame_of(bus->order);
     if (!old) {
         // Initial state travels in the cache; there is no earlier state to change.
-        if (frame) bus->announced_active = frame->active;
+        if (frame && frame->active) {
+            bus->announced_active = TRUE;
+            bus->active_path = g_strdup(frame->path);
+        }
     } else {
         // A withdrawn tree has no frame and leaves the announced state alone, so
         // a presentation retry never re-activates a window that kept focus.
         gboolean survived = frame && g_hash_table_contains(old, frame->path);
         changes(bus, old_order, bus->frame, FALSE);
         if (survived && frame->active != bus->announced_active)
-            set_active(bus, frame, frame->active);
+            set_active(bus, frame->path, frame->active);
         changes(bus, bus->order, old, TRUE);
         if (frame && !survived && frame->active != bus->announced_active)
-            set_active(bus, frame, frame->active);
+            set_active(bus, frame->path, frame->active);
         g_ptr_array_unref(old_order);
         g_hash_table_unref(old);
     }
@@ -483,10 +493,9 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
 }
 
 void mikui_atspi_close(Bus *bus) {
-    // Deactivate the last active frame while its objects still resolve.
-    Node *frame = frame_of(bus->order);
-    if (frame && bus->announced_active && bus->connection)
-        set_active(bus, frame, FALSE);
+        // Use the retained path: a withdrawn tree has no frame left to look up.
+    if (bus->announced_active && bus->active_path && bus->connection)
+        set_active(bus, bus->active_path, FALSE);
     bus->closing = TRUE;
     bus->accept = FALSE;
     bus->request = 0;
@@ -514,6 +523,7 @@ void mikui_atspi_close(Bus *bus) {
     g_clear_pointer(&bus->info, g_dbus_node_info_unref);
     g_clear_pointer(&bus->order, g_ptr_array_unref);
     g_clear_pointer(&bus->frame, g_hash_table_unref);
+    g_free(bus->active_path);
     g_free(bus->title);
     g_free(bus);
 }

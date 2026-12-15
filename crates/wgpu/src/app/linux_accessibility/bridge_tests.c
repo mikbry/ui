@@ -188,11 +188,60 @@ static void registry_assignment(void) {
     g_assert_cmpint(iterations, <=, 32);
 }
 
+typedef struct { GPtrArray *seen; } Seen;
+
+static void on_signal(GDBusConnection *connection, const char *sender, const char *path,
+                      const char *interface, const char *name, GVariant *parameters,
+                      gpointer data) {
+    Seen *seen = data;
+    const char *detail;
+    g_variant_get_child(parameters, 0, "&s", &detail);
+    g_ptr_array_add(seen->seen, g_strdup_printf("%s:%s:%s", name,
+        EQ(name, "StateChanged") ? detail : "", path));
+}
+
+// A close after the tree was withdrawn and before a successful redraw still
+// deactivates the frame that announced activation, exactly once and in order.
+static void close_after_withdrawal(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    GDBusConnection *peer = connect_bus(g_main_context_default());
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint object = g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_EVENT_OBJECT,
+        "StateChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL);
+    guint window = g_dbus_connection_signal_subscribe(peer, NULL, "org.a11y.atspi.Event.Window",
+        NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL);
+    const int32_t bounds[4] = { 0, 0, 10, 10 };
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_commit(bus);
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus); // Withdrawn: no frame remains in the published tree.
+    g_assert_null(frame_of(bus->order));
+    g_assert_true(bus->announced_active);
+    mikui_atspi_close(bus);
+    for (int i = 0; i < 200 && seen.seen->len < 2; i++) {
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(5000);
+    }
+    g_assert_cmpuint(seen.seen->len, ==, 2);
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "StateChanged:active:" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "Deactivate::" BASE "/n0");
+    g_dbus_connection_signal_unsubscribe(peer, object);
+    g_dbus_connection_signal_unsubscribe(peer, window);
+    g_dbus_connection_close_sync(peer, NULL, NULL);
+    g_object_unref(peer);
+    g_ptr_array_unref(seen.seen);
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_setenv("AT_SPI_BUS_ADDRESS", g_getenv("DBUS_SESSION_BUS_ADDRESS"), TRUE);
     g_test_add_func("/atspi/repeated-close", repeated_close);
     g_test_add_func("/atspi/dispatch-limits", dispatch_limits);
     g_test_add_func("/atspi/registry-assignment", registry_assignment);
+    g_test_add_func("/atspi/close-after-withdrawal", close_after_withdrawal);
     return g_test_run();
 }
