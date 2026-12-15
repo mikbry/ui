@@ -204,9 +204,8 @@ impl Host<'_> {
             self.metrics = Some(metrics);
         }
 
-        // Animation alone changes no menu semantics. Leave the live objects
-        // alone until native geometry, input or an AX request asks for work.
-        let ticket = if fresh && self.app.window_focused {
+        let input = fresh && self.app.window_focused;
+        if input {
             let action = self.attachment.take_action();
             self.attachment.invalidate();
             if let Some((id, action)) = action {
@@ -214,6 +213,14 @@ impl Host<'_> {
                     self.window.close();
                     return;
                 }
+            }
+        }
+        // A demo reply can change the painted draft or finish the request
+        // without any input. Process queued Cancel first, just like Escape.
+        let keyboard_changed = self.app.poll_keyboard(Instant::now());
+        let ticket = if input || (keyboard_changed && self.app.window_focused) {
+            if !input {
+                self.attachment.invalidate();
             }
             self.attachment.generation()
         } else {
