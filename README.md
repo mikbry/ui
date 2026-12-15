@@ -368,12 +368,14 @@ Experience Mik/ui across different platforms and languages:
 cargo run -p components -- button
 cargo run -p components -- button-group
 cargo run -p components -- menubar
+cargo run -p components -- empty
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
 cargo run -p components -- item
 cargo run -p components -- hover-card
+cargo run -p components -- typography
 cargo run -p components -- spinner
 cargo run -p components -- toast
 cargo run -p components -- --list
@@ -381,9 +383,27 @@ cargo run -p components -- --check button
 cargo run -p components -- --check combobox
 ```
 
-The menu switches the preview. It moves above the preview below 640 logical
-pixels, or below 768 for Item. Both panes scroll independently. Use `--check`
-to validate a selection without a window or GPU.
+Select a component in the sidebar to switch the preview. The sidebar moves
+above the preview below 640 logical pixels, or below 768 for Item. Both panes
+scroll independently. Use `--check` to validate a selection without a window or
+GPU. The catalogue uses the shared shadcn parity recipes.
+
+On macOS, set `MIKUI_APPKIT=1` to open the grouped catalogue or a direct
+preview with the owned AppKit accessibility bridge. Scroll the sidebar to
+**Data display → Typography**, or open it directly with the second command.
+
+```sh
+MIKUI_APPKIT=1 cargo run --locked -p components
+MIKUI_APPKIT=1 cargo run --locked -p components -- typography
+MIKUI_APPKIT=1 cargo run --locked -p components -- combobox
+```
+
+The opt-in host supports sidebar clicks, Tab and Enter or Space, scrolling
+and native accessibility actions. In Combobox, type to filter, move with
+Up or Down, confirm with Enter, or dismiss with Escape. Marked text stays
+in the editor until committed. The default window still uses winit.
+See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
+for the foreground macOS tests.
 
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
@@ -395,8 +415,8 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 **Console Showcase** - Terminal UI with crossterm
 
 Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe),
-[**Item**](examples/shadcn-parity/README.md#item-recipe) or [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe)
-and press Enter. In Hover Card, Up, Down and Tab switch profiles.
+[**Item**](examples/shadcn-parity/README.md#item-recipe), [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe) or
+[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter. In Hover Card, Up, Down and Tab switch profiles.
 Press Esc to return to the showcase. Each preview also has a shortcut.
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
 labels. Use `--spinner` to view them on their own.
@@ -407,6 +427,7 @@ cargo run -p console-showcase --bin console-showcase -- --data-table
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --hover-card
+cargo run -p console-showcase --bin console-showcase -- --typography
 cargo run -p console-showcase --bin console-showcase -- --spinner
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
@@ -414,7 +435,7 @@ cargo run -p console-showcase --bin console-showcase -- --spinner
 **Web Showcase** - WebAssembly in browser
 
 The [web showcase](examples/web-showcase/README.md) lists Data Table,
-Kbd, Item and [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe)
+Kbd, Item, [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe) and Typography
 under **Components**.
 
 ```bash

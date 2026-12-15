@@ -133,12 +133,22 @@ static GROUPS: &[Group] = &[
                 label: "Hover Card",
                 preview: Preview::Recipe(showcase_common::hover_card::recipe),
             },
+            Entry {
+                id: "typography",
+                label: "Typography",
+                preview: Preview::Recipe(showcase_common::typography::preview),
+            },
         ],
     },
     Group {
         name: "Feedback",
         entries: &[
             recipe!("alert", "Alert", alerts),
+            Entry {
+                id: "empty",
+                label: "Empty",
+                preview: Preview::Recipe(showcase_common::empty::previews),
+            },
             recipe!("progress", "Progress", progress),
             recipe!("skeleton", "Skeleton", skeletons),
             recipe!("spinner", "Spinner", spinners),
@@ -267,10 +277,19 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1 h-0")
                 .lower_to_tree(tree, self.body, &registry)?;
-            let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
-            Text::new(entry.label)
-                .variant(TextVariant::Heading1)
-                .lower_to_tree(tree, content, &registry)?;
+            // Leave room for all four keycaps beside the fixed sidebar at 360px.
+            let class = if entry.id == "kbd" {
+                "flex flex-col gap-6 px-2 py-8"
+            } else {
+                "flex flex-col gap-6 p-8"
+            };
+            let content = tree.push_view(preview, class)?;
+            // The typography document supplies its own top-level heading.
+            if entry.id != "typography" {
+                Text::new(entry.label)
+                    .variant(TextVariant::Heading1)
+                    .lower_to_tree(tree, content, &registry)?;
+            }
             (preview, content)
         };
         let mut data_table = None;
@@ -278,10 +297,11 @@ impl Catalogue {
         let mut toast_mount = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
+                // Discarded controls may read the owner when the builder drops.
+                let mut view = recipe();
                 let mut core = core.borrow_mut();
                 let registry = core.registry().clone();
-                recipe()
-                    .lower_to_tree(core.tree_mut(), content, &registry)
+                view.lower_to_tree(core.tree_mut(), content, &registry)
                     .map(|_| ())
                     .map_err(Into::into)
             }
@@ -301,8 +321,10 @@ impl Catalogue {
             }
         };
 
+        let mut retired = mikui_runtime::tree::Retired::default();
         let mut core = core.borrow_mut();
-        let tree = core.tree_mut();
+        let mut scope = retired.scope(core.tree_mut());
+        let tree = &mut *scope;
         if let Err(error) = mounted {
             tree.remove_node(preview);
             return Err(error);
@@ -339,6 +361,7 @@ impl Catalogue {
             && app.focused_node().is_some()
             && (BREAKPOINT_SM_PX..BREAKPOINT_MD_PX).contains(&app.scene().viewport.width)
         {
+            drop(scope);
             drop(core);
             app.update_frame();
             crate::desktop::reveal_focus_after_resize(app);
@@ -356,31 +379,76 @@ mod tests {
     use std::rc::Rc;
 
     #[test]
+    fn switching_to_empty_retires_each_menubar_action() {
+        use mikui_core::components::menubar::{self, MenubarSelection};
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        let mut stale = Vec::new();
+        for _ in 0..3 {
+            catalogue
+                .select(&mut app, find("menubar").unwrap())
+                .unwrap();
+            assert!(app.update_frame());
+            {
+                let core = app.core().unwrap().borrow();
+                let tree = core.tree();
+                let bar = tree
+                    .nodes()
+                    .find(|node| {
+                        matches!(&node.kind,
+                            NodeKind::Custom { type_name, .. } if type_name == menubar::TYPE_NAME
+                        )
+                    })
+                    .unwrap();
+                for menu in [0, 1, 3] {
+                    for item in 0..2 {
+                        let action =
+                            menubar::action(tree, bar.id, MenubarSelection { menu, item }).unwrap();
+                        assert!(tree.actions().contains(action));
+                        stale.push(action);
+                    }
+                }
+            }
+            catalogue.select(&mut app, find("empty").unwrap()).unwrap();
+            assert!(app.update_frame());
+            let core = app.core().unwrap().borrow();
+            for &id in &stale {
+                assert!(!core.tree().actions().fire(id).is_dirty());
+                assert!(!core.tree().actions().contains(id));
+            }
+        }
+    }
+
+    #[test]
     fn short_window_scrolls_to_toast_independently_of_the_preview() {
-        check_scrolled_selection("toast");
+        for id in ["table", "data-table", "empty"] {
+            check_scrolled_selection(id, "toast");
+        }
     }
 
     #[test]
     fn short_window_reaches_item_from_the_grouped_sidebar() {
-        check_scrolled_selection("item");
+        check_scrolled_selection("table", "item");
     }
 
     #[test]
     fn short_window_reaches_kbd_from_the_grouped_sidebar() {
-        check_scrolled_selection("kbd");
+        check_scrolled_selection("table", "kbd");
     }
 
-    fn check_scrolled_selection(id: &str) {
+    fn check_scrolled_selection(preview: &str, id: &str) {
+        let entry = find(preview).unwrap();
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = crate::desktop::renderer(core).unwrap();
         app.set_surface_size(900, 240, 1.0);
-        catalogue.select(&mut app, find("table").unwrap()).unwrap();
+        catalogue.select(&mut app, entry).unwrap();
         assert!(app.update_frame());
 
         let [sidebar, preview] = app.scroll_area_ids()[..] else {
-            panic!("expected separate sidebar and table scroll areas")
+            panic!("expected separate sidebar and preview scroll areas")
         };
         let button = catalogue
             .navigation
@@ -403,7 +471,7 @@ mod tests {
         let rect = button_rect(&app).unwrap();
         assert!(rect.origin.y >= 0.0 && rect.origin.y + rect.size.height <= 240.0);
         assert!(!app.scroll_area_by(preview, -40.0));
-        assert!(app.scroll_area_by(preview, 40.0));
+        assert!(app.scroll_area_by(preview, 40.0), "{}", entry.id);
         assert_eq!(button_rect(&app), Some(rect));
 
         let hit = hit_test(app.hit_test_entries(), rect.center()).unwrap();
@@ -428,13 +496,21 @@ mod tests {
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
-        // Button Group and Hover Card fit beside the menu, but Item stacks below it.
+        // Button Group, Hover Card and Empty fit beside the menu, but Item stacks below it.
         app.set_surface_size(640, 240, 1.);
         catalogue
             .select(&mut app, find("button-group").unwrap())
             .unwrap();
         assert!(app.update_frame());
-        for id in ["item", "hover-card", "item", "button-group"] {
+        for id in [
+            "item",
+            "hover-card",
+            "item",
+            "button-group",
+            "item",
+            "empty",
+            "item",
+        ] {
             let &(entry, button) = catalogue
                 .navigation
                 .iter()
@@ -464,6 +540,49 @@ mod tests {
                 hit.rect.origin.y >= clip.origin.y && hit.rect.height_end() <= clip.height_end()
             );
         }
+    }
+
+    #[test]
+    fn replacing_empty_releases_actions_after_removing_the_preview() {
+        struct Probe(Box<dyn Fn()>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("empty").unwrap()).unwrap();
+        let (_, preview) = catalogue.preview.unwrap();
+        let owner = app.core().unwrap();
+        let dropped = Rc::new(Cell::new(0));
+        let probe = {
+            let owner = Rc::downgrade(owner);
+            let dropped = dropped.clone();
+            Probe(Box::new(move || {
+                assert!(owner
+                    .upgrade()
+                    .unwrap()
+                    .borrow()
+                    .tree()
+                    .get(preview)
+                    .is_none());
+                dropped.set(dropped.get() + 1);
+            }))
+        };
+        let registry = owner.borrow().registry().clone();
+        Button::new("Discard")
+            .on_press(move || {
+                let _keep = &probe;
+            })
+            .lower_to_tree(owner.borrow_mut().tree_mut(), preview, &registry)
+            .unwrap();
+        assert_eq!(dropped.get(), 0);
+        catalogue
+            .select(&mut app, find("menubar").unwrap())
+            .unwrap();
+        assert_eq!(dropped.get(), 1);
     }
 
     #[test]
@@ -511,11 +630,16 @@ mod tests {
         let mut app = crate::desktop::renderer(core).unwrap();
         catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
 
-        // The preview sits below the h-32 menu on narrow screens and
-        // beside the w-56 sidebar on desktop.
-        for (width, left, top) in [(360, 0.0, 128.0), (1024, 224.0, 0.0)] {
-            app.set_surface_size(width, 600, 1.0);
+        for (width, height) in [(360, 600), (1024, 600), (320, 480), (900, 240)] {
+            app.set_surface_size(width, height, 1.0);
             assert!(app.update_frame());
+            let menu = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == catalogue.navigation[0].1)
+                .unwrap()
+                .clip_rect
+                .expect("navigation clip");
             let nodes: Vec<_> = app
                 .core()
                 .unwrap()
@@ -550,11 +674,16 @@ mod tests {
                 labels.push(text.content.as_str());
                 let rect = text.rect;
                 assert!(
-                    rect.origin.x >= left
-                        && rect.origin.y >= top
-                        && rect.width_end() <= scene.viewport.width
-                        && rect.height_end() <= scene.viewport.height,
-                    "{text:?}"
+                    rect.origin.x >= 0.0
+                        && rect.origin.y >= 0.0
+                        && rect.width_end() <= width as f32
+                        && rect.height_end() <= height as f32
+                        && if width < 640 {
+                            rect.origin.y >= menu.height_end()
+                        } else {
+                            rect.origin.x >= menu.width_end()
+                        },
+                    "{text:?} outside preview at {width}×{height}, menu {menu:?}"
                 );
                 assert_eq!(text.style.align, TextAlign::Center);
                 if text.content == "+" {
@@ -574,6 +703,159 @@ mod tests {
             assert_eq!(labels, expected);
             app.toggle_theme();
         }
+    }
+
+    #[test]
+    fn typography_paints_the_accessible_outline_and_scrolls_to_the_last_sample() {
+        use mikui_a11y::{
+            compute_accessibility_tree,
+            native::{HostActions, NativeProjection},
+        };
+        use mikui_runtime::AccessRole;
+        use mikui_wgpu::{FontWeight, Primitive};
+        use std::cell::RefCell;
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(680, 240, 1.0);
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        assert!(app.update_frame());
+        let sidebar = app.scroll_area_ids()[0];
+        let button = catalogue
+            .navigation
+            .iter()
+            .find(|(entry, _)| entry.id == "typography")
+            .unwrap()
+            .1;
+        let rect = |app: &WgpuApp| {
+            app.hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == button)
+                .map(|hit| hit.rect)
+        };
+        assert!(rect(&app).is_none());
+        // Scroll just far enough for the entire button to enter the viewport.
+        while rect(&app).is_none_or(|r| r.origin.y + r.size.height > 240.) {
+            assert!(app.scroll_area_by(sidebar, 40.));
+        }
+        let hit = hit_test(app.hit_test_entries(), rect(&app).unwrap().center()).unwrap();
+        app.core()
+            .unwrap()
+            .borrow()
+            .tree()
+            .actions()
+            .fire(hit.action.unwrap());
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
+        assert_eq!(next.id, "typography");
+        catalogue.select(&mut app, next).unwrap();
+        app.set_surface_size(680, 480, 1.0);
+        let scroll = catalogue.preview.unwrap().1;
+        let app = Rc::new(RefCell::new(app));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let walk = walk.unwrap();
+        {
+            let app = app.borrow();
+            let core = app.core().unwrap().borrow();
+            let access = compute_accessibility_tree(core.tree(), &walk.layout);
+            let mut projection = NativeProjection::default();
+            let native = projection
+                .update(&access, "Components", walk.focused_node, |_| {
+                    HostActions::default()
+                })
+                .unwrap();
+            let headings: Vec<_> = native
+                .iter()
+                .filter(|n| matches!(n.role, AccessRole::Heading(_)))
+                .collect();
+            assert_eq!(headings.len(), 4);
+            let mut bottom = 0.0;
+            for (i, (heading, size)) in headings.iter().zip([36., 30., 24., 20.]).enumerate() {
+                assert_eq!(heading.role, AccessRole::Heading(i as u8 + 1));
+                assert!(!heading.focusable && heading.actions.is_empty());
+                let name = heading.name.as_deref().unwrap();
+                let text = app
+                    .scene()
+                    .primitives
+                    .iter()
+                    .find_map(|primitive| match primitive {
+                        Primitive::Text(t) if t.content == name => Some(t),
+                        _ => None,
+                    })
+                    .expect(name);
+                assert_eq!(text.style.font_size_px, size);
+                assert_eq!(text.style.weight, FontWeight::Bold);
+                assert!(text.rect.origin.y >= bottom);
+                bottom = text.rect.origin.y + text.rect.size.height;
+                let bounds = heading.bounds.unwrap();
+                assert!(bounds.size.height >= text.rect.size.height);
+                assert!(
+                    bounds.origin.x + bounds.size.width <= 681.,
+                    "{name}: {bounds:?}"
+                );
+            }
+            assert!(app
+                .scene()
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::PositionedText { .. })));
+            assert_eq!(
+                native
+                    .iter()
+                    .filter(|n| n.role == AccessRole::ColumnHeader)
+                    .count(),
+                2
+            );
+            assert_eq!(
+                native.iter().filter(|n| n.role == AccessRole::Cell).count(),
+                6
+            );
+            let names: Vec<_> = native
+                .iter()
+                .skip_while(|node| node.id != headings[0].id)
+                .filter_map(|node| node.name.as_deref())
+                .collect();
+            assert_eq!(names.len(), 22);
+            assert!(names[4].ends_with("repealed the joke tax."));
+            assert!(names[5].starts_with("\"After all,"));
+            assert_eq!(
+                &names[6..14],
+                &[
+                    "King's Treasury",
+                    "People's happiness",
+                    "Empty",
+                    "Overflowing",
+                    "Modest",
+                    "Satisfied",
+                    "Full",
+                    "Ecstatic",
+                ]
+            );
+            for (index, item) in names[14..17].iter().enumerate() {
+                assert!(item.starts_with(&format!("- {}", index + 1)));
+            }
+            assert_eq!(names[17], "@radix-ui/react-alert-dialog");
+            assert!(names[18].starts_with("A modal dialog"));
+            assert_eq!(
+                &names[19..],
+                &[
+                    "Are you absolutely sure?",
+                    "Email address",
+                    "Enter your email address."
+                ]
+            );
+        }
+        let mut app = app.borrow_mut();
+        assert!(app.scroll_area_by(scroll, 10000.));
+        app.update_frame();
+        assert!(app.scene().primitives.iter().any(|p| matches!(p,
+            Primitive::Text(t) if t.content == "Enter your email address." &&
+                t.style.font_size_px == 14. && t.rect.origin.y > 0. &&
+                t.rect.origin.y + t.rect.size.height <= 480.
+        )));
     }
 
     #[test]
@@ -703,6 +985,16 @@ mod tests {
     #[test]
     fn narrow_sidebar_switch_retires_hover_card_before_spinner() {
         check_hover_card_switch("spinner");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_empty() {
+        check_hover_card_switch("empty");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_typography() {
+        check_hover_card_switch("typography");
     }
 
     fn check_hover_card_switch(next: &str) {

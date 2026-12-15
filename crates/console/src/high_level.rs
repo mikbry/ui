@@ -2101,7 +2101,9 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
-    if let Err(error) = materialize_windowed_areas(tree, &scroll, &probe_stats) {
+    let mut retired = mikui_runtime::tree::Retired::default();
+    if let Err(error) = materialize_windowed_areas(&mut retired.scope(tree), &scroll, &probe_stats)
+    {
         eprintln!("mikui-console: could not build collection rows: {error}");
     }
     let stats = walk_tree_with_size(

@@ -17,6 +17,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
+| `--typography` | Read the Typography samples from **Data display → Typography** |
 
 ## Combobox
 
@@ -51,13 +52,14 @@ The popup temporarily covers adjacent rows and leaves the focus order intact.
 
 ## Terminal checks
 
-To check the grouped catalogue and all ten selectors on a Unix host, run
+To check the grouped catalogue and all eleven selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/empty_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/hover_card_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
@@ -67,4 +69,5 @@ python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-show
 python3 -B crates/console/tests/resizable_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/sidebar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/typography_pty.py target/debug/console-showcase
 ```

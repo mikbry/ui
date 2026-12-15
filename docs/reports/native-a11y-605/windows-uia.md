@@ -21,11 +21,18 @@ window. The existing `WgpuApp` event loop and AppKit owner are unchanged.
   Forward resize, scale, focus, modifier and keyboard events to `window_event`.
 - Project the walk's post-scroll layout after filtering by visible frames.
   A visible child of an omitted wrapper moves to its nearest retained
-  ancestor. View, Card and ScrollArea map to groups. Text maps to Label,
-  with the value supplying the UIA name. An optional status Text is a
+  ancestor. View, Card and ScrollArea map to groups. Ordinary Text maps to
+  Label, with the value supplying the UIA name. Heading variants map to
+  AccessKit Heading and expose the UIA text control type, name and heading
+  level independently of their font size. An optional status Text is a
   polite live region. Only enabled built-in buttons with current local
   handlers, keyboard routes and matching hits get Focus and Invoke.
-  Editing, password values, custom controls and scroll patterns are excluded.
+  The built-in Progress leaf maps to a named, nonfocusable ProgressBar.
+  Only determinate indicators offer the read-only RangeValue pattern.
+  Changes to the exact value and maximum raise their respective property
+  events. Entering or leaving indeterminate changes pattern availability.
+  A retained pattern must resolve the current provider and range on each call.
+  Editing, password values, other custom controls and scroll patterns are excluded.
 - Bounds come from the walk's transformed, clipped rectangles. The ratio
   of physical client size to scene viewport includes DPI and UI zoom.
   The Windows adapter adds the current client origin via `ClientToScreen`
@@ -151,7 +158,13 @@ replacement. The nullable test calls all five vtable entries with a fresh
 non-null sentinel and checks both the HRESULT and the output pointer.
 The delayed callback test holds Invoke and Focus requests across an empty
 frame, compares the returned runtime ID arrays and checks that only fresh
-requests enqueue and wake. These tests have not run on Windows here.
+requests enqueue and wake.
+
+The `windows-uia` job runs six exact test names and checks the passing count
+because libtest accepts a filter that matches nothing. The Progress case
+retains a read-only range across value and maximum changes, checks pattern
+withdrawal while indeterminate and rejects stale calls after replacement
+and destruction. Cross-compiling these tests does not exercise HWND or COM.
 
 A temporary macOS probe used the three generated vtables from the locked
 bindings with stub providers returning `Error::empty()`. All five original

@@ -2,55 +2,17 @@
 mod menubar;
 #[path = "text_field.rs"]
 mod text_field;
+#[path = "smoke/typography.rs"]
+mod typography;
 
-use super::native::{frame, sel_registerName, send0, send1, Application, Bool, Frame, Id, Pool};
+use super::ax::{children, frame, press, sel_registerName, send0, send1, text, Bool, Id, Retained};
+use super::native::{Application, Pool};
 use super::{tree, Surface};
 use mikui_native::appkit::{AccessibilityAttachment, AppKitWindow};
 use mikui_runtime::NodeId;
 use mikui_wgpu::app::AppKitAccessibility;
 use std::cell::Cell;
-use std::ffi::{c_char, CStr};
 use std::time::{Duration, Instant};
-
-unsafe fn children(element: Id) -> Vec<Id> {
-    let array: Id = send0(element, c"accessibilityChildren");
-    (0..send0::<usize>(array, c"count"))
-        .map(|index| send1(array, c"objectAtIndex:", index))
-        .collect()
-}
-
-unsafe fn text(element: Id, selector: &CStr) -> String {
-    let value: Id = send0(element, selector);
-    assert!(!value.is_null(), "missing value for {selector:?}");
-    let bytes: *const c_char = send0(value, c"UTF8String");
-    CStr::from_ptr(bytes).to_str().unwrap().to_owned()
-}
-
-fn press(button: Id) -> bool {
-    unsafe { send0::<Bool>(button, c"accessibilityPerformPress") != Bool::from(false) }
-}
-
-struct Retained(Id);
-impl Retained {
-    unsafe fn new(element: Id) -> Self {
-        Self(send0(element, c"retain"))
-    }
-
-    fn assert_detached(&self) {
-        assert!(!press(self.0));
-        assert!(unsafe { send0::<Id>(self.0, c"accessibilityParent") }.is_null());
-        assert_eq!(unsafe { frame(self.0) }, Frame::default());
-        assert_eq!(
-            unsafe { send0::<Bool>(self.0, c"isAccessibilityFocused") },
-            Bool::from(false)
-        );
-    }
-}
-impl Drop for Retained {
-    fn drop(&mut self) {
-        unsafe { send0::<()>(self.0, c"release") };
-    }
-}
 
 pub(super) fn exercise(
     application: &Application,
@@ -104,13 +66,24 @@ pub(super) fn exercise(
     assert!(press(button.0));
     assert!(!press(button.0));
     assert!(window.take_redraw_request());
-    let result = owner.redraw(|app| {
-        assert!(
-            unsafe { children(view) }.is_empty(),
-            "AX publication preceded presentation"
-        );
-        surface.present(app)
-    });
+    let mut input_delivered = false;
+    let result = owner.redraw_with_input(
+        |_| {
+            // Coalesced input sees the action exactly once, with the old
+            // publication already retired and the new one still pending.
+            assert_eq!(count.get(), 1);
+            assert!(unsafe { children(view) }.is_empty());
+            input_delivered = true;
+        },
+        |app| {
+            assert!(
+                unsafe { children(view) }.is_empty(),
+                "AX publication preceded presentation"
+            );
+            surface.present(app)
+        },
+    );
+    assert!(input_delivered);
     assert!(result.action_applied && result.presented && result.published);
     assert_eq!(count.get(), 1);
     assert_eq!(unsafe { children(roots[0]) }[1], button.0);
@@ -163,6 +136,7 @@ pub(super) fn exercise(
     let new_root = unsafe { children(view) }[0];
     let newest = unsafe { Retained::new(children(new_root)[1]) };
     assert_ne!(newest.0, new_button.0);
+    typography::exercise(view, owner, surface);
     let trigger = scrolled_navigation(view, owner, surface);
     let checkbox = checkboxes(application, window, owner, surface);
     assert_eq!(unsafe { children(children(view)[1])[0] }, trigger.0);
@@ -220,7 +194,7 @@ fn close_window(
 
 fn sidebar(application: &Application) {
     use mikui_core::components::{
-        Button, Checkbox, Label, Menubar, MenubarMenu, ScrollArea, TextField, View,
+        Button, Checkbox, Label, Menubar, MenubarMenu, Progress, ScrollArea, TextField, View,
     };
     use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
     use std::rc::Rc;
@@ -278,7 +252,9 @@ fn sidebar(application: &Application) {
                 .child(Checkbox::new().id("shared"))
                 .child(Label::new("Alerts").for_id("shared"))
                 .child(TextField::new("Draft").placeholder("Title"))
-                .child(Menubar::new("Page").menu(MenubarMenu::new("Edit").item("Undo"))),
+                .child(Menubar::new("Page").menu(MenubarMenu::new("Edit").item("Undo")))
+                .child(Progress::new("Upload").value(1.125).max(7.5))
+                .child(Progress::new("Sync")),
         ))
         .into_app();
     let mut owner = surface.owner(app);
@@ -295,6 +271,22 @@ fn sidebar(application: &Application) {
     };
     let focused =
         |node| unsafe { send0::<Bool>(node, c"isAccessibilityFocused") != Bool::from(false) };
+    let progress = |name| menubar::find(view, "AXProgressIndicator", name);
+    let upload = progress("Upload");
+    let sync = progress("Sync");
+    assert!(!press(upload.0) && !press(sync.0));
+    unsafe {
+        let number = |selector| {
+            let value: Id = send0(upload.0, selector);
+            assert!(!value.is_null(), "missing number for {selector:?}");
+            send0::<f64>(value, c"doubleValue")
+        };
+        assert_eq!(number(c"accessibilityValue"), 1.125);
+        assert_eq!(number(c"accessibilityMinValue"), 0.0);
+        assert_eq!(number(c"accessibilityMaxValue"), 7.5);
+        assert_eq!(text(sync.0, c"accessibilityHelp"), "In progress");
+        assert!(send0::<Id>(sync.0, c"accessibilityValue").is_null());
+    }
     let background = only_checkbox(view, "Alerts");
     let background_button = button(view, "Background");
     let edit = menubar::find(view, "AXMenuBarItem", "Edit");
@@ -332,6 +324,10 @@ fn sidebar(application: &Application) {
     background.assert_detached();
     background_button.assert_detached();
     title.assert_detached();
+    upload.assert_detached();
+    sync.assert_detached();
+    assert!(elements(view, "AXProgressIndicator").is_empty());
+    assert!(unsafe { send0::<Id>(upload.0, c"accessibilityValue") }.is_null());
     edit.assert_detached();
     let pinned = only_checkbox(view, "Pinned");
     let clipped = unsafe { frame(pinned.0) };
@@ -356,6 +352,8 @@ fn sidebar(application: &Application) {
     close.assert_detached();
     projects.assert_detached();
     pinned.assert_detached();
+    assert_ne!(progress("Upload").0, upload.0);
+    assert_ne!(progress("Sync").0, sync.0);
     let alerts = only_checkbox(view, "Alerts");
     assert_ne!(alerts.0, background.0);
     assert_eq!(checkbox_value(alerts.0), 0);

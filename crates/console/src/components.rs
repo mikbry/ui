@@ -1269,8 +1269,34 @@ pub(crate) fn walk_tree_with_size(
 /// before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
 /// [`ScrollWindow`] for both calls. A row factory error leaves that
 /// collection's previous rows mounted and is returned to the caller.
+///
+/// For a tree behind a `RefCell`, use [`materialize_windowed_page_scoped`]
+/// to release discarded callbacks after the borrow ends.
 pub fn materialize_windowed_page(
     tree: &mut AppTree,
+    scroll: &ScrollWindow<'_>,
+) -> Result<(), mikui_runtime::ClassParseError> {
+    materialize_windowed_page_scoped(
+        &mut mikui_runtime::tree::Retired::default().scope(tree),
+        scroll,
+    )
+}
+
+/// Like [`materialize_windowed_page`], with an explicit retirement owner.
+///
+/// ```
+/// use mikui_console::components::{materialize_windowed_page_scoped, ScrollWindow};
+/// use mikui_runtime::{AppTree, tree::Retired};
+/// use std::cell::RefCell;
+///
+/// let owner = RefCell::new(AppTree::new());
+/// let scroll = ScrollWindow { page_lines: 8, ..Default::default() };
+/// Retired::with_borrow(&owner, |tree, retired| {
+///     materialize_windowed_page_scoped(&mut retired.scope(tree), &scroll)
+/// }).unwrap();
+/// ```
+pub fn materialize_windowed_page_scoped(
+    tree: &mut mikui_runtime::tree::TreeScope<'_>,
     scroll: &ScrollWindow<'_>,
 ) -> Result<(), mikui_runtime::ClassParseError> {
     if !tree.has_windowed_rows() || scroll.page_lines == usize::MAX {
@@ -1289,18 +1315,17 @@ pub fn materialize_windowed_page(
 }
 
 pub(crate) fn materialize_windowed_areas(
-    tree: &mut AppTree,
+    tree: &mut mikui_runtime::tree::TreeScope<'_>,
     scroll: &ScrollWindow<'_>,
     probe: &ScrollStats,
 ) -> Result<(), mikui_runtime::ClassParseError> {
-    let mut result = Ok(());
     for &(area, _) in &probe.total_pages_per_area {
         if let Some(spec) = tree.windowed_rows(area) {
             let (range, _, _) = spec.page(scroll.page_for(area), scroll.page_lines);
-            result = result.and(tree.sync_windowed_rows(area, range));
+            tree.sync_windowed_rows(area, range)?;
         }
     }
-    result
+    Ok(())
 }
 
 pub(crate) mod combobox;
@@ -1607,9 +1632,7 @@ fn walk_children(
             NodeKind::Text(t) => {
                 let content = t.content.clone();
                 let line = match t.variant {
-                    TextVariant::Heading1 | TextVariant::Heading2 | TextVariant::Heading3 => {
-                        Line::Heading(content)
-                    }
+                    variant if variant.heading_level().is_some() => Line::Heading(content),
                     TextVariant::Caption | TextVariant::Label => Line::Muted(content),
                     TextVariant::Body | TextVariant::Code => Line::Body(content),
                     _ => Line::Body(content),

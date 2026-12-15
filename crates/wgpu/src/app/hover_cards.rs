@@ -179,6 +179,23 @@ mod tests {
         app.hit_tests.iter().find(|h| h.node == id).unwrap().rect
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn window_blur_dismisses_the_focused_hover_card_until_focus_leaves() {
+        let core = Mikui::new().child(HoverCard::new("Preview").open_delay(Duration::ZERO));
+        let id = hover_card::all_trigger_ids(core.tree())[0];
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        app.focused_node = Some(id);
+        assert!(app.update_hover_cards(Instant::now()).0);
+        assert!(app.cancel_window_input());
+        assert!(!hover_card::is_hover_card_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+        assert_eq!(app.update_hover_cards(Instant::now()), (false, None));
+    }
+
     #[test]
     fn overlay_owns_pointer_without_moving_layout_or_editor_focus() {
         let core = Mikui::new()

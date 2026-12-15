@@ -7,6 +7,7 @@ mod navigation_menu;
 mod resizable;
 mod sidebar;
 mod toast;
+mod typography;
 
 use mikui::{Button, Card, Text, TextVariant};
 use showcase_common::create_showcase_ui_with_section;
@@ -27,6 +28,7 @@ fn data_display() -> Card {
         .child(launcher("Kbd", kbd::preview))
         .child(launcher("Item", item::preview))
         .child(launcher("Hover Card", hover_card::preview))
+        .child(launcher("Typography", typography::preview))
 }
 
 fn main() -> std::io::Result<()> {
@@ -48,6 +50,7 @@ fn main() -> std::io::Result<()> {
                     .map_err(std::io::Error::other);
             }
             "--toast" => return toast::run(args.iter().any(|arg| arg == "--bottom-right")),
+            "--typography" => return typography::run(),
             _ => {}
         }
     }

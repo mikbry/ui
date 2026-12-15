@@ -13,6 +13,7 @@ pub const TYPE_NAME: &str = "combobox";
 pub struct Combobox {
     props: Props,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -46,6 +47,7 @@ impl Combobox {
                 ..Props::default()
             },
             class: String::new(),
+            retired: Default::default(),
             on_select: None,
         }
     }
@@ -110,9 +112,10 @@ impl LowerToTree for Combobox {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         StyleClass::from_str(&self.class).parse()?;
         let mut props = std::mem::take(&mut self.props);
-        if let Some(handler) = self.on_select.take() {
+        if let Some(handler) = super::take_handler(tree, &mut self.on_select) {
             for (index, option) in props.options.iter_mut().enumerate() {
                 if !option.disabled {
                     let handler = Rc::clone(&handler);
@@ -126,6 +129,7 @@ impl LowerToTree for Combobox {
         let model = props.model();
         props.value = model.value();
         props.highlighted = model.selected_index();
+        let actions = props.options.iter().filter_map(|option| option.action);
         let options: Vec<_> = props
             .options
             .iter()
@@ -143,9 +147,7 @@ impl LowerToTree for Combobox {
             "highlighted": props.highlighted,
         });
         let id = tree.push_custom(parent, TYPE_NAME, config, std::mem::take(&mut self.class))?;
-        for action in props.options.iter().filter_map(|option| option.action) {
-            tree.own_action(id, action);
-        }
+        tree.own_actions(id, actions);
         Ok(id)
     }
 }
@@ -344,6 +346,60 @@ mod tests {
             let (tree, id) = mount(component().value(invalid));
             assert_eq!(state(&tree, id).model.value(), None);
         }
+    }
+
+    #[test]
+    fn removing_empty_releases_only_its_own_combobox_registrations() {
+        use crate::components::Empty;
+        use mikui_runtime::tree::Retired;
+
+        let hits = Rc::new(RefCell::new(Vec::new()));
+        let calls = Rc::clone(&hits);
+        let combo = Combobox::new("Filter")
+            .item_disabled("Unavailable")
+            .item("Available")
+            .on_select(move |i| calls.borrow_mut().push(i));
+        let (mut tree, _) = Mikui::new()
+            .child(Empty::new("Empty").content(combo))
+            .child(component().on_select(|_| {}))
+            .into_parts();
+        let [empty, sibling] = tree.get(tree.root()).unwrap().children[..] else {
+            unreachable!()
+        };
+        let combo = tree.nodes().find(|node| matches!(&node.kind,
+            NodeKind::Custom { type_name, props } if type_name == TYPE_NAME && props["label"] == "Filter"
+        )).unwrap().id;
+        let choose = |tree: &mut AppTree, id, index| {
+            interact(tree, id, Interaction::Open).unwrap();
+            interact(tree, id, Interaction::Choose(index))
+                .unwrap()
+                .1
+                .unwrap()
+        };
+        let stale = choose(&mut tree, combo, 1);
+        let live = choose(&mut tree, sibling, 2);
+        assert!(tree.fire_action(stale).is_dirty());
+        let external = tree.actions_mut().register_remote();
+        tree.push_custom(
+            empty,
+            TYPE_NAME,
+            json!({"options":[{"action":external},{"action":live}]}),
+            "",
+        )
+        .unwrap();
+
+        let mut retired = Retired::default();
+        retired.scope(&mut tree).remove_node(empty).unwrap();
+        assert_eq!(Rc::strong_count(&hits), 2);
+        drop(retired);
+        assert_eq!(Rc::strong_count(&hits), 1);
+        let reused = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
+        assert_eq!(reused.index(), stale.index());
+        assert!(!tree.fire_action(stale).is_dirty());
+        assert_eq!(*hits.borrow(), [1]);
+        assert!(tree.fire_action(live).is_dirty());
+        assert!(tree.fire_action(reused).is_dirty());
+        assert!(tree.actions().contains(external));
     }
 
     #[test]

@@ -33,11 +33,13 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "combobox",
         "resizable",
         "data-table",
+        "empty",
         "kbd",
         "item",
         "hover-card",
         "menubar",
         "progress",
+        "typography",
         "toast",
         "spinner",
     ] {
@@ -56,8 +58,12 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
     assert!(list.contains("Actions\n  button\n  button-group\n"));
-    assert!(list
-        .contains("Data display\n  badge\n  table\n  data-table\n  kbd\n  item\n  hover-card\n"));
+    assert!(list.contains(
+        "Data display\n  badge\n  table\n  data-table\n  kbd\n  item\n  hover-card\n  typography\n"
+    ));
+    assert!(
+        list.contains("Feedback\n  alert\n  empty\n  progress\n  skeleton\n  spinner\n  toast\n")
+    );
     for (group, id) in [
         ("Actions\n", "  menubar"),
         ("Inputs\n", "  combobox"),
@@ -78,4 +84,47 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["not-a-component"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("--list"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn headless_takes_precedence_over_the_appkit_opt_in() {
+    for (args, preview) in [(&[][..], "button"), (&["typography"][..], "typography")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_components"))
+            .args(args)
+            .env("HEADLESS", "1")
+            .env("MIKUI_APPKIT", "smoke")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            format!("Component preview ready: {preview}")
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a foreground macOS desktop with Metal"]
+fn appkit_catalogue_reads_typography_and_edits_combobox() {
+    for (args, route) in [
+        (&[][..], "grouped"),
+        (&["typography"][..], "direct"),
+        (&["combobox"][..], "Combobox"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_components"))
+            .args(args)
+            .env_remove("HEADLESS")
+            .env("MIKUI_APPKIT", "smoke")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        println!("{stdout}{stderr}");
+        assert!(
+            output.status.success() && stdout.contains(&format!("Components AppKit {route} ")),
+            "{output:?}"
+        );
+    }
 }
