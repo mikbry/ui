@@ -2,6 +2,8 @@
 mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
+mod conversation;
+pub use conversation::conversation;
 pub mod data_table;
 mod direction;
 pub use direction::{direction_preview, direction_section};
@@ -66,6 +68,7 @@ fn button_group_preview() -> Card {
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
     fn with_direction(self) -> Self;
+    fn with_conversation(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
@@ -84,13 +87,38 @@ impl ShowcasePreviews for View {
         previews
     }
 
-    // Append after the other cards so Console paging and focus order stay stable.
     fn with_direction(self) -> Self {
-        #[cfg(any(feature = "web", feature = "console"))]
+        #[cfg(feature = "web")]
         let preview = self.child(direction_section());
+        // Omit the two border rows so Direction adds exactly two pages at
+        // 40×14 and keeps the following attachment actions and status together.
+        #[cfg(feature = "console")]
+        let preview = self.child(
+            View::new()
+                .child(Text::new("Direction").variant(TextVariant::Heading2))
+                .child(direction_preview()),
+        );
         #[cfg(not(any(feature = "web", feature = "console")))]
         let preview = self;
         preview
+    }
+
+    // Keep the existing Console pages and their keyboard order intact.
+    fn with_conversation(self) -> Self {
+        #[cfg(any(feature = "web", feature = "console"))]
+        let view = self.child(
+            Card::new()
+                .class("p-6")
+                .child(
+                    Text::new("Conversation")
+                        .variant(TextVariant::Heading2)
+                        .class("text-2xl font-semibold mb-6"),
+                )
+                .child(conversation()),
+        );
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let view = self;
+        view
     }
 }
 
@@ -420,6 +448,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .with_direction()
+                                .with_conversation()
                         )
                 )
                 .child(
@@ -765,10 +794,15 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_the_document_menubar_and_direction_on_web_and_console() {
+    fn grouped_showcase_keeps_direction_scoped_before_conversation() {
         use mikui_runtime::Direction::{Ltr, Rtl};
 
-        let app = CoreMikui::new().child(View::new().with_previews(None).with_direction());
+        let app = CoreMikui::new().child(
+            View::new()
+                .with_previews(None)
+                .with_direction()
+                .with_conversation(),
+        );
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
         let group = tree.get(root.children[0]).unwrap();
@@ -778,8 +812,8 @@ mod tests {
             return;
         }
 
-        let [menubar, _spinner, direction] = group.children[..] else {
-            panic!("expected Menubar, Spinner and Direction");
+        let [menubar, _spinner, direction, conversation] = group.children[..] else {
+            panic!("expected Menubar, Spinner, Direction and Conversation");
         };
         let card = tree.get(menubar).unwrap();
         let column = tree.get(card.children[0]).unwrap();
@@ -802,8 +836,8 @@ mod tests {
         assert!(props["actions"][0][2].is_null());
         assert!(props["actions"][2][0].is_null());
 
-        let card = tree.get(direction).unwrap();
-        let preview = tree.get(card.children[1]).unwrap();
+        let section = tree.get(direction).unwrap();
+        let preview = tree.get(section.children[1]).unwrap();
         let [ltr, rtl] = preview.children[..] else {
             panic!("expected one order per direction");
         };
@@ -814,6 +848,7 @@ mod tests {
         };
         assert_eq!(tree.direction(invoice), Ltr);
         assert_eq!(tree.direction(actions), Rtl);
+        assert_eq!(tree.direction(conversation), Ltr);
     }
 
     /// #310 — the Button section must render all six `ButtonVariant`s

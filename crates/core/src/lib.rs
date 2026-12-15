@@ -67,6 +67,7 @@ pub mod theme;
 pub mod world_anchor;
 
 pub mod prelude {
+    pub use crate::components::conversation::*;
     // Components (high-level cross-platform components)
     pub use crate::components::{
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
