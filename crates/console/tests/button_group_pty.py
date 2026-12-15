@@ -10,14 +10,15 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 74, "[ Data Table ]", "[ Kbd ]", "[ New project ]", "[ Import ]",
+    session.resize(100, 74, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
+                   "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # From Data Table, pass Kbd, both Empty actions and six individual buttons.
-    os.write(session.master, down + b"\t" + down * 10)
+    # From Data Table, pass Kbd, Item, both Empty actions and six individual buttons.
+    os.write(session.master, down + b"\t" + down * 11)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):

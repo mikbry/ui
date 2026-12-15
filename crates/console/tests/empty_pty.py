@@ -13,10 +13,11 @@ def empty(session):
                    "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
     session.resize(30, 48, "No projects", "Create or import a project.",
                    "Personal workspace", "[ New project ]", "[ Import ]")
-    # Pass both Data display launchers and skip the static Empty content.
+    # Pass the Data display launchers and skip the static Empty content.
     step(session, b"\x1b[B", "[> File]")
     step(session, b"\t", "[File]", "[ Data Table ]")
     step(session, b"\x1b[B", "[ Kbd ]")
+    step(session, b"\x1b[B", "[ Item ]")
     step(session, b"\x1b[B", "[ New project ]")
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 1
@@ -32,9 +33,10 @@ def empty(session):
     step(session, b"\x1b[6~", *actions)
     step(session, b"\x1b[5~", "No results", absent=actions)
     step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
-    # At 18 rows the actions straddle a page break.
-    session.resize(80, 18, "[File]", absent=actions)
-    step(session, b"\x1b[6~", "[ Kbd ]", "No results", absent=actions)
+    # At 15 rows the actions straddle a page break.
+    session.resize(80, 15, "GitHub", absent=actions)
+    step(session, b"\x1b[6~", "[ Kbd ]", absent=actions)
+    step(session, b"\x1b[6~", "No results", absent=actions)
     step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3
