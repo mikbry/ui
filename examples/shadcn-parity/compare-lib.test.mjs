@@ -344,3 +344,26 @@ test('withRetry retries a transient failure once and returns the last result', a
   await withRetry(async () => { calls += 1; return { status: 0 }; }, (r) => r.status !== 0);
   assert.equal(calls, 1);
 });
+
+// #276: paired capture jobs and manifest.
+import { captureJobs, captureFileName, buildCaptureManifest } from './compare-lib.mjs';
+
+test('captureJobs covers theme x viewport x state with the measured focus modes', () => {
+  const shot = { selector: '.x', focus: { idle: 'button', 'focus-visible': 'input-group' }, height: 420 };
+  const viewports = [{ name: 'desktop', width: 1280 }, { name: 'narrow', width: 500 }];
+  const jobs = captureJobs(shot, ['light', 'dark'], viewports);
+  assert.equal(jobs.length, 8);
+  assert.deepEqual(jobs[0], { theme: 'light', viewport: 'desktop', width: 1280, height: 420, state: 'idle', focus: 'button' });
+  assert.ok(jobs.some((j) => j.viewport === 'narrow' && j.theme === 'dark' && j.state === 'focus-visible' && j.focus === 'input-group'));
+});
+
+test('buildCaptureManifest pairs reference and Mikui files and never claims a comparison', () => {
+  const jobs = [{ theme: 'dark', viewport: 'narrow', width: 500, height: 420, state: 'idle', focus: 'button' }];
+  const m = buildCaptureManifest({ component: 'input-group', jobs, reference: { pin: 'p' }, command: 'c' });
+  assert.equal(m.schema, 'mikui-parity-captures/1');
+  assert.equal(m.compared, false);
+  assert.deepEqual(m.pairs[0].viewport, { name: 'narrow', width: 500, height: 420, scale: 1 });
+  assert.equal(m.pairs[0].shadcn, 'input-group-shadcn-dark-narrow-idle.png');
+  assert.equal(m.pairs[0].mikui, captureFileName('input-group', 'mikui', jobs[0]));
+  assert.deepEqual([m.pairs[0].direction, m.pairs[0].backend], ['ltr', 'dom']);
+});

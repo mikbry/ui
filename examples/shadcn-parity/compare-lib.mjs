@@ -447,3 +447,50 @@ export async function withRetry(fn, shouldRetry, { attempts = 2, onRetry = () =>
   }
   return result;
 }
+
+/**
+ * #276: the capture jobs for `--out-dir`: one per theme x viewport x state,
+ * each producing a pair (reference + Mikui DOM) under the same scripted
+ * `?focus=` mode, viewport width and theme the measured styles use.
+ */
+export function captureJobs(shotTarget, themes, viewports) {
+  const jobs = [];
+  for (const { name: viewport, width } of viewports) {
+    for (const theme of themes) {
+      for (const [state, focus] of Object.entries(shotTarget.focus)) {
+        jobs.push({ theme, viewport, width, height: shotTarget.height, state, focus });
+      }
+    }
+  }
+  return jobs;
+}
+
+export function captureFileName(component, side, job) {
+  return `${component}-${side}-${job.theme}-${job.viewport}-${job.state}.png`;
+}
+
+/**
+ * `mikui-parity-captures/1`: the manifest next to the PNGs. `pairs` carry the
+ * relative file names for the shadcn reference and the Mikui DOM of the same
+ * theme, viewport and state; `compared` is always false (the images are
+ * captured for viewing, no pixel diff is made).
+ */
+export function buildCaptureManifest({ component, jobs, reference, command }) {
+  return {
+    schema: 'mikui-parity-captures/1',
+    component,
+    reference,
+    command,
+    compared: false,
+    pairs: jobs.map((job) => ({
+      theme: job.theme,
+      viewport: { name: job.viewport, width: job.width, height: job.height, scale: 1 },
+      state: job.state,
+      focusMode: job.focus,
+      direction: 'ltr',
+      backend: 'dom',
+      shadcn: captureFileName(component, 'shadcn', job),
+      mikui: captureFileName(component, 'mikui', job),
+    })),
+  };
+}

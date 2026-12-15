@@ -842,6 +842,19 @@ are relative to the target's `boundsRoot`. Planned and not implemented:
 `--theme`/`--viewport`/`--state`/`--direction` flags, a native WGPU
 backend and capture/diff images.
 
+`--out-dir <dir>` (opt-in, local files only) also writes paired PNGs of the
+pinned reference and the Mikui DOM for the selected component, plus
+`<component>-captures.json` (`mikui-parity-captures/1`). Only `input-group`
+has paired captures so far; any other component prints that nothing was
+written. Each pair uses the same theme, viewport width (1280 and 500) and
+scripted `?focus=` mode as the measured styles: states `idle` and
+`focus-visible`, direction `ltr`, scale 1, DOM backend. Pages load with
+`?shot=<selector>` which hides everything outside the component after the
+self-check passed, so both images show only that component at the same
+position. `pairs[]` give the file names (relative to the manifest) as
+`shadcn` and `mikui`; `compared` is always `false`: the images are for
+viewing, no pixel diff is made. Without `--out-dir` the run is unchanged.
+
 The first run measured the Input Group recipe against the pinned
 `input-group.tsx`: the inline group is 43 px high against 36 px, the
 add-ons miss the pinned padding and weight, and the editor padding differs.

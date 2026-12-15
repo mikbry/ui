@@ -567,3 +567,36 @@ export const PLANNED_COMPONENTS = [
   'select', 'separator', 'sheet', 'sidebar', 'skeleton', 'slider', 'sonner', 'spinner',
   'switch', 'table', 'tabs', 'textarea', 'toast', 'toggle', 'tooltip', 'typography',
 ];
+
+/**
+ * #276: components whose paired reference/Mikui screenshots the runner can
+ * write (`--out-dir`). `selector` is the wrapper both pages share, `focus`
+ * maps each captured state to the `?focus=` mode that produces it (the same
+ * scripted modes the measured styles use) and `height` is the window height
+ * that fits the isolated component at every captured viewport.
+ */
+export const SHOT_TARGETS = {
+  'input-group': {
+    selector: '.parity-input-groups',
+    focus: { idle: 'button', 'focus-visible': 'input-group' },
+    height: 420,
+  },
+};
+
+/**
+ * Screenshot mode (`?shot=<selector>` on either page): after the page's own
+ * self-check passed, hide everything outside `selector` so the capture shows
+ * only that component, at the same position on both pages. Done last so the
+ * scripted focus and every measured value are unaffected; an element hidden
+ * here simply loses focus, which is how the `idle` state drops the focus
+ * ring of the (otherwise unrelated) button focus target.
+ */
+export function isolateForShot(selector) {
+  const target = document.querySelector(selector);
+  if (!target) throw new Error(`shot: selector "${selector}" matched nothing`);
+  for (let node = target; node !== document.body; node = node.parentElement) {
+    for (const sibling of node.parentElement.children) {
+      if (sibling !== node) sibling.style.display = 'none';
+    }
+  }
+}

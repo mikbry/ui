@@ -18,11 +18,11 @@ import { existsSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
-import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
 
 // Keys this platform may legitimately not reproduce (see known-gaps.mjs).
@@ -57,6 +57,11 @@ const exportPath = exportPathArg !== -1 ? process.argv[exportPathArg + 1] : null
 // still captures, only comparison and output are filtered.
 const reportPathArg = process.argv.indexOf('--report');
 const reportPath = reportPathArg !== -1 ? process.argv[reportPathArg + 1] : null;
+// #276: `--out-dir <dir>` additionally writes paired PNGs (reference + Mikui
+// DOM) and a `mikui-parity-captures/1` manifest for the selected component.
+// Opt-in and local; without it the run is unchanged.
+const outDirArg = process.argv.indexOf('--out-dir');
+const outDir = outDirArg !== -1 ? process.argv[outDirArg + 1] : null;
 const componentArg = process.argv.indexOf('--component');
 // #276: classify `--component` before the server starts or Chrome opens.
 // Aliases (`text-field` -> `input`, ...) live in compare-lib.mjs.
@@ -277,6 +282,53 @@ try {
     });
     await writeFile(reportPath, JSON.stringify(result, null, 2));
     console.log(`\nWrote ${result.results.length} measured rows (${result.summary.gap} gap, ${result.summary.unverified} unverified) to ${reportPath}`);
+  }
+
+  if (outDir) {
+    const shotTarget = componentFilter ? SHOT_TARGETS[componentFilter] : null;
+    if (!shotTarget) {
+      console.log(`\n--out-dir: no paired screenshots for ${componentFilter ?? 'the full matrix'} yet (supported: ${Object.keys(SHOT_TARGETS).join(', ')}); nothing written.`);
+    } else {
+      mkdirSync(outDir, { recursive: true });
+      const jobs = captureJobs(shotTarget, themes, viewports);
+      for (const job of jobs) {
+        for (const side of pages) {
+          const file = join(outDir, captureFileName(componentFilter, side, job));
+          const url = `http://127.0.0.1:${port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}`;
+          const result = await withRetry(
+            async () => {
+              const dataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-shot-'));
+              try {
+                return await run(chrome, [
+                  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+                  `--user-data-dir=${dataDir}`, `--window-size=${job.width},${job.height}`,
+                  '--force-device-scale-factor=1', '--hide-scrollbars',
+                  `--screenshot=${file}`, '--virtual-time-budget=4000',
+                  ...EXTRA_CHROME_ARGS,
+                  url,
+                ], { timeout: 30000 });
+              } finally {
+                rmSync(dataDir, { recursive: true, force: true });
+              }
+            },
+            (r) => r.status !== 0 || !existsSync(file),
+            { onRetry: (r) => console.log(`retrying ${side} screenshot: chrome exited ${r.status}`) },
+          );
+          if (result.status !== 0 || !existsSync(file)) {
+            throw new Error(`${side} screenshot ${file}: chrome exited ${result.status}\n${result.stderr}`);
+          }
+        }
+        console.log(`captured ${componentFilter} ${job.theme}-${job.viewport}-${job.state}`);
+      }
+      const manifest = buildCaptureManifest({
+        component: componentFilter,
+        jobs,
+        reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: execFileSync(chrome, ['--version']).toString().trim() },
+        command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${componentFilter} --out-dir <dir>`,
+      });
+      await writeFile(join(outDir, `${componentFilter}-captures.json`), JSON.stringify(manifest, null, 2));
+      console.log(`\nWrote ${jobs.length * pages.length} PNGs and ${componentFilter}-captures.json to ${outDir}`);
+    }
   }
 
   if (exportPath) {
