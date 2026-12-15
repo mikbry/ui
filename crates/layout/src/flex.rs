@@ -2003,6 +2003,28 @@ pub fn table_column_widths(
     resolve_table_column_widths(tree, measure, viewport_width, &plan, budget)
 }
 
+/// Lay out one visible cell at its negotiated [column width](table_column_widths).
+/// Rects are relative to the cell. This uses the same forced-width placement
+/// as a full table, including local max-width and inner padding constraints.
+pub fn table_cell_layout(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    cell_id: NodeId,
+    column_width: f32,
+) -> LayoutResult {
+    let mut result = LayoutResult::default();
+    if matches!(
+        tree.get(cell_id).map(|n| &n.kind),
+        Some(NodeKind::TableCell(_))
+    ) {
+        let cell =
+            layout_subtree_forced_width(tree, measure, viewport_width, cell_id, column_width, None);
+        flatten(cell_id, &cell, Point::ZERO, &mut result);
+    }
+    result
+}
+
 /// Resolves the `Table` at `table_id`'s own outer box width — the step
 /// [`table_column_widths`]'s own doc says its caller must already have
 /// done before calling it, and the step `mkui-console`'s round-8 fix

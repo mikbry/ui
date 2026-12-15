@@ -2580,7 +2580,7 @@ fn push_table_lines(
 ) {
     struct Section {
         kind: TableSectionKind,
-        rows: Vec<Vec<String>>,
+        rows: Vec<Vec<NodeId>>,
     }
 
     // #274 review round 9: `walk_tree`'s legacy, width-unaware callers
@@ -2649,11 +2649,11 @@ fn push_table_lines(
             if !matches!(row_node.kind, NodeKind::TableRow(_)) {
                 continue;
             }
-            let cells: Vec<String> = row_node
+            let cells = row_node
                 .children
                 .iter()
-                .filter(|&&cell_id| is_visible(cell_id))
-                .map(|&cell_id| sanitize_cell_text(&cell_display_text(tree, cell_id)))
+                .copied()
+                .filter(|&cell_id| is_visible(cell_id))
                 .collect();
             rows.push(cells);
         }
@@ -2777,7 +2777,12 @@ fn push_table_lines(
 
     for section in &sections {
         for row in &section.rows {
-            let formatted = clamp_line_width(format_table_row(row, &widths), term_width);
+            let cells: Vec<_> = row
+                .iter()
+                .zip(&widths)
+                .map(|(&id, &width)| table_cell_text(tree, id, viewport_width_px, width))
+                .collect();
+            let formatted = clamp_line_width(format_table_row(&cells, &widths), term_width);
             let line = match section.kind {
                 TableSectionKind::Header => Line::TableHeaderRow(formatted),
                 TableSectionKind::Footer => Line::TableFooterRow(formatted),
@@ -2872,10 +2877,39 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
     }
 }
 
+// A wider row can grow the column past this cell's own bounds. Only
+// materialize the local layout for cells that actually paint alternatives.
+fn table_cell_text(tree: &AppTree, cell: NodeId, viewport: f32, columns: usize) -> String {
+    use crate::measure::{ConsoleMeasure, COLUMN_PX};
+
+    let layout = std::cell::LazyCell::new(|| {
+        mikui_layout::flex::table_cell_layout(
+            tree,
+            &ConsoleMeasure,
+            viewport,
+            cell,
+            columns as f32 * COLUMN_PX,
+        )
+    });
+    let local_width = |id| {
+        // An explicitly sized wrapper can itself overflow a capped cell.
+        // Limit the leaf to every enclosing box up to the cell.
+        let width = std::iter::successors(Some(id), |&id| tree.get(id)?.parent)
+            .map_while(|id| layout.get(id).map(|rect| rect.size.width))
+            .reduce(f32::min)
+            .unwrap_or_default();
+        let width = layout
+            .text_content_width_px(id)
+            .map_or(width, |w| w.min(width));
+        (width / COLUMN_PX).floor() as usize
+    };
+    sanitize_cell_text(&cell_display_text(tree, cell, &local_width))
+}
+
 /// Flatten an arbitrary `TableCell` subtree into one display string (#274)
 /// — a `Table`'s acceptance criterion is "cell content as arbitrary child
-/// nodes, not just strings" (issue #274), but the console's column-width
-/// negotiation above needs a single measurable string per cell. Interactive
+/// nodes, not just strings" (issue #274). Console formats a single string
+/// per cell after negotiating column widths. Interactive
 /// content (a `Button`/`TextField`) degrades to static bracketed/plain text
 /// here — this is a deliberate console-only simplification: the terminal's
 /// flat `Line`/`Selectable` model has no concept of a *nested* interactive
@@ -2905,7 +2939,11 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
 /// its own navigable row without breaking "one row per `Line`" (see this
 /// function's own opening paragraph), so those two keep their simpler
 /// bracketed/plain-value degradation instead.
-fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
+fn cell_display_text(
+    tree: &AppTree,
+    node_id: NodeId,
+    local_width: &impl Fn(NodeId) -> usize,
+) -> String {
     let Some(node) = tree.get(node_id) else {
         return String::new();
     };
@@ -2915,12 +2953,14 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     let walk_children_text = || {
         node.children
             .iter()
-            .map(|&child_id| cell_display_text(tree, child_id))
+            .map(|&child_id| cell_display_text(tree, child_id, local_width))
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
     };
+    let alternative = |text: &str| clamp_line_width(sanitize_cell_text(text), local_width(node_id));
     match &node.kind {
+        NodeKind::Text(t) if node.class.raw() == "avatar-fallback" => alternative(&t.content),
         NodeKind::Text(t) => t.content.clone(),
         NodeKind::Button(b) => format!("[{}]", b.label),
         NodeKind::TextField(f) => {
@@ -2935,7 +2975,8 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
         }
         NodeKind::Image(img) => img
             .alt
-            .clone()
+            .as_deref()
+            .map(alternative)
             .unwrap_or_else(|| format!("[image {}x{}]", img.width, img.height)),
         _ => walk_children_text(),
     }
@@ -4629,6 +4670,58 @@ mod tests {
                 display_width(expected) as f32 * COLUMN_PX
             );
         }
+    }
+
+    #[test]
+    fn avatar_table_fits_each_alternative_before_padding_to_the_shared_column() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+
+        let row = |image: &str, wrapper: &str, cell: &str| {
+            let image = Image::from_texture(TextureHandle(1), 32, 32).class(image);
+            let avatar = Avatar::new("CN").class(wrapper).image(image);
+            TableRow::new()
+                .cell(TableCell::new().class(cell).child(avatar))
+                .cell(TableCell::text("x"))
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .row(row("w-1 max-w-2", "", ""))
+                .row(row("w-1", "max-w-2", ""))
+                .row(row("w-1", "", "max-w-2"))
+                .row(row("w-1", "w-20", "max-w-2"))
+                .row(row("w-1", "w-4 px-1", ""))
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::new().child(Avatar::new("JD").class("max-w-2")))
+                        .cell(TableCell::text("x")),
+                )
+                .row(row("w-1", "", ""))
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::text("Unbreakable"))
+                        .cell(TableCell::text("x")),
+                ),
+        );
+        let mut lines = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut selectables,
+            ScrollWindow::default(),
+            40,
+        );
+        assert!(selectables.is_empty());
+        let rows: Vec<_> = lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableRow(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 8);
+        assert_eq!(rows[..6], ["…           │ x"; 6]);
+        assert_eq!(rows[6..], ["CN          │ x", "Unbreakable │ x"]);
     }
 
     #[test]
