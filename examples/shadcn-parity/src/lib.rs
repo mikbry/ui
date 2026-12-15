@@ -762,12 +762,20 @@ pub fn alert_dialogs(harness: bool) -> View {
 /// any difference from `shadcn.html`'s pinned markup is a real finding.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn input_groups(harness: bool) -> View {
+    input_groups_with_max_w(harness, 80)
+}
+
+/// `input_groups` with the wrapper capped at `max-w-<step>` (Tailwind
+/// scale: 40 = 160px, 60 = 240px, 80 = 320px, the control) so native
+/// captures can exercise narrow groups.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn input_groups_with_max_w(harness: bool, step: u32) -> View {
     use mikui_core::components::InputGroupAlign::*;
     use mikui_core::headless::ButtonVariant;
     let action = |label: &'static str| Button::new(label).variant(ButtonVariant::Ghost);
     View::new()
         .class(harness_class(
-            "parity-input-groups flex flex-col gap-3 mt-6",
+            &format!("parity-input-groups flex flex-col gap-3 mt-6 max-w-{step}"),
             harness,
         ))
         .child(
@@ -788,6 +796,32 @@ pub fn input_groups(harness: bool) -> View {
                 .action(InlineEnd, action("Edit"))
                 .disabled(true),
         )
+}
+
+/// #276: the page-margin wrapper for one native per-component capture
+/// (`wgpu-screenshot`'s `shadcn-parity-screenshot --component <id>`),
+/// built from the same shared recipe builders the DOM pane and the
+/// aggregate canvas use. Only `input-group` is wired so far; any other id
+/// returns `None` so the caller can report it as unsupported instead of
+/// silently rendering something else.
+#[cfg(any(test, feature = "native-screenshot"))]
+pub fn native_component_root(
+    component: &str,
+    harness: bool,
+    direction: mikui_core::layout::Direction,
+    max_w_step: u32,
+) -> Option<View> {
+    let rows = match component {
+        "input-group" => input_groups_with_max_w(harness, max_w_step),
+        _ => return None,
+    };
+    // The shared `DirectionProvider` scopes the recipe for the requested
+    // direction, exactly as normal components do; the screenshot manifest
+    // reads the direction back from the tree rather than echoing the flag.
+    let scoped = mikui_core::components::DirectionProvider::new()
+        .direction(direction)
+        .child(rows);
+    Some(View::new().class("flex flex-col p-6").child(scoped))
 }
 
 /// Checkbox row (#581): unchecked, checked, indeterminate, and disabled —
@@ -1795,6 +1829,42 @@ mod canvas_demo {
 
 #[cfg(test)]
 mod tests {
+    /// #276: the native per-component capture builds the same shared recipe
+    /// as the DOM pane and refuses ids it cannot render.
+    #[test]
+    fn native_component_root_wraps_the_input_group_recipe_and_rejects_unknown_ids() {
+        use mikui_core::layout::Direction;
+        assert!(super::native_component_root("input-group", true, Direction::Ltr, 80).is_some());
+        assert!(super::native_component_root("button", true, Direction::Ltr, 80).is_none());
+        let core = mikui_core::components::Mikui::new()
+            .child(super::native_component_root("input-group", true, Direction::Ltr, 80).unwrap());
+        let groups = core
+            .tree()
+            .nodes()
+            .filter(|node| node.class.raw().starts_with("input-group "))
+            .count();
+        assert_eq!(groups, 3, "inline, textarea and disabled groups");
+    }
+
+    #[test]
+    fn native_component_root_scopes_every_group_to_the_requested_direction() {
+        use mikui_core::layout::Direction;
+        for requested in [Direction::Ltr, Direction::Rtl] {
+            let core = mikui_core::components::Mikui::new()
+                .child(super::native_component_root("input-group", true, requested, 80).unwrap());
+            let tree = core.tree();
+            let groups: Vec<_> = tree
+                .nodes()
+                .filter(|node| node.class.raw().starts_with("input-group "))
+                .map(|node| node.id)
+                .collect();
+            assert_eq!(groups.len(), 3);
+            for id in groups {
+                assert_eq!(tree.direction(id), requested);
+            }
+        }
+    }
+
     use super::*;
     use mikui_runtime::{NodeId, NodeKind};
     use mikui_wgpu::{Color, WgpuTheme};
