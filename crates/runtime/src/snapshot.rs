@@ -76,9 +76,6 @@ pub struct NodeSnapshot {
     /// has no corresponding field on `ResolvedTheme` to populate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ResolvedTheme>,
-    /// Explicit View scope only. Inherited flow follows the tree.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub direction: Option<crate::Direction>,
     pub children: Vec<NodeSnapshot>,
 }
 
@@ -276,7 +273,6 @@ impl NodeSnapshot {
             transform: node.transform,
             layout: None,
             theme: None,
-            direction: node.local_direction(),
             children,
         }
     }
@@ -326,15 +322,62 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_records_only_explicit_direction_overrides() {
+    fn direction_preserves_exhaustive_view_and_snapshot_shapes() {
+        use crate::{Direction, ViewProps};
+        let props = ViewProps {
+            aspect_ratio: None,
+            button_group: None,
+        };
+        let ViewProps {
+            aspect_ratio,
+            button_group,
+        } = props;
+        assert_eq!((aspect_ratio, button_group), (None, None));
+
         let mut tree = build_sample_tree();
         let view = tree.get(tree.root()).unwrap().children[0];
         let before = TreeSnapshot::of(&tree).to_json();
-        tree.set_direction(view, Some(crate::Direction::Rtl));
-        let scoped = TreeSnapshot::of(&tree).to_json();
-        assert_eq!(scoped.matches(r#""direction":"rtl""#).count(), 1);
-        tree.set_direction(view, None);
-        assert_eq!(TreeSnapshot::of(&tree).to_json(), before);
+        assert!(tree.set_direction(view, Some(Direction::Rtl)));
+        assert_eq!(tree.local_direction(view), Some(Direction::Rtl));
+        let snapshot = TreeSnapshot::of(&tree);
+        assert_eq!(snapshot.to_json(), before);
+        let NodeSnapshot {
+            id,
+            parent,
+            kind,
+            class,
+            resolved,
+            transform,
+            layout,
+            theme,
+            children,
+        } = snapshot.nodes.into_iter().next().unwrap();
+        let root = NodeSnapshot {
+            id,
+            parent,
+            kind,
+            class,
+            resolved,
+            transform,
+            layout,
+            theme,
+            children,
+        };
+        assert_eq!(root.id, tree.root());
+    }
+
+    #[test]
+    fn recycled_view_slots_do_not_leak_direction() {
+        use crate::Direction;
+        let mut tree = build_sample_tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        assert!(tree.set_direction(view, Some(Direction::Rtl)));
+        tree.remove_node(view);
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(replacement.index(), view.index());
+        assert_eq!(tree.local_direction(replacement), None);
+        assert!(tree.set_direction(replacement, Some(Direction::Ltr)));
+        assert_eq!(tree.local_direction(view), None);
     }
 
     #[test]

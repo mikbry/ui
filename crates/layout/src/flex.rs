@@ -480,8 +480,7 @@ fn flatten(
     out: &mut LayoutResult,
 ) {
     let rtl = tree
-        .get(id)
-        .and_then(Node::local_direction)
+        .local_direction(id)
         .map_or(inherited_rtl, |dir| dir == mikui_runtime::Direction::Rtl);
     if rtl {
         out.rtl.insert(id);

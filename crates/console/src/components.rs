@@ -1253,7 +1253,7 @@ pub(crate) fn walk_tree_with_size(
         // see `walk_children`'s own doc on this parameter.
         None,
         &mut stats,
-        RowStyle::default().for_node(root),
+        RowStyle::default().for_node(tree, root),
     );
     stats
 }
@@ -1331,6 +1331,7 @@ pub(crate) mod retained_layout;
 #[derive(Clone, Copy, PartialEq)]
 struct RowStyle {
     in_item: bool,
+    frame_columns: Option<usize>,
     direction: mikui_runtime::Direction,
     opacity: f32,
     background: Option<ColorRole>,
@@ -1341,6 +1342,7 @@ impl Default for RowStyle {
     fn default() -> Self {
         Self {
             in_item: false,
+            frame_columns: None,
             direction: Default::default(),
             opacity: 1.0,
             background: None,
@@ -1350,10 +1352,11 @@ impl Default for RowStyle {
 }
 
 impl RowStyle {
-    fn for_node(self, node: &mikui_runtime::Node) -> Self {
+    fn for_node(self, tree: &AppTree, node: &mikui_runtime::Node) -> Self {
         Self {
+            frame_columns: self.frame_columns,
             in_item: self.in_item || node.class.raw().starts_with("mikui-item "),
-            direction: node.local_direction().unwrap_or(self.direction),
+            direction: tree.local_direction(node.id).unwrap_or(self.direction),
             opacity: self.opacity * node.transform.opacity,
             // The terminal has no translucent fill. Keep the underlying
             // palette so muted descriptions stay readable.
@@ -1364,6 +1367,17 @@ impl RowStyle {
                 background => background.or(self.background),
             },
             foreground: node.resolved.foreground.or(self.foreground),
+        }
+    }
+
+    // Keep graphemes in logical order. The public walk_tree path uses
+    // usize::MAX for an unknown terminal width.
+    fn align_start(self, text: &str, width: usize) -> String {
+        if self.direction == mikui_runtime::Direction::Rtl && u16::try_from(width).is_ok() {
+            let pad = width.saturating_sub(column_width(text));
+            format!("{}{text}", " ".repeat(pad))
+        } else {
+            text.to_owned()
         }
     }
 
@@ -1456,10 +1470,23 @@ fn walk_children(
         if tree.is_hidden_at_viewport(*child_id, f32::INFINITY) {
             continue;
         }
-        let row_style = ancestor_style.for_node(node);
+        let mut row_style = ancestor_style.for_node(tree, node);
+        let text_width = row_style.frame_columns.unwrap_or(stats.term_width);
         let opacity = row_style.opacity;
         match &node.kind {
             NodeKind::View(props) => {
+                // Resolve the frame before wrapping or aligning descendants.
+                // Keep the terminal viewport for measuring nested frames.
+                let frame = props
+                    .aspect_ratio
+                    .and_then(|_| ratio_size(tree, *child_id, stats.term_width));
+                if let Some((columns, _)) = frame {
+                    row_style.frame_columns = Some(
+                        row_style
+                            .frame_columns
+                            .map_or(columns, |outer| outer.min(columns)),
+                    );
+                }
                 let start = layout.len();
                 walk_children(
                     tree,
@@ -1474,40 +1501,14 @@ fn walk_children(
                 if props.button_group.is_some() && !node.resolved.flex_column {
                     join_buttons(layout, start, selectables, stats.term_width);
                 }
-                if props.aspect_ratio.is_some() {
-                    // Reuse the shared engine, including ancestor width,
-                    // padding, max-width and row shrink. Existing wrappers
-                    // remain responsible for constraints on every backend.
-                    // Use 8x16 logical-pixel terminal cells: two columns per
-                    // row make a visually square frame, subject to rounding.
-                    // `walk_tree` uses usize::MAX for unknown width, not
-                    // an allocation budget. Use the same finite 80-column
-                    // assumption as tables (and the zero-width path).
-                    let width = if matches!(stats.term_width, 0 | usize::MAX) {
-                        80
-                    } else {
-                        stats.term_width
-                    };
-                    let rects = mikui_layout::compute_layout(
-                        tree,
-                        mikui_layout::Size::new(width as f32 * crate::measure::COLUMN_PX, 0.0),
-                        &crate::measure::ConsoleMeasure,
-                    );
-                    if let Some(rect) = rects.get(*child_id) {
-                        let columns =
-                            (rect.size.width / crate::measure::COLUMN_PX).floor() as usize;
-                        let rows =
-                            (rect.size.height / (crate::measure::COLUMN_PX * 2.0)).ceil() as usize;
-                        // Keep controls and their selectable indices intact.
-                        // Overflow remains readable; short content reserves
-                        // the frame's height instead of collapsing to a line.
-                        for line in &mut layout[start..] {
-                            fit_ratio_line(line, columns);
-                        }
-                        while layout.len() - start < rows {
-                            layout
-                                .push(dim_if_transparent(Line::Body(" ".repeat(columns)), opacity));
-                        }
+                if let Some((columns, rows)) = frame {
+                    // Preserve controls and selectable indices. Overflow stays
+                    // readable and short content reserves the frame height.
+                    for line in &mut layout[start..] {
+                        fit_ratio_line(line, columns);
+                    }
+                    while layout.len() - start < rows {
+                        layout.push(dim_if_transparent(Line::Body(" ".repeat(columns)), opacity));
                     }
                 }
             }
@@ -1623,20 +1624,13 @@ fn walk_children(
                 } else {
                     Line::Body
                 };
-                item::push_text(layout, &t.content, stats.term_width, kind, row_style);
+                item::push_text(layout, &t.content, text_width, kind, row_style);
             }
             NodeKind::Text(t) => {
-                // Keep Unicode in logical order. Reserve leading cells only
-                // for a known terminal width; walk_tree uses usize::MAX.
-                let content = if row_style.direction == mikui_runtime::Direction::Rtl
-                    && !node.resolved.text_center
-                    && u16::try_from(stats.term_width).is_ok()
-                {
-                    let cells = crate::terminal_text::column_width(&t.content);
-                    let pad = stats.term_width.saturating_sub(cells);
-                    format!("{}{}", " ".repeat(pad), t.content)
-                } else {
+                let content = if node.resolved.text_center {
                     t.content.clone()
+                } else {
+                    row_style.align_start(&t.content, text_width)
                 };
                 let line = match t.variant {
                     variant if variant.heading_level().is_some() => Line::Heading(content),
@@ -1656,7 +1650,7 @@ fn walk_children(
                 item::push_text(
                     layout,
                     &format!("[{}] (disabled)", b.label),
-                    stats.term_width,
+                    text_width,
                     Line::Muted,
                     row_style,
                 );
@@ -2820,13 +2814,34 @@ fn format_table_row(cells: &[String], widths: &[usize]) -> String {
         .join(TABLE_COLUMN_SEPARATOR)
 }
 
+// Shared layout accounts for ancestor width, padding, max-width and shrink.
+// Use 8x16 logical-pixel cells and a finite fallback for unknown viewports.
+fn ratio_size(tree: &AppTree, id: NodeId, width: usize) -> Option<(usize, usize)> {
+    use crate::measure::{ConsoleMeasure, COLUMN_PX};
+    let width = if matches!(width, 0 | usize::MAX) {
+        80
+    } else {
+        width
+    };
+    let rect = mikui_layout::compute_layout(
+        tree,
+        mikui_layout::Size::new(width as f32 * COLUMN_PX, 0.0),
+        &ConsoleMeasure,
+    )
+    .get(id)?;
+    Some((
+        (rect.size.width / COLUMN_PX).floor() as usize,
+        (rect.size.height / (COLUMN_PX * 2.0)).ceil() as usize,
+    ))
+}
+
 // Textual lines can fit the ratio frame without changing control identity.
 fn fit_ratio_line(line: &mut Line, width: usize) {
     match line {
         Line::Heading(text) | Line::Body(text) | Line::Muted(text) => {
             *text = fit_to_width(text, width);
         }
-        Line::Dimmed(inner) => fit_ratio_line(inner, width),
+        Line::Dimmed(inner) | Line::Colored { line: inner, .. } => fit_ratio_line(inner, width),
         _ => {}
     }
 }

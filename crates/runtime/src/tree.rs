@@ -127,17 +127,6 @@ pub struct Node {
     pub transform: Transform,
 }
 
-impl Node {
-    /// The direction declared here, before inheritance. Tree walkers can
-    /// carry the enclosing scope without searching ancestors at every node.
-    pub fn local_direction(&self) -> Option<Direction> {
-        match &self.kind {
-            NodeKind::View(view) => view.direction,
-            _ => None,
-        }
-    }
-}
-
 /// The variant payload stored on a [`Node`].
 ///
 /// `Root` is a synthetic top-level container the tree always carries —
@@ -266,9 +255,6 @@ impl Direction {
 /// the shadcn/Radix wrapper. Content cannot determine the frame's height.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewProps {
-    /// Local override. Absence inherits from the nearest enclosing scope.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direction: Option<Direction>,
     /// Width-driven frame; descendants do not contribute to its height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<AspectRatioValue>,
@@ -538,6 +524,8 @@ pub struct AppTree {
 struct Slot {
     generation: u32,
     node: Option<Node>,
+    // Keep scope metadata out of the exhaustive public ViewProps.
+    direction: Option<Direction>,
     rich_text: Option<Box<crate::rich_text::RichText>>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
@@ -988,12 +976,24 @@ impl AppTree {
         self.alloc_and_attach(parent, kind, class)
     }
 
+    /// The scope declared on this View, before inheritance. Like rich text,
+    /// this lives in the arena and is omitted from structural node snapshots.
+    pub fn local_direction(&self, id: NodeId) -> Option<Direction> {
+        let slot = self.nodes.get(id.index() as usize)?;
+        if slot.generation != id.generation
+            || !matches!(slot.node.as_ref()?.kind, NodeKind::View(_))
+        {
+            return None;
+        }
+        slot.direction
+    }
+
     /// Nearest explicit scope, including the node itself. An unscoped
     /// paragraph can still use its host's automatic bidi detection.
     pub fn direction_scope(&self, id: NodeId) -> Option<Direction> {
         let mut node = self.get(id)?;
         loop {
-            if let Some(direction) = node.local_direction() {
+            if let Some(direction) = self.local_direction(node.id) {
                 return Some(direction);
             }
             node = self.get(node.parent?)?;
@@ -1007,13 +1007,14 @@ impl AppTree {
 
     /// Change a View's scope in place, or clear it to restore inheritance.
     pub fn set_direction(&mut self, id: NodeId, direction: Option<Direction>) -> bool {
-        let Some(NodeKind::View(props)) = self.get_mut(id).map(|node| &mut node.kind) else {
-            return false;
-        };
-        if props.direction == direction {
+        if !matches!(self.get(id).map(|node| &node.kind), Some(NodeKind::View(_))) {
             return false;
         }
-        props.direction = direction;
+        let slot = &mut self.nodes[id.index() as usize];
+        if slot.direction == direction {
+            return false;
+        }
+        slot.direction = direction;
         self.touch(id);
         true
     }
@@ -1881,6 +1882,7 @@ impl AppTree {
         slot.generation = slot.generation.wrapping_add(1);
         slot.node = None;
         slot.rich_text = None;
+        slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
@@ -1914,6 +1916,7 @@ impl AppTree {
             self.nodes.push(Slot {
                 generation: 0,
                 rich_text: None,
+                direction: None,
                 node: Some(Node {
                     id,
                     parent,

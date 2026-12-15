@@ -23,10 +23,18 @@ impl Edges {
             return Self::default();
         }
         let visible = |id: &&mikui_runtime::NodeId| layout.get(**id).is_some();
+        let vertical = parent.resolved.flex_column;
+        // These edges are physical (left/top and right/bottom). Layout
+        // mirrors horizontal placement without reordering the tree.
+        let mut first = parent.children.iter().find(visible);
+        let mut last = parent.children.iter().rfind(visible);
+        if !vertical && layout.is_rtl(parent.id) {
+            std::mem::swap(&mut first, &mut last);
+        }
         Self {
-            vertical: parent.resolved.flex_column,
-            before: parent.children.iter().find(visible) != Some(&node.id),
-            after: parent.children.iter().rfind(visible) != Some(&node.id),
+            vertical,
+            before: first != Some(&node.id),
+            after: last != Some(&node.id),
         }
     }
 

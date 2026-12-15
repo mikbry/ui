@@ -422,6 +422,10 @@ LTR. Passing `None` to `AppTree::set_direction` restores inheritance.
 A nested override affects the child's contents. Its parent still places
 the child within the outer flow.
 
+The runtime stores explicit scopes in private tree slots. Read one with
+`AppTree::local_direction(id)`. The exhaustive `ViewProps` and `NodeSnapshot`
+shapes stay unchanged, and structural snapshot JSON omits direction.
+
 - **Placement.** Inline start is left in LTR and right in RTL. End is
   the opposite edge. A `flex justify-between` row places its first child at
   start and its last at end. Wrapped rows mirror independently. Columns
@@ -433,15 +437,18 @@ the child within the outer flow.
   for unscoped content. `DomMount::set_direction` updates ordinary Views
   in place under the same ancestry restrictions as text class updates.
 - **Native.** The shared layout supplies positions for painting and hit
-  testing. Text aligns to start unless centered. Eligible opt-in retained
+  testing. Horizontal Button Groups mirror their corners, strokes and touch
+  targets together. Text aligns to start unless centered. Eligible opt-in retained
   OpenType labels pass the scoped paragraph direction to the existing
   [bidi planner](../../crates/text/src/shaping/README.md). Unscoped labels
   keep the host's paragraph policy. The ordinary Lato and bitmap catalogue
   paths have limited glyph coverage and do not provide full Arabic shaping.
   Canvas shares layout code but has no dedicated Direction interaction check.
-- **Console.** Text and Button rows align to start within the terminal
-  gutters. Controls remain on separate lines in source order. The terminal
-  handles glyph shaping and bidi display. Unknown widths leave text unpadded.
+- **Console.** Text aligns to start within the terminal gutters or the
+  measured Aspect Ratio frame. Item text aligns after wrapping. Joined
+  Button Groups mirror the row and its dividers in RTL. Narrow groups
+  stack in source order. The terminal handles glyph shaping and bidi
+  display. Unknown widths leave unframed text unpadded.
 
 The [order preview](../showcase-common/src/direction.rs) keeps its invoice
 LTR inside both scopes. Edit order and Confirm log the order, scope and

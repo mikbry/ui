@@ -485,7 +485,9 @@ impl DomMount {
             .nodes
             .get(&id)
             .ok_or(DomUpdateError::StaleBinding(id))?;
-        if element.get_attribute("dir").as_deref() != view.direction.map(|dir| dir.as_str()) {
+        if element.get_attribute("dir").as_deref()
+            != tree.local_direction(id).map(|dir| dir.as_str())
+        {
             return Err(DomUpdateError::StaleBinding(id));
         }
         write_attributes(element, &[("dir", direction.map(|dir| dir.as_str()))])?;

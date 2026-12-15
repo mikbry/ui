@@ -345,7 +345,7 @@ fn render_node(
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(props) => {
             let el = document.create_element("div")?;
-            if let Some(direction) = props.direction {
+            if let Some(direction) = tree.local_direction(id) {
                 el.set_attribute("dir", direction.as_str())?;
             }
             if !node.class.raw().is_empty() {
