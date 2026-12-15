@@ -558,6 +558,11 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (_, AccessRole::Status)
+                if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
+            {
+                AccessibilityRole::StaticText
+            }
             (_, AccessRole::ProgressBar) => {
                 let Some(range) = snapshot.range(node.id) else {
                     continue;
@@ -605,6 +610,7 @@ fn native_nodes(
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
                     | AccessRole::ProgressBar
+                    | AccessRole::Status
             )
         {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
@@ -982,6 +988,42 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn spinner_publishes_a_passive_name_beside_a_scroll_area_editor() {
+        use mikui_core::components::{Progress, ScrollArea, Spinner, TextField};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(Spinner::new().label("Saving changes"))
+                .child(Progress::new("Upload").max(4.).value(1.))
+                .child(TextField::new("Jo").placeholder("Name")),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [status, upload, editor] = frame.nodes.as_slice() else {
+            panic!("{:?}", frame.nodes)
+        };
+        assert_eq!(status.name.as_deref(), Some("Saving changes"));
+        assert_eq!(status.role, AccessibilityRole::StaticText);
+        assert!(!status.focusable && !status.pressable);
+        assert!(!frame.values.contains_key(&status.id));
+        assert_eq!(upload.name.as_deref(), Some("Upload"));
+        assert!(!upload.focusable && !upload.pressable);
+        assert_eq!(
+            frame.values[&upload.id],
+            AccessibilityValue::Progress { value: 1., max: 4. }
+        );
+        assert!(editor.focusable && !editor.pressable);
+        assert_eq!(
+            frame.values[&editor.id],
+            AccessibilityValue::TextField("Jo".into())
+        );
     }
 
     #[test]
