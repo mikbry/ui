@@ -67,6 +67,12 @@ It reuses the same font/source-cluster contract, retries a face for the whole
 input, and preserves global logical bytes with per-paragraph visual ordering.
 Its bounded repertoire and bracket budget are documented in the
 [planner policy and evidence](../reports/302-bidi-shaped-line-planner.md).
+`mikui_text::bidi` is an owned, dependency-free UAX #9 resolver (P1-P3, X1-X10,
+W1-W7, N0-N2, I1-I2, L1, L2 and the L4 mirroring decision) backed by tables
+generated from the pinned Unicode 16.0.0 data in `crates/text/data`. It runs the
+official `BidiTest.txt` and `BidiCharacterTest.txt` and is cross-checked against
+`unicode-bidi` on the Latin/Arabic repertoire. The planner above keeps using
+`unicode-bidi` until a follow-up switches it over; HarfRust still owns shaping.
 The same gate permits `layout_bidi_line` and `mikui-wgpu::bidi_text` as a
 guarded single-paragraph measurement/retained-paint bridge. It reuses the
 Latin seam's spec, outline-extraction and ink/clipping guards, with the
