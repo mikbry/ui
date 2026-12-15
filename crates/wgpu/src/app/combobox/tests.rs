@@ -1,10 +1,10 @@
 use super::*;
+use crate::platform::{Ime, MouseScrollDelta};
 use crate::{Size, WgpuRendererRegistry};
 use mikui_core::components::{Combobox, Mikui, TextField};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
-use winit::event::{Ime, MouseScrollDelta};
 
 struct Fixture {
     app: WgpuApp,
@@ -560,11 +560,13 @@ fn retained_combobox_native_readback() {
 
 #[test]
 fn toast_paints_above_the_popup_without_taking_editor_focus() {
+    use crate::platform::{DeviceId, ElementState, MouseButton};
     use mikui_core::{
         components::{LowerToTree, ToastViewport},
         headless::toast::ToastVariant,
     };
-    use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+    #[cfg(feature = "winit")]
+    use winit::event::WindowEvent;
     let mut f = Fixture::new();
     f.tab();
     f.key(KeyCode::ArrowDown);

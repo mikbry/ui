@@ -482,11 +482,38 @@ impl Mikui {
             return Ok(());
         }
 
-        let event_loop = winit::event_loop::EventLoop::new()
-            .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
-        event_loop
-            .run_app(&mut app)
-            .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
+        // macOS runs the owned AppKit host unless the winit compatibility
+        // route was compiled in and selected with `MIKUI_APPKIT=0|winit`.
+        #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+        if appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref()) {
+            let chrome = if app.embedded_titlebar() {
+                mikui_native::appkit::AppKitWindowChrome::Compact
+            } else {
+                mikui_native::appkit::AppKitWindowChrome::Standard
+            };
+            let size = app.scene().viewport;
+            return crate::appkit_host::run(
+                app,
+                crate::appkit_host::AppKitHostOptions {
+                    chrome,
+                    content_size: [f64::from(size.width), f64::from(size.height)],
+                    ..Default::default()
+                },
+            );
+        }
+
+        #[cfg(feature = "winit")]
+        {
+            let event_loop = winit::event_loop::EventLoop::new()
+                .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
+            event_loop
+                .run_app(&mut app)
+                .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
+        }
+        #[cfg(not(feature = "winit"))]
+        Err(MikuiError::initialization(
+            "this build has only the AppKit host; rebuild with the `winit` feature for MIKUI_APPKIT=winit",
+        ))
     }
 
     /// Resolve `self` into the live [`WgpuApp`] `run` hands to the event
@@ -1031,5 +1058,30 @@ mod tests {
             scene_app.theme_toggle_requested(),
             "the flag grabbed before into_app must be the same cell the live app reads"
         );
+    }
+}
+
+/// Whether the owned AppKit host runs. It is the macOS default; only an
+/// explicit `0` or `winit` selects the compatibility loop, and only when
+/// winit is compiled in.
+#[cfg(all(
+    target_os = "macos",
+    feature = "appkit-host",
+    not(target_arch = "wasm32")
+))]
+fn appkit_selected(value: Option<&str>) -> bool {
+    !(cfg!(feature = "winit") && matches!(value, Some("0" | "winit")))
+}
+
+#[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
+mod appkit_selection_tests {
+    use super::appkit_selected;
+
+    #[test]
+    fn appkit_is_default_and_winit_needs_explicit_opt_out() {
+        assert!(appkit_selected(None));
+        assert!(appkit_selected(Some("1")));
+        assert_eq!(appkit_selected(Some("0")), !cfg!(feature = "winit"));
+        assert_eq!(appkit_selected(Some("winit")), !cfg!(feature = "winit"));
     }
 }

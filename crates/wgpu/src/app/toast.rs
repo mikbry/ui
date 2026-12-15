@@ -3,10 +3,12 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::platform::{DeviceId, ElementState, MouseButton, Touch, TouchPhase};
 use mikui_core::components::{alert_dialog, ToastViewport};
 use mikui_core::headless::toast::{ToastId, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
-use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
+#[cfg(feature = "winit")]
+use winit::event::WindowEvent;
 
 use super::{LeftPress, WgpuApp};
 use crate::toast::{ToastPress, WgpuToastAction, WgpuToastStack};
@@ -313,6 +315,7 @@ impl WgpuApp {
         true
     }
 
+    #[cfg(feature = "winit")]
     pub(super) fn route_toast(&mut self, event: &WindowEvent) -> bool {
         if self.toasts.presented.is_empty()
             && self.toasts.press.is_none()
@@ -396,4 +399,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
+#[cfg(feature = "winit")]
 mod tests;

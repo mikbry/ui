@@ -112,27 +112,29 @@
 
 mod drawer;
 mod generic_dialog;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 mod toast;
 pub use generic_dialog::{WgpuDialogCloseRequest, WgpuDialogGeneration};
 
 use std::collections::HashMap;
 
 #[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
-use winit::dpi::PhysicalPosition;
+use crate::platform::MouseButton;
 #[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
-use winit::event::MouseButton;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::keyboard::{KeyCode, PhysicalKey};
+use crate::platform::PhysicalPosition;
+#[cfg(native_shell)]
+use crate::platform::{DeviceId, ElementState};
+#[cfg(native_shell)]
+use crate::platform::{KeyCode, PhysicalKey};
+#[cfg(feature = "winit")]
+use winit::event::{DeviceEvent, WindowEvent};
 
 use mikui_core::input::Routed;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::NodeId;
 
 use self::drawer::DrawerDevice;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 use crate::pointer::left_button_state;
 use crate::pointer::{hit_entry, ClickHit, PointerState};
 use crate::types::Rect;
@@ -167,7 +169,7 @@ pub enum RouterKey {
 /// `Other`'s payload is `physical_key`'s own `Debug` rendering — unique
 /// per distinct physical key, which is all `key_ownership` needs; it is
 /// not meant to be stable across winit versions.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub fn router_key_from_winit(physical_key: PhysicalKey) -> RouterKey {
     match physical_key {
         PhysicalKey::Code(KeyCode::Escape) => RouterKey::Escape,
@@ -366,7 +368,7 @@ pub struct InputRouter {
     /// (review P2#1). `CursorMoved`/`CursorLeft`/the eventual release all
     /// consult this flag instead of `armed()`.
     gesture_owned: bool,
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     toast_press: Option<crate::toast::ToastPress>,
     /// The nodes popped by *internal* dismissals this event and not yet
     /// claimed, each paired with its own *final* focus destination —
@@ -511,7 +513,7 @@ impl InputRouter {
             self.pointer.cancel();
             self.cancel_drawer_drag();
         }
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         self.cancel_toast_press();
         self.reconcile_overlay_push(node, was_already_topmost, &dropped);
     }
@@ -1183,6 +1185,7 @@ impl InputRouter {
         self.pointer.hovered(hit_entries, scale_factor)
     }
 
+    #[cfg(feature = "winit")]
     /// Route one `winit::WindowEvent` against the current frame's
     /// `hit_entries`. `scale_factor` converts a `MouseInput`'s latched
     /// physical cursor position to the logical coordinates `hit_entries`
@@ -1201,7 +1204,7 @@ impl InputRouter {
     /// here also tracks the initiating winit device.
     /// Forward device events through [Self::route_device_event] to handle
     /// removal of a device holding a Drawer grip.
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     pub fn route(
         &mut self,
         event: &WindowEvent,
@@ -1262,9 +1265,10 @@ impl InputRouter {
         }
     }
 
+    #[cfg(feature = "winit")]
     /// Forward winit device events to end a Drawer grip if its device is removed.
     /// Returns whether a held grip was cleared, so the host can repaint.
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     pub fn route_device_event(&mut self, device_id: DeviceId, event: &DeviceEvent) -> bool {
         if matches!(event, DeviceEvent::Removed)
             && self
@@ -1316,14 +1320,14 @@ impl InputRouter {
         RouteOutcome::from_consumed(self.gesture_owned)
     }
 
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     fn cancel_toast_press(&mut self) -> bool {
         self.toast_press.take().is_some()
     }
 
     pub fn route_cursor_left(&mut self) -> RouteOutcome {
         self.cancel_drawer_drag();
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         self.cancel_toast_press();
         // Same event-granularity staleness bound as `route_cursor_moved`'s
         // own clear, just above (review, this round).
@@ -1361,7 +1365,7 @@ impl InputRouter {
     /// `route_key_with_hits` — picks it up with no further wiring.
     pub fn route_focus_lost(&mut self) -> RouteOutcome {
         self.drawer_press = None;
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         self.cancel_toast_press();
         // Same event-granularity staleness bound as `route_pointer_input`'s
         // own clear — a `wasm32` DOM host calls this directly, bypassing
@@ -1417,7 +1421,7 @@ impl InputRouter {
         // clear — this is the real neutral entry point an outside-press
         // dismissal (`dismiss_top`, below) goes through, and a `wasm32` DOM
         // host calls it directly, bypassing `route`'s own clear.
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         self.cancel_toast_press();
         if self.preflight_pointer_button(pressed, hit_entries, scale_factor, device) {
             return RouteOutcome::from_consumed(true);
@@ -1590,7 +1594,7 @@ impl InputRouter {
     /// both still speak `PhysicalKey`/`ElementState` directly, so this
     /// stays winit-shaped rather than forcing every existing call site to
     /// go through `router_key_from_winit` itself.
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     fn route_key_with_hits(
         &mut self,
         physical_key: PhysicalKey,
@@ -1991,7 +1995,7 @@ impl InputRouter {
             // Escape claimed here too.
             true
         } else {
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             if self.cancel_toast_press() {
                 return true;
             }
@@ -2015,9 +2019,9 @@ impl InputRouter {
 #[cfg(all(test, feature = "winit", not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use crate::platform::DeviceId;
     use crate::types::{CornerRadii, Point, Rect, Size};
     use mikui_runtime::NodeId;
-    use winit::event::DeviceId;
 
     #[test]
     fn modal_with_optional_trigger_preserves_dialog_policy_and_invalidates_removed_trigger() {
@@ -2078,6 +2082,7 @@ mod tests {
         Rect::new(Point::new(200.0, 200.0), Size::new(300.0, 200.0))
     }
 
+    #[cfg(feature = "winit")]
     fn modifiers_changed(shift: bool) -> WindowEvent {
         let mut state = winit::keyboard::ModifiersState::empty();
         if shift {
@@ -2086,6 +2091,7 @@ mod tests {
         WindowEvent::ModifiersChanged(state.into())
     }
 
+    #[cfg(feature = "winit")]
     fn cursor_moved(x: f64, y: f64) -> WindowEvent {
         WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
@@ -2093,6 +2099,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "winit")]
     fn mouse_input(state: ElementState) -> WindowEvent {
         WindowEvent::MouseInput {
             device_id: DeviceId::dummy(),
@@ -6179,7 +6186,7 @@ mod neutral_tests {
         assert!(!is_primary_pointer_button(2)); // secondary/right
     }
 
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     #[test]
     fn router_key_from_winit_agrees_with_router_key_from_dom_code_on_escape_and_tab() {
         // The two adapters must land on the same identity for the keys

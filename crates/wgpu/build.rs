@@ -3,6 +3,16 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // `native_shell`: the retained `WgpuApp`/`Mikui` shell exists on this
+    // target, owned either by winit or by the macOS AppKit host (#605).
+    println!("cargo:rustc-check-cfg=cfg(native_shell)");
+    let wasm = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
+    let macos = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
+    let winit = env::var_os("CARGO_FEATURE_WINIT").is_some();
+    let appkit = env::var_os("CARGO_FEATURE_APPKIT_HOST").is_some() && macos;
+    if !wasm && (winit || appkit) {
+        println!("cargo:rustc-cfg=native_shell");
+    }
     if env::var_os("CARGO_FEATURE_LINUX_ACCESSIBILITY").is_none()
         || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
     {

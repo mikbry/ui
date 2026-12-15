@@ -3,7 +3,9 @@
 
 use std::ffi::{c_char, c_void, CStr};
 
+#[cfg(feature = "winit")]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(feature = "winit")]
 use winit::window::Window;
 
 type Id = *mut c_void;

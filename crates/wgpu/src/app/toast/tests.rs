@@ -1,7 +1,8 @@
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::{AlertDialog, LowerToTree, Mikui, TextField, ToastViewport};
 use mikui_core::headless::toast::ToastTarget;
+#[cfg(feature = "winit")]
 use winit::event::ElementState::{Pressed, Released};
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::*;
 use crate::{render::RenderOutcome, Primitive, Rect, WgpuRendererRegistry};
@@ -63,12 +64,13 @@ fn pointer(app: &mut WgpuApp, point: Point, state: ElementState) -> bool {
     })
 }
 
+#[cfg(feature = "winit")]
 fn touch(app: &WgpuApp, id: u64, phase: TouchPhase, point: Point) -> WindowEvent {
     let scale = app.cursor_scale_factor();
     WindowEvent::Touch(Touch {
         device_id: DeviceId::dummy(),
         phase,
-        location: winit::dpi::PhysicalPosition::new(
+        location: crate::platform::PhysicalPosition::new(
             f64::from(point.x) * scale,
             f64::from(point.y) * scale,
         ),
@@ -569,8 +571,8 @@ fn retained_toast_owns_mouse_and_touch_above_a_divider_but_keeps_other_drags() {
 
 #[test]
 fn retained_toast_touch_preserves_editing_and_cannot_retarget_after_resize() {
+    use crate::platform::{KeyCode, PhysicalKey};
     use winit::event::TouchPhase::{Ended, Started};
-    use winit::keyboard::{KeyCode, PhysicalKey};
 
     let (mut app, mount, field) = fixture();
     app.set_surface_size(640, 360, 1.0);
@@ -605,7 +607,7 @@ fn retained_toast_touch_preserves_editing_and_cannot_retarget_after_resize() {
 
 #[test]
 fn retained_toast_resize_keeps_old_physical_coverage_until_present() {
-    use winit::event::MouseScrollDelta;
+    use crate::platform::MouseScrollDelta;
 
     let (mut app, mount, _) = fixture();
     app.set_surface_size(640, 360, 1.0);

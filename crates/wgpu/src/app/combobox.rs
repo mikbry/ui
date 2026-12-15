@@ -2,13 +2,13 @@
 //! node. Its single retained editor participates in normal focus, selection,
 //! clipboard and IME handling. Only committed changes reach the filter.
 
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::combobox::{self, Interaction, Snapshot, TYPE_NAME};
 use mikui_core::error::MikuiError;
 use mikui_core::geometry;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, RuntimeCtx};
 use serde_json::Value;
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::WgpuApp;
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
@@ -68,7 +68,7 @@ fn display(state: &Snapshot) -> &str {
 
 // The owned AppKit adapter supports focus and expanded state on this
 // single editor. Expose result feedback without adding phantom row actions.
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub(super) fn accessibility_help(state: &Snapshot, value: &str) -> String {
     let model = &state.model;
     if !model.is_open() {
@@ -406,4 +406,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
+#[cfg(feature = "winit")]
 mod tests;

@@ -820,8 +820,8 @@ mod tests {
 
     #[test]
     fn ax_button_focus_ends_text_field_focus_before_paint_and_publication() {
+        use crate::platform::Ime;
         use crate::types::{Color, Primitive};
-        use winit::event::Ime;
 
         let mut tree = AppTree::new();
         let field = tree

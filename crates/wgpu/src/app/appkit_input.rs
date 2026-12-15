@@ -2,6 +2,7 @@
 use super::{TextFieldPreedit, WgpuApp};
 use crate::appkit::{field, input_error, selection, text_caret, visible_edit};
 use crate::input_router::appkit::AppKitInputRouter;
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
     AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitTextInputError, AppKitTextState,
@@ -10,7 +11,6 @@ use mikui_native::appkit::{
 use mikui_runtime::NodeId;
 use std::collections::HashSet;
 use std::sync::Weak;
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 impl WgpuApp {
     pub(super) fn appkit_key(

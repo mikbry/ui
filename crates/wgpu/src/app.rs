@@ -43,13 +43,21 @@ mod plain_font;
 pub use plain_font::{FontFaces, FontMode, FontPreference};
 
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "winit")]
 use winit::{
     application::ApplicationHandler,
-    event::{Ime, MouseScrollDelta, WindowEvent},
+    event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow},
-    window::{CursorIcon, Theme, Window, WindowAttributes, WindowId},
+    window::{WindowAttributes, WindowId},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::{CursorIcon, Ime, MouseScrollDelta, Theme, Window};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::ElementState;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pointer::{left_button_state, KeyboardActivation, PointerCursor, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
@@ -66,10 +74,6 @@ use crate::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
-#[cfg(not(target_arch = "wasm32"))]
-use winit::event::ElementState;
-#[cfg(not(target_arch = "wasm32"))]
-use winit::event::MouseButton;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
@@ -82,11 +86,11 @@ mod toast;
 #[path = "app_owner_frame_tests.rs"]
 mod owner_frame_tests;
 
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 mod appkit_accessibility;
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 mod appkit_input;
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_input::AppKitRetainedInput;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod combobox;
@@ -96,7 +100,7 @@ mod navigation_menu;
 mod sidebar;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab;
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
 mod linux_accessibility;
@@ -110,10 +114,10 @@ mod retained_accessibility;
 pub use linux_accessibility::LinuxAccessibility;
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 mod windows_accessibility;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::{Key, KeyCode, PhysicalKey};
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 pub use windows_accessibility::WindowsAccessibility;
-#[cfg(not(target_arch = "wasm32"))]
-use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod menubar;
@@ -136,14 +140,14 @@ mod windowed_tab_tests;
 #[path = "app_slider_chrome_tests.rs"]
 mod slider_chrome_tests;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit", target_os = "macos"))]
 #[path = "macos_ime.rs"]
 mod macos_ime;
 
 // All native hosts publish the same live component state. A retained props
 // update can leave the lowering-time role and status missing or out of date.
 #[cfg(any(
-    all(target_os = "macos", feature = "appkit-accessibility"),
+    all(target_os = "macos", feature = "appkit-host"),
     all(target_os = "windows", feature = "windows-accessibility"),
     all(target_os = "linux", feature = "linux-accessibility"),
     all(test, not(target_arch = "wasm32"))
@@ -293,6 +297,9 @@ pub struct WgpuApp {
     /// contract), so the next OS change can't silently override a
     /// user's explicit pick.
     theme_mode: ThemeMode,
+    /// System light/dark report from an owned host without a winit window.
+    #[cfg(not(target_arch = "wasm32"))]
+    host_system_dark: Option<bool>,
     /// Either a runtime tree (declarative path) or `None` (raw-scene
     /// escape hatch). When `Some`, `Renderer::render` is called against
     /// a tree-derived scene the app rebuilds per frame; when `None`, the
@@ -1023,6 +1030,8 @@ impl WgpuApp {
             // light preset (#549/#550) — `System` is an explicit opt-in
             // via `set_theme_mode`, never the un-asked-for starting point.
             theme_mode: ThemeMode::Light,
+            #[cfg(not(target_arch = "wasm32"))]
+            host_system_dark: None,
             core: None,
             registry: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1470,6 +1479,17 @@ impl WgpuApp {
             .as_ref()
             .and_then(|state| state.window.theme())
             .map(|theme| theme == Theme::Dark)
+            .or(self.host_system_dark)
+    }
+
+    /// Record the owned host's system appearance. Only [`ThemeMode::System`]
+    /// follows it; an explicit Light or Dark choice stays pinned.
+    #[cfg(target_os = "macos")]
+    pub fn set_host_system_dark(&mut self, dark: bool) {
+        if self.host_system_dark.replace(dark) != Some(dark) && self.theme_mode == ThemeMode::System
+        {
+            self.apply_theme_preset(dark);
+        }
     }
 
     /// Swap the authored theme (beneath any native contrast overlay).
@@ -2382,7 +2402,7 @@ impl WgpuApp {
     /// Deliver primary pointer, scroll and keyboard navigation input inside
     /// an owned AppKit frame update. Pass None on key-window loss to cancel
     /// held gestures. The host owns the session and native event dispatch.
-    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub fn apply_appkit_input(
         &mut self,
         session: &mikui_native::appkit::AppKitInputSession<'_>,
@@ -2414,13 +2434,12 @@ impl WgpuApp {
                 pressed,
                 repeat,
             } if !pressed || !snapshot.modifiers().command() => {
-                use winit::platform::scancode::PhysicalKeyExtScancode;
                 let modifiers = snapshot.modifiers();
                 // Control and Option combinations belong to the native input context.
                 const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
                 if !pressed || modifiers.bits() & CONTROL_OR_OPTION == 0 {
                     self.appkit_key(
-                        PhysicalKey::from_scancode(code.into()),
+                        crate::platform::physical_key_from_mac_code(code),
                         pressed,
                         repeat,
                         modifiers.shift(),
@@ -2526,7 +2545,7 @@ impl WgpuApp {
         };
         self.last_surface_size = Some((physical_width, physical_height, os_scale_factor));
         let viewport = logical_viewport_from_physical_size(
-            winit::dpi::PhysicalSize::new(physical_width, physical_height),
+            crate::platform::PhysicalSize::new(physical_width, physical_height),
             self.effective_scale_factor_for(os_scale_factor),
         );
         self.queue_viewport_resize(viewport);
@@ -2624,7 +2643,7 @@ impl WgpuApp {
             // method itself to touch the window.
         } else if let Some((width, height, os_scale_factor)) = self.last_surface_size {
             let viewport = logical_viewport_from_physical_size(
-                winit::dpi::PhysicalSize::new(width, height),
+                crate::platform::PhysicalSize::new(width, height),
                 self.effective_scale_factor_for(os_scale_factor),
             );
             self.queue_viewport_resize(viewport);
@@ -2844,12 +2863,12 @@ impl WgpuApp {
         self.arm_resize_redraw_pump();
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     fn window_attributes(&self) -> WindowAttributes {
         let viewport = self.scene.viewport;
         let attrs = Window::default_attributes()
             .with_title(self.window_title.clone())
-            .with_inner_size(winit::dpi::LogicalSize::new(
+            .with_inner_size(crate::platform::LogicalSize::new(
                 viewport.width as f64,
                 viewport.height as f64,
             ));
@@ -6330,7 +6349,7 @@ impl WgpuApp {
         if let Some(state) = &self.state {
             if self.ime_target.is_some() {
                 state.window.set_ime_allowed(false);
-                #[cfg(target_os = "macos")]
+                #[cfg(all(feature = "winit", target_os = "macos"))]
                 macos_ime::discard_marked_text(&state.window);
             }
             if target.is_some() {
@@ -6355,11 +6374,11 @@ impl WgpuApp {
             let rect = layout.rect;
             let scale = self.cursor_scale_factor();
             state.window.set_ime_cursor_area(
-                winit::dpi::PhysicalPosition::new(
+                crate::platform::PhysicalPosition::new(
                     rect.origin.x as f64 * scale,
                     rect.origin.y as f64 * scale,
                 ),
-                winit::dpi::PhysicalSize::new(
+                crate::platform::PhysicalSize::new(
                     rect.size.width as f64 * scale,
                     rect.size.height as f64 * scale,
                 ),
@@ -7288,7 +7307,7 @@ impl std::fmt::Debug for WgpuApp {
 /// factor came from.
 #[cfg(not(target_arch = "wasm32"))]
 fn logical_viewport_from_physical_size(
-    size: winit::dpi::PhysicalSize<u32>,
+    size: crate::platform::PhysicalSize<u32>,
     scale_factor: f64,
 ) -> Size {
     let scale = (scale_factor as f32).max(f32::EPSILON);
@@ -7327,7 +7346,7 @@ fn logical_viewport_from_physical_size(
 /// field was last set. So the actual constraint this crate must hold is
 /// "never call `with_decorations(false)`", not "call it only before the
 /// titlebar flags".
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit", target_os = "macos"))]
 fn apply_embedded_titlebar(attrs: WindowAttributes) -> WindowAttributes {
     use winit::platform::macos::WindowAttributesExtMacOS;
     attrs
@@ -7346,7 +7365,7 @@ fn apply_embedded_titlebar(attrs: WindowAttributes) -> WindowAttributes {
 /// that through this exact seam — rather than reimplementing the flag
 /// combination in the test — is what makes the test actually verify
 /// production code instead of its own copy of it.
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit", target_os = "macos"))]
 #[doc(hidden)]
 pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
     apply_embedded_titlebar(Window::default_attributes())
@@ -7387,7 +7406,7 @@ pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
 /// threads this into `WgpuAppState` so it lives exactly as long as the
 /// window itself; dropping it immediately instead would remove the
 /// installed view right away.
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit", target_os = "macos"))]
 #[allow(unsafe_code)] // second FFI seam in the crate — see crate-root `deny` rationale
 #[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
 fn apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
@@ -7423,15 +7442,16 @@ fn apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
 /// needs to exercise the exact production call, not a reimplementation
 /// of it. The caller must keep the returned handle alive — see
 /// [`apply_vibrancy`]'s own doc.
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit", target_os = "macos"))]
 #[doc(hidden)]
 #[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
 pub fn __debug_apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
     apply_vibrancy(window)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 impl ApplicationHandler for WgpuApp {
+    #[cfg(feature = "winit")]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Headless mode: walk once for the smoke gate, then exit without
         // ever creating a window or wgpu surface. Lets CI validate the
@@ -7556,10 +7576,12 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
+    #[cfg(feature = "winit")]
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.set_surface_suspended(true);
     }
 
+    #[cfg(feature = "winit")]
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -8021,6 +8043,7 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
+    #[cfg(feature = "winit")]
     /// Resize-active redraw pump (#99). macOS fires `Resized` continuously
     /// during a live-resize gesture; between events the OS may present a
     /// frame at the new layer size before the next rendered frame catches
@@ -8514,8 +8537,10 @@ mod tests {
     #[test]
     fn logical_viewport_handles_integer_scale_factor() {
         // Retina 2× display: 1600×1200 physical → 800×600 logical (#97).
-        let viewport =
-            logical_viewport_from_physical_size(winit::dpi::PhysicalSize::new(1600, 1200), 2.0);
+        let viewport = logical_viewport_from_physical_size(
+            crate::platform::PhysicalSize::new(1600, 1200),
+            2.0,
+        );
         assert_eq!(viewport.width, 800.0);
         assert_eq!(viewport.height, 600.0);
     }
@@ -8526,7 +8551,7 @@ mod tests {
         // Fractional scale (1.5×) is preserved, not rounded (Codex Q8):
         // 1200×900 physical → 800×600 logical.
         let viewport =
-            logical_viewport_from_physical_size(winit::dpi::PhysicalSize::new(1200, 900), 1.5);
+            logical_viewport_from_physical_size(crate::platform::PhysicalSize::new(1200, 900), 1.5);
         assert_eq!(viewport.width, 800.0);
         assert_eq!(viewport.height, 600.0);
     }
@@ -8600,7 +8625,7 @@ mod tests {
         let scale_factors = [1.0_f64, 2.0, 3.0];
         for (width, height) in logical_sizes {
             for scale in scale_factors {
-                let physical = winit::dpi::PhysicalSize::new(
+                let physical = crate::platform::PhysicalSize::new(
                     (width as f64 * scale).round() as u32,
                     (height as f64 * scale).round() as u32,
                 );
@@ -9261,8 +9286,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn empty_focus_visits_only_enabled_actions_in_reading_order() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Empty, Mikui as CoreMikui, Text};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let calls = Rc::new(Cell::new(0));
         let pressed = Rc::clone(&calls);
@@ -9402,10 +9427,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn failed_windowed_layout_cancels_pending_press_on_retired_button() {
+        use crate::platform::KeyCode;
         use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea};
         use mikui_runtime::{ClassParseError, WindowedRows};
         use std::num::NonZeroU32;
-        use winit::keyboard::KeyCode;
 
         let row_height = NonZeroU32::new(40).unwrap();
         let mut core = CoreMikui::new().child(
@@ -9908,8 +9933,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn space_key_toggles_a_focused_checkbox_and_ignores_repeats() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Checkbox, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(Checkbox::new());
         let registry = WgpuRendererRegistry::with_defaults();
@@ -9952,8 +9977,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn arrow_keys_cycle_a_focused_radio_group_wrapping_at_both_ends() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, RadioGroup};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(RadioGroup::new().option("x").option("y").option("z"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -9992,8 +10017,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn home_and_end_keys_jump_a_focused_tabs_bar_to_first_and_last() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Tabs, View};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(
             Tabs::new()
@@ -10033,8 +10058,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn select_keyboard_dispatch_opens_highlights_confirms_and_escape_closes() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(Select::new().option("x").option("y").option("z"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -10107,8 +10132,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn tabbing_away_from_an_open_select_closes_it_without_committing_its_highlight() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new()
             .child(Select::new().option("x").option("y").option("z"))
@@ -10189,8 +10214,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn handle_activation_key_fires_on_key_up_not_key_down() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -10228,8 +10253,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn handle_activation_key_never_fires_a_disabled_or_handlerless_button() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new()
             .child(Button::new("Disabled").on_press(|| {}).disabled(true))
@@ -10269,8 +10294,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn tab_away_mid_hold_cancels_the_pending_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -10315,8 +10340,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn escape_cancels_a_pending_keyboard_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -10347,8 +10372,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn route_activation_key_falls_through_for_a_focused_text_field() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, TextField};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -10382,8 +10407,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn route_activation_key_intercepts_enter_numpad_enter_and_space_for_a_focused_button() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         for code in [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space] {
             let core = CoreMikui::new().child(Button::new("Save").on_press(|| {}));
@@ -10750,8 +10775,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn tabbing_away_from_an_open_select_rescrolls_against_the_post_close_layout() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         // `h-32` (128px) matches the review's own repro exactly. Two
         // closed selects (36px trigger each, 72px total) comfortably fit
@@ -10858,8 +10883,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(
             ScrollArea::new()
@@ -10942,8 +10967,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn opening_a_select_with_its_last_option_selected_scrolls_the_highlight_into_view() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(
             ScrollArea::new().class("h-32").child(
@@ -11008,10 +11033,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn confirming_a_select_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{
             Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
         };
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let mut select = Select::new();
         for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
@@ -11085,13 +11110,14 @@ mod tests {
     /// (`close_focused_open_select`) from Enter/Space's own
     /// `apply_custom_control_key_down`, so it needed its own,
     /// independent fix and its own, independent regression test.
+    #[cfg(feature = "winit")]
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn escaping_a_select_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view() {
+        use crate::platform::PhysicalKey;
         use mikui_core::components::{
             Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
         };
-        use winit::keyboard::PhysicalKey;
 
         let mut select = Select::new();
         for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
@@ -11173,10 +11199,10 @@ mod tests {
     #[test]
     fn clicking_a_select_option_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view()
     {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{
             Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
         };
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let mut select = Select::new();
         for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
@@ -12207,7 +12233,7 @@ mod tests {
         // (see the other wheel tests, which use e.g. `LineDelta(0.0,
         // -3.0)` to increase the stored offset).
         assert!(app.apply_wheel_to_scroll_area(MouseScrollDelta::PixelDelta(
-            winit::dpi::PhysicalPosition::new(0.0, -20.0)
+            crate::platform::PhysicalPosition::new(0.0, -20.0)
         )));
         let stored = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
         assert!(
@@ -13464,6 +13490,7 @@ mod tests {
     // `titleVisibility`, and do the traffic-light buttons survive) lives
     // in `crates/wgpu/tests/macos_embedded_titlebar.rs` instead, which
     // can inspect the live AppKit object this unit test cannot reach.
+    #[cfg(feature = "winit")]
     #[cfg(target_os = "macos")]
     #[test]
     fn window_attributes_builds_with_embedded_titlebar_on_macos() {
@@ -13490,6 +13517,7 @@ mod tests {
     // 0.30.13's `src/window.rs`), so this is checkable here without a
     // real window, unlike the AppKit-side structural checks that live in
     // `crates/wgpu/tests/macos_vibrancy.rs` instead.
+    #[cfg(feature = "winit")]
     #[cfg(target_os = "macos")]
     #[test]
     fn window_attributes_requests_transparent_window_when_vibrancy_armed() {
@@ -13655,8 +13683,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn handle_activation_key_drains_the_theme_toggle_flag_and_toggles_the_theme() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let flag = Rc::new(Cell::new(false));
         let flag_in = Rc::clone(&flag);
@@ -13697,8 +13725,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn release_of_a_different_physical_key_does_not_fire_the_pending_press() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks_a = Rc::new(Cell::new(0u32));
         let clicks_a_in = Rc::clone(&clicks_a);
@@ -13760,8 +13788,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn route_activation_key_rejects_synthetic_events() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13812,8 +13840,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn window_focus_loss_cancels_a_pending_keyboard_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13851,8 +13879,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn mouse_click_moving_focus_away_cancels_a_pending_keyboard_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13897,8 +13925,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn resizing_below_an_sm_breakpoint_cancels_a_keyboard_press_on_a_button_that_becomes_hidden() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13951,8 +13979,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn hidden_focused_button_is_rejected_as_an_activation_target_even_with_stale_focus() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);

@@ -1,6 +1,6 @@
+use crate::platform::Key;
 use mikui_core::components::alert_dialog;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use winit::keyboard::Key;
 
 use super::WgpuApp;
 use crate::sidebar::{contains, MountedSidebar};
@@ -219,9 +219,9 @@ fn button_available(tree: &AppTree, id: NodeId, width: f32) -> bool {
 mod tests {
     use std::{cell::Cell, rc::Rc, time::Instant};
 
+    use crate::platform::{KeyCode, PhysicalKey};
     use mikui_core::components::{AlertDialog, Button, ScrollArea, TextField, View};
     use mikui_core::headless::SidebarSide;
-    use winit::keyboard::{KeyCode, PhysicalKey};
 
     use super::*;
     use crate::{sidebar::WgpuSidebar, Primitive, Rect, Size};

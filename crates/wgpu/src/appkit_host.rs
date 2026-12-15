@@ -1,0 +1,273 @@
+//! Owned macOS AppKit host for a retained [`WgpuApp`] (#605).
+//!
+//! [`run`] is the ordinary standalone launch used by `Mikui::run()`. It owns
+//! the application loop, window, Metal surface, native text input and the
+//! accessibility projection, with no winit. Hosts with their own mutations
+//! (for example the Catalogue) drive the same [`AppKitHost`] through
+//! [`AppKitHooks`].
+use crate::app::{AppKitAccessibility, AppKitRetainedInput};
+use crate::render::AppKitRenderer;
+use crate::{RenderOutcome, WgpuApp};
+use mikui_core::error::MikuiError;
+use mikui_native::appkit::{
+    AppKitApplication, AppKitEvent, AppKitInput, AppKitInputSnapshot, AppKitWindow,
+    AppKitWindowChrome,
+};
+use mikui_native::{
+    install_menu_bar, poll_actions, KeyEquivalent, Menu, MenuBar, MenuItem, Modifiers,
+};
+
+const QUIT: u64 = 1;
+
+/// Host-side changes applied on the owner thread, outside native dispatch.
+pub trait AppKitHooks {
+    /// Whether external changes are queued for [`Self::apply`].
+    fn has_pending(&self) -> bool {
+        false
+    }
+    /// Apply queued external changes before the next frame.
+    fn apply(&mut self, _app: &mut WgpuApp) -> Result<(), MikuiError> {
+        Ok(())
+    }
+    /// Reconcile host state after native input, before the frame is built.
+    fn sync(&mut self, _app: &mut WgpuApp) -> Result<(), MikuiError> {
+        Ok(())
+    }
+    /// Called after each turn with whether a frame was published.
+    fn after_frame(&mut self, _window: &AppKitWindow, _published: bool) {}
+}
+
+/// No external changes: the plain `Mikui::run()` case.
+pub struct NoHooks;
+impl AppKitHooks for NoHooks {}
+
+/// Window and chrome options for [`run`].
+#[derive(Clone, Debug)]
+pub struct AppKitHostOptions {
+    pub title: String,
+    pub origin: [f64; 2],
+    pub content_size: [f64; 2],
+    pub chrome: AppKitWindowChrome,
+}
+
+impl Default for AppKitHostOptions {
+    fn default() -> Self {
+        Self {
+            title: "mikui".into(),
+            origin: [120.0; 2],
+            content_size: [800.0, 600.0],
+            chrome: AppKitWindowChrome::Standard,
+        }
+    }
+}
+
+/// One window's retained app, input, renderer and accessibility owner.
+pub struct AppKitHost<'a> {
+    window: &'a AppKitWindow,
+    owner: AppKitAccessibility<'a>,
+    renderer: Option<AppKitRenderer<'a>>,
+    keyboard: AppKitRetainedInput<'a>,
+    input: Vec<Option<AppKitInputSnapshot>>,
+    retry: bool,
+    dark: Option<bool>,
+}
+
+impl<'a> AppKitHost<'a> {
+    /// Take the app and attach native accessibility.
+    pub fn new(window: &'a AppKitWindow, app: WgpuApp) -> Result<Self, MikuiError> {
+        let mut owner = AppKitAccessibility::new(window, app);
+        if !owner.set_enabled(true) {
+            return Err(MikuiError::initialization(
+                "could not attach AppKit accessibility",
+            ));
+        }
+        Ok(Self {
+            window,
+            owner,
+            renderer: None,
+            keyboard: AppKitRetainedInput::new(window),
+            input: Vec::new(),
+            retry: false,
+            dark: None,
+        })
+    }
+
+    /// Detach accessibility before the window drops.
+    pub fn finish(&mut self) {
+        self.owner.set_enabled(false);
+    }
+
+    /// Serve one native loop event.
+    pub fn handle(
+        &mut self,
+        event: AppKitEvent<'_>,
+        hooks: &mut impl AppKitHooks,
+    ) -> Result<(), MikuiError> {
+        if matches!(event, AppKitEvent::ResignedKey) || !self.window.is_key() {
+            if self.keyboard.session().is_active() {
+                self.keyboard.focus_lost();
+                self.input.clear();
+                self.input.push(None);
+                self.window.request_redraw();
+            }
+        } else {
+            if !self.keyboard.session().is_active() {
+                self.keyboard.focus_gained();
+                self.window.request_redraw();
+            }
+            if let AppKitEvent::BeforeDispatch(native) = &event {
+                // Commit callbacks outside keyDown: against the selection
+                // they were sent to before capturing another event.
+                if self.keyboard.has_edits() {
+                    self.window.request_redraw();
+                    self.draw(hooks)?;
+                }
+                if let Some(snapshot) = native.snapshot(self.keyboard.session()) {
+                    if matches!(
+                        snapshot.input(),
+                        AppKitInput::Key {
+                            pressed: true,
+                            repeat: false,
+                            ..
+                        }
+                    ) {
+                        self.keyboard.session().claim_keyboard();
+                    }
+                    self.input.push(Some(snapshot));
+                    self.window.request_redraw();
+                }
+            }
+        }
+        if matches!(event, AppKitEvent::BeforeWaiting)
+            && self.dark != Some(self.window.prefers_dark())
+        {
+            self.window.request_redraw();
+        }
+        // Finish a focus change or edit before AppKit interprets the next
+        // key. Motion and scrolling can still coalesce until BeforeWaiting.
+        let discrete = matches!(event, AppKitEvent::AfterDispatch)
+            && self.input.last().is_some_and(|snapshot| {
+                matches!(
+                    snapshot.as_ref().map(AppKitInputSnapshot::input),
+                    Some(AppKitInput::PointerButton { .. } | AppKitInput::Key { .. })
+                )
+            });
+        if self.keyboard.has_edits() {
+            self.window.request_redraw();
+            self.draw(hooks)?;
+        } else if discrete || matches!(event, AppKitEvent::BeforeWaiting) {
+            self.draw(hooks)?;
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, hooks: &mut impl AppKitHooks) -> Result<(), MikuiError> {
+        if self.window.is_occluded() {
+            return Ok(());
+        }
+        let fresh = self.window.take_redraw_request();
+        if !fresh && !self.retry {
+            return Ok(());
+        }
+        self.retry = false;
+        let [w, h] = self
+            .window
+            .content_view()
+            .metrics()
+            .backing_size
+            .map(|size| size.round() as u32);
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        if self.renderer.is_none() {
+            self.renderer = Some(AppKitRenderer::for_appkit(self.window)?);
+        }
+        let renderer = self.renderer.as_mut().unwrap();
+        if renderer.size() != (w, h) {
+            renderer.resize(w, h);
+        }
+        let mut outcome = Ok(RenderOutcome::Skipped);
+        let present = |app: &WgpuApp| {
+            #[cfg(feature = "slug")]
+            {
+                renderer.set_slug_font(app.slug_font_id());
+                renderer.set_slug_font_bold(app.slug_font_id_bold());
+                renderer.set_slug_font_medium(app.slug_font_id_medium());
+            }
+            outcome = renderer.render(app.scene(), app.text_system().as_ref());
+            matches!(outcome, Ok(RenderOutcome::Drawn))
+        };
+
+        let dark = self.window.prefers_dark();
+        self.dark = Some(dark);
+        let mut changed = Ok(());
+        let frame = if !hooks.has_pending() {
+            self.owner.redraw_with_input(
+                |app| {
+                    app.set_host_system_dark(dark);
+                    for snapshot in self.input.drain(..) {
+                        self.keyboard.apply(app, snapshot.as_ref());
+                    }
+                    changed = self
+                        .keyboard
+                        .drain_edits(app)
+                        .and_then(|()| hooks.sync(app));
+                },
+                present,
+            )
+        } else {
+            // Queued pointer and key events were captured against the outgoing
+            // tree. Do not replay them on a host-replaced one.
+            let cancel = !self.input.is_empty() || self.keyboard.has_edits();
+            self.input.clear();
+            self.owner.update(
+                |app| {
+                    app.set_host_system_dark(dark);
+                    if cancel {
+                        self.keyboard.apply(app, None);
+                    }
+                    changed = hooks.apply(app).and_then(|()| hooks.sync(app));
+                },
+                present,
+            )
+        };
+        changed?;
+        self.owner.sync_text_input(&mut self.keyboard)?;
+        if outcome? == RenderOutcome::NeedsReconfigure {
+            renderer.resize(w, h);
+        }
+        if !frame.published && fresh {
+            self.retry = true;
+            self.window.wake_for_retry();
+        }
+        hooks.after_frame(self.window, frame.published);
+        Ok(())
+    }
+}
+
+/// Launch the owned AppKit application for `app` and run until its window
+/// closes. Call on the process main thread. Command-Q quits.
+pub fn run(app: WgpuApp, options: AppKitHostOptions) -> Result<(), MikuiError> {
+    let application = AppKitApplication::launch().map_err(MikuiError::initialization)?;
+    let quit = MenuItem::new(QUIT, "Quit")
+        .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));
+    install_menu_bar(&MenuBar::new().menu(Menu::new(&options.title).item(quit)));
+    let window = AppKitWindow::with_chrome(
+        &options.title,
+        options.origin,
+        options.content_size,
+        options.chrome,
+    );
+    let mut host = AppKitHost::new(&window, app)?;
+    let mut result = Ok(());
+    application.run(&window, |event| {
+        if poll_actions().contains(&QUIT) {
+            window.close();
+        } else if let Err(error) = host.handle(event, &mut NoHooks) {
+            result = Err(error);
+            window.close();
+        }
+    });
+    host.finish();
+    result
+}

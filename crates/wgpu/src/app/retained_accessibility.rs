@@ -300,9 +300,12 @@ impl Owner {
         all(target_os = "windows", feature = "windows-accessibility"),
         all(target_os = "linux", feature = "linux-accessibility")
     ))]
+    #[cfg(feature = "winit")]
     pub(super) fn keyboard(&mut self, event: &winit::event::WindowEvent) -> bool {
-        use winit::event::{ElementState, WindowEvent};
-        use winit::keyboard::{KeyCode, PhysicalKey};
+        use crate::platform::ElementState;
+        use crate::platform::{KeyCode, PhysicalKey};
+        #[cfg(feature = "winit")]
+        use winit::event::WindowEvent;
         match event {
             WindowEvent::Focused(false) => self.change(|app| {
                 app.cancel_pending_activation_key();

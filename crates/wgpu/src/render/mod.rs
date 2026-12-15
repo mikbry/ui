@@ -743,6 +743,11 @@ pub enum RenderOutcome {
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub type Renderer = SurfaceRenderer<'static, Arc<Window>>;
 
+/// Without winit the shell never builds its own window renderer. The
+/// owned AppKit host presents through [`AppKitRenderer`].
+#[cfg(all(native_shell, not(feature = "winit")))]
+pub type Renderer = SurfaceRenderer<'static, ()>;
+
 /// The same renderer with a main-thread lease on an AppKit content view.
 #[cfg(target_os = "macos")]
 pub type AppKitRenderer<'window> =

@@ -1,13 +1,14 @@
 use mikui_core::error::MikuiError;
 use std::collections::HashMap;
 
+use crate::platform::{
+    DeviceId, ElementState, Key, ModifiersState, MouseButton, NamedKey, PhysicalKey,
+    PhysicalPosition, TouchPhase,
+};
 use mikui_core::headless::Resizable;
 use mikui_runtime::NodeId;
-use winit::{
-    dpi::PhysicalPosition,
-    event::{DeviceId, ElementState, MouseButton, TouchPhase, WindowEvent},
-    keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
-};
+#[cfg(feature = "winit")]
+use winit::event::WindowEvent;
 
 use super::WgpuApp;
 use crate::{
@@ -207,6 +208,7 @@ impl WgpuApp {
         self.request_redraw();
     }
 
+    #[cfg(feature = "winit")]
     pub(super) fn route_resizable(&mut self, event: &WindowEvent) -> bool {
         match event {
             WindowEvent::CursorMoved {
@@ -292,4 +294,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
+#[cfg(feature = "winit")]
 mod tests;

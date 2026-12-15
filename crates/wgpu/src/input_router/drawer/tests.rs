@@ -4,6 +4,7 @@ use mikui_core::{
     headless::DialogCloseReason,
     overlay::{DismissOn, Side},
 };
+#[cfg(feature = "winit")]
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
@@ -404,6 +405,7 @@ fn probe_x11_pointer_device() -> DeviceId {
     }
 
     impl ApplicationHandler for Probe {
+        #[cfg(feature = "winit")]
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             let attrs = Window::default_attributes()
                 .with_override_redirect(true)
@@ -411,6 +413,7 @@ fn probe_x11_pointer_device() -> DeviceId {
             self.window = Some(event_loop.create_window(attrs).unwrap());
         }
 
+        #[cfg(feature = "winit")]
         fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
             match event {
                 WindowEvent::RedrawRequested => self

@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 
+use crate::platform::ElementState;
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::menubar;
 use mikui_core::headless::{Menubar, MenubarFocus, MenubarKeyResult, MenubarSelection};
 use mikui_core::input::Key;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use serde_json::Value;
-use winit::event::{ElementState, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+#[cfg(feature = "winit")]
+use winit::event::WindowEvent;
 
 use super::WgpuApp;
 use crate::pointer::hit_entry;
@@ -377,6 +379,7 @@ impl WgpuApp {
         changed
     }
 
+    #[cfg(feature = "winit")]
     /// Handle popup keys and Escape before ordinary window shortcuts.
     /// Focus loss also has to reach the other retained input owners.
     pub(super) fn route_menubar_event(&mut self, event: &WindowEvent) -> bool {
@@ -546,8 +549,9 @@ impl WgpuApp {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub(super) mod accessibility;
 
 #[cfg(test)]
+#[cfg(feature = "winit")]
 mod tests;
