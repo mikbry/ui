@@ -425,11 +425,11 @@ impl Owner {
                 projection.retire();
             }
         }
-        let mut access = compute_accessibility_tree(tree, &walk.layout);
+        let mut access = super::native_accessibility_tree(tree, &walk, tree.root());
         access.retain(|node| {
-            walk.frames.get(node.id).is_ok()
-                && tree.get(node.id).is_some_and(|node| {
-                    matches!(
+            walk.frames.get(node.id).is_ok() && tree.get(node.id).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "progress")
+                    || matches!(
                         node.kind,
                         NodeKind::View(_)
                             | NodeKind::Card(_)
@@ -437,7 +437,7 @@ impl Owner {
                             | NodeKind::Text(_)
                             | NodeKind::Button(_)
                     )
-                })
+            })
         });
         let buttons = button_actions(&app, tree);
         let routed = |id: &NodeId| buttons.contains_key(id);

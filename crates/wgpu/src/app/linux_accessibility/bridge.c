@@ -62,7 +62,8 @@ static const char xml[] =
 
 // Order matches the Rust Role enum.
 static const guint roles[] = {
-    ATSPI_ROLE_FRAME, ATSPI_ROLE_PANEL, ATSPI_ROLE_LABEL, ATSPI_ROLE_PUSH_BUTTON
+    ATSPI_ROLE_FRAME, ATSPI_ROLE_PANEL, ATSPI_ROLE_LABEL, ATSPI_ROLE_PUSH_BUTTON,
+    ATSPI_ROLE_PROGRESS_BAR
 };
 typedef struct Node {
     uint64_t id;
@@ -269,6 +270,7 @@ static const char *role_name(guint role) {
         case ATSPI_ROLE_FRAME: return "frame";
         case ATSPI_ROLE_LABEL: return "label";
         case ATSPI_ROLE_PUSH_BUTTON: return "push button";
+        case ATSPI_ROLE_PROGRESS_BAR: return "progress bar";
         default: return "panel";
     }
 }

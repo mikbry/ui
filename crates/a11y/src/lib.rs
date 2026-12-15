@@ -49,7 +49,7 @@ use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, NodeId, NodeKind,
+    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, Node, NodeId, NodeKind,
     TextVariant,
 };
 
@@ -86,6 +86,15 @@ pub struct AccessNode {
     pub bounds: Rect,
 }
 
+/// Exact numeric data supplied by the host alongside a human-readable description.
+/// An absent value denotes an indeterminate range. The host owns normalization.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadOnlyRange {
+    pub min: f32,
+    pub max: f32,
+    pub value: Option<f32>,
+}
+
 /// Flattened, `NodeId`-keyed accessibility tree — the output of
 /// [`compute_accessibility_tree`]. Mirrors [`mikui_layout::LayoutResult`]'s
 /// own shape (a pre-order `Vec` for deterministic iteration, a map for
@@ -95,9 +104,15 @@ pub struct AccessNode {
 pub struct AccessTree {
     order: Vec<NodeId>,
     nodes: HashMap<NodeId, AccessNode>,
+    ranges: HashMap<NodeId, ReadOnlyRange>,
 }
 
 impl AccessTree {
+    /// Read-only range, if supplied for this included node.
+    pub fn range(&self, id: NodeId) -> Option<ReadOnlyRange> {
+        self.ranges.get(&id).copied()
+    }
+
     pub fn get(&self, id: NodeId) -> Option<&AccessNode> {
         self.nodes.get(&id)
     }
@@ -130,6 +145,7 @@ impl AccessTree {
             if !include(node) {
                 parents.insert(id, parent);
                 self.nodes.remove(&id);
+                self.ranges.remove(&id);
                 return false;
             }
             parents.insert(id, Some(id));
@@ -165,20 +181,41 @@ pub fn compute_accessibility_subtree(
     layout: &LayoutResult,
     root: NodeId,
 ) -> AccessTree {
+    compute_accessibility_subtree_with(tree, layout, root, |_, _| None)
+}
+
+/// Let a host refine runtime hints and supply exact ranges during the same
+/// walk, before computing focus order and associating labels. The callback
+/// runs once per included node and never for the synthetic root.
+pub fn compute_accessibility_subtree_with(
+    tree: &AppTree,
+    layout: &LayoutResult,
+    root: NodeId,
+    mut refine: impl FnMut(&Node, &mut AccessSemantics) -> Option<ReadOnlyRange>,
+) -> AccessTree {
     let mut out = AccessTree::default();
     let mut focus_counter: u32 = 0;
     // Walk from the root through `children`, the same traversal
     // `mikui_runtime::snapshot` and `mikui_layout::compute_layout` use —
     // never the arena's own slot order, which free-list reuse can
     // reshuffle after a remove (#83).
+    let mut visit_root = |id| {
+        visit(
+            tree,
+            layout,
+            id,
+            None,
+            &mut out,
+            &mut focus_counter,
+            &mut refine,
+        );
+    };
     if root != tree.root() {
-        visit(tree, layout, root, None, &mut out, &mut focus_counter);
+        visit_root(root);
     } else if let Some(root_node) = tree.get(root) {
+        // The synthetic root has no entry. Its children have no parent here.
         for &child in &root_node.children {
-            // `None`, not `Some(tree.root())`: the synthetic root never
-            // gets its own entry in this tree, so a top-level node's
-            // parent must be `None` — see `AccessNode::parent`'s docs.
-            visit(tree, layout, child, None, &mut out, &mut focus_counter);
+            visit_root(child);
         }
     }
     associate_labels(tree, &mut out);
@@ -232,6 +269,7 @@ fn visit(
     parent: Option<NodeId>,
     out: &mut AccessTree,
     focus_counter: &mut u32,
+    refine: &mut impl FnMut(&Node, &mut AccessSemantics) -> Option<ReadOnlyRange>,
 ) -> bool {
     let Some(bounds) = layout.get(id) else {
         // Hidden or inside a dropped overlay subtree (ADR 0014) — omit
@@ -242,7 +280,10 @@ fn visit(
     let Some(node) = tree.get(id) else {
         return false;
     };
-    let semantics = access_semantics(node);
+    let mut semantics = access_semantics(node);
+    if let Some(range) = refine(node, &mut semantics) {
+        out.ranges.insert(id, range);
+    }
     let focus_order = if semantics.focusable {
         let order = *focus_counter;
         *focus_counter += 1;
@@ -271,7 +312,7 @@ fn visit(
 
     let mut children = Vec::new();
     for &child in &node.children {
-        if visit(tree, layout, child, Some(id), out, focus_counter) {
+        if visit(tree, layout, child, Some(id), out, focus_counter, refine) {
             children.push(child);
         }
     }

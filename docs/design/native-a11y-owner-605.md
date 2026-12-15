@@ -43,8 +43,23 @@ advances its own baseline. If an observer interrupts the batch, the next
 frame compares against the last value posted for each surviving ID.
 Only a completed publication establishes new IDs or retires omitted ones.
 
-The owner publishes Menubar roles, checkboxes and text fields together with
-`AccessibilityAttachment::publish_with_values_and_menus`.
+The built-in Progress leaf publishes a named, read-only `AXProgressIndicator`.
+The WGPU host reads live props through `mikui_core::headless::ProgressState`
+once per leaf during native projection. The same state supplies the rounded
+description and the exact numbers. `AccessTree::range` and `NativeSnapshot::range`
+carry only generic read-only range data. Determinate indicators expose
+numeric value, zero minimum and maximum. Indeterminate indicators expose
+“In progress” as help and clear all three numeric attributes. Neither form
+offers Focus or Press. A surviving indicator uses the same notification
+ordering and retry rules as a checkbox, comparing the exact range or a
+transition to or from indeterminate.
+
+The owner publishes Menubar roles, checkboxes, text fields and progress
+indicators together with `AccessibilityAttachment::publish_with_values_and_menus`.
+Value notifications follow tree order across all three control kinds. If a
+TextField observer interrupts delivery, the retry posts the remaining Checkbox
+and Progress changes before focus. Tab skips progress indicators, including
+those between an editor and a menu.
 The bar exposes its visible triggers as `AXMenuBarItem` children. The open
 `AXMenu` sits at the view root so its commands can extend beyond a drawer.
 Moving focus to a checkbox or text field closes the popup and retires its

@@ -497,3 +497,64 @@ fn replacing_tree_retires_ids_even_when_runtime_ids_match() {
         None
     );
 }
+
+#[test]
+fn host_ranges_follow_inclusion_and_native_identity() {
+    let mut tree = AppTree::new();
+    let source = tree
+        .push_custom(
+            tree.root(),
+            "meter",
+            json!({"a11y": {"focusable": true}}),
+            "w-40 h-2",
+        )
+        .unwrap();
+    let unknown = tree
+        .push_custom(tree.root(), "meter", json!({}), "w-40 h-2")
+        .unwrap();
+    let layout = compute_layout(&tree, Size::new(320., 300.), &Measure);
+    let range = ReadOnlyRange {
+        min: -2.,
+        max: 7.5,
+        value: Some(1.125),
+    };
+    let pending = ReadOnlyRange {
+        value: None,
+        ..range
+    };
+    let mut visited = Vec::new();
+    let mut tree_access = crate::compute_accessibility_subtree_with(
+        &tree,
+        &layout,
+        tree.root(),
+        |node, semantics| {
+            visited.push(node.id);
+            semantics.focusable = false;
+            Some(if node.id == source { range } else { pending })
+        },
+    );
+    assert_eq!(visited, [source, unknown]);
+    assert_eq!(tree_access.range(source), Some(range));
+    assert_eq!(tree_access.get(source).unwrap().focus_order, None);
+    let mut projection = NativeProjection::default();
+    let snapshot = projection
+        .update(&tree_access, "", Some(source), routes)
+        .unwrap();
+    assert_graph(snapshot, &[None, Some(source), Some(unknown)]);
+    assert_eq!(snapshot.focus, NativeNodeId::WINDOW);
+    let id = native_id(snapshot, source);
+    let other = native_id(snapshot, unknown);
+    assert_eq!(snapshot.range(id), Some(range));
+    assert_eq!(snapshot.range(other), Some(pending));
+    tree_access.retain(|node| node.id != source);
+    assert_eq!(tree_access.range(source), None);
+    let snapshot = projection.update(&tree_access, "", None, routes).unwrap();
+    assert!(snapshot.get(id).is_none());
+    assert_eq!(snapshot.range(id), None);
+    assert_eq!(snapshot.range(other), Some(pending));
+    let restored = access(&tree, 320.);
+    let snapshot = projection.update(&restored, "", None, routes).unwrap();
+    assert_ne!(native_id(snapshot, source), id);
+    assert_eq!(native_id(snapshot, unknown), other);
+    assert_eq!(snapshot.range(other), None);
+}

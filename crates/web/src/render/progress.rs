@@ -13,7 +13,7 @@ pub(super) fn render(
     el.set_class_name(format!("mikui-progress {}", node.class.raw()).trim_end());
     el.set_attribute(
         "aria-label",
-        semantics.name.as_deref().unwrap_or("Progress"),
+        mikui_core::headless::progress_name(semantics.name.as_deref()),
     )?;
     if semantics.disabled {
         el.set_attribute("aria-disabled", "true")?;

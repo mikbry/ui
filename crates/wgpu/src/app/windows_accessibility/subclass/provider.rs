@@ -144,7 +144,8 @@ fn unavailable() -> Error {
     nullable::Simple,
     nullable::Fragment,
     nullable::FragmentRoot,
-    IInvokeProvider
+    IInvokeProvider,
+    IRangeValueProvider
 )]
 struct Provider {
     context: Weak<Context>,
@@ -206,6 +207,24 @@ impl Provider {
     }
 }
 
+struct ProgressRange {
+    value: f64,
+    min: f64,
+    max: f64,
+}
+
+fn progress_range(node: &Node) -> Option<ProgressRange> {
+    let data = node.data();
+    if node.role() != Role::ProgressIndicator {
+        return None;
+    }
+    Some(ProgressRange {
+        value: data.numeric_value()?,
+        min: data.min_numeric_value()?,
+        max: data.max_numeric_value()?,
+    })
+}
+
 fn name<'a>(node: &Node<'a>) -> Option<&'a str> {
     if node.role() == Role::Label {
         node.data().value()
@@ -227,6 +246,8 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
         self.resolve(|_, node| {
             if pattern == UIA_InvokePatternId && node.data().supports_action(Action::Click) {
                 self.to_interface::<IInvokeProvider>().cast()
+            } else if pattern == UIA_RangeValuePatternId && progress_range(&node).is_some() {
+                self.to_interface::<IRangeValueProvider>().cast()
             } else {
                 Err(Error::empty())
             }
@@ -239,6 +260,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 UIA_ControlTypePropertyId => match node.role() {
                     Role::Window => UIA_WindowControlTypeId,
                     Role::Button => UIA_ButtonControlTypeId,
+                    Role::ProgressIndicator => UIA_ProgressBarControlTypeId,
                     Role::Label => UIA_TextControlTypeId,
                     _ => UIA_GroupControlTypeId,
                 }
@@ -246,6 +268,21 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 .into(),
                 // Leave the window name to the HWND host provider.
                 UIA_NamePropertyId => string(name(&node)),
+                UIA_IsRangeValuePatternAvailablePropertyId => {
+                    progress_range(&node).is_some().into()
+                }
+                UIA_RangeValueValuePropertyId => progress_range(&node)
+                    .map(|r| r.value.into())
+                    .unwrap_or_default(),
+                UIA_RangeValueMinimumPropertyId => progress_range(&node)
+                    .map(|r| r.min.into())
+                    .unwrap_or_default(),
+                UIA_RangeValueMaximumPropertyId => progress_range(&node)
+                    .map(|r| r.max.into())
+                    .unwrap_or_default(),
+                UIA_RangeValueIsReadOnlyPropertyId if progress_range(&node).is_some() => {
+                    true.into()
+                }
                 UIA_FullDescriptionPropertyId => string(node.data().description()),
                 UIA_IsContentElementPropertyId | UIA_IsControlElementPropertyId => true.into(),
                 UIA_IsEnabledPropertyId => (!node.is_disabled()).into(),
@@ -383,5 +420,47 @@ impl IRawElementProviderFragmentRoot_Impl for Provider_Impl {
 impl IInvokeProvider_Impl for Provider_Impl {
     fn Invoke(&self) -> Result<()> {
         self.action(Action::Click)
+    }
+}
+
+// A client can retain the pattern after a change to indeterminate or even
+// query its interface directly. Resolve the current role and range on every call.
+impl Provider {
+    fn range(&self) -> Result<ProgressRange> {
+        self.resolve(|_, node| progress_range(&node).ok_or_else(unavailable))
+    }
+}
+
+impl IRangeValueProvider_Impl for Provider_Impl {
+    fn SetValue(&self, _: f64) -> Result<()> {
+        self.range()?;
+        Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into())
+    }
+
+    fn Value(&self) -> Result<f64> {
+        Ok(self.range()?.value)
+    }
+
+    fn Minimum(&self) -> Result<f64> {
+        Ok(self.range()?.min)
+    }
+
+    fn Maximum(&self) -> Result<f64> {
+        Ok(self.range()?.max)
+    }
+
+    fn IsReadOnly(&self) -> Result<windows::core::BOOL> {
+        self.range()?;
+        Ok(true.into())
+    }
+
+    fn LargeChange(&self) -> Result<f64> {
+        self.range()?;
+        Ok(f64::NAN)
+    }
+
+    fn SmallChange(&self) -> Result<f64> {
+        self.range()?;
+        Ok(f64::NAN)
     }
 }

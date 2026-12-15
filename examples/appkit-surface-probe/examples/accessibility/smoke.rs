@@ -220,7 +220,7 @@ fn close_window(
 
 fn sidebar(application: &Application) {
     use mikui_core::components::{
-        Button, Checkbox, Label, Menubar, MenubarMenu, ScrollArea, TextField, View,
+        Button, Checkbox, Label, Menubar, MenubarMenu, Progress, ScrollArea, TextField, View,
     };
     use mikui_wgpu::{sidebar::WgpuSidebar, Mikui};
     use std::rc::Rc;
@@ -278,7 +278,9 @@ fn sidebar(application: &Application) {
                 .child(Checkbox::new().id("shared"))
                 .child(Label::new("Alerts").for_id("shared"))
                 .child(TextField::new("Draft").placeholder("Title"))
-                .child(Menubar::new("Page").menu(MenubarMenu::new("Edit").item("Undo"))),
+                .child(Menubar::new("Page").menu(MenubarMenu::new("Edit").item("Undo")))
+                .child(Progress::new("Upload").value(1.125).max(7.5))
+                .child(Progress::new("Sync")),
         ))
         .into_app();
     let mut owner = surface.owner(app);
@@ -295,6 +297,22 @@ fn sidebar(application: &Application) {
     };
     let focused =
         |node| unsafe { send0::<Bool>(node, c"isAccessibilityFocused") != Bool::from(false) };
+    let progress = |name| menubar::find(view, "AXProgressIndicator", name);
+    let upload = progress("Upload");
+    let sync = progress("Sync");
+    assert!(!press(upload.0) && !press(sync.0));
+    unsafe {
+        let number = |selector| {
+            let value: Id = send0(upload.0, selector);
+            assert!(!value.is_null(), "missing number for {selector:?}");
+            send0::<f64>(value, c"doubleValue")
+        };
+        assert_eq!(number(c"accessibilityValue"), 1.125);
+        assert_eq!(number(c"accessibilityMinValue"), 0.0);
+        assert_eq!(number(c"accessibilityMaxValue"), 7.5);
+        assert_eq!(text(sync.0, c"accessibilityHelp"), "In progress");
+        assert!(send0::<Id>(sync.0, c"accessibilityValue").is_null());
+    }
     let background = only_checkbox(view, "Alerts");
     let background_button = button(view, "Background");
     let edit = menubar::find(view, "AXMenuBarItem", "Edit");
@@ -332,6 +350,10 @@ fn sidebar(application: &Application) {
     background.assert_detached();
     background_button.assert_detached();
     title.assert_detached();
+    upload.assert_detached();
+    sync.assert_detached();
+    assert!(elements(view, "AXProgressIndicator").is_empty());
+    assert!(unsafe { send0::<Id>(upload.0, c"accessibilityValue") }.is_null());
     edit.assert_detached();
     let pinned = only_checkbox(view, "Pinned");
     let clipped = unsafe { frame(pinned.0) };
@@ -356,6 +378,8 @@ fn sidebar(application: &Application) {
     close.assert_detached();
     projects.assert_detached();
     pinned.assert_detached();
+    assert_ne!(progress("Upload").0, upload.0);
+    assert_ne!(progress("Sync").0, sync.0);
     let alerts = only_checkbox(view, "Alerts");
     assert_ne!(alerts.0, background.0);
     assert_eq!(checkbox_value(alerts.0), 0);
