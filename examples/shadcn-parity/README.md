@@ -116,10 +116,11 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
+| input-group (updated 2026-12-14) | [`InputGroup`](../../crates/core/src/components/input_group.rs) with `TextField` or `Textarea` and `Button` slots | Yes | Yes | Unverified | Yes |
 | attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
 | chart | [Chart](#chart) with grouped and signed bars, lines and area | Partial | Partial | Partial | Partial |
 | direction | [DirectionProvider](#direction) and scoped View | Yes | Yes | Partial | Yes |
-| field, form, input-group, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
+| field, form, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
@@ -127,6 +128,33 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
 
 Qualifications and evidence:
+
+- **Input Group (#276)** follows the [pinned recipe](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/input-group.tsx).
+  Use `InputGroup::new(field)` or `InputGroup::textarea(area)`. Both accept
+  `.addon(align, text)` and `.action(align, button)`. `InputGroupAlign` supports
+  `InlineStart`, `InlineEnd`, `BlockStart` and `BlockEnd`. The layout places
+  slots in reading order and preserves insertion order within each position.
+  Group disabling covers all controls. Individual controls keep their own
+  disabled state otherwise. Add-ons stay outside the editor value and name.
+  - DOM and native WGPU forward plain add-on clicks to the editor. Buttons
+    use their own focus and activation paths. See the [Chrome check](../web-showcase/README.md#input-group)
+    and run `cargo test --locked -p mikui-wgpu --lib input_group` for Slug.
+    For bitmap, add `--no-default-features --features winit`. For a live window,
+    run `cargo run --locked -p components -- input-group`. Below 640 logical
+    pixels the native catalogue stacks the inline slots. Run
+    `cargo test --locked -p components input_group` in both text lanes to
+    check the visible hit bounds and action targets after resizing.
+  - `cargo run --locked -p console-showcase --bin console-showcase -- --input-group` uses retained
+    terminal output. Inline text flanks the editor, stacked text and actions
+    occupy separate rows. The editor scrolls by terminal cells to keep the
+    caret visible between the add-ons. Enter starts editing, Esc ends editing and Enter
+    inserts a newline in the textarea. Tab and Shift-Tab skip disabled
+    controls. In scroll areas Tab retains its scroll switching behavior.
+    Activate with Enter or Space and quit with q to see the action log.
+    Run `python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase`
+    after building to exercise editing, actions, resize and terminal cleanup.
+  - This is interaction coverage. Pixel parity and WebGPU canvas behavior
+    have not been measured.
 
 - **Conversation display (#276)** uses [one thread](../showcase-common/src/conversation.rs)
   in the grouped showcases and `cargo run -p components -- conversation`.
