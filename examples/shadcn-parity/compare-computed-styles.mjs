@@ -18,12 +18,13 @@ import { existsSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
+import { sourceIdentity, bundleIdentity, readBuildStamp, sha256 } from './provenance.mjs';
 
 // Keys this platform may legitimately not reproduce (see known-gaps.mjs).
 const OPTIONAL_HERE = new Set(
@@ -170,6 +171,11 @@ try {
   const chrome = chromeBinary();
   execFileSync(chrome, ['--version']);
 
+  // #276: identity of what is being measured: source (committed vs dirty)
+  // and the bundle actually served, checked against the build stamp.
+  const candidate = buildCandidate({ source: sourceIdentity(), bundle: bundleIdentity(here), stamp: readBuildStamp(here) });
+  console.log(`candidate evidence: ${candidate.evidence}${candidate.reason ? ` (${candidate.reason})` : ''}; bundle ${candidate.bundle.digest.slice(0, 12)}${candidate.source.digest ? `, source ${candidate.source.digest.slice(0, 12)}` : ''}`);
+
   const viewports = [{ name: 'desktop', width: 1280 }, { name: 'narrow', width: 500 }];
   const themes = ['light', 'dark'];
   const focusModes = ['button', 'input', 'input-group'];
@@ -278,6 +284,7 @@ try {
       knownGaps,
       unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED,
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
+      candidate,
       command: `node examples/shadcn-parity/compare-computed-styles.mjs${componentFilter ? ` --component ${componentFilter}` : ''} --report <path>`,
     });
     await writeFile(reportPath, JSON.stringify(result, null, 2));
@@ -291,6 +298,7 @@ try {
     } else {
       mkdirSync(outDir, { recursive: true });
       const jobs = captureJobs(shotTarget, themes, viewports);
+      const digests = {};
       for (const job of jobs) {
         for (const side of pages) {
           const file = join(outDir, captureFileName(componentFilter, side, job));
@@ -317,12 +325,15 @@ try {
           if (result.status !== 0 || !existsSync(file)) {
             throw new Error(`${side} screenshot ${file}: chrome exited ${result.status}\n${result.stderr}`);
           }
+          digests[captureFileName(componentFilter, side, job)] = sha256(readFileSync(file));
         }
         console.log(`captured ${componentFilter} ${job.theme}-${job.viewport}-${job.state}`);
       }
       const manifest = buildCaptureManifest({
         component: componentFilter,
         jobs,
+        candidate,
+        digests,
         reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: execFileSync(chrome, ['--version']).toString().trim() },
         command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${componentFilter} --out-dir <dir>`,
       });

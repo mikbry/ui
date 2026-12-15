@@ -855,6 +855,29 @@ position. `pairs[]` give the file names (relative to the manifest) as
 `shadcn` and `mikui`; `compared` is always `false`: the images are for
 viewing, no pixel diff is made. Without `--out-dir` the run is unchanged.
 
+**Candidate provenance.** Every `--report` result and every capture manifest
+carries a `candidate` block so images and numbers cannot be mistaken for
+evidence of a different build:
+
+- `source`: the git head, and the committed tree id plus a `dirty` flag, the
+  dirty paths and a digest of their bytes, separately for the production
+  crates (`production`) and this fixture (`fixture`); `digest` identifies the
+  whole tree state (commit ids are ignored, so a rebase of the same content
+  keeps it). Uncommitted and untracked overlay files are included.
+- `bundle`: sha256 of every file the browser is served (wasm, js, compiled
+  CSS, pages, tokens, targets) and one combined `digest`.
+- `evidence`: `current` only when the build stamp that `build.sh` writes
+  (`pkg/build-stamp.json`) matches the source and the bundle measured now;
+  `stale` when either moved after the build; `unknown` when there is no stamp
+  or no git. Treat anything other than `current` as unverified.
+
+Capture manifests also record a sha256 per PNG. `verifyCaptureManifest` in
+`compare-lib.mjs` is the gate a consumer should run: it fails for a manifest
+with no provenance, a recorded non-`current` evidence, a PNG that is missing
+or changed since capture, or a manifest produced from a different source or
+bundle than the current build. Only `build.sh` can produce `current`
+evidence; a bundle built any other way reports `unknown`.
+
 The first run measured the Input Group recipe against the pinned
 `input-group.tsx`: the inline group is 43 px high against 36 px, the
 add-ons miss the pinned padding and weight, and the editor padding differs.

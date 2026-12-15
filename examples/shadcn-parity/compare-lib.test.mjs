@@ -367,3 +367,75 @@ test('buildCaptureManifest pairs reference and Mikui files and never claims a co
   assert.equal(m.pairs[0].mikui, captureFileName('input-group', 'mikui', jobs[0]));
   assert.deepEqual([m.pairs[0].direction, m.pairs[0].backend], ['ltr', 'dom']);
 });
+
+// #276: candidate provenance. Old builds and old PNGs must never read as
+// evidence for a new build.
+import { evidenceStatus, buildCandidate, verifyCaptureManifest } from './compare-lib.mjs';
+
+const src = (digest, dirty = false) => ({
+  available: true, head: 'h', branch: 'b', digest,
+  production: { tree: 't1', dirty, dirtyPaths: dirty ? ['crates/web/styles.css'] : [], dirtyDigest: dirty ? 'dd' : null },
+  fixture: { tree: 't2', dirty: false, dirtyPaths: [], dirtyDigest: null },
+});
+const bun = (digest) => ({ digest, files: { 'pkg/shadcn_parity_bg.wasm': digest }, missing: [], builtAt: '2026-12-15T00:00:00.000Z' });
+const stampOf = (sourceDigest, bundleDigest) => ({ source: src(sourceDigest), bundle: bun(bundleDigest) });
+
+test('evidenceStatus is current only when stamp, source and bundle all agree', () => {
+  assert.equal(evidenceStatus({ stamp: stampOf('s1', 'b1'), source: src('s1'), bundle: bun('b1') }).evidence, 'current');
+  assert.equal(evidenceStatus({ stamp: stampOf('s1', 'b1'), source: src('s2'), bundle: bun('b1') }).evidence, 'stale');
+  assert.equal(evidenceStatus({ stamp: stampOf('s1', 'b1'), source: src('s1'), bundle: bun('b2') }).evidence, 'stale');
+  assert.equal(evidenceStatus({ stamp: null, source: src('s1'), bundle: bun('b1') }).evidence, 'unknown');
+  assert.equal(evidenceStatus({ stamp: stampOf('s1', 'b1'), source: { available: false }, bundle: bun('b1') }).evidence, 'unknown');
+});
+
+test('buildCandidate distinguishes committed production source from a dirty overlay', () => {
+  const clean = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
+  const dirty = buildCandidate({ source: src('s3', true), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
+  assert.equal(clean.source.production.dirty, false);
+  assert.equal(dirty.source.production.dirty, true);
+  assert.deepEqual(dirty.source.productionDirtyPaths, ['crates/web/styles.css']);
+  assert.equal(dirty.evidence, 'stale');
+  assert.equal(clean.bundle.digest, 'b1');
+});
+
+const manifestFor = (candidate, shaOf = 'aa') => ({
+  candidate,
+  pairs: [{ shadcn: 'a.png', mikui: 'b.png', sha256: { shadcn: shaOf, mikui: shaOf } }],
+});
+
+test('verifyCaptureManifest rejects stale, tampered, missing and unprovenanced captures', () => {
+  const current = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
+  const good = manifestFor(current);
+  const same = { digestOf: () => 'aa', current };
+  assert.deepEqual(verifyCaptureManifest(good, same), { ok: true, evidence: 'current', problems: [] });
+
+  // A manifest from an older build, checked against the new build.
+  const newer = buildCandidate({ source: src('s9'), bundle: bun('b9'), stamp: stampOf('s9', 'b9') });
+  const old = verifyCaptureManifest(good, { digestOf: () => 'aa', current: newer });
+  assert.equal(old.ok, false);
+  assert.equal(old.evidence, 'stale');
+
+  // A manifest that already recorded a stale build.
+  const staleCandidate = buildCandidate({ source: src('s2'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
+  assert.equal(verifyCaptureManifest(manifestFor(staleCandidate), { digestOf: () => 'aa' }).evidence, 'stale');
+
+  // PNG swapped or deleted after capture.
+  assert.match(verifyCaptureManifest(good, { digestOf: () => 'bb', current }).problems[0], /contents changed/);
+  assert.match(verifyCaptureManifest(good, { digestOf: () => null, current }).problems[0], /file missing/);
+
+  // The earlier, unprovenanced manifest format.
+  const legacy = verifyCaptureManifest({ pairs: [] }, { digestOf: () => null });
+  assert.deepEqual([legacy.ok, legacy.evidence], [false, 'unverified']);
+});
+
+test('result and capture manifests carry the candidate block', () => {
+  const candidate = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
+  const m = buildCaptureManifest({
+    component: 'input-group',
+    jobs: [{ theme: 'light', viewport: 'desktop', width: 1280, height: 420, state: 'idle', focus: 'button' }],
+    reference: {}, command: 'c', candidate,
+    digests: { 'input-group-shadcn-light-desktop-idle.png': 'x', 'input-group-mikui-light-desktop-idle.png': 'y' },
+  });
+  assert.equal(m.candidate.bundle.digest, 'b1');
+  assert.deepEqual(m.pairs[0].sha256, { shadcn: 'x', mikui: 'y' });
+});

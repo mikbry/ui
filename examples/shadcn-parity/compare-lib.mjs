@@ -319,7 +319,7 @@ export function stateOf(target, focusMode) {
  * `unverified`, never omitted. Raw per-combo captures stay out of this
  * file; it is a summary meant for CI artifacts and the Catalogue app.
  */
-export function buildResult({ reports, bounds, targets, properties, boundsFields, knownGaps, unverified, reference, command }) {
+export function buildResult({ reports, bounds, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
   const rows = [];
   const push = (combo, target, property, mikui, shadcn, pass) => {
     const { theme, viewport, focusMode } = parseCombo(combo);
@@ -357,6 +357,10 @@ export function buildResult({ reports, bounds, targets, properties, boundsFields
     schema: 'mikui-parity-result/1',
     reference,
     command,
+    // #276: which source and served bundle produced these rows (see
+    // `buildCandidate`); consumers must treat `evidence !== 'current'` as
+    // unverified.
+    candidate,
     summary: {
       measured: rows.length,
       pass: rows.length - gaps.length,
@@ -475,12 +479,13 @@ export function captureFileName(component, side, job) {
  * theme, viewport and state; `compared` is always false (the images are
  * captured for viewing, no pixel diff is made).
  */
-export function buildCaptureManifest({ component, jobs, reference, command }) {
+export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {} }) {
   return {
     schema: 'mikui-parity-captures/1',
     component,
     reference,
     command,
+    candidate,
     compared: false,
     pairs: jobs.map((job) => ({
       theme: job.theme,
@@ -491,6 +496,99 @@ export function buildCaptureManifest({ component, jobs, reference, command }) {
       backend: 'dom',
       shadcn: captureFileName(component, 'shadcn', job),
       mikui: captureFileName(component, 'mikui', job),
+      sha256: {
+        shadcn: digests[captureFileName(component, 'shadcn', job)] ?? null,
+        mikui: digests[captureFileName(component, 'mikui', job)] ?? null,
+      },
     })),
   };
+}
+
+/**
+ * #276: is the bundle that was served the one the current source builds?
+ * `stamp` is what build.sh recorded when it built `pkg/`/`dist/`; `source`
+ * and `bundle` are measured now (provenance.mjs). `current` only when the
+ * stamped source and bundle digests both equal the present ones; `stale`
+ * when either moved (so an old build cannot stand in for the new source);
+ * `unknown` when identity cannot be established (no stamp or no git).
+ */
+export function evidenceStatus({ stamp, source, bundle }) {
+  if (!stamp) return { evidence: 'unknown', reason: 'no build stamp: the bundle was not produced by build.sh' };
+  if (!source?.available || !stamp.source?.available) {
+    return { evidence: 'unknown', reason: 'git source identity unavailable' };
+  }
+  if (stamp.bundle?.digest !== bundle.digest) {
+    return { evidence: 'stale', reason: 'the served bundle differs from the build stamp (files changed after the build)' };
+  }
+  if (stamp.source.digest !== source.digest) {
+    return { evidence: 'stale', reason: 'the source changed after the bundle was built; rebuild before using this as evidence' };
+  }
+  return { evidence: 'current', reason: null };
+}
+
+/** The `candidate` block carried by every result and capture manifest. */
+export function buildCandidate({ source, bundle, stamp }) {
+  const status = evidenceStatus({ stamp, source, bundle });
+  return {
+    evidence: status.evidence,
+    reason: status.reason,
+    source: source?.available
+      ? {
+          head: source.head,
+          branch: source.branch,
+          digest: source.digest,
+          production: { tree: source.production.tree, dirty: source.production.dirty, dirtyDigest: source.production.dirtyDigest },
+          fixture: { tree: source.fixture.tree, dirty: source.fixture.dirty, dirtyDigest: source.fixture.dirtyDigest, dirtyPaths: source.fixture.dirtyPaths },
+          productionDirtyPaths: source.production.dirtyPaths,
+        }
+      : { available: false },
+    bundle: { digest: bundle.digest, builtAt: bundle.builtAt, files: bundle.files, missing: bundle.missing },
+    build: stamp
+      ? { sourceDigest: stamp.source?.digest ?? null, bundleDigest: stamp.bundle?.digest ?? null }
+      : null,
+  };
+}
+
+/**
+ * #276: the consumer-side gate for a `mikui-parity-captures/1` manifest.
+ * `digestOf(file)` returns the sha256 of the PNG on disk (or null);
+ * `current` is the candidate measured now. `ok` only when the manifest says
+ * `current`, every PNG matches its recorded digest, and the manifest was
+ * produced from the same source and bundle as `current` — so images from an
+ * older build, a swapped file, or a manifest with no provenance are never
+ * presented as evidence for the present build.
+ */
+export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
+  const problems = [];
+  const candidate = manifest.candidate;
+  if (!candidate) {
+    return { ok: false, evidence: 'unverified', problems: ['manifest has no candidate provenance'] };
+  }
+  if (candidate.evidence !== 'current') {
+    problems.push(`recorded evidence is ${candidate.evidence}: ${candidate.reason ?? 'no reason recorded'}`);
+  }
+  for (const pair of manifest.pairs ?? []) {
+    for (const side of ['shadcn', 'mikui']) {
+      const recorded = pair.sha256?.[side];
+      const actual = digestOf(pair[side]);
+      if (!recorded) problems.push(`${pair[side]}: no recorded digest`);
+      else if (actual === null) problems.push(`${pair[side]}: file missing`);
+      else if (actual !== recorded) problems.push(`${pair[side]}: contents changed since capture`);
+    }
+  }
+  let evidence = candidate.evidence;
+  if (current) {
+    const sameBundle = current.bundle?.digest === candidate.bundle?.digest;
+    const sameSource = current.source?.digest === candidate.source?.digest;
+    if (!sameBundle || !sameSource) {
+      problems.push('captured from a different source or bundle than the current build');
+      evidence = 'stale';
+    }
+    if (current.evidence !== 'current') {
+      problems.push(`the current build is not verified (${current.evidence})`);
+      if (evidence === 'current') evidence = current.evidence;
+    }
+  }
+  if (problems.length > 0 && evidence === 'current') evidence = 'unverified';
+  return { ok: problems.length === 0, evidence, problems };
 }
