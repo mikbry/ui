@@ -51,6 +51,7 @@ mod conversation;
 mod item;
 mod menubar;
 mod popover;
+mod popup;
 mod progress;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};

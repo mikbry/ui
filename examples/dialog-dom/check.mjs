@@ -10,7 +10,7 @@ import { checkDirection } from '../web-showcase/check-direction.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
-import { checkPopover } from '../web-showcase/check-popover.mjs';
+import { checkPopover, checkPopupOwners } from '../web-showcase/check-popover.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -312,6 +312,9 @@ async function run() {
     assert(!await opened(0), 'the third gesture closes the Dialog');
     await evaluate('recipe.unmount_popup(popoverRoot)');
     checks.push('Trusted backdrop gestures close Combobox, Popover and Dialog in order');
+
+    await checkPopupOwners({ evaluate, click, press });
+    checks.push('Popup open order, dynamic nesting and disposal during trusted presses');
 
     await evaluate(`window.modalBar=recipe.mount_menubar(document.querySelector('#content-0'));
       window.modalMenu=modalBar.querySelector('[role=menu]');

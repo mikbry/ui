@@ -34,6 +34,7 @@ web-sys = { workspace = true, features = [
     "HtmlOptionElement",
     "HtmlCanvasElement",
     "Window",
+    "VisualViewport",
     "Event",
     "MouseEvent",
     "KeyboardEvent",

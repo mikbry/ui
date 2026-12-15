@@ -48,9 +48,12 @@ The [pinned component](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a60
 centers content with a four-pixel offset. DOM and retained native WGPU
 prefer the bottom, flip above when needed and clamp to the viewport.
 The DOM panel uses the browser's manual Popover API to escape ancestor
-transforms and clipping while preserving DOM ancestry. It measures against
-the document's client dimensions, excluding scrollbar space. Each Dialog
-backdrop press dismisses only the innermost open popup.
+transforms and clipping while preserving DOM ancestry. It follows the visual
+viewport during zoom, pan, scroll and resize. Document client dimensions
+exclude scrollbar space and supply the fallback when VisualViewport is absent.
+A press outside nested DOM panels dismisses one layer at a time. For example,
+three presses on a Dialog backdrop close an open Combobox, then its Popover,
+then the Dialog. Ordinary outside controls still receive focus and clicks.
 Console uses available whole rows and leaves the final column free. On short surfaces, native and Console
 follow keyboard focus through clipped content. The catalogue adapts the
 Dimensions form to exercise nesting and ordinary controls. Coverage excludes
