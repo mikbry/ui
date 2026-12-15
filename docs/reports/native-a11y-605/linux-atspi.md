@@ -146,37 +146,36 @@ Teardown makes no synchronous GIO call: each one creates a fresh main context
 (an eventfd or pipe) and GLib aborts if that allocation fails, which is exactly
 when descriptors are scarce. Delivery, `Unembed` and the connection close are
 asynchronous operations on the bridge's private context; their callbacks only
-decrement a pending count. A watchdog thread, with its state on the owner's
-stack and always joined before close returns, bounds the transport waits: 500 ms
-after close begins it shuts down the socket through its own duplicate of the
-descriptor, so any pending operation completes with an error and GIO sees EOF.
-It never touches a GIO object, and GIO closing its descriptor cannot race it.
-The budget bounds transport waiting, not local teardown, so tests assert a
-margin (under 1.5 s).
+decrement a pending count.
 
-If the watchdog cannot start (descriptor duplication or thread creation fails),
-close abandons the deactivation, shuts the transport down on the owner thread
-and skips `Unembed`, then closes asynchronously. If completions are still
-outstanding at a hard deadline (3 s), the bridge is handed whole to a detached
-reaper thread that keeps iterating the private context until every completion
-and the `closed` signal have arrived and then releases it, so no queued task,
-context or descriptor is stranded and nothing is freed under a late callback.
-If a thread cannot be created for the reaper, the original owner keeps the
-bridge and drives the private context itself until the completions and the
-`closed` signal arrive (the transport is already shut down, so they do not
-depend on the peer), then releases it. That last-resort wait has no deadline of
-its own, because the alternative is stranding a queued task and its context. Test seams and observations are per bridge and compiled only into the
-test translation unit. Regressions: `/atspi/stalled-close`,
-`/atspi/stalled-registered-close`, `/atspi/unembed-unanswered`,
-`/atspi/no-watchdog-close`, `/atspi/no-watchdog-skips-unembed`,
-`/atspi/no-thread-close`, `/atspi/late-close-callback` (the owner gives up at
-100 ms, the close callback lands at 400 ms, and the connection must still be
-finalized with the descriptor count back to baseline),
-`/atspi/late-close-without-reaper` (the same with reaper creation failing, so
-the owner drains it) and
-`/atspi/last-descriptor-close`, which runs in its own process with its own
-descriptor limit, lets the watchdog take the last descriptor, fills the table,
-and then closes a registered bridge; any synchronous call would abort it. Blur republishes the
+Everything close needs is acquired before the attachment is exposed, while
+resources exist: a duplicate of the socket descriptor and one parked teardown
+thread. If either cannot be acquired, attaching fails cleanly: the transport is
+cut, the connection is closed and drained locally, and `connect` returns no
+bridge. Close itself therefore never has to create a descriptor or a thread. It
+arms the thread, which shuts the socket down through its own descriptor 500 ms
+later (so GIO closing its descriptor cannot race it, and pending operations
+complete with an error). If completions are still outstanding at a 3 s hard
+deadline, the owner returns and the same thread takes the whole bridge over,
+drives the private context until every completion and the `closed` signal have
+arrived, and releases it, so nothing is freed under a late callback and no
+queued task, context or descriptor is stranded. The budget bounds transport
+waiting, not local teardown, so tests assert a margin (under 1.5 s). Test seams
+and observations are per bridge and compiled only into the test translation
+unit.
+
+Regressions: `/atspi/stalled-close`, `/atspi/stalled-registered-close`,
+`/atspi/unembed-unanswered`, `/atspi/acquire-dup-fails` and
+`/atspi/acquire-thread-fails` (a stalled peer, acquisition injected to fail),
+`/atspi/attach-dup-fails` and `/atspi/attach-thread-fails` (the real attach
+returns no bridge and leaves the descriptor count at baseline),
+`/atspi/late-close-callback` (the owner gives up at 100 ms, the callback lands at
+400 ms; the connection is finalized and descriptors return to baseline), and
+`/atspi/full-table-close` and `/atspi/full-table-late-close`, which run in their
+own process with their own descriptor limit, fill the table after attachment,
+and then close a registered bridge (the second with a late callback); any
+synchronous call, or an attempt to create a descriptor or thread, would abort or
+hang them. Blur republishes the
 tree and libatspi disposes the old accessible, so the client takes a fresh
 frame reference before the gain check. Withdrawing the tree for a resize or
 a failed presentation changes nothing, so a window that keeps focus is not

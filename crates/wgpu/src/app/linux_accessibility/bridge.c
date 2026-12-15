@@ -104,11 +104,18 @@ typedef struct {
     uint64_t target;
     // Asynchronous teardown operations whose callbacks have not run yet.
     int pending;
+    // Teardown owner, acquired before the attachment is exposed (see below).
+    GMutex td_lock;
+    GCond td_cond;
+    int td_cmd;
+    int td_fd;
+    gint64 td_end;
+    GThread *td_thread;
+    gboolean td_ready;
 #ifdef MIKUI_ATSPI_TESTING
     // Per-bridge test seams and observations, compiled out of production.
     int (*dup_fd)(int);
-    GThread *(*spawn)(GThreadFunc, gpointer);        // watchdog thread
-    GThread *(*spawn_reaper)(GThreadFunc, gpointer); // reaper thread
+    GThread *(*spawn)(GThreadFunc, gpointer);
     gint64 hard_us, close_delay_us;
     int *unembeds; // test-owned counter, valid after the bridge is freed
 #endif
@@ -524,37 +531,55 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
 // are scarce. Delivery, Unembed and close are asynchronous operations whose
 // callbacks run on the private context and only decrement `pending`.
 //
-// A watchdog thread bounds the transport waits. Its state lives on the owner's
-// stack and the thread is always joined before close returns. It never touches
-// a GIO object: it owns a duplicate of the descriptor, so GIO closing its own
-// descriptor cannot race it or redirect the shutdown to a reused number.
-// Shutting down the shared socket makes every pending operation complete with
-// an error and lets GIO observe EOF. The budget bounds transport waiting, not
-// local teardown.
-//
-// If the owner's hard deadline passes with completions still outstanding, the
-// whole bridge is handed to a detached reaper thread that keeps iterating the
-// private context until every completion and the closed signal have arrived,
-// then releases it. Nothing is freed while a callback can still run.
+// Everything teardown needs is acquired before the attachment is exposed, while
+// resources exist: a duplicate of the socket descriptor and one parked thread.
+// If either cannot be acquired, attaching fails cleanly. Close therefore never
+// has to create a descriptor or a thread. The thread bounds the transport waits
+// (500 ms after close begins it shuts the socket down through its own
+// descriptor, so GIO closing its descriptor cannot race it, and pending
+// operations complete with an error) and, if the owner's hard deadline passes
+// with completions outstanding, takes the whole bridge over, drives the private
+// context until every completion and the closed signal have arrived, and then
+// releases it. Nothing is freed while a callback can still run.
 #define CLOSE_BUDGET_US (500 * 1000)
 #define CLOSE_HARD_US (3 * 1000 * 1000)
 
-typedef struct {
-    GMutex lock;
-    GCond cond;
-    gboolean done;
-    int fd;
-    gint64 end;
-    GThread *thread;
-} Watchdog;
+enum { TD_PARKED, TD_ARMED, TD_DISARMED, TD_HANDOFF };
 
-static gpointer watchdog_main(gpointer data) {
-    Watchdog *dog = data;
-    g_mutex_lock(&dog->lock);
-    while (!dog->done && g_cond_wait_until(&dog->cond, &dog->lock, dog->end)) {}
-    gboolean expired = !dog->done;
-    if (expired) shutdown(dog->fd, SHUT_RDWR); // under the lock: fd is closed only after join
-    g_mutex_unlock(&dog->lock);
+static void finish_teardown(Bus *bus);
+
+static gboolean closed_and_idle(Bus *bus) { return bus->pending == 0 && bus->closed; }
+static gboolean idle(Bus *bus) { return bus->pending == 0; }
+
+static void td_release(Bus *bus) {
+    if (!bus->td_ready) return;
+    close(bus->td_fd);
+    g_mutex_clear(&bus->td_lock);
+    g_cond_clear(&bus->td_cond);
+    bus->td_ready = FALSE;
+}
+
+static gpointer teardown_main(gpointer data) {
+    Bus *bus = data;
+    g_mutex_lock(&bus->td_lock);
+    while (bus->td_cmd == TD_PARKED) g_cond_wait(&bus->td_cond, &bus->td_lock);
+    if (bus->td_cmd == TD_ARMED) {
+        while (bus->td_cmd == TD_ARMED &&
+               g_cond_wait_until(&bus->td_cond, &bus->td_lock, bus->td_end)) {}
+        if (bus->td_cmd == TD_ARMED) { // Budget spent: cut the transport.
+            shutdown(bus->td_fd, SHUT_RDWR);
+            while (bus->td_cmd == TD_ARMED) g_cond_wait(&bus->td_cond, &bus->td_lock);
+        }
+    }
+    gboolean take_over = bus->td_cmd == TD_HANDOFF;
+    g_mutex_unlock(&bus->td_lock);
+    if (take_over) {
+        // The transport is cut, so completion does not depend on the peer.
+        while (!closed_and_idle(bus))
+            if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+        td_release(bus);
+        finish_teardown(bus);
+    }
     return NULL;
 }
 
@@ -566,56 +591,45 @@ static int duplicate_fd(Bus *bus, int fd) {
     return fcntl(fd, F_DUPFD_CLOEXEC, 3);
 }
 
-static GThread *spawn_watchdog_thread(Bus *bus, GThreadFunc function, gpointer data) {
+static GThread *spawn_thread(Bus *bus, GThreadFunc function, gpointer data) {
 #ifdef MIKUI_ATSPI_TESTING
     if (bus->spawn) return bus->spawn(function, data);
 #endif
     (void)bus;
-    return g_thread_try_new("mikui-atspi-close", function, data, NULL);
+    return g_thread_try_new("mikui-atspi-teardown", function, data, NULL);
 }
 
-static GThread *spawn_reaper_thread(Bus *bus, GThreadFunc function, gpointer data) {
-#ifdef MIKUI_ATSPI_TESTING
-    if (bus->spawn_reaper) return bus->spawn_reaper(function, data);
-#endif
-    (void)bus;
-    return g_thread_try_new("mikui-atspi-reap", function, data, NULL);
-}
-
-static gboolean watchdog_start(Bus *bus, Watchdog *dog) {
+// Acquire the descriptor and thread close will need. False leaves nothing held.
+static gboolean teardown_acquire(Bus *bus) {
     GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
     if (!G_IS_SOCKET_CONNECTION(stream)) return FALSE;
     int fd = g_socket_get_fd(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)));
     int own = fd >= 0 ? duplicate_fd(bus, fd) : -1;
     if (own < 0) return FALSE;
-    memset(dog, 0, sizeof *dog);
-    g_mutex_init(&dog->lock);
-    g_cond_init(&dog->cond);
-    dog->fd = own;
-    dog->end = g_get_monotonic_time() + CLOSE_BUDGET_US;
-    dog->thread = spawn_watchdog_thread(bus, watchdog_main, dog);
-    if (!dog->thread) {
-        close(own);
-        g_mutex_clear(&dog->lock);
-        g_cond_clear(&dog->cond);
+    g_mutex_init(&bus->td_lock);
+    g_cond_init(&bus->td_cond);
+    bus->td_cmd = TD_PARKED;
+    bus->td_fd = own;
+    bus->td_ready = TRUE;
+    bus->td_thread = spawn_thread(bus, teardown_main, bus);
+    if (!bus->td_thread) {
+        td_release(bus);
         return FALSE;
     }
     return TRUE;
 }
 
-static void watchdog_stop(Watchdog *dog) {
-    g_mutex_lock(&dog->lock);
-    dog->done = TRUE;
-    g_cond_signal(&dog->cond);
-    g_mutex_unlock(&dog->lock);
-    g_thread_join(dog->thread);
-    close(dog->fd);
-    g_mutex_clear(&dog->lock);
-    g_cond_clear(&dog->cond);
+static void td_command(Bus *bus, int cmd) {
+    g_mutex_lock(&bus->td_lock);
+    bus->td_cmd = cmd;
+    if (cmd == TD_ARMED) bus->td_end = g_get_monotonic_time() + CLOSE_BUDGET_US;
+    g_cond_signal(&bus->td_cond);
+    g_mutex_unlock(&bus->td_lock);
 }
 
 // Cut the transport from the owner thread, which is also the only one that
-// closes it. Used when no watchdog could be set up, and at the hard deadline.
+// closes it. Only used for an attachment that failed before it was exposed, and
+// for the owner's hard deadline.
 static void abandon_transport(Bus *bus) {
     GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
     if (G_IS_SOCKET_CONNECTION(stream))
@@ -659,9 +673,6 @@ static void close_done(GObject *source, GAsyncResult *result, gpointer data) {
     bus->pending--;
 }
 
-static gboolean idle(Bus *bus) { return bus->pending == 0; }
-static gboolean closed_and_idle(Bus *bus) { return bus->pending == 0 && bus->closed; }
-
 static gboolean wait_for(Bus *bus, gboolean (*done)(Bus *), gint64 deadline) {
     while (!done(bus)) {
         if (g_get_monotonic_time() >= deadline) return FALSE;
@@ -691,26 +702,38 @@ static void finish_teardown(Bus *bus) {
     g_free(bus);
 }
 
-static gpointer reap(gpointer data) {
-    Bus *bus = data;
-    while (!closed_and_idle(bus))
-        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+// Close a connection that was never exposed (attach failed): the transport is
+// cut first, so the close completes locally and the owner can drain it.
+static void abort_attach(Bus *bus) {
+    bus->closing = TRUE;
+    bus->accept = FALSE;
+    bus->request = 0;
+    if (bus->connection) {
+        abandon_transport(bus);
+        g_main_context_push_thread_default(bus->context);
+        bus->pending++;
+        g_dbus_connection_close(bus->connection, NULL, close_done, bus);
+        while (!closed_and_idle(bus))
+            if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+        g_main_context_pop_thread_default(bus->context);
+    }
     finish_teardown(bus);
-    return NULL;
 }
 
 void mikui_atspi_close(Bus *bus) {
-    Watchdog dog;
-    gboolean bounded = watchdog_start(bus, &dog);
+    if (!bus->td_ready) { // Never fully attached.
+        abort_attach(bus);
+        return;
+    }
     gint64 hard = g_get_monotonic_time() + CLOSE_HARD_US;
 #ifdef MIKUI_ATSPI_TESTING
     if (bus->hard_us) hard = g_get_monotonic_time() + bus->hard_us;
 #endif
-    if (!bounded) abandon_transport(bus); // nothing could bound a wait: skip delivery
+    td_command(bus, TD_ARMED);
     g_main_context_push_thread_default(bus->context);
     gboolean live = TRUE;
     // Use the retained path: a withdrawn tree has no frame left to look up.
-    if (bounded && bus->announced_active && bus->active_path && bus->connection) {
+    if (bus->announced_active && bus->active_path) {
         set_active(bus, bus->active_path, FALSE);
         // GIO queues signals and drops them on close, so try to deliver them first.
         bus->pending++;
@@ -724,8 +747,7 @@ void mikui_atspi_close(Bus *bus) {
         g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
     if (bus->registration)
         g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
-    // Without a watchdog the transport is already cut and no reply can arrive.
-    if (bounded && live && bus->desktop && bus->connection) {
+    if (live && bus->desktop) {
 #ifdef MIKUI_ATSPI_TESTING
         if (bus->unembeds) ++*bus->unembeds;
 #endif
@@ -735,33 +757,23 @@ void mikui_atspi_close(Bus *bus) {
             G_DBUS_CALL_FLAGS_NONE, 2000, NULL, unembed_done, bus);
         live = wait_for(bus, idle, hard);
     }
-    if (bus->connection) {
-        if (!live) abandon_transport(bus); // let the reaper's wait end
-        bus->pending++;
-        g_dbus_connection_close(bus->connection, NULL, close_done, bus);
-        if (live) live = wait_for(bus, closed_and_idle, hard);
-    }
+    if (!live) shutdown(bus->td_fd, SHUT_RDWR); // let the takeover's wait end
+    bus->pending++;
+    g_dbus_connection_close(bus->connection, NULL, close_done, bus);
+    if (live) live = wait_for(bus, closed_and_idle, hard);
     g_main_context_pop_thread_default(bus->context);
-    if (bounded) {
-        if (!live) shutdown(dog.fd, SHUT_RDWR);
-        watchdog_stop(&dog);
-    }
     if (live) {
+        td_command(bus, TD_DISARMED);
+        g_thread_join(bus->td_thread);
+        td_release(bus);
         finish_teardown(bus);
         return;
     }
-    // Completions are still outstanding past the hard deadline. Hand the bridge
-    // to a reaper. If no thread can be created, keep ownership here: the
-    // transport has been shut down, so the close completes without the peer, and
-    // this thread drives the private context until it has, then releases it.
-    // This wait has no deadline of its own; it is the last resort, and the only
-    // alternative would be to leave a queued task and its context stranded.
-    GThread *reaper = spawn_reaper_thread(bus, reap, bus);
-    if (reaper) {
-        g_thread_unref(reaper);
-        return;
-    }
-    reap(bus);
+    // Completions are still outstanding past the hard deadline: the parked
+    // thread takes the whole bridge over and releases it when they arrive.
+    GThread *owner = bus->td_thread;
+    td_command(bus, TD_HANDOFF);
+    g_thread_unref(owner);
 }
 
 static GDBusConnection *connect_bus(GMainContext *context) {
@@ -792,11 +804,11 @@ static GDBusProxy *registry_proxy(GDBusConnection *connection) {
         ATSPI_DBUS_INTERFACE_SOCKET, NULL, NULL);
 }
 
-Bus *mikui_atspi_connect(const char *title) {
+// Attach a freshly zeroed bridge. Tests pass one carrying per-bridge seams.
+static Bus *attach(Bus *bus, const char *title) {
     static const GDBusSubtreeVTable subtree = {
         .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
     };
-    Bus *bus = g_new0(Bus, 1);
     bus->context = g_main_context_new();
     bus->title = g_strdup(title);
     bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
@@ -804,6 +816,11 @@ Bus *mikui_atspi_connect(const char *title) {
     mikui_atspi_commit(bus);
     GDBusConnection *connection = connect_bus(bus->context);
     if (connection) own_connection(bus, connection);
+    // Acquire what teardown needs before anything is exposed or registered.
+    if (bus->connection && !teardown_acquire(bus)) {
+        abort_attach(bus);
+        return NULL;
+    }
     g_main_context_push_thread_default(bus->context);
     if (bus->connection && bus->info)
         bus->registry = registry_proxy(bus->connection);
@@ -825,4 +842,8 @@ Bus *mikui_atspi_connect(const char *title) {
     }
     mikui_atspi_close(bus);
     return NULL;
+}
+
+Bus *mikui_atspi_connect(const char *title) {
+    return attach(g_new0(Bus, 1), title);
 }

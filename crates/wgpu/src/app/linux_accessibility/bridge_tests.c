@@ -47,6 +47,7 @@ static void close_pair(gboolean peer_first) {
     g_main_context_pop_thread_default(bus->context);
     g_object_unref(stream);
     g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
     g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
     g_signal_connect(bus->connection, "closed", G_CALLBACK(on_closed), bus);
     mikui_atspi_begin(bus);
@@ -156,6 +157,7 @@ static void registry_assignment(void) {
     bus->context = g_main_context_new();
     own_connection(bus, connect_bus(bus->context));
     g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
     g_main_context_push_thread_default(bus->context);
     bus->registry = registry_proxy(bus->connection);
     g_main_context_pop_thread_default(bus->context);
@@ -237,6 +239,7 @@ static void close_after_withdrawal(void) {
     bus->context = g_main_context_new();
     own_connection(bus, connect_bus(bus->context));
     g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
     GDBusConnection *peer = connect_bus(g_main_context_default());
     Seen seen = { g_ptr_array_new_with_free_func(g_free) };
     guint object = g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_EVENT_OBJECT,
@@ -284,6 +287,7 @@ static void activation_before_focus(void) {
     bus->context = g_main_context_new();
     own_connection(bus, connect_bus(bus->context));
     g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
     GDBusConnection *peer = connect_bus(g_main_context_default());
     Seen seen = { g_ptr_array_new_with_free_func(g_free) };
     guint ids[3] = {
@@ -346,6 +350,7 @@ static void first_publication(void) {
     bus->context = g_main_context_new();
     own_connection(bus, connect_bus(bus->context));
     g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
     GDBusConnection *peer = connect_bus(g_main_context_default());
     Seen seen = { g_ptr_array_new_with_free_func(g_free) };
     guint ids[3] = {
@@ -393,11 +398,8 @@ static int failing_dup(int fd) {
 
 static GThread *failing_spawn(GThreadFunc function, gpointer data) { return NULL; }
 
-// The duplicate takes the last descriptor this process may open.
-static int exhausting_dup(int fd) {
-    int own = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+static void exhaust_descriptors(void) {
     while (open("/dev/null", O_RDONLY | O_CLOEXEC) >= 0) {}
-    return own;
 }
 
 static int open_descriptors(void) {
@@ -423,8 +425,16 @@ static gpointer drain_peer(gpointer data) {
     return NULL;
 }
 
-enum { NO_FAULT, DUP_FAILS, THREAD_FAILS, LAST_FD, LATE_CLOSE, LATE_CLOSE_NO_REAPER };
+enum { NO_FAULT, DUP_FAILS, THREAD_FAILS, FULL_TABLE, LATE_CLOSE, FULL_TABLE_LATE };
 
+static void wait_finalized(int before) {
+    for (int i = 0; i < 800 && g_atomic_int_get(&finalized) != before + 1; i++)
+        g_usleep(5000);
+    g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
+}
+
+// A bridge whose transport is a socketpair, so the peer can stall. The
+// teardown owner is acquired as attach does, before anything is registered.
 static void stalled_close_case(gboolean registered, gboolean draining, int fault) {
     int baseline = open_descriptors();
     int pair[2];
@@ -439,12 +449,10 @@ static void stalled_close_case(gboolean registered, gboolean draining, int fault
     bus->unembeds = &unembeds;
     if (fault == DUP_FAILS) bus->dup_fd = failing_dup;
     if (fault == THREAD_FAILS) bus->spawn = failing_spawn;
-    if (fault == LAST_FD) bus->dup_fd = exhausting_dup;
-    if (fault == LATE_CLOSE || fault == LATE_CLOSE_NO_REAPER) { // owner gives up at 100 ms; the callback lands at 400 ms
+    if (fault == LATE_CLOSE || fault == FULL_TABLE_LATE) { // give up at 100 ms; callback at 400 ms
         bus->hard_us = 100 * 1000;
         bus->close_delay_us = 400 * 1000;
     }
-    if (fault == LATE_CLOSE_NO_REAPER) bus->spawn_reaper = failing_spawn; // watchdog still starts
     bus->title = g_strdup("Test");
     bus->context = g_main_context_new();
     g_main_context_push_thread_default(bus->context);
@@ -455,6 +463,27 @@ static void stalled_close_case(gboolean registered, gboolean draining, int fault
     g_assert_nonnull(bus->connection);
     int before = g_atomic_int_get(&finalized);
     g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
+    Drain drain = { .fd = pair[1] };
+    GThread *peer = draining ? g_thread_new("drain", drain_peer, &drain) : NULL;
+    gboolean acquired = teardown_acquire(bus);
+    if (fault == DUP_FAILS || fault == THREAD_FAILS) {
+        // Attachment fails cleanly and never exposes a half-built bridge.
+        g_assert_false(acquired);
+        g_assert_false(bus->td_ready);
+        alarm(30);
+        gint64 started = g_get_monotonic_time();
+        abort_attach(bus);
+        g_assert_cmpint(g_get_monotonic_time() - started, <, 400 * 1000);
+        alarm(0);
+        wait_finalized(before);
+        if (peer) g_thread_join(peer);
+        g_assert_cmpint(unembeds, ==, 0);
+        close(pair[1]);
+        for (int i = 0; i < 400 && open_descriptors() != baseline; i++) g_usleep(5000);
+        g_assert_cmpint(open_descriptors(), ==, baseline);
+        return;
+    }
+    g_assert_true(acquired);
     if (registered) {
         static const GDBusSubtreeVTable subtree = {
             .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
@@ -476,39 +505,33 @@ static void stalled_close_case(gboolean registered, gboolean draining, int fault
     }
     bus->announced_active = TRUE;
     bus->active_path = g_strdup(BASE "/n0");
-    Drain drain = { .fd = pair[1] };
-    GThread *peer = draining ? g_thread_new("drain", drain_peer, &drain) : NULL;
     g_autofree char *big = g_strnfill(4096, 'x');
     for (int i = 0; i < (draining ? 0 : 512); i++)
         g_dbus_connection_emit_signal(bus->connection, NULL, BASE "/n0",
             ATSPI_DBUS_INTERFACE_EVENT_OBJECT, "PropertyChange",
             g_variant_new("(siiva{sv})", "accessible-name", 0, 0, g_variant_new_string(big), NULL),
             NULL);
+    // Exhaustion after attachment: close may no longer create a descriptor or thread.
+    if (fault == FULL_TABLE || fault == FULL_TABLE_LATE) exhaust_descriptors();
     alarm(30); // A regression hangs here; fail the process instead of the suite.
     gint64 start = g_get_monotonic_time();
-    mikui_atspi_close(bus); // bus is released by close or, if late, by its reaper
+    mikui_atspi_close(bus); // bus is released by close or, if late, by its teardown thread
     gint64 elapsed = g_get_monotonic_time() - start;
     alarm(0);
-    gboolean unbounded = fault == DUP_FAILS || fault == THREAD_FAILS;
-    // A skipped Unembed must not even be attempted.
-    if (registered) g_assert_cmpint(unembeds, ==, unbounded ? 0 : 1);
-    if (unbounded) g_assert_cmpint(elapsed, <, 400 * 1000); // no wait at all
-    // The watchdog cuts the wait 500 ms after close begins; allow a margin.
+    if (registered) g_assert_cmpint(unembeds, ==, 1);
+    // The thread cuts the wait 500 ms after close begins; allow a margin.
     g_assert_cmpint(elapsed, <, 1500 * 1000);
-    if (draining && fault == NO_FAULT) g_assert_cmpint(elapsed, >=, 400 * 1000);
-    if (fault == LATE_CLOSE) g_assert_cmpint(elapsed, <, 400 * 1000); // returned before the callback
-    // With no reaper the owner itself waits out the late callback, then releases.
-    if (fault == LATE_CLOSE_NO_REAPER) g_assert_cmpint(elapsed, >=, 350 * 1000);
-    // After a late completion the reaper, not the owner, releases the bridge.
-    for (int i = 0; i < 800 && g_atomic_int_get(&finalized) != before + 1; i++)
-        g_usleep(5000);
-    g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
+    if (draining && (fault == NO_FAULT || fault == FULL_TABLE))
+        g_assert_cmpint(elapsed, >=, 400 * 1000);
+    if (fault == LATE_CLOSE || fault == FULL_TABLE_LATE)
+        g_assert_cmpint(elapsed, <, 400 * 1000); // returned before the callback
+    wait_finalized(before);
     if (peer) {
         g_thread_join(peer); // EOF after the shutdown ends the reader
-        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, unbounded ? 0 : 1);
+        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, 1);
     }
     close(pair[1]);
-    if (fault != LAST_FD) {
+    if (fault != FULL_TABLE && fault != FULL_TABLE_LATE) {
         for (int i = 0; i < 400 && open_descriptors() != baseline; i++) g_usleep(5000);
         g_assert_cmpint(open_descriptors(), ==, baseline); // no stranded wakeup or socket
     }
@@ -516,30 +539,46 @@ static void stalled_close_case(gboolean registered, gboolean draining, int fault
 
 static void stalled_close(void) { stalled_close_case(FALSE, FALSE, NO_FAULT); }
 static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE, NO_FAULT); }
-static void no_watchdog_close(void) { stalled_close_case(TRUE, FALSE, DUP_FAILS); }
-static void no_watchdog_skips_unembed(void) { stalled_close_case(TRUE, TRUE, DUP_FAILS); }
-static void no_thread_close(void) { stalled_close_case(TRUE, TRUE, THREAD_FAILS); }
 static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE, NO_FAULT); }
+static void acquire_dup_fails(void) { stalled_close_case(TRUE, TRUE, DUP_FAILS); }
+static void acquire_thread_fails(void) { stalled_close_case(TRUE, TRUE, THREAD_FAILS); }
 static void late_close_callback(void) { stalled_close_case(TRUE, TRUE, LATE_CLOSE); }
-static void late_close_without_reaper(void) { stalled_close_case(TRUE, TRUE, LATE_CLOSE_NO_REAPER); }
 
-// Runs in a fresh process with its own descriptor limit, so exhausting the
-// table cannot affect the suite or the host: the watchdog's duplicate takes the
-// last descriptor, then every remaining open fails. Any synchronous GLib call
-// that needs a new main context would abort this process.
-static void last_descriptor_close(void) {
+// Attaching to the real session bus with acquisition failing returns NULL and
+// leaves no descriptor behind.
+static void attach_fails(int fault) {
+    int baseline = open_descriptors();
+    Bus *bus = g_new0(Bus, 1);
+    if (fault == DUP_FAILS) bus->dup_fd = failing_dup;
+    if (fault == THREAD_FAILS) bus->spawn = failing_spawn;
+    alarm(30);
+    g_assert_null(attach(bus, "Test"));
+    alarm(0);
+    for (int i = 0; i < 400 && open_descriptors() != baseline; i++) g_usleep(5000);
+    g_assert_cmpint(open_descriptors(), ==, baseline);
+}
+static void attach_dup_fails(void) { attach_fails(DUP_FAILS); }
+static void attach_thread_fails(void) { attach_fails(THREAD_FAILS); }
+
+// Run in a fresh process with its own descriptor limit, so exhausting the table
+// cannot affect the suite or the host: after the attachment has acquired its
+// teardown owner, every further open fails. Any synchronous GLib call, or any
+// attempt to create a descriptor or thread during close, would abort or hang it.
+static void full_table(int fault) {
     if (g_test_subprocess()) {
         struct rlimit limit;
         g_assert_cmpint(getrlimit(RLIMIT_NOFILE, &limit), ==, 0);
         g_assert_cmpint(open_descriptors(), <, 128);
         limit.rlim_cur = 128;
         g_assert_cmpint(setrlimit(RLIMIT_NOFILE, &limit), ==, 0);
-        stalled_close_case(TRUE, TRUE, LAST_FD);
+        stalled_close_case(TRUE, TRUE, fault);
         return;
     }
     g_test_trap_subprocess(NULL, 0, 0);
     g_test_trap_assert_passed();
 }
+static void full_table_close(void) { full_table(FULL_TABLE); }
+static void full_table_late_close(void) { full_table(FULL_TABLE_LATE); }
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
@@ -553,11 +592,12 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/stalled-close", stalled_close);
     g_test_add_func("/atspi/stalled-registered-close", stalled_registered_close);
     g_test_add_func("/atspi/unembed-unanswered", unembed_unanswered);
-    g_test_add_func("/atspi/no-watchdog-close", no_watchdog_close);
-    g_test_add_func("/atspi/no-watchdog-skips-unembed", no_watchdog_skips_unembed);
-    g_test_add_func("/atspi/no-thread-close", no_thread_close);
+    g_test_add_func("/atspi/acquire-dup-fails", acquire_dup_fails);
+    g_test_add_func("/atspi/acquire-thread-fails", acquire_thread_fails);
+    g_test_add_func("/atspi/attach-dup-fails", attach_dup_fails);
+    g_test_add_func("/atspi/attach-thread-fails", attach_thread_fails);
     g_test_add_func("/atspi/late-close-callback", late_close_callback);
-    g_test_add_func("/atspi/late-close-without-reaper", late_close_without_reaper);
-    g_test_add_func("/atspi/last-descriptor-close", last_descriptor_close);
+    g_test_add_func("/atspi/full-table-close", full_table_close);
+    g_test_add_func("/atspi/full-table-late-close", full_table_late_close);
     return g_test_run();
 }
