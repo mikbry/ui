@@ -506,7 +506,9 @@ int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
     return bus->request;
 }
 
+static int socket_calls; // synchronous registry calls issued; lets tests see a skipped one
 static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *reply) {
+    socket_calls++;
     return g_dbus_connection_call_sync(bus->connection, REGISTRY, ROOT,
         ATSPI_DBUS_INTERFACE_SOCKET, method, g_variant_new("((so))", unique(bus), ROOT),
         reply, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
@@ -546,6 +548,12 @@ static int duplicate_descriptor(int fd) { return fcntl(fd, F_DUPFD_CLOEXEC, 3); 
 // the process's real descriptor limits.
 static int (*dup_descriptor)(int) = duplicate_descriptor;
 
+static GThread *spawn_watchdog(gpointer data) {
+    return g_thread_try_new("mikui-atspi-close", watchdog_main, data, NULL);
+}
+// Replaced by tests to inject thread creation failure.
+static GThread *(*start_thread)(gpointer) = spawn_watchdog;
+
 static Watchdog *watchdog_start(GDBusConnection *connection) {
     GIOStream *stream = connection ? g_dbus_connection_get_stream(connection) : NULL;
     if (!G_IS_SOCKET_CONNECTION(stream)) return NULL;
@@ -557,7 +565,14 @@ static Watchdog *watchdog_start(GDBusConnection *connection) {
     g_cond_init(&dog->cond);
     dog->fd = own;
     dog->end = g_get_monotonic_time() + CLOSE_BUDGET_US;
-    dog->thread = g_thread_new("mikui-atspi-close", watchdog_main, dog);
+    dog->thread = start_thread(dog);
+    if (!dog->thread) {
+        close(dog->fd);
+        g_mutex_clear(&dog->lock);
+        g_cond_clear(&dog->cond);
+        g_free(dog);
+        return NULL;
+    }
     return dog;
 }
 
@@ -570,6 +585,31 @@ static void abandon_transport(Bus *bus) {
     if (G_IS_SOCKET_CONNECTION(stream))
         g_socket_shutdown(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)),
                           TRUE, TRUE, NULL);
+}
+
+static void close_done(GObject *source, GAsyncResult *result, gpointer data) {
+    gboolean *done = data;
+    g_dbus_connection_close_finish(G_DBUS_CONNECTION(source), result, NULL);
+    *done = TRUE;
+    g_rc_box_release(done);
+}
+
+// Close without any synchronous GIO call: those create a fresh main context
+// (an eventfd or pipe) per call, and GLib aborts if that cannot be allocated.
+// The transport is already cut, so the close completes on the existing private
+// context. The callback holds its own reference to its flag, so a late
+// completion never touches freed state.
+static void close_on_context(Bus *bus) {
+    gboolean *done = g_rc_box_new0(gboolean);
+    g_main_context_push_thread_default(bus->context);
+    g_rc_box_acquire(done);
+    g_dbus_connection_close(bus->connection, NULL, close_done, done);
+    gint64 end = g_get_monotonic_time() + 250 * 1000;
+    while (!*done && g_get_monotonic_time() < end) {
+        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+    }
+    g_main_context_pop_thread_default(bus->context);
+    g_rc_box_release(done);
 }
 
 static void watchdog_stop(Watchdog *dog) {
@@ -601,11 +641,16 @@ void mikui_atspi_close(Bus *bus) {
         g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
     if (bus->registration)
         g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
-    if (bus->desktop) {
+    // Without a watchdog the transport is already cut: skip the synchronous
+    // Unembed (its reply cannot arrive) and the synchronous close.
+    if (bus->desktop && dog) {
         g_autoptr(GVariant) result = socket_call(bus, "Unembed", G_VARIANT_TYPE_UNIT);
     }
     if (bus->connection) {
-        g_dbus_connection_close_sync(bus->connection, NULL, NULL);
+        if (dog)
+            g_dbus_connection_close_sync(bus->connection, NULL, NULL);
+        else
+            close_on_context(bus);
         g_clear_object(&bus->registry);
         // close_sync finishes transport shutdown on a different context.
         // The queued closed signal still owns the connection, which in turn

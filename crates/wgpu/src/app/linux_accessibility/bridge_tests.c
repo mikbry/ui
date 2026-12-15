@@ -379,6 +379,8 @@ static void first_publication(void) {
 // whole close shares one budget, and the connection must still be finalized.
 typedef struct { int fd; volatile gint unembed; } Drain;
 
+static GThread *failing_thread(gpointer data) { return NULL; }
+
 static int failing_dup(int fd) {
     errno = EMFILE;
     return -1;
@@ -399,8 +401,9 @@ static gpointer drain_peer(gpointer data) {
     return NULL;
 }
 
-static void stalled_close_case(gboolean registered, gboolean draining, gboolean no_watchdog) {
-    if (no_watchdog) dup_descriptor = failing_dup;
+static void stalled_close_case(gboolean registered, gboolean draining, int no_watchdog) {
+    if (no_watchdog == 1) dup_descriptor = failing_dup;
+    if (no_watchdog == 2) start_thread = failing_thread;
     int pair[2];
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
     int small = 4096;
@@ -449,29 +452,36 @@ static void stalled_close_case(gboolean registered, gboolean draining, gboolean 
             g_variant_new("(siiva{sv})", "accessible-name", 0, 0, g_variant_new_string(big), NULL),
             NULL);
     alarm(30); // A regression hangs here; fail the process instead of the suite.
+    int calls = socket_calls;
     gint64 start = g_get_monotonic_time();
     mikui_atspi_close(bus);
     gint64 elapsed = g_get_monotonic_time() - start;
     alarm(0);
+    // A skipped Unembed must not even be attempted: the attempt allocates a context.
+    if (registered) g_assert_cmpint(socket_calls - calls, ==, no_watchdog ? 0 : 1);
     dup_descriptor = duplicate_descriptor;
+    start_thread = spawn_watchdog;
     if (no_watchdog) g_assert_cmpint(elapsed, <, 400 * 1000); // no wait at all
     // The watchdog cuts the wait at 500 ms after close begins. Teardown around
     // it is local, so allow a margin; Unembed's own timeout is 2 s.
     g_assert_cmpint(elapsed, <, 1500 * 1000);
-    if (draining) g_assert_cmpint(elapsed, >=, 400 * 1000); // waited for the reply
+    if (draining && !no_watchdog) g_assert_cmpint(elapsed, >=, 400 * 1000); // waited for the reply
     for (int i = 0; i < 400 && g_atomic_int_get(&finalized) != before + 1; i++)
         g_usleep(5000);
     g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
     if (peer) {
         g_thread_join(peer); // EOF after the watchdog's shutdown ends the reader
-        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, 1);
+        // Without a watchdog the synchronous Unembed is skipped entirely.
+        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, no_watchdog ? 0 : 1);
     }
     close(pair[1]);
 }
 
 static void stalled_close(void) { stalled_close_case(FALSE, FALSE, FALSE); }
 static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE, FALSE); }
-static void no_watchdog_close(void) { stalled_close_case(TRUE, FALSE, TRUE); }
+static void no_watchdog_close(void) { stalled_close_case(TRUE, FALSE, 1); }
+static void no_watchdog_skips_unembed(void) { stalled_close_case(TRUE, TRUE, 1); }
+static void no_thread_close(void) { stalled_close_case(TRUE, TRUE, 2); }
 static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE, FALSE); }
 
 int main(int argc, char **argv) {
@@ -487,5 +497,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/stalled-registered-close", stalled_registered_close);
     g_test_add_func("/atspi/unembed-unanswered", unembed_unanswered);
     g_test_add_func("/atspi/no-watchdog-close", no_watchdog_close);
+    g_test_add_func("/atspi/no-watchdog-skips-unembed", no_watchdog_skips_unembed);
+    g_test_add_func("/atspi/no-thread-close", no_thread_close);
     return g_test_run();
 }

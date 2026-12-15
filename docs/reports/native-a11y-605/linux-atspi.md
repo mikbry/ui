@@ -155,11 +155,18 @@ connection finalized), `/atspi/unembed-unanswered` (a peer drains the signals,
 sees `Unembed` and never replies; close waits for the budget, not `Unembed`'s
 2 s timeout), the finalization check after a normal registered close in
 `/atspi/registry-assignment`, and `/atspi/first-publication`. If the watchdog
-cannot duplicate the descriptor (for example `EMFILE`), close abandons the
-deactivation, shuts the transport down on the owner thread and proceeds, so
-teardown stays bounded and only that notification is lost
-(`/atspi/no-watchdog-close`, which injects the failure through a test seam and
-leaves host limits alone). Blur republishes the
+cannot start (descriptor duplication or thread creation fails), close abandons
+the deactivation and shuts the transport down on the owner thread. It then
+skips the synchronous `Unembed` and finishes with an asynchronous close driven
+on the bridge's existing private context, because each synchronous GIO call
+allocates a fresh main context and GLib aborts if that allocation fails. The
+close callback owns its own reference to its flag, so a late completion never
+touches freed state. Teardown stays bounded; only the deactivation is lost
+(`/atspi/no-watchdog-close`, `/atspi/no-watchdog-skips-unembed`,
+`/atspi/no-thread-close`, which inject the failures through test seams, leave
+host limits alone, assert the skipped `Unembed` was never attempted, and
+assert finalization). The tests cannot observe context allocation itself, so
+the avoidance of synchronous calls on this path rests on the source. Blur republishes the
 tree and libatspi disposes the old accessible, so the client takes a fresh
 frame reference before the gain check. Withdrawing the tree for a resize or
 a failed presentation changes nothing, so a window that keeps focus is not
