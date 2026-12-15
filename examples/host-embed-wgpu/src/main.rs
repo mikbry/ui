@@ -2108,13 +2108,10 @@ fn draw_pause_overlay_content(
         return None;
     }
     if hud.overlay == OverlayState::Collection {
-        hud.field_guide.render(
-            scene,
-            field_guide_rect(viewport, theme),
-            theme,
-            !hud.composed.is_open(),
-        );
-        return None;
+        let guide = field_guide_rect(viewport, theme);
+        hud.field_guide
+            .render(scene, guide, theme, !hud.composed.is_open());
+        return Some((panel, guide));
     }
     const COLUMN_GAP: f32 = 24.0;
     let settings_rect = Rect::new(

@@ -1,6 +1,7 @@
 //! Map the current host menu to a single native group. An ID is valid for
 //! one continuous visit, even if the host leaves and returns before a draw.
 use super::*;
+use field_guide::FieldGuide;
 use mikui_native::appkit::{
     AccessibilityAction as Action, AccessibilityGeneration, AccessibilityNode as Node,
     AccessibilityRole as Role,
@@ -15,7 +16,32 @@ fn active(app: &HostApp) -> Option<(&'static str, &MenuList)> {
         OverlayState::Open => Some((app.hud.panel_title(), &app.hud.menu)),
         OverlayState::Settings => Some((app.hud.panel_title(), &app.hud.settings_menu)),
         OverlayState::QuitConfirm => Some((QUIT_TITLE, &app.hud.quit_menu)),
+        OverlayState::Collection => {
+            let guide = &app.hud.field_guide;
+            let menu = if guide.detail {
+                &guide.detail_menu
+            } else {
+                &guide.menu
+            };
+            Some((app.hud.panel_title(), menu))
+        }
         _ => None,
+    }
+}
+
+// Browse and each entry's detail are distinct visits, even when both
+// menus have row zero selected.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Scope {
+    route: OverlayState,
+    detail: Option<usize>,
+}
+
+fn scope(hud: &HudState) -> Scope {
+    Scope {
+        route: hud.overlay,
+        detail: (hud.overlay == OverlayState::Collection && hud.field_guide.detail)
+            .then(|| hud.field_guide.menu.selected_index().unwrap()),
     }
 }
 
@@ -25,7 +51,7 @@ pub(super) fn menu_state(app: &HostApp) -> impl PartialEq {
     active(app).map(|(_, menu)| {
         let hud = &app.hud;
         (
-            hud.overlay,
+            scope(hud),
             menu.selected_index(),
             hud.mute,
             hud.volume,
@@ -37,45 +63,60 @@ pub(super) fn menu_state(app: &HostApp) -> impl PartialEq {
 #[derive(Default)]
 pub(super) struct Mount {
     last_id: u64,
-    group: Option<(OverlayState, u64)>,
+    group: Option<(Scope, u64)>,
+    // Only continuously visible rows keep their native identity.
+    row_ids: HashMap<usize, u64>,
 }
 
 impl Mount {
     pub(super) fn retire(&mut self) {
         self.group = None;
+        self.row_ids.clear();
     }
 
     pub(super) fn changed(&mut self, app: &HostApp) {
-        if self
-            .group
-            .is_some_and(|(route, _)| route != app.hud.overlay)
-            || active(app).is_none()
-        {
+        let Some((visit, _)) = self.group else { return };
+        if visit != scope(&app.hud) || active(app).is_none() {
             self.retire();
+        } else if visit.route == OverlayState::Collection && visit.detail.is_none() {
+            let rect = field_guide_rect(app.viewport, &app.theme);
+            let mut rows = app.hud.field_guide.visible_rows(rect).map(|(i, _)| i);
+            if let Some(first) = rows.next() {
+                let visible = first..=rows.last().unwrap_or(first);
+                self.row_ids.retain(|row, _| visible.contains(row));
+            } else {
+                self.row_ids.clear();
+            }
         }
     }
 
     pub(super) fn dispatch(&mut self, app: &mut HostApp, id: u64, action: Action) -> bool {
-        let Some((route, group)) = self.group else {
+        self.changed(app);
+        let Some((&row, _)) = self.row_ids.iter().find(|(_, target)| **target == id) else {
             return false;
         };
         let Some((_, menu)) = active(app) else {
             return false;
         };
-        if route != app.hud.overlay || id <= group || id > self.last_id {
-            return false;
-        }
-        let row = (id - group - 1) as usize;
         if row >= menu.items().len() || menu.is_item_disabled(row) {
             return false;
         }
-        let menu = match route {
-            OverlayState::Open => &mut app.hud.menu,
-            OverlayState::Settings => &mut app.hud.settings_menu,
-            OverlayState::QuitConfirm => &mut app.hud.quit_menu,
+        match app.hud.overlay {
+            OverlayState::Open => app.hud.menu.select_index(row),
+            OverlayState::Settings => app.hud.settings_menu.select_index(row),
+            OverlayState::QuitConfirm => app.hud.quit_menu.select_index(row),
+            OverlayState::Collection => {
+                let guide = &mut app.hud.field_guide;
+                if guide.detail {
+                    guide.detail_menu.select_index(row);
+                } else if action == Action::Focus {
+                    guide.focus_entry(field_guide_rect(app.viewport, &app.theme), row);
+                } else {
+                    guide.menu.select_index(row);
+                }
+            }
             _ => return false,
-        };
-        menu.select_index(row);
+        }
         let exit = action == Action::Press
             && app.handle_intent(NavigationIntent::Activate, Instant::now());
         self.changed(app);
@@ -93,12 +134,11 @@ impl Mount {
             self.retire();
             return Projection::default();
         };
-        let (_, group) = *self.group.get_or_insert_with(|| {
+        let (visit, group) = *self.group.get_or_insert_with(|| {
             let group = self.last_id.checked_add(1).expect("HUD IDs exhausted");
-            self.last_id = group
-                .checked_add(menu.items().len() as u64)
-                .expect("HUD IDs exhausted");
-            (app.hud.overlay, group)
+            // Reserve two non-actionable IDs for guide position or detail text.
+            self.last_id = group.checked_add(2).expect("HUD IDs exhausted");
+            (scope(&app.hud), group)
         });
         // The scene is in UI units. Apply its fit transform, then convert
         // to view points exactly once. AppKit handles the screen origin.
@@ -125,12 +165,48 @@ impl Mount {
             focusable: false,
             pressable: false,
         });
-        for (row, item) in menu.items().iter().enumerate() {
-            let id = group + 1 + row as u64;
+        let text = |id, rect, name: String| Node {
+            id,
+            parent: Some(group),
+            role: Role::StaticText,
+            name: Some(name),
+            help: None,
+            bounds: bounds(rect),
+            enabled: true,
+            focusable: false,
+            pressable: false,
+        };
+        let guide = &app.hud.field_guide;
+        let rows: Vec<_> = match visit.route {
+            OverlayState::Collection if guide.detail => {
+                for (i, (rect, label)) in guide.detail_text(column).into_iter().enumerate() {
+                    tree.nodes
+                        .push(text(group + 1 + i as u64, rect, label.into()));
+                }
+                vec![(0, FieldGuide::back_rect(column))]
+            }
+            OverlayState::Collection => guide.visible_rows(column).collect(),
+            _ => (0..menu.items().len())
+                .map(|row| {
+                    let rect = if visit.route == OverlayState::Settings {
+                        settings_focus_rect(column, row)
+                    } else {
+                        pause_menu_row_rect(column, row)
+                    };
+                    (row, rect)
+                })
+                .collect(),
+        };
+        for (row, rect) in rows {
+            let item = &menu.items()[row];
+            let id = *self.row_ids.entry(row).or_insert_with(|| {
+                self.last_id = self.last_id.checked_add(1).expect("HUD IDs exhausted");
+                self.last_id
+            });
             let enabled = !item.is_disabled();
             let mut name = item.label().to_owned();
             let mut help = None;
-            let rect = if app.hud.overlay == OverlayState::Settings {
+            if visit.route == OverlayState::Settings {
                 // Both cycle controls have exactly one host action. Don't
                 // advertise slider adjustment or individual segment actions.
                 match row {
@@ -149,10 +225,7 @@ impl Mount {
                     }
                     _ => {}
                 }
-                settings_focus_rect(column, row)
-            } else {
-                pause_menu_row_rect(column, row)
-            };
+            }
             tree.nodes.push(Node {
                 id,
                 parent: Some(group),
@@ -167,6 +240,10 @@ impl Mount {
             if enabled && menu.is_selected(row) {
                 tree.focus = Some(id);
             }
+        }
+        if visit.route == OverlayState::Collection && !guide.detail {
+            let (rect, position) = guide.position(column);
+            tree.nodes.push(text(group + 1, rect, position));
         }
         tree
     }
@@ -351,7 +428,7 @@ mod tests {
 
     #[test]
     fn inactive_routes_retire_pause() {
-        for row in [0, COLLECTION_ROW, CALL_SIGN_ROW] {
+        for row in [0, CALL_SIGN_ROW] {
             let mut app = HostApp::new();
             let mut mount = Mount::default();
             key_down(&mut app, 53);
@@ -365,6 +442,154 @@ mod tests {
             assert!(!mount.dispatch(&mut app, id, Action::Press));
             assert_eq!(app.hud.overlay, OverlayState::Open);
         }
+    }
+
+    #[test]
+    fn guide_focus_reaches_every_entry_and_retires_clipped_rows() {
+        let mut app = HostApp::new();
+        let mut mount = Mount::default();
+        key_down(&mut app, 53);
+        let launch = draw(&mut app, &mut mount).nodes[COLLECTION_ROW + 1].id;
+        assert!(!mount.dispatch(&mut app, launch, Action::Press));
+        let mut tree = draw(&mut app, &mut mount);
+        let first = tree.focus.unwrap();
+        let last = field_guide::ENTRIES.len();
+        for index in (0..=last).chain((0..last).rev()) {
+            let name = app.hud.field_guide.menu.items()[index].label();
+            let id = tree
+                .nodes
+                .iter()
+                .find(|node| node.name.as_deref() == Some(name))
+                .unwrap()
+                .id;
+            assert!(!mount.dispatch(&mut app, id, Action::Focus));
+            tree = draw(&mut app, &mut mount);
+            assert_eq!(tree.focus, Some(id));
+            assert!(app.hud.field_guide.menu.is_selected(index));
+            assert_eq!(tree.nodes[0].name.as_deref(), Some("Field guide"));
+            assert_eq!(tree.nodes[0].role, Role::Group);
+            let position = tree.nodes.last().unwrap();
+            assert_eq!(position.role, Role::StaticText);
+            assert!(!position.focusable && !position.pressable);
+            let expected = if index == last {
+                "Back to pause menu".to_owned()
+            } else {
+                format!("Entry {} / {last}", index + 1)
+            };
+            assert_eq!(position.name.as_ref(), Some(&expected));
+            let rows = &tree.nodes[1..tree.nodes.len() - 1];
+            assert_eq!(rows.len(), 7);
+            for row in rows {
+                assert_eq!(row.parent, Some(tree.nodes[0].id));
+                assert_eq!(row.role, Role::Button);
+                assert!(row.enabled && row.focusable && row.pressable);
+            }
+            if index == last {
+                assert_eq!(rows[0].name.as_deref(), Some("Jasper"));
+                for stale in [launch, first, position.id, tree.nodes[0].id] {
+                    for action in [Action::Focus, Action::Press] {
+                        assert!(!mount.dispatch(&mut app, stale, action));
+                    }
+                }
+                assert_eq!(draw(&mut app, &mut mount).focus, Some(id));
+            }
+        }
+        assert_ne!(tree.focus, Some(first));
+        assert!(!mount.dispatch(&mut app, first, Action::Press));
+        assert!(!app.hud.field_guide.detail);
+        key_down(&mut app, 126); // Wrap to Back.
+        let back = draw(&mut app, &mut mount).focus.unwrap();
+        assert!(!mount.dispatch(&mut app, back, Action::Press));
+        assert_eq!(app.hud.overlay, OverlayState::Open);
+        assert!(app.hud.menu.is_selected(COLLECTION_ROW));
+        key_down(&mut app, 36);
+        let restored = draw(&mut app, &mut mount);
+        assert_ne!(restored.focus, Some(back));
+        assert!(!mount.dispatch(&mut app, back, Action::Press));
+        assert_eq!(app.hud.overlay, OverlayState::Collection);
+        assert!(app.hud.field_guide.menu.is_selected(last));
+    }
+
+    #[test]
+    fn guide_detail_owns_back_and_rejects_stale_requests_between_frames() {
+        let mut app = HostApp::new();
+        let mut mount = Mount::default();
+        app.hud.overlay = OverlayState::Collection;
+        let list = draw(&mut app, &mut mount);
+        let granite = list.nodes[2].id;
+        assert!(!mount.dispatch(&mut app, granite, Action::Press));
+        let detail = draw(&mut app, &mut mount);
+        let back = detail.focus.unwrap();
+        assert_eq!(detail.nodes.len(), 4);
+        for (node, label) in detail.nodes[1..3]
+            .iter()
+            .zip(["Granite", field_guide::ENTRIES[1].1])
+        {
+            assert_eq!(node.role, Role::StaticText);
+            assert_eq!(node.name.as_deref(), Some(label));
+            assert!(!node.pressable && !node.focusable);
+            assert!(!mount.dispatch(&mut app, node.id, Action::Press));
+        }
+        assert_eq!(detail.nodes[3].id, back);
+        assert_eq!(detail.nodes[3].name.as_deref(), Some("Back to field guide"));
+        assert!(!mount.dispatch(&mut app, list.nodes[1].id, Action::Press));
+        assert!(!mount.dispatch(&mut app, back, Action::Focus));
+        assert!(app.hud.field_guide.detail);
+        assert!(app.hud.field_guide.menu.is_selected(1));
+        for code in [53, 125, 36] {
+            key_down(&mut app, code);
+            mount.changed(&app);
+        }
+        let other = draw(&mut app, &mut mount);
+        assert_eq!(other.nodes[1].name.as_deref(), Some("Obsidian"));
+        assert_ne!(other.focus, Some(back));
+        assert!(!mount.dispatch(&mut app, back, Action::Press));
+        assert!(app.hud.field_guide.detail);
+        app.hud.composed.open();
+        assert!(draw(&mut app, &mut mount).nodes.is_empty());
+        app.on_focus_lost();
+        assert!(draw(&mut app, &mut mount).nodes.is_empty());
+        app.window_focused = true;
+        let current = draw(&mut app, &mut mount).focus.unwrap();
+        assert!(!mount.dispatch(&mut app, other.focus.unwrap(), Action::Press));
+        assert!(app.hud.field_guide.detail);
+        assert!(!mount.dispatch(&mut app, current, Action::Press));
+        let restored = draw(&mut app, &mut mount);
+        assert_eq!(restored.focus, Some(restored.nodes[3].id));
+        assert_ne!(restored.nodes[2].id, granite);
+        assert!(!mount.dispatch(&mut app, granite, Action::Press));
+        assert!(!app.hud.field_guide.detail);
+        assert!(app.hud.field_guide.menu.is_selected(2));
+    }
+
+    #[cfg(feature = "game")]
+    #[test]
+    fn guide_controller_invalidates_each_scope_change_even_on_row_zero() {
+        use gamepad::Input::*;
+        use gilrs::Button;
+        let mut app = HostApp::new();
+        app.hud.overlay = OverlayState::Collection;
+        let mut mount = Mount::default();
+        let first = draw(&mut app, &mut mount).focus;
+        let mut pads = gamepad::Gamepads::default();
+        pads.set_active(true);
+        for event in [
+            Connected,
+            Press(Button::South),
+            Release(Button::South),
+            Press(Button::East),
+            Press(Button::DPadDown),
+        ] {
+            pads.enqueue(0, event);
+        }
+        let mut changes = 0;
+        assert!(!pads.flush(&mut app, |app| {
+            mount.changed(app);
+            changes += 1;
+        }));
+        assert_eq!(changes, 3);
+        assert!(app.hud.field_guide.menu.is_selected(1));
+        assert_ne!(Some(draw(&mut app, &mut mount).nodes[1].id), first);
     }
 
     #[test]
@@ -430,6 +655,7 @@ mod tests {
                             OverlayState::Open,
                             OverlayState::Settings,
                             OverlayState::QuitConfirm,
+                            OverlayState::Collection,
                         ] {
                             app.hud.overlay = route;
                             let count = active(&app).unwrap().1.items().len();
@@ -440,6 +666,22 @@ mod tests {
                                     [w.into(), h.into()],
                                     zoom,
                                 );
+                                if route == OverlayState::Collection
+                                    && !app
+                                        .hud
+                                        .field_guide
+                                        .menu
+                                        .is_selected(field_guide::ENTRIES.len())
+                                {
+                                    key_down(&mut app, 36);
+                                    assert_painted_focus(
+                                        &mut app,
+                                        &mut mount,
+                                        [w.into(), h.into()],
+                                        zoom,
+                                    );
+                                    key_down(&mut app, 53);
+                                }
                                 key_down(&mut app, 125);
                             }
                         }

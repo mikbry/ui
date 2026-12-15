@@ -35,7 +35,8 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
 
 func name(_ element: AXUIElement) -> String {
     read(element, kAXDescriptionAttribute) as? String ??
-        read(element, kAXTitleAttribute) as? String ?? ""
+        read(element, kAXTitleAttribute) as? String ??
+        read(element, kAXValueAttribute) as? String ?? ""
 }
 
 func frame(_ element: AXUIElement) -> CGRect {
@@ -118,27 +119,38 @@ func inspect(_ title: String, _ labels: [String], _ selected: Int) -> [AXUIEleme
     let viewport = frame(view)
     let scale = min(zoom, viewport.width / 560, viewport.height / 420)
     let modal = title == "Quit to desktop?"
+    let guide = title == "Field guide"
+    let detail = guide && labels.last == "Back to field guide"
     let panel = CGSize(width: (modal ? 320 : 560) * scale, height: (modal ? 220 : 420) * scale)
     let origin = CGPoint(x: viewport.midX - panel.width / 2, y: viewport.midY - panel.height / 2)
     for (i, row) in rows.enumerated() {
         let audio = labels[i] == "Audio (M)"
-        let expected = audio ? kAXCheckBoxRole : kAXButtonRole
-        require(read(row, kAXRoleAttribute) as? String == expected, "wrong role for \(labels[i])")
-        require(read(row, kAXFocusedAttribute) as? Bool == (i == selected), "wrong focus \(labels[i])")
-        require(read(row, kAXEnabledAttribute) as? Bool == !labels[i].contains("muted"),
-                "wrong enabled state \(labels[i])")
+        let text = guide && (detail ? i < 2 : i == labels.count - 1)
+        let expected = text ? kAXStaticTextRole : (audio ? kAXCheckBoxRole : kAXButtonRole)
         let rect: CGRect
-        if title == "Settings" {
+        if detail {
+            rect = CGRect(x: 16, y: [48, 96, 192][i], width: 528, height: [28, 80, 36][i])
+        } else if guide {
+            rect = text ? CGRect(x: 16, y: 336, width: 528, height: 24) :
+                CGRect(x: 16, y: 48 + CGFloat(40 * i), width: 512, height: 36)
+        } else if title == "Settings" {
             rect = CGRect(x: 188, y: [40, 80, 152, 224][i], width: 368, height: [36, 48, 56, 36][i])
         } else {
             rect = CGRect(x: 16, y: (modal ? 40 : 48) + CGFloat(44 * i),
                           width: modal ? 288 : 160, height: 36)
         }
-        let actual = frame(row)
-        require(abs(actual.minX - origin.x - rect.minX * scale) < 1 &&
+        // A redraw can clear a live object's attributes between the
+        // position and size queries. Recheck the same handle after publication.
+        eventually("wrong role, state or bounds for \(labels[i])") {
+            let actual = frame(row)
+            return read(row, kAXRoleAttribute) as? String == expected &&
+                read(row, kAXFocusedAttribute) as? Bool == (i == selected) &&
+                read(row, kAXEnabledAttribute) as? Bool == !labels[i].contains("muted") &&
+                abs(actual.minX - origin.x - rect.minX * scale) < 1 &&
                 abs(actual.minY - origin.y - rect.minY * scale) < 1 &&
                 abs(actual.width - rect.width * scale) < 1 &&
-                abs(actual.height - rect.height * scale) < 1, "wrong bounds \(labels[i]) \(actual)")
+                abs(actual.height - rect.height * scale) < 1
+        }
     }
     print("\(title) \(labels) focused=\(selected) view=\(viewport.size) scale=\(scale)")
     return rows
@@ -161,6 +173,51 @@ if zoom == 2 {
 }
 key(53) // Escape
 var menu = inspect("Paused", pause, 0)
+// Traverse the clipped list through AX alone, then mix keyboard and AX
+// activation. Offscreen rows and controls from other scopes must retire.
+let stones = ["Basalt", "Granite", "Obsidian", "Pumice", "Sandstone", "Limestone", "Slate",
+              "Marble", "Quartz", "Amethyst", "Jasper", "Agate", "Flint", "Gneiss", "Schist",
+              "Serpentine", "Back"]
+func browse(_ first: Int, _ selected: Int) -> [AXUIElement] {
+    let position = selected == 16 ? "Back to pause menu" : "Entry \(selected + 1) / 16"
+    return inspect("Field guide", Array(stones[first..<(first + 7)]) + [position], selected - first)
+}
+
+press(menu[2])
+var guide = browse(0, 0)
+retired(menu[2])
+let basalt = guide[0]
+for first in 1...10 {
+    focus(guide[6])
+    guide = browse(first, first + 5)
+}
+retired(basalt)
+let last = guide[5]
+key(36)
+let detail = inspect("Field guide", ["Serpentine",
+    "Green stone with winding patterns.\nIts surface can feel smooth and waxy.", "Back to field guide"], 2)
+retired(last)
+press(detail[2])
+guide = browse(10, 15)
+press(guide[4])
+let schist = inspect("Field guide", ["Schist",
+    "A layered stone with bright flakes.\nTurn it to see the minerals sparkle.", "Back to field guide"], 2)
+retired(detail[2])
+require(read(schist[2], kAXFocusedAttribute) as? Bool == true, "stale detail Back changed entry")
+key(53)
+guide = browse(10, 14)
+retired(schist[2])
+press(guide[6])
+menu = inspect("Paused", pause, 2)
+retired(guide[6])
+press(menu[2])
+guide = browse(10, 16)
+key(125)
+guide = browse(0, 0)
+retired(basalt)
+key(53)
+menu = inspect("Paused", pause, 2)
+retired(guide[0])
 focus(menu[1])
 key(36) // Return must follow AX focus
 var controls = inspect("Settings", settings, 0)

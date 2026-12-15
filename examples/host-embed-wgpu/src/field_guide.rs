@@ -83,7 +83,7 @@ pub struct FieldGuide {
     pub menu: MenuList,
     pub detail: bool,
     scroll: ScrollState,
-    detail_menu: MenuList,
+    pub detail_menu: MenuList,
 }
 
 impl FieldGuide {
@@ -134,42 +134,80 @@ impl FieldGuide {
         self.scroll = self.scroll_for(rect);
     }
 
-    pub fn focus_rect(&self, rect: Rect) -> Rect {
-        if self.detail {
-            return Rect::new(
-                Point::new(rect.origin.x, rect.origin.y + 144.0),
-                Size::new(rect.size.width, 36.0),
-            );
-        }
+    /// Native clients can only focus published rows. Keep a neighbor in view
+    /// on either side so focus can cross a window edge in either direction.
+    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    pub fn focus_entry(&mut self, rect: Rect, index: usize) {
+        self.menu.select_index(index);
+        self.sync_viewport(rect);
+        let rows = self.rows();
+        let first = index.saturating_sub(1);
+        let end = (index + 2).min(rows.count);
+        self.scroll
+            .ensure_visible(rows.row_top(first) as f32, rows.row_top(end - first) as f32);
+    }
+
+    /// WindowedRows includes overscan. Only the intersection with the list
+    /// clip is visible to paint and available for native interaction.
+    pub fn visible_rows(&self, rect: Rect) -> impl Iterator<Item = (usize, Rect)> {
+        let viewport = Self::list_rect(rect);
+        let rows = self.rows();
+        let (range, offset) = rows.window(
+            f64::from(self.scroll_for(rect).offset()),
+            f64::from(viewport.size.height),
+            0.0,
+            0.0,
+        );
+        range.filter_map(move |index| {
+            let row = Rect::new(
+                Point::new(
+                    rect.origin.x,
+                    rect.origin.y + rows.row_top(index) as f32 - offset as f32,
+                ),
+                Size::new((rect.size.width - 16.0).max(0.0), 36.0),
+            )
+            .intersect(viewport);
+            (row.size.height > 0.0 && row.size.width > 0.0).then_some((index, row))
+        })
+    }
+
+    pub fn position(&self, rect: Rect) -> (Rect, String) {
+        let selected = self.menu.selected_index().unwrap();
+        let position = if selected < ENTRIES.len() {
+            format!("Entry {} / {}", selected + 1, ENTRIES.len())
+        } else {
+            "Back to pause menu".into()
+        };
+        let bounds = Rect::new(
+            Point::new(rect.origin.x, Self::list_rect(rect).height_end() + 8.0),
+            Size::new(rect.size.width, 24.0),
+        );
+        (bounds, position)
+    }
+
+    pub fn detail_text(&self, rect: Rect) -> [(Rect, &'static str); 2] {
+        let (name, description) = ENTRIES[self.menu.selected_index().unwrap()];
+        let title = Rect::new(rect.origin, Size::new(rect.size.width, 28.0));
+        let body = Rect::new(
+            Point::new(rect.origin.x, rect.origin.y + 48.0),
+            Size::new(rect.size.width, 80.0),
+        );
+        [(title, name), (body, description)]
+    }
+
+    pub fn back_rect(rect: Rect) -> Rect {
         Rect::new(
-            Point::new(
-                rect.origin.x,
-                rect.origin.y + self.rows().row_top(self.menu.selected_index().unwrap()) as f32
-                    - self.scroll_for(rect).offset(),
-            ),
-            Size::new((rect.size.width - 16.0).max(0.0), 36.0),
+            Point::new(rect.origin.x, rect.origin.y + 144.0),
+            Size::new(rect.size.width, 36.0),
         )
     }
 
     pub fn render(&self, scene: &mut Scene, rect: Rect, theme: &WgpuTheme, active: bool) {
-        let focus = self.focus_rect(rect);
         if self.detail {
-            let (name, description) = ENTRIES[self.menu.selected_index().unwrap()];
-            label(
-                scene,
-                Rect::new(rect.origin, Size::new(rect.size.width, 28.0)),
-                name,
-                theme.title_style(),
-            );
-            label(
-                scene,
-                Rect::new(
-                    Point::new(rect.origin.x, rect.origin.y + 48.0),
-                    Size::new(rect.size.width, 80.0),
-                ),
-                description,
-                theme.body_style(),
-            );
+            let [(title, name), (body, description)] = self.detail_text(rect);
+            label(scene, title, name, theme.title_style());
+            label(scene, body, description, theme.body_style());
+            let focus = Self::back_rect(rect);
             if active {
                 highlight(scene, focus);
             }
@@ -182,48 +220,28 @@ impl FieldGuide {
         } else {
             let viewport = Self::list_rect(rect);
             let scroll = self.scroll_for(rect);
-            let rows = self.rows();
-            // #690's shipped range/extent math, without introducing an AppTree
-            // into this immediate-scene host. Durable selection stays in MenuList.
-            let (range, offset) = rows.window(
-                f64::from(scroll.offset()),
-                f64::from(viewport.size.height),
-                0.0,
-                0.0,
-            );
             scene.push_clip(viewport);
-            if active {
-                highlight(scene, focus);
-            }
-            for index in range {
-                let row = Rect::new(
-                    Point::new(
-                        rect.origin.x + 12.0,
-                        rect.origin.y + rows.row_top(index) as f32 - offset as f32 + 8.0,
-                    ),
-                    Size::new((rect.size.width - 40.0).max(0.0), 24.0),
+            for (index, row) in self.visible_rows(rect) {
+                if active && self.menu.is_selected(index) {
+                    highlight(scene, row);
+                }
+                let text = Rect::new(
+                    Point::new(row.origin.x + 12.0, row.origin.y + 8.0),
+                    Size::new((row.size.width - 24.0).max(0.0), 24.0),
                 );
                 label(
                     scene,
-                    row,
+                    text,
                     self.menu.items()[index].label(),
                     theme.body_style(),
                 );
             }
             scene.pop_clip();
             scroll_area(scene, viewport, 8.0, 0.0, &scroll, &theme.scrollbar());
-            let selected = self.menu.selected_index().unwrap();
-            let position = if selected < ENTRIES.len() {
-                format!("Entry {} / {}", selected + 1, ENTRIES.len())
-            } else {
-                "Back to pause menu".into()
-            };
+            let (bounds, position) = self.position(rect);
             label(
                 scene,
-                Rect::new(
-                    Point::new(rect.origin.x, viewport.height_end() + 8.0),
-                    Size::new(rect.size.width, 24.0),
-                ),
+                bounds,
                 position,
                 theme.text_style(TextVariant::Muted),
             );
