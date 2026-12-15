@@ -641,21 +641,21 @@ fn native_nodes(
         };
         // A scroll viewport has no AX element of its own. Preserve source
         // preorder by attaching visible leaves to the nearest published group.
-        // Only text may cross table structure. Navigation controls still
-        // require their landmark and custom role hints cannot open a subtree.
+        // Only text and the named image alternatives accepted above may
+        // cross table structure. Images still require valid ancestor frames.
         let text = matches!(runtime.kind, NodeKind::Text(_));
+        let table_leaf = text || matches!(runtime.kind, NodeKind::Image(_));
         let mut parent = node.parent;
         // A scrolled catalogue button must have a live, hit-tested route.
         // Never promote a custom Button hint or a hidden focus-only target.
         let routed_button = matches!(runtime.kind, NodeKind::Button(_))
             && node.actions.contains(&NativeAction::Press);
-        if text
+        if table_leaf
             || routed_button
             || menu_bar
             || matches!(
                 node.role,
                 AccessRole::Navigation
-                    | AccessRole::Image
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
                     | AccessRole::ProgressBar
@@ -680,7 +680,7 @@ fn native_nodes(
                     NodeKind::Table(_)
                     | NodeKind::TableSection(_)
                     | NodeKind::TableRow(_)
-                    | NodeKind::TableCell(_) => text,
+                    | NodeKind::TableCell(_) => table_leaf,
                     _ => false,
                 };
                 // FrameSnapshot already intersects the leaf with the root and
@@ -1320,6 +1320,54 @@ mod tests {
             assert_eq!(leaf.role, AccessibilityRole::StaticText);
             assert_eq!(leaf.name.as_deref(), Some(name));
             assert!(!leaf.focusable && !leaf.pressable);
+        }
+    }
+
+    #[test]
+    fn avatar_table_publishes_only_visible_named_passive_leaves() {
+        use mikui_core::components::{Avatar, Image, ScrollArea, Table, TableCell, TableRow};
+        use mikui_runtime::TextureHandle;
+
+        let image = || Image::from_texture(TextureHandle(1), 32, 32);
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-80 h-6").child(
+                Table::new()
+                    .row(
+                        TableRow::new()
+                            .cell(
+                                TableCell::new()
+                                    .child(Avatar::new("CN").image(image().class("w-1"))),
+                            )
+                            .cell(TableCell::new().child(Avatar::new("JD")))
+                            .cell(TableCell::new().child(image())),
+                    )
+                    .row(
+                        TableRow::new()
+                            .cell(TableCell::new().child(Avatar::new("Clipped").image(image()))),
+                    ),
+            ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(frame.nodes.len(), 2, "{:?}", frame.nodes);
+        assert_eq!(frame.focus, None);
+        assert_eq!(frame.nodes[0].bounds[2], 4.); // Native image keeps its crop width.
+        for (leaf, name) in frame.nodes.iter().zip(["CN", "JD"]) {
+            assert_eq!(leaf.role, AccessibilityRole::StaticText);
+            assert_eq!(leaf.name.as_deref(), Some(name));
+            assert_eq!(leaf.parent, None);
+            assert!(leaf.bounds[3] > 0. && leaf.bounds[3] <= 24.);
+            assert!(!leaf.focusable && !leaf.pressable);
+            for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+                assert!(frame
+                    .published
+                    .resolve_action(&app.borrow(), leaf.id, action)
+                    .is_none());
+            }
         }
     }
 

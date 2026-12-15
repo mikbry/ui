@@ -169,10 +169,10 @@ pub trait LeafMeasure {
         width as f32
     }
 
-    /// Allow text-only backends to size an image by its alternative.
-    /// Pixel renderers and existing measurers keep their usual dimensions.
-    fn measure_image_props(&self, image: &mikui_runtime::ImageProps, style: &ResolvedStyle) -> f32 {
-        self.measure_image(image.width, image.height, style)
+    /// Intrinsic width when the backend displays alternative text in place
+    /// of an image. Returning `None` keeps the image's own sizing rules.
+    fn measure_image_alt(&self, _alt: &str) -> Option<f32> {
+        None
     }
 
     /// Extra padding (px) a [`mikui_runtime::NodeKind::ScrollArea`] box

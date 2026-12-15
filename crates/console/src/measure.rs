@@ -140,11 +140,8 @@ impl LeafMeasure for ConsoleMeasure {
         )
     }
 
-    fn measure_image_props(&self, image: &mikui_runtime::ImageProps, style: &ResolvedStyle) -> f32 {
-        match &image.alt {
-            Some(alt) => display_width(&sanitize_cell_text(alt)) as f32 * COLUMN_PX,
-            None => self.measure_image(image.width, image.height, style),
-        }
+    fn measure_image_alt(&self, alt: &str) -> Option<f32> {
+        Some(display_width(&sanitize_cell_text(alt)) as f32 * COLUMN_PX)
     }
 
     // `mikui-layout`'s own `natural_width`/`min_content_width` read an

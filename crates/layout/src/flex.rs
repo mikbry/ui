@@ -109,7 +109,7 @@
 
 use std::collections::HashMap;
 
-use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle};
+use mikui_runtime::{AppTree, ImageProps, Node, NodeId, NodeKind, ResolvedStyle};
 
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::measure::LeafMeasure;
@@ -787,6 +787,33 @@ fn measure_node_text(
     }
 }
 
+/// Use the same alternative for both intrinsic passes and the final box.
+/// A pixel crop width does not size replacement text. Its enclosing frame
+/// and any max-width still bound the text.
+fn image_width(
+    measure: &dyn LeafMeasure,
+    image: &ImageProps,
+    style: &ResolvedStyle,
+    available: Option<f32>,
+) -> f32 {
+    if let Some(width) = image
+        .alt
+        .as_deref()
+        .and_then(|alt| measure.measure_image_alt(alt))
+    {
+        let width = max_width_px(style).map_or(width, |max| width.min(max));
+        return available.map_or(width, |space| width.min(space.max(0.0)));
+    }
+    if let Some(space) = available {
+        if style.flex_grow {
+            return space.max(0.0);
+        }
+        return explicit_width_px(style).unwrap_or(image.width as f32);
+    }
+    explicit_width_px(style)
+        .unwrap_or_else(|| measure.measure_image(image.width, image.height, style))
+}
+
 /// Max-content (shrink-to-fit, never-wrapped) width of `id`'s subtree. Used
 /// only to compute a Row container's children's flex basis — see the
 /// module docs' "Two measurement calls per subtree" section for why this
@@ -896,16 +923,7 @@ fn natural_width(
                 .size
                 .width
         }
-        // #196: an `Image`'s intrinsic size is already known data on the
-        // node itself (the decoded header's dimensions, or whatever the
-        // host supplied alongside its texture handle) — unlike
-        // `Text`/`Button` it needs no `LeafMeasure` callback to size itself
-        // for a backend that paints real image pixels. #274 review round
-        // 8: a backend that *doesn't* (a terminal has none) still gets a
-        // hook via `measure_image`'s own default-`width`-unchanged method
-        // — see its doc.
-        NodeKind::Image(img) => explicit_width_px(&node.resolved)
-            .unwrap_or_else(|| measure.measure_image_props(img, &node.resolved)),
+        NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
     }
 }
 
@@ -1111,10 +1129,7 @@ fn min_content_width(
             }
             width
         }
-        // #274 review round 8: same `measure_image` indirection as
-        // `natural_width`'s own `Image` arm, same reason — see its doc.
-        NodeKind::Image(img) => explicit_width_px(&node.resolved)
-            .unwrap_or_else(|| measure.measure_image_props(img, &node.resolved)),
+        NodeKind::Image(img) => image_width(measure, img, &node.resolved, None),
         // #432: same `pad_x * 2.0` addition as `natural_width`'s `Text` arm
         // — the widest unbreakable word still carries the leaf's own
         // padding on top, same as a container's min-content floor does.
@@ -1358,15 +1373,8 @@ fn layout_subtree_inner(
             );
             ComputedNode::leaf(m.size)
         }
-        // A fixed image box (e.g. Item media) changes the crop, not the
-        // source dimensions. Otherwise use intrinsic size unless flex-1
-        // explicitly opts into the width allocated by the parent (#196).
         NodeKind::Image(img) => {
-            let width = if node.resolved.flex_grow {
-                avail_width.max(0.0)
-            } else {
-                explicit_width_px(&node.resolved).unwrap_or(img.width as f32)
-            };
+            let width = image_width(measure, img, &node.resolved, Some(avail_width));
             let height = explicit_height_px(&node.resolved).unwrap_or(img.height as f32);
             ComputedNode::leaf(Size::new(width, height))
         }

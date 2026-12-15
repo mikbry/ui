@@ -4546,6 +4546,79 @@ mod tests {
     }
 
     #[test]
+    fn avatar_table_sizes_styled_images_by_the_bounded_alternative() {
+        use crate::measure::{ConsoleMeasure, COLUMN_PX};
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+        use mikui_layout::{compute_layout, Size};
+
+        for (image_class, cell_class, expected) in [
+            ("w-1", "", "CN"),
+            ("w-20", "", "CN"),
+            ("w-1", "max-w-2", "…"),
+            ("w-1 max-w-2", "", "…"),
+        ] {
+            let image = Image::from_texture(TextureHandle(1), 32, 32).class(image_class);
+            let app = Mikui::new().child(
+                Table::new().row(
+                    TableRow::new().cell(
+                        TableCell::new()
+                            .class(cell_class)
+                            .child(Avatar::new("CN").image(image)),
+                    ),
+                ),
+            );
+            let tree = app.tree();
+            let mut rows = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree_with_width(
+                tree,
+                &mut rows,
+                &mut selectables,
+                ScrollWindow::default(),
+                40,
+            );
+            assert!(selectables.is_empty());
+            assert!(rows.contains(&Line::TableRow(expected.into())), "{rows:?}");
+
+            let layout = compute_layout(tree, Size::new(40. * COLUMN_PX, 100.), &ConsoleMeasure);
+            let image = tree
+                .nodes()
+                .find(|node| matches!(node.kind, NodeKind::Image(_)))
+                .unwrap();
+            assert_eq!(
+                layout.get(image.id).unwrap().size.width,
+                display_width(expected) as f32 * COLUMN_PX
+            );
+        }
+    }
+
+    #[test]
+    fn avatar_table_keeps_initials_when_a_neighbor_can_shrink() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+
+        let image = Image::from_texture(TextureHandle(1), 32, 32).class("w-1");
+        let app = Mikui::new().child(
+            Table::new().row(
+                TableRow::new()
+                    .cell(TableCell::new().child(Avatar::new("CN").image(image)))
+                    .cell(TableCell::text("a b c d e")),
+            ),
+        );
+        let mut rows = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut rows,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            8,
+        );
+        assert!(
+            rows.contains(&Line::TableRow("CN │ a …".into())),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
     fn image_node_renders_as_a_documented_dimension_stub() {
         // #196: the terminal backend has no pixel/texture primitive, so an
         // `Image` node's "render" is a documented `Line::Image` stub
