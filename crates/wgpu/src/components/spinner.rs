@@ -53,18 +53,21 @@ const RADIUS: f32 = 9.0;
 const SEGMENTS: usize = 8;
 
 /// Bound the full turn, including the one-unit stroke on either side.
-/// Each Slug quadratic stays between its endpoint chord and the tangent
-/// control point. Bitmap samples sit directly on the centerline circle.
+/// Slug's stroke expander samples each quadratic at its midpoint. Each
+/// half lies outside the chord joining its endpoints on the circle (the
+/// midpoint itself is slightly further out). This also bounds the flattened
+/// segments. The tangent control point bounds the outside of the curve.
+/// Bitmap samples sit directly on the centerline circle.
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) fn swept_radii(unit: f32) -> (f32, f32) {
     #[cfg(feature = "slug")]
-    let cosine = (SWEEP / SEGMENTS as f32 / 2.0).cos();
+    let (inner, outer) = {
+        let half_angle = SWEEP / SEGMENTS as f32 / 2.0;
+        (RADIUS * (half_angle / 2.0).cos(), RADIUS / half_angle.cos())
+    };
     #[cfg(not(feature = "slug"))]
-    let cosine = 1.0;
-    (
-        (RADIUS * cosine - 1.0) * unit,
-        (RADIUS / cosine + 1.0) * unit,
-    )
+    let (inner, outer) = (RADIUS, RADIUS);
+    ((inner - 1.0) * unit, (outer + 1.0) * unit)
 }
 
 #[cfg(feature = "slug")]

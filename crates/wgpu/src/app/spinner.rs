@@ -9,9 +9,7 @@ use mikui_runtime::animation::{advance, reduced_motion};
 use crate::components::spinner::swept_radii;
 use crate::render::{apply_transform_primitive, transform_clip_radii, transform_clip_rect};
 use crate::tessellation::clamp_corner_radii;
-use crate::types::{
-    rect_contains_rounded, ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size,
-};
+use crate::types::{ActiveTransform, CornerRadii, Point, Primitive, Rect, Scene, Size};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
@@ -22,23 +20,80 @@ pub(super) struct Spinners {
     next: Option<Instant>,
 }
 
-// Bound the distance from the Spinner center in each of its four quadrants.
-// Looking toward one corner, the mask can extend beyond the corner's arc
-// center by a vector of length at most r (count only outward components).
-// The triangle inequality then covers the whole arc, including extrema
-// between its endpoints. At r = 0 this is just the rectangular corner.
-fn quadrant_bounds(center: Point, rect: Rect, radii: CornerRadii) -> [f32; 4] {
-    let left = center.x - rect.origin.x;
-    let right = rect.width_end() - center.x;
-    let top = center.y - rect.origin.y;
-    let bottom = rect.height_end() - center.y;
-    [
-        (left, top, radii.top_left),
-        (right, top, radii.top_right),
-        (right, bottom, radii.bottom_right),
-        (left, bottom, radii.bottom_left),
-    ]
-    .map(|(x, y, r)| (x - r).max(0.0).hypot((y - r).max(0.0)) + r)
+// A vertical strip can reach furthest into a rounded corner at the x
+// closest to the arc center. Keep the center fixed as the mask feathers.
+fn corner_inset(radius: f32, distance_from_edge: f32, feather: f32) -> f32 {
+    let dx = (radius - distance_from_edge).max(0.0);
+    let r = radius + feather;
+    radius - (r * r - dx * dx).max(0.0).sqrt()
+}
+
+struct Sweep {
+    center: Point,
+    inner: f32,
+    outer: f32,
+    feather: f32,
+}
+
+impl Sweep {
+    // Intersect the vertical ranges admitted by *all* masks over the same
+    // x interval. Each range encloses the entire arc in that strip, including
+    // crossings between masks and extrema between the strip endpoints.
+    fn reaches(
+        &self,
+        strip: Rect,
+        clips: &[(Rect, Option<CornerRadii>)],
+        splits: &mut usize,
+        depth: u8,
+    ) -> bool {
+        let mut top = strip.origin.y;
+        let mut bottom = strip.height_end();
+        let mut rounded = false;
+        for &(rect, radii) in clips {
+            let Some(radii) = radii else { continue };
+            let r = clamp_corner_radii(rect, radii);
+            // The straight part of a mask adds nothing to the scissor.
+            if (strip.origin.x >= rect.origin.x + r.top_left.max(r.bottom_left)
+                && strip.width_end() <= rect.width_end() - r.top_right.max(r.bottom_right))
+                || (top >= rect.origin.y + r.top_left.max(r.top_right)
+                    && bottom <= rect.height_end() - r.bottom_left.max(r.bottom_right))
+            {
+                continue;
+            }
+            rounded = true;
+            let left = strip.width_end() - rect.origin.x;
+            let right = rect.width_end() - strip.origin.x;
+            let inset = |a, b| {
+                corner_inset(a, left, self.feather).max(corner_inset(b, right, self.feather))
+            };
+            top = top.max(rect.origin.y + inset(r.top_left, r.top_right));
+            bottom = bottom.min(rect.height_end() - inset(r.bottom_left, r.bottom_right));
+            if top > bottom {
+                return false;
+            }
+        }
+
+        let dx = (strip.center().x - self.center.x).abs();
+        let dy = ((top + bottom) * 0.5 - self.center.y).abs();
+        let w = strip.size.width * 0.5;
+        let h = (bottom - top) * 0.5;
+        if (dx + w).hypot(dy + h) < self.inner
+            || (dx - w).max(0.0).hypot((dy - h).max(0.0)) > self.outer
+        {
+            return false;
+        }
+
+        // Rectangular clips are exact already. Refine ambiguous rounded
+        // strips only at mount, with fixed work and stack limits. Any
+        // unresolved strip keeps the animation alive.
+        if !rounded || *splits == 0 || depth == 0 {
+            return true;
+        }
+        *splits -= 1;
+        let half = |x| Rect::new(Point::new(x, top), Size::new(w, bottom - top));
+        self.reaches(half(strip.origin.x), clips, splits, depth - 1)
+            || self.reaches(half(strip.center().x), clips, splits, depth - 1)
+    }
 }
 
 // Node transforms rotate and uniformly scale the entire swept ring.
@@ -48,68 +103,52 @@ fn visible(
     active: ActiveTransform,
     viewport: Rect,
     clips: &[(Rect, Option<CornerRadii>)],
+    pixel: f32,
 ) -> bool {
     let center = active.affine.apply(pivot);
     let (inner, outer) = swept_radii(unit * active.affine.a.hypot(active.affine.b));
     if active.opacity <= 0.0 || outer <= 0.0 {
         return false;
     }
-    let bounds = Rect::new(center, Size::new(0.0, 0.0)).expand(outer);
-    let overlap = clips
+    let scissor = clips
         .iter()
-        .fold(bounds.intersect(viewport), |area, (rect, _)| {
-            area.intersect(*rect)
-        });
-    if overlap.size.width <= 0.0 || overlap.size.height <= 0.0 {
-        return false;
-    }
-    // The nearest point of the common clip must reach the outer edge.
-    let dx = (overlap.center().x - center.x).abs();
-    let dy = (overlap.center().y - center.y).abs();
-    let half_w = overlap.size.width * 0.5;
-    let half_h = overlap.size.height * 0.5;
-    if (dx - half_w).max(0.0).hypot((dy - half_h).max(0.0)) >= outer {
+        .fold(viewport, |area, (rect, _)| area.intersect(*rect));
+    if scissor.size.width <= 0.0 || scissor.size.height <= 0.0 {
         return false;
     }
 
-    // At least one quadrant must escape the hole through every clip.
-    // Keep each mask's arc centers relative to its original rectangle.
-    let mut farthest = quadrant_bounds(center, overlap, CornerRadii::all(0.0));
-    for &(rect, radii) in clips {
-        let Some(radii) = radii else { continue };
-        let radii = clamp_corner_radii(rect, radii);
-        for (bound, distance) in farthest
-            .iter_mut()
-            .zip(quadrant_bounds(center, rect, radii))
-        {
-            *bound = bound.min(distance);
-        }
-        // Expanding a rounded mask by the outer radius keeps its corner
-        // centers fixed. A square corner alone cannot reach through it.
-        let expanded = CornerRadii {
-            top_left: radii.top_left + outer,
-            top_right: radii.top_right + outer,
-            bottom_left: radii.bottom_left + outer,
-            bottom_right: radii.bottom_right + outer,
-        };
-        // The surviving rectangle must also reach inside this mask.
-        let nearest = Point::new(
-            rect.center().x.clamp(overlap.origin.x, overlap.width_end()),
-            rect.center()
-                .y
-                .clamp(overlap.origin.y, overlap.height_end()),
-        );
-        if !rect_contains_rounded(rect.expand(outer), expanded, center)
-            || !rect_contains_rounded(rect, radii, nearest)
-        {
-            return false;
-        }
-    }
-    farthest.into_iter().any(|distance| distance > inner)
+    // clip_mask_coverage fades over one physical pixel. A rotated stroke
+    // can reach half a pixel diagonal beyond its mathematical boundary.
+    let fringe = pixel * std::f32::consts::FRAC_1_SQRT_2;
+    let sweep = Sweep {
+        center,
+        inner: inner - fringe,
+        outer: outer + fringe,
+        feather: pixel * 0.5,
+    };
+    // GPU scissors round outwards, admitting pixel centers up to half
+    // a pixel beyond the logical clip. The viewport itself is hard.
+    let bounds = Rect::new(center, Size::new(0.0, 0.0)).expand(sweep.outer);
+    let overlap = scissor
+        .expand(sweep.feather)
+        .intersect(viewport)
+        .intersect(bounds);
+    const MAX_SPLITS: usize = 128;
+    const MAX_DEPTH: u8 = 16;
+    let mut splits = MAX_SPLITS;
+    overlap.size.width > 0.0
+        && overlap.size.height > 0.0
+        && sweep.reaches(overlap, clips, &mut splits, MAX_DEPTH)
 }
 
 impl Spinners {
-    pub(super) fn mount(&mut self, slots: Vec<(usize, f32)>, scene: &mut Scene, now: Instant) {
+    pub(super) fn mount(
+        &mut self,
+        slots: Vec<(usize, f32)>,
+        scene: &mut Scene,
+        pixel: f32,
+        now: Instant,
+    ) {
         // Slots arrive in paint order. Advance once through the scene up to
         // the last marker, retaining only indices for subsequent ticks.
         self.slots.clear();
@@ -127,10 +166,9 @@ impl Spinners {
                         clips.push((transform_clip_rect(*rect, transforms.last()), None));
                     }
                     Primitive::PushClipRounded(rect, radii) => {
-                        clips.push((
-                            transform_clip_rect(*rect, transforms.last()),
-                            Some(transform_clip_radii(*radii, transforms.last())),
-                        ));
+                        let rect = transform_clip_rect(*rect, transforms.last());
+                        let radii = transform_clip_radii(*radii, transforms.last());
+                        clips.push((rect, Some(radii)));
                     }
                     // TextField selection passes inherit the logical clip.
                     Primitive::PushSelectionPass(..) => clips.push((viewport, None)),
@@ -146,7 +184,7 @@ impl Spinners {
                 .copied()
                 .unwrap_or(ActiveTransform::IDENTITY);
             if let Primitive::PushTransform(t) = scene.primitives[slot] {
-                if visible(t.pivot, unit, active, viewport, &clips) {
+                if visible(t.pivot, unit, active, viewport, &clips, pixel) {
                     self.slots.push(slot);
                 }
             }
@@ -232,6 +270,7 @@ mod tests {
                 ActiveTransform::IDENTITY,
                 viewport,
                 clips,
+                0.0,
             )
         };
         let rect = |x, y, side| Rect::new(Point::new(x, y), Size::new(side, side));
@@ -285,10 +324,85 @@ mod tests {
     }
 
     #[test]
+    fn spinner_sleeps_inside_the_intersection_of_two_scroll_masks() {
+        use mikui_core::components::ScrollArea;
+
+        let inner = ScrollArea::new().class("w-8 h-8 shrink-0").child(
+            View::new()
+                .class("flex flex-col items-center w-6")
+                .child(Spinner::new().class("w-12 h-12")),
+        );
+        let spacer = || View::new().class("w-2 h-2 shrink-0");
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-8 h-8").child(
+                View::new().class("flex w-20").child(spacer()).child(
+                    View::new()
+                        .class("flex flex-col w-8 shrink-0")
+                        .child(spacer())
+                        .child(inner),
+                ),
+            ),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.radius_card = 16.0;
+        theme.tokens.spacing.stroke_width_hairline = 0.0;
+        app.set_theme(theme);
+        app.set_surface_size(512, 512, 8.0);
+        assert!(app.update_frame());
+        let area = app.scroll_area_ids()[1];
+
+        // At (20, 20) the most distant points shared by both disks
+        // are their crossings, sqrt(16² - 4² - 4²) from the pivot.
+        for (scroll, visible) in [(12.0, false), (-4.0, true), (4.0, false)] {
+            assert!(app.scroll_area_by(area, scroll));
+            assert_eq!(app.on_about_to_wait_tick().is_some(), visible);
+            assert_eq!(
+                app.spinners.tick(&mut app.scene, Instant::now() + FRAME),
+                visible
+            );
+        }
+    }
+
+    #[test]
+    fn spinner_sleeps_when_the_viewport_only_admits_a_cap_inside_the_hole() {
+        use mikui_core::components::ScrollArea;
+
+        let core = Mikui::new().child(
+            View::new()
+                .class("flex w-20")
+                .child(View::new().class("w-6 h-9 shrink-0"))
+                .child(
+                    ScrollArea::new().class("w-9 h-9 shrink-0").child(
+                        View::new()
+                            .class("flex flex-col items-center w-2")
+                            .child(Spinner::new().class("w-12 h-12")),
+                    ),
+                ),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let mut theme = WgpuTheme::default();
+        theme.tokens.spacing.radius_card = 18.0;
+        theme.tokens.spacing.stroke_width_hairline = 2.0;
+        app.set_theme(theme);
+        app.set_surface_size(32, 64, 1.0);
+        assert!(app.update_frame());
+        assert!(app.scroll_area_by(app.scroll_area_ids()[0], 8.0));
+
+        // The disk at (42, 18) is cropped at x = 32. Widening the viewport
+        // exposes the stroke without moving the Spinner at (30, 18).
+        for (width, visible) in [(32, false), (40, true), (32, false)] {
+            app.set_surface_size(width, 64, 1.0);
+            assert!(app.update_frame());
+            assert_eq!(app.spinners.deadline().is_some(), visible);
+        }
+    }
+
+    #[test]
     fn spinner_hole_respects_individual_and_nested_rounded_corners() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(24.0, 24.0));
         let reaches =
-            |center, clips: &[_]| visible(center, 2.0, ActiveTransform::IDENTITY, rect, clips);
+            |center, clips: &[_]| visible(center, 2.0, ActiveTransform::IDENTITY, rect, clips, 0.0);
         let center = rect.center();
         let circle = (rect, Some(CornerRadii::all(12.0)));
         assert!(!reaches(center, &[circle]));
@@ -324,6 +438,57 @@ mod tests {
         );
         assert!(!reaches(center, &[top, right]));
         assert!(reaches(center, &[bottom, right]));
+    }
+
+    #[test]
+    fn spinner_keeps_possible_antialias_coverage_after_transform() {
+        use crate::types::NodeTransform;
+        let mut scene = Scene::new(Size::new(64.0, 64.0));
+        let transform = NodeTransform {
+            pivot: Point::new(32.0, 32.0),
+            rotation: TAU / 4.0,
+            scale: 2.0,
+            opacity: 1.0,
+        };
+        scene.push_transform(transform);
+        scene.push_clip_rounded(
+            Rect::new(Point::new(24.5, 24.5), Size::new(15.0, 15.0)),
+            CornerRadii::all(7.5),
+        );
+        let slot = scene.primitives.len();
+        scene.push_transform(NodeTransform {
+            scale: 1.0,
+            rotation: 0.0,
+            ..transform
+        });
+        scene.pop_transform();
+        scene.pop_clip();
+        scene.pop_transform();
+
+        // The transformed mask has radius 15. Only the combined fringes
+        // of mask and stroke can bridge the gap at one physical px per unit.
+        let mut spinners = Spinners::default();
+        for (pixel, expected) in [(1.0, true), (0.125, false)] {
+            spinners.mount(vec![(slot, 1.0)], &mut scene, pixel, Instant::now());
+            assert_eq!(spinners.deadline().is_some(), expected);
+        }
+    }
+
+    #[test]
+    fn spinner_keeps_uncertain_strips_when_the_budget_runs_out() {
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(24.0, 24.0));
+        let sweep = Sweep {
+            center: rect.center(),
+            inner: 16.0,
+            outer: 20.0,
+            feather: 0.0,
+        };
+        let clips = [(rect, Some(CornerRadii::all(12.0)))];
+        let mut splits = 1;
+        assert!(sweep.reaches(rect, &clips, &mut splits, 16));
+        assert_eq!(splits, 0);
+        let mut splits = 128;
+        assert!(!sweep.reaches(rect, &clips, &mut splits, 16));
     }
 
     #[test]
@@ -403,7 +568,7 @@ mod tests {
         let outside = mark(&mut scene, 48.0, 48.0);
 
         let mut spinners = Spinners::default();
-        spinners.mount(slots, &mut scene, Instant::now());
+        spinners.mount(slots, &mut scene, 0.0, Instant::now());
         assert_eq!(
             spinners.slots,
             [rotated, partial, exposed, sibling, outside]

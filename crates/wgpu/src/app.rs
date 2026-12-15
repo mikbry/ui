@@ -2141,9 +2141,18 @@ impl WgpuApp {
             // firing mid-walk does not get its dirty bit clobbered.
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
+            let surface = self
+                .state
+                .as_ref()
+                .map(|state| state.renderer.size())
+                .or_else(|| self.last_surface_size.map(|(w, h, _)| (w, h)));
+            let pixel = surface.map_or(1.0, |(w, h)| {
+                (self.scene.viewport.width / w as f32).max(self.scene.viewport.height / h as f32)
+            });
             self.spinners.mount(
                 registry.spinner_slots.take().unwrap_or_default(),
                 &mut self.scene,
+                pixel,
                 std::time::Instant::now(),
             );
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
