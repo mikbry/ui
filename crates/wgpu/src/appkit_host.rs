@@ -248,6 +248,7 @@ impl<'a> AppKitHost<'a> {
 /// Launch the owned AppKit application for `app` and run until its window
 /// closes. Call on the process main thread. Command-Q quits.
 pub fn run(app: WgpuApp, options: AppKitHostOptions) -> Result<(), MikuiError> {
+    eprintln!("mikui-wgpu: owned AppKit host");
     let application = AppKitApplication::launch().map_err(MikuiError::initialization)?;
     let quit = MenuItem::new(QUIT, "Quit")
         .key_equivalent(KeyEquivalent::with_modifiers('q', Modifiers::command()));

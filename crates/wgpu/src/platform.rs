@@ -92,7 +92,7 @@ mod stand_in {
         }
     }
     impl PhysicalPosition<f64> {
-        pub fn to_logical<X: Pixel>(&self, scale_factor: f64) -> LogicalPosition<X> {
+        pub fn to_logical<X: Pixel>(self, scale_factor: f64) -> LogicalPosition<X> {
             LogicalPosition {
                 x: X::from_f64(self.x / scale_factor),
                 y: X::from_f64(self.y / scale_factor),
