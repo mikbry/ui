@@ -373,14 +373,16 @@ cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
+cargo run -p components -- item
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
 cargo run -p components -- --check combobox
 ```
 
-The left sidebar switches the preview. Use `--check` to validate a selection
-without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+The menu switches the preview. It moves above the preview below 640 logical
+pixels, or below 768 for Item. Both panes scroll independently. Use `--check`
+to validate a selection without a window or GPU.
 
 Choose **Inputs → Field** for the [Profile recipe](examples/shadcn-parity/README.md#field-recipe).
 The same controls appear under **Components → Field** in the browser and in
@@ -396,21 +398,23 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 
-Open **Data display → Data Table** with Enter. Press Esc to return to the
-showcase. The `--data-table` shortcut opens the same preview directly.
-Choose **Data display → Kbd** for [keyboard labels](examples/shadcn-parity/README.md#kbd-recipe)
-or use `--kbd`.
+Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe)
+or [**Item**](examples/shadcn-parity/README.md#item-recipe) and press Enter.
+Press Esc to return to the showcase. Each preview also has a shortcut.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --kbd
+cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --field
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table** or **Components → Kbd** in the [web showcase](examples/web-showcase/README.md).
+Choose **Components → Data Table**, **Kbd**, [**Item**](examples/web-showcase/README.md#item)
+or [**Field**](examples/web-showcase/README.md#field) in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase

@@ -47,6 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
+mod item;
 mod menubar;
 mod progress;
 mod windowed;
@@ -444,6 +445,7 @@ fn render_node(
                 {
                     "li"
                 }
+                _ if node.class.raw().starts_with("mikui-item-title ") => "div",
                 _ if t.variant == TextVariant::Label => "label",
                 _ => "p",
             };
@@ -868,7 +870,7 @@ fn render_node(
             }
         }
     }
-    if apply_generic_aria {
+    if !item::project(tree, node, &element)? && apply_generic_aria {
         apply_aria_attributes(tree, &element, node)?;
     }
     if let Some(slot) = tree.field_slot(node.id) {

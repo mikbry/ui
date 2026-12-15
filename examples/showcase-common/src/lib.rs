@@ -5,6 +5,7 @@ mod combobox;
 pub mod data_table;
 mod field;
 pub use field::field_example;
+pub mod item;
 pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;

@@ -10,6 +10,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--combobox` | Search and select a framework |
 | `--data-table` | Filter, sort and select payments |
 | `--field` | Edit the [Profile form](../shadcn-parity/README.md#field-recipe), also available in the **Field** card |
+| `--item` | Browse [project files](../shadcn-parity/README.md#item-recipe) and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
@@ -49,12 +50,14 @@ The popup temporarily covers adjacent rows and leaves the focus order intact.
 
 ## Terminal checks
 
-To check the grouped catalogue and all eight selectors on a Unix host, run
+To check the grouped catalogue and all selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
+python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/field_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase

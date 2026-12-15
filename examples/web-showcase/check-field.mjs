@@ -41,7 +41,7 @@ export async function checkField({ evaluate, send, origin }) {
     if (!direct) {
       await evaluate(`entry.closest('.mikui-navigation-item').querySelector('button').focus()`);
       await key('Enter', 13);
-      for (let i = 0; i < 4; i++) await key('Tab', 9);
+      for (let i = 0; i < 5; i++) await key('Tab', 9);
       assert(await evaluate('document.activeElement === entry'));
       await key('Enter', 13);
       assert(await evaluate('location.hash === entry.hash && document.activeElement === host'));

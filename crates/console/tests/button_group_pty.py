@@ -10,7 +10,7 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 51, "[ Data Table ]", "[ Kbd ]", "Profile", "Language")
+    session.resize(100, 51, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "Profile", "Language")
     down = b"\x1b[B"
     # Tab leaves the Menubar for Data Table. Page down into the rest of Profile.
     os.write(session.master, down + b"\t\x1b[6~")

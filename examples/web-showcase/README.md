@@ -39,6 +39,17 @@ the keycaps. After building, run the keyboard and geometry check at 360 and
 node examples/dialog-dom/check.mjs --kbd
 ```
 
+## Item
+
+Choose **Components → Item** and press Tab to reach **Open**. The
+[shared recipe](../shadcn-parity/README.md#item-recipe) displays the
+last action and a running count. After building the showcase, check
+keyboard and pointer input, list semantics and responsive layout in Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --item
+```
+
 ## Field
 
 Choose **Components → Field** or visit `#field-preview`. Click a label
