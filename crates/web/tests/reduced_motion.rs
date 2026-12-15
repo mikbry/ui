@@ -680,3 +680,83 @@ fn assert_shared_preference_controls_transitions(doc: &Document) {
     wrapper.remove();
     style.remove();
 }
+
+#[wasm_bindgen_test]
+async fn spinner_is_a_named_status_with_motion_only_while_visible() {
+    use mikui_core::components::Spinner;
+    let doc = document();
+    let style = doc.create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    doc.head().unwrap().append_child(&style).unwrap();
+    let (tree, _) = Mikui::new()
+        .child(Spinner::new())
+        .child(Spinner::new().label("Saving changes").class("hidden"))
+        .into_parts();
+    let owner = Rc::new(RefCell::new(tree));
+    let wrapper = render_tree(
+        &owner.borrow(),
+        &doc,
+        &WebRendererRegistry::with_defaults(),
+        "",
+        &owner,
+    )
+    .unwrap();
+    wrapper
+        .set_attribute("style", "color: rgb(25, 50, 90)")
+        .unwrap();
+    doc.body().unwrap().append_child(&wrapper).unwrap();
+    let icon = wrapper.query_selector("svg[role=status]").unwrap().unwrap();
+    let hidden = wrapper.query_selector("svg.hidden").unwrap().unwrap();
+    let arc = icon.query_selector("path").unwrap().unwrap();
+    assert_eq!(icon.get_attribute("aria-label").as_deref(), Some("Loading"));
+    assert_eq!(
+        hidden.get_attribute("aria-label").as_deref(),
+        Some("Saving changes")
+    );
+    assert!(!icon.has_attribute("tabindex"));
+    assert_eq!(icon.get_attribute("focusable").as_deref(), Some("false"));
+    assert_eq!(icon.get_bounding_client_rect().width(), 16.0);
+    assert_eq!(icon.get_bounding_client_rect().height(), 16.0);
+    assert_eq!(computed(&arc, "stroke"), "rgb(25, 50, 90)");
+    assert_eq!(
+        transition_count(&hidden.query_selector("path").unwrap().unwrap()),
+        0
+    );
+    let system_reduced = web_sys::window()
+        .unwrap()
+        .match_media("(prefers-reduced-motion: reduce)")
+        .unwrap()
+        .unwrap()
+        .matches();
+    if system_reduced {
+        assert_eq!(transition_count(&arc), 0);
+    } else {
+        assert_eq!(computed(&arc, "animation-duration"), "1s");
+        assert_eq!(computed(&arc, "animation-timing-function"), "linear");
+        assert_eq!(computed(&arc, "animation-iteration-count"), "infinite");
+        assert_eq!(transition_count(&arc), 1);
+        // The first browser frames can share a timestamp during startup.
+        let before = computed(&arc, "transform");
+        for _ in 0..10 {
+            wait_for_layout().await;
+            if computed(&arc, "transform") != before {
+                break;
+            }
+        }
+        assert_ne!(before, computed(&arc, "transform"));
+    }
+    set_reduced_motion(true);
+    assert_eq!(transition_count(&arc), 0);
+    assert_eq!(computed(&arc, "transform"), "none");
+    assert_eq!(icon.get_bounding_client_rect().width(), 16.0);
+    set_reduced_motion(false);
+    assert_eq!(transition_count(&arc), u32::from(!system_reduced));
+    wrapper.set_attribute("hidden", "").unwrap();
+    assert_eq!(transition_count(&arc), 0);
+    wrapper.remove_attribute("hidden").unwrap();
+    assert_eq!(transition_count(&arc), u32::from(!system_reduced));
+    wrapper.remove();
+    wait_for_layout().await;
+    assert_eq!(transition_count(&arc), 0);
+    style.remove();
+}

@@ -420,6 +420,7 @@ fn resolve_aria_attributes(
         // content is already exposed as text to assistive tech; an
         // explicit `role="text"` is non-standard ARIA.
         AccessRole::StaticText => None,
+        AccessRole::Status => Some("status"),
         AccessRole::Button => Some("button"),
         AccessRole::Checkbox(_) => Some("checkbox"),
         AccessRole::ProgressBar => Some("progressbar"),
