@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,4 +88,27 @@ test('invalid scenario flag values exit 2', () => {
   assert.equal(run('--component', 'input-group', '--group-width', 'abc').status, 2);
   assert.equal(run('--component', 'input-group', '--group-width', '0').status, 2);
   assert.equal(run('--component', 'input-group', '--direction', 'up').status, 2);
+});
+
+// #276: a failed invocation must not leave an earlier passing report at the report path (no Chrome needed).
+test('a run that fails before measuring replaces an older report with an incomplete marker and keeps the old one aside', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-stale-'));
+  try {
+    const path = join(dir, 'result.json');
+    writeFileSync(path, JSON.stringify({ schema: 'mikui-parity-result/1', summary: { measured: 5, gap: 0 }, results: [{ status: 'pass' }] }));
+    const r = spawnSync(process.execPath, [script, '--component', 'input-group', '--direction', 'rtl', '--group-width', '160', '--report', path], {
+      encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' },
+    });
+    assert.notEqual(r.status, 0);
+    const marker = JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(marker.run.outcome, 'incomplete');
+    assert.equal(marker.summary.measured, 0);
+    assert.deepEqual(marker.results, []);
+    assert.match(marker.command, /--component input-group --direction rtl --group-width 160 --report /);
+    const kept = readdirSync(dir).filter((n) => n.startsWith('result.json.superseded-'));
+    assert.equal(kept.length, 1);
+    assert.equal(JSON.parse(readFileSync(join(dir, kept[0]), 'utf8')).summary.measured, 5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

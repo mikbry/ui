@@ -467,8 +467,8 @@ export const CANDIDATE_PRODUCTION_TREES = {
 const OUTLINE_SCOPE = {
   outlineStyle: { mikui: ['solid'], shadcn: ['none'] },
   outlineWidth: { mikui: ['2px'], shadcn: ['3px'] },
-  outlineColor: { mikui: ['rgba(0, 0, 0, 0)'], shadcn: ['oklab(0.708 0 0 / 0.5)', 'oklab(0.556 0 0 / 0.5)'] },
+  outlineColor: { mikui: ['rgba(0, 0, 0, 0)'], shadcn: { light: ['oklab(0.708 0 0 / 0.5)'], dark: ['oklab(0.556 0 0 / 0.5)'] } },
 };
 export const KNOWN_GAP_VALUE_SCOPES = Object.fromEntries(
-  CANDIDATE_DEPENDENT_GAPS.map((key) => [key, OUTLINE_SCOPE[key.split('/')[1]]]),
+  CANDIDATE_DEPENDENT_GAPS.map((key) => [key, { ...OUTLINE_SCOPE[key.split('/')[1]], requiresCandidate: true }]),
 );

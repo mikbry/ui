@@ -22,7 +22,7 @@ import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildScenarios, comboKey, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildScenarios, comboKey, commandLine, deriveUnverified, incompleteResult, isStampedCandidate, supersede, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES, KNOWN_GAP_VALUE_SCOPES } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, sha256 } from './provenance.mjs';
 
@@ -259,6 +259,13 @@ function extractReport(dom, name, id = 'computed-report') {
 }
 
 try {
+  const actualCommand = commandLine({ component: componentFilter, reportPath: reportPath ?? null, outDir, themeArg, directions: directionArgs, groupWidths });
+  if (reportPath) {
+    // An earlier report at this path is kept aside (history), and the path
+    // holds an explicit incomplete marker until this run finishes.
+    supersede(reportPath);
+    await writeFile(reportPath, JSON.stringify(incompleteResult({ component: componentFilter, command: actualCommand }), null, 2));
+  }
   const chrome = chromeBinary();
   execFileSync(chrome, ['--version']);
 
@@ -371,6 +378,7 @@ try {
     defaultGaps: knownGaps,
     optionalKeys: new Set([...OPTIONAL_HERE, ...candidateOptionalKeys(candidate, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES)]),
     valueScopes: KNOWN_GAP_VALUE_SCOPES,
+    scopeContext: { candidate: isStampedCandidate(candidate, CANDIDATE_PRODUCTION_TREES) },
     staleCheck,
   });
   if (known.length > 0) {
@@ -407,12 +415,13 @@ try {
   if (reportPath) {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
-      scenarios, themes: measuredThemes, valueScopes: KNOWN_GAP_VALUE_SCOPES, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
+      scenarios, themes: measuredThemes, valueScopes: KNOWN_GAP_VALUE_SCOPES, scopeContext: { candidate: isStampedCandidate(candidate, CANDIDATE_PRODUCTION_TREES) },
+      run: { outcome: unknown.length > 0 ? 'new-mismatches' : staleKeys.length > 0 ? 'stale-known-gaps' : 'clean', exitCode: unknown.length > 0 || staleKeys.length > 0 ? 1 : 0, newMismatches: unknown.length, staleKeys, staleChecked: staleCheck, component: componentFilter }, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
-      unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED,
+      unverified: deriveUnverified(componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED, { scenarios, measuredThemes, allThemes: themes }),
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
       candidate,
-      command: `node examples/shadcn-parity/compare-computed-styles.mjs${componentFilter ? ` --component ${componentFilter}` : ''} --report <path>`,
+      command: actualCommand,
     });
     await writeFile(reportPath, JSON.stringify(result, null, 2));
     console.log(`\nWrote ${result.results.length} measured rows (${result.summary.gap} gap, ${result.summary.unverified} unverified) to ${reportPath}`);
@@ -428,7 +437,7 @@ try {
       // here before writing, so a reused directory cannot mix old and new PNGs.
       for (const name of readdirSync(outDir)) {
         if (name === `${componentFilter}-captures.json` || (name.startsWith(`${componentFilter}-`) && name.endsWith('.png'))) {
-          rmSync(join(outDir, name), { force: true });
+          supersede(join(outDir, name), join(outDir, 'superseded'));
         }
       }
       const captureThemes = themeArg === 'light' || themeArg === 'dark' ? [themeArg] : themes;

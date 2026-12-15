@@ -426,11 +426,12 @@
           'focus target focus-ring (box-shadow/border-color/outline) changed from its unfocused baseline (focus-ring recipe actually fired)',
         );
 
+        // Fonts must be ready before any style or bounds are read (text advance moves boxes).
+        await document.fonts.ready;
         document.getElementById('scenario-report').textContent = JSON.stringify(parityTargets.applyScenario(params));
         const report = captureReport('shadcn', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
         document.getElementById('bounds-report').textContent = JSON.stringify(parityTargets.captureBounds('shadcn'));
-        await document.fonts.ready;
         document.getElementById('font-report').textContent = JSON.stringify(parityTargets.captureFonts());
 
         // See mikui.html's matching comment: assert against the actual

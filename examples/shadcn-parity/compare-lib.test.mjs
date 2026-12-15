@@ -782,27 +782,39 @@ test('malformed font observations give a structured problem, never a throw', () 
   assert.match(checkShotReport({ viewport: 5, group: 'x', direction: null, placement: [], focus: 3, fonts: 7 }, pair).join(), /./);
 });
 
-test('the six forced-colors gaps are known only at their measured values', () => {
+test('the six forced-colors gaps are known only at their measured values, theme and stamped candidate', () => {
   const key = 'input-group-textarea-control/outlineStyle';
-  const finding = (mikui, shadcn) => ({ target: 'input-group-textarea-control', property: 'outlineStyle', mikui, shadcn });
-  assert.equal(inValueScope(key, finding('solid', 'none'), VS), true);
-  assert.equal(inValueScope(key, finding('dashed', 'none'), VS), false);
-  const known = { [key]: KG[key] };
-  const ok = partitionFindings([finding('solid', 'none')], known, new Set(), VS);
-  assert.deepEqual([ok.known.length, ok.unknown.length, ok.staleKeys.length], [1, 0, 0]);
-  const regression = partitionFindings([finding('dashed', 'none')], known, new Set(), VS);
-  assert.deepEqual([regression.known.length, regression.unknown.length], [0, 1]);
-  // The same key stays visible on a stamped candidate when the rows vanish, and optional keys never hide a changed value.
-  const optional = partitionFindings([finding('dashed', 'none')], known, new Set([key]), VS);
-  assert.equal(optional.unknown.length, 1);
-  // Other known gaps keep their unscoped behaviour.
-  assert.equal(inValueScope('badge/width', { mikui: '1', shadcn: '2' }, VS), true);
-  // Result rows agree: an out-of-scope value is a gap that is not `known`.
+  const colorKey = 'input-group-textarea-control/outlineColor';
+  const f = (property, mikui, shadcn, theme = 'light') => ({ target: 'input-group-textarea-control', property, mikui, shadcn, theme });
+  const yes = { candidate: true };
+  assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS, yes), true);
+  assert.equal(inValueScope(key, f('outlineStyle', 'dashed', 'none'), VS, yes), false);
+  // Same values on an unidentified tree (no ctx or candidate false) are not blessed.
+  assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS), false);
+  assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS, { candidate: false }), false);
+  // Theme: the light row may not accept the dark reference colour, and vice versa.
+  const light = 'oklab(0.708 0 0 / 0.5)';
+  const dark = 'oklab(0.556 0 0 / 0.5)';
+  const clear = 'rgba(0, 0, 0, 0)';
+  assert.equal(inValueScope(colorKey, f('outlineColor', clear, light, 'light'), VS, yes), true);
+  assert.equal(inValueScope(colorKey, f('outlineColor', clear, dark, 'light'), VS, yes), false);
+  assert.equal(inValueScope(colorKey, f('outlineColor', clear, dark, 'dark'), VS, yes), true);
+  assert.equal(inValueScope(colorKey, f('outlineColor', clear, light, 'dark'), VS, yes), false);
+  assert.equal(inValueScope(colorKey, { ...f('outlineColor', clear, light), theme: undefined }, VS, yes), false);
+  // partitionFindings classifies from the combo's theme and the candidate context.
+  const known = { [colorKey]: KG[colorKey] };
+  const row = (combo, shadcn) => ({ combo, target: 'input-group-textarea-control', property: 'outlineColor', mikui: clear, shadcn });
+  const part = (findings, ctx) => partitionFindings(findings, known, new Set(), VS, ctx);
+  assert.equal(part([row('light-desktop-input-group', light)], yes).known.length, 1);
+  assert.equal(part([row('light-desktop-input-group', dark)], yes).unknown.length, 1);
+  assert.equal(part([row('light-desktop-input-group', light)], { candidate: false }).unknown.length, 1);
+  // Result rows agree with the CLI classification.
   const t = [{ name: 'input-group-textarea-control', component: 'input-group', mikui: '.x', shadcn: '.y' }];
-  const rep = (a, b) => ({ mikui: { 'input-group-textarea-control': { outlineStyle: a } }, shadcn: { 'input-group-textarea-control': { outlineStyle: b } } });
-  const res = (a, b) => buildResult({ valueScopes: VS, knownGaps: known, reports: { 'light-desktop-button': rep(a, b) }, bounds: {}, targets: t, properties: ['outlineStyle'], boundsFields: [], unverified: [], reference: {}, command: 'c' }).results[0];
-  assert.equal(res('solid', 'none').known, true);
-  assert.equal(res('dashed', 'none').known, false);
+  const res = (combo, a, b, scopeContext) => buildResult({ scopeContext, valueScopes: VS, knownGaps: known, reports: { [combo]: { mikui: { 'input-group-textarea-control': { outlineColor: a } }, shadcn: { 'input-group-textarea-control': { outlineColor: b } } } }, bounds: {}, targets: t, properties: ['outlineColor'], boundsFields: [], unverified: [], reference: {}, command: 'c' }).results[0];
+  assert.equal(res('light-desktop-button', clear, light, yes).known, true);
+  assert.equal(res('light-desktop-button', clear, dark, yes).known, false);
+  assert.equal(res('light-desktop-button', clear, light, { candidate: false }).known, false);
+  assert.equal(partitionFindings([], known, new Set(), VS, yes).staleKeys.length, 1);
 });
 
 // #276: requested direction / group-width scenarios for the measured (computed + bounds) comparison.
@@ -871,4 +883,114 @@ test('result rows carry the requested scenario and only default rows use the leg
   assert.equal(by.rtl.known, false);
   assert.deepEqual(res.scenarios.map((s) => s.id), ['ltr-gw160', 'rtl-gw160']);
   assert.ok(res.scenarios.every((s) => /never reused/.test(s.knownGaps)));
+});
+
+// #276 round 4 (Sol on 8483da17): typed served arrays, strict PNG formats, selected-target fonts,
+// recorded run outcome, and no stale output after a failed invocation.
+import { servedProblem, commandLine, deriveUnverified, incompleteResult, supersede, FACE_STATUSES, evidenceStatus as evStatus } from './compare-lib.mjs';
+import { mkdtempSync, writeFileSync as wf, readFileSync, readdirSync, existsSync as ex, rmSync as rm } from 'node:fs';
+import { tmpdir as td } from 'node:os';
+import { join as j } from 'node:path';
+
+test('a malformed served record never verifies and never throws', () => {
+  for (const served of [{ checked: true }, { checked: true, mismatched: [{}], notServed: [{}] }, { checked: true, mismatched: 'x', notServed: [] }, { checked: true, mismatched: [], notServed: 'y' }, { checked: true, mismatched: [1], notServed: [] }, { checked: 'true', mismatched: [], notServed: [] }, { checked: true, mismatched: ['a'], notServed: [] }, null, undefined, 7]) {
+    assert.ok(servedProblem(served), JSON.stringify(served));
+    const c = { ...cand('s1', 'b1'), served };
+    const v = verify(mkManifest(c), disk(), cand('s1', 'b1'));
+    assert.notEqual(v.status, 'verified', JSON.stringify(served));
+    assert.ok(v.problems.some((p) => /^served-/.test(p.code)));
+    assert.equal(verifyCaptureManifest(mkManifest(c), { digestOf: disk(), current: cand('s1', 'b1') }).ok, false);
+  }
+  assert.equal(servedProblem({ checked: true, mismatched: [], notServed: [] }), null);
+  // The runtime side is typed too: a malformed record is unknown evidence, not a TypeError.
+  assert.equal(evStatus({ stamp: stampOf('s1', 'b1'), source: src('s1'), bundle: bun('b1'), served: { mismatched: 'x' } }).evidence, 'unknown');
+});
+
+test('decodePng rejects unsupported PNG formats even with valid CRCs', () => {
+  const png = (mutate, raw = Buffer.concat([Buffer.from([0]), Buffer.alloc(4, 255)])) => {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(1, 0);
+    ihdr.writeUInt32BE(1, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    mutate(ihdr);
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+  };
+  assert.equal(decodePng(png(() => {})).ok, true);
+  const bad = (name, buf, re) => { const r = decodePng(buf); assert.equal(r.ok, false, name); assert.match(r.reason, re, name); };
+  bad('color type 7', png((h) => { h[9] = 7; }, Buffer.from([0, 0])), /illegal PNG color type 7/);
+  bad('depth 3', png((h) => { h[8] = 3; }), /illegal bit depth 3/);
+  bad('rgb depth 4', png((h) => { h[9] = 2; h[8] = 4; }), /illegal bit depth 4/);
+  bad('compression', png((h) => { h[10] = 1; }), /compression method 1/);
+  bad('filter method', png((h) => { h[11] = 1; }), /filter method 1/);
+  bad('interlace 2', png((h) => { h[12] = 2; }), /interlace method 2/);
+  bad('palette without PLTE', png((h) => { h[9] = 3; h[8] = 8; }, Buffer.from([0, 0])), /without PLTE/);
+  bad('extra data', png(() => {}, Buffer.concat([Buffer.from([0]), Buffer.alloc(4, 255), Buffer.from([0])])), /length does not match/);
+  // A valid 1-bit grayscale and an Adam7 image both decode with exact lengths.
+  assert.equal(decodePng(png((h) => { h[9] = 0; h[8] = 1; }, Buffer.from([0, 0]))).ok, true);
+  assert.equal(decodePng(png((h) => { h[12] = 1; }, Buffer.concat([Buffer.from([0]), Buffer.alloc(4, 255)]))).ok, true);
+  assert.equal(decodePng(png((h) => { h[12] = 1; }, Buffer.concat([Buffer.from([5]), Buffer.alloc(4, 255)]))).ok, false);
+});
+
+test('font summary follows the selected targets and rejects unknown face statuses', () => {
+  const rep = (target, family) => ({ mikui: { [target]: { fontFamily: family } }, shadcn: { [target]: { fontFamily: family } } });
+  const lato = 'Lato, sans-serif';
+  const faces = (status) => ({ override: lato, faces: [{ family: 'Lato', weight: '400', status }] });
+  const fr = (status) => ({ mikui: faces(status), shadcn: faces(status) });
+  const sel = [{ name: 'editor' }];
+  // A Lato card alongside a system-ui editor: the selected editor decides, not the first target.
+  const mixed = { c: { mikui: { card: { fontFamily: lato }, editor: { fontFamily: 'system-ui' } }, shadcn: { card: { fontFamily: lato }, editor: { fontFamily: 'system-ui' } } } };
+  assert.equal(fontBlock(mixed, { c: fr('loaded') }, sel).mikui.normalized, false);
+  assert.equal(fontBlock(mixed, { c: fr('loaded') }, [{ name: 'card' }]).mikui.normalized, true);
+  // Scenarios that disagree on the selected family are reported as mixed and not normalized.
+  const two = { a: rep('editor', lato), 'b@rtl': rep('editor', 'system-ui') };
+  const b = fontBlock(two, { a: fr('loaded'), 'b@rtl': fr('loaded') }, sel).mikui;
+  assert.deepEqual([b.mixed, b.normalized], [true, false]);
+  // Every observation must be loaded and well-typed.
+  assert.equal(fontBlock({ a: rep('editor', lato) }, { a: fr('loaded'), b: fr('loading') }, sel).mikui.normalized, false);
+  const weird = fontBlock({ a: rep('editor', lato) }, { a: fr('bogus') }, sel).mikui;
+  assert.deepEqual([weird.normalized, weird.loadStatus.invalid], [false, true]);
+  assert.ok(!FACE_STATUSES.includes('bogus'));
+  assert.equal(fontBlock({ a: rep('editor', lato) }, { a: { faces: [null] } }, sel).mikui.normalized, false);
+});
+
+test('the result records the actual command, outcome, stale keys and derives RTL coverage from measurement', () => {
+  assert.equal(commandLine({ component: 'input-group', reportPath: 'r.json', themeArg: 'light', directions: ['rtl', 'rtl'], groupWidths: [160, 240], outDir: 'o' }), 'node examples/shadcn-parity/compare-computed-styles.mjs --component input-group --theme light --direction rtl --group-width 160 --group-width 240 --out-dir o --report r.json');
+  assert.equal(commandLine({ reportPath: 'r.json' }), 'node examples/shadcn-parity/compare-computed-styles.mjs --report r.json');
+  const entries = [{ component: 'input-group', backend: 'dom', state: 'rtl', reason: 'x' }, { component: 'button', backend: 'dom', state: 'rtl', reason: 'y' }, { component: 'input-group', backend: 'native-wgpu', state: 'all', reason: 'z' }];
+  const both = ['light', 'dark'];
+  const only = (sc, mt) => deriveUnverified(entries, { scenarios: sc, measuredThemes: mt, allThemes: both }).map((u) => `${u.component}/${u.backend}/${u.state}`);
+  assert.deepEqual(only(buildScenarios(['rtl'], []), both), ['button/dom/rtl', 'input-group/native-wgpu/all']);
+  assert.deepEqual(only(buildScenarios(), both), ['input-group/dom/rtl', 'button/dom/rtl', 'input-group/native-wgpu/all']);
+  const partial = deriveUnverified(entries, { scenarios: buildScenarios(['rtl'], []), measuredThemes: ['light'], allThemes: both });
+  assert.match(partial[0].reason, /only in the light theme/);
+  const res = buildResult({ run: { outcome: 'stale-known-gaps', exitCode: 1, newMismatches: 0, staleKeys: ['a/b'] }, scenarios: buildScenarios(['rtl'], []), knownGaps: {}, reports: {}, bounds: {}, targets: [], properties: [], boundsFields: [], unverified: [], reference: {}, command: 'node x --direction rtl' });
+  assert.deepEqual([res.run.outcome, res.run.exitCode, res.run.staleKeys], ['stale-known-gaps', 1, ['a/b']]);
+  assert.match(res.command, /--direction rtl/);
+});
+
+test('a failed invocation leaves an explicit incomplete marker, and older output is moved aside, not left passing', () => {
+  const dir = mkdtempSync(j(td(), 'parity-run-'));
+  try {
+    const report = j(dir, 'result.json');
+    wf(report, JSON.stringify({ schema: 'mikui-parity-result/1', summary: { measured: 9, gap: 0 }, results: [{ status: 'pass' }] }));
+    const moved = supersede(report);
+    assert.ok(moved && /result\.json\.superseded-/.test(moved));
+    assert.equal(ex(report), false);
+    assert.equal(JSON.parse(readFileSync(moved, 'utf8')).summary.measured, 9, 'history preserved');
+    const marker = incompleteResult({ component: 'input-group', command: 'node x' });
+    assert.deepEqual([marker.run.outcome, marker.run.exitCode, marker.summary.measured, marker.results.length, marker.candidate], ['incomplete', null, 0, 0, null]);
+    // A second supersede never overwrites the first.
+    wf(report, '{}');
+    const again = supersede(report);
+    assert.notEqual(again, moved);
+    assert.equal(readdirSync(dir).filter((n) => n.includes('superseded')).length, 2);
+    assert.equal(supersede(j(dir, 'missing.json')), null);
+    // Captures move into a sibling directory.
+    wf(j(dir, 'a.png'), 'x');
+    const into = supersede(j(dir, 'a.png'), j(dir, 'superseded'));
+    assert.ok(ex(into) && !ex(j(dir, 'a.png')));
+  } finally {
+    rm(dir, { recursive: true, force: true });
+  }
 });

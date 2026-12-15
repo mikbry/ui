@@ -966,6 +966,24 @@ the request or the run fails. Without flags nothing changes: legacy combo keys
 RTL or a capped width: those findings are NEW until a per-scenario gap map names
 them. Other components or the full matrix with these flags exit 2.
 
+Round 4 (Sol, 8483da17): `servedProblem` is the one typed judge of a served-byte
+record (completed, both lists arrays of strings, both empty); a malformed
+record is a structured problem, never a throw or `verified`. `decodePng` also
+rejects illegal colour type/bit depth, compression, filter and interlace
+methods, a palette image without PLTE, and checks Adam7 scanline lengths. The
+forced-colors gaps need a clean stamped candidate tree and the reference colour
+of the row's own theme, in the CLI and in the JSON rows alike. The font block
+summarizes the selected targets across every measured combo/scenario, needs
+every pane's faces well-typed and loaded, and both pages await
+`document.fonts.ready` before reading styles or bounds. The result records
+`run` (outcome, exit code, new mismatches, stale keys), the actual command
+line, and drops the DOM RTL `unverified` entry only when an RTL scenario was
+measured in every theme. An invocation moves an earlier report aside
+(`<report>.superseded-<mtime>`, captures into `<out-dir>/superseded/`) and
+writes an explicit `incomplete` marker first, so a crash cannot leave an older
+passing report; give each run a fresh `--report`/`--out-dir` id to keep runs
+side by side.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build

@@ -1,4 +1,6 @@
 import { inflateSync } from 'node:zlib';
+import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 // #406: pure comparison logic for compare-computed-styles.mjs, split out so
 // it's testable with `node --test` and no browser/Chrome — see
 // compare-computed-styles.test.mjs.
@@ -196,22 +198,34 @@ export function buildCases(reports, targets, properties) {
  */
 /**
  * #276: a value scope narrows a known gap to what was measured: the finding
- * is known only if its mikui value is in `mikui` and its shadcn value in
- * `shadcn`. Keys without a scope accept any value (the older behaviour).
+ * is known only if its mikui value is in `mikui` and its shadcn value is in
+ * `shadcn` (an array, or `{ light: [...], dark: [...] }` for the finding's
+ * theme). `requiresCandidate` scopes also need a stamped candidate
+ * (`ctx.candidate`). Keys without a scope accept any value.
  */
-export function inValueScope(key, finding, valueScopes) {
+export function inValueScope(key, finding, valueScopes, ctx = {}) {
   const scope = valueScopes?.[key];
   if (!scope) return true;
-  return scope.mikui.includes(finding.mikui) && scope.shadcn.includes(finding.shadcn);
+  if (scope.requiresCandidate && ctx.candidate !== true) return false;
+  const shadcn = Array.isArray(scope.shadcn) ? scope.shadcn : scope.shadcn?.[finding.theme];
+  if (!Array.isArray(shadcn)) return false;
+  return scope.mikui.includes(finding.mikui) && shadcn.includes(finding.shadcn);
 }
 
-export function partitionFindings(findings, knownGaps, optionalKeys = new Set(), valueScopes = {}) {
+/** Is this candidate a clean, explicitly listed Input Group production tree? */
+export function isStampedCandidate(candidate, candidateTrees) {
+  const production = candidate?.source?.production;
+  return Boolean(production && production.dirty === false && typeof production.tree === 'string' && Object.hasOwn(candidateTrees ?? {}, production.tree));
+}
+
+export function partitionFindings(findings, knownGaps, optionalKeys = new Set(), valueScopes = {}, ctx = {}) {
   const known = [];
   const unknown = [];
   const seenKeys = new Set();
   for (const finding of findings) {
     const key = `${finding.target}/${finding.property}`;
-    if (Object.hasOwn(knownGaps, key) && inValueScope(key, finding, valueScopes)) {
+    const theme = finding.theme ?? (finding.combo ? parseCombo(finding.combo).theme : undefined);
+    if (Object.hasOwn(knownGaps, key) && inValueScope(key, { ...finding, theme }, valueScopes, ctx)) {
       seenKeys.add(key);
       known.push(finding);
     } else {
@@ -360,14 +374,14 @@ export function knownGapsFor(scenario, defaultGaps, scenarioGaps = {}) {
  * narrow results. Stale entries are only meaningful for the default scenario
  * and only when it ran in every theme (`staleCheck`).
  */
-export function partitionByScenario(findings, { scenarios, defaultGaps, scenarioGaps = {}, optionalKeys = new Set(), valueScopes = {}, staleCheck = true }) {
+export function partitionByScenario(findings, { scenarios, defaultGaps, scenarioGaps = {}, optionalKeys = new Set(), valueScopes = {}, scopeContext = {}, staleCheck = true }) {
   const known = [];
   const unknown = [];
   let staleKeys = [];
   for (const sc of scenarios) {
     const mine = findings.filter((f) => parseCombo(f.combo).scenario.id === sc.id);
     const gaps = knownGapsFor(sc, defaultGaps, scenarioGaps);
-    const part = partitionFindings(mine, gaps, optionalKeys, valueScopes);
+    const part = partitionFindings(mine, gaps, optionalKeys, valueScopes, scopeContext);
     known.push(...part.known);
     unknown.push(...part.unknown);
     if (sc.id === 'default' && staleCheck) staleKeys = part.staleKeys;
@@ -399,8 +413,8 @@ export function stateOf(target, focusMode) {
  * `unverified`, never omitted. Raw per-combo captures stay out of this
  * file; it is a summary meant for CI artifacts and the Catalogue app.
  */
-export function buildResult({ scenarioKnownGaps = {}, scenarios = null, themes = null, valueScopes = {}, reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
-  const font = fontBlock(reports, fontReports);
+export function buildResult({ run = null, scopeContext = {}, scenarioKnownGaps = {}, scenarios = null, themes = null, valueScopes = {}, reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
+  const font = fontBlock(reports, fontReports, targets);
   const rows = [];
   // A target that selects the very same nodes as an always-present one (the
   // focus ring on the first group) would otherwise emit identical idle rows
@@ -427,7 +441,7 @@ export function buildResult({ scenarioKnownGaps = {}, scenarios = null, themes =
       mikui,
       shadcn,
       status: pass ? 'pass' : 'gap',
-      ...(pass ? {} : { known: Object.hasOwn(gaps, key) && inValueScope(key, { mikui, shadcn }, valueScopes) }),
+      ...(pass ? {} : { known: Object.hasOwn(gaps, key) && inValueScope(key, { mikui, shadcn, theme }, valueScopes, scopeContext) }),
     });
   };
   for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
@@ -456,6 +470,7 @@ export function buildResult({ scenarioKnownGaps = {}, scenarios = null, themes =
     // The styles and bounds are measured in this one scenario only; paired
     // screenshots at other group widths or directions have no measured rows.
     scenario: { direction: 'ltr', groupWidth: 'default', note: 'the legacy default scenario; see `scenarios` for what this run measured' },
+    run,
     scenarios: (scenarios ?? [scenarioOf()]).map((sc) => ({ id: sc.id, direction: sc.direction, groupWidth: sc.groupWidth, knownGaps: sc.id === 'default' ? 'known-gaps.mjs' : 'none (default/LTR gaps are never reused)' })),
     themes: themes ?? ['light', 'dark'],
     summary: {
@@ -648,6 +663,9 @@ export function evidenceStatus({ stamp, source, bundle, tooling = null, served =
   if (tooling && (!tooling.complete || stamp.tooling?.digest !== tooling.digest)) {
     return { evidence: tooling.complete ? 'stale' : 'unknown', reason: tooling.complete ? 'the Tailwind install or shadcn source CSS differs from the one that built the bundle' : 'the Tailwind install could not be identified' };
   }
+  if (served && servedProblem({ checked: true, ...served })?.code === 'served-bytes-unclean' && !(Array.isArray(served.mismatched) && Array.isArray(served.notServed))) {
+    return { evidence: 'unknown', reason: 'the served-byte record is malformed' };
+  }
   if (served && (served.mismatched.length || served.notServed.length)) {
     return {
       evidence: served.mismatched.length ? 'stale' : 'unknown',
@@ -659,6 +677,28 @@ export function evidenceStatus({ stamp, source, bundle, tooling = null, served =
   }
   return { evidence: 'current', reason: null };
 }
+
+/**
+ * #276: the one place a recorded served-byte check is judged. Returns null
+ * only for a completed (`checked: true`), well-typed (both lists are arrays of
+ * strings) and empty record; otherwise `{ code, detail }`.
+ */
+export function servedProblem(served) {
+  if (!served || typeof served !== 'object' || served.checked !== true) {
+    return { code: 'served-not-checked', detail: 'the manifest does not record that the served bytes were compared with the hashed bundle' };
+  }
+  for (const field of ['mismatched', 'notServed']) {
+    const list = served[field];
+    if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) {
+      return { code: 'served-bytes-unclean', detail: `served.${field} is not an array of strings` };
+    }
+  }
+  if (served.mismatched.length || served.notServed.length) {
+    return { code: 'served-bytes-unclean', detail: `mismatched: ${served.mismatched.join(', ') || '-'}; not served: ${served.notServed.join(', ') || '-'}` };
+  }
+  return null;
+}
+
 
 /** The `candidate` block carried by every result and capture manifest. */
 export function buildCandidate({ source, bundle, stamp, tooling = null, served = null }) {
@@ -713,6 +753,8 @@ export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
       else if (actual !== recorded) problems.push(`${pair[side]}: contents changed since capture`);
     }
   }
+  const servedIssue = servedProblem(candidate.served);
+  if (servedIssue) problems.push(`${servedIssue.code}: ${servedIssue.detail}`);
   let evidence = candidate.evidence;
   if (current) {
     const sameBundle = current.bundle?.digest === candidate.bundle?.digest;
@@ -790,8 +832,8 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     if (expectedMissing) problems.push({ code: 'expected-identity-missing', detail: current?.reason ?? 'no expected source/bundle identity' });
     const moved = candidate && !expectedMissing && (candidate.source?.digest !== current.source?.digest || candidate.bundle?.digest !== current.bundle?.digest);
     if (moved) problems.push({ code: 'candidate-moved', detail: 'captured from a different source or served bundle than the current one' });
-    if (candidate?.served?.checked === true && ((candidate.served.mismatched?.length ?? 0) > 0 || (candidate.served.notServed?.length ?? 0) > 0)) problems.push({ code: 'served-bytes-unclean', detail: `mismatched: ${(candidate.served.mismatched ?? []).join(', ') || '-'}; not served: ${(candidate.served.notServed ?? []).join(', ') || '-'}` });
-    if (candidate && candidate.served?.checked !== true) problems.push({ code: 'served-not-checked', detail: 'the manifest does not record that the served bytes were compared with the hashed bundle' });
+    const servedIssue = candidate ? servedProblem(candidate.served) : null;
+    if (servedIssue) problems.push(servedIssue);
     if (candidate && candidate.evidence !== 'current') problems.push({ code: 'recorded-evidence-not-current', detail: `${candidate.evidence}: ${candidate.reason ?? ''}` });
     if (tampered) status = 'failed';
     else if (structural.length > 0 || unlisted.length > 0) status = 'unverified';
@@ -840,35 +882,47 @@ export function stillCurrent(stored, fresh) {
  * so a consumer can show "pinned default" only when both panes report
  * `normalized: false`. Unmeasured sides stay null (never assumed).
  */
-export function fontBlock(reports, fontReports = {}) {
-  const family = (side) => {
+export const FACE_STATUSES = ['unloaded', 'loading', 'loaded', 'error'];
+
+/** Lato load state from one page's `captureFonts()` report; `invalid` when malformed. */
+function latoState(info) {
+  if (!info || typeof info !== 'object' || !Array.isArray(info.faces)) return { invalid: true };
+  const ok = info.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && FACE_STATUSES.includes(x.status));
+  if (!ok) return { invalid: true };
+  const lato = info.faces.filter((x) => /Lato/i.test(x.family));
+  return { faces: lato, loaded: lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading') };
+}
+
+export function fontBlock(reports, fontReports = {}, targets = null) {
+  const names = targets ? new Set(targets.map((t) => t.name)) : null;
+  // The computed families of the selected targets in every measured combo and
+  // scenario (not just the first one found on the page).
+  const families = (side) => {
+    const found = new Set();
     for (const perSide of Object.values(reports)) {
-      for (const props of Object.values(perSide?.[side] ?? {})) {
-        if (typeof props?.fontFamily === 'string') return props.fontFamily;
+      for (const [name, props] of Object.entries(perSide?.[side] ?? {})) {
+        if (names && !names.has(name)) continue;
+        if (typeof props?.fontFamily === 'string') found.add(props.fontFamily);
       }
     }
-    return null;
-  };
-  const loadInfo = (side) => {
-    for (const perSide of Object.values(fontReports)) {
-      if (perSide?.[side]) return perSide[side];
-    }
-    return null;
+    return [...found];
   };
   const one = (side) => {
-    const f = family(side);
-    const info = loadInfo(side);
-    const lato = info ? info.faces.filter((x) => /Lato/i.test(x.family)) : null;
-    const loaded = lato === null ? null : lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading');
-    const declaresLato = f === null ? null : /\bLato\b/i.test(f);
+    const fams = families(side);
+    const infos = Object.values(fontReports).map((perSide) => perSide?.[side]).filter(Boolean);
+    const states = infos.map(latoState);
+    const invalid = states.some((x) => x.invalid);
+    const valid = states.filter((x) => !x.invalid);
+    const loaded = !infos.length || invalid ? null : valid.every((x) => x.loaded);
+    const declaresLato = fams.length ? fams.every((f) => /\bLato\b/i.test(f)) : null;
     return {
-      family: f,
-      // The fixture's explicit Lato override is declared (computed family
-      // names Lato) AND the Lato faces actually loaded.
-      override: info ? { variable: '--font-sans', value: info.override, declared: declaresLato } : null,
-      loadStatus: info ? { loaded, faces: lato } : null,
+      family: fams[0] ?? null,
+      families: fams,
+      mixed: fams.length > 1,
+      override: infos.length ? { variable: '--font-sans', value: infos[0].override ?? null, declared: declaresLato } : null,
+      loadStatus: infos.length ? { loaded, faces: valid[0]?.faces ?? null, invalid, observations: infos.length } : null,
       normalized: declaresLato === null ? null : declaresLato && loaded === true,
-      source: f === null ? 'not measured' : 'computed font-family and document.fonts load status of the pane',
+      source: fams.length ? 'computed font-family of the selected targets across every measured combo and document.fonts load status of each pane' : 'not measured',
     };
   };
   return { shadcn: one('shadcn'), mikui: one('mikui') };
@@ -997,6 +1051,8 @@ const crc32 = (bytes) => {
  * inflated scanline data length) and return its real dimensions. A zero-byte
  * file, plain text or a truncated/corrupt image is `{ ok: false }` with why.
  */
+const PNG_COLOR_DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+
 export function decodePng(bytes) {
   const fail = (reason) => ({ ok: false, width: null, height: null, reason });
   if (!bytes || bytes.length < 8 + 25 + 12) return fail('too short to be a PNG');
@@ -1005,6 +1061,7 @@ export function decodePng(bytes) {
   let offset = 8;
   let header = null;
   const idat = [];
+  let hasPalette = false;
   let ended = false;
   while (offset + 12 <= buf.length) {
     const length = buf.readUInt32BE(offset);
@@ -1015,8 +1072,9 @@ export function decodePng(bytes) {
     if (crc32(buf.subarray(offset + 4, end)) !== buf.readUInt32BE(end)) return fail(`chunk ${type} fails its CRC`);
     if (type === 'IHDR') {
       if (length !== 13) return fail('bad IHDR length');
-      header = { width: data.readUInt32BE(0), height: data.readUInt32BE(4), depth: data[8], color: data[9], interlace: data[12] };
-    } else if (type === 'IDAT') idat.push(data);
+      header = { width: data.readUInt32BE(0), height: data.readUInt32BE(4), depth: data[8], color: data[9], compression: data[10], filterMethod: data[11], interlace: data[12] };
+    } else if (type === 'PLTE') hasPalette = true;
+    else if (type === 'IDAT') idat.push(data);
     else if (type === 'IEND') {
       ended = true;
       break;
@@ -1032,14 +1090,31 @@ export function decodePng(bytes) {
   } catch (error) {
     return fail(`image data does not inflate: ${error.message}`);
   }
+  const depths = PNG_COLOR_DEPTHS[header.color];
+  if (!depths) return fail(`illegal PNG color type ${header.color}`);
+  if (!depths.includes(header.depth)) return fail(`illegal bit depth ${header.depth} for color type ${header.color}`);
+  if (header.compression !== 0) return fail(`unsupported compression method ${header.compression}`);
+  if (header.filterMethod !== 0) return fail(`unsupported filter method ${header.filterMethod}`);
+  if (header.interlace !== 0 && header.interlace !== 1) return fail(`unsupported interlace method ${header.interlace}`);
+  if (idat.length === 0) return fail('no IDAT');
+  if (header.color === 3 && !hasPalette) return fail('palette image without PLTE');
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[header.color];
-  if (channels && header.interlace === 0 && header.depth >= 8) {
-    const stride = Math.ceil((header.width * channels * header.depth) / 8);
-    if (raw.length !== header.height * (1 + stride)) return fail('image data length does not match the dimensions');
-    for (let row = 0; row < header.height; row++) {
-      if (raw[row * (1 + stride)] > 4) return fail(`scanline ${row} has illegal filter type ${raw[row * (1 + stride)]}`);
+  const bitsPerPixel = channels * header.depth;
+  const passes = header.interlace === 1
+    ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+    : [[0, 0, 1, 1]];
+  let at = 0;
+  for (const [xs, ys, dx, dy] of passes) {
+    const w = Math.ceil((header.width - xs) / dx);
+    const h = Math.ceil((header.height - ys) / dy);
+    if (w <= 0 || h <= 0) continue;
+    const stride = Math.ceil((w * bitsPerPixel) / 8);
+    for (let row = 0; row < h; row++, at += 1 + stride) {
+      if (at >= raw.length) return fail('image data length does not match the dimensions');
+      if (raw[at] > 4) return fail(`scanline ${row} has illegal filter type ${raw[at]}`);
     }
-  } else if (raw.length === 0) return fail('empty image data');
+  }
+  if (at !== raw.length) return fail('image data length does not match the dimensions');
   return { ok: true, width: header.width, height: header.height, reason: null };
 }
 
@@ -1073,7 +1148,74 @@ export function fontFromObserved(report) {
  * explicitly identified (dirty or unknown trees).
  */
 export function candidateOptionalKeys(candidate, dependentKeys, candidateTrees) {
-  const production = candidate?.source?.production;
-  const explicit = production && production.dirty === false && typeof production.tree === 'string' && Object.hasOwn(candidateTrees, production.tree);
-  return explicit ? new Set() : new Set(dependentKeys);
+  return isStampedCandidate(candidate, candidateTrees) ? new Set() : new Set(dependentKeys);
+}
+
+/**
+ * #276: the command actually run, rebuilt from the parsed options so a result
+ * never claims it came from a different scenario than it measured.
+ */
+export function commandLine({ component = null, reportPath = null, outDir = null, themeArg = 'both', directions = [], groupWidths = [] }) {
+  const parts = ['node examples/shadcn-parity/compare-computed-styles.mjs'];
+  if (component) parts.push(`--component ${component}`);
+  if (themeArg && themeArg !== 'both') parts.push(`--theme ${themeArg}`);
+  for (const d of [...new Set(directions)]) parts.push(`--direction ${d}`);
+  for (const w of [...new Set(groupWidths)]) parts.push(`--group-width ${w}`);
+  if (outDir) parts.push(`--out-dir ${outDir}`);
+  if (reportPath) parts.push(`--report ${reportPath}`);
+  return parts.join(' ');
+}
+
+/**
+ * #276: the DOM RTL coverage entry is unverified only until an RTL scenario
+ * was really measured (a completed run, in every theme); anything not
+ * measured stays listed.
+ */
+export function deriveUnverified(unverified, { scenarios, measuredThemes, allThemes }) {
+  const rtlMeasured = scenarios.some((sc) => sc.direction === 'rtl');
+  const complete = allThemes.every((t) => measuredThemes.includes(t));
+  return unverified.flatMap((u) => {
+    if (!(u.backend === 'dom' && u.state === 'rtl' && SCENARIO_COMPONENTS.includes(u.component) && rtlMeasured)) return [u];
+    if (complete) return [];
+    return [{ ...u, reason: `RTL was measured only in the ${measuredThemes.join(', ')} theme(s) of this run.` }];
+  });
+}
+
+/**
+ * #276: written to the report path at the start of an invocation, replaced by
+ * the real result only when the run completes. A crash or early failure then
+ * leaves this marker, never an earlier run's passing-looking report.
+ */
+export function incompleteResult({ component = null, command, reference = {}, reason = 'the invocation did not complete' }) {
+  return {
+    schema: 'mikui-parity-result/1',
+    reference,
+    command,
+    candidate: null,
+    font: null,
+    run: { outcome: 'incomplete', exitCode: null, newMismatches: null, staleKeys: null, reason, component },
+    scenarios: [],
+    themes: [],
+    summary: { measured: 0, pass: 0, gap: 0, knownGap: 0, unverified: 0 },
+    results: [],
+    unverified: [],
+  };
+}
+
+/**
+ * #276: move an earlier output aside instead of leaving it at the live path
+ * (or deleting it): `<dir>/<name>` becomes `<dir>/<name>.superseded-<mtime>`
+ * (or lands in `into`). Historical run directories under other ids are never
+ * touched. Returns the new path, or null when nothing was there.
+ */
+export function supersede(path, into = null) {
+  if (!existsSync(path)) return null;
+  const stamp = statSync(path).mtime.toISOString().replace(/[:.]/g, '-');
+  const base = basename(path);
+  const dir = into ?? dirname(path);
+  mkdirSync(dir, { recursive: true });
+  let target = join(dir, into ? `${stamp}-${base}` : `${base}.superseded-${stamp}`);
+  for (let n = 1; existsSync(target); n++) target = `${target}.${n}`;
+  renameSync(path, target);
+  return target;
 }
