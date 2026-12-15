@@ -1012,6 +1012,83 @@ mod tests {
     }
 
     #[test]
+    fn conversation_inside_scroll_keeps_reading_and_action_order() {
+        use mikui_core::components::{
+            Attachment, Bubble, Button, Marker, Message, MessageAlign, MessageGroup, ScrollArea,
+            View,
+        };
+        let core = Mikui::new().child(
+            ScrollArea::new().child(
+                View::new().child(
+                    MessageGroup::new()
+                        .child(Marker::new("Today").icon("*"))
+                        .child(
+                            Message::new()
+                                .align(MessageAlign::End)
+                                .avatar("ME")
+                                .header("You")
+                                .child(Bubble::new("Draft"))
+                                .child(
+                                    Attachment::new("notes.txt")
+                                        .on_open(|| {})
+                                        .action(Button::new("Save").on_press(|| {}))
+                                        .action(
+                                            Button::new("Retry")
+                                                .disabled(true)
+                                                .on_press(|| panic!()),
+                                        ),
+                                )
+                                .footer("Sent"),
+                        ),
+                ),
+            ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || app.borrow_mut().set_surface_size(800, 600, 1.0),
+        );
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let names: Vec<_> = initial
+            .nodes
+            .iter()
+            .filter_map(|n| n.name.as_deref())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Today",
+                "ME",
+                "You",
+                "Draft",
+                "notes.txt",
+                "Open notes.txt",
+                "Save",
+                "Sent"
+            ]
+        );
+        let controls: Vec<_> = initial
+            .nodes
+            .iter()
+            .filter(|n| n.pressable && n.focusable)
+            .filter_map(|n| n.name.as_deref())
+            .collect();
+        assert_eq!(controls, ["Open notes.txt", "Save"]);
+        for node in &initial.nodes {
+            let press = initial.published.resolve_action(
+                &app.borrow(),
+                node.id,
+                AccessibilityAction::Press,
+            );
+            assert_eq!(matches!(press, Some(Dispatch::Press(_))), node.pressable);
+        }
+    }
+
+    #[test]
     fn scrolled_document_keeps_visible_text_in_order_without_control_routes() {
         use mikui_core::components::{ScrollArea, Table, TableCell, TableRow, Text, View};
 

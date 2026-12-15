@@ -99,6 +99,12 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(mikui_core::components::Text::new("Toggle Group"))
                 .child(showcase_common::toggles::group()),
         )
+        .child(
+            View::new()
+                .class("flex flex-col gap-4 p-6")
+                .child(mikui_core::components::Text::new("Conversation"))
+                .child(showcase_common::conversation()),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -196,8 +202,8 @@ fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mi
         .item("Components")
         .item("Settings")
         .on_select(|index| println!("Navigation item {} activated", index + 1));
-    // Grow from zero so the fixture cannot push the scroll viewport and
-    // footer past the window when nested inside the sidebar.
+    // Grow from zero so the full thread cannot set the sidebar's minimum
+    // height. The ScrollArea gets the space left above the theme button.
     let content = View::new()
         .class("flex flex-col flex-1 h-0")
         .child(showcase_root())
@@ -209,6 +215,16 @@ fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mi
             ),
         );
     mikui::WgpuSidebar::new("Navigation", navigation, content)
+}
+
+#[cfg(feature = "slug")]
+fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
+    let mut text = mikui::CompositeTextSystem::new();
+    let faces = [LATO_TTF, LATO_BOLD_TTF, LATO_MEDIUM_TTF].map(|bytes| {
+        text.register_sfnt_face(std::sync::Arc::from(bytes), 0)
+            .expect("Lato registers")
+    });
+    (text, faces)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -228,28 +244,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(feature = "slug")]
     let app = {
-        let mut text_system = mikui::CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato registers");
-        // #434: register the bold/medium counterparts alongside the
-        // regular face, same three-face pattern `examples/shadcn-parity`'s
-        // `canvas_demo` already uses for the browser WebGPU canvas pane.
-        let bold_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_BOLD_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato Bold registers");
-        let medium_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_MEDIUM_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato Medium registers");
+        let (text_system, [font_id, bold_font_id, medium_font_id]) = showcase_fonts();
         match app.with_slug_font_weights(
             text_system,
             font_id,
@@ -305,41 +300,100 @@ mod tests {
     use mikui_core::components::Mikui as CoreMikui;
     use mikui_runtime::NodeKind;
 
+    fn sidebar_app() -> mikui_wgpu::WgpuApp {
+        let showcase = mikui_wgpu::Mikui::new().unwrap();
+        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
+        let showcase = showcase.with_sidebar(sidebar);
+        #[cfg(feature = "slug")]
+        let showcase = {
+            let (text, [regular, bold, medium]) = super::showcase_fonts();
+            showcase
+                .with_slug_font_weights(text, regular, Some(bold), Some(medium))
+                .unwrap()
+        };
+        showcase.into_app()
+    }
+
     #[test]
     fn sidebar_page_scrolls_to_all_toggle_buttons() {
         for (width, height) in [(360, 512), (1280, 720)] {
-            let showcase = mikui_wgpu::Mikui::new().unwrap();
-            let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
-            let mut app = showcase.with_sidebar(sidebar).into_app();
+            let mut app = sidebar_app();
             app.set_surface_size(width, height, 1.0);
             assert!(app.update_frame());
-            // The navigation fits without scrolling. The first scrollable
-            // area in document order is the outer page.
-            assert!(app
+            // The navigation fits. The first scrollable area is the outer page.
+            let page = app
                 .scroll_area_ids()
                 .into_iter()
-                .any(|id| app.scroll_area_by(id, f32::MAX)));
-            let core = app.core().unwrap().borrow();
-            let buttons = app.hit_test_entries().iter().filter(|hit| {
-                matches!(&core.tree().get(hit.node).unwrap().kind,
-                    NodeKind::Custom { type_name, .. } if type_name == "toggle_button")
-            });
-            let mut count = 0;
-            for hit in buttons {
+                .find(|&id| app.scroll_area_by(id, f32::MAX))
+                .unwrap();
+            // Conversation follows the toggles. Scroll back until both
+            // previews are visible together, including the disabled buttons.
+            loop {
+                let visible = {
+                    let core = app.core().unwrap().borrow();
+                    app.hit_test_entries()
+                        .iter()
+                        .filter(|hit| {
+                            matches!(&core.tree().get(hit.node).unwrap().kind,
+                            NodeKind::Custom { type_name, .. } if type_name == "toggle_button")
+                                && hit.rect.origin.y >= 0.0
+                                && hit.rect.origin.y + hit.rect.size.height <= height as f32
+                        })
+                        .count()
+                };
+                if visible == 8 {
+                    break;
+                }
                 assert!(
-                    hit.rect.origin.y >= 0.0
-                        && hit.rect.origin.y + hit.rect.size.height <= height as f32,
-                    "{:?}",
-                    hit.rect
+                    app.scroll_area_by(page, -64.0),
+                    "unreachable toggles at {width}×{height}"
                 );
-                count += 1;
             }
-            assert_eq!(count, 8);
         }
     }
 
     #[test]
-    fn retained_showcase_projects_the_shared_menubar() {
+    fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
+        let mut app = sidebar_app();
+        app.set_surface_size(780, 520, 1.0);
+        assert!(app.update_frame());
+        for label in ["Toggle theme", "Save", "Open Route.pdf"] {
+            assert!(app.apply_tab_press(true));
+            app.update_frame();
+            let id = app.focused_node().unwrap();
+            let core = app.core().unwrap().borrow();
+            let NodeKind::Button(button) = &core.tree().get(id).unwrap().kind else {
+                panic!("expected {label}")
+            };
+            assert_eq!(button.label, label);
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|h| h.node == id)
+                .unwrap();
+            // The one painted 3px halo must follow focus before activation.
+            let rings: Vec<_> = app
+                .scene()
+                .primitives
+                .iter()
+                .filter_map(|p| {
+                    let mikui_wgpu::Primitive::Quad(q) = p else {
+                        return None;
+                    };
+                    (q.stroke.as_ref()?.width == 3.0).then_some(q.rect)
+                })
+                .collect();
+            assert_eq!(rings, [hit.rect.expand(3.0)]);
+            let point = hit.rect.center();
+            assert!(
+                (0.0..780.0).contains(&point.x) && (0.0..520.0).contains(&point.y),
+                "{label} is outside the window at {point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_showcase_reaches_the_shared_menubar_and_conversation() {
         let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
@@ -353,13 +407,10 @@ mod tests {
         app.set_surface_size(1280, 720, 1.0);
         assert!(app.update_frame());
         let page = app.scroll_area_ids()[0];
-        assert!(app.scroll_area_by(page, f32::MAX));
-
-        let bar = app
-            .core()
-            .unwrap()
-            .borrow()
-            .tree()
+        let owner = app.core().unwrap().clone();
+        let core = owner.borrow();
+        let tree = core.tree();
+        let bar = tree
             .nodes()
             .find(|node| {
                 matches!(&node.kind, NodeKind::Custom { type_name, .. }
@@ -367,7 +418,34 @@ mod tests {
             })
             .unwrap()
             .id;
-        // Reveal the menu from the end of the page, past Empty, Progress and the controls.
+        let [open, save]: [_; 2] = tree
+            .nodes()
+            .filter_map(|node| {
+                let NodeKind::Button(button) = &node.kind else {
+                    return None;
+                };
+                (node.class.conversation().is_some() && !button.disabled).then_some(node.id)
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        drop(core);
+
+        // Visit overlapping viewports. The menubar precedes Progress and
+        // Conversation, so scrolling straight to the end can skip it.
+        for id in [bar, open, save] {
+            while !app.hit_test_entries().iter().any(|entry| {
+                entry.node == id && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0
+            }) {
+                assert!(
+                    app.scroll_area_by(page, 360.0),
+                    "unreachable control {id:?}"
+                );
+            }
+        }
+
+        assert!(app.scroll_area_by(page, f32::MAX));
+        // Reveal the menu again from the end of Conversation.
         assert!(app.focus_node(bar));
         app.rebuild_scene_from_tree();
         assert_eq!(app.focused_node(), Some(bar));

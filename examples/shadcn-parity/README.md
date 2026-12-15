@@ -116,7 +116,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, chart, direction, field, form, input-group, marker, message, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
+| chart, direction, field, form, input-group, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
@@ -124,6 +125,23 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
 
 Qualifications and evidence:
+
+- **Conversation display (#276)** uses [one thread](../showcase-common/src/conversation.rs)
+  in the grouped showcases and `cargo run -p components -- conversation`.
+  The [Chrome check](../web-showcase/check-conversation.mjs) covers both
+  alignments, RTL reactions, title truncation and attachment actions while
+  the grouped Combobox has a draft. [Native](../../crates/wgpu/src/walker/conversation.rs)
+  wraps file groups and keeps reactions and labeled controls in flow. The
+  [catalogue test](../components/src/catalogue.rs) checks focus and hit
+  targets when switching from Combobox at 520 × 200. Canvas
+  shares this walker but has no separate interaction or pixel verification here.
+  [Console](../../crates/console/src/components/conversation.rs) wraps graphemes,
+  prints file state, and pages enabled controls with the enclosing ScrollArea.
+  The [PTY check](../../crates/console/tests/conversation_pty.py) exercises
+  grouped and direct routes, including truncated and read-only labels.
+  Try `cargo run -p console-showcase --bin console-showcase -- --conversation`.
+  File state, media bytes and actions come from the caller. Message Scroller
+  follow and anchoring remain separate.
 
 - **Progress (#276)** uses a [shared range](../../crates/core/src/headless/progress.rs)
   and exposes a named, non-focusable status. The [DOM check](../web-showcase/check-progress.mjs)

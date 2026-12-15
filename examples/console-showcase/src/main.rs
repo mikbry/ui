@@ -66,6 +66,15 @@ fn main() -> std::io::Result<()> {
     for arg in &args {
         match arg.as_str() {
             "--combobox" => return combobox::run(&args),
+            "--conversation" => {
+                return mikui_console::Mikui::new()?
+                    .child(
+                        mikui::ScrollArea::new()
+                            .class("flex-1")
+                            .child(showcase_common::conversation()),
+                    )
+                    .run();
+            }
             "--data-table" => return data_table::run(),
             "--item" => return item::run(),
             "--kbd" => return kbd::run(),
