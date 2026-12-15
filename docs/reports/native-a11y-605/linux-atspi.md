@@ -136,10 +136,18 @@ reinsertion and shutdown.
 
 ## Orca window activation
 
-The frame exports the `active` state and emits `window:activate` and
-`window:deactivate` with the window's keyboard focus, independent of focus
-on a button inside it. Without that event Orca 43 never sets its focus
-locus, so it stays silent for every control. With it, Orca logs the frame and
+The frame exports the `active` state with the window's keyboard focus,
+independent of focus on a button inside it. A change emits
+`StateChanged("active")` first, so libatspi's cached state is current, then
+`window:activate` or `window:deactivate`. Withdrawing the tree for a resize or
+a failed presentation changes nothing, so a window that keeps focus is not
+re-activated. Closing an active window deactivates it before teardown.
+[linux-atspi-activation.py](linux-atspi-activation.py) checks gain and loss
+on one held frame, the resize case, close and reopen, using the same Sway
+recipe as above.
+
+Without activation Orca 43.1 never sets its focus locus, so it stays
+silent for every control. With it, Orca logs the frame and
 each focused push button; a disabled button refuses focus. This
 was measured with Orca 43.1 on Debian 12, headless Sway and Xwayland
 (Orca aborts without `DISPLAY`), driving focus and Press through the

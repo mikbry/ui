@@ -87,6 +87,9 @@ typedef struct {
     GHashTable *frame, *next;
     GPtrArray *order, *next_order;
     gboolean accept, closing, closed;
+    // Window activation last announced to clients. Tree withdrawal and retry
+    // never change it; only a frame with a different state or close does.
+    gboolean announced_active;
     int request;
     uint64_t target;
 } Bus;
@@ -160,10 +163,22 @@ static void event(Bus *bus, Node *node, const char *signal, const char *detail,
         g_variant_new("(siiva{sv})", detail, index, 0, value, NULL), NULL);
 }
 
-static void window_event(Bus *bus, Node *node, const char *signal) {
-    g_dbus_connection_emit_signal(bus->connection, NULL, node->path,
-        "org.a11y.atspi.Event.Window", signal,
+// libatspi refreshes its cached state from the state-changed signal, so the
+// `active` change precedes the window event for a client holding the frame.
+static void set_active(Bus *bus, Node *frame, gboolean active) {
+    event(bus, frame, "StateChanged", "active", active, g_variant_new_int32(0));
+    g_dbus_connection_emit_signal(bus->connection, NULL, frame->path,
+        "org.a11y.atspi.Event.Window", active ? "Activate" : "Deactivate",
         g_variant_new("(siiva{sv})", "", 0, 0, g_variant_new_int32(0), NULL), NULL);
+    bus->announced_active = active;
+}
+
+static Node *frame_of(GPtrArray *order) {
+    for (guint i = 0; order && i < order->len; i++) {
+        Node *node = g_ptr_array_index(order, i);
+        if (node->role == ATSPI_ROLE_FRAME) return node;
+    }
+    return NULL;
 }
 
 static GVariant *state(Node *node);
@@ -199,8 +214,6 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
         }
         if (node->focused && (!other || !other->focused))
             event(bus, node, "StateChanged", "focused", adding, g_variant_new_int32(0));
-        if (node->active && (!other || !other->active))
-            window_event(bus, node, adding ? "Activate" : "Deactivate");
         if (!adding || !other)
             continue;
         if (node->disabled != other->disabled) {
@@ -226,9 +239,20 @@ void mikui_atspi_commit(Bus *bus) {
     GPtrArray *old_order = bus->order;
     bus->order = g_steal_pointer(&bus->next_order);
     bus->frame = g_steal_pointer(&bus->next);
-    if (old) {
+    Node *frame = frame_of(bus->order);
+    if (!old) {
+        // Initial state travels in the cache; there is no earlier state to change.
+        if (frame) bus->announced_active = frame->active;
+    } else {
+        // A withdrawn tree has no frame and leaves the announced state alone, so
+        // a presentation retry never re-activates a window that kept focus.
+        gboolean survived = frame && g_hash_table_contains(old, frame->path);
         changes(bus, old_order, bus->frame, FALSE);
+        if (survived && frame->active != bus->announced_active)
+            set_active(bus, frame, frame->active);
         changes(bus, bus->order, old, TRUE);
+        if (frame && !survived && frame->active != bus->announced_active)
+            set_active(bus, frame, frame->active);
         g_ptr_array_unref(old_order);
         g_hash_table_unref(old);
     }
@@ -459,6 +483,10 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
 }
 
 void mikui_atspi_close(Bus *bus) {
+    // Deactivate the last active frame while its objects still resolve.
+    Node *frame = frame_of(bus->order);
+    if (frame && bus->announced_active && bus->connection)
+        set_active(bus, frame, FALSE);
     bus->closing = TRUE;
     bus->accept = FALSE;
     bus->request = 0;

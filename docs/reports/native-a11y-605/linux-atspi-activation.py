@@ -1,0 +1,146 @@
+"""Run inside an isolated Sway and D-Bus session with python3-gi and libatspi.
+
+Checks window activation on the same cached frame: state and event order on
+gain and loss, deactivation when an active window closes, reopen, and no
+activation churn while a resize withdraws and republishes the tree with
+keyboard focus unchanged.
+"""
+
+import subprocess
+import sys
+import time
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, GLib
+
+ACTIVE = Atspi.StateType.ACTIVE
+KINDS = ("object:state-changed:active", "window:activate", "window:deactivate")
+
+
+def wait_for(description, check, timeout=10):
+    deadline = time.monotonic() + timeout
+    context = GLib.MainContext.default()
+    while time.monotonic() < deadline:
+        while context.iteration(False):
+            pass
+        result = check()
+        if result:
+            return result
+        time.sleep(0.03)
+    raise AssertionError(f"Timed out waiting for {description}")
+
+
+def settle(seconds=1.0):
+    deadline = time.monotonic() + seconds
+    context = GLib.MainContext.default()
+    while time.monotonic() < deadline:
+        while context.iteration(False):
+            pass
+        time.sleep(0.03)
+
+
+def children(node):
+    return [node.get_child_at_index(i) for i in range(node.get_child_count())]
+
+
+class Session:
+    def __init__(self):
+        self.events = []  # (type, bus name, detail1) in delivery order
+        listener = Atspi.EventListener.new(self.record)
+        for kind in KINDS:
+            assert listener.register(kind), kind
+        self.listener = listener
+        self.desktop = Atspi.get_desktop(0)
+
+    def record(self, event, *_):
+        try:
+            bus = event.source.app.bus_name
+        except (AttributeError, GLib.Error):
+            return
+        self.events.append((event.type, bus, event.detail1))
+
+    def application(self, pid):
+        return next((a for a in children(self.desktop) if a.get_process_id() == pid), None)
+
+    def frame(self, pid):
+        app = wait_for("application", lambda: self.application(pid))
+        return app, wait_for("frame", lambda: next(iter(children(app)), None))
+
+    def of(self, app, *kinds):
+        return [(i, e) for i, e in enumerate(self.events) if e[1] == app.app.bus_name and e[0] in kinds]
+
+
+def focus(pid):
+    subprocess.run(["swaymsg", f"[pid={pid}] focus"], check=True, stdout=subprocess.DEVNULL)
+
+
+def expect_pair(session, app, frame, active):
+    """The state change reaches the cached frame before its window event."""
+    state = "object:state-changed:active"
+    window = "window:activate" if active else "window:deactivate"
+    wait_for(window, lambda: session.of(app, window))
+    pairs = session.of(app, state, window)
+    (si, s), (wi, w) = pairs[-2], pairs[-1]
+    assert (s[0], s[2]) == (state, int(active)) and w[0] == window and si < wi, pairs
+    assert frame.get_state_set().contains(ACTIVE) == active
+
+
+def main():
+    Atspi.init()
+    session = Session()
+    binary = sys.argv[1]
+    first = subprocess.Popen([binary])
+    second = reopened = None
+    try:
+        app, frame = session.frame(first.pid)
+        focus(first.pid)
+        wait_for("first window active", lambda: frame.get_state_set().contains(ACTIVE))
+
+        second = subprocess.Popen([binary])
+        other, other_frame = session.frame(second.pid)
+        expect_pair(session, app, frame, False)
+        wait_for("second window active", lambda: other_frame.get_state_set().contains(ACTIVE))
+        print("Loss reached the held frame in order")
+
+        focus(first.pid)
+        expect_pair(session, app, frame, True)
+        print("Gain reached the same held frame in order")
+
+        # A resize withdraws and republishes the tree while keyboard focus stays.
+        before = len(session.of(app, *KINDS))
+        subprocess.run(["swaymsg", f"[pid={first.pid}] floating enable, resize set 640 420"],
+                       check=True, stdout=subprocess.DEVNULL)
+        settle(2.0)
+        wait_for("republished frame", lambda: children(app) and children(app)[0].get_child_count())
+        assert len(session.of(app, *KINDS)) == before, session.of(app, *KINDS)[before:]
+        assert children(app)[0].get_state_set().contains(ACTIVE)
+        print("Resize withdrawal left activation unchanged")
+
+        # Closing the active window deactivates it before the registry drops it.
+        closing = len(session.of(app, *KINDS))
+        subprocess.run(["swaymsg", f"[pid={first.pid}] kill"], check=True, stdout=subprocess.DEVNULL)
+        assert first.wait(timeout=10) == 0
+        wait_for("close deactivation", lambda: len(session.of(app, *KINDS)) > closing)
+        tail = [e[0] for _, e in session.of(app, *KINDS)[closing:]]
+        assert tail == ["object:state-changed:active", "window:deactivate"], tail
+        print("Active close deactivated the frame")
+
+        reopened = subprocess.Popen([binary])
+        again, again_frame = session.frame(reopened.pid)
+        focus(reopened.pid)
+        wait_for("reopened window active", lambda: again_frame.get_state_set().contains(ACTIVE))
+        settle(1.0)
+        assert all(e[0] != "window:deactivate" for _, e in session.of(again, *KINDS))
+        print("Reopened window reports active")
+    finally:
+        for process in (first, second, reopened):
+            if process is not None and process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
+        Atspi.exit()
+
+
+if __name__ == "__main__":
+    main()
