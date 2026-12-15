@@ -1,6 +1,6 @@
 use mikui_core::components::{Button, Combobox, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
-use mikui_runtime::{ClassParseError, NodeId, NodeKind};
+use mikui_runtime::{ClassParseError, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX};
 use mikui_wgpu::WgpuApp;
 use std::error::Error;
 use std::rc::Rc;
@@ -69,6 +69,7 @@ static GROUPS: &[Group] = &[
         name: "Actions",
         entries: &[
             recipe!("button", "Button", buttons),
+            recipe!("button-group", "Button Group", button_groups),
             recipe!("toggle", "Toggle", toggles),
             recipe!("toggle-group", "Toggle Group", toggle_groups),
             Entry {
@@ -164,12 +165,11 @@ pub fn listing() -> String {
     list
 }
 
-const PANES: &str = "flex flex-1 h-0";
-const SIDEBAR: &str = "w-56 shrink-0 border bg-card";
+const PANES: &str = "flex flex-col sm:flex-row flex-1 h-0";
 
 pub struct Catalogue {
     panes: NodeId,
-    sidebar: NodeId,
+    body: NodeId,
     data_table: Option<crate::data_table::Preview>,
     item: Option<crate::item::Preview>,
     pub toast_mount: Option<NodeId>,
@@ -185,13 +185,15 @@ impl Catalogue {
         let registry = core.registry().clone();
         let tree = core.tree_mut();
         let root = tree.root();
-        // Grow from zero so the taller pane cannot set the row's minimum
-        // height. Both scroll areas then stretch to the window height.
+        // Grow from zero so the window bounds both scroll areas. The menu
+        // stacks above the preview on narrow screens and stretches on desktop.
         let panes = tree.push_view(root, PANES)?;
+        let navigation_panel = tree.push_view(panes, "flex flex-col shrink-0")?;
         let sidebar = ScrollArea::new()
-            .class(SIDEBAR)
-            .lower_to_tree(tree, panes, &registry)?;
-        let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4")?;
+            .class("h-32 flex-1 border bg-card")
+            .lower_to_tree(tree, navigation_panel, &registry)?;
+        let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4 w-56")?;
+        let body = tree.push_view(panes, "flex flex-col flex-1")?;
         let mut navigation = Vec::new();
 
         for group in GROUPS {
@@ -216,7 +218,7 @@ impl Catalogue {
             core,
             Self {
                 panes,
-                sidebar,
+                body,
                 data_table: None,
                 item: None,
                 toast_mount: None,
@@ -257,15 +259,9 @@ impl Catalogue {
             let registry = core.registry().clone();
             let tree = core.tree_mut();
             let preview = ScrollArea::new()
-                .class("flex-1")
-                .lower_to_tree(tree, self.panes, &registry)?;
-            // Leave room for all four keycaps beside the fixed sidebar at 360px.
-            let class = if entry.id == "kbd" {
-                "flex flex-col gap-6 px-2 py-8"
-            } else {
-                "flex flex-col gap-6 p-8"
-            };
-            let content = tree.push_view(preview, class)?;
+                .class("flex-1 h-0")
+                .lower_to_tree(tree, self.body, &registry)?;
+            let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
             Text::new(entry.label)
                 .variant(TextVariant::Heading1)
                 .lower_to_tree(tree, content, &registry)?;
@@ -305,14 +301,11 @@ impl Catalogue {
             tree.remove_node(preview);
             return Err(error);
         }
-        // Both scroll areas must be direct flex children so each can
-        // shrink vertically when Item stacks below the catalogue.
+        // Item needs more room for its media, content and actions.
         if item.is_some() {
-            tree.set_class(self.panes, "flex flex-1 h-0 flex-col md:flex-row")?;
-            tree.set_class(self.sidebar, "w-56 border bg-card")?;
+            tree.set_class(self.panes, "flex flex-col md:flex-row flex-1 h-0")?;
         } else if self.item.is_some() {
             tree.set_class(self.panes, PANES)?;
-            tree.set_class(self.sidebar, SIDEBAR)?;
         }
         self.data_table = data_table;
         self.item = item;
@@ -333,6 +326,16 @@ impl Catalogue {
             if let Some(NodeKind::Button(props)) = tree.get(button).map(|node| &node.kind) {
                 tree.set_button_props(button, candidate.label, variant, props.on_press);
             }
+        }
+        // Between sm and md, opening Item shortens the menu without a
+        // window resize. Reveal the focused entry against the new clip.
+        if self.item.is_some()
+            && app.focused_node().is_some()
+            && (BREAKPOINT_SM_PX..BREAKPOINT_MD_PX).contains(&app.scene().viewport.width)
+        {
+            drop(core);
+            app.update_frame();
+            crate::desktop::reveal_focus_after_resize(app);
         }
         Ok(true)
     }
@@ -414,6 +417,50 @@ mod tests {
     }
 
     #[test]
+    fn switching_between_button_group_and_item_keeps_sidebar_focus_visible() {
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        // Button Group fits beside the menu here, but Item stacks below it.
+        app.set_surface_size(640, 240, 1.);
+        catalogue
+            .select(&mut app, find("button-group").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        for id in ["item", "button-group"] {
+            let &(entry, button) = catalogue
+                .navigation
+                .iter()
+                .find(|(entry, _)| entry.id == id)
+                .unwrap();
+            assert!(app.focus_node(button));
+            assert!(app.update_frame());
+            mikui_runtime::interact::press(
+                app.core().unwrap().borrow().tree(),
+                mikui_runtime::interact::Selector::Label(entry.label),
+            )
+            .unwrap();
+            let Event::Select(next) = selection.take().unwrap() else {
+                panic!("expected selection")
+            };
+            assert_eq!(next.id, id);
+            assert!(catalogue.select(&mut app, next).unwrap());
+            app.update_frame();
+            assert_eq!(app.focused_node(), Some(button));
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == button)
+                .expect("focused sidebar button");
+            let clip = hit.clip_rect.unwrap();
+            assert!(
+                hit.rect.origin.y >= clip.origin.y && hit.rect.height_end() <= clip.height_end()
+            );
+        }
+    }
+
+    #[test]
     fn sidebar_switch_from_combobox_to_kbd_removes_the_editor() {
         use mikui_runtime::interact::{press, Selector};
 
@@ -458,7 +505,9 @@ mod tests {
         let mut app = crate::desktop::renderer(core).unwrap();
         catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
 
-        for width in [360, 1024] {
+        // The preview sits below the h-32 menu on narrow screens and
+        // beside the w-56 sidebar on desktop.
+        for (width, left, top) in [(360, 0.0, 128.0), (1024, 224.0, 0.0)] {
             app.set_surface_size(width, 600, 1.0);
             assert!(app.update_frame());
             let nodes: Vec<_> = app
@@ -495,7 +544,10 @@ mod tests {
                 labels.push(text.content.as_str());
                 let rect = text.rect;
                 assert!(
-                    rect.origin.x >= 224.0 && rect.origin.x + rect.size.width <= width as f32,
+                    rect.origin.x >= left
+                        && rect.origin.y >= top
+                        && rect.width_end() <= scene.viewport.width
+                        && rect.height_end() <= scene.viewport.height,
                     "{text:?}"
                 );
                 assert_eq!(text.style.align, TextAlign::Center);
@@ -536,6 +588,9 @@ mod tests {
             .find(|(entry, _)| entry.id == "resizable")
             .unwrap()
             .1;
+        // Earlier groups can push the center of this button below the clip.
+        assert!(app.focus_node(resizable));
+        assert!(app.update_frame());
         let hits = app.hit_test_entries();
         let nav_rect = hits.iter().find(|hit| hit.node == resizable).unwrap().rect;
         let right_edge = nav_rect.origin.x + nav_rect.size.width;
@@ -563,6 +618,112 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn button_group_focus_and_hits_follow_the_active_preview() {
+        use mikui_runtime::NodeKind;
+        use mikui_wgpu::Rect;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(360, 800, 1.0);
+        catalogue
+            .select(&mut app, find("button-group").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        let button = |label: &str| {
+            core.borrow()
+                .tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == label))
+                .unwrap()
+                .id
+        };
+        let redo = button("Redo");
+        assert!(!app.focus_node(redo));
+        let hits = app.hit_test_entries();
+        let disabled = hits.iter().find(|hit| hit.node == redo).unwrap();
+        assert!(disabled.disabled);
+        assert!(hit_test(hits, disabled.rect.center()).is_none());
+
+        let check_focus = |app: &WgpuApp, label: &str| {
+            let id = button(label);
+            assert_eq!(app.focused_node(), Some(id));
+            let hits = app.hit_test_entries();
+            let hit = hits.iter().find(|hit| hit.node == id).unwrap();
+            // The scroll clip itself can overflow the drawable surface.
+            let surface = Rect::new(Point::new(0.0, 0.0), app.scene().viewport);
+            let visible = surface.intersect(hit.clip_rect.expect("scroll area clip"));
+            let rect = hit.rect;
+            assert!(
+                rect.size.width > 0.0
+                    && rect.size.height > 0.0
+                    && rect.origin.x >= visible.origin.x
+                    && rect.origin.y >= visible.origin.y
+                    && rect.width_end() <= visible.width_end()
+                    && rect.height_end() <= visible.height_end(),
+                "{label}: {rect:?} outside {visible:?}"
+            );
+            let picked = hit_test(hits, rect.center()).unwrap();
+            assert_eq!(picked.node, id);
+            let action = picked.action.unwrap();
+            assert!(core.borrow().tree().actions().fire(action).is_dirty());
+            action
+        };
+        let undo = button("Undo");
+        let traverse = |app: &mut WgpuApp| {
+            // Enter the preview from the end of the sidebar, including the
+            // scroll container's own Tab stop before the first action.
+            let &(last, node) = catalogue.navigation.last().unwrap();
+            assert!(app.focus_node(node));
+            assert!(app.update_frame());
+            check_focus(app, last.label);
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(catalogue.preview.unwrap().1));
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            let mut actions = HashSet::from([check_focus(app, "Undo")]);
+            for label in ["Reset", "Zoom in", "Zoom out", "Send", "Schedule"] {
+                assert!(app.apply_tab_press(false));
+                assert!(app.update_frame());
+                assert!(actions.insert(check_focus(app, label)));
+            }
+        };
+        traverse(&mut app);
+
+        let resize = |app: &mut WgpuApp, width, height| {
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            crate::desktop::reveal_focus_after_resize(app);
+        };
+        resize(&mut app, 1200, 800);
+        traverse(&mut app);
+        let reset = button("Reset");
+        assert!(app.focus_node(reset));
+        assert!(app.update_frame());
+        check_focus(&app, "Reset");
+        resize(&mut app, 360, 800);
+        assert_eq!(app.focused_node(), Some(reset));
+        check_focus(&app, "Reset");
+        traverse(&mut app);
+
+        // Schedule starts entirely below the fold when the preview shrinks.
+        resize(&mut app, 360, 240);
+        check_focus(&app, "Schedule");
+        traverse(&mut app);
+        resize(&mut app, 1200, 800);
+        check_focus(&app, "Schedule");
+
+        catalogue
+            .select(&mut app, find("data-table").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        assert!(catalogue.data_table.is_some());
+        assert!(!app.focus_node(undo));
+        assert!(app.focus_node(button("Email")));
     }
 
     #[test]
@@ -712,10 +873,7 @@ mod tests {
             let (selected, preview) = catalogue.preview.unwrap();
             assert_eq!(selected.id, entry.id);
             let core = core.borrow();
-            assert_eq!(
-                core.tree().get(catalogue.panes).unwrap().children,
-                [catalogue.sidebar, preview]
-            );
+            assert_eq!(core.tree().get(catalogue.body).unwrap().children, [preview]);
             for &(candidate, node) in &catalogue.navigation {
                 let NodeKind::Button(button) = &core.tree().get(node).unwrap().kind else {
                     panic!("expected navigation button")

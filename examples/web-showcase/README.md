@@ -90,6 +90,18 @@ synthetic presses during host capture, and temporary listener cleanup.
 node examples/dialog-dom/check.mjs --combobox
 ```
 
+## Button Group
+
+The Button Group card shows horizontal and vertical actions plus a split
+action with a decorative separator. Each enabled button logs its own action.
+After building, run the trusted Chrome check from the repository root with
+Node 22+ to verify connected edges, focus order, disabled behavior and handlers
+at 1200 px and 360 px.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --button-group
+```
+
 ## Sidebar browser check
 
 The grouped showcase includes a left workspace Sidebar and a right project

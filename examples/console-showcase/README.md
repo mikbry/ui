@@ -53,6 +53,7 @@ To check the grouped catalogue and all eight selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
+python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase

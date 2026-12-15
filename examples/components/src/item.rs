@@ -2,12 +2,11 @@ use std::{cell::Cell, rc::Rc};
 
 use mikui_core::components::{LowerToTree, Mikui, Text};
 use mikui_runtime::{ClassParseError, NodeId};
-use mikui_wgpu::{Size, WgpuApp};
+use mikui_wgpu::WgpuApp;
 use showcase_common::item::{items, READY};
 
 pub struct Preview {
     status: NodeId,
-    viewport: Option<Size>,
     pending: Rc<Cell<Option<String>>>,
 }
 
@@ -19,24 +18,11 @@ impl Preview {
         let next = pending.clone();
         items(move |message| next.set(Some(message))).lower_to_tree(tree, parent, &registry)?;
         let status = Text::new(READY).lower_to_tree(tree, parent, &registry)?;
-        Ok(Self {
-            status,
-            pending,
-            viewport: None,
-        })
+        Ok(Self { status, pending })
     }
 
     // Wait until the dispatch borrow ends. Keep the focused button mounted.
     pub fn sync(&mut self, app: &mut WgpuApp) {
-        // Reflow can move the focused action outside its scroll area.
-        // Reveal it once per resize, leaving wheel scrolling independent.
-        let viewport = app.scene().viewport;
-        if self.viewport.replace(viewport) != Some(viewport)
-            && app.focused_node().is_some_and(|id| app.focus_node(id))
-        {
-            app.rebuild_scene_from_tree();
-            app.request_redraw();
-        }
         if let Some(message) = self.pending.take() {
             app.core()
                 .unwrap()
@@ -140,16 +126,22 @@ mod tests {
             assert_eq!(app.focused_node(), Some(refresh));
         }
         let refresh_action = hit(&app, refresh).unwrap();
-        for width in [900, 768, 640, 480, 360, 320, 280, 260] {
+        for width in [900, 768, 767, 640, 480, 360, 320, 280, 260] {
             app.set_surface_size(width, 240, 1.);
             assert!(app.update_frame());
-            catalogue.sync(&mut app).unwrap();
+            crate::desktop::reveal_focus_after_resize(&mut app);
             assert_eq!(hit(&app, refresh), Some(refresh_action));
+            let clip = app
+                .hit_test_entries()
+                .iter()
+                .find(|entry| entry.node == refresh)
+                .unwrap()
+                .clip_rect
+                .unwrap();
             if width >= 768 {
-                assert!(app
-                    .hit_test_entries()
-                    .iter()
-                    .any(|entry| entry.node == refresh && entry.rect.origin.x >= 224.));
+                assert!(clip.origin.x >= 224.);
+            } else {
+                assert!(clip.origin.y >= 128.);
             }
             for (reverse, id, action) in
                 [(true, open, open_action), (false, refresh, refresh_action)]
@@ -162,7 +154,7 @@ mod tests {
         }
         // Leaving the stacked Item layout must restore the fixed sidebar
         // and leave all four keycaps visible beside it.
-        app.set_surface_size(360, 240, 1.);
+        app.set_surface_size(640, 600, 1.);
         catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
         assert!(app.update_frame());
         assert_eq!(app.focused_node(), None);
@@ -174,7 +166,7 @@ mod tests {
                 mikui_wgpu::Primitive::Text(text)
                     if ["⌘", "⇧", "⌥", "⌃"].contains(&text.content.as_str()) =>
                 {
-                    assert!(text.rect.origin.x >= 224. && text.rect.width_end() <= 360.);
+                    assert!(text.rect.origin.x >= 224. && text.rect.width_end() <= 640.);
                     Some(text.content.as_str())
                 }
                 _ => None,
