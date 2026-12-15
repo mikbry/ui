@@ -39,12 +39,15 @@ export async function checkAvatar({ evaluate, send, origin }) {
         fallback: fallback.firstElementChild.matches('.avatar-fallback'),
         image: [image.alt, image.naturalWidth, image.naturalHeight],
         focus: document.activeElement.id,
-        standalone: [...document.querySelectorAll('#app img.image')].map(img => img.getAttribute('alt')),
+        standalone: [...document.querySelectorAll('#app img.image:not([data-mikui-conversation])')]
+          .map(img => img.getAttribute('alt')),
+        attachments: [...document.querySelectorAll('#app img[data-slot="attachment-media"]')]
+          .map(img => img.getAttribute('alt')),
       };
     })()`);
     assert.deepEqual(result, {
       children: [1, 1], text: ['', 'JD'], fallback: true, image: ['CN', 64, 64],
-      focus: 'avatar-preview', standalone: [null, null, null],
+      focus: 'avatar-preview', standalone: [null, null, null], attachments: [''],
     });
     const { nodes } = await send('Accessibility.getFullAXTree');
     for (const [role, name] of [['image', 'CN'], ['StaticText', 'JD']]) {
