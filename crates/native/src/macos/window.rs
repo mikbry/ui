@@ -2,7 +2,7 @@ use super::input::AppKitInputSessionId;
 use super::{
     assert_main_thread, class, class_addMethod, from_objc_bool, ns_string, objc_allocateClassPair,
     objc_msgSend, objc_registerClassPair, sel, send0, send0_rect, send1, shared_application,
-    to_objc_bool, AutoreleasePool, Id, NSRect, ObjcBool, Sel,
+    string_from_ns_string, to_objc_bool, AutoreleasePool, Id, NSRect, ObjcBool, Sel,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -420,6 +420,21 @@ impl AppKitWindow {
     /// Whether the window has closed, including through AppKit's close button.
     pub fn is_closed(&self) -> bool {
         self.events.closed.get()
+    }
+
+    /// Whether the window's effective appearance is a dark variant, so a
+    /// host can follow the system light/dark setting. Read it on the main
+    /// thread when AppKit reports an appearance change or before a frame.
+    pub fn prefers_dark(&self) -> bool {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            let appearance: Id = send0(self.window.as_ptr(), sel("effectiveAppearance"));
+            if appearance.is_null() {
+                return false;
+            }
+            let name: Id = send0(appearance, sel("name"));
+            !name.is_null() && string_from_ns_string(name).contains("Dark")
+        }
     }
 
     /// Whether AppKit reports no visible part of the window, including
