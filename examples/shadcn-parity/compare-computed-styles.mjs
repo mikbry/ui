@@ -100,6 +100,8 @@ const reportPath = reportPathArg !== -1 ? process.argv[reportPathArg + 1] : null
 // Opt-in and local; without it the run is unchanged.
 const outDirArg = process.argv.indexOf('--out-dir');
 const outDir = outDirArg !== -1 ? process.argv[outDirArg + 1] : null;
+// #276: repeatable `--group-width <px>` (with `--out-dir`) caps the group wrapper.
+const groupWidths = process.argv.flatMap((a, i) => (a === '--group-width' ? [Number(process.argv[i + 1])] : []));
 const componentArg = process.argv.indexOf('--component');
 // #276: classify `--component` before the server starts or Chrome opens.
 // Aliases (`text-field` -> `input`, ...) live in compare-lib.mjs.
@@ -334,12 +336,12 @@ try {
       console.log(`\n--out-dir: no paired screenshots for ${componentFilter ?? 'the full matrix'} yet (supported: ${Object.keys(SHOT_TARGETS).join(', ')}); nothing written.`);
     } else {
       mkdirSync(outDir, { recursive: true });
-      const jobs = captureJobs(shotTarget, themes, viewports);
+      const jobs = captureJobs(shotTarget, themes, viewports, groupWidths.length ? groupWidths : [null]);
       const digests = {};
       for (const job of jobs) {
         for (const side of pages) {
           const file = join(outDir, captureFileName(componentFilter, side, job));
-          const url = `http://127.0.0.1:${port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}`;
+          const url = `http://127.0.0.1:${port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}`;
           const result = await withRetry(
             async () => {
               const dataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-shot-'));

@@ -457,12 +457,14 @@ export async function withRetry(fn, shouldRetry, { attempts = 2, onRetry = () =>
  * each producing a pair (reference + Mikui DOM) under the same scripted
  * `?focus=` mode, viewport width and theme the measured styles use.
  */
-export function captureJobs(shotTarget, themes, viewports) {
+export function captureJobs(shotTarget, themes, viewports, groupWidths = [null]) {
   const jobs = [];
   for (const { name: viewport, width } of viewports) {
     for (const theme of themes) {
       for (const [state, focus] of Object.entries(shotTarget.focus)) {
-        jobs.push({ theme, viewport, width, height: shotTarget.height, state, focus });
+        for (const groupWidth of groupWidths) {
+          jobs.push({ theme, viewport, width, height: shotTarget.height, state, focus, ...(groupWidth ? { groupWidth } : {}) });
+        }
       }
     }
   }
@@ -470,7 +472,8 @@ export function captureJobs(shotTarget, themes, viewports) {
 }
 
 export function captureFileName(component, side, job) {
-  return `${component}-${side}-${job.theme}-${job.viewport}-${job.state}.png`;
+  const gw = job.groupWidth ? `-gw${job.groupWidth}` : '';
+  return `${component}-${side}-${job.theme}-${job.viewport}-${job.state}${gw}.png`;
 }
 
 /**
@@ -493,6 +496,7 @@ export function buildCaptureManifest({ component, jobs, reference, command, cand
       state: job.state,
       focusMode: job.focus,
       direction: 'ltr',
+      groupWidth: job.groupWidth ?? null,
       backend: 'dom',
       shadcn: captureFileName(component, 'shadcn', job),
       mikui: captureFileName(component, 'mikui', job),

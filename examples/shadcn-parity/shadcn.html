@@ -254,6 +254,10 @@
     // rather than always-on.
 
     const params = new URLSearchParams(location.search);
+    // #276: `?groupWidth=<px>` caps the Input Group wrapper on both pages (narrow-group captures).
+    if (/^\d+$/.test(params.get('groupWidth') ?? '')) {
+      document.head.append(Object.assign(document.createElement('style'), { textContent: `.parity-input-groups{max-width:${params.get('groupWidth')}px!important}` }));
+    }
     document.documentElement.classList.toggle('dark', params.get('theme') === 'dark');
     window.addEventListener('message', (event) => {
       if (event.data?.type === 'theme') {
