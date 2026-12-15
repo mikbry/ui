@@ -50,7 +50,8 @@ export async function checkInputGroup({ evaluate, send, origin }) {
       const [prefix, field, suffix, check, top, area, bottom, send] = parts.map(p => p.getBoundingClientRect());
       return prefix.right <= field.left && field.width > 0 && field.right <= suffix.left
         && suffix.right <= check.left && check.right <= innerWidth
-        && top.bottom <= area.top && area.bottom <= bottom.top && bottom.bottom <= send.top;
+        && top.bottom <= area.top && area.bottom <= bottom.top && bottom.right <= send.left
+        && Math.abs(bottom.top + bottom.height/2 - send.top - send.height/2) < 1;
     })()`), 'inline and stacked placement at ' + width);
   }
   const prefix = 0, field = 1, suffix = 2, check = 3;
