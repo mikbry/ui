@@ -183,7 +183,7 @@ impl State<'_, '_> {
     fn push(&mut self, value: f64) -> Result<()> {
         // Reject overflow here. 16.16 values never exceed 2^15, so anything
         // beyond this bound came from arithmetic that a font cannot mean.
-        if !(value.abs() <= MAX_MAGNITUDE) || self.len == MAX_STACK {
+        if value.is_nan() || value.abs() > MAX_MAGNITUDE || self.len == MAX_STACK {
             return Err(Invalid);
         }
         self.stack[self.len] = value;
