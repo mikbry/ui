@@ -12,13 +12,13 @@ func require(_ ok: Bool, _ why: String) {
     }
 }
 
-func eventually(_ why: String, _ check: () -> Bool) {
+func eventually(_ why: @autoclosure () -> String, _ check: () -> Bool) {
     let deadline = Date().addingTimeInterval(10)
     repeat {
         if check() { return }
         Thread.sleep(forTimeInterval: 0.02)
     } while Date() < deadline
-    require(false, why)
+    require(false, why())
 }
 
 func read(_ element: AXUIElement, _ key: String) -> AnyObject? {
@@ -39,13 +39,39 @@ func name(_ element: AXUIElement) -> String {
         read(element, kAXValueAttribute) as? String ?? ""
 }
 
-func frame(_ element: AXUIElement) -> CGRect {
+// Read each rectangle and its state in one AX round trip. A pending
+// demo request can finish while the client is inspecting the controls.
+func sample(_ element: AXUIElement, state: Bool = false) -> (rect: CGRect, role: String?, focused: Bool?, enabled: Bool?) {
+    var keys = [kAXPositionAttribute, kAXSizeAttribute]
+    if state { keys += [kAXRoleAttribute, kAXFocusedAttribute, kAXEnabledAttribute] }
+    var result: CFArray?
     var origin = CGPoint.zero
     var size = CGSize.zero
-    guard let p = read(element, kAXPositionAttribute), let s = read(element, kAXSizeAttribute),
-          AXValueGetValue(p as! AXValue, .cgPoint, &origin),
-          AXValueGetValue(s as! AXValue, .cgSize, &size) else { return .zero }
-    return CGRect(origin: origin, size: size)
+    guard AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &result) == .success,
+          let values = result as? [AnyObject], values.count == keys.count,
+          CFGetTypeID(values[0]) == AXValueGetTypeID(), CFGetTypeID(values[1]) == AXValueGetTypeID(),
+          AXValueGetValue(values[0] as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(values[1] as! AXValue, .cgSize, &size) else { return (.zero, nil, nil, nil) }
+    let rect = CGRect(origin: origin, size: size)
+    if !state { return (rect, nil, nil, nil) }
+    return (rect, values[2] as? String, values[3] as? Bool, values[4] as? Bool)
+}
+
+func frame(_ element: AXUIElement) -> CGRect { sample(element).rect }
+
+func settable(_ element: AXUIElement, _ key: String) -> Bool? {
+    var result = DarwinBoolean(false)
+    let status = AXUIElementIsAttributeSettable(element, key as CFString, &result)
+    if status == .attributeUnsupported { return false }
+    return status == .success ? result.boolValue : nil
+}
+
+func pressable(_ element: AXUIElement) -> Bool? {
+    var actions: CFArray?
+    let status = AXUIElementCopyActionNames(element, &actions)
+    if status == .actionUnsupported { return false }
+    guard status == .success else { return nil }
+    return (actions as? [String] ?? []).contains(kAXPressAction)
 }
 
 func press(_ element: AXUIElement) {
@@ -109,26 +135,35 @@ let quit = ["Cancel", "Quit"]
 func inspect(_ title: String, _ labels: [String], _ selected: Int) -> [AXUIElement] {
     require(foreground(), "expected foreground HUD for \(title)")
     var rows = [AXUIElement]()
-    eventually("missing \(title) or wrong order/focus, found \(children(view).map(name))") {
-        let groups = children(view)
-        guard groups.count == 1, name(groups[0]) == title,
-              read(groups[0], kAXRoleAttribute) as? String == kAXGroupRole else { return false }
-        rows = children(groups[0])
-        return rows.map(name) == labels && read(rows[selected], kAXFocusedAttribute) as? Bool == true
+    var mismatch = ""
+    func matches<T: Equatable>(_ key: String, _ actual: T?, _ expected: T) -> Bool {
+        if actual == expected { return true }
+        mismatch = "\(key) expected \(expected), got \(String(describing: actual))"
+        return false
     }
-    let viewport = frame(view)
-    let scale = min(zoom, viewport.width / 560, viewport.height / 420)
+    eventually("\(title) missing or out of order: \(mismatch)") {
+        let groups = children(view)
+        guard matches(kAXChildrenAttribute, groups.count, 1),
+              matches("group name", name(groups[0]), title),
+              matches(kAXRoleAttribute, read(groups[0], kAXRoleAttribute) as? String, kAXGroupRole)
+              else { return false }
+        rows = children(groups[0])
+        return matches("AXChildren names", rows.map(name), labels) &&
+            matches(kAXFocusedAttribute, read(rows[selected], kAXFocusedAttribute) as? Bool, true)
+    }
     let modal = title == "Quit to desktop?"
     let guide = title == "Field guide"
     let detail = guide && labels.last == "Back to field guide"
-    let panel = CGSize(width: (modal ? 320 : 560) * scale, height: (modal ? 220 : 420) * scale)
-    let origin = CGPoint(x: viewport.midX - panel.width / 2, y: viewport.midY - panel.height / 2)
+    let callSign = title == "Call sign"
+    let pending = callSign && labels.last == "Cancel demo keyboard"
     for (i, row) in rows.enumerated() {
         let audio = labels[i] == "Audio (M)"
-        let text = guide && (detail ? i < 2 : i == labels.count - 1)
+        let text = (pending && i == 0) || (guide && (detail ? i < 2 : i == labels.count - 1))
         let expected = text ? kAXStaticTextRole : (audio ? kAXCheckBoxRole : kAXButtonRole)
         let rect: CGRect
-        if detail {
+        if callSign {
+            rect = CGRect(x: 28, y: i == 0 ? 100 : 182, width: 504, height: i == 0 ? 48 : 18)
+        } else if detail {
             rect = CGRect(x: 16, y: [48, 96, 192][i], width: 528, height: [28, 80, 36][i])
         } else if guide {
             rect = text ? CGRect(x: 16, y: 336, width: 528, height: 24) :
@@ -139,20 +174,39 @@ func inspect(_ title: String, _ labels: [String], _ selected: Int) -> [AXUIEleme
             rect = CGRect(x: 16, y: (modal ? 40 : 48) + CGFloat(44 * i),
                           width: modal ? 288 : 160, height: 36)
         }
-        // A redraw can clear a live object's attributes between the
-        // position and size queries. Recheck the same handle after publication.
-        eventually("wrong role, state or bounds for \(labels[i])") {
-            let actual = frame(row)
-            return read(row, kAXRoleAttribute) as? String == expected &&
-                read(row, kAXFocusedAttribute) as? Bool == (i == selected) &&
-                read(row, kAXEnabledAttribute) as? Bool == !labels[i].contains("muted") &&
-                abs(actual.minX - origin.x - rect.minX * scale) < 1 &&
-                abs(actual.minY - origin.y - rect.minY * scale) < 1 &&
-                abs(actual.width - rect.width * scale) < 1 &&
-                abs(actual.height - rect.height * scale) < 1
+        // A redraw can change the viewport between AX queries. Sample it
+        // again on every retry while checking the same live handle.
+        eventually("\(title) \(labels[i]): \(mismatch)") {
+            let viewport = frame(view)
+            guard !viewport.isEmpty else { mismatch = "empty view AXPosition/AXSize"; return false }
+            let scale = min(zoom, viewport.width / 560, viewport.height / 420)
+            let x = viewport.midX + (rect.minX - (modal ? 160 : 280)) * scale
+            let y = viewport.midY + (rect.minY - (modal ? 110 : 210)) * scale
+            let (actual, role, focused, enabled) = sample(row, state: true)
+            guard matches(kAXRoleAttribute, role, expected),
+                  matches(kAXFocusedAttribute, focused, i == selected),
+                  matches(kAXEnabledAttribute, enabled, !labels[i].contains("muted"))
+                  else { return false }
+            if callSign {
+                guard matches("AXPress available", pressable(row), !text),
+                      matches("AXFocused settable", settable(row, kAXFocusedAttribute), i == 0),
+                      matches("AXValue settable", settable(row, kAXValueAttribute), false)
+                      else { return false }
+            }
+            guard abs(actual.minX - x) < 1, abs(actual.minY - y) < 1 else {
+                mismatch = "AXPosition expected (\(x), \(y)), got \(actual.origin), view \(viewport)"
+                return false
+            }
+            let size = CGSize(width: rect.width * scale, height: rect.height * scale)
+            guard abs(actual.width - size.width) < 1, abs(actual.height - size.height) < 1 else {
+                mismatch = "AXSize expected \(size), got \(actual.size), view \(viewport)"
+                return false
+            }
+            return true
         }
     }
-    print("\(title) \(labels) focused=\(selected) view=\(viewport.size) scale=\(scale)")
+    print("\(title) \(labels) focused=\(selected) view=\(frame(view).size)")
+    fflush(stdout)
     return rows
 }
 
@@ -161,6 +215,24 @@ func resize(_ width: CGFloat, _ height: CGFloat) {
     require(AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString,
                                         AXValueCreate(.cgSize, &size)!) == .success, "resize failed")
     eventually("resize ignored") { abs(frame(view).width - width) < 1 }
+}
+
+func blurAndRestore(_ handle: AXUIElement) {
+    require(AXUIElementSetAttributeValue(app, kAXHiddenAttribute as CFString, kCFBooleanTrue) == .success,
+            "hide failed")
+    eventually("blur did not retire controls") { !foreground() && children(view).isEmpty }
+    retired(handle)
+    require(AXUIElementSetAttributeValue(app, kAXHiddenAttribute as CFString, kCFBooleanFalse) == .success,
+            "unhide failed")
+    eventually("still hidden") { read(app, kAXHiddenAttribute) as? Bool == false }
+    require(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success,
+            "activation failed")
+    eventually("HUD did not regain foreground") { foreground() }
+}
+
+func callSign(_ value: String, pending: Bool = false) -> [AXUIElement] {
+    let action = pending ? "Demo keyboard pending" : "Request demo keyboard"
+    return inspect("Call sign", [action + ", " + value, pending ? "Cancel demo keyboard" : "Back"], 0)
 }
 
 require(children(view).isEmpty, "unexpected gameplay controls")
@@ -173,6 +245,66 @@ if zoom == 2 {
 }
 key(53) // Escape
 var menu = inspect("Paused", pause, 0)
+// The field owns focus throughout. Back cancels the draft first. A
+// successful request must publish both replies without another key event.
+press(menu[3])
+let initial = callSign("Scout")
+retired(menu[3])
+// AppKit can acknowledge a focus setter even when the owner rejects it.
+_ = AXUIElementSetAttributeValue(initial[1], kAXFocusedAttribute as CFString, kCFBooleanTrue)
+require(read(initial[1], kAXFocusedAttribute) as? Bool == false, "Back took field focus")
+focus(initial[0])
+press(initial[0])
+// The demo's preedit lasts 500 ms. Read AXValue on the same live
+// handle and cancel promptly, before doing any retired-handle probes.
+let waiting = callSign("Scout", pending: true)
+eventually("missing Rover preedit, AXValue=\(name(waiting[0]))") {
+    read(waiting[0], kAXValueAttribute) as? String == "Demo keyboard pending, Rover"
+}
+press(waiting[1])
+var field = callSign("Scout")
+retired(initial[0])
+retired(initial[1])
+retired(waiting[0])
+key(36)
+let second = callSign("Scout", pending: true)
+retired(waiting[1])
+field = callSign("Rover")
+retired(second[1])
+press(field[0])
+let beforeResize = callSign("Rover", pending: true)
+resize(710, 500)
+// Resize must replace the native handles without losing the request.
+var afterResize = [AXUIElement]()
+eventually("missing pending Call sign after resize: \(afterResize.map(name))") {
+    guard let group = children(view).first else { return false }
+    afterResize = children(group)
+    return afterResize.count == 2 && !CFEqual(afterResize[1], beforeResize[1]) &&
+        name(afterResize[1]) == "Cancel demo keyboard" &&
+        read(afterResize[0], kAXFocusedAttribute) as? Bool == true
+}
+blurAndRestore(afterResize[1])
+field = callSign("Rover")
+retired(beforeResize[1])
+retired(afterResize[1])
+press(field[1])
+menu = inspect("Paused", pause, 3)
+retired(field[0])
+retired(field[1])
+press(menu[0])
+eventually("Resume after Call sign did not dismiss") { children(view).isEmpty }
+retired(menu[0])
+retired(initial[0])
+key(53)
+menu = inspect("Paused", pause, 0)
+press(menu[3])
+field = callSign("Rover")
+retired(second[1])
+key(53)
+menu = inspect("Paused", pause, 3)
+retired(field[1])
+resize(zoom == 2 ? 1160 : 960, zoom == 2 ? 900 : 748)
+menu = inspect("Paused", pause, 3)
 // Traverse the clipped list through AX alone, then mix keyboard and AX
 // activation. Offscreen rows and controls from other scopes must retire.
 let stones = ["Basalt", "Granite", "Obsidian", "Pumice", "Sandstone", "Limestone", "Slate",
@@ -246,16 +378,7 @@ resize(710, 500)
 let resized = inspect("Settings", changed, 2)
 retired(controls[2])
 require(name(resized[2]) == "Quality, High", "retired press changed quality")
-require(AXUIElementSetAttributeValue(app, kAXHiddenAttribute as CFString, kCFBooleanTrue) == .success,
-        "hide failed")
-eventually("blur did not retire controls") { !foreground() && children(view).isEmpty }
-retired(resized[3])
-require(AXUIElementSetAttributeValue(app, kAXHiddenAttribute as CFString, kCFBooleanFalse) == .success,
-        "unhide failed")
-eventually("still hidden") { read(app, kAXHiddenAttribute) as? Bool == false }
-require(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success,
-        "activation failed")
-eventually("HUD did not regain foreground") { foreground() }
+blurAndRestore(resized[3])
 controls = inspect("Settings", changed, 2)
 retired(resized[3])
 require(name(controls[3]) == "Back", "retired Back dismissed Settings")
