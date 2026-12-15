@@ -271,6 +271,24 @@ pub enum NodeKind {
     },
 }
 
+/// Inline flow, independent of the flex axis or the script of any string.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    #[default]
+    Ltr,
+    Rtl,
+}
+
+impl Direction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ltr => "ltr",
+            Self::Rtl => "rtl",
+        }
+    }
+}
+
 /// Payload for an ordinary layout container or a width-driven ratio frame.
 /// Ratio frames contain a content View positioned to fill the frame, matching
 /// the shadcn/Radix wrapper. Content cannot determine the frame's height.
@@ -545,6 +563,8 @@ struct Slot {
     generation: u32,
     node: Option<Node>,
     field: Option<FieldSlot>,
+    // Keep scope metadata out of the exhaustive public ViewProps.
+    direction: Option<Direction>,
     rich_text: Option<Box<crate::rich_text::RichText>>,
     /// Revision this node's own content last changed at (#229). `0` until
     /// the node's first mutation.
@@ -1020,6 +1040,49 @@ impl AppTree {
     pub fn push_view_unchecked(&mut self, parent: NodeId, class: StyleClass) -> NodeId {
         let kind = NodeKind::View(ViewProps::default());
         self.alloc_and_attach(parent, kind, class)
+    }
+
+    /// The scope declared on this View, before inheritance. Like rich text,
+    /// this lives in the arena and is omitted from structural node snapshots.
+    pub fn local_direction(&self, id: NodeId) -> Option<Direction> {
+        let slot = self.nodes.get(id.index() as usize)?;
+        if slot.generation != id.generation
+            || !matches!(slot.node.as_ref()?.kind, NodeKind::View(_))
+        {
+            return None;
+        }
+        slot.direction
+    }
+
+    /// Nearest explicit scope, including the node itself. An unscoped
+    /// paragraph can still use its host's automatic bidi detection.
+    pub fn direction_scope(&self, id: NodeId) -> Option<Direction> {
+        let mut node = self.get(id)?;
+        loop {
+            if let Some(direction) = self.local_direction(node.id) {
+                return Some(direction);
+            }
+            node = self.get(node.parent?)?;
+        }
+    }
+
+    /// Resolve logical start/end placement. Unscoped trees start on the left.
+    pub fn direction(&self, id: NodeId) -> Direction {
+        self.direction_scope(id).unwrap_or_default()
+    }
+
+    /// Change a View's scope in place, or clear it to restore inheritance.
+    pub fn set_direction(&mut self, id: NodeId, direction: Option<Direction>) -> bool {
+        if !matches!(self.get(id).map(|node| &node.kind), Some(NodeKind::View(_))) {
+            return false;
+        }
+        let slot = &mut self.nodes[id.index() as usize];
+        if slot.direction == direction {
+            return false;
+        }
+        slot.direction = direction;
+        self.touch(id);
+        true
     }
 
     /// Append a `Text` under `parent`.
@@ -1938,6 +2001,7 @@ impl AppTree {
         slot.node = None;
         slot.rich_text = None;
         slot.field = None;
+        slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
         self.free.push(id.index());
@@ -1972,6 +2036,7 @@ impl AppTree {
                 generation: 0,
                 field: None,
                 rich_text: None,
+                direction: None,
                 node: Some(Node {
                     id,
                     parent,

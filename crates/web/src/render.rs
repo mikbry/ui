@@ -351,6 +351,9 @@ fn render_node(
                 _ => "div",
             };
             let el = document.create_element(tag)?;
+            if let Some(direction) = tree.local_direction(id) {
+                el.set_attribute("dir", direction.as_str())?;
+            }
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }

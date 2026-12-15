@@ -54,6 +54,7 @@ pub mod combobox;
 pub mod command;
 pub mod context_menu;
 pub mod conversation;
+pub mod direction;
 pub mod disclosure;
 pub mod empty;
 pub mod field;
@@ -102,6 +103,7 @@ pub use breadcrumb::*;
 pub use button::*;
 pub use button_group::*;
 pub use card::*;
+pub use direction::DirectionProvider;
 // `checkbox`/`toggle` both name their write-back helper `activate`, and
 // `radio_group`/`segmented_select`/`select`/`tabs` all name theirs
 // `select`/`select_next`/`select_previous` (`select` additionally has
@@ -261,6 +263,7 @@ impl LoweringRegistry {
         reg.register::<MessageGroup>();
         reg.register::<AspectRatio>();
         reg.register::<Empty>();
+        reg.register::<DirectionProvider>();
         reg.register::<Text>();
         reg.register::<Label>();
         reg.register::<Field>();

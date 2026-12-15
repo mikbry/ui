@@ -107,7 +107,7 @@
 //!   flow entirely, along with everything under it — this crate has no
 //!   registry to recurse into an opaque extension node's children safely.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mikui_runtime::conversation::{
     AttachmentOrientation, AttachmentSize, BubbleVariant, ConversationSlot as Slot, MessageAlign,
@@ -178,12 +178,18 @@ const TEXT_FIELD_MIN_WIDTH_PX: f32 = 64.0;
 #[derive(Debug, Default)]
 pub struct LayoutResult {
     order: Vec<NodeId>,
+    rtl: HashSet<NodeId>,
     rects: HashMap<NodeId, Rect>,
     text_content_widths: HashMap<NodeId, f32>,
     custom_content_offsets: HashMap<NodeId, Point>,
 }
 
 impl LayoutResult {
+    /// Effective inline flow used for placement and text painting.
+    pub fn is_rtl(&self, id: NodeId) -> bool {
+        self.rtl.contains(&id)
+    }
+
     /// The computed border-box rect for `id`, or `None` if `id` was hidden,
     /// inside a dropped overlay subtree, or never visited.
     pub fn get(&self, id: NodeId) -> Option<Rect> {
@@ -238,12 +244,16 @@ impl LayoutResult {
         let Some(parent_index) = self.order.iter().position(|&id| id == parent) else {
             return;
         };
+        let rtl = self.is_rtl(parent);
         let ids = children.into_iter().filter_map(|(id, rect)| {
             use std::collections::hash_map::Entry;
             let Entry::Vacant(entry) = self.rects.entry(id) else {
                 return None;
             };
             entry.insert(rect);
+            if rtl {
+                self.rtl.insert(id);
+            }
             Some(id)
         });
         self.order.splice(parent_index + 1..parent_index + 1, ids);
@@ -375,7 +385,7 @@ fn layout_tree(
     // The synthetic Root never gets a rect of its own — same precedent as
     // the `mikui-wgpu` walker, which starts painting from `root.children`.
     for (child_id, origin, child) in &computed.children {
-        flatten(*child_id, child, *origin, &mut result);
+        flatten(source.tree(), *child_id, child, *origin, false, &mut result);
     }
     if let Some((id, rect)) = overlay {
         let mut computed = layout_subtree_inner(
@@ -391,7 +401,14 @@ fn layout_tree(
         if source.tree().has_windowed_rows() {
             expand_windows(&mut source, measure, viewport_width, id, &mut computed)?;
         }
-        flatten(id, &computed, rect.origin, &mut result);
+        flatten(
+            source.tree(),
+            id,
+            &computed,
+            rect.origin,
+            source.tree().direction(id) == mikui_runtime::Direction::Rtl,
+            &mut result,
+        );
     }
     Ok(result)
 }
@@ -458,7 +475,20 @@ pub fn windowed_content_height(tree: &AppTree, id: NodeId) -> Option<f32> {
     Some((spec.content_height() + 2.0 * f64::from(padding_y_px(&node.resolved))) as f32)
 }
 
-fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutResult) {
+fn flatten(
+    tree: &AppTree,
+    id: NodeId,
+    computed: &ComputedNode,
+    origin: Point,
+    inherited_rtl: bool,
+    out: &mut LayoutResult,
+) {
+    let rtl = tree
+        .local_direction(id)
+        .map_or(inherited_rtl, |dir| dir == mikui_runtime::Direction::Rtl);
+    if rtl {
+        out.rtl.insert(id);
+    }
     out.order.push(id);
     out.rects.insert(id, Rect::new(origin, computed.size));
     if let Some(w) = computed.text_content_width {
@@ -468,7 +498,14 @@ fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutR
         out.custom_content_offsets.insert(id, offset);
     }
     for (child_id, rel_origin, child) in &computed.children {
-        flatten(*child_id, child, origin + *rel_origin, out);
+        // Resolve logical x once, after wrapping, shrink and alignment.
+        // The parent places the child even when that child starts a new
+        // scope. Custom renderers retain their own physical content insets.
+        let mut offset = *rel_origin;
+        if rtl && computed.custom_content_offset.is_none() {
+            offset.x = computed.size.width - offset.x - child.size.width;
+        }
+        flatten(tree, *child_id, child, origin + offset, rtl, out);
     }
 }
 
