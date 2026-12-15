@@ -107,6 +107,12 @@ fn python_interpreter_builds_and_fires_through_bindings() {
             r#"
 import mikui
 
+assert [
+    mikui.TEXT_BODY, mikui.TEXT_HEADING_1, mikui.TEXT_HEADING_2,
+    mikui.TEXT_HEADING_3, mikui.TEXT_CAPTION, mikui.TEXT_LABEL,
+    mikui.TEXT_CODE, mikui.TEXT_HEADING_4,
+] == list(range(8))
+
 app = mikui.App()
 root = app.root()
 
