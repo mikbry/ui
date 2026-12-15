@@ -48,6 +48,7 @@ use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
 mod conversation;
+mod item;
 mod menubar;
 mod progress;
 mod windowed;
@@ -348,6 +349,17 @@ fn render_node(
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
+            if props.button_group.is_some() {
+                el.set_attribute("data-slot", "button-group")?;
+                el.set_attribute(
+                    "data-orientation",
+                    if node.resolved.flex_column {
+                        "vertical"
+                    } else {
+                        "horizontal"
+                    },
+                )?;
+            }
             // Review (#672 round 4): `aria-controls` linking a disclosure
             // trigger (`Collapsible`/`AccordionItem`) to its own content
             // `View`. Must happen here, in the parent's own children loop
@@ -366,6 +378,9 @@ fn render_node(
                     _ => "",
                 };
                 let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                if props.button_group.is_some() && custom_type == "separator" {
+                    child.set_attribute("data-slot", "button-group-separator")?;
+                }
                 // Component-owned visibility must survive the host's layout
                 // rules, such as display:flex on a closed menu's content.
                 if (manages_next_sibling || manages_command_rows) && child.has_attribute("hidden") {
@@ -428,7 +443,9 @@ fn render_node(
             // attribute — see `mikui_core::components::Label::for_id`'s
             // own doc for the full rationale and why this is the one
             // backend it reaches.
-            let tag = if t.variant == TextVariant::Label {
+            let tag = if node.class.raw().starts_with("mikui-item-title ") {
+                "div"
+            } else if t.variant == TextVariant::Label {
                 "label"
             } else {
                 "p"
@@ -665,6 +682,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
             render_skeleton(node, props, document)?
         }
+        NodeKind::Custom { type_name, .. }
+            if type_name == mikui_core::components::Spinner::TYPE_NAME =>
+        {
+            render_spinner(node, document)?
+        }
         // "breadcrumb" also needs `owner` (not just `id`/`node`): its
         // non-current items carry a *fixed* per-item `ActionId` in
         // `item_actions` (Pattern B — see `mikui_core::components::
@@ -847,7 +869,7 @@ fn render_node(
         }
         _ => true,
     };
-    if apply_generic_aria {
+    if !item::project(tree, node, &element)? && apply_generic_aria {
         apply_aria_attributes(&element, node)?;
     }
     if let Some(slot) = node.class.conversation() {
@@ -1451,6 +1473,10 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
     let pairs: Vec<(&str, String)> = aria
         .attribute_pairs()
         .into_iter()
+        // tabindex=-1 would still allow programmatic focus on a status SVG.
+        .filter(|(name, _)| {
+            *name != "tabindex" || semantics.role != mikui_runtime::AccessRole::Status
+        })
         .filter(|(name, _)| *name != "aria-label" || !is_text_field)
         .collect();
     for name in [
@@ -1968,6 +1994,38 @@ fn render_alert(
     }
 
     Ok(el)
+}
+
+// Animate only the arc, leaving the node's own transform and accessible
+// name stable. The common ARIA pass supplies role and label from the tree.
+fn render_spinner(node: &mikui_runtime::Node, document: &Document) -> Result<Element, JsValue> {
+    use mikui_core::components::Spinner;
+    const SVG: &str = "http://www.w3.org/2000/svg";
+    let icon = document.create_element_ns(Some(SVG), "svg")?;
+    icon.set_attribute(
+        "class",
+        format!("mikui-spinner {}", node.class.raw()).trim_end(),
+    )?;
+    icon.set_attribute("focusable", "false")?;
+    icon.set_attribute("viewBox", "0 0 24 24")?;
+    for dimension in ["width", "height"] {
+        icon.set_attribute(dimension, &Spinner::SIZE.to_string())?;
+    }
+    let arc = document.create_element_ns(Some(SVG), "path")?;
+    arc.set_attribute("d", "M21 12a9 9 0 1 1-6.219-8.56")?;
+    arc.set_attribute("fill", "none")?;
+    arc.set_attribute("stroke", "currentColor")?;
+    arc.set_attribute("stroke-width", "2")?;
+    arc.set_attribute("stroke-linecap", "round")?;
+    arc.set_attribute(
+        "style",
+        &format!(
+            "animation-duration: {}ms",
+            Spinner::animation().duration.as_millis()
+        ),
+    )?;
+    icon.append_child(&arc)?;
+    Ok(icon)
 }
 
 /// Render a `"skeleton"` `NodeKind::Custom` node (#582) as a `<div>`

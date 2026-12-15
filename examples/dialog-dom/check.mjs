@@ -1,7 +1,9 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
@@ -16,8 +18,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'item', label: 'Item', check: checkItem },
   { name: 'kbd', label: 'Kbd', check: checkKbd },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
+  { name: 'empty', label: 'Empty', check: checkEmpty },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },

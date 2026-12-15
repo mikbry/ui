@@ -70,7 +70,7 @@ that path does and doesn't cover yet.
 Historical source audit at `86db6d4c` (2026-12-12, before #687 and #689),
 documented in `c720a130`, for the existing public
 [tracker #276](https://github.com/mikbry/ui/issues/276). The table records
-feature coverage at that snapshot, with a verified main update below.
+feature coverage at that snapshot, with later changes documented below.
 The visual oracle measures selected rendering states.
 WGPU, DOM and console are ADR 0013's three backends. WebGPU canvas shares
 WGPU's walker and has its own input dispatcher.
@@ -94,12 +94,15 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Pinned registry entries / recipe | Shared equivalent | WGPU | DOM | WebGPU canvas | Console |
 |---|---|---|---|---|---|
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
+| button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
 | slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
+| spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
+| empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
 | avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
@@ -114,8 +117,9 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
-| button-group, chart, direction, empty, field, form, input-group, item, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| chart, direction, field, form, input-group, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
+| item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
@@ -147,6 +151,19 @@ Qualifications and evidence:
   renderer. Its entry reflects source coverage only. The [Console projection](../../crates/console/src/components/progress.rs)
   prints a bounded bar and a percentage or “In progress”. Run
   `cargo run -p components -- progress` for the native preview.
+
+- **Button Group (#276)** follows the [pinned connected edges and orientations](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/button-group.tsx).
+  The [shared preview](src/button_group.rs) shows disabled Redo, stacked zoom actions
+  and a split Send/Schedule action. Run `cargo run -p components -- button-group`
+  or add `--no-default-features` before `--` for bitmap text. Tab visits enabled
+  buttons independently. The [DOM check](../web-showcase/README.md#button-group)
+  covers trusted keyboard and pointer input. In `cargo run -p console-showcase --bin console-showcase`,
+  use Tab to leave the Menubar, arrows to move and Enter or Space to activate.
+  Narrow terminals stack the buttons. Use Page Down to see actions below the fold.
+  Run `python3 crates/console/tests/button_group_pty.py target/debug/console-showcase`
+  after building the Console showcase to check actions and resizing in a PTY.
+  Canvas shares the WGPU walker but has no group-specific browser check.
+  This preview is outside the pixel comparison fixture.
 
 - **Verified main update (2026-12-12):** merged
   [#687](https://github.com/mikbry/ui/pull/687) (`f72ef830`) aligns WGPU
@@ -261,6 +278,32 @@ Qualifications and evidence:
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
 
+### Spinner
+
+The [pinned Spinner](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/spinner.tsx)
+maps to `Spinner::new()`, a passive 16 px status named “Loading”.
+Use `.label("Saving changes")` for a task-specific name. Hide the node
+or remove it when work finishes.
+
+DOM exposes a named status and uses the inherited foreground. Native WGPU
+uses the same one-second turn with Slug and bitmap. Reduced motion keeps
+the arc still. The opt-in AppKit adapter exposes the name as nonfocusable
+static text. Screen readers decide whether to announce it. Console displays
+the name and adds dots when space permits. The opt-in canvas shares the
+static WGPU drawing only.
+
+Open **Feedback → Spinner** in the catalogue. The window checks exercise
+presentation, reduced motion and preview replacement. The [Chrome check](../web-showcase/README.md#spinner)
+uses the grouped web showcase.
+
+```sh
+cargo run -p components -- spinner
+cargo run -p components -- --window-smoke spinner
+cargo run -p components --no-default-features -- --window-smoke spinner
+cargo build --locked -p console-showcase
+python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+```
+
 ### Kbd recipe
 
 The [shared example](../showcase-common/src/kbd.rs) adds a single Enter key
@@ -281,7 +324,8 @@ text and never register shortcuts.
   An ellipsis replaces keys that don't fit. Press Esc or q to leave the preview.
 
 Run the following checks after building the [web showcase](../web-showcase/README.md).
-The native tests inspect the catalogue at 360 and 1024 logical pixels.
+The native tests check the key labels below the menu at 320 and 360 logical
+pixels wide and beside it at 1024×600 and 900×240.
 The PTY test resizes both launch paths from 100 columns down to one and
 back through the 22-column boundary where the full chord fits.
 
@@ -294,6 +338,41 @@ cargo run --locked -p components --no-default-features -- --window-smoke kbd
 cargo build --locked -p console-showcase
 python3 crates/console/tests/kbd_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --kbd
+```
+
+### Item recipe
+
+The [shared file list](../showcase-common/src/item.rs) follows the
+[pinned Item](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/item.tsx).
+[`Item::new(title)`](../../crates/core/src/components/item.rs) accepts
+a description, text or icon media, a cover-cropped image, an optional
+header and footer, and one or more `Button` actions. The default and
+small sizes work with the default, outline and muted variants.
+`ItemGroup` puts a decorative `Separator` between rows unless you use
+`.separated(false)`.
+
+Choose **Data display → Item** in the native or Console catalogue or
+**Components → Item** in the browser. Tab moves from **Open** to
+**Refresh**, skipping the disabled **Share** control and the informational
+**Offline copy** row. Enter and Space update the action count. Console
+also supports Up and Down for action traversal. Page Up and Page Down
+scroll the preview without changing the selected action. Esc or q closes it.
+The DOM exposes a list and list items. Native uses wrapping flex rows and
+places the Item preview below the catalogue at widths under 768 logical
+pixels. Both panes scroll independently. Console stacks the parts in
+reading order and uses its standard image placeholder.
+
+Run the browser check after building the [web showcase](../web-showcase/README.md).
+The checks cover the recipe's controls and layout. Pixel parity and
+the optional WebGPU canvas route remain unmeasured.
+
+```sh
+cargo run --locked -p components -- item
+cargo run --locked -p components -- --window-smoke item
+cargo run --locked -p components --no-default-features -- --window-smoke item
+cargo build --locked -p console-showcase
+python3 crates/console/tests/item_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --item
 ```
 
 ### Data Table recipe
@@ -334,6 +413,41 @@ cargo run --locked -p components --no-default-features -- --window-smoke data-ta
 cargo build --locked -p console-showcase
 python3 crates/console/tests/data_table_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --data-table
+```
+
+### Empty (#276)
+
+The [shared showcase recipe](../showcase-common/src/empty.rs) shows plain,
+icon and actionable states. `Empty::new(title)` accepts optional
+`.description(...)` and either `.media(component)` or `.icon(symbol)`.
+Repeated `.content(component)` calls precede the `.action(button)` row.
+Buttons retain their own labels, variants, handlers and focus behavior.
+If a child fails to lower, the tree and its action registrations stay unchanged.
+The example logs **New project** and **Import** to the host console.
+
+Open **Feedback → Empty** in the native catalogue, or use
+`cargo run -p components -- empty`. The catalogue tests check both buttons
+against the viewport and preview clip at 320 and 360 logical pixels.
+The same examples appear in the native, web and Console showcases. In the
+Console, Tab leaves the Menubar on **Data Table**. Press Down to reach
+**Kbd**, then Down again to reach **New project**. At 80×24, press Page Down
+twice from the first page to reach both actions. The Console test also checks
+both buttons at 30 columns and paging between them at 80×18.
+The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
+Canvas shares the underlying primitives but has no dedicated Empty input
+or visual comparison here.
+
+Run these checks from the repository root after building the
+[web showcase](../web-showcase/README.md).
+
+```sh
+node examples/dialog-dom/check.mjs --empty
+cargo test --locked -p components empty_preview
+cargo test --locked -p components --no-default-features empty_preview
+cargo run --locked -p components -- --window-smoke empty
+cargo run --locked -p components --no-default-features -- --window-smoke empty
+cargo build --locked -p console-showcase
+python3 crates/console/tests/empty_pty.py target/debug/console-showcase
 ```
 
 ### Example and verification routes
@@ -464,8 +578,11 @@ temporary-profile cleanup; the retained-stderr control also verifies that the
 self-expiring descendant stays alive after the launcher reports. It requires OS
 permission to signal its children. CI also runs the separate
 `verify-checkbox-readiness.mjs` gate in real Chrome, including late mounting
-and missing, throwing, unresolved and blank reference modules. Startup keeps
-its 10-second port and connection limits, with no launch retries. Failures
+and missing, throwing, unresolved and blank reference modules. The first
+real Chrome launch (late mount) allows 20 seconds for a cold browser to
+publish its DevTools port. Other launches and CDP connections retain their
+10-second limits. The page deadline still starts at launch. No launch or
+fixture is retried. Failures
 include the binary/arguments, elapsed time, PID, exit code/signal and at most
 the final 16 KiB of stderr. The final stream drain has a 1-second bound before
 releasing stderr; profile cleanup runs even if signal cleanup times out.

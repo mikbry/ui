@@ -51,8 +51,10 @@ winit = ["dep:winit", "dep:mikui-native", "dep:pollster"]
 default = ["slug", "winit"]
 # Explicit guarded integration seam; does not enable a renderer or provider.
 opentype-shaping = ["mikui-text/opentype-shaping"]
-# Both native accessibility projections use the compatibility WgpuApp shell.
+# Native accessibility projections use the compatibility WgpuApp shell.
 appkit-accessibility = ["winit", "dep:mikui-a11y"]
+# Retained Linux owner using the system GIO accessibility bus.
+linux-accessibility = ["winit", "dep:mikui-a11y"]
 # Attach directly to the HWND without an AccessKit winit adapter.
 windows-accessibility = [
     "winit",
@@ -118,6 +120,9 @@ winit = { workspace = true, optional = true }
 mikui-native = { path = "../native", optional = true }
 pollster = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+mikui-a11y = { path = "../a11y", optional = true }
+
 # AppKit also owns a window and initializes a surface independently of winit.
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-native = { path = "../native" }
@@ -139,6 +144,10 @@ windows = { version = "=0.62.2", optional = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[[example]]
+name = "linux_atspi"
+required-features = ["linux-accessibility"]
 
 [[example]]
 name = "windows_uia"

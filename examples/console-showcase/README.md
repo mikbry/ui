@@ -10,10 +10,12 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
+| `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
+| `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
 
 ## Combobox
@@ -49,7 +51,7 @@ The popup temporarily covers adjacent rows and leaves the focus order intact.
 
 ## Conversation
 
-The grouped Conversation card follows the Data Table and Kbd launchers.
+The grouped Conversation card follows the Image examples.
 Use Page Down to reach Route.pdf, then the arrow keys and Enter to activate
 Open or Save. Each action logs its own event. Neither accesses a file.
 Retry is disabled. At widths too small for button borders the controls
@@ -57,17 +59,20 @@ become read-only labels.
 
 ## Terminal checks
 
-To check the grouped catalogue and all eight selectors on a Unix host, run
+To check the grouped catalogue and all ten selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
+python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/resizable_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/sidebar_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
 ```

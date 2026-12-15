@@ -5,6 +5,7 @@ import re
 import sys
 
 from carousel_pty import run
+from retained_toast_pty import check_modes
 
 
 def page_to(session, label):
@@ -32,20 +33,26 @@ def thread(session):
     assert session.transcript.count(b"Opened Route.pdf") == 1
     assert session.transcript.count(b"Saved Route.pdf") == 1
     page_to(session, "End of conversation")
-    session.finish(focus_reporting=False)
 
 
 def grouped_conversation(session):
     session.expect("GitHub")
     session.resize(40, 14, "Mik/ui")
+    # Only the intervening Combobox page needs terminal focus reporting.
+    page_to(session, "Project framework")
+    assert b"\x1b[?1004h" in session.transcript
     page_to(session, "Conversation")
+    assert session.transcript.rfind(b"\x1b[?1004l") > session.transcript.rfind(b"\x1b[?1004h")
     thread(session)
+    session.finish()
+    check_modes(session)
 
 
 def direct_conversation(session):
     session.expect("Today")
     session.resize(40, 14, "[done] Route.pdf")
     thread(session)
+    session.finish(focus_reporting=False)
 
 
 def narrow_actions(session):

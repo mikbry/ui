@@ -29,6 +29,22 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Spinner
+
+The **Feedback** card on the main showcase page shows the default loading
+status and a muted “Saving changes” indicator. The Chrome check opens this
+grouped page. The `--spinner` flag selects the check, and the standalone
+`cargo run -p components -- spinner` preview opens a native window.
+
+After building the showcase, run the check from the repository root. It
+checks the accessibility tree, compares rendered frames, switches the
+system motion preference and verifies that hiding or removing the
+indicators cancels both animations while indeterminate Progress keeps running.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --spinner
+```
+
 ## Kbd
 
 Choose **Components → Kbd** to see a single key and two chords. Tab skips
@@ -37,6 +53,17 @@ the keycaps. After building, run the keyboard and geometry check at 360 and
 
 ```sh
 node examples/dialog-dom/check.mjs --kbd
+```
+
+## Item
+
+Choose **Components → Item** and press Tab to reach **Open**. The
+[shared recipe](../shadcn-parity/README.md#item-recipe) displays the
+last action and a running count. After building the showcase, check
+keyboard and pointer input, list semantics and responsive layout in Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --item
 ```
 
 ## Data Table
@@ -77,6 +104,18 @@ synthetic presses during host capture, and temporary listener cleanup.
 
 ```sh
 node examples/dialog-dom/check.mjs --combobox
+```
+
+## Button Group
+
+The Button Group card shows horizontal and vertical actions plus a split
+action with a decorative separator. Each enabled button logs its own action.
+After building, run the trusted Chrome check from the repository root with
+Node 22+ to verify connected edges, focus order, disabled behavior and handlers
+at 1200 px and 360 px.
+
+```sh
+node examples/web-showcase/check-resizable.mjs --button-group
 ```
 
 ## Sidebar browser check

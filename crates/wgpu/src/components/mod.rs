@@ -112,6 +112,7 @@ mod skeleton;
 // descendant, so a private `mod shadow` would be out of its reach.
 pub(crate) mod shadow;
 mod slider;
+pub(crate) mod spinner;
 mod swatch;
 mod text;
 mod text_field;
@@ -162,7 +163,7 @@ pub use button::BlendSpace;
 // focus-ring halo with the exact same shape/alpha convention
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
 pub(crate) use button::FOCUS_RING_HALO_ALPHA;
-pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
+pub(crate) use button::{emit_focus_ring, emit_focus_ring_with_radii, emit_inset_focus_ring};
 pub use card::card;
 pub use checkbox::{checkbox, CheckboxRegions};
 pub use chip_group::chip_group;

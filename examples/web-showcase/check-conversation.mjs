@@ -66,6 +66,16 @@ export async function checkConversation({ send, evaluate, origin, target }) {
     })()`);
     assert(geometry.every(Boolean), JSON.stringify({ width, dir, geometry }));
     assert(await evaluate(`(() => {
+      const file = parts('attachment')[0];
+      const original = file.dataset.orientation;
+      file.dataset.orientation = 'vertical';
+      const edge = thread.dir === 'rtl' ? 'left' : 'right';
+      const inset = Math.abs(file.getBoundingClientRect()[edge] -
+        parts('attachment-actions')[0].getBoundingClientRect()[edge]);
+      file.dataset.orientation = original;
+      return Math.abs(inset - 13) < 1; // 12px inline-end inset plus the border
+    })()`), 'vertical attachment actions follow the inline end');
+    assert(await evaluate(`(() => {
       const title = parts('attachment-title')[1];
       const original = title.textContent;
       title.textContent = original.repeat(20);

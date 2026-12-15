@@ -1,5 +1,5 @@
-//! Owner-thread half of the opt-in UIA attachment. Keep this independent of
-//! the HWND so the real walk, presentation gate and ingress can run headless.
+//! Shared retained owner for UIA and AT-SPI. The real walk, presentation
+//! gate and action validation can run without a window or native bus.
 
 use super::{WalkSnapshot, WgpuApp};
 use mikui_a11y::compute_accessibility_tree;
@@ -12,29 +12,21 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 
-#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
-mod mapping;
-#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
-mod subclass;
-#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
-mod uia;
-#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
-pub use uia::WindowsAccessibility;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 type Request = (NativeNodeId, NativeAction);
 
-type Admissions = HashMap<u64, (NativeNodeId, Vec<NativeAction>)>;
+pub(super) type Admissions = HashMap<u64, (NativeNodeId, Vec<NativeAction>)>;
 
 // Every staged frame gets a fresh admissions allocation, even if a failed
 // presentation and retry preserve all numeric IDs. Hold that allocation from
 // provider resolution through admission so its address cannot be recycled.
 #[derive(Default)]
-struct Providers {
-    last: u64,
-    ids: HashMap<NativeNodeId, u64>,
-    admissions: Arc<Admissions>,
+pub(super) struct Providers {
+    pub(super) last: u64,
+    pub(super) ids: HashMap<NativeNodeId, u64>,
+    pub(super) admissions: Arc<Admissions>,
 }
 
 impl Providers {
@@ -82,20 +74,25 @@ impl Providers {
 // One slot per attachment. A terminal close cannot be undone by a redraw
 // that was already presenting when the window was destroyed.
 #[derive(Default)]
-struct Inbox {
+pub(super) struct Inbox {
     closed: bool,
     admissions: Option<Arc<Admissions>>,
-    pending: Option<Request>,
+    pub(super) pending: Option<Request>,
 }
 
 impl Inbox {
-    fn publish(&mut self, providers: &Providers) {
+    pub(super) fn publish(&mut self, providers: &Providers) {
         if !self.closed {
             self.admissions = Some(providers.admissions.clone());
         }
     }
 
-    fn enqueue(&mut self, generation: &Arc<Admissions>, id: u64, action: NativeAction) -> bool {
+    pub(super) fn enqueue(
+        &mut self,
+        generation: &Arc<Admissions>,
+        id: u64,
+        action: NativeAction,
+    ) -> bool {
         let Some(current) = &self.admissions else {
             return false;
         };
@@ -112,28 +109,41 @@ impl Inbox {
         true
     }
 
-    fn invalidate(&mut self) -> Option<Request> {
+    pub(super) fn invalidate(&mut self) -> Option<Request> {
         self.admissions = None;
         self.pending.take()
     }
 
-    fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         self.closed = true;
         self.invalidate();
     }
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Surface {
-    width: u32,
-    height: u32,
-    dpi_scale: f32,
+pub(super) struct Surface {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) dpi_scale: f32,
 }
 
 impl Surface {
+    #[cfg(any(
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    ))]
+    pub(super) fn read(window: &winit::window::Window) -> Self {
+        let size = window.inner_size();
+        Self {
+            width: size.width,
+            height: size.height,
+            dpi_scale: window.scale_factor() as f32,
+        }
+    }
+
     // Match the actual viewport used to encode the frame, including UI zoom.
-    // The provider adds ClientToScreen(hwnd, {0, 0}) at query time.
-    fn bounds(self, walk: &WalkSnapshot, source: Option<NodeId>) -> [f64; 4] {
+    // The platform adapter owns any conversion to screen coordinates.
+    pub(super) fn bounds(self, walk: &WalkSnapshot, source: Option<NodeId>) -> [f64; 4] {
         let w = f64::from(self.width);
         let h = f64::from(self.height);
         let Some(id) = source else {
@@ -152,7 +162,7 @@ impl Surface {
     }
 }
 
-struct Published {
+pub(super) struct Published {
     surface: Surface,
     identity: Weak<()>,
     revision: Option<u64>,
@@ -160,7 +170,7 @@ struct Published {
     walk: WalkSnapshot,
     projection: NativeProjection,
     buttons: Buttons,
-    providers: Providers,
+    pub(super) providers: Providers,
 }
 
 enum Dispatch {
@@ -258,15 +268,15 @@ impl Published {
     }
 }
 
-struct Owner {
+pub(super) struct Owner {
     app: Rc<RefCell<WgpuApp>>,
-    inbox: Arc<Mutex<Inbox>>,
-    identity: Weak<()>,
-    published: Option<Published>,
+    pub(super) inbox: Arc<Mutex<Inbox>>,
+    pub(super) identity: Weak<()>,
+    pub(super) published: Option<Published>,
 }
 
 impl Owner {
-    fn new(app: WgpuApp) -> Option<Self> {
+    pub(super) fn new(app: WgpuApp) -> Option<Self> {
         let identity = app.core()?.borrow().tree().identity();
         Some(Self {
             app: Rc::new(RefCell::new(app)),
@@ -274,6 +284,59 @@ impl Owner {
             identity,
             published: None,
         })
+    }
+
+    #[cfg(any(
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    ))]
+    pub(super) fn change(&self, change: impl FnOnce(&mut WgpuApp)) {
+        self.inbox.lock().unwrap().invalidate();
+        change(&mut self.app.borrow_mut());
+    }
+
+    // Return true when the host needs a new frame.
+    #[cfg(any(
+        all(target_os = "windows", feature = "windows-accessibility"),
+        all(target_os = "linux", feature = "linux-accessibility")
+    ))]
+    pub(super) fn keyboard(&mut self, event: &winit::event::WindowEvent) -> bool {
+        use winit::event::{ElementState, WindowEvent};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+        match event {
+            WindowEvent::Focused(false) => self.change(|app| {
+                app.cancel_pending_activation_key();
+            }),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.app.borrow_mut().shift_held = modifiers.state().shift_key();
+                return false;
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
+                let pressed = event.state == ElementState::Pressed;
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Tab) if pressed => self.change(|app| {
+                        app.apply_tab_press(app.shift_held);
+                    }),
+                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) => {
+                        self.change(|app| {
+                            app.route_activation_key(
+                                event.physical_key,
+                                pressed,
+                                event.repeat,
+                                false,
+                            );
+                        })
+                    }
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn dispatch(app: &RefCell<WgpuApp>, dispatch: Dispatch) {
@@ -300,7 +363,7 @@ impl Owner {
         }
     }
 
-    fn turn<T>(
+    pub(super) fn turn<T>(
         &mut self,
         surface: Surface,
         focus_window: impl FnOnce(),
@@ -362,11 +425,11 @@ impl Owner {
                 projection.retire();
             }
         }
-        let mut access = compute_accessibility_tree(tree, &walk.layout);
+        let mut access = super::native_accessibility_tree(tree, &walk, tree.root());
         access.retain(|node| {
-            walk.frames.get(node.id).is_ok()
-                && tree.get(node.id).is_some_and(|node| {
-                    matches!(
+            walk.frames.get(node.id).is_ok() && tree.get(node.id).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "progress")
+                    || matches!(
                         node.kind,
                         NodeKind::View(_)
                             | NodeKind::Card(_)
@@ -374,7 +437,7 @@ impl Owner {
                             | NodeKind::Text(_)
                             | NodeKind::Button(_)
                     )
-                })
+            })
         });
         let buttons = button_actions(&app, tree);
         let routed = |id: &NodeId| buttons.contains_key(id);
