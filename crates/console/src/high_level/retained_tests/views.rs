@@ -204,3 +204,113 @@ fn nested_scroll_lazy_overlay_and_measured_view_use_the_full_walker() {
         "w-24 p-2 gap-3",
     );
 }
+
+#[test]
+fn direction_changes_keep_controls_and_nested_overrides_in_source_order() {
+    use mikui_runtime::Direction::{Ltr, Rtl};
+    let called = Rc::new(Cell::new(false));
+    let flag = called.clone();
+    let mut app = retained_app().unwrap().child(
+        View::new()
+            .child(Text::new("界 12"))
+            .child(Button::new("Start").on_press(move || flag.set(true)))
+            .child(
+                View::new()
+                    .direction(Ltr)
+                    .child(Text::new("INV"))
+                    .child(Button::new("End")),
+            ),
+    );
+    app.handle_resize((24, 16));
+    let outer = app
+        .core
+        .tree()
+        .get(app.core.tree().root())
+        .unwrap()
+        .children[0];
+    let first = app.selectables[0].id();
+    let action = app.selectables[0].on_activate();
+    app.core.tree_mut().set_direction(outer, Some(Rtl));
+    app.build_layout();
+    work(&app, 2, 2, 0);
+    uncached_matches(&mut app);
+    assert_eq!(
+        app.layout[0],
+        Line::Body(format!("{}界 12", " ".repeat(15)))
+    );
+    assert_eq!(app.layout[3], Line::Body("INV".into()));
+    assert_eq!(app.selectables[app.app.selected_index()].id(), first);
+    assert_eq!(app.selectables[0].on_activate(), action);
+    app.handle_enter();
+    assert!(called.get());
+    app.handle_resize((5, 12));
+    assert_eq!(app.layout[0], Line::Body("界 12".into()));
+}
+
+#[test]
+fn items_and_joined_buttons_mirror_paint_but_keep_logical_activation_order() {
+    use mikui_core::components::{ButtonGroup, Item};
+    use mikui_runtime::Direction::{Ltr, Rtl};
+
+    let calls = Rc::new(Cell::new(0));
+    let button = |label, digit| {
+        let calls = calls.clone();
+        Button::new(label).on_press(move || calls.set(calls.get() * 10 + digit))
+    };
+    let mut app = retained_app().unwrap().child(
+        View::new()
+            .direction(Rtl)
+            .child(
+                Item::new("界")
+                    .description("Status")
+                    .action(button("Go", 1)),
+            )
+            .child(
+                ButtonGroup::new()
+                    .child(button("A", 2))
+                    .separator()
+                    .child(button("B", 3)),
+            )
+            .child(
+                View::new()
+                    .direction(Ltr)
+                    .child(Item::new("Inner").action(button("Run", 4)))
+                    .child(
+                        ButtonGroup::new()
+                            .child(button("C", 5))
+                            .separator()
+                            .child(button("D", 6)),
+                    ),
+            ),
+    );
+    let size = (32, 18);
+    app.handle_resize(size);
+    let painted = frame(&app, size);
+    let row = |index: usize| {
+        painted.rows[index]
+            .iter()
+            .map(|s| s.content().as_str())
+            .collect::<String>()
+    };
+    assert_eq!(row(2), format!("{}界", " ".repeat(28)));
+    assert_eq!(row(3), format!("{}Status", " ".repeat(24)));
+    assert_eq!(row(4), format!("{}[ Go ]", " ".repeat(22)));
+    assert_eq!(row(5), format!("{}[ B ]│[ A ]", " ".repeat(17)));
+    assert_eq!(row(6), "  Inner");
+    assert_eq!(row(7), "    [ Run ]");
+    assert_eq!(row(8), "    [ C ]│[ D ]");
+
+    let identities: Vec<_> = app
+        .selectables
+        .iter()
+        .map(|s| (s.id(), s.on_activate()))
+        .collect();
+    for (index, label) in ["Go", "A", "B", "Run", "C", "D"].into_iter().enumerate() {
+        let selected = &app.selectables[app.app.selected_index()];
+        assert_eq!(selected.label(), label);
+        assert_eq!((selected.id(), selected.on_activate()), identities[index]);
+        app.handle_enter();
+        app.app.select_next(app.selectables.len());
+    }
+    assert_eq!(calls.get(), 123456);
+}
