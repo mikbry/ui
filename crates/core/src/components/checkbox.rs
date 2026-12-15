@@ -116,8 +116,8 @@ impl LowerToTree for Checkbox {
         let indeterminate = self.indeterminate;
         let disabled = self.disabled;
         let html_id = self.html_id.take();
-        let on_change = self.on_change.take();
         tree.push_custom_with_actions(parent, "checkbox", class, |actions| {
+            let on_change = self.on_change.take();
             let on_check_action: Option<ActionId> = on_change.as_ref().map(|handler| {
                 let handler = Rc::clone(handler);
                 actions.register_local(move |ctx| {

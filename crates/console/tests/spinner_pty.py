@@ -8,10 +8,11 @@ from carousel_pty import run
 
 def grouped_spinner(session):
     session.expect("GitHub")
-    session.resize(100, 48, "Field", "Profile")
+    session.resize(100, 60, "Field", "Profile")
     os.write(session.master, b"\x1b[6~")
     session.expect(
         "Feedback", "Spinner", "Loading...", "Saving changes...",
+        "Empty", "[ New project ]", "[ Import ]",
         "Progress", "Upload", "60%", "Processing", "In progress", "Download", "40%",
     )
     session.finish(focus_reporting=False)

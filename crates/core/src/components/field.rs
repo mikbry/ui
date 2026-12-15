@@ -278,6 +278,7 @@ impl LowerToTree for Field {
 #[derive(Default)]
 pub struct FieldGroup {
     items: Vec<GroupItem>,
+    retired: mikui_runtime::tree::Retired,
 }
 
 enum GroupItem {
@@ -321,19 +322,24 @@ impl FieldGroup {
         disabled: bool,
     ) -> Result<NodeId, ClassParseError> {
         let group = view(tree, parent, "flex flex-col gap-7", FieldSlot::Group)?;
-        for item in self.items.drain(..) {
+        let tree = &mut *self.retired.scope(tree);
+        for item in &mut self.items {
             match item {
-                GroupItem::Field(mut field) => {
+                GroupItem::Field(field) => {
                     field.disabled |= disabled;
                     field.lower_to_tree(tree, group, registry)?;
                 }
-                GroupItem::Set(mut set) => {
+                GroupItem::Set(set) => {
                     set.disabled |= disabled;
                     set.lower_to_tree(tree, group, registry)?;
                 }
                 GroupItem::Title(title) => {
-                    let node =
-                        tree.push_text(group, title, TextVariant::Body, "font-medium text-sm")?;
+                    let node = tree.push_text(
+                        group,
+                        std::mem::take(title),
+                        TextVariant::Body,
+                        "font-medium text-sm",
+                    )?;
                     mark(tree, node, FieldSlot::Title);
                     if disabled {
                         tree.set_opacity(node, 0.5);
@@ -345,6 +351,7 @@ impl FieldGroup {
                 }
             }
         }
+        self.items.clear();
         Ok(group)
     }
 }

@@ -85,6 +85,8 @@ pub struct ActionRegistry {
     // transfer an outer action without waiting for either scope to exit.
     pub(crate) allocation_owner: Option<NodeId>,
     node_actions: HashMap<NodeId, Vec<ActionId>>,
+    // Belongs to the edit or renderer borrow, never swapped into live slots.
+    pub(crate) retired: Option<crate::tree::Retired>,
     /// Optional hook [`fire`](Self::fire) calls for a live *remote* slot
     /// (#562) — see [`set_remote_hook`](Self::set_remote_hook).
     remote_hook: RefCell<Option<RemoteHook>>,
@@ -106,6 +108,7 @@ impl ActionRegistry {
             free: self.free.clone(),
             allocation_owner: self.allocation_owner,
             node_actions: self.node_actions.clone(),
+            retired: Some(Default::default()),
             // Dispatch hooks belong to the live owner, never the draft.
             remote_hook: RefCell::new(None),
         }
@@ -253,6 +256,9 @@ impl ActionRegistry {
             return None;
         }
         let action = slot.action.take();
+        if let (Some(retired), Some(local)) = (&mut self.retired, &action) {
+            retired.keep(Rc::clone(local));
+        }
         slot.generation = slot.generation.wrapping_add(1);
         self.detach_owner(id);
         self.free.push(id.index);

@@ -10,16 +10,18 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 51, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "Profile", "Language")
+    session.resize(100, 64, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
+                   "Profile", "Language", "Visibility", "Weekly digest")
     down = b"\x1b[B"
-    # Tab leaves the Menubar for Data Table. Page down into the rest of Profile.
+    # Tab leaves the Menubar for Data Table. Page down to Spinner and Empty.
     os.write(session.master, down + b"\t\x1b[6~")
-    session.expect("Visibility", "Weekly digest", "Loading...", "Saving changes...",
+    session.expect("Loading...", "Saving changes...",
+                   "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
-    # Pass the two remaining Field controls and six individual buttons.
+    # From New project, pass Import and six individual buttons.
     os.write(session.master, down * 8)
     session.expect("[ Undo ]")
 
@@ -41,7 +43,7 @@ def button_group(session):
     activate(down + b" ", [b"Schedule"])
 
     # Leave room for Spinner and the stacked buttons, but not Schedule.
-    session.resize(24, 55, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
+    session.resize(24, 65, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
     # Schedule shares the next page with the Combobox, which enables focus reporting.
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

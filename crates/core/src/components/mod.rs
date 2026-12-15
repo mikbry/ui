@@ -54,6 +54,7 @@ pub mod combobox;
 pub mod command;
 pub mod context_menu;
 pub mod disclosure;
+pub mod empty;
 pub mod field;
 pub mod hover_card;
 pub mod image;
@@ -139,6 +140,7 @@ pub use hover_card::{
 // names that every backend calls them through the fully-qualified
 // `mikui_core::components::disclosure::` path instead.
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
+pub use empty::Empty;
 pub use field::*;
 pub use image::*;
 pub use input_otp::*;
@@ -194,12 +196,28 @@ pub trait Component: Any {
 /// them through a [`LoweringRegistry`].
 pub trait LowerToTree: Component {
     /// Lower `self` under `parent`, returning the id of the inserted root.
+    ///
+    /// When borrowing a retained tree, keep the builder alive until the
+    /// borrow ends, on both success and failure. Composite builders can
+    /// use [`mikui_runtime::tree::Retired::scope`] for their children and
+    /// [`AppTree::retire`] for values consumed during lowering.
     fn lower_to_tree(
         &mut self,
         tree: &mut AppTree,
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError>;
+}
+
+// A shared handler can produce zero actions. Consume it once even then,
+// keeping a reference in the enclosing edit until the live borrow ends.
+fn take_handler<T: ?Sized + 'static>(
+    tree: &mut AppTree,
+    handler: &mut Option<std::rc::Rc<T>>,
+) -> Option<std::rc::Rc<T>> {
+    let handler = handler.take()?;
+    tree.retire(handler.clone());
+    Some(handler)
 }
 
 type LowerFn = std::rc::Rc<
@@ -233,6 +251,7 @@ impl LoweringRegistry {
         let mut reg = Self::new();
         reg.register::<View>();
         reg.register::<AspectRatio>();
+        reg.register::<Empty>();
         reg.register::<Text>();
         reg.register::<Label>();
         reg.register::<Field>();
@@ -304,7 +323,34 @@ impl LoweringRegistry {
         self.handlers.contains_key(&TypeId::of::<T>())
     }
 
+    /// Consume successful children, leaving the failed child and unvisited
+    /// siblings on their owner. Even successful children may still own
+    /// captures (for example a control with no actionable items).
+    fn lower_children(
+        &self,
+        children: &mut Vec<Box<dyn Component>>,
+        tree: &mut AppTree,
+        parent: NodeId,
+    ) -> Result<(), ClassParseError> {
+        for (index, child) in children.iter_mut().enumerate() {
+            if let Err(error) = self.lower(child.as_mut(), tree, parent) {
+                for child in children.drain(..index) {
+                    tree.retire(child);
+                }
+                return Err(error);
+            }
+        }
+        if !children.is_empty() {
+            tree.retire(std::mem::take(children));
+        }
+        Ok(())
+    }
+
     /// Lower a boxed builder value into `tree` under `parent`.
+    ///
+    /// This consumes the builder even on error. An active edit or retirement
+    /// scope owns it until release. Otherwise it drops here, so use
+    /// [`Self::lower`] when the caller holds a retained tree borrow.
     ///
     /// The handler downcasts `&mut dyn Component` to the concrete type, so
     /// the box can move data out of internal fields (e.g. `View::children`)
@@ -326,10 +372,27 @@ impl LoweringRegistry {
         tree: &mut AppTree,
         parent: NodeId,
     ) -> Result<NodeId, ClassParseError> {
-        let any_ref: &dyn Any = &*boxed;
+        let result = self.lower(&mut *boxed, tree, parent);
+        tree.retire(boxed);
+        result
+    }
+
+    /// Lower a type-erased builder without taking ownership of it.
+    ///
+    /// When lowering into a retained tree, keep the builder alive until the
+    /// mutable borrow ends. Even successful lowering can leave discarded
+    /// callbacks whose destructors read that same tree. As with [`Self::lower_boxed`],
+    /// lowering may consume builder fields even on error.
+    pub fn lower(
+        &self,
+        component: &mut dyn Component,
+        tree: &mut AppTree,
+        parent: NodeId,
+    ) -> Result<NodeId, ClassParseError> {
+        let any_ref: &dyn Any = component;
         let type_id = any_ref.type_id();
         if let Some(handler) = self.handlers.get(&type_id) {
-            handler(&mut *boxed, tree, parent, self)
+            handler(component, tree, parent, self)
         } else {
             Err(ClassParseError::UnknownToken(format!(
                 "<unregistered component type {type_id:?}>"
@@ -469,6 +532,33 @@ impl Default for Mikui {
 mod tests {
     use super::*;
     use mikui_runtime::ButtonVariant;
+
+    #[test]
+    fn lowering_consumes_only_successful_children() {
+        struct Unsupported;
+        impl Component for Unsupported {}
+
+        let registry = LoweringRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let mut card = Card::new()
+            .child(Text::new("First"))
+            .child(Unsupported)
+            .child(Button::new("Last"));
+        assert!(card.lower_to_tree(&mut tree, root, &registry).is_err());
+        assert_eq!(card.children_len(), 2);
+
+        let mut card = Card::new().child(Button::new("Save").on_press(|| {}));
+        let mut scroll = ScrollArea::new().child(Text::new("Row"));
+        let mut table = Table::new().row(TableRow::new().cell(TableCell::text("Cell")));
+        card.lower_to_tree(&mut tree, root, &registry).unwrap();
+        scroll.lower_to_tree(&mut tree, root, &registry).unwrap();
+        table.lower_to_tree(&mut tree, root, &registry).unwrap();
+        assert_eq!(card.children_len(), 0);
+        assert_eq!(scroll.children_len(), 0);
+        assert_eq!(table.row_count(), 0);
+        assert_eq!(tree.actions().len(), 1);
+    }
 
     #[test]
     fn component_tree_is_constructible_without_any_backend() {

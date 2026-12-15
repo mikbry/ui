@@ -23,6 +23,7 @@ pub struct RadioGroup {
     disabled: bool,
     html_id: Option<String>,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -34,6 +35,7 @@ impl RadioGroup {
             disabled: false,
             html_id: None,
             class: String::new(),
+            retired: Default::default(),
             on_change: None,
         }
     }
@@ -103,10 +105,11 @@ impl LowerToTree for RadioGroup {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let options = std::mem::take(&mut self.options);
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
-        let on_change = self.on_change.take();
+        let on_change = super::take_handler(tree, &mut self.on_change);
         tree.push_custom_with_actions(parent, "radio_group", class, |actions| {
             let option_actions: Vec<Option<ActionId>> = (0..options.len())
                 .map(|index| {
