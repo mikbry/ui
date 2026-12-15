@@ -94,6 +94,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Pinned registry entries / recipe | Shared equivalent | WGPU | DOM | WebGPU canvas | Console |
 |---|---|---|---|---|---|
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
+| button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
 | slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
@@ -114,7 +115,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, button-group, chart, direction, field, form, input-group, item, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, chart, direction, field, form, input-group, item, marker, message, message-scroller, native-select, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
@@ -130,6 +131,19 @@ Qualifications and evidence:
   renderer. Its entry reflects source coverage only. The [Console projection](../../crates/console/src/components/progress.rs)
   prints a bounded bar and a percentage or “In progress”. Run
   `cargo run -p components -- progress` for the native preview.
+
+- **Button Group (#276)** follows the [pinned connected edges and orientations](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/button-group.tsx).
+  The [shared preview](src/button_group.rs) shows disabled Redo, stacked zoom actions
+  and a split Send/Schedule action. Run `cargo run -p components -- button-group`
+  or add `--no-default-features` before `--` for bitmap text. Tab visits enabled
+  buttons independently. The [DOM check](../web-showcase/README.md#button-group)
+  covers trusted keyboard and pointer input. In `cargo run -p console-showcase --bin console-showcase`,
+  use Tab to leave the Menubar, arrows to move and Enter or Space to activate.
+  Narrow terminals stack the buttons. Use Page Down to see actions below the fold.
+  Run `python3 crates/console/tests/button_group_pty.py target/debug/console-showcase`
+  after building the Console showcase to check actions and resizing in a PTY.
+  Canvas shares the WGPU walker but has no group-specific browser check.
+  This preview is outside the pixel comparison fixture.
 
 - **Verified main update (2026-12-12):** merged
   [#687](https://github.com/mikbry/ui/pull/687) (`f72ef830`) aligns WGPU
@@ -483,8 +497,11 @@ temporary-profile cleanup; the retained-stderr control also verifies that the
 self-expiring descendant stays alive after the launcher reports. It requires OS
 permission to signal its children. CI also runs the separate
 `verify-checkbox-readiness.mjs` gate in real Chrome, including late mounting
-and missing, throwing, unresolved and blank reference modules. Startup keeps
-its 10-second port and connection limits, with no launch retries. Failures
+and missing, throwing, unresolved and blank reference modules. The first
+real Chrome launch (late mount) allows 20 seconds for a cold browser to
+publish its DevTools port. Other launches and CDP connections retain their
+10-second limits. The page deadline still starts at launch. No launch or
+fixture is retried. Failures
 include the binary/arguments, elapsed time, PID, exit code/signal and at most
 the final 16 KiB of stderr. The final stream drain has a 1-second bound before
 releasing stderr; profile cleanup runs even if signal cleanup times out.

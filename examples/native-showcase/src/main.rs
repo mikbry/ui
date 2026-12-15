@@ -90,6 +90,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(mikui_core::components::Text::new("Progress"))
                 .child(shadcn_parity::progress(false)),
         )
+        .child(shadcn_parity::button_groups(false))
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -319,7 +320,7 @@ mod tests {
             })
             .unwrap()
             .id;
-        // Empty and Progress follow the menu. Reveal it from the end of the page.
+        // Empty, Progress and Button Group follow the menu. Reveal it from the end of the page.
         assert!(app.focus_node(bar));
         app.rebuild_scene_from_tree();
         assert_eq!(app.focused_node(), Some(bar));
@@ -393,6 +394,15 @@ mod tests {
             assert_eq!(semantics.name.as_deref(), Some(name));
             assert_eq!(semantics.description.as_deref(), Some(status));
         }
+
+        let groups = app.tree().get(scroll_wrapper.children[5]).unwrap();
+        let labels = groups.children.iter().map(|&id| {
+            let NodeKind::View(props) = &app.tree().get(id).unwrap().kind else {
+                panic!("expected a Button Group")
+            };
+            props.button_group.as_deref().unwrap()
+        });
+        assert!(labels.eq(["History", "Zoom", "Delivery"]));
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
