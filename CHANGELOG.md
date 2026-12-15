@@ -8,7 +8,7 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
-- `mikui_text::bidi`: owned UAX #9 resolver with tables generated from pinned Unicode 16.0.0 data, validated against the official `BidiTest.txt` and `BidiCharacterTest.txt`, plus parity tests against the production `unicode-bidi` adapter (which stays active). (#276)
+- `mikui_text::bidi`: owned UAX #9 resolver with tables generated from pinned Unicode 16.0.0 data, validated against the official `BidiTest.txt` and `BidiCharacterTest.txt`, and replaces `unicode-bidi` in the opt-in OpenType bidi planner (HarfRust shaping unchanged; planner output pinned by a snapshot). (#276)
 - **Conversation display (#276).** Compose `Message`, `Bubble`, `Marker` and
   `Attachment` inside a `ScrollArea` on DOM, native WGPU and Console.
   Attachments display caller-supplied state and expose optional Button actions.

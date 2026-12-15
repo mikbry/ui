@@ -11,7 +11,7 @@ rust-version.workspace = true
 [features]
 default = []
 # CPU-only experiment. Never enabled by a renderer or TextSystem by default.
-opentype-shaping = ["dep:harfrust", "dep:unicode-bidi"]
+opentype-shaping = ["dep:harfrust"]
 
 [dependencies]
 thiserror = { workspace = true }
@@ -20,9 +20,6 @@ skrifa = { version = "~0.42.1", default-features = false, features = ["std"] }
 # Reviewed in docs/reports/302-opentype-shaping.md. No ICU, font-embedded
 # Wasm interpreter, native library, or GPU dependency.
 harfrust = { version = "=0.16.2", optional = true, default-features = false, features = ["std"] }
-# UAX #9 only; no layout engine or additional dependencies. See the bounded
-# repertoire and bracket budget in shaping/opentype/bidi.rs.
-unicode-bidi = { version = "=0.3.18", optional = true, default-features = false, features = ["std", "hardcoded-data"] }
 
 [dev-dependencies]
 # Test oracle ONLY — used by #67's parity tests to validate the from-scratch

@@ -10,9 +10,8 @@
 //! shaper and is not performed here. Source text is never reordered or
 //! modified; results are levels and byte ranges into the original UTF-8.
 //!
-//! The production adapter in `shaping::opentype::bidi` still uses
-//! `unicode-bidi`; this module is not wired into it until fixture parity is
-//! shown by `tests/bidi_owned_parity.rs`.
+//! The OpenType bidi planner (`shaping::opentype::bidi`) resolves levels and
+//! visual order with this module; HarfRust still performs shaping.
 
 mod reorder;
 mod resolve;
