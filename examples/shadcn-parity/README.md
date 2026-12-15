@@ -99,6 +99,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
+| spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
 | avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
@@ -114,7 +115,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, chart, direction, empty, field, form, input-group, marker, message, message-scroller, spinner | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, chart, direction, empty, field, form, input-group, marker, message, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
 | native-select (updated after the snapshot) | [Native Select](#native-select) via `Select::native` | Yes | Yes | Partial | Yes |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
@@ -290,6 +291,32 @@ cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --native-select
 python3 crates/console/tests/native_select_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --native-select
+```
+
+### Spinner
+
+The [pinned Spinner](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/spinner.tsx)
+maps to `Spinner::new()`, a passive 16 px status named “Loading”.
+Use `.label("Saving changes")` for a task-specific name. Hide the node
+or remove it when work finishes.
+
+DOM exposes a named status and uses the inherited foreground. Native WGPU
+uses the same one-second turn with Slug and bitmap. Reduced motion keeps
+the arc still. The opt-in AppKit adapter exposes the name as nonfocusable
+static text. Screen readers decide whether to announce it. Console displays
+the name and adds dots when space permits. The opt-in canvas shares the
+static WGPU drawing only.
+
+Open **Feedback → Spinner** in the catalogue. The window checks exercise
+presentation, reduced motion and preview replacement. The [Chrome check](../web-showcase/README.md#spinner)
+uses the grouped web showcase.
+
+```sh
+cargo run -p components -- spinner
+cargo run -p components -- --window-smoke spinner
+cargo run -p components --no-default-features -- --window-smoke spinner
+cargo build --locked -p console-showcase
+python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
 ```
 
 ### Kbd recipe

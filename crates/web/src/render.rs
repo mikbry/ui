@@ -681,6 +681,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
             render_skeleton(node, props, document)?
         }
+        NodeKind::Custom { type_name, .. }
+            if type_name == mikui_core::components::Spinner::TYPE_NAME =>
+        {
+            render_spinner(node, document)?
+        }
         // "breadcrumb" also needs `owner` (not just `id`/`node`): its
         // non-current items carry a *fixed* per-item `ActionId` in
         // `item_actions` (Pattern B — see `mikui_core::components::
@@ -1464,6 +1469,10 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
     let pairs: Vec<(&str, String)> = aria
         .attribute_pairs()
         .into_iter()
+        // tabindex=-1 would still allow programmatic focus on a status SVG.
+        .filter(|(name, _)| {
+            *name != "tabindex" || semantics.role != mikui_runtime::AccessRole::Status
+        })
         .filter(|(name, _)| *name != "aria-label" || !is_text_field)
         .collect();
     for name in [
@@ -1981,6 +1990,38 @@ fn render_alert(
     }
 
     Ok(el)
+}
+
+// Animate only the arc, leaving the node's own transform and accessible
+// name stable. The common ARIA pass supplies role and label from the tree.
+fn render_spinner(node: &mikui_runtime::Node, document: &Document) -> Result<Element, JsValue> {
+    use mikui_core::components::Spinner;
+    const SVG: &str = "http://www.w3.org/2000/svg";
+    let icon = document.create_element_ns(Some(SVG), "svg")?;
+    icon.set_attribute(
+        "class",
+        format!("mikui-spinner {}", node.class.raw()).trim_end(),
+    )?;
+    icon.set_attribute("focusable", "false")?;
+    icon.set_attribute("viewBox", "0 0 24 24")?;
+    for dimension in ["width", "height"] {
+        icon.set_attribute(dimension, &Spinner::SIZE.to_string())?;
+    }
+    let arc = document.create_element_ns(Some(SVG), "path")?;
+    arc.set_attribute("d", "M21 12a9 9 0 1 1-6.219-8.56")?;
+    arc.set_attribute("fill", "none")?;
+    arc.set_attribute("stroke", "currentColor")?;
+    arc.set_attribute("stroke-width", "2")?;
+    arc.set_attribute("stroke-linecap", "round")?;
+    arc.set_attribute(
+        "style",
+        &format!(
+            "animation-duration: {}ms",
+            Spinner::animation().duration.as_millis()
+        ),
+    )?;
+    icon.append_child(&arc)?;
+    Ok(icon)
 }
 
 /// Render a `"skeleton"` `NodeKind::Custom` node (#582) as a `<div>`

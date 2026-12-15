@@ -33,6 +33,20 @@ fn text_field_examples() -> View {
     fields
 }
 
+#[cfg(any(feature = "web", feature = "console"))]
+pub fn spinner_preview() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Feedback").variant(TextVariant::Heading2))
+        .child(Text::new("Spinner").variant(TextVariant::Label))
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("text-muted-foreground"),
+        )
+}
+
 fn button_group_preview() -> Card {
     Card::new().class("p-6").child(
         View::new()
@@ -61,7 +75,7 @@ impl ShowcasePreviews for View {
             Some(card) => self_with_preview.child(card),
             None => self_with_preview,
         };
-        // Keep the Menubar, Data Table and Kbd ahead of the Console inputs.
+        // Keep the Menubar and Data display launchers ahead of the Console inputs.
         // Web mounts the same recipe in its own form.
         #[cfg(feature = "console")]
         let previews = previews.child(
@@ -72,6 +86,8 @@ impl ShowcasePreviews for View {
                     .child(native_select_examples()),
             ),
         );
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
         previews
     }
 }
@@ -744,7 +760,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_the_document_menubar_on_web_and_console() {
+    fn grouped_showcase_keeps_the_document_menubar_before_inputs_and_feedback() {
         let app = CoreMikui::new().child(View::new().with_previews(None));
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
@@ -755,10 +771,24 @@ mod tests {
             return;
         }
 
-        assert_eq!(
-            group.children.len(),
-            if cfg!(feature = "console") { 2 } else { 1 }
-        );
+        // Web mounts Native Select separately in its own form.
+        let headings: Vec<_> = group
+            .children
+            .iter()
+            .map(|&id| {
+                let card = tree.get(id).unwrap();
+                let column = tree.get(card.children[0]).unwrap();
+                let NodeKind::Text(heading) = &tree.get(column.children[0]).unwrap().kind else {
+                    panic!("expected a preview heading");
+                };
+                heading.content.as_str()
+            })
+            .collect();
+        if cfg!(feature = "console") {
+            assert_eq!(headings, ["Menubar", "Native Select", "Feedback"]);
+        } else {
+            assert_eq!(headings, ["Menubar", "Feedback"]);
+        }
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(

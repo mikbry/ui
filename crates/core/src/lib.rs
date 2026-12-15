@@ -76,8 +76,8 @@ pub mod prelude {
         ItemSize, ItemVariant, Kbd, KbdGroup, Label, MenuList, Menubar, MenubarMenu,
         MenubarSelection, Mikui, Pagination, Progress, RadioGroup, ScrollArea, SegmentedSelect,
         Select as SelectComponent, SelectOption, Separator, SeparatorOrientation, Skeleton, Slider,
-        Table, TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle,
-        Tooltip, View,
+        Spinner, Table, TableCell, TableRow, Tabs, Text, TextField, Textarea, TextureHandle,
+        Toggle, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
