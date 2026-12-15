@@ -21,8 +21,8 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
-import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS } from './parity-targets.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
 
 // Keys this platform may legitimately not reproduce (see known-gaps.mjs).
@@ -58,11 +58,32 @@ const exportPath = exportPathArg !== -1 ? process.argv[exportPathArg + 1] : null
 const reportPathArg = process.argv.indexOf('--report');
 const reportPath = reportPathArg !== -1 ? process.argv[reportPathArg + 1] : null;
 const componentArg = process.argv.indexOf('--component');
-// `text-field` is the Catalogue slug for the fixture's `input` targets.
-const COMPONENT_ALIASES = { 'text-field': 'input' };
-const componentFilter = componentArg !== -1
-  ? (COMPONENT_ALIASES[process.argv[componentArg + 1]] ?? process.argv[componentArg + 1])
-  : null;
+// #276: classify `--component` before the server starts or Chrome opens.
+// Aliases (`text-field` -> `input`, ...) live in compare-lib.mjs.
+const componentArgValue = componentArg !== -1 ? process.argv[componentArg + 1] : null;
+let componentFilter = null;
+if (componentArg !== -1) {
+  const resolution = resolveComponent(componentArgValue, { targets: TARGETS, planned: PLANNED_COMPONENTS });
+  if (resolution.status === 'unknown') {
+    console.error(
+      `unknown --component ${JSON.stringify(componentArgValue)}; supported: ${resolution.supported.join(', ')}; ` +
+      `planned (reported as unverified): ${resolution.planned.join(', ')}`,
+    );
+    process.exit(2);
+  }
+  if (resolution.status === 'unverified') {
+    const result = buildUnverifiedResult({
+      component: resolution.component,
+      unverified: UNVERIFIED,
+      reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: null },
+      command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${resolution.component} --report <path>`,
+    });
+    if (reportPath) await writeFile(reportPath, JSON.stringify(result, null, 2));
+    console.log(`${resolution.component}: no fixture targets yet; reported as unverified (no browser run).`);
+    process.exit(0);
+  }
+  componentFilter = resolution.component;
+}
 
 // Same rationale as capture.mjs's own `run()`: `spawnSync` would block this
 // process's event loop for the subprocess's whole lifetime, including the
@@ -160,16 +181,28 @@ try {
         for (const page of pages) {
           const name = `${page}-${key}`;
           const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}&computed=1`;
-          const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-computed-'));
-          const result = await run(chrome, [
-            '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-            `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
-            '--force-device-scale-factor=1',
-            '--dump-dom', '--virtual-time-budget=4000',
-            ...EXTRA_CHROME_ARGS,
-            url,
-          ], { timeout: 30000 });
-          rmSync(userDataDir, { recursive: true, force: true });
+          // One retry for a transient Chrome start/exit (killed, null status or
+          // a non-zero exit), for this capture only; a persistent failure or a
+          // failed in-page self-check is still thrown below.
+          const result = await withRetry(
+            async () => {
+              const dataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-computed-'));
+              try {
+                return await run(chrome, [
+                  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+                  `--user-data-dir=${dataDir}`, `--window-size=${width},1200`,
+                  '--force-device-scale-factor=1',
+                  '--dump-dom', '--virtual-time-budget=4000',
+                  ...EXTRA_CHROME_ARGS,
+                  url,
+                ], { timeout: 30000 });
+              } finally {
+                rmSync(dataDir, { recursive: true, force: true });
+              }
+            },
+            (r) => r.status !== 0,
+            { onRetry: (r) => console.log(`retrying ${name}: chrome exited ${r.status}`) },
+          );
           if (result.status !== 0) {
             throw new Error(`${name}: chrome exited ${result.status}\n${result.stderr}`);
           }
@@ -238,7 +271,7 @@ try {
     const result = buildResult({
       reports, bounds, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
-      unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === process.argv[componentArg + 1]) : UNVERIFIED,
+      unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED,
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
       command: `node examples/shadcn-parity/compare-computed-styles.mjs${componentFilter ? ` --component ${componentFilter}` : ''} --report <path>`,
     });

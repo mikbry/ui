@@ -297,3 +297,50 @@ test('platform-optional known gaps are not stale where tolerated, other missing 
   const hit = partitionFindings([{ target: 'button-default', property: 'bounds.width' }], known, optional);
   assert.equal(hit.known.length, 1);
 });
+
+// #276: component resolution and the Chrome retry helper.
+import { resolveComponent, buildUnverifiedResult, withRetry, supportedComponents } from './compare-lib.mjs';
+
+const T = [{ name: 'button-default' }, { name: 'input-default' }, { name: 'scroll-area' }, { name: 'ig', component: 'input-group' }];
+
+test('resolveComponent separates supported, aliased, planned and unknown ids', () => {
+  const ctx = { targets: T, planned: ['popover', 'dialog'] };
+  assert.deepEqual(supportedComponents(T), ['button', 'input', 'input-group', 'scroll']);
+  assert.deepEqual(resolveComponent('button', ctx), { status: 'supported', component: 'button' });
+  assert.deepEqual(resolveComponent('text-field', ctx), { status: 'supported', component: 'input' });
+  assert.deepEqual(resolveComponent('scroll-area', ctx), { status: 'supported', component: 'scroll' });
+  assert.deepEqual(resolveComponent('popover', ctx), { status: 'unverified', component: 'popover' });
+  const unknown = resolveComponent('bogus', ctx);
+  assert.equal(unknown.status, 'unknown');
+  assert.deepEqual(unknown.supported, ['button', 'input', 'input-group', 'scroll']);
+});
+
+test('buildUnverifiedResult keeps the result schema with no measured rows', () => {
+  const r = buildUnverifiedResult({
+    component: 'popover',
+    unverified: [{ component: 'popover', backend: 'native-wgpu', state: 'open', reason: 'x' }, { component: 'other', backend: 'dom', state: 'a', reason: 'y' }],
+    reference: { pin: 'p' },
+    command: 'c',
+  });
+  assert.equal(r.schema, 'mikui-parity-result/1');
+  assert.deepEqual(r.results, []);
+  assert.equal(r.summary.measured, 0);
+  assert.equal(r.summary.unverified, 2);
+  assert.ok(r.unverified.every((u) => u.status === 'unverified' && u.component === 'popover'));
+});
+
+test('withRetry retries a transient failure once and returns the last result', async () => {
+  const seen = [];
+  const ok = await withRetry(async (n) => { seen.push(n); return { status: n === 1 ? null : 0 }; }, (r) => r.status !== 0, { onRetry: () => seen.push('retry') });
+  assert.deepEqual(seen, [1, 'retry', 2]);
+  assert.equal(ok.status, 0);
+  // Persistent failure: one retry only, and the failure is returned, not hidden.
+  let calls = 0;
+  const bad = await withRetry(async () => { calls += 1; return { status: 1 }; }, (r) => r.status !== 0);
+  assert.equal(calls, 2);
+  assert.equal(bad.status, 1);
+  // A success is never retried.
+  calls = 0;
+  await withRetry(async () => { calls += 1; return { status: 0 }; }, (r) => r.status !== 0);
+  assert.equal(calls, 1);
+});

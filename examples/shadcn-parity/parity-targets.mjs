@@ -549,3 +549,21 @@ export const UNVERIFIED = [
   { component: 'input-group', backend: 'dom', state: 'invalid', reason: 'Production recipe has an aria-invalid rule; fixture has no invalid group row yet.' },
   { component: 'button', backend: 'console', state: 'all', reason: 'Console interaction and semantics are tracked in their own evidence column.' },
 ];
+
+/**
+ * #276: Catalogue pages (shadcn registry slugs) that have no fixture targets
+ * yet. `compare-computed-styles.mjs --component <id>` answers these with a
+ * structured `unverified` result (exit 0) before opening Chrome, so the app
+ * can explain the missing coverage; an id in neither this list nor the
+ * supported set is an error. Keep in step with the Catalogue registry.
+ */
+export const PLANNED_COMPONENTS = [
+  'accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'breadcrumb',
+  'bubble', 'button-group', 'calendar', 'carousel', 'chart', 'checkbox', 'collapsible',
+  'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction',
+  'drawer', 'dropdown-menu', 'empty', 'field', 'form', 'hover-card', 'input-otp', 'item',
+  'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller', 'native-select',
+  'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'resizable',
+  'select', 'separator', 'sheet', 'sidebar', 'skeleton', 'slider', 'sonner', 'spinner',
+  'switch', 'table', 'tabs', 'textarea', 'toast', 'toggle', 'tooltip', 'typography',
+];

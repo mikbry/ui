@@ -816,7 +816,14 @@ node examples/shadcn-parity/compare-computed-styles.mjs --component input-group 
 ```
 
 `--component` accepts `button`, `input` (alias `text-field`), `input-group`,
-`card`, `scroll`, `badge` and `toggle`; omit it to compare everything. The
+`card`, `scroll` (alias `scroll-area`), `badge` and `toggle` (alias
+`toggle-group`); omit it to compare everything. The id is checked before the
+server starts or Chrome opens: an unknown id exits 2 at once and lists the
+supported and planned ids; a known Catalogue page without a fixture (for
+example `popover`) writes an unverified-only result (no rows, one
+`unverified` entry) and exits 0. A Chrome process failure (killed, null or
+non-zero exit) is retried once for that capture only; a failed in-page
+self-check or a second failure is still an error. The
 matrix is fixed: light and dark, desktop (1280) and narrow (500), and the
 `button`, `input` and `input-group` focus modes. Exit 0 means no new gap;
 exit 1 means a new gap or a stale `known-gaps.mjs` entry.

@@ -383,3 +383,67 @@ export function scopeKnownGaps(knownGaps, targets) {
     Object.entries(knownGaps).filter(([key]) => names.has(key.slice(0, key.lastIndexOf('/')))),
   );
 }
+
+/** Catalogue slugs the fixture targets under a different name. */
+export const COMPONENT_ALIASES = {
+  'text-field': 'input',
+  'scroll-area': 'scroll',
+  'toggle-group': 'toggle',
+};
+
+export function supportedComponents(targets) {
+  return [...new Set(targets.map(componentOf))].sort();
+}
+
+/**
+ * #276: classify a `--component` id before any browser work.
+ * - `supported`: has fixture targets (alias resolved to the target name).
+ * - `unverified`: a known Catalogue page with no fixture yet; the caller
+ *   writes a structured unverified result and exits 0.
+ * - `unknown`: neither; the caller fails fast and lists what is supported.
+ */
+export function resolveComponent(id, { targets, planned }) {
+  const supported = supportedComponents(targets);
+  const resolved = COMPONENT_ALIASES[id] ?? id;
+  if (supported.includes(resolved)) return { status: 'supported', component: resolved };
+  if (planned.includes(id)) return { status: 'unverified', component: id };
+  return { status: 'unknown', component: id, supported, planned };
+}
+
+/**
+ * The structured result for a page without a fixture: same schema as a
+ * measured run, no rows, and an `unverified` entry that says why.
+ */
+export function buildUnverifiedResult({ component, unverified, reference, command }) {
+  const entries = [
+    {
+      component,
+      backend: 'dom',
+      state: 'all',
+      reason: 'No fixture targets for this component yet; nothing was compared against the pinned reference.',
+    },
+    ...unverified.filter((u) => u.component === component),
+  ];
+  return {
+    schema: 'mikui-parity-result/1',
+    reference,
+    command,
+    summary: { measured: 0, pass: 0, gap: 0, knownGap: 0, unverified: entries.length },
+    results: [],
+    unverified: entries.map((u) => ({ ...u, status: 'unverified' })),
+  };
+}
+
+/**
+ * Runs `fn` up to `attempts` times, retrying only while `shouldRetry(result)`
+ * says the outcome is transient. Returns the last result either way, so a
+ * persistent failure is still the caller's to report; nothing is swallowed.
+ */
+export async function withRetry(fn, shouldRetry, { attempts = 2, onRetry = () => {} } = {}) {
+  let result = await fn(1);
+  for (let attempt = 2; attempt <= attempts && shouldRetry(result); attempt += 1) {
+    onRetry(result, attempt);
+    result = await fn(attempt);
+  }
+  return result;
+}
