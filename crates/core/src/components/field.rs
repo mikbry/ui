@@ -96,13 +96,7 @@ impl Field {
 
     /// Nonblank, distinct messages in source order. Errors imply invalidity.
     pub fn errors(mut self, errors: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.errors.clear();
-        for message in errors {
-            let message = message.into();
-            if !message.trim().is_empty() && !self.errors.contains(&message) {
-                self.errors.push(message);
-            }
-        }
+        self.errors = normalize_errors(errors);
         self
     }
 
@@ -132,6 +126,50 @@ fn view(
     let id = tree.push_view(parent, class)?;
     mark(tree, id, part);
     Ok(id)
+}
+
+/// Nonblank, distinct messages in source order.
+fn normalize_errors(errors: impl IntoIterator<Item = impl Into<String>>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for message in errors {
+        let message = message.into();
+        if !message.trim().is_empty() && !kept.contains(&message) {
+            kept.push(message);
+        }
+    }
+    kept
+}
+
+fn label_class(invalid: bool) -> &'static str {
+    if invalid {
+        "text-sm font-medium text-destructive"
+    } else {
+        "text-sm font-medium text-foreground"
+    }
+}
+
+/// Fill an Error container. Several messages share one list so the alert and
+/// each item have the same direct children in the tree and in the DOM.
+fn lower_messages(
+    tree: &mut AppTree,
+    error: NodeId,
+    errors: &[String],
+) -> Result<(), ClassParseError> {
+    let messages = if errors.len() > 1 {
+        view(tree, error, "flex flex-col gap-1", FieldSlot::ErrorList)?
+    } else {
+        error
+    };
+    for message in errors {
+        let text = tree.push_text(
+            messages,
+            message.clone(),
+            TextVariant::Body,
+            "text-sm text-destructive",
+        )?;
+        mark(tree, text, FieldSlot::Message);
+    }
+    Ok(())
 }
 
 /// Deterministic within a tree, including slots reused after a live removal.
@@ -201,18 +239,23 @@ impl LowerToTree for Field {
         // Store effective flags on the leaf and the inherited constraint on the wrapper.
         // Selection, editing and callback ownership stay with that leaf.
         let mut disabled = self.disabled;
-        let mut invalid = self.invalid || !self.errors.is_empty();
+        // The control's own flag is caller state: clearing messages restores it.
+        let mut declared_invalid = self.invalid;
+        let messages = !self.errors.is_empty();
+        let invalid;
         match &mut tree.get_mut(target).expect("just lowered").kind {
             NodeKind::TextField(input) => {
                 input.id = Some(id);
                 input.disabled |= disabled;
-                input.invalid |= invalid;
+                declared_invalid |= input.invalid;
+                invalid = declared_invalid || messages;
+                input.invalid = invalid;
                 disabled = input.disabled;
-                invalid = input.invalid;
             }
             NodeKind::Custom { props, .. } => {
                 disabled |= props["disabled"] == true;
-                invalid |= props["invalid"] == true;
+                declared_invalid |= props["invalid"] == true;
+                invalid = declared_invalid || messages;
                 props["id"] = id.into();
                 props["disabled"] = disabled.into();
                 props["invalid"] = invalid.into();
@@ -228,17 +271,11 @@ impl LowerToTree for Field {
                 automatic_id,
                 disabled: self.disabled,
                 invalid,
+                declared_invalid,
             },
         );
         mark(tree, caption, FieldSlot::Label);
-        tree.set_class(
-            caption,
-            if invalid {
-                "text-sm font-medium text-destructive"
-            } else {
-                "text-sm font-medium text-foreground"
-            },
-        )?;
+        tree.set_class(caption, label_class(invalid))?;
         if disabled {
             tree.set_opacity(caption, 0.5);
         }
@@ -253,22 +290,7 @@ impl LowerToTree for Field {
         }
         if !self.errors.is_empty() {
             let error = view(tree, content, "flex flex-col gap-1", FieldSlot::Error)?;
-            // Give the list its own binding so the alert and each list item
-            // have the same direct children in the tree and in the DOM.
-            let messages = if self.errors.len() > 1 {
-                view(tree, error, "flex flex-col gap-1", FieldSlot::ErrorList)?
-            } else {
-                error
-            };
-            for message in self.errors.drain(..) {
-                let text = tree.push_text(
-                    messages,
-                    message,
-                    TextVariant::Body,
-                    "text-sm text-destructive",
-                )?;
-                mark(tree, text, FieldSlot::Message);
-            }
+            lower_messages(tree, error, &self.errors)?;
         }
         Ok(field)
     }
@@ -439,6 +461,201 @@ impl LowerToTree for FieldSet {
     }
 }
 
+/// The node passed to [`set_field_errors`] is not a Field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotAField(pub NodeId);
+
+impl std::fmt::Display for NotAField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "node {:?} is not a Field", self.0)
+    }
+}
+
+impl std::error::Error for NotAField {}
+
+/// What a validation update changed, for hosts that project the tree
+/// elsewhere. The control, label, Field and Content nodes always survive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldValidationUpdate {
+    pub field: NodeId,
+    pub content: NodeId,
+    pub control: NodeId,
+    pub label: NodeId,
+    /// The Error container after the update. It is reused while messages exist.
+    pub error: Option<NodeId>,
+    /// Effective invalid state of the Field and its control.
+    pub invalid: bool,
+    /// Detached subtree roots, in their old order.
+    pub removed_roots: Vec<NodeId>,
+    /// Every node id retired by the update, roots included.
+    pub removed: Vec<NodeId>,
+    /// Newly appended subtree roots, in order.
+    pub attached: Vec<NodeId>,
+    /// Parent that received `attached`.
+    pub attached_to: Option<NodeId>,
+}
+
+/// The first part of `field` with this slot, not looking inside nested Fields.
+pub fn field_part(tree: &AppTree, field: NodeId, want: FieldSlot) -> Option<NodeId> {
+    let mut pending = vec![field];
+    while let Some(id) = pending.pop() {
+        for &child in &tree.get(id)?.children {
+            let part = tree.field_slot(child);
+            if part == Some(want) {
+                return Some(child);
+            }
+            if !matches!(part, Some(FieldSlot::Field { .. })) {
+                pending.push(child);
+            }
+        }
+    }
+    None
+}
+
+fn subtree(tree: &AppTree, root: NodeId) -> Vec<NodeId> {
+    let mut all = Vec::new();
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        all.push(id);
+        if let Some(node) = tree.get(id) {
+            pending.extend(node.children.iter().rev().copied());
+        }
+    }
+    all
+}
+
+fn current_messages(tree: &AppTree, error: NodeId) -> Vec<String> {
+    let mut messages = Vec::new();
+    let mut pending: Vec<_> = tree.get(error).map_or(Vec::new(), |n| n.children.clone());
+    pending.reverse();
+    while let Some(id) = pending.pop() {
+        match tree.get(id).map(|node| &node.kind) {
+            Some(NodeKind::Text(text)) if tree.field_slot(id) == Some(FieldSlot::Message) => {
+                messages.push(text.content.clone());
+            }
+            Some(_) if tree.field_slot(id) == Some(FieldSlot::ErrorList) => {
+                pending.extend(tree.get(id).unwrap().children.iter().rev().copied());
+            }
+            _ => {}
+        }
+    }
+    messages
+}
+
+/// Replace a mounted Field's validation messages in place, or clear them with
+/// an empty list. This is the one tree-level path shared by every backend.
+///
+/// Messages follow [`Field::errors`]: nonblank, distinct, in source order.
+/// The Field, control, label and description keep their identity, so focus,
+/// selection, composition and the caller's own associations are untouched.
+/// The Error container is reused while any message remains. The control's
+/// invalid flag, the label colour and the Field state follow the messages,
+/// and invalidity the caller declared on the Field or control is restored
+/// when the last message is cleared. Repeating the same call changes nothing
+/// and returns `Ok(None)`.
+///
+/// Hosts that project the tree (the DOM) apply the returned update.
+pub fn set_field_errors(
+    tree: &mut AppTree,
+    field: NodeId,
+    errors: impl IntoIterator<Item = impl Into<String>>,
+) -> Result<Option<FieldValidationUpdate>, NotAField> {
+    let Some(FieldSlot::Field {
+        orientation,
+        automatic_id,
+        disabled,
+        invalid: current,
+        declared_invalid,
+    }) = tree.field_slot(field)
+    else {
+        return Err(NotAField(field));
+    };
+    let errors = normalize_errors(errors);
+    let parts = (
+        field_part(tree, field, FieldSlot::Content),
+        field_part(tree, field, FieldSlot::Control),
+        field_part(tree, field, FieldSlot::Label),
+    );
+    let (Some(content), Some(control), Some(label)) = parts else {
+        return Err(NotAField(field));
+    };
+    let error = field_part(tree, field, FieldSlot::Error);
+    let existing = error
+        .map(|id| current_messages(tree, id))
+        .unwrap_or_default();
+    let invalid = declared_invalid || !errors.is_empty();
+    if existing == errors && current == invalid {
+        return Ok(None);
+    }
+
+    let mut update = FieldValidationUpdate {
+        field,
+        content,
+        control,
+        label,
+        error,
+        invalid,
+        removed_roots: Vec::new(),
+        removed: Vec::new(),
+        attached: Vec::new(),
+        attached_to: None,
+    };
+    if existing != errors {
+        const CLASS: &str = "flex flex-col gap-1";
+        match (error, errors.is_empty()) {
+            (Some(error), true) => {
+                update.removed = subtree(tree, error);
+                update.removed_roots.push(error);
+                tree.remove_node(error);
+                update.error = None;
+            }
+            (Some(error), false) => {
+                for child in tree.get(error).unwrap().children.clone() {
+                    update.removed.extend(subtree(tree, child));
+                    update.removed_roots.push(child);
+                    tree.remove_node(child);
+                }
+                lower_messages(tree, error, &errors).expect("static classes");
+                update.attached = tree.get(error).unwrap().children.clone();
+                update.attached_to = Some(error);
+            }
+            (None, false) => {
+                let error = view(tree, content, CLASS, FieldSlot::Error).expect("static class");
+                lower_messages(tree, error, &errors).expect("static classes");
+                update.error = Some(error);
+                update.attached = vec![error];
+                update.attached_to = Some(content);
+            }
+            (None, true) => {}
+        }
+    }
+
+    match tree.get(control).map(|node| &node.kind) {
+        Some(NodeKind::TextField(_)) => {
+            tree.set_text_field_invalid(control, invalid);
+        }
+        Some(NodeKind::Custom { props, .. }) => {
+            let mut next = props.clone();
+            next["invalid"] = invalid.into();
+            tree.set_custom_props(control, &next);
+        }
+        _ => {}
+    }
+    tree.set_class(label, label_class(invalid))
+        .expect("static class");
+    tree.set_field_slot(
+        field,
+        FieldSlot::Field {
+            orientation,
+            automatic_id,
+            disabled,
+            invalid,
+            declared_invalid,
+        },
+    );
+    Ok(Some(update))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,6 +677,200 @@ mod tests {
         let mut ids = Vec::new();
         visit(tree, tree.root(), slot, &mut ids);
         ids
+    }
+
+    fn only_field(tree: &AppTree) -> NodeId {
+        let fields: Vec<_> = tree
+            .nodes()
+            .filter(|node| matches!(tree.field_slot(node.id), Some(FieldSlot::Field { .. })))
+            .map(|node| node.id)
+            .collect();
+        assert_eq!(fields.len(), 1);
+        fields[0]
+    }
+
+    fn texts(tree: &AppTree, slot: FieldSlot) -> Vec<String> {
+        parts(tree, slot)
+            .into_iter()
+            .map(|id| match &tree.get(id).unwrap().kind {
+                NodeKind::Text(text) => text.content.clone(),
+                _ => panic!("expected text"),
+            })
+            .collect()
+    }
+
+    fn control_invalid(tree: &AppTree, id: NodeId) -> bool {
+        match &tree.get(id).unwrap().kind {
+            NodeKind::TextField(input) => input.invalid,
+            NodeKind::Custom { props, .. } => props["invalid"] == true,
+            _ => panic!("expected a control"),
+        }
+    }
+
+    fn label_invalid(tree: &AppTree) -> bool {
+        let label = parts(tree, FieldSlot::Label)[0];
+        tree.get(label)
+            .unwrap()
+            .class
+            .raw()
+            .contains("text-destructive")
+    }
+
+    fn field_state(tree: &AppTree, field: NodeId) -> (bool, bool) {
+        match tree.field_slot(field) {
+            Some(FieldSlot::Field {
+                invalid,
+                declared_invalid,
+                ..
+            }) => (invalid, declared_invalid),
+            _ => panic!("expected a Field"),
+        }
+    }
+
+    #[test]
+    fn live_errors_update_one_field_in_place_and_repeat_without_duplicates() {
+        let mut app = Mikui::new().child(
+            Field::new("Email", TextField::new("a@").id("email")).description("For receipts"),
+        );
+        let tree = app.tree_mut();
+        let field = only_field(tree);
+        let control = parts(tree, FieldSlot::Control)[0];
+        let help = parts(tree, FieldSlot::Description)[0];
+        let label = parts(tree, FieldSlot::Label)[0];
+        assert!(!control_invalid(tree, control));
+        assert!(parts(tree, FieldSlot::Error).is_empty());
+
+        let first = set_field_errors(tree, field, ["Missing domain", " ", "Missing domain"])
+            .unwrap()
+            .unwrap();
+        let error = first.error.unwrap();
+        assert_eq!(first.attached_to, Some(first.content));
+        assert_eq!(first.attached, [error]);
+        assert!(first.removed.is_empty());
+        assert_eq!(texts(tree, FieldSlot::Message), ["Missing domain"]);
+        assert!(control_invalid(tree, control));
+        assert!(label_invalid(tree));
+        assert_eq!(field_state(tree, field), (true, false));
+        // The error follows the help text inside the same content column.
+        let content = tree.get(first.content).unwrap().children.clone();
+        assert_eq!(content[content.len() - 2..], [help, error]);
+
+        // The same call is a no-op and does not dirty the tree.
+        tree.clear_dirty();
+        assert_eq!(
+            set_field_errors(tree, field, ["Missing domain"]).unwrap(),
+            None
+        );
+        assert!(!tree.is_dirty());
+
+        // One message becomes two: the container is reused, one list appears.
+        let second = set_field_errors(tree, field, ["Missing @", "Missing domain"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.error, Some(error));
+        assert_eq!(second.attached_to, Some(error));
+        assert_eq!(parts(tree, FieldSlot::Error), [error]);
+        assert_eq!(parts(tree, FieldSlot::ErrorList).len(), 1);
+        assert_eq!(
+            texts(tree, FieldSlot::Message),
+            ["Missing @", "Missing domain"]
+        );
+        assert!(!second.removed.is_empty());
+        assert!(second.removed.iter().all(|id| tree.get(*id).is_none()));
+
+        // ...and back to one: the list is retired and no message repeats.
+        set_field_errors(tree, field, ["Missing domain"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(parts(tree, FieldSlot::Error), [error]);
+        assert!(parts(tree, FieldSlot::ErrorList).is_empty());
+        assert_eq!(texts(tree, FieldSlot::Message), ["Missing domain"]);
+
+        let cleared = set_field_errors(tree, field, Vec::<String>::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(cleared.removed_roots, [error]);
+        assert_eq!(cleared.error, None);
+        assert!(parts(tree, FieldSlot::Error).is_empty());
+        assert!(parts(tree, FieldSlot::Message).is_empty());
+        assert!(!control_invalid(tree, control));
+        assert!(!label_invalid(tree));
+        assert_eq!(field_state(tree, field), (false, false));
+        // Managed identity survives every update.
+        assert_eq!(parts(tree, FieldSlot::Control), [control]);
+        assert_eq!(parts(tree, FieldSlot::Description), [help]);
+        assert_eq!(parts(tree, FieldSlot::Label), [label]);
+        assert_eq!(texts(tree, FieldSlot::Description), ["For receipts"]);
+        // A cleared Field accepts messages again without a stale container.
+        let again = set_field_errors(tree, field, ["Required"])
+            .unwrap()
+            .unwrap();
+        assert!(again.error.is_some());
+        assert_eq!(texts(tree, FieldSlot::Message), ["Required"]);
+    }
+
+    #[test]
+    fn clearing_errors_restores_invalidity_the_caller_declared() {
+        let mut app = Mikui::new()
+            .child(Field::new("Name", TextField::new("").invalid(true)))
+            .child(Field::new("Terms", Checkbox::new()).invalid(true));
+        let tree = app.tree_mut();
+        let fields: Vec<_> = tree
+            .nodes()
+            .filter(|node| matches!(tree.field_slot(node.id), Some(FieldSlot::Field { .. })))
+            .map(|node| node.id)
+            .collect();
+        for field in fields {
+            assert_eq!(field_state(tree, field), (true, true));
+            set_field_errors(tree, field, ["Required"])
+                .unwrap()
+                .unwrap();
+            set_field_errors(tree, field, Vec::<String>::new())
+                .unwrap()
+                .unwrap();
+            // Declared invalidity stays, only the messages are gone.
+            assert_eq!(field_state(tree, field), (true, true));
+        }
+        for control in parts(tree, FieldSlot::Control) {
+            assert!(control_invalid(tree, control));
+        }
+        assert!(label_invalid(tree));
+        assert!(parts(tree, FieldSlot::Error).is_empty());
+    }
+
+    #[test]
+    fn live_errors_cover_custom_controls_and_reject_non_fields() {
+        let mut app = Mikui::new()
+            .child(Field::new("Notify", Checkbox::new()))
+            .child(Field::new(
+                "Plan",
+                RadioGroup::new().option("A").option("B"),
+            ))
+            .child(Field::new("Lang", Select::new().option("EN").option("FR")))
+            .child(Field::new("Bio", Textarea::new("x").id("bio")));
+        let tree = app.tree_mut();
+        let fields: Vec<_> = tree
+            .nodes()
+            .filter(|node| matches!(tree.field_slot(node.id), Some(FieldSlot::Field { .. })))
+            .map(|node| node.id)
+            .collect();
+        assert_eq!(fields.len(), 4);
+        for field in fields {
+            set_field_errors(tree, field, ["Pick one"])
+                .unwrap()
+                .unwrap();
+        }
+        for control in parts(tree, FieldSlot::Control) {
+            assert!(control_invalid(tree, control));
+        }
+        assert_eq!(parts(tree, FieldSlot::Error).len(), 4);
+        let control = parts(tree, FieldSlot::Control)[0];
+        assert_eq!(
+            set_field_errors(tree, control, ["x"]),
+            Err(NotAField(control))
+        );
+        let root = tree.root();
+        assert_eq!(set_field_errors(tree, root, ["x"]), Err(NotAField(root)));
     }
 
     #[test]

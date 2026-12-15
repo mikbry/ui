@@ -1160,6 +1160,141 @@ impl DomMount {
         Ok(())
     }
 
+    /// Replace a mounted Field's validation messages in place, or clear them
+    /// with an empty list. Returns `false` when nothing changed.
+    ///
+    /// The tree changes through [`mikui_core::components::field::set_field_errors`],
+    /// the path native and Console apps call on their own tree. This adds the
+    /// DOM projection: the alert and message elements, the label colour, and
+    /// `aria-invalid`, `data-invalid` and `aria-describedby` on the control,
+    /// which keeps its element, focus, selection and listeners. Ids that
+    /// callers or other components added to `aria-describedby` are kept.
+    ///
+    /// Supports a Field whose ancestors are ordinary Views and whose control
+    /// is a TextField, Checkbox, Textarea, Select or RadioGroup. Bindings are
+    /// checked before any write. Release any `tree()` guard before calling.
+    pub fn set_field_errors(
+        &self,
+        field: NodeId,
+        errors: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Result<bool, DomUpdateError> {
+        use mikui_core::components::field::{field_part, set_field_errors};
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let content = match tree.field_slot(field) {
+            Some(FieldSlot::Field { .. }) => field_part(&tree, field, FieldSlot::Content),
+            _ => None,
+        }
+        .ok_or(DomUpdateError::UnsupportedScope(field))?;
+        let error = field_part(&tree, field, FieldSlot::Error);
+        self.dom.check_field_path(&tree, content, error)?;
+        let (field_element, content_element, error_element) = {
+            let targets = self.dom.targets.borrow();
+            let get = |id: NodeId| {
+                targets
+                    .nodes
+                    .get(&id)
+                    .cloned()
+                    .ok_or(DomUpdateError::StaleBinding(id))
+            };
+            (get(field)?, get(content)?, error.map(get).transpose()?)
+        };
+
+        // Render new message subtrees detached. The live DOM changes only
+        // after the tree edit has succeeded.
+        let mut rendered = Vec::new();
+        let mut new_targets = DomTargets::default();
+        let (result, retired) = tree.edit_nodes(|draft| {
+            let Some(update) = set_field_errors(draft, field, errors)
+                .map_err(|_| DomUpdateError::UnsupportedScope(field))?
+            else {
+                return Ok(None);
+            };
+            for root in &update.attached {
+                let (element, targets) = capture_targets(&self.owner, true, || {
+                    crate::render::render_ordinary_child(
+                        draft,
+                        *root,
+                        &self.dom.document,
+                        &self.owner,
+                    )
+                });
+                rendered.push(element.map_err(DomUpdateError::Dom)?);
+                new_targets.nodes.extend(targets.nodes);
+                new_targets.text.extend(targets.text);
+                new_targets.buttons.extend(targets.buttons);
+                new_targets.text_fields.extend(targets.text_fields);
+            }
+            Ok(Some(update))
+        });
+        let update = match result {
+            Ok(Some(update)) => update,
+            other => {
+                drop(tree);
+                drop(retired);
+                return other.map(|_| false);
+            }
+        };
+
+        let parent = match update.attached_to {
+            Some(parent) if parent == content => Some(content_element),
+            Some(_) => error_element,
+            None => None,
+        };
+        let removed: Vec<Element> = {
+            let targets = self.dom.targets.borrow();
+            update
+                .removed_roots
+                .iter()
+                .filter_map(|id| targets.nodes.get(id).cloned())
+                .collect()
+        };
+        for element in &removed {
+            element.remove();
+        }
+        {
+            let mut targets = self.dom.targets.borrow_mut();
+            for id in &update.removed {
+                targets.nodes.remove(id);
+                targets.text.remove(id);
+                targets.buttons.remove(id);
+                targets.text_fields.remove(id);
+            }
+            targets.nodes.extend(new_targets.nodes);
+            targets.text.extend(new_targets.text);
+            targets.buttons.extend(new_targets.buttons);
+            targets.text_fields.extend(new_targets.text_fields);
+        }
+        if let Some(parent) = parent {
+            for element in &rendered {
+                parent.append_child(element).map_err(DomUpdateError::Dom)?;
+            }
+        }
+        crate::render::sync_field_messages(&field_element, update.invalid)
+            .map_err(DomUpdateError::Dom)?;
+        if let Some(label) = field_element
+            .query_selector("[data-slot=field-label]")
+            .map_err(DomUpdateError::Dom)?
+        {
+            let class = tree
+                .get(update.label)
+                .map(|node| node.class.raw().to_owned())
+                .unwrap_or_default();
+            write_attributes(
+                &label,
+                &[("class", crate::render::plain_class_attribute(&class))],
+            )?;
+        }
+        drop(tree);
+        drop(retired);
+        for element in &removed {
+            crate::render::dispose_windowed_collections(element);
+        }
+        Ok(true)
+    }
+
     /// Identify the supported same-parent level after checking the entire
     /// scope and its creation-time DOM bindings. Only ordinary Views, plain
     /// leaf Text, leaf Button and leaf TextField subtrees are supported.
@@ -1474,6 +1609,69 @@ impl DomBindings {
         }
         self.check_native_control_path(tree, id)?;
         Ok((input.clone(), Rc::clone(native)))
+    }
+
+    /// Bindings from a Field's Content to the root. Unlike the generic scope
+    /// rules, the Field's own control types may sit beside the messages: none
+    /// of them manages a following sibling.
+    fn check_field_path(
+        &self,
+        tree: &AppTree,
+        content: NodeId,
+        error: Option<NodeId>,
+    ) -> Result<(), DomUpdateError> {
+        self.check_surface(tree.root())?;
+        let targets = self.targets.borrow();
+        let mut current = content;
+        loop {
+            let node = tree
+                .get(current)
+                .ok_or(DomUpdateError::MissingNode(current))?;
+            let ordinary = matches!(
+                &node.kind,
+                NodeKind::Root
+                    | NodeKind::View(mikui_runtime::ViewProps {
+                        aspect_ratio: None,
+                        ..
+                    })
+            );
+            let controls_only = node.children.iter().all(|child| {
+                !matches!(
+                    tree.get(*child).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. })
+                        if !matches!(
+                            type_name.as_str(),
+                            "checkbox" | "radio_group" | "select" | "textarea"
+                        ) && type_name != ToastViewport::TYPE_NAME
+                )
+            });
+            if !ordinary || !controls_only {
+                return Err(DomUpdateError::UnsupportedScope(current));
+            }
+            let element = targets
+                .nodes
+                .get(&current)
+                .ok_or(DomUpdateError::StaleBinding(current))?;
+            self.check_child_bindings(tree, current, element)?;
+            let Some(parent) = node.parent else {
+                if current != tree.root() || *element != self.wrapper {
+                    return Err(DomUpdateError::StaleBinding(current));
+                }
+                break;
+            };
+            if element.parent_element().as_ref() != targets.nodes.get(&parent) {
+                return Err(DomUpdateError::StaleBinding(current));
+            }
+            current = parent;
+        }
+        if let Some(error) = error {
+            let element = targets
+                .nodes
+                .get(&error)
+                .ok_or(DomUpdateError::StaleBinding(error))?;
+            self.check_child_bindings(tree, error, element)?;
+        }
+        Ok(())
     }
 
     fn check_native_control_path(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {

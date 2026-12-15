@@ -153,7 +153,11 @@ pub enum FieldSlot {
         orientation: FieldOrientation,
         automatic_id: bool,
         disabled: bool,
+        /// Effective state: declared invalidity or any validation message.
         invalid: bool,
+        /// Invalidity the caller declared on the Field or its control, kept
+        /// so clearing validation messages restores it.
+        declared_invalid: bool,
     },
     Content,
     Control,
@@ -1655,6 +1659,23 @@ impl AppTree {
         anchor: Option<usize>,
     ) -> bool {
         self.update_text_field(id, value, caret, anchor, None)
+    }
+
+    /// Set a TextField's validation flag in place. Keeps identity, value,
+    /// selection, focus and HTML id. Returns `false` when unchanged, stale or
+    /// not a TextField.
+    pub fn set_text_field_invalid(&mut self, id: NodeId, invalid: bool) -> bool {
+        let changed = match self.get_mut(id).map(|node| &mut node.kind) {
+            Some(NodeKind::TextField(props)) if props.invalid != invalid => {
+                props.invalid = invalid;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.touch(id);
+        }
+        changed
     }
 
     /// Set a TextField's edit state, placeholder and disabled flag in one

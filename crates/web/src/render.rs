@@ -311,6 +311,50 @@ pub(crate) fn plain_class_attribute(class: &str) -> Option<&str> {
     (!class.is_empty()).then_some(class)
 }
 
+/// Keep a Field's control state and message relations consistent with its
+/// current parts. One function serves the first render and live updates.
+///
+/// `aria-invalid` and `data-invalid` follow `invalid`. The control's
+/// `aria-describedby` lists the Field's own description and error ids, in
+/// that order, after any other ids already there (a tooltip, a caller). Ids
+/// of parts that no longer exist are dropped and an empty list is removed.
+pub(crate) fn sync_field_messages(field: &Element, invalid: bool) -> Result<(), JsValue> {
+    if invalid {
+        field.set_attribute("data-invalid", "true")?;
+    } else {
+        field.remove_attribute("data-invalid")?;
+    }
+    let Some(input) = field.query_selector("[data-slot=field-control]")? else {
+        return Ok(());
+    };
+    if invalid {
+        input.set_attribute("aria-invalid", "true")?;
+    } else {
+        input.remove_attribute("aria-invalid")?;
+    }
+    let mut managed = Vec::new();
+    let mut present = Vec::new();
+    for part in ["description", "error"] {
+        let id = format!("mikui-field-{part}-{}", input.id());
+        if let Some(text) = field.query_selector(&format!("[data-slot=field-{part}]"))? {
+            text.set_id(&id);
+            present.push(id.clone());
+        }
+        managed.push(id);
+    }
+    let current = input.get_attribute("aria-describedby").unwrap_or_default();
+    let mut tokens: Vec<&str> = current
+        .split_whitespace()
+        .filter(|token| !managed.iter().any(|id| id == token))
+        .collect();
+    tokens.extend(present.iter().map(String::as_str));
+    if tokens.is_empty() {
+        input.remove_attribute("aria-describedby")
+    } else {
+        input.set_attribute("aria-describedby", &tokens.join(" "))
+    }
+}
+
 /// A prevalidated ordinary insertion uses exactly the mount-time DOM builder
 /// and listener owner, without installing another wrapper or document hooks.
 pub(crate) fn render_ordinary_child(
@@ -1588,6 +1632,7 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             automatic_id,
             disabled,
             invalid,
+            ..
         } => {
             element.set_attribute("role", "group")?;
             element.set_attribute(
@@ -1628,23 +1673,8 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                         input.set_attribute("aria-labelledby", &id)?;
                     }
                 }
-                if invalid {
-                    input.set_attribute("aria-invalid", "true")?;
-                }
-                let mut refs = Vec::new();
-                for part in ["description", "error"] {
-                    if let Some(text) =
-                        element.query_selector(&format!("[data-slot=field-{part}]"))?
-                    {
-                        let id = format!("mikui-field-{part}-{}", input.id());
-                        text.set_id(&id);
-                        refs.push(id);
-                    }
-                }
-                if !refs.is_empty() {
-                    input.set_attribute("aria-describedby", &refs.join(" "))?;
-                }
             }
+            sync_field_messages(&element, invalid)?;
             "field"
         }
         FieldSlot::Content => "field-content",
