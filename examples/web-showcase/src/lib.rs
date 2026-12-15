@@ -32,6 +32,15 @@ fn render(core: showcase_common::CoreMikui) -> Result<web_sys::Element, JsValue>
 
 pub fn run_showcase() -> Result<(), JsValue> {
     web_sys::console::log_1(&"mikui: Creating web app...".into());
+    #[cfg(target_arch = "wasm32")]
+    if mikui_web::document()
+        .get_element_by_id("direction-example")
+        .is_some()
+    {
+        return mikui_web::Mikui::new_in("direction-example")?
+            .child(showcase_common::direction_section())
+            .run();
+    }
     mikui::run!(create_showcase_ui, web)?;
     #[cfg(target_arch = "wasm32")]
     {
