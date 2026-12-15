@@ -53,7 +53,8 @@ pub fn physical_key_from_mac_code(code: u16) -> PhysicalKey {
         124 => KeyCode::ArrowRight,
         125 => KeyCode::ArrowDown,
         126 => KeyCode::ArrowUp,
-        _ => return PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+        // Keep the raw code so unmapped keys stay distinct from each other.
+        other => return PhysicalKey::Unidentified(NativeKeyCode::MacOS(other)),
     };
     PhysicalKey::Code(key)
 }
@@ -262,7 +263,8 @@ mod stand_in {
     );
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum NativeKeyCode {
-        Unidentified,
+        /// A macOS virtual key code the shell does not name.
+        MacOS(u16),
     }
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum PhysicalKey {

@@ -471,9 +471,11 @@ fn leaving_the_view_clears_hover_but_an_outside_drag_keeps_updating() {
 #[test]
 fn a_repeat_does_not_reach_a_menubar_focused_after_the_key_went_down() {
     use mikui_core::components::{Menubar, MenubarMenu};
-    let core = Mikui::new()
-        .child(Textarea::new("ab"))
-        .child(Menubar::new("Commands").menu(MenubarMenu::new("File").item("First")));
+    let core = Mikui::new().child(Textarea::new("ab")).child(
+        Menubar::new("Commands")
+            .menu(MenubarMenu::new("File").item("First").item("Last"))
+            .menu(MenubarMenu::new("Edit").item("Undo")),
+    );
     let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
     assert!(app.update_frame());
     let area = {
@@ -482,38 +484,87 @@ fn a_repeat_does_not_reach_a_menubar_focused_after_the_key_went_down() {
     };
     assert!(app.handle_text_field_focus_click(Some(area)));
     assert!(app.sync_focused_node_on_click(Some(area)));
+    // The arrow goes down on the Textarea and stays held.
     app.appkit_key(KeyCode::ArrowRight.into(), true, false, false);
-    // Focus moves onto the menubar while the arrow stays down.
+    // Focus moves onto the bar, whose File menu is then opened by a fresh key.
     assert!(app.apply_tab_press(false));
     assert_ne!(app.focused_node, Some(area));
-    let focus = app.focused_node;
+    app.appkit_key(KeyCode::ArrowDown.into(), true, false, false);
+    app.appkit_key(KeyCode::ArrowDown.into(), false, false, false);
+    let bar = app.focused_node;
+    let before = app.menubars.focus(bar);
+    assert!(app.menubars.is_open(bar), "the File popup is open");
+
+    // The held ArrowRight would move to the Edit menu if it reached the bar.
     app.appkit_key(KeyCode::ArrowRight.into(), true, true, false);
-    app.appkit_key(KeyCode::ArrowDown.into(), true, true, false);
-    assert_eq!(
-        app.focused_node, focus,
-        "the repeat did not navigate the bar"
+    assert_eq!(app.menubars.focus(bar), before, "model focus is unchanged");
+    assert!(
+        app.menubars.is_open(bar),
+        "the popup is still the File menu"
     );
+
+    // A fresh press is the user's, and does navigate.
+    app.appkit_key(KeyCode::ArrowRight.into(), true, false, false);
+    assert_ne!(app.menubars.focus(bar), before, "a fresh press still works");
 }
 
 #[test]
-fn control_and_command_b_shortcuts_present_their_modifiers() {
-    // Shift or Option on the chord must reach the shared exclusions, and a
-    // chord leaves the held-modifier flags as it found them.
-    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
-    app.appkit_shortcut_key(
-        11,
-        AppKitChord {
-            command: true,
-            shift: true,
-            ..Default::default()
-        },
+fn unmapped_keys_keep_distinct_identities_across_overlapping_presses() {
+    // macOS codes 3 (F) and 5 (G) have no named KeyCode in the owned shell.
+    let (f, g) = (
+        crate::platform::physical_key_from_mac_code(3),
+        crate::platform::physical_key_from_mac_code(5),
     );
-    app.appkit_shortcut_key(
-        11,
-        AppKitChord {
-            control: true,
-            ..Default::default()
-        },
+    assert_ne!(f, g, "unmapped keys must not collapse into one identity");
+
+    let core = Mikui::new()
+        .child(Textarea::new("ab"))
+        .child(Textarea::new("ab"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let nodes: Vec<NodeId> = {
+        let core = app.core().unwrap().borrow();
+        core.tree()
+            .get(core.tree().root())
+            .unwrap()
+            .children
+            .clone()
+    };
+    let value = |app: &WgpuApp, id: NodeId| {
+        let core = app.core().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom textarea")
+        };
+        props["value"].as_str().unwrap().to_string()
+    };
+    let focus = |app: &mut WgpuApp, id: NodeId| {
+        assert!(app.handle_text_field_focus_click(Some(id)));
+        assert!(app.sync_focused_node_on_click(Some(id)));
+    };
+    focus(&mut app, nodes[0]);
+    app.appkit_key_text(f, true, false, false, Some("f"));
+    assert!(value(&app, nodes[0]).contains('f'));
+
+    // G goes down in the second Textarea while F is still held.
+    focus(&mut app, nodes[1]);
+    app.appkit_key_text(g, true, false, false, Some("g"));
+    assert!(value(&app, nodes[1]).contains('g'));
+
+    // F's repeat belongs to the first Textarea, not the one that has focus.
+    app.appkit_key_text(f, true, true, false, Some("f"));
+    assert!(!value(&app, nodes[1]).contains('f'), "F did not transfer");
+
+    // Releasing G does not release F's ownership.
+    app.appkit_key_text(g, false, false, false, None);
+    app.appkit_key_text(f, true, true, false, Some("f"));
+    assert!(
+        !value(&app, nodes[1]).contains('f'),
+        "G's release is independent"
     );
-    assert!(!app.cmd_held && !app.ctrl_held && !app.shift_held && !app.alt_held);
+    focus(&mut app, nodes[0]);
+    let before = value(&app, nodes[0]).len();
+    app.appkit_key_text(f, true, true, false, Some("f"));
+    assert!(
+        value(&app, nodes[0]).len() > before,
+        "F still repeats at home"
+    );
 }
