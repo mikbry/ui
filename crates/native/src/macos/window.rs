@@ -43,7 +43,9 @@ struct Size {
 }
 
 const WINDOW_STYLE: usize = 1 | 2 | 4 | 8; // titled, closable, miniaturizable, resizable
-                                           // AppKit documents a 10,000-point WindowServer size limit for setContentSize:.
+const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15; // NSWindowStyleMaskFullSizeContentView
+const TITLE_HIDDEN: isize = 1; // NSWindowTitleHidden
+                               // AppKit documents a 10,000-point WindowServer size limit for setContentSize:.
 const MAX_FRAME_SIZE: f64 = 10_000.0;
 // Keep both frame corners in a conservative range of screen coordinates.
 const MAX_FRAME_COORDINATE: f64 = 32_767.0;
@@ -204,6 +206,27 @@ pub struct WindowMetrics {
     pub in_live_resize: bool,
 }
 
+/// Title-bar presentation for an owned [`AppKitWindow`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AppKitWindowChrome {
+    /// The standard opaque title bar above the content.
+    #[default]
+    Standard,
+    /// Content extends under a transparent title bar with no title text.
+    /// AppKit keeps the native close, minimize and zoom buttons, so
+    /// dragging, full screen and the window menu behave as usual.
+    Compact,
+}
+
+impl AppKitWindowChrome {
+    fn style(self) -> usize {
+        match self {
+            Self::Standard => WINDOW_STYLE,
+            Self::Compact => WINDOW_STYLE | FULL_SIZE_CONTENT_VIEW,
+        }
+    }
+}
+
 /// An owned, initially hidden AppKit window with a stable content view.
 ///
 /// Create and use the window on the macOS main thread. The host controls
@@ -260,7 +283,22 @@ impl AppKitWindow {
     /// sizes, or if AppKit fails to create the window. The decorated frame
     /// dimensions must be at most 10,000 points and both corners must be
     /// within ±32,767 points on each axis.
-    pub fn new(title: &str, [x, y]: [f64; 2], content_size: [f64; 2]) -> Self {
+    pub fn new(title: &str, origin: [f64; 2], content_size: [f64; 2]) -> Self {
+        Self::with_chrome(title, origin, content_size, AppKitWindowChrome::Standard)
+    }
+
+    /// Create a window like [`Self::new`] with the requested title-bar chrome.
+    ///
+    /// # Panics
+    ///
+    /// Panics under the same conditions as [`Self::new`].
+    pub fn with_chrome(
+        title: &str,
+        [x, y]: [f64; 2],
+        content_size: [f64; 2],
+        chrome: AppKitWindowChrome,
+    ) -> Self {
+        let style = chrome.style();
         let [width, height] = content_size;
         let content_rect = NSRect {
             x,
@@ -274,7 +312,7 @@ impl AppKitWindow {
         unsafe {
             shared_application();
             let window_class = keys::window_class();
-            check_frame(initial_frame_rect(window_class, content_rect));
+            check_frame(initial_frame_rect(window_class, content_rect, style));
             let observer_class = observer_class();
             let allocated: Id = send0(window_class, sel("alloc"));
             let init: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, ObjcBool) -> Id =
@@ -283,7 +321,7 @@ impl AppKitWindow {
                 allocated,
                 sel("initWithContentRect:styleMask:backing:defer:"),
                 content_rect,
-                WINDOW_STYLE,
+                style,
                 2, // NSBackingStoreBuffered
                 to_objc_bool(false),
             );
@@ -301,6 +339,14 @@ impl AppKitWindow {
             };
             send0::<Id>(content.as_ptr(), sel("retain"));
             send1::<_, ()>(window.as_ptr(), sel("setTitle:"), ns_string(title));
+            if chrome == AppKitWindowChrome::Compact {
+                send1::<_, ()>(
+                    window.as_ptr(),
+                    sel("setTitlebarAppearsTransparent:"),
+                    to_objc_bool(true),
+                );
+                send1::<_, ()>(window.as_ptr(), sel("setTitleVisibility:"), TITLE_HIDDEN);
+            }
 
             let events = Rc::new(Events::default());
             WINDOW_EVENTS
@@ -531,13 +577,13 @@ unsafe fn send1_rect(receiver: Id, selector: Sel, rect: NSRect) -> NSRect {
     }
 }
 
-unsafe fn initial_frame_rect(window_class: Id, content: NSRect) -> NSRect {
+unsafe fn initial_frame_rect(window_class: Id, content: NSRect, style: usize) -> NSRect {
     let selector = sel("frameRectForContentRect:styleMask:");
     #[cfg(target_arch = "aarch64")]
     {
         let call: unsafe extern "C" fn(Id, Sel, NSRect, usize) -> NSRect =
             std::mem::transmute(objc_msgSend as *const ());
-        call(window_class, selector, content, WINDOW_STYLE)
+        call(window_class, selector, content, style)
     }
     #[cfg(target_arch = "x86_64")]
     {
@@ -547,13 +593,23 @@ unsafe fn initial_frame_rect(window_class: Id, content: NSRect) -> NSRect {
         let call: unsafe extern "C" fn(*mut NSRect, Id, Sel, NSRect, usize) =
             std::mem::transmute(objc_msgSend_stret as *const ());
         let mut result = std::mem::MaybeUninit::uninit();
-        call(
-            result.as_mut_ptr(),
-            window_class,
-            selector,
-            content,
-            WINDOW_STYLE,
-        );
+        call(result.as_mut_ptr(), window_class, selector, content, style);
         result.assume_init()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_chrome_keeps_native_buttons_and_resizing() {
+        assert_eq!(AppKitWindowChrome::default(), AppKitWindowChrome::Standard);
+        assert_eq!(AppKitWindowChrome::Standard.style(), WINDOW_STYLE);
+        let compact = AppKitWindowChrome::Compact.style();
+        // Titled, closable, miniaturizable and resizable stay set, so the
+        // traffic lights, zoom, full screen and title-bar drag are native.
+        assert_eq!(compact & WINDOW_STYLE, WINDOW_STYLE);
+        assert_eq!(compact & FULL_SIZE_CONTENT_VIEW, FULL_SIZE_CONTENT_VIEW);
     }
 }

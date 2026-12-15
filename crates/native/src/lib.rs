@@ -86,7 +86,7 @@ pub mod appkit {
         AppKitApplication, AppKitContentView, AppKitEvent, AppKitEventRef, AppKitTextCaret,
         AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
         AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
-        AppKitWake, AppKitWindow, WindowMetrics,
+        AppKitWake, AppKitWindow, AppKitWindowChrome, WindowMetrics,
     };
 }
 
