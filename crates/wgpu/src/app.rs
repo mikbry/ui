@@ -128,11 +128,12 @@ mod slider_chrome_tests;
 #[path = "macos_ime.rs"]
 mod macos_ime;
 
-// Both native hosts publish the same live component state. A retained props
+// All native hosts publish the same live component state. A retained props
 // update can leave the lowering-time role and status missing or out of date.
 #[cfg(any(
     all(target_os = "macos", feature = "appkit-accessibility"),
     all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
     all(test, not(target_arch = "wasm32"))
 ))]
 fn native_accessibility_tree(

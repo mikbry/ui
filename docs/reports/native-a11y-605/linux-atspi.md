@@ -51,7 +51,9 @@ running indefinitely. A new attachment has a different bus identity.
 The [shared owner](../../../crates/wgpu/src/app/retained_accessibility.rs)
 uses the same walk and presentation gate as UI Automation. A presented
 window maps to a frame, groups to panels, text to labels and buttons to push
-buttons. A failed presentation withdraws the frame and preserves the last
+buttons. Progress maps to a non-actionable progress bar with Core's status
+text as its description. The bridge does not export the AT-SPI Value interface.
+A failed presentation withdraws the frame and preserves the last
 successful ID allocation for retries. Successful omission, a replaced
 tree or a changed action binding retires the old paths. The bridge copies
 data synchronously and resolves queries against the current frame. No Rust
