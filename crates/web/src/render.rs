@@ -47,6 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
+mod item;
 mod menubar;
 mod progress;
 mod windowed;
@@ -481,7 +482,9 @@ fn render_node(
             // attribute — see `mikui_core::components::Label::for_id`'s
             // own doc for the full rationale and why this is the one
             // backend it reaches.
-            let tag = if t.variant == TextVariant::Label {
+            let tag = if node.class.raw().starts_with("mikui-item-title ") {
+                "div"
+            } else if t.variant == TextVariant::Label {
                 "label"
             } else {
                 "p"
@@ -900,7 +903,7 @@ fn render_node(
         }
         _ => true,
     };
-    if apply_generic_aria {
+    if !item::project(tree, node, &element)? && apply_generic_aria {
         apply_aria_attributes(&element, node)?;
     }
     if mikui_core::components::input_group::is_group(node) {

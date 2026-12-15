@@ -29,6 +29,25 @@ def grouped_showcase(session):
     session.finish()
 
 
+def paged_showcase(session):
+    session.expect("GitHub")
+    session.resize(40, 20, "[File]")
+    down, up = b"\x1b[6~", b"\x1b[5~"
+    for marker in ("[ Item ]", "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]",
+                   "https://[Project name].dev"):
+        os.write(session.master, down)
+        session.expect(marker)
+    # Page Down selects the first editor. Leave it before paging back to
+    # the split action, whose Send button has the same label as the draft's.
+    os.write(session.master, b"\rtest\r")
+    session.expect("https://[test].dev", "[ Send ]", absent=("Type to edit",))
+    os.write(session.master, up)
+    session.expect("[ Send ][ Schedule ]", "Project framework")
+    os.write(session.master, down)
+    session.expect("https://[test].dev", "[ Check ]", "[ Send ]", absent=("[ Schedule ]",))
+    session.finish()
+
+
 def input_group(session):
     session.expect("Input Group", "Draft", "[ Check ]")
     session.resize(80, 24, "https://[Project name].dev", "Plain text",
@@ -77,4 +96,5 @@ def input_group(session):
 
 if __name__ == "__main__":
     run(sys.argv[1], (), grouped_showcase)
+    run(sys.argv[1], (), paged_showcase)
     run(sys.argv[1], ("--input-group",), input_group)

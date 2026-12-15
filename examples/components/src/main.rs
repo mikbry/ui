@@ -3,6 +3,8 @@ mod catalogue;
 #[cfg(not(target_arch = "wasm32"))]
 mod data_table;
 #[cfg(not(target_arch = "wasm32"))]
+mod item;
+#[cfg(not(target_arch = "wasm32"))]
 mod resizable;
 #[cfg(not(target_arch = "wasm32"))]
 mod toast;

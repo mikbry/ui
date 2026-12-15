@@ -1,6 +1,6 @@
 use mikui_core::components::{Button, Combobox, LowerToTree, Mikui, ScrollArea, Text, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
-use mikui_runtime::{ClassParseError, NodeId, NodeKind};
+use mikui_runtime::{ClassParseError, NodeId, NodeKind, BREAKPOINT_MD_PX, BREAKPOINT_SM_PX};
 use mikui_wgpu::WgpuApp;
 use std::error::Error;
 use std::rc::Rc;
@@ -16,6 +16,7 @@ enum Preview {
     InputGroup,
     Resizable,
     DataTable,
+    Item,
     Toast,
 }
 
@@ -128,6 +129,11 @@ static GROUPS: &[Group] = &[
                 label: "Kbd",
                 preview: Preview::Recipe(showcase_common::kbd::recipe),
             },
+            Entry {
+                id: "item",
+                label: "Item",
+                preview: Preview::Item,
+            },
         ],
     },
     Group {
@@ -223,9 +229,13 @@ impl InputGroupPreview {
     }
 }
 
+const PANES: &str = "flex flex-col sm:flex-row flex-1 h-0";
+
 pub struct Catalogue {
+    panes: NodeId,
     body: NodeId,
     data_table: Option<crate::data_table::Preview>,
+    item: Option<crate::item::Preview>,
     pub toast_mount: Option<NodeId>,
     input_group: Option<InputGroupPreview>,
     send: Rc<dyn Fn(Event)>,
@@ -242,13 +252,13 @@ impl Catalogue {
         let root = tree.root();
         // Grow from zero so the window bounds both scroll areas. The menu
         // stacks above the preview on narrow screens and stretches on desktop.
-        let row = tree.push_view(root, "flex flex-col sm:flex-row flex-1 h-0")?;
-        let navigation_panel = tree.push_view(row, "flex flex-col shrink-0")?;
+        let panes = tree.push_view(root, PANES)?;
+        let navigation_panel = tree.push_view(panes, "flex flex-col shrink-0")?;
         let sidebar = ScrollArea::new()
             .class("h-32 flex-1 border bg-card")
             .lower_to_tree(tree, navigation_panel, &registry)?;
         let menu = tree.push_view(sidebar, "flex flex-col gap-3 p-4 w-56")?;
-        let body = tree.push_view(row, "flex flex-col flex-1")?;
+        let body = tree.push_view(panes, "flex flex-col flex-1")?;
         let mut navigation = Vec::new();
 
         for group in GROUPS {
@@ -272,8 +282,10 @@ impl Catalogue {
         Ok((
             core,
             Self {
+                panes,
                 body,
                 data_table: None,
+                item: None,
                 toast_mount: None,
                 input_group: None,
                 send,
@@ -284,6 +296,9 @@ impl Catalogue {
     }
 
     pub fn sync(&mut self, app: &mut WgpuApp) -> Result<(), ClassParseError> {
+        if let Some(item) = &mut self.item {
+            item.sync(app);
+        }
         if let Some(table) = self.data_table.as_mut() {
             if table.sync(app)? {
                 app.request_redraw();
@@ -328,6 +343,7 @@ impl Catalogue {
             (preview, content)
         };
         let mut data_table = None;
+        let mut item = None;
         let mut toast_mount = None;
         let mut input_group = None;
         let mounted = match entry.preview {
@@ -339,6 +355,9 @@ impl Catalogue {
                     .map(|_| ())
                     .map_err(Into::into)
             }
+            Preview::Item => crate::item::Preview::mount(&mut core.borrow_mut(), content)
+                .map(|preview| item = Some(preview))
+                .map_err(Into::into),
             Preview::DataTable => {
                 crate::data_table::Preview::mount(&mut core.borrow_mut(), content)
                     .map(|table| data_table = Some(table))
@@ -361,7 +380,14 @@ impl Catalogue {
             tree.remove_node(preview);
             return Err(error);
         }
+        // Item needs more room for its media, content and actions.
+        if item.is_some() {
+            tree.set_class(self.panes, "flex flex-col md:flex-row flex-1 h-0")?;
+        } else if self.item.is_some() {
+            tree.set_class(self.panes, PANES)?;
+        }
         self.data_table = data_table;
+        self.item = item;
         self.toast_mount = toast_mount;
         self.input_group = input_group;
         let previous = self.preview.replace((entry, preview));
@@ -381,6 +407,16 @@ impl Catalogue {
                 tree.set_button_props(button, candidate.label, variant, props.on_press);
             }
         }
+        // Between sm and md, opening Item shortens the menu without a
+        // window resize. Reveal the focused entry against the new clip.
+        if self.item.is_some()
+            && app.focused_node().is_some()
+            && (BREAKPOINT_SM_PX..BREAKPOINT_MD_PX).contains(&app.scene().viewport.width)
+        {
+            drop(core);
+            app.update_frame();
+            crate::desktop::reveal_focus_after_resize(app);
+        }
         Ok(true)
     }
 }
@@ -395,6 +431,20 @@ mod tests {
 
     #[test]
     fn short_window_scrolls_to_toast_independently_of_the_preview() {
+        check_scrolled_selection("toast");
+    }
+
+    #[test]
+    fn short_window_reaches_item_from_the_grouped_sidebar() {
+        check_scrolled_selection("item");
+    }
+
+    #[test]
+    fn short_window_reaches_kbd_from_the_grouped_sidebar() {
+        check_scrolled_selection("kbd");
+    }
+
+    fn check_scrolled_selection(id: &str) {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
@@ -406,33 +456,89 @@ mod tests {
         let [sidebar, preview] = app.scroll_area_ids()[..] else {
             panic!("expected separate sidebar and table scroll areas")
         };
-        let toast = catalogue
+        let button = catalogue
             .navigation
             .iter()
-            .find(|(entry, _)| entry.id == "toast")
+            .find(|(entry, _)| entry.id == id)
             .unwrap()
             .1;
-        let toast_rect = |app: &WgpuApp| {
+        let button_rect = |app: &WgpuApp| {
             app.hit_test_entries()
                 .iter()
-                .find(|hit| hit.node == toast)
+                .find(|hit| hit.node == button)
                 .map(|hit| hit.rect)
         };
-        assert!(toast_rect(&app).is_none());
+        assert!(button_rect(&app).is_none());
         assert!(app.scroll_area_by(sidebar, 10_000.0));
-        let rect = toast_rect(&app).unwrap();
+        // Earlier groups can be partly above the viewport at the end of
+        // the list. Keyboard focus must reveal the whole target again.
+        assert!(app.focus_node(button));
+        assert!(app.update_frame());
+        let rect = button_rect(&app).unwrap();
         assert!(rect.origin.y >= 0.0 && rect.origin.y + rect.size.height <= 240.0);
         assert!(!app.scroll_area_by(preview, -40.0));
         assert!(app.scroll_area_by(preview, 40.0));
-        assert_eq!(toast_rect(&app), Some(rect));
+        assert_eq!(button_rect(&app), Some(rect));
 
         let hit = hit_test(app.hit_test_entries(), rect.center()).unwrap();
-        let core = app.core().unwrap().borrow();
-        core.tree().actions().fire(hit.action.unwrap());
+        app.core()
+            .unwrap()
+            .borrow()
+            .tree()
+            .actions()
+            .fire(hit.action.unwrap());
         let Event::Select(next) = selection.take().unwrap() else {
             panic!("expected selection")
         };
-        assert_eq!(next.id, "toast");
+        assert_eq!(next.id, id);
+        assert!(catalogue.select(&mut app, next).unwrap());
+        assert!(app.update_frame());
+        assert_eq!(button_rect(&app), Some(rect));
+    }
+
+    #[test]
+    fn switching_between_item_button_group_and_input_group_keeps_sidebar_focus_visible() {
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        // Both groups fit beside the menu here, but Item stacks below it.
+        app.set_surface_size(640, 240, 1.);
+        catalogue
+            .select(&mut app, find("button-group").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        for id in ["item", "button-group", "item", "input-group", "item"] {
+            let &(entry, button) = catalogue
+                .navigation
+                .iter()
+                .find(|(entry, _)| entry.id == id)
+                .unwrap();
+            assert!(app.focus_node(button));
+            assert!(app.update_frame());
+            mikui_runtime::interact::press(
+                app.core().unwrap().borrow().tree(),
+                mikui_runtime::interact::Selector::Label(entry.label),
+            )
+            .unwrap();
+            let Event::Select(next) = selection.take().unwrap() else {
+                panic!("expected selection")
+            };
+            assert_eq!(next.id, id);
+            assert!(catalogue.select(&mut app, next).unwrap());
+            catalogue.fit_input_group(&app);
+            app.update_frame();
+            assert_eq!(app.focused_node(), Some(button));
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == button)
+                .expect("focused sidebar button");
+            let clip = hit.clip_rect.unwrap();
+            assert!(
+                hit.rect.origin.y >= clip.origin.y && hit.rect.height_end() <= clip.height_end()
+            );
+        }
     }
 
     #[test]
@@ -609,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn short_sidebar_switches_between_input_group_button_group_combobox_and_kbd() {
+    fn short_sidebar_reaches_the_first_control_after_switching_previews() {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
@@ -622,6 +728,8 @@ mod tests {
         for id in [
             "input-group",
             "button-group",
+            "input-group",
+            "item",
             "input-group",
             "combobox",
             "input-group",
@@ -659,11 +767,12 @@ mod tests {
                 assert_eq!(field, None);
                 // Keycaps are inert, so Tab wraps to the sidebar.
                 assert_eq!(app.focused_node(), Some(app.scroll_area_ids()[0]));
-            } else if id == "button-group" {
+            } else if matches!(id, "button-group" | "item") {
                 assert_eq!(field, None);
+                let first = if id == "item" { "Open" } else { "Undo" };
                 assert!(
                     matches!(&core.tree().get(app.focused_node().unwrap()).unwrap().kind,
-                    NodeKind::Button(props) if props.label == "Undo")
+                    NodeKind::Button(props) if props.label == first)
                 );
             } else if id == "combobox" {
                 assert!(matches!(&core.tree().get(field.unwrap()).unwrap().kind,
