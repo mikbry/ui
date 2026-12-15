@@ -116,7 +116,7 @@
         async function run() {
             await init();
             // WASM adds content above these recipes after the initial fragment scroll.
-            document.querySelector('#kbd-preview:target, #typography-preview:target')
+            document.querySelector('#kbd-preview:target, #typography-preview:target, #chart-preview:target')
                 ?.scrollIntoView({ behavior: 'instant' });
             const preview = document.getElementById('resizable-preview');
             const update = () => set_resizable_preview_visible(preview.open);

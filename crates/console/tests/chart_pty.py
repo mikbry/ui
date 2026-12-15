@@ -24,7 +24,8 @@ def grouped_chart(session):
     heading = next(i for i, line in enumerate(session.text.splitlines()) if "Chart / Jan-Jun" in line)
     # Two header rows, three reserved rows below the content.
     session.resize(40, heading + 3, "Image Component", absent=("Bar Chart - Multiple",))
-    session.step(b"\x1b[6~", "Bar Chart - Multiple", "Area Chart")
+    os.write(session.master, b"\x1b[6~")
+    session.expect("Bar Chart - Multiple", "Area Chart")
     exercise(session)
     session.resize(40, 12, "> Visitors March -207")
     os.write(session.master, b"\x1b[C")
@@ -39,8 +40,10 @@ def direct_chart(session):
     session.expect("> Visitors June 214")
     os.write(session.master, b"\x1b[H")
     session.expect("> Visitors January 186")
-    session.step(b"\x1b[B\x1b[F", "> Line Chart", "> Desktop June 214", "> Mobile June 140")
-    session.step(b"\x1b[B\x1b[C", "> Area Chart", "> Desktop February 305")
+    os.write(session.master, b"\x1b[B\x1b[F")
+    session.expect("> Line Chart", "> Desktop June 214", "> Mobile June 140")
+    os.write(session.master, b"\x1b[B\x1b[C")
+    session.expect("> Area Chart", "> Desktop February 305")
     session.finish(focus_reporting=False)
 
 
