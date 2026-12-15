@@ -3,6 +3,71 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
+// Exercise combinations absent from the sample with copies of the rendered slots.
+function verticalActions() {
+  const box = el => el.getBoundingClientRect();
+  const edge = thread.dir === 'rtl' ? 'left' : 'right';
+  const results = [];
+  for (const media of [false, true]) {
+    const file = parts('attachment')[1].cloneNode(true);
+    const actions = parts('attachment-actions')[0].cloneNode(true);
+    if (!media) file.querySelector('[data-slot=attachment-media]').remove();
+    file.append(actions);
+    thread.append(file);
+    const content = file.querySelector('[data-slot=attachment-content]');
+    for (const count of [1, 9]) {
+      while (actions.children.length < count) actions.append(saveFile.cloneNode(true));
+      const row = box(actions), body = box(content), outer = box(file);
+      const inside = [...actions.children].every(button => {
+        const rect = box(button);
+        return rect.width > 0 && rect.height > 0 && rect.left >= outer.left &&
+          rect.right <= outer.right && rect.top >= outer.top && rect.bottom <= outer.bottom;
+      });
+      const separate = media ? row.bottom <= body.top : row.top >= body.bottom;
+      const inset = Math.abs(outer[edge] - row[edge]);
+      results.push({ media, count, inside, separate, inset, height: row.height, metadata: body.height });
+    }
+    file.remove();
+  }
+  return results;
+}
+
+function nestedMessages() {
+  const slot = (el, name) => el.querySelector('[data-slot=' + name + ']');
+  const message = (align, ghost) => {
+    const el = parts('message')[0].cloneNode(true);
+    el.dataset.align = align;
+    slot(el, 'attachment-group').remove();
+    if (ghost) slot(el, 'bubble').dataset.variant = 'ghost';
+    return el;
+  };
+  const styles = el => {
+    const content = slot(el, 'message-content');
+    const footer = content.querySelector(':scope > [data-slot=message-footer]');
+    return [
+      getComputedStyle(slot(el, 'bubble')).alignSelf.replace('flow-end', 'flex-end'),
+      getComputedStyle(slot(el, 'message-header')).paddingInlineStart,
+      footer && getComputedStyle(footer).paddingInlineStart,
+      footer && getComputedStyle(footer).justifyContent.replace('flow-end', 'flex-end'),
+      getComputedStyle(slot(el, 'message-avatar')).transform !== 'none',
+    ];
+  };
+  const results = [];
+  for (const outerEnd of [true, false]) {
+    const outer = message(outerEnd ? 'end' : 'start', outerEnd);
+    const inner = message(outerEnd ? 'start' : 'end', !outerEnd);
+    slot(outer, 'message-content').append(inner);
+    thread.append(outer);
+    results.push(styles(outer), styles(inner));
+    if (!outerEnd) {
+      slot(outer, 'message-content').querySelector(':scope > [data-slot=message-footer]').remove();
+      results.push(styles(outer));
+    }
+    outer.remove();
+  }
+  return results;
+}
+
 export async function checkConversation({ send, evaluate, origin, target }) {
   await send('Page.navigate', { url: origin });
   const deadline = Date.now() + 8000;
@@ -65,16 +130,22 @@ export async function checkConversation({ send, evaluate, origin, target }) {
         box(last).width > 100];
     })()`);
     assert(geometry.every(Boolean), JSON.stringify({ width, dir, geometry }));
-    assert(await evaluate(`(() => {
-      const file = parts('attachment')[0];
-      const original = file.dataset.orientation;
-      file.dataset.orientation = 'vertical';
-      const edge = thread.dir === 'rtl' ? 'left' : 'right';
-      const inset = Math.abs(file.getBoundingClientRect()[edge] -
-        parts('attachment-actions')[0].getBoundingClientRect()[edge]);
-      file.dataset.orientation = original;
-      return Math.abs(inset - 13) < 1; // 12px inline-end inset plus the border
-    })()`), 'vertical attachment actions follow the inline end');
+    const rows = await evaluate(`(${verticalActions})()`);
+    for (const row of rows) {
+      assert(row.inside && row.separate && row.metadata > 0, JSON.stringify({ width, dir, row }));
+      if (row.media) assert(Math.abs(row.inset - 13) < 1, JSON.stringify(row));
+    }
+    assert(rows[3].height > 104, 'wrapped actions exceed the square preview');
+    console.log(width, dir, 'vertical actions', JSON.stringify(rows));
+    const nested = await evaluate(`(${nestedMessages})()`);
+    console.log(width, dir, 'nested messages', JSON.stringify(nested));
+    assert.deepEqual(nested, [
+      ['flex-end', '0px', '0px', 'flex-end', true],
+      ['auto', '12px', '12px', 'normal', true],
+      ['auto', '12px', '12px', 'normal', true],
+      ['flex-end', '0px', '0px', 'flex-end', true],
+      ['auto', '12px', null, null, false],
+    ], JSON.stringify({ width, dir, nested }));
     assert(await evaluate(`(() => {
       const title = parts('attachment-title')[1];
       const original = title.textContent;

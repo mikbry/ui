@@ -1078,11 +1078,18 @@
     width: 100%;
     &[data-align="end"] {
       flex-direction: row-reverse;
-      & [data-slot="bubble"], & > [data-slot="message-content"] > [data-slot] { align-self: flex-end; }
-      & [data-slot="message-footer"] { justify-content: flex-end; }
+      & > [data-slot="message-content"] {
+        & > [data-slot], & > [data-slot="bubble-group"] > [data-slot="bubble"] { align-self: flex-end; }
+        & > [data-slot="message-footer"] { justify-content: flex-end; }
+      }
     }
-    &:has([data-slot="message-footer"]) > [data-slot="message-avatar"] { transform: translateY(-2rem); }
-    &:has([data-variant="ghost"]) :is([data-slot="message-header"], [data-slot="message-footer"]) { padding-inline: 0; }
+    &:has(> [data-slot="message-content"] > [data-slot="message-footer"]) > [data-slot="message-avatar"] {
+      transform: translateY(-2rem);
+    }
+    & > [data-slot="message-content"]:has(
+      > [data-slot="bubble"][data-variant="ghost"],
+      > [data-slot="bubble-group"] > [data-slot="bubble"][data-variant="ghost"]
+    ) > :is([data-slot="message-header"], [data-slot="message-footer"]) { padding-inline: 0; }
   }
   :where([data-mikui-conversation][data-slot="message-avatar"]) {
     display: grid;
@@ -1215,7 +1222,19 @@
       flex-direction: column;
       --media-size: 100%;
       & [data-slot="attachment-content"] { padding-inline: .25rem; }
-      & [data-slot="attachment-actions"] { position: absolute; top: .75rem; inset-inline-end: .75rem; }
+      & > [data-slot="attachment-actions"] { justify-content: flex-end; }
+      /* Sharing an auto-sized grid row lets wrapped actions grow beyond
+         the preview. Without media they follow the metadata in flow. */
+      &:has(> [data-slot="attachment-media"]):has(> [data-slot="attachment-actions"]) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        & > :is([data-slot="attachment-media"], [data-slot="attachment-actions"]) { grid-area: 1 / 1; }
+        & > [data-slot="attachment-actions"] {
+          place-self: start end;
+          margin: .25rem;
+          max-width: calc(100% - .5rem);
+        }
+      }
     }
     &[data-state="idle"] { border-style: dashed; }
     &[data-state="error"] {

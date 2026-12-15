@@ -808,6 +808,9 @@ fn media_size(tree: &AppTree, node: &Node) -> f32 {
 
 fn end_aligned(tree: &AppTree, parent: &Node, child: &Node) -> bool {
     match child.class.conversation() {
+        Some(Slot::MessageAvatar) => {
+            return parent.class.conversation() == Some(Slot::Message(MessageAlign::End));
+        }
         Some(Slot::BubbleReactions(_, align)) => return align == MessageAlign::End,
         Some(Slot::Bubble(_, MessageAlign::End)) => return true,
         None => return false,

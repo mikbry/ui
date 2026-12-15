@@ -17,6 +17,7 @@ pub use mikui_runtime::conversation::{
     AttachmentOrientation, AttachmentSize, AttachmentState, BubbleVariant, MarkerVariant,
     MessageAlign, ReactionSide,
 };
+use mikui_runtime::tree::Retired;
 use mikui_runtime::{AppTree, ButtonVariant, ClassParseError, NodeId, StyleClass, TextVariant};
 
 type Lowered = Result<NodeId, ClassParseError>;
@@ -64,11 +65,9 @@ fn children(
     registry: &LoweringRegistry,
     items: &mut Vec<Box<dyn Component>>,
 ) -> Lowered {
-    for child in std::mem::take(items) {
-        if let Err(err) = registry.lower_boxed(child, tree, parent) {
-            tree.remove_node(root);
-            return Err(err);
-        }
+    if let Err(err) = registry.lower_children(items, tree, parent) {
+        tree.remove_node(root);
+        return Err(err);
     }
     Ok(root)
 }
@@ -79,6 +78,7 @@ macro_rules! container {
         pub struct $name {
             class: String,
             children: Vec<Box<dyn Component>>,
+            retired: Retired,
         }
         impl $name {
             pub fn new() -> Self {
@@ -107,7 +107,13 @@ macro_rules! container {
                     Slot::$name,
                     &format!("{} {}", $classes, self.class),
                 );
-                children(tree, root, root, registry, &mut self.children)
+                children(
+                    &mut self.retired.scope(tree),
+                    root,
+                    root,
+                    registry,
+                    &mut self.children,
+                )
             }
         }
     };
@@ -125,6 +131,7 @@ pub struct Message {
     header: Option<String>,
     footer: Option<String>,
     children: Vec<Box<dyn Component>>,
+    retired: Retired,
     class: String,
 }
 
@@ -191,7 +198,13 @@ impl LowerToTree for Message {
         if let Some(header) = self.header.take() {
             text(tree, body, Slot::MessageHeader, header, caption);
         }
-        children(tree, root, body, registry, &mut self.children)?;
+        children(
+            &mut self.retired.scope(tree),
+            root,
+            body,
+            registry,
+            &mut self.children,
+        )?;
         if let Some(footer) = self.footer.take() {
             text(tree, body, Slot::MessageFooter, footer, caption);
         }
@@ -436,9 +449,11 @@ impl LowerToTree for Attachment {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Lowered {
+        // Vertical attachments use a grid for the DOM preview and actions.
+        // flex-col alone selects a column on native without forcing display:flex.
         let direction = match self.orientation {
             AttachmentOrientation::Vertical => "flex-col",
-            AttachmentOrientation::Horizontal => "items-center",
+            AttachmentOrientation::Horizontal => "flex items-center",
         };
         let spacing = match self.size {
             AttachmentSize::Default => "gap-2 p-2",
@@ -449,7 +464,7 @@ impl LowerToTree for Attachment {
             tree,
             parent,
             Slot::Attachment(self.state, self.size, self.orientation),
-            &format!("flex {direction} {spacing} {}", self.class),
+            &format!("{direction} {spacing} {}", self.class),
         );
         if let Some(media) = self.media.take() {
             match media {
@@ -507,7 +522,10 @@ mod tests {
         interact::{press, Selector},
         NodeKind,
     };
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::{Rc, Weak},
+    };
 
     #[test]
     fn defaults_are_inert_and_keep_literal_text_and_slot_identity() {
@@ -630,26 +648,88 @@ mod tests {
         assert_eq!(Rc::strong_count(&count), 1);
     }
 
+    // A destructor can inspect the same retained tree that was being lowered.
+    struct ReadOnDrop {
+        app: Weak<RefCell<Mikui>>,
+        reads: Rc<Cell<usize>>,
+    }
+
+    impl Drop for ReadOnDrop {
+        fn drop(&mut self) {
+            let app = self.app.upgrade().unwrap();
+            if app.try_borrow().is_ok() {
+                self.reads.set(self.reads.get() + 1);
+            }
+        }
+    }
+
+    // Intentionally unregistered, so lowering stops with this capture intact.
+    impl Component for ReadOnDrop {}
+
+    fn failing_thread(app: Weak<RefCell<Mikui>>, reads: Rc<Cell<usize>>) -> MessageGroup {
+        let capture = || ReadOnDrop {
+            app: app.clone(),
+            reads: reads.clone(),
+        };
+        let file = || {
+            let held = capture();
+            Attachment::new("notes").on_open(move || {
+                let _ = &held;
+            })
+        };
+        MessageGroup::new()
+            .child(Message::new().child(file()).child(capture()).child(file()))
+            .child(file())
+    }
+
     #[test]
-    fn nested_failure_releases_previously_lowered_actions_and_preserves_siblings() {
-        struct Missing;
-        impl Component for Missing {}
-        let mut app = Mikui::new().child(Button::new("Outside").on_press(|| {}));
-        let registry = app.registry().clone();
-        let tree = app.tree_mut();
-        let root = tree.root();
-        let owner = Rc::new(());
-        let held = owner.clone();
-        let mut thread = MessageGroup::new().child(
-            Message::new()
-                .child(Attachment::new("notes").on_open(move || {
-                    let _ = &held;
-                }))
-                .child(Missing),
-        );
-        assert!(thread.lower_to_tree(tree, root, &registry).is_err());
-        assert_eq!(Rc::strong_count(&owner), 1);
-        assert_eq!(tree.nodes().count(), 2);
-        press(tree, Selector::Label("Outside")).unwrap();
+    fn nested_failure_rolls_back_before_releasing_actions_and_unvisited_children() {
+        let app = Rc::new(RefCell::new(
+            Mikui::new().child(Button::new("Outside").on_press(|| {})),
+        ));
+        let reads = Rc::new(Cell::new(0));
+        let mut thread = failing_thread(Rc::downgrade(&app), reads.clone());
+        {
+            let mut app = app.borrow_mut();
+            let registry = app.registry().clone();
+            let tree = app.tree_mut();
+            assert!(thread.lower_to_tree(tree, tree.root(), &registry).is_err());
+            assert_eq!(tree.nodes().count(), 2);
+            press(tree, Selector::Label("Outside")).unwrap();
+            assert_eq!(reads.get(), 0);
+        }
+        drop(thread);
+        assert_eq!(reads.get(), 4);
+    }
+
+    #[test]
+    fn failed_windowed_conversation_row_keeps_previous_window_and_retires_captures() {
+        use std::num::NonZeroU32;
+
+        let app = Rc::new(RefCell::new(Mikui::new()));
+        let weak = Rc::downgrade(&app);
+        let reads = Rc::new(Cell::new(0));
+        let row_reads = reads.clone();
+        let area = ScrollArea::windowed(2, NonZeroU32::new(48).unwrap(), move |index| {
+            if index == 0 {
+                MessageGroup::new().child(Attachment::new("kept").on_open(|| {}))
+            } else {
+                failing_thread(weak.clone(), row_reads.clone())
+            }
+        });
+        *app.borrow_mut() = Mikui::new().child(area);
+        Retired::with_borrow(&app, |app, retired| {
+            let mut tree = retired.scope(app.tree_mut());
+            let area = tree.get(tree.root()).unwrap().children[0];
+            tree.sync_windowed_rows(area, 0..1).unwrap();
+            let mounted = tree.mounted_windowed_rows(area).to_vec();
+            let count = tree.nodes().count();
+            assert!(tree.sync_windowed_rows(area, 1..2).is_err());
+            assert_eq!(tree.mounted_windowed_rows(area), mounted);
+            assert_eq!(tree.nodes().count(), count);
+            press(&tree, Selector::Label("Open kept")).unwrap();
+            assert_eq!(reads.get(), 0);
+        });
+        assert_eq!(reads.get(), 4);
     }
 }

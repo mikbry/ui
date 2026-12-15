@@ -6013,6 +6013,11 @@ mod tests {
                     l.rect
                 );
             }
+            let avatar = rect(Slot::MessageAvatar);
+            assert!(
+                (avatar.origin.x + avatar.size.width - width).abs() < 0.01,
+                "end avatar at width {width}: {avatar:?}"
+            );
             let bubble = rect(Slot::BubbleContent(BubbleVariant::Default));
             let body = rect(Slot::MessageContent(MessageAlign::End));
             let reaction = rect(Slot::BubbleReactions(ReactionSide::Top, MessageAlign::End));

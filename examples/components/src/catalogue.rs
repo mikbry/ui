@@ -957,8 +957,9 @@ mod tests {
             panic!()
         };
         assert!(app.focus_node(preview));
-        for &(id, action) in &actions {
-            assert!(app.apply_tab_press(false));
+        for (shift, (id, action)) in [(false, actions[0]), (false, actions[1]), (true, actions[0])]
+        {
+            assert!(app.apply_tab_press(shift));
             assert_eq!(app.focused_node(), Some(id));
             app.update_frame();
             let hit = app
@@ -966,6 +967,19 @@ mod tests {
                 .iter()
                 .find(|h| h.node == id)
                 .unwrap();
+            // The one painted 3px halo must follow focus before activation.
+            let rings: Vec<_> = app
+                .scene()
+                .primitives
+                .iter()
+                .filter_map(|p| {
+                    let mikui_wgpu::Primitive::Quad(q) = p else {
+                        return None;
+                    };
+                    (q.stroke.as_ref()?.width == 3.0).then_some(q.rect)
+                })
+                .collect();
+            assert_eq!(rings, [hit.rect.expand(3.0)]);
             let point = hit.rect.center();
             assert!(
                 point.x > 224.0 && point.x < 520.0 && point.y >= 0.0 && point.y < 200.0,

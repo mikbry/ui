@@ -161,8 +161,9 @@ performs no file or network operations. Use Tab to move between controls
 and scroll the attachment strip horizontally at narrow widths.
 
 The Chrome check exercises both actions, keyboard focus and Combobox draft
-dismissal at 1200 and 360 CSS pixels. It also checks long attachment titles
-and right-to-left alignment at 360 px. Run it from the repository root
+dismissal at 1200 and 360 CSS pixels. It checks nested Message styles,
+long attachment titles and wrapped vertical actions with and without media.
+The 360 px run covers both text directions. Run it from the repository root
 after building the showcase.
 
 ```sh

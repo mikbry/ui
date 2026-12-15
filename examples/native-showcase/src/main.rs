@@ -209,6 +209,16 @@ fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mi
     mikui::WgpuSidebar::new("Navigation", navigation, content)
 }
 
+#[cfg(feature = "slug")]
+fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
+    let mut text = mikui::CompositeTextSystem::new();
+    let faces = [LATO_TTF, LATO_BOLD_TTF, LATO_MEDIUM_TTF].map(|bytes| {
+        text.register_sfnt_face(std::sync::Arc::from(bytes), 0)
+            .expect("Lato registers")
+    });
+    (text, faces)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args()
         .skip(1)
@@ -226,28 +236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(feature = "slug")]
     let app = {
-        let mut text_system = mikui::CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato registers");
-        // #434: register the bold/medium counterparts alongside the
-        // regular face, same three-face pattern `examples/shadcn-parity`'s
-        // `canvas_demo` already uses for the browser WebGPU canvas pane.
-        let bold_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_BOLD_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato Bold registers");
-        let medium_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_MEDIUM_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato Medium registers");
+        let (text_system, [font_id, bold_font_id, medium_font_id]) = showcase_fonts();
         match app.with_slug_font_weights(
             text_system,
             font_id,
@@ -307,7 +296,15 @@ mod tests {
     fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
         let showcase = mikui_wgpu::Mikui::new().unwrap();
         let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
-        let mut app = showcase.with_sidebar(sidebar).into_app();
+        let showcase = showcase.with_sidebar(sidebar);
+        #[cfg(feature = "slug")]
+        let showcase = {
+            let (text, [regular, bold, medium]) = super::showcase_fonts();
+            showcase
+                .with_slug_font_weights(text, regular, Some(bold), Some(medium))
+                .unwrap()
+        };
+        let mut app = showcase.into_app();
         app.set_surface_size(780, 520, 1.0);
         assert!(app.update_frame());
         for label in ["Toggle theme", "Save", "Open Route.pdf"] {
@@ -324,6 +321,19 @@ mod tests {
                 .iter()
                 .find(|h| h.node == id)
                 .unwrap();
+            // The one painted 3px halo must follow focus before activation.
+            let rings: Vec<_> = app
+                .scene()
+                .primitives
+                .iter()
+                .filter_map(|p| {
+                    let mikui_wgpu::Primitive::Quad(q) = p else {
+                        return None;
+                    };
+                    (q.stroke.as_ref()?.width == 3.0).then_some(q.rect)
+                })
+                .collect();
+            assert_eq!(rings, [hit.rect.expand(3.0)]);
             let point = hit.rect.center();
             assert!(
                 (0.0..780.0).contains(&point.x) && (0.0..520.0).contains(&point.y),
