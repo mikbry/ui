@@ -122,6 +122,7 @@ pub struct AppKitAccessibility<'window> {
     // Keep the last successful projection across empty turns. The attachment
     // fences native actions while its publication is invalidated.
     published: Option<Published>,
+    idle: super::appkit_idle::IdleSchedule,
 }
 
 impl<'window> AppKitAccessibility<'window> {
@@ -131,6 +132,8 @@ impl<'window> AppKitAccessibility<'window> {
         // Every owned-AppKit launcher shares this owner, so each gets the
         // system pasteboard unless the embedder already supplied a host.
         app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+        // This owner's host drives caret, Toast and spinner timers.
+        app.owner_loop = true;
         let tree_identity = app.core().map(|core| core.borrow().tree().identity());
         Self {
             window,
@@ -138,13 +141,32 @@ impl<'window> AppKitAccessibility<'window> {
             attachment: None,
             tree_identity,
             published: None,
+            idle: Default::default(),
         }
     }
 
-    /// Advance retained timers between events. Returns whether a frame is due
-    /// and the next deadline to wake for.
-    pub fn idle_tick(&self) -> (bool, Option<std::time::Instant>) {
-        self.app.borrow_mut().owner_tick()
+    /// Whether the app has a declarative tree to project. A scene-only app
+    /// (`Mikui::with_scene`) draws without native accessibility.
+    pub fn has_tree(&self) -> bool {
+        self.app.borrow().core().is_some()
+    }
+
+    /// After a frame, advance retained timers and arrange the next wake. The
+    /// loop sleeps between events, so a deadline that appears only after this
+    /// frame still gets its wake, and a due one gets another turn.
+    fn schedule_idle(&mut self) {
+        if self.window.is_closed() {
+            return;
+        }
+        let (due, deadline) = self.app.borrow_mut().owner_tick();
+        let plan = self.idle.plan(std::time::Instant::now(), due, deadline);
+        if plan.redraw {
+            self.window.request_redraw();
+            self.window.wake_for_retry();
+        }
+        if let Some(delay) = plan.wake_in {
+            self.window.wake_after(delay);
+        }
     }
 
     /// Enable or disable this window's native child lease. Returns false if
@@ -242,6 +264,7 @@ impl<'window> AppKitAccessibility<'window> {
             attachment,
             tree_identity,
             published,
+            ..
         } = self;
         let attachment = attachment.as_ref();
         let change = || {
@@ -299,6 +322,17 @@ impl<'window> AppKitAccessibility<'window> {
         if let Some(attachment) = attachment.filter(|_| !result.published) {
             attachment.note_unpublished_frame();
         }
+        // Both launchers share this owner, so both show the shell's cursor.
+        {
+            use crate::pointer::PointerCursor;
+            use mikui_native::appkit::{set_cursor, AppKitCursor};
+            set_cursor(match self.app.borrow().current_cursor {
+                PointerCursor::Default => AppKitCursor::Arrow,
+                PointerCursor::Pointer => AppKitCursor::PointingHand,
+                PointerCursor::Text => AppKitCursor::IBeam,
+            });
+        }
+        self.schedule_idle();
         result
     }
 

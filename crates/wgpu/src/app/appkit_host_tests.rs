@@ -146,7 +146,7 @@ fn a_release_the_editor_swallows_still_clears_the_escape_latch() {
         app.menubars.escape_held,
         "the press owns the key until release"
     );
-    app.release_overlay_key(KeyCode::Escape.into());
+    app.release_held_key(KeyCode::Escape.into());
     assert!(!app.menubars.escape_held);
 }
 
@@ -286,4 +286,57 @@ fn idle_ticks_report_a_toast_expiry_to_arm_then_ask_for_the_frame() {
         due,
         "the expired Toast asks for a frame while the loop is idle"
     );
+}
+
+#[test]
+fn a_divider_key_released_into_an_editor_does_not_strand_the_next_press() {
+    let (mut app, split) = divider_fixture();
+    assert!(app.apply_tab_press(false));
+    assert!(app.update_frame());
+    app.appkit_key(KeyCode::Home.into(), true, false, false);
+    assert_eq!(app.resizable_sizes(split), Some([25.0, 75.0]));
+    // Focus moved to an editor, which consumed the release.
+    app.release_held_key(KeyCode::Home.into());
+    app.appkit_key(KeyCode::End.into(), true, false, false);
+    app.release_held_key(KeyCode::End.into());
+    app.appkit_key(KeyCode::Home.into(), true, false, false);
+    assert_eq!(
+        app.resizable_sizes(split),
+        Some([25.0, 75.0]),
+        "a fresh press after the swallowed release still resizes"
+    );
+}
+
+#[test]
+fn the_owned_loop_blinks_a_focused_caret_and_asks_for_the_next_phase() {
+    use mikui_core::components::TextField;
+    let core = Mikui::new().child(TextField::new("hi"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let field = {
+        let core = app.core().unwrap().borrow();
+        core.tree().get(core.tree().root()).unwrap().children[0]
+    };
+    app.handle_text_field_focus_click(Some(field));
+    app.owner_loop = true;
+    let (first, deadline) = app.owner_tick();
+    assert!(first, "the first phase is published");
+    assert!(deadline.is_some(), "the next flip is armed, not polled");
+    let (again, _) = app.owner_tick();
+    assert!(!again, "no frame until the phase flips");
+}
+
+#[test]
+fn a_pointer_outside_the_content_leaves_the_window() {
+    let (app, mount) = owned_toast_fixture();
+    let center = toast_center(&app.borrow(), mount);
+    WgpuApp::present_owner_frame(&app, |_| true);
+    let mut app = app.borrow_mut();
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: at(center),
+    });
+    assert!(app.pointer.is_cursor_present());
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: at(crate::types::Point::new(-20.0, -20.0)),
+    });
+    assert!(!app.pointer.is_cursor_present(), "stale hover is cleared");
 }

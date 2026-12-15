@@ -13,9 +13,17 @@ use std::collections::HashSet;
 use std::sync::Weak;
 
 impl WgpuApp {
-    /// Retire a held overlay key whose release never reached [`Self::appkit_key`].
-    pub(super) fn release_overlay_key(&mut self, key: PhysicalKey) {
+    /// Retire the held-key bookkeeping of every owner for a release that
+    /// never reached [`Self::appkit_key`] (an editor took it).
+    pub(super) fn release_held_key(&mut self, key: PhysicalKey) {
+        use crate::platform::{ElementState, Key, NamedKey};
         let _ = self.route_overlay_key(key, false, false, false);
+        let _ = self.resizable_key(
+            key,
+            &Key::Named(NamedKey::Escape),
+            ElementState::Released,
+            false,
+        );
     }
 
     #[cfg(test)]
@@ -241,7 +249,7 @@ impl<'window> AppKitRetainedInput<'window> {
             // still owns the matching press (Escape stays latched otherwise).
             let release = |app: &mut WgpuApp| {
                 if !pressed {
-                    app.release_overlay_key(crate::platform::physical_key_from_mac_code(code));
+                    app.release_held_key(crate::platform::physical_key_from_mac_code(code));
                 }
             };
             if let Some(editor) = &mut self.editor {
@@ -259,7 +267,7 @@ impl<'window> AppKitRetainedInput<'window> {
                     release(app);
                     return;
                 }
-            } else if repeat || snapshot.is_text_key_continuation() {
+            } else if snapshot.is_text_key_continuation() {
                 release(app);
                 return;
             }

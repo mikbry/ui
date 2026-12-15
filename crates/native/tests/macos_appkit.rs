@@ -177,23 +177,15 @@ fn main() {
 
     drop(handle);
 
-    // The general pasteboard round-trips plain text, including non-ASCII.
-    // Restore whatever text the user had copied.
+    // A private, uniquely named pasteboard round-trips plain text, including
+    // non-ASCII, without touching whatever the user has copied.
     {
-        use mikui_native::appkit::{pasteboard_text, set_pasteboard_text};
-        let previous = pasteboard_text();
         let sample = "mikui clipboard — café 日本語";
         check!(
-            set_pasteboard_text(sample),
-            "the pasteboard accepts plain text"
+            mikui_native::appkit::__debug_private_pasteboard_round_trip(sample).as_deref()
+                == Some(sample),
+            "a pasteboard returns the text just written"
         );
-        check!(
-            pasteboard_text().as_deref() == Some(sample),
-            "the pasteboard returns the text just written"
-        );
-        if let Some(previous) = previous {
-            set_pasteboard_text(&previous);
-        }
     }
 
     if failures.is_empty() {

@@ -88,7 +88,10 @@ pub mod appkit {
         AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
         AppKitWake, AppKitWindow, AppKitWindowChrome, WindowMetrics,
     };
-    pub use crate::macos::{pasteboard_text, set_pasteboard_text};
+    pub use crate::macos::{
+        __debug_private_pasteboard_round_trip, pasteboard_text, set_cursor, set_pasteboard_text,
+        AppKitCursor,
+    };
 }
 
 /// Test-only AppKit introspection seam — not part of this crate's real

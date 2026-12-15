@@ -91,6 +91,8 @@ mod appkit_accessibility;
 #[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
 mod appkit_host_tests;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+mod appkit_idle;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 mod appkit_input;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_input::AppKitRetainedInput;
@@ -754,6 +756,8 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
+    /// An owned host drives timers (caret, Toast, spinner) from its own loop.
+    owner_loop: bool,
     /// Per-`"hover_card_trigger"` anchor (#582) for `mikui_core::
     /// components::hover_card::should_be_open`/`pending_deadline`'s own
     /// `elapsed_since_hover_changed` parameter, plus a `suppressed` flag
@@ -1146,6 +1150,7 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
+            owner_loop: false,
             #[cfg(not(target_arch = "wasm32"))]
             hover_card_anchors: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2081,7 +2086,7 @@ impl WgpuApp {
                 // frozen wherever it happened to land — a steady caret, as
                 // before #351, is strictly better than that for a host with
                 // no driver to ever toggle it again.
-                caret_visible: self.state.is_none()
+                caret_visible: (self.state.is_none() && !self.owner_loop)
                     || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
                 focus_ring_fade_delta,
                 #[cfg(not(target_arch = "wasm32"))]
@@ -2485,7 +2490,11 @@ impl WgpuApp {
                 let modifiers = snapshot.modifiers();
                 // Control and Option combinations belong to the native input context.
                 const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
-                if !pressed || modifiers.bits() & CONTROL_OR_OPTION == 0 {
+                // Option can type characters (international layouts); keep those.
+                if !pressed
+                    || modifiers.bits() & CONTROL_OR_OPTION == 0
+                    || snapshot.text().is_some()
+                {
                     self.appkit_key_text(
                         crate::platform::physical_key_from_mac_code(code),
                         pressed,
@@ -2530,6 +2539,17 @@ impl WgpuApp {
         let device = crate::platform::DeviceId::dummy();
         match input {
             AppKitInput::PointerMoved { .. } => {
+                // A drag can run outside the content view: that is leaving it.
+                let size = self.scene.viewport;
+                if cursor.x < 0.0
+                    || cursor.y < 0.0
+                    || cursor.x > size.width
+                    || cursor.y > size.height
+                {
+                    self.handle_cursor_left();
+                    self.update_cursor_icon();
+                    return;
+                }
                 if self.move_resizable_drag(pointer, cursor) {
                     return;
                 }
@@ -2539,6 +2559,7 @@ impl WgpuApp {
                 self.extend_text_field_drag_selection(cursor.x);
                 self.update_navigation_hover();
                 self.update_hovered_node();
+                self.update_cursor_icon();
             }
             AppKitInput::PointerButton {
                 button: 1,
@@ -8267,7 +8288,7 @@ impl WgpuApp {
     pub(crate) fn owner_tick(&mut self) -> (bool, Option<std::time::Instant>) {
         let now = std::time::Instant::now();
         let (hover_changed, hover_deadline) = self.update_hover_cards(now);
-        let deadline = hover_deadline
+        let mut deadline = hover_deadline
             .into_iter()
             .chain(self.toasts.deadline())
             .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
@@ -8277,7 +8298,30 @@ impl WgpuApp {
                     .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
             )
             .min();
-        let due = hover_changed || deadline.is_some_and(|at| at <= now);
+        let mut due = hover_changed;
+        // The caret blinks only while a text field is focused, and the tree
+        // is not dirty on a phase flip, so mark it for the next rebuild.
+        let focused = self
+            .core
+            .as_ref()
+            .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
+        if focused {
+            let elapsed = self.caret_blink_anchor.elapsed();
+            let visible = mikui_runtime::animation::caret_visible(elapsed);
+            if self.caret_blink_last_visible != Some(visible) {
+                self.caret_blink_last_visible = Some(visible);
+                self.caret_blink_redraw_pending = true;
+                if let Some(core) = self.core.as_ref() {
+                    core.borrow_mut().tree_mut().mark_dirty();
+                }
+                due = true;
+            }
+            let next = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
+            deadline = Some(deadline.map_or(next, |other| other.min(next)));
+        } else {
+            self.caret_blink_last_visible = None;
+        }
+        let due = due || deadline.is_some_and(|at| at <= now);
         (due, deadline.filter(|&at| at > now))
     }
 
