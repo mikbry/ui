@@ -210,6 +210,7 @@ static void on_signal(GDBusConnection *connection, const char *sender, const cha
 // deactivates the frame that announced activation, exactly once and in order.
 static void close_after_withdrawal(void) {
     Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test"); // The root name compares as a string.
     bus->context = g_main_context_new();
     own_connection(bus, connect_bus(bus->context));
     g_assert_nonnull(bus->connection);
@@ -255,6 +256,7 @@ static gboolean wait_seen(Seen *seen, guint count) {
 // and again after a withdrawn tree is restored (which must not re-activate).
 static void activation_before_focus(void) {
     Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test"); // The root name compares as a string.
     bus->context = g_main_context_new();
     own_connection(bus, connect_bus(bus->context));
     g_assert_nonnull(bus->connection);
