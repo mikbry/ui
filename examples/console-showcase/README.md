@@ -8,6 +8,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | Selector | Example |
 | --- | --- |
 | `--combobox` | Search and select a framework |
+| `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
 | `--input-group` | Edit a project name or message and activate Check or Send |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
@@ -17,6 +18,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
+| `--typography` | Read the type samples, also available under **Data display → Typography** |
 
 ## Combobox
 
@@ -58,14 +60,23 @@ the editors and their actions, skipping the disabled archive group.
 Press Enter in the message editor to insert a line break. The example
 prints the activated actions after restoring the terminal.
 
+## Conversation
+
+The grouped Conversation card follows the Image examples.
+Use Page Down to reach Route.pdf, then the arrow keys and Enter to activate
+Open or Save. Each action logs its own event. Neither accesses a file.
+Retry is disabled. At widths too small for button borders the controls
+become read-only labels.
+
 ## Terminal checks
 
-To check the grouped catalogue and all nine selectors on a Unix host, run
+To check the grouped catalogue and all twelve selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
@@ -76,4 +87,5 @@ python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-show
 python3 -B crates/console/tests/resizable_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/sidebar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/typography_pty.py target/debug/console-showcase
 ```

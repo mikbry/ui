@@ -162,6 +162,8 @@ use std::fmt;
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct StyleClass {
     raw: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conversation: Option<crate::conversation::ConversationSlot>,
 }
 
 impl StyleClass {
@@ -171,7 +173,19 @@ impl StyleClass {
 
     #[allow(clippy::should_implement_trait)] // accepts `impl Into<String>`, not just `&str`
     pub fn from_str(s: impl Into<String>) -> Self {
-        Self { raw: s.into() }
+        Self {
+            raw: s.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn conversation(&self) -> Option<crate::conversation::ConversationSlot> {
+        self.conversation
+    }
+
+    pub fn with_conversation(mut self, slot: crate::conversation::ConversationSlot) -> Self {
+        self.conversation = Some(slot);
+        self
     }
 
     /// Raw class string in source order, whitespace-separated. Backends may

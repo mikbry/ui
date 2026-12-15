@@ -35,6 +35,15 @@ fn main() -> std::io::Result<()> {
     for arg in &args {
         match arg.as_str() {
             "--combobox" => return combobox::run(&args),
+            "--conversation" => {
+                return mikui_console::Mikui::new()?
+                    .child(
+                        mikui::ScrollArea::new()
+                            .class("flex-1")
+                            .child(showcase_common::conversation()),
+                    )
+                    .run();
+            }
             "--data-table" => return data_table::run(),
             "--input-group" => return input_group::run(),
             "--item" => return item::run(),

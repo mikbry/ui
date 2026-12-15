@@ -154,8 +154,8 @@ directions. Settings values survive the whole journey.
 order, wrapping and activation. The immediate-scene host reuses the shipped
 [public #690](https://github.com/mikbry/ui/pull/690) `WindowedRows` range,
 extent and overscan geometry, plus WGPU `ScrollState::ensure_visible`,
-clipping and scrollbar chrome. It emits only the viewport's rows and bounded
-overscan. There is no AppTree in this host to reconcile; durable selection
+clipping and scrollbar chrome. It clips the windowed range to the visible
+rows. There is no AppTree in this host to reconcile; durable selection
 and scroll live in the host, independently of emitted rows. Resize updates
 the viewport extent and reveals the selected row.
 
@@ -631,9 +631,19 @@ database or environment overrides. Controller layouts that need those remaps
 may differ. The synthetic tests exercise these bindings and the queue
 boundary without asserting physical controller behavior.
 
-The Field guide and Call sign launch buttons belong to Pause. Their inner
-screens and the composed menu demo are outside these three routes. Opening
-one clears the underlying controls. Escape returns to the previous scope.
+Field guide exposes the visible rows as buttons in reading order, followed
+by the current entry position or "Back to pause menu" as static text.
+AX focus follows the painted selection. Setting focus on an edge row
+reveals its neighbor so an AX client can traverse the whole collection.
+Press opens the entry's title and description as static text and focuses
+"Back to field guide". Pressing that button or using Escape restores the
+list selection and scroll. The list's Back button returns to Pause.
+Rows that scroll out of view lose their handles. Each detail visit also
+gets fresh handles, even when returning to the same entry.
+
+The Call sign launch button belongs to Pause. Opening Call sign or the
+composed menu demo clears the underlying controls. Their contents remain
+outside the native projection. Escape returns to the previous scope.
 This check covers native queries and actions. VoiceOver speech and the wider
 P0 audit remain open.
 
