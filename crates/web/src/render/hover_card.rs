@@ -140,10 +140,13 @@ impl Preview {
     }
 
     fn sync(&mut self) {
-        let Some((anchor, viewport)) = self.anchor() else {
+        // Tab can deliver focus before the browser scrolls the trigger into
+        // view. Allow that scroll during the opening delay only.
+        let anchor = self.anchor();
+        if anchor.is_none() && (!self.focused || !self.button.is_connected()) {
             self.dismiss();
             return;
-        };
+        }
         let active = self.over_trigger || self.focused || self.over_panel;
         let (open, pending) = {
             let Ok(mut tree) = self.owner.try_borrow_mut() else {
@@ -160,6 +163,10 @@ impl Preview {
             (hover_card::is_hover_card_open(&tree, self.id), pending)
         };
         if open {
+            let Some((anchor, viewport)) = anchor else {
+                self.dismiss();
+                return;
+            };
             if self.show(anchor, viewport).is_err() {
                 self.dismiss();
                 return;
