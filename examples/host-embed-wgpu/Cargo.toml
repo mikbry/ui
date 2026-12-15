@@ -25,6 +25,8 @@ license.workspace = true
 # `mikui-wgpu-default` test leg + a default-features `mikui-wgpu` clippy line.
 slug = ["mikui-wgpu/slug", "dep:mikui-vector2d"]
 default = ["slug"]
+# Native window and child lease for the immediate HUD, selected before winit starts.
+appkit-accessibility = ["dep:mikui-native"]
 # Opt-in controller input, owned by the host just like `gamepad-scroll`.
 game = ["dep:gilrs"]
 # Offscreen host resize verification; PNG output belongs to the fixture only.
@@ -71,3 +73,6 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 gilrs = { version = "0.11", optional = true }
 png = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mikui-native = { path = "../../crates/native", optional = true }

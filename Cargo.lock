@@ -2635,6 +2635,7 @@ dependencies = [
  "bytemuck",
  "gilrs",
  "mikui-core",
+ "mikui-native",
  "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",

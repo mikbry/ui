@@ -1,6 +1,18 @@
 //! Host policy for a vertical controller menu. No device API is needed to test it.
 use mikui_core::input::NavigationIntent;
 
+#[cfg(feature = "game")]
+pub fn button_intent(button: gilrs::Button) -> Option<NavigationIntent> {
+    use gilrs::Button;
+    match button {
+        Button::Start | Button::East => Some(NavigationIntent::Back),
+        Button::South => Some(NavigationIntent::Activate),
+        Button::DPadUp => Some(NavigationIntent::Previous),
+        Button::DPadDown => Some(NavigationIntent::Next),
+        _ => None,
+    }
+}
+
 /// One step per tilt or direction reversal, with hysteresis. Release to neutral
 /// before another step in the same direction; holding the stick does not repeat.
 #[derive(Default)]

@@ -549,3 +549,116 @@ manifest warnings remain; strict Rust/Clippy diagnostics passed.
 These gaps keep #203's all-screen, always-visible-focus and text-entry acceptance
 criteria pending. The intent type is an extension seam, not a claim that those
 criteria are complete.
+
+## Embedded AppKit accessibility (#204)
+
+On macOS, enable the example's `appkit-accessibility` feature and select
+`MIKUI_APPKIT=1` before launch. The default window still uses winit.
+`HEADLESS=1` takes precedence over both. The AppKit path accepts
+`MIKUI_HIGH_CONTRAST=1` and `MIKUI_UI_SCALE` (default 1, clamped to 0.5–3).
+The overlay still fits below its minimum size.
+
+```bash
+MIKUI_APPKIT=1 MIKUI_UI_SCALE=2 MIKUI_HIGH_CONTRAST=1 \
+  cargo run --locked -p host-embed-wgpu --features appkit-accessibility
+```
+
+Escape opens Pause. Up/Down, Return, Space, M and Escape use the same host
+navigation as the winit window. The host owns the Metal surface, the cube
+and HUD submission, and the native child lease. Only a presented frame can
+publish its active menu. AX focus selects a row and AX press selects and
+activates it once. Audio exposes its checked state. Volume and Quality
+expose the current value in each button's name because each supports one
+cycle action. Muting disables Volume. Only Cancel and Quit are reachable
+during confirmation. Blur, resize and leaving a menu retire its targets.
+
+With the optional `game` feature, the AppKit host suspends controller navigation
+on key loss or observed occlusion. AppKit delivers a pending `ResignedKey`
+before the next callback even if the window has already regained focus. A
+controller change to the active menu, focus or setting, or a Quit request,
+supersedes a queued AX action on that edge. Releases, repeats, unrelated
+controls and background reconciliation leave it queued.
+
+#### Controller input boundary
+
+On macOS, `gilrs-core` 0.6.8 can return `None` on a failed device open or
+removal while more samples remain in its private queue. Any number of failures
+can precede a buffered press. The default filters in `gilrs` 0.11.2 can also
+skip an arbitrary number of dropped samples inside a single poll.
+
+The AppKit host therefore registers one IOHID manager on the main run loop in
+common modes. Its callbacks copy individual samples into a host-owned FIFO.
+No gilrs poller runs alongside it. The manager is unscheduled and closed
+before its callback context is released. The default winit path continues to
+use gilrs, including its device-specific mappings.
+
+* On first activation and each return to a visible key window, the host
+  records the length of the queued prefix in constant time. Each
+  `BeforeWaiting` processes at most 64 entries, including device failures.
+  A failure consumes one slot. Only reaching the recorded tail completes
+  reconciliation. Another focus transition fences the entire outstanding
+  queue. Repeated active callbacks leave the boundary alone.
+* The FIFO holds at most 256 entries, four full turns. When full, a callback
+  applies exactly one oldest entry to device state without navigating. It
+  appends the incoming entry and marks the entire retained queue through
+  that entry for reconciliation. Each subsequent overflow moves the boundary
+  forward. This deliberately discards navigation from the overloaded burst,
+  including any queued confirmation, without discarding releases or device
+  changes. No callback drains the queue or touches the HUD or AX.
+* Once overflow stops, the owner reaches the last marked entry in at most
+  four turns unless another focus change moves the boundary. Samples appended
+  after that mark can navigate in order once the owner reaches them. A held
+  control still needs a new edge. No second queue or replay is needed.
+* All samples update held state in delivery order. The prefix cannot navigate.
+  A value delivered later must also have an original `IOHIDValueGetTimeStamp`
+  strictly after activation. IOHID supplies OS AbsoluteTime, the same native
+  ticks as `mach_absolute_time()`. No wall time, elapsed-time heuristic or
+  conversion is involved. Missing, equal and earlier timestamps establish
+  state only. The guarantee covers values as timestamped by the HID source.
+* Device matching establishes ownership. A duplicate match preserves held
+  controls. Removal clears only that device and blocks input until the next
+  match. The host tracks at most 256 simultaneous devices. If full, it
+  ignores additional matches and their input until a new match arrives with
+  space available. A held button needs release, and a held stick or hat
+  needs neutral or a reversal. The host signals `wake_for_retry` for a
+  nonempty tail even if drawing is skipped. That wake does not itself
+  request AX publication.
+
+This example recognizes gilrs's standard macOS native codes for Start, East,
+South and vertical D-pad buttons, Generic Desktop D-pad Up/Down, four- and
+eight-way hats and absolute Y. The AppKit path does not apply the SDL mapping
+database or environment overrides. Controller layouts that need those remaps
+may differ. The synthetic tests exercise these bindings and the queue
+boundary without asserting physical controller behavior.
+
+The Field guide and Call sign launch buttons belong to Pause. Their inner
+screens and the composed menu demo are outside these three routes. Opening
+one clears the underlying controls. Escape returns to the previous scope.
+This check covers native queries and actions. VoiceOver speech and the wider
+P0 audit remain open.
+
+### Foreground regression
+
+Run from the repository root in an unlocked macOS session with existing
+Accessibility permission for the terminal. The test briefly takes focus,
+resizes, hides and restores its own window, then exits through Quit. Allow
+room for a 1160×900 point window to exercise full 2× before fitting. The
+Swift client queries the child process directly, without a test mode in
+the host.
+
+```bash
+set -e
+export CARGO_BUILD_JOBS=2
+bin="${CARGO_TARGET_DIR:-target}/debug/host-embed-wgpu"
+for lane in slug bitmap; do
+  flags=()
+  if [ "$lane" = bitmap ]; then flags+=(--no-default-features); fi
+  cargo test --locked -p host-embed-wgpu --features appkit-accessibility,game "${flags[@]}"
+  cargo build --locked -p host-embed-wgpu --features appkit-accessibility,game "${flags[@]}"
+  for scale in 1 2; do
+    for contrast in 0 1; do
+      swift examples/host-embed-wgpu/tools/hud_observer.swift "$bin" "$scale" "$contrast"
+    done
+  done
+done
+```
