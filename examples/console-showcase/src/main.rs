@@ -6,6 +6,7 @@ mod passive;
 mod resizable;
 mod sidebar;
 mod toast;
+mod typography;
 
 use mikui::{Button, Card, Text, TextVariant};
 use showcase_common::create_showcase_ui_with_section;
@@ -25,6 +26,7 @@ fn data_display() -> Card {
         .child(launcher("Data Table", data_table::preview))
         .child(launcher("Kbd", || passive::KBD.preview()))
         .child(launcher("Item", item::preview))
+        .child(launcher("Typography", typography::preview))
         .child(launcher("Avatar", || passive::AVATAR.preview()))
 }
 
@@ -47,6 +49,7 @@ fn main() -> std::io::Result<()> {
                     .map_err(std::io::Error::other);
             }
             "--toast" => return toast::run(args.iter().any(|arg| arg == "--bottom-right")),
+            "--typography" => return typography::run(),
             _ => {}
         }
     }

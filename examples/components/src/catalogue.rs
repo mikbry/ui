@@ -129,6 +129,11 @@ static GROUPS: &[Group] = &[
                 preview: Preview::Item,
             },
             Entry {
+                id: "typography",
+                label: "Typography",
+                preview: Preview::Recipe(showcase_common::typography::preview),
+            },
+            Entry {
                 id: "avatar",
                 label: "Avatar",
                 preview: Preview::Recipe(showcase_common::avatar::recipe),
@@ -272,10 +277,19 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1 h-0")
                 .lower_to_tree(tree, self.body, &registry)?;
-            let content = tree.push_view(preview, "flex flex-col gap-6 p-8")?;
-            Text::new(entry.label)
-                .variant(TextVariant::Heading1)
-                .lower_to_tree(tree, content, &registry)?;
+            // Leave room for all four keycaps beside the fixed sidebar at 360px.
+            let class = if entry.id == "kbd" {
+                "flex flex-col gap-6 px-2 py-8"
+            } else {
+                "flex flex-col gap-6 p-8"
+            };
+            let content = tree.push_view(preview, class)?;
+            // The typography document supplies its own top-level heading.
+            if entry.id != "typography" {
+                Text::new(entry.label)
+                    .variant(TextVariant::Heading1)
+                    .lower_to_tree(tree, content, &registry)?;
+            }
             (preview, content)
         };
         let mut data_table = None;
@@ -740,6 +754,159 @@ mod tests {
             assert_eq!(labels, expected);
             app.toggle_theme();
         }
+    }
+
+    #[test]
+    fn typography_paints_the_accessible_outline_and_scrolls_to_the_last_sample() {
+        use mikui_a11y::{
+            compute_accessibility_tree,
+            native::{HostActions, NativeProjection},
+        };
+        use mikui_runtime::AccessRole;
+        use mikui_wgpu::{FontWeight, Primitive};
+        use std::cell::RefCell;
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(680, 240, 1.0);
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        assert!(app.update_frame());
+        let sidebar = app.scroll_area_ids()[0];
+        let button = catalogue
+            .navigation
+            .iter()
+            .find(|(entry, _)| entry.id == "typography")
+            .unwrap()
+            .1;
+        let rect = |app: &WgpuApp| {
+            app.hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == button)
+                .map(|hit| hit.rect)
+        };
+        assert!(rect(&app).is_none());
+        // Scroll just far enough for the entire button to enter the viewport.
+        while rect(&app).is_none_or(|r| r.origin.y + r.size.height > 240.) {
+            assert!(app.scroll_area_by(sidebar, 40.));
+        }
+        let hit = hit_test(app.hit_test_entries(), rect(&app).unwrap().center()).unwrap();
+        app.core()
+            .unwrap()
+            .borrow()
+            .tree()
+            .actions()
+            .fire(hit.action.unwrap());
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!("expected selection")
+        };
+        assert_eq!(next.id, "typography");
+        catalogue.select(&mut app, next).unwrap();
+        app.set_surface_size(680, 480, 1.0);
+        let scroll = catalogue.preview.unwrap().1;
+        let app = Rc::new(RefCell::new(app));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let walk = walk.unwrap();
+        {
+            let app = app.borrow();
+            let core = app.core().unwrap().borrow();
+            let access = compute_accessibility_tree(core.tree(), &walk.layout);
+            let mut projection = NativeProjection::default();
+            let native = projection
+                .update(&access, "Components", walk.focused_node, |_| {
+                    HostActions::default()
+                })
+                .unwrap();
+            let headings: Vec<_> = native
+                .iter()
+                .filter(|n| matches!(n.role, AccessRole::Heading(_)))
+                .collect();
+            assert_eq!(headings.len(), 4);
+            let mut bottom = 0.0;
+            for (i, (heading, size)) in headings.iter().zip([36., 30., 24., 20.]).enumerate() {
+                assert_eq!(heading.role, AccessRole::Heading(i as u8 + 1));
+                assert!(!heading.focusable && heading.actions.is_empty());
+                let name = heading.name.as_deref().unwrap();
+                let text = app
+                    .scene()
+                    .primitives
+                    .iter()
+                    .find_map(|primitive| match primitive {
+                        Primitive::Text(t) if t.content == name => Some(t),
+                        _ => None,
+                    })
+                    .expect(name);
+                assert_eq!(text.style.font_size_px, size);
+                assert_eq!(text.style.weight, FontWeight::Bold);
+                assert!(text.rect.origin.y >= bottom);
+                bottom = text.rect.origin.y + text.rect.size.height;
+                let bounds = heading.bounds.unwrap();
+                assert!(bounds.size.height >= text.rect.size.height);
+                assert!(
+                    bounds.origin.x + bounds.size.width <= 681.,
+                    "{name}: {bounds:?}"
+                );
+            }
+            assert!(app
+                .scene()
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::PositionedText { .. })));
+            assert_eq!(
+                native
+                    .iter()
+                    .filter(|n| n.role == AccessRole::ColumnHeader)
+                    .count(),
+                2
+            );
+            assert_eq!(
+                native.iter().filter(|n| n.role == AccessRole::Cell).count(),
+                6
+            );
+            let names: Vec<_> = native
+                .iter()
+                .skip_while(|node| node.id != headings[0].id)
+                .filter_map(|node| node.name.as_deref())
+                .collect();
+            assert_eq!(names.len(), 22);
+            assert!(names[4].ends_with("repealed the joke tax."));
+            assert!(names[5].starts_with("\"After all,"));
+            assert_eq!(
+                &names[6..14],
+                &[
+                    "King's Treasury",
+                    "People's happiness",
+                    "Empty",
+                    "Overflowing",
+                    "Modest",
+                    "Satisfied",
+                    "Full",
+                    "Ecstatic",
+                ]
+            );
+            for (index, item) in names[14..17].iter().enumerate() {
+                assert!(item.starts_with(&format!("- {}", index + 1)));
+            }
+            assert_eq!(names[17], "@radix-ui/react-alert-dialog");
+            assert!(names[18].starts_with("A modal dialog"));
+            assert_eq!(
+                &names[19..],
+                &[
+                    "Are you absolutely sure?",
+                    "Email address",
+                    "Enter your email address."
+                ]
+            );
+        }
+        let mut app = app.borrow_mut();
+        assert!(app.scroll_area_by(scroll, 10000.));
+        app.update_frame();
+        assert!(app.scene().primitives.iter().any(|p| matches!(p,
+            Primitive::Text(t) if t.content == "Enter your email address." &&
+                t.style.font_size_px == 14. && t.rect.origin.y > 0. &&
+                t.rect.origin.y + t.rect.size.height <= 480.
+        )));
     }
 
     #[test]

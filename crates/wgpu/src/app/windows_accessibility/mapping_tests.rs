@@ -1,6 +1,62 @@
-use super::super::retained_accessibility::tests::{find, fixture, generation, SIZE};
+use super::super::retained_accessibility::tests::{
+    avatar_fixture, find, fixture, generation, heading_fixture, SIZE,
+};
 use super::*;
 use mikui_runtime::ButtonVariant;
+
+#[test]
+fn avatar_images_and_fallbacks_are_named_without_actions() {
+    use accesskit::{Action, Role};
+    let mut owner = avatar_fixture();
+    let update = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| mapping::update(snapshot, walk, SIZE, None, providers),
+        )
+        .unwrap();
+    for (name, role) in [("CN", Role::Image), ("JD", Role::Label)] {
+        let (_, leaf) = update.nodes.iter().find(|(_, n)| n.role() == role).unwrap();
+        let alternative = if role == Role::Label {
+            leaf.value()
+        } else {
+            leaf.label()
+        };
+        assert_eq!(alternative, Some(name));
+        assert_eq!(leaf.level(), None);
+        assert!(!leaf.supports_action(Action::Focus));
+        assert!(!leaf.supports_action(Action::Click));
+    }
+}
+
+#[test]
+fn headings_keep_their_level_and_name_without_button_actions() {
+    use accesskit::{Action, Live, Role};
+    let (mut owner, title) = heading_fixture();
+    let update = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| {
+                mapping::update(snapshot, walk, SIZE, Some(title), providers)
+            },
+        )
+        .unwrap();
+    let (_, heading) = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Heading)
+        .unwrap();
+    assert_eq!(heading.label(), Some("Été"));
+    assert_eq!(heading.level(), Some(4));
+    assert_eq!(heading.live(), Some(Live::Polite));
+    assert!(!heading.supports_action(Action::Focus));
+    assert!(!heading.supports_action(Action::Click));
+}
 
 #[test]
 fn complete_accesskit_updates_map_labels_focus_and_actions() {

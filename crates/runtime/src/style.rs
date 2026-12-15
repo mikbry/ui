@@ -493,6 +493,8 @@ pub enum TextSize {
     Xl,
     Xl2,
     Xl4,
+    Lg,
+    Xl3,
 }
 
 /// Theme-role color tokens — renderers map these to their palette.
@@ -604,6 +606,8 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "h-auto" => out.height_auto = true,
         "max-w-4xl" => out.max_w_4xl = true,
         "text-sm" => out.text_size = Some(TextSize::Sm),
+        "text-lg" => out.text_size = Some(TextSize::Lg),
+        "text-3xl" => out.text_size = Some(TextSize::Xl3),
         "text-xl" => out.text_size = Some(TextSize::Xl),
         "text-2xl" => out.text_size = Some(TextSize::Xl2),
         "text-4xl" => out.text_size = Some(TextSize::Xl4),
@@ -908,6 +912,25 @@ mod tests {
             "T1_TOKENS list above contains the 44 utility classes used in the showcase \
              (43 pre-#63, plus `justify-center` — the README's own example)"
         );
+    }
+
+    #[test]
+    fn typography_sizes_preserve_existing_tokens_and_last_size_wins() {
+        for (class, size) in [
+            ("text-sm", TextSize::Sm),
+            ("text-lg", TextSize::Lg),
+            ("text-xl", TextSize::Xl),
+            ("text-2xl", TextSize::Xl2),
+            ("text-3xl", TextSize::Xl3),
+            ("text-4xl", TextSize::Xl4),
+        ] {
+            let style =
+                StyleClass::from_str(format!("text-3xl text-sm {class} text-muted-foreground"))
+                    .parse()
+                    .unwrap();
+            assert_eq!(style.text_size, Some(size));
+            assert_eq!(style.unknown_count, 0);
+        }
     }
 
     #[test]

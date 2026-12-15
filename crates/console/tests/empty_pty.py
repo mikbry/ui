@@ -18,6 +18,7 @@ def empty(session):
     step(session, b"\t", "[File]", "[ Data Table ]")
     step(session, b"\x1b[B", "[ Kbd ]")
     step(session, b"\x1b[B", "[ Item ]")
+    step(session, b"\x1b[B", "[ Typography ]")
     step(session, b"\x1b[B", "[ Avatar ]")
     step(session, b"\x1b[B", "[ New project ]")
     step(session, b"\r", "[ New project ]")
@@ -34,9 +35,9 @@ def empty(session):
     step(session, b"\x1b[6~", "No mentions", "No projects", *actions)
     step(session, b"\x1b[5~", "No results", absent=actions)
     step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
-    # At 12 rows the actions straddle a page break.
-    session.resize(80, 12, "GitHub", absent=actions)
-    for label in ("Menubar", "[ Avatar ]", "Spinner", "No results", "No mentions"):
+    # At 15 rows the actions straddle a page break.
+    session.resize(80, 15, "GitHub", absent=actions)
+    for label in ("Menubar", "Spinner", "No results"):
         step(session, b"\x1b[6~", label, absent=actions)
     step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
     step(session, b"\r", "[ New project ]")

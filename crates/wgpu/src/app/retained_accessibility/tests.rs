@@ -48,6 +48,28 @@ pub(in crate::app) fn fixture() -> (Owner, NodeId, Rc<Cell<u32>>) {
     (Owner::new(app).unwrap(), button, calls)
 }
 
+pub(in crate::app) fn heading_fixture() -> (Owner, NodeId) {
+    let (owner, _, _) = fixture();
+    let core = owner.app.borrow().core().unwrap().clone();
+    let root = core.borrow().tree().root();
+    let title = core
+        .borrow_mut()
+        .tree_mut()
+        .push_text(root, "Été", TextVariant::Heading4, "text-sm")
+        .unwrap();
+    (owner, title)
+}
+
+#[test]
+fn presented_heading_preserves_level_and_source_without_actions() {
+    let (mut owner, title) = heading_fixture();
+    let snapshot = frame(&mut owner);
+    let heading = snapshot.get(find(&snapshot, "Été")).unwrap();
+    assert_eq!(heading.source, Some(title));
+    assert_eq!(heading.role, mikui_runtime::AccessRole::Heading(4));
+    assert!(heading.actions.is_empty());
+}
+
 fn frame(owner: &mut Owner) -> NativeSnapshot {
     let result = owner
         .turn(
@@ -458,20 +480,26 @@ fn destruction_during_present_cannot_reopen_ingress() {
     assert_eq!(calls.get(), 0);
 }
 
-#[test]
-fn avatars_publish_a_single_named_leaf_each_without_actions() {
+pub(in crate::app) fn avatar_fixture() -> Owner {
     use mikui_core::components::{Avatar, Image};
-    use mikui_runtime::{AccessRole, TextureHandle};
+    use mikui_runtime::TextureHandle;
 
     let core = Mikui::new()
         .child(Avatar::new("CN").image(Image::from_texture(TextureHandle(1), 32, 32)))
         .child(Avatar::new("JD"))
         .child(Image::from_texture(TextureHandle(2), 32, 32));
-    let mut owner = Owner::new(WgpuApp::with_app_tree(
+    Owner::new(WgpuApp::with_app_tree(
         core,
         WgpuRendererRegistry::with_defaults(),
     ))
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn avatars_publish_a_single_named_leaf_each_without_actions() {
+    use mikui_runtime::AccessRole;
+
+    let mut owner = avatar_fixture();
     let snapshot = frame(&mut owner);
     // The standalone image remains outside the retained projection.
     assert_eq!(

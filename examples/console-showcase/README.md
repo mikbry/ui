@@ -17,6 +17,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
+| `--typography` | Scroll the document from **Data display → Typography** |
 
 ## Combobox
 
@@ -67,4 +68,5 @@ python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-show
 python3 -B crates/console/tests/resizable_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/sidebar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/typography_pty.py target/debug/console-showcase
 ```

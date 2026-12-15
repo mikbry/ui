@@ -237,6 +237,16 @@ fn string(value: Option<&str>) -> VARIANT {
     value.map(VARIANT::from).unwrap_or_default()
 }
 
+fn heading_level(node: &Node<'_>) -> UIA_HEADINGLEVEL_ID {
+    match node.level() {
+        Some(1) => HeadingLevel1,
+        Some(2) => HeadingLevel2,
+        Some(3) => HeadingLevel3,
+        Some(4) => HeadingLevel4,
+        _ => HeadingLevel_None,
+    }
+}
+
 impl IRawElementProviderSimple_Impl for Provider_Impl {
     fn ProviderOptions(&self) -> Result<ProviderOptions> {
         self.resolve(|_, _| Ok(ProviderOptions_ServerSideProvider))
@@ -260,12 +270,16 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 UIA_ControlTypePropertyId => match node.role() {
                     Role::Window => UIA_WindowControlTypeId,
                     Role::Button => UIA_ButtonControlTypeId,
+                    Role::Image => UIA_ImageControlTypeId,
                     Role::ProgressIndicator => UIA_ProgressBarControlTypeId,
-                    Role::Label => UIA_TextControlTypeId,
+                    Role::Label | Role::Heading => UIA_TextControlTypeId,
                     _ => UIA_GroupControlTypeId,
                 }
                 .0
                 .into(),
+                UIA_HeadingLevelPropertyId if node.role() == Role::Heading => {
+                    heading_level(&node).0.into()
+                }
                 // Leave the window name to the HWND host provider.
                 UIA_NamePropertyId => string(name(&node)),
                 UIA_IsRangeValuePatternAvailablePropertyId => {
