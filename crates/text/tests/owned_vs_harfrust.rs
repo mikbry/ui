@@ -81,6 +81,7 @@ fn owned(f: &Fixture, text: &str, rtl: bool, script: Script) -> Result<Vec<Row>,
 struct Tally {
     compared: usize,
     skipped: usize,
+    refused: usize,
     mismatches: Vec<String>,
 }
 
@@ -107,9 +108,18 @@ fn compare(f: &Fixture, font: &Font, t: &mut Tally, text: &str, rtl: bool, scrip
             }
         }
         (true, Err(OwnedShapeError::UnsupportedSource)) => t.skipped += 1,
+        // Abel has no GPOS: HarfRust applies legacy `kern` and fallback mark
+        // positioning there, which the owned shaper refuses as a whole face.
+        (true, Err(OwnedShapeError::NoUsableFace)) if f.name.starts_with("Abel") => t.refused += 1,
         (true, Err(e)) => t
             .mismatches
             .push(format!("{} {text:?}: owned failed {e:?}", f.name)),
+        // HarfRust produced glyph 0 / nothing usable: the owned shaper must
+        // refuse the whole span too, never emit a notdef.
+        (false, Ok(got)) if want.is_some() => t.mismatches.push(format!(
+            "{} {text:?} rtl={rtl}: owned shaped what HarfRust cannot outline: {got:?}",
+            f.name
+        )),
         (false, _) => t.skipped += 1,
     }
 }
@@ -126,7 +136,13 @@ impl Lcg {
 }
 
 fn finish(t: Tally) {
-    assert!(t.compared > 1000, "corpus too small: {}", t.compared);
+    assert!(
+        t.compared > 1000 && t.compared > t.skipped,
+        "corpus too small or skip-dominated: compared {} skipped {} refused {}",
+        t.compared,
+        t.skipped,
+        t.refused
+    );
     assert!(
         t.mismatches.is_empty(),
         "{} of {} differ; first:\n{}",
@@ -139,7 +155,10 @@ fn finish(t: Tally) {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    eprintln!("compared {} (skipped {})", t.compared, t.skipped);
+    eprintln!(
+        "compared {} skipped {} refused {}",
+        t.compared, t.skipped, t.refused
+    );
 }
 
 const LATIN_POOL: &[&str] = &[
@@ -315,6 +334,13 @@ fn whole_span_fallback_matches_harfrust_adapter() {
             match (hb, own) {
                 (Ok(h), Ok(o)) => {
                     assert_eq!(h.clusters()[0].font_id, o.clusters()[0].font_id, "{text}");
+                    let flat = |l: &mikui_text::shaping::ClusterLine| {
+                        l.clusters()
+                            .iter()
+                            .map(|c| (c.bytes.clone(), c.glyphs.clone()))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(flat(&h), flat(&o), "{text}");
                     seen[0] += 1;
                 }
                 (Err(ShapeError::NoUsableFace), Err(OwnedShapeError::NoUsableFace)) => seen[1] += 1,
@@ -327,4 +353,201 @@ fn whole_span_fallback_matches_harfrust_adapter() {
     }
     // Both the fallback and the exhaustion paths were exercised.
     assert!(seen[0] > 0 && seen[1] > 0 && seen[2] > 0, "{seen:?}");
+}
+
+fn font_of(f: &Fixture) -> Font {
+    let backing: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(f.data);
+    Font::new(backing, 0).unwrap()
+}
+
+/// Latin script shaped RTL (neutral runs at odd levels) and Arabic script
+/// shaped LTR (Arabic-Indic digits at even levels) occur in real paragraphs.
+#[test]
+fn crossed_script_and_direction_match_harfrust() {
+    let f = fixture(
+        "Amiri-Regular",
+        include_bytes!("fixtures/amiri/Amiri-Regular.ttf"),
+    );
+    let font = font_of(&f);
+    let lato = fixture(
+        "Lato-Regular",
+        include_bytes!("fixtures/lato/Lato-Regular.ttf"),
+    );
+    let lato_font = font_of(&lato);
+    let neutral: Vec<char> = " ()[]{}<>.,-:;!?0123456789".chars().collect();
+    let mut t = Tally::default();
+    for (fx, ft) in [(&f, &font), (&lato, &lato_font)] {
+        for &a in &neutral {
+            for &b in &neutral {
+                compare(fx, ft, &mut t, &format!("{a}{b}"), true, Script::Latin);
+                for &c in neutral.iter().step_by(4) {
+                    compare(fx, ft, &mut t, &format!("{a}{b}{c}"), true, Script::Latin);
+                }
+            }
+        }
+        let mut rng = Lcg(23);
+        for _ in 0..1500 {
+            let n = 2 + rng.next(8);
+            let s: String = (0..n)
+                .map(|_| LATIN_POOL[rng.next(LATIN_POOL.len())])
+                .collect();
+            compare(fx, ft, &mut t, &s, true, Script::Latin);
+        }
+    }
+    let digits: Vec<char> = "٠١٢٣٤٥٦٧٨٩ ،؛؟.-".chars().collect();
+    for &a in &digits {
+        for &b in &digits {
+            compare(&f, &font, &mut t, &format!("{a}{b}"), false, Script::Arabic);
+            for &c in &digits {
+                compare(
+                    &f,
+                    &font,
+                    &mut t,
+                    &format!("{a}{b}{c}"),
+                    false,
+                    Script::Arabic,
+                );
+            }
+        }
+    }
+    for &a in &"بسلمهاتن".chars().collect::<Vec<_>>() {
+        for &b in &"بسلمهاتن".chars().collect::<Vec<_>>() {
+            compare(
+                &f,
+                &font,
+                &mut t,
+                &format!("{a}{b}\u{64e}"),
+                false,
+                Script::Arabic,
+            );
+        }
+    }
+    finish(t);
+}
+
+/// Every accepted Arabic mark, alone and in non-canonical multi-mark orders
+/// (exercising canonical reordering, modifier-mark reordering and composition).
+#[test]
+fn every_arabic_mark_and_mark_order_matches_harfrust() {
+    let f = fixture(
+        "Amiri-Regular",
+        include_bytes!("fixtures/amiri/Amiri-Regular.ttf"),
+    );
+    let font = font_of(&f);
+    let marks: Vec<char> = ('\u{64b}'..='\u{65f}').chain(['\u{670}']).collect();
+    let bases: Vec<char> = "اأوىيبسلمءةـ".chars().collect();
+    let mut t = Tally::default();
+    for &base in &bases {
+        for &m in &marks {
+            compare(
+                &f,
+                &font,
+                &mut t,
+                &format!("{base}{m}"),
+                true,
+                Script::Arabic,
+            );
+            compare(
+                &f,
+                &font,
+                &mut t,
+                &format!("ب{base}{m}ب"),
+                true,
+                Script::Arabic,
+            );
+            for &n in &marks {
+                compare(
+                    &f,
+                    &font,
+                    &mut t,
+                    &format!("{base}{m}{n}"),
+                    true,
+                    Script::Arabic,
+                );
+                compare(
+                    &f,
+                    &font,
+                    &mut t,
+                    &format!("ب{base}{m}{n}ل"),
+                    true,
+                    Script::Arabic,
+                );
+            }
+        }
+    }
+    let mut rng = Lcg(5);
+    for _ in 0..3000 {
+        let base = bases[rng.next(bases.len())];
+        let n = 1 + rng.next(4);
+        let s: String = std::iter::once(base)
+            .chain((0..n).map(|_| marks[rng.next(marks.len())]))
+            .collect();
+        compare(&f, &font, &mut t, &s, true, Script::Arabic);
+    }
+    finish(t);
+}
+
+/// Every accepted Latin scalar alone, with one mark, and with two marks of
+/// different combining classes, on every pinned Latin face.
+#[test]
+fn full_latin_repertoire_sweep_matches_harfrust() {
+    let faces = [
+        fixture(
+            "Lato-Regular",
+            include_bytes!("fixtures/lato/Lato-Regular.ttf"),
+        ),
+        fixture(
+            "Lato-Italic",
+            include_bytes!("fixtures/lato/Lato-Italic.ttf"),
+        ),
+        fixture(
+            "Abel-Regular",
+            include_bytes!("fixtures/abel/Abel-Regular.ttf"),
+        ),
+        fixture(
+            "Amiri-Regular",
+            include_bytes!("fixtures/amiri/Amiri-Regular.ttf"),
+        ),
+    ];
+    let scalars: Vec<char> = (' '..='~')
+        .chain('\u{a0}'..='\u{24f}')
+        .filter(|&c| c != '\u{ad}')
+        .collect();
+    let marks: Vec<char> =
+        "\u{300}\u{301}\u{302}\u{303}\u{308}\u{30a}\u{30c}\u{323}\u{327}\u{328}\u{331}"
+            .chars()
+            .collect();
+    let mut t = Tally::default();
+    for f in &faces {
+        let font = font_of(f);
+        for &c in &scalars {
+            compare(f, &font, &mut t, &c.to_string(), false, Script::Latin);
+            compare(f, &font, &mut t, &format!("{c}{c}"), false, Script::Latin);
+            if !c.is_alphabetic() {
+                continue;
+            }
+            for &m in &marks {
+                compare(f, &font, &mut t, &format!("{c}{m}"), false, Script::Latin);
+                for &n in marks.iter().step_by(3) {
+                    compare(
+                        f,
+                        &font,
+                        &mut t,
+                        &format!("{c}{m}{n}"),
+                        false,
+                        Script::Latin,
+                    );
+                    compare(
+                        f,
+                        &font,
+                        &mut t,
+                        &format!("{c}{n}{m}"),
+                        false,
+                        Script::Latin,
+                    );
+                }
+            }
+        }
+    }
+    finish(t);
 }

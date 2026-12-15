@@ -9,6 +9,9 @@ pub(super) struct LayoutFont<'a> {
     pub(super) gdef: Gdef<'a>,
     /// `fvar` present: variable fonts need a shared location contract.
     pub(super) variable: bool,
+    /// Legacy `kern` table present (applied by HarfRust only when GPOS lacks
+    /// a `kern` feature; the owned shaper refuses that combination).
+    pub(super) has_kern_table: bool,
 }
 
 fn table<'a>(data: &'a [u8], dir: usize, tag: &[u8; 4]) -> Option<&'a [u8]> {
@@ -43,6 +46,7 @@ impl<'a> LayoutFont<'a> {
                 .and_then(Gdef::parse)
                 .unwrap_or_default(),
             variable: table(data, dir, b"fvar").is_some(),
+            has_kern_table: table(data, dir, b"kern").is_some(),
         })
     }
 }

@@ -238,9 +238,16 @@ fn try_face(
             _ => c,
         })
         .collect();
-    let chars = normalize::normalize(&mirrored, script == Script::Arabic, &glyph);
+    let mut chars = normalize::normalize(&mirrored, script == Script::Arabic, &glyph);
     if chars.is_empty() || chars.len() > MAX_OUTPUT_GLYPHS {
         return None;
+    }
+    // A span whose direction differs from its script's native direction is
+    // shaped in the native direction over reversed graphemes (marks stay
+    // behind their base), exactly as the output order is then used as is.
+    let native_rtl = script == Script::Arabic;
+    if rtl != native_rtl {
+        chars = reverse_graphemes(chars);
     }
 
     let types: Vec<_> = chars.iter().map(|n| normalize::joining(n.cp)).collect();
@@ -306,8 +313,17 @@ fn try_face(
         g.adv = i32::from(face.advance_width(g.gid));
     }
     if let Some(table) = font.gpos {
-        let engine = gpos::Gpos::new(table, &font.gdef, MAX_LOOKUP_OPS, rtl);
-        if let Some(features) = table.feature_indices(&[tag]) {
+        let engine = gpos::Gpos::new(table, &font.gdef, MAX_LOOKUP_OPS, native_rtl);
+        let features = table.feature_indices(&[tag]);
+        // Without a GPOS `kern` feature a legacy `kern` table would apply
+        // through a fallback path the owned shaper does not implement.
+        let has_kern_feature = features
+            .as_ref()
+            .is_some_and(|fs| fs.iter().any(|&fi| table.feature_tag(fi) == Some(*b"kern")));
+        if font.has_kern_table && !has_kern_feature && legacy_kerning_applies(face, &buf) {
+            return None;
+        }
+        if let Some(features) = features {
             let mut all: Stage = Vec::new();
             for stage in &plan {
                 all.extend(stage.iter().copied());
@@ -325,11 +341,16 @@ fn try_face(
         }
         engine.propagate(&mut buf);
     } else {
-        for g in &mut buf {
-            if g.class == CLASS_MARK {
-                g.adv = 0;
-            }
+        // No GPOS: legacy kerning and fallback mark positioning would apply.
+        if (font.has_kern_table && legacy_kerning_applies(face, &buf))
+            || buf.iter().any(|g| g.class == CLASS_MARK)
+        {
+            return None;
         }
+    }
+    // Output order: right-to-left shaping runs logically, paints reversed.
+    if native_rtl {
+        buf.reverse();
     }
     build_line(system, face, source, size_px, font_id, direction, buf)
 }
@@ -360,15 +381,10 @@ fn build_line(
     size_px: f32,
     font_id: FontId,
     direction: Direction,
-    mut buf: Buffer,
+    buf: Buffer,
 ) -> Option<ClusterLine> {
     if buf.is_empty() || buf.len() > MAX_OUTPUT_GLYPHS {
         return None;
-    }
-    // The shaper works in logical order; physical order for RTL is the
-    // reverse, which the grouping below undoes at cluster granularity.
-    if direction == Direction::Rtl {
-        buf.reverse();
     }
     let scale = size_px / f32::from(face.units_per_em());
     let mut clusters: Vec<SourceCluster> = Vec::new();
@@ -419,4 +435,26 @@ fn build_line(
         order.reverse();
     }
     ClusterLine::new(source.to_owned(), clusters, order).ok()
+}
+
+/// Reverse the order of grapheme clusters, keeping each cluster's scalars in
+/// their original order.
+fn reverse_graphemes(chars: Vec<normalize::NChar>) -> Vec<normalize::NChar> {
+    let mut groups: Vec<Vec<normalize::NChar>> = Vec::new();
+    for c in chars {
+        match groups.last_mut() {
+            Some(g) if g[0].cluster == c.cluster => g.push(c),
+            _ => groups.push(vec![c]),
+        }
+    }
+    groups.into_iter().rev().flatten().collect()
+}
+
+/// Whether the face's legacy `kern` table would adjust any adjacent pair.
+/// HarfRust applies that table (with its own offset rules) when GPOS has no
+/// `kern` feature; the owned shaper refuses such a face instead of guessing.
+/// Only the horizontal format-0 pairs the SFNT reader exposes are detected.
+fn legacy_kerning_applies(face: &crate::SfntFace, buf: &Buffer) -> bool {
+    buf.windows(2)
+        .any(|w| face.kerning(w[0].gid, w[1].gid) != 0)
 }

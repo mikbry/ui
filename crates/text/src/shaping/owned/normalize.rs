@@ -16,40 +16,49 @@ pub(super) fn ccc(c: char) -> u8 {
     }
 }
 
+/// Unicode marks in the repertoire (Latin combining marks, Arabic marks).
+pub(super) fn is_mark(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036f}' | '\u{064b}'..='\u{065f}' | '\u{0670}')
+}
+
 /// Arabic modifier combining marks that must sit next to the base.
 fn is_modifier_mark(c: char) -> bool {
     matches!(c, '\u{0654}' | '\u{0655}' | '\u{0658}')
 }
 
-/// Move runs of class-220 then class-230 modifier marks to the front.
-fn reorder_arabic(marks: &mut [char]) {
+/// A mark with its (possibly renumbered) modified combining class.
+type Mark = (char, u8);
+
+/// Move runs of class-220 then class-230 modifier marks to the front, and
+/// renumber them below every Arabic class so later composition is not
+/// blocked by them (22 and 26 sort before the fixed Arabic classes).
+fn reorder_arabic(marks: &mut [Mark]) {
     let (mut start, mut i) = (0, 0);
     for cc in [220u8, 230] {
-        while i < marks.len() && ccc(marks[i]) < cc {
+        while i < marks.len() && marks[i].1 < cc {
             i += 1;
         }
         if i == marks.len() {
             break;
         }
-        if ccc(marks[i]) > cc {
+        if marks[i].1 > cc {
             continue;
         }
         let mut j = i;
-        while j < marks.len() && ccc(marks[j]) == cc && is_modifier_mark(marks[j]) {
+        while j < marks.len() && marks[j].1 == cc && is_modifier_mark(marks[j].0) {
             j += 1;
         }
         if i == j {
             continue;
         }
         marks[start..j].rotate_right(j - i);
+        let renumbered = if cc == 220 { 22 } else { 26 };
+        for m in &mut marks[start..start + (j - i)] {
+            m.1 = renumbered;
+        }
         start += j - i;
         i = j;
     }
-}
-
-/// Unicode marks in the repertoire (Latin combining marks, Arabic marks).
-pub(super) fn is_mark(c: char) -> bool {
-    matches!(c, '\u{0300}'..='\u{036f}' | '\u{064b}'..='\u{065f}' | '\u{0670}')
 }
 
 fn decompose(c: char) -> Option<(char, char)> {
@@ -98,17 +107,22 @@ pub(super) fn normalize(source: &str, arabic: bool, glyph: &dyn Fn(char) -> u16)
         decompose_base(base, glyph, &mut starter, j > i + 1);
         // Decomposed non-base parts join the marks for canonical ordering.
         let head0 = starter.first().copied().unwrap_or(base);
-        let mut marks: Vec<char> = starter.iter().skip(1).copied().collect();
-        marks.extend(chars[i + 1..j].iter().map(|&(_, c)| c));
+        let mut marks: Vec<Mark> = starter
+            .iter()
+            .skip(1)
+            .copied()
+            .chain(chars[i + 1..j].iter().map(|&(_, c)| c))
+            .map(|c| (c, ccc(c)))
+            .collect();
         // Canonical ordering: stable by combining class.
-        marks.sort_by_key(|&m| ccc(m));
+        marks.sort_by_key(|&(_, k)| k);
         if arabic {
             reorder_arabic(&mut marks);
         }
         let mut head = head0;
-        let mut kept: Vec<char> = Vec::new();
-        for m in marks {
-            let blocked = kept.last().is_some_and(|&k| ccc(k) >= ccc(m));
+        let mut kept: Vec<Mark> = Vec::new();
+        for (m, k) in marks {
+            let blocked = kept.last().is_some_and(|&(_, prev): &Mark| prev >= k);
             if !blocked {
                 if let Some(c) = compose(head, m) {
                     if glyph(c) != 0 {
@@ -117,9 +131,9 @@ pub(super) fn normalize(source: &str, arabic: bool, glyph: &dyn Fn(char) -> u16)
                     }
                 }
             }
-            kept.push(m);
+            kept.push((m, k));
         }
-        for c in [head].into_iter().chain(kept) {
+        for c in [head].into_iter().chain(kept.into_iter().map(|(m, _)| m)) {
             out.push(NChar {
                 cp: c,
                 cluster,
