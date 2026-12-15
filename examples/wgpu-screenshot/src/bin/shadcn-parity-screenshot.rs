@@ -126,16 +126,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// cargo run -p wgpu-screenshot --release --features offscreen \
 ///   --bin shadcn-parity-screenshot -- --component input-group \
 ///   [--theme light|dark|both] [--width 1280 --width 500] [--state idle] \
-///   [--scale 1] [--direction ltr] [--out-dir target/parity/native]
+///   [--scale 1] [--direction ltr|rtl] [--out-dir target/parity/native]
 /// ```
 ///
 /// Add `--no-default-features` for the bitmap text lane (Slug is the
 /// default). Writes one PNG per theme and width plus
 /// `<out-dir>/<component>/manifest.json` (`mikui-parity-native/1`) with
 /// provenance (text lane, font, adapter, backend) and the captured layout
-/// rects. Requested values this binary cannot honour (a focus state, RTL,
+/// rects. Requested values this binary cannot honour (a focus state,
 /// a scale other than 1) are listed under `unsupported`, never rendered as
-/// something else. A manifest means "captured", not "verified": nothing
+/// something else. Direction: the recipe is wrapped in the shared
+/// `DirectionProvider` and each capture's `direction` is read back from the
+/// lowered tree (`requestedDirection` is the flag). The renderer boundary is
+/// `walk_app_tree`: it receives the tree, so the scope is not lost at the
+/// screenshot entry point; flex rows mirror through the layout crate's
+/// `is_rtl(node)` and the walker paints from that. Input Group specific
+/// mirroring (block rows, action hit strips) lives in `layout`'s input-group
+/// code and only exists on a candidate that carries it. A manifest means "captured", not "verified": nothing
 /// here compares a capture against the pinned reference.
 #[cfg(feature = "offscreen")]
 mod component {
@@ -216,6 +223,15 @@ mod component {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     }
 
+    /// The direction the lowered tree actually resolves for the first Input
+    /// Group (read from the tree's scope, not echoed from `--direction`).
+    fn resolved_direction(tree: &mikui_runtime::AppTree) -> &'static str {
+        tree.nodes()
+            .find(|node| node.class.raw().starts_with("input-group "))
+            .map(|node| tree.direction(node.id).as_str())
+            .unwrap_or("unknown")
+    }
+
     /// `(role, rect)` for the nodes a parity consumer compares, derived from
     /// the real lowered tree's classes and kinds — never from fixture markers.
     fn layout_fields(
@@ -247,13 +263,19 @@ mod component {
 
     pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let args = parse(args)?;
-        let Some(root) = shadcn_parity::native_component_root(&args.component, true) else {
+        if shadcn_parity::native_component_root(
+            &args.component,
+            true,
+            mikui_core::layout::Direction::Ltr,
+        )
+        .is_none()
+        {
             return Err(format!(
                 "unsupported native component {:?}; supported: input-group",
                 args.component
             )
             .into());
-        };
+        }
         let lane = if cfg!(feature = "slug") {
             "slug"
         } else {
@@ -282,92 +304,113 @@ mod component {
                 "OffscreenRenderer captures at logical scale 1 only".into(),
             ));
         }
-        for dir_ in args.directions.iter().filter(|d| *d != "ltr") {
-            unsupported.push((
-                "direction".into(),
-                dir_.clone(),
-                "the fixture does not wrap the group in a DirectionProvider yet".into(),
-            ));
+        // Only ltr and rtl exist; the group is wrapped in the shared
+        // DirectionProvider for each, and the manifest records the direction
+        // read back from the lowered tree.
+        let mut directions: Vec<(&str, mikui_core::layout::Direction)> = Vec::new();
+        for dir_ in &args.directions {
+            match dir_.as_str() {
+                "ltr" => directions.push(("ltr", mikui_core::layout::Direction::Ltr)),
+                "rtl" => directions.push(("rtl", mikui_core::layout::Direction::Rtl)),
+                other => unsupported.push((
+                    "direction".into(),
+                    other.to_string(),
+                    "only ltr and rtl are valid directions".into(),
+                )),
+            }
         }
 
         let (text_system, lato, lato_bold, lato_medium) = build_text_system();
         let text_system = text_system.as_ref();
-        let core = mikui_core::components::Mikui::new().child(root);
         let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
         let empty = std::collections::HashMap::new();
 
         let mut captures = Vec::new();
-        for &width in &args.widths {
-            let measure = walk_options(
-                width,
-                4096.0,
-                shadcn_parity::light_theme(),
-                None,
-                text_system,
-                lato,
-                lato_bold,
-                lato_medium,
-                &empty,
+        for &(dir_name, dir_value) in &directions {
+            let core = mikui_core::components::Mikui::new().child(
+                shadcn_parity::native_component_root(&args.component, true, dir_value)
+                    .expect("component checked above"),
             );
-            let measured = mikui_wgpu::walk_app_tree(core.tree(), &registry, &measure)?;
-            let height = natural_height(core.tree(), &measured.layouts);
-            for theme_name in &args.themes {
-                let theme = shadcn_parity::theme_for(Some(theme_name));
-                let backdrop = page_background(&theme);
-                let options = walk_options(
+            let resolved = resolved_direction(core.tree());
+            for &width in &args.widths {
+                let measure = walk_options(
                     width,
-                    height,
-                    theme,
-                    Some(backdrop),
+                    4096.0,
+                    shadcn_parity::light_theme(),
+                    None,
                     text_system,
                     lato,
                     lato_bold,
                     lato_medium,
                     &empty,
                 );
-                let output = mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)?;
-                let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
-                    wgpu::Backends::PRIMARY,
-                    width as u32,
-                    height as u32,
-                )?;
-                let info = offscreen.adapter_info();
-                let pixels = mikui_wgpu::capture_scene_rgba_with_slug_weights(
-                    &offscreen,
-                    &output.scene,
-                    text_system,
-                    lato,
-                    lato_bold,
-                    lato_medium,
-                    Some(backdrop),
-                )?;
-                let file = format!(
-                    "native-{}-{lane}-{theme_name}-{}.png",
-                    args.component, width as u32
-                );
-                write_png(&dir.join(&file), width as u32, height as u32, &pixels)?;
-                println!("wrote {}", dir.join(&file).display());
-                let layout = layout_fields(core.tree(), &output.layouts)
-                    .into_iter()
-                    .map(|(role, r)| {
-                        format!(
-                            "{{\"role\":{},\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
-                            json_str(&role),
-                            r.origin.x,
-                            r.origin.y,
-                            r.size.width,
-                            r.size.height
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
-                captures.push(format!(
-                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":\"ltr\",\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
+                let measured = mikui_wgpu::walk_app_tree(core.tree(), &registry, &measure)?;
+                let height = natural_height(core.tree(), &measured.layouts);
+                for theme_name in &args.themes {
+                    let theme = shadcn_parity::theme_for(Some(theme_name));
+                    let backdrop = page_background(&theme);
+                    let options = walk_options(
+                        width,
+                        height,
+                        theme,
+                        Some(backdrop),
+                        text_system,
+                        lato,
+                        lato_bold,
+                        lato_medium,
+                        &empty,
+                    );
+                    let output = mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)?;
+                    let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
+                        wgpu::Backends::PRIMARY,
+                        width as u32,
+                        height as u32,
+                    )?;
+                    let info = offscreen.adapter_info();
+                    let pixels = mikui_wgpu::capture_scene_rgba_with_slug_weights(
+                        &offscreen,
+                        &output.scene,
+                        text_system,
+                        lato,
+                        lato_bold,
+                        lato_medium,
+                        Some(backdrop),
+                    )?;
+                    // ltr keeps the original file names; rtl gets a suffix.
+                    let suffix = if dir_name == "ltr" {
+                        String::new()
+                    } else {
+                        format!("-{dir_name}")
+                    };
+                    let file = format!(
+                        "native-{}-{lane}-{theme_name}-{}{suffix}.png",
+                        args.component, width as u32
+                    );
+                    write_png(&dir.join(&file), width as u32, height as u32, &pixels)?;
+                    println!("wrote {}", dir.join(&file).display());
+                    let layout = layout_fields(core.tree(), &output.layouts)
+                        .into_iter()
+                        .map(|(role, r)| {
+                            format!(
+                                "{{\"role\":{},\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
+                                json_str(&role),
+                                r.origin.x,
+                                r.origin.y,
+                                r.size.width,
+                                r.size.height
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    captures.push(format!(
+                    "{{\"file\":{},\"theme\":{},\"viewport\":{{\"width\":{},\"height\":{},\"scale\":1}},\"state\":\"idle\",\"direction\":{},\"requestedDirection\":{},\"backend\":\"native-wgpu\",\"textLane\":{},\"profile\":{},\"font\":{},\"adapter\":{},\"graphicsBackend\":{},\"deviceType\":{},\"layout\":[{}]}}",
                     json_str(&file), json_str(theme_name), width as u32, height as u32,
+                    json_str(resolved), json_str(dir_name),
                     json_str(lane), json_str(if cfg!(debug_assertions) { "dev" } else { "release" }), json_str(font), json_str(&info.name),
                     json_str(&format!("{:?}", info.backend)),
                     json_str(&format!("{:?}", info.device_type)), layout
                 ));
+                }
             }
         }
         let unsupported_json = unsupported

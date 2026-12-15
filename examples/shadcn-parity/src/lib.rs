@@ -797,12 +797,22 @@ pub fn input_groups(harness: bool) -> View {
 /// returns `None` so the caller can report it as unsupported instead of
 /// silently rendering something else.
 #[cfg(any(test, feature = "native-screenshot"))]
-pub fn native_component_root(component: &str, harness: bool) -> Option<View> {
+pub fn native_component_root(
+    component: &str,
+    harness: bool,
+    direction: mikui_core::layout::Direction,
+) -> Option<View> {
     let rows = match component {
         "input-group" => input_groups(harness),
         _ => return None,
     };
-    Some(View::new().class("flex flex-col p-6").child(rows))
+    // The shared `DirectionProvider` scopes the recipe for the requested
+    // direction, exactly as normal components do; the screenshot manifest
+    // reads the direction back from the tree rather than echoing the flag.
+    let scoped = mikui_core::components::DirectionProvider::new()
+        .direction(direction)
+        .child(rows);
+    Some(View::new().class("flex flex-col p-6").child(scoped))
 }
 
 /// Checkbox row (#581): unchecked, checked, indeterminate, and disabled —
@@ -1814,16 +1824,36 @@ mod tests {
     /// as the DOM pane and refuses ids it cannot render.
     #[test]
     fn native_component_root_wraps_the_input_group_recipe_and_rejects_unknown_ids() {
-        assert!(super::native_component_root("input-group", true).is_some());
-        assert!(super::native_component_root("button", true).is_none());
+        use mikui_core::layout::Direction;
+        assert!(super::native_component_root("input-group", true, Direction::Ltr).is_some());
+        assert!(super::native_component_root("button", true, Direction::Ltr).is_none());
         let core = mikui_core::components::Mikui::new()
-            .child(super::native_component_root("input-group", true).unwrap());
+            .child(super::native_component_root("input-group", true, Direction::Ltr).unwrap());
         let groups = core
             .tree()
             .nodes()
             .filter(|node| node.class.raw().starts_with("input-group "))
             .count();
         assert_eq!(groups, 3, "inline, textarea and disabled groups");
+    }
+
+    #[test]
+    fn native_component_root_scopes_every_group_to_the_requested_direction() {
+        use mikui_core::layout::Direction;
+        for requested in [Direction::Ltr, Direction::Rtl] {
+            let core = mikui_core::components::Mikui::new()
+                .child(super::native_component_root("input-group", true, requested).unwrap());
+            let tree = core.tree();
+            let groups: Vec<_> = tree
+                .nodes()
+                .filter(|node| node.class.raw().starts_with("input-group "))
+                .map(|node| node.id)
+                .collect();
+            assert_eq!(groups.len(), 3);
+            for id in groups {
+                assert_eq!(tree.direction(id), requested);
+            }
+        }
     }
 
     use super::*;
