@@ -313,6 +313,83 @@ static void activation_before_focus(void) {
     g_ptr_array_unref(seen.seen);
 }
 
+// The production bridge seeds a root-only tree before the first window exists.
+// The first published frame must announce its tree, then activation, then focus.
+static void first_publication(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test");
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    GDBusConnection *peer = connect_bus(g_main_context_default());
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint ids[3] = {
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_EVENT_OBJECT,
+            "StateChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, "org.a11y.atspi.Event.Window",
+            NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_CACHE,
+            "AddAccessible", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+    };
+    const int32_t bounds[4] = { 0, 0, 10, 10 };
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus); // Root only.
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_assert_true(wait_seen(&seen, 5));
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen.seen->len, ==, 5);
+    const char *expected[] = { "AddAccessible", "AddAccessible",
+        "StateChanged:active:1:" BASE "/n0", "Activate::0:" BASE "/n0",
+        "StateChanged:focused:1:" BASE "/n1" };
+    for (guint i = 0; i < 5; i++)
+        g_assert_cmpstr(g_ptr_array_index(seen.seen, i), ==, expected[i]);
+    mikui_atspi_close(bus);
+    for (int i = 0; i < 3; i++) g_dbus_connection_signal_unsubscribe(peer, ids[i]);
+    g_dbus_connection_close_sync(peer, NULL, NULL);
+    g_object_unref(peer);
+    g_ptr_array_unref(seen.seen);
+}
+
+// A peer that never reads must not stall owner-thread teardown of an active window.
+static void stalled_close(void) {
+    int pair[2];
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
+    int small = 4096;
+    setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof small);
+    GSocket *socket = g_socket_new_from_fd(pair[0], NULL);
+    GSocketConnection *stream = g_socket_connection_factory_create_connection(socket);
+    g_object_unref(socket);
+    Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test");
+    bus->context = g_main_context_new();
+    g_main_context_push_thread_default(bus->context);
+    own_connection(bus, g_dbus_connection_new_sync(G_IO_STREAM(stream), NULL,
+        G_DBUS_CONNECTION_FLAGS_NONE, NULL, NULL, NULL));
+    g_main_context_pop_thread_default(bus->context);
+    g_object_unref(stream);
+    g_assert_nonnull(bus->connection);
+    bus->announced_active = TRUE;
+    bus->active_path = g_strdup(BASE "/n0");
+    g_autofree char *big = g_strnfill(4096, 'x');
+    for (int i = 0; i < 512; i++)
+        g_dbus_connection_emit_signal(bus->connection, NULL, BASE "/n0",
+            ATSPI_DBUS_INTERFACE_EVENT_OBJECT, "PropertyChange",
+            g_variant_new("(siiva{sv})", "accessible-name", 0, 0, g_variant_new_string(big), NULL),
+            NULL);
+    alarm(30); // A regression hangs here; fail the process instead of the suite.
+    gint64 start = g_get_monotonic_time();
+    mikui_atspi_close(bus);
+    gint64 elapsed = g_get_monotonic_time() - start;
+    alarm(0);
+    g_assert_cmpint(elapsed, <, 5 * G_USEC_PER_SEC);
+    close(pair[1]);
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_setenv("AT_SPI_BUS_ADDRESS", g_getenv("DBUS_SESSION_BUS_ADDRESS"), TRUE);
@@ -321,5 +398,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/registry-assignment", registry_assignment);
     g_test_add_func("/atspi/close-after-withdrawal", close_after_withdrawal);
     g_test_add_func("/atspi/activation-before-focus", activation_before_focus);
+    g_test_add_func("/atspi/first-publication", first_publication);
+    g_test_add_func("/atspi/stalled-close", stalled_close);
     return g_test_run();
 }

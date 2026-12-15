@@ -49,6 +49,7 @@ def children(node):
 
 class Session:
     def __init__(self):
+        self.buses = {}
         self.events = []  # (type, bus name, detail1, path) in delivery order
         listener = Atspi.EventListener.new(self.record)
         for kind in KINDS:
@@ -70,8 +71,13 @@ class Session:
         app = wait_for("application", lambda: self.application(pid))
         return app, wait_for("frame", lambda: next(iter(children(app)), None))
 
+    def bus(self, app):
+        # Remembered while the application is alive; a closed one has no bus name.
+        return self.buses.setdefault(id(app), app.app.bus_name if app.app else None)
+
     def of(self, app, *kinds):
-        return [(i, e) for i, e in enumerate(self.events) if e[1] == app.app.bus_name and e[0] in kinds]
+        bus = self.bus(app)
+        return [(i, e) for i, e in enumerate(self.events) if e[1] == bus and e[0] in kinds]
 
 
 def focus(pid):
@@ -102,6 +108,7 @@ def main():
     second = reopened = None
     try:
         app, frame = session.frame(first.pid)
+        session.bus(app)
         focus(first.pid)
         wait_for("first window active", lambda: frame.get_state_set().contains(ACTIVE))
 
@@ -111,6 +118,10 @@ def main():
         expect_pair(session, app, frame, False, mark)
         wait_for("second window active", lambda: other_frame.get_state_set().contains(ACTIVE))
         print("Loss reached the held frame in order")
+        # Blur republishes the tree, and libatspi disposes the held accessible when
+        # its cache entry goes away. Take a fresh reference for the gain check.
+        settle(1.0)
+        frame = wait_for("republished frame", lambda: next(iter(children(app)), None))
 
         # Queue focus on a control while the window is inactive, so the gain and
         # the control's focus arrive in one publication.
@@ -122,8 +133,8 @@ def main():
         if queued:
             wait_for("control focus", lambda: any(
                 e[0] == FOCUS and e[2] == 1 and e[3] == button.path
-                for e in session.events[mark:] if e[1] == app.app.bus_name))
-            order = [e[0] for e in session.events[mark:] if e[1] == app.app.bus_name]
+                for e in session.events[mark:] if e[1] == session.bus(app)))
+            order = [e[0] for e in session.events[mark:] if e[1] == session.bus(app)]
             assert order.index("window:activate") < order.index(FOCUS), order
             print("Activation preceded control focus")
         print("Gain reached the same held frame in order")

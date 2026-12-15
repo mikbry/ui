@@ -503,12 +503,39 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
         reply, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
 }
 
+// Delivery is best effort and bounded: a transport that stops reading must not
+// hold up teardown on the owner thread. State is shared with the completion so a
+// late callback after the deadline never touches freed memory.
+#define FLUSH_DEADLINE_US (250 * 1000)
+
+static void flush_done(GObject *source, GAsyncResult *result, gpointer data) {
+    gboolean *done = data;
+    g_dbus_connection_flush_finish(G_DBUS_CONNECTION(source), result, NULL);
+    *done = TRUE;
+    g_rc_box_release(done);
+}
+
+static void flush_bounded(Bus *bus) {
+    gboolean *done = g_rc_box_new0(gboolean);
+    g_autoptr(GCancellable) cancel = g_cancellable_new();
+    g_main_context_push_thread_default(bus->context);
+    g_rc_box_acquire(done);
+    g_dbus_connection_flush(bus->connection, cancel, flush_done, done);
+    gint64 deadline = g_get_monotonic_time() + FLUSH_DEADLINE_US;
+    while (!*done && g_get_monotonic_time() < deadline) {
+        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+    }
+    if (!*done) g_cancellable_cancel(cancel);
+    g_main_context_pop_thread_default(bus->context);
+    g_rc_box_release(done);
+}
+
 void mikui_atspi_close(Bus *bus) {
         // Use the retained path: a withdrawn tree has no frame left to look up.
     if (bus->announced_active && bus->active_path && bus->connection) {
         set_active(bus, bus->active_path, FALSE);
-        // GIO queues signals and drops them on close, so deliver them first.
-        g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+        // GIO queues signals and drops them on close, so try to deliver them first.
+        flush_bounded(bus);
     }
     bus->closing = TRUE;
     bus->accept = FALSE;
