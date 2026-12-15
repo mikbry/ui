@@ -103,7 +103,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
 | empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
-| avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
+| avatar | [Avatar](#avatar-recipe) with image or initials | Yes | Yes | Partial | Yes |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
@@ -217,10 +217,9 @@ Qualifications and evidence:
   `hover_card_trigger` have WGPU renderers, but are absent from canvas's
   focus/keyboard allowlist; it also lacks the native Hover Card timing
   updater. Renderability is not complete interaction coverage. Hover Card
-  is absent from both fixture trees. Avatar supports a construction-time
-  image-or-initials choice, not asynchronous load-failure fallback; canvas's
-  embedded renderer lacks the image lane (#250), and console images are
-  textual projections.
+  is absent from both fixture trees. The canvas fixture exercises only
+  [Avatar initials](#avatar-recipe). The embedded renderer handles image
+  commands (#321), but the encoded Avatar has no canvas visual check here.
 - **Context Menu:** real DOM `contextmenu` and keyboard handling, native
   secondary-click/keyboard dispatch, canvas `on_context_menu` and
   `apply_context_menu_key`, and console Enter/navigation/Escape are present.
@@ -284,6 +283,39 @@ cargo run -p components -- --window-smoke spinner
 cargo run -p components --no-default-features -- --window-smoke spinner
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+```
+
+### Avatar recipe
+
+The [shared example](../showcase-common/src/avatar.rs) pairs an encoded
+checkerboard with the initials **CN** and a second Avatar with **JD** and
+no image. Each wrapper has one child. If `Image::from_encoded` fails,
+omit `.image(...)` when building the Avatar. There is no asynchronous
+load or retry step.
+
+- **Native WGPU** and **DOM** show the checkerboard and **JD**. The image
+  has the accessible name **CN**. Neither Avatar takes focus or has actions.
+  The retained accessibility snapshot keeps the image role. AppKit and
+  AT-SPI expose the alternative as passive text, and UIA uses an image.
+- **Console** displays **CN** and **JD** as text, including in table cells.
+  Standalone images keep their `[image WxH]` representation.
+- **WebGPU canvas** uses the embedded renderer. Its separate parity
+  fixture still shows two text fallbacks. The checks below cover the
+  default DOM route, native Slug and bitmap, and Console.
+
+Choose **Data display → Avatar** in the native or Console catalogue,
+or **Components → Avatar** in the [web showcase](../web-showcase/README.md).
+The native and Console catalogues also accept direct launch commands.
+
+```sh
+cargo run --locked -p components -- avatar
+cargo run --locked -p console-showcase --bin console-showcase -- --avatar
+cargo test --locked -p components avatar
+cargo test --locked -p components --no-default-features avatar
+cargo run --locked -p components -- --window-smoke avatar
+cargo run --locked -p components --no-default-features -- --window-smoke avatar
+python3 -B crates/console/tests/avatar_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --avatar
 ```
 
 ### Kbd recipe
@@ -411,10 +443,10 @@ Open **Feedback → Empty** in the native catalogue, or use
 `cargo run -p components -- empty`. The catalogue tests check both buttons
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
-Console, Tab leaves the Menubar on **Data Table**. Press Down to reach
-**Kbd**, then Down again to reach **New project**. At 80×24, press Page Down
+Console, Tab leaves the Menubar on **Data Table**. Press Down through
+**Kbd**, **Item** and **Avatar** to reach **New project**. At 80×24, press Page Down
 twice from the first page to reach both actions. The Console test also checks
-both buttons at 30 columns and paging between them at 80×18.
+both buttons at 30 columns and paging between them at 80×12.
 The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
 Canvas shares the underlying primitives but has no dedicated Empty input
 or visual comparison here.

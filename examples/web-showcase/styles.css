@@ -7,5 +7,6 @@
 @import "./app.css";
 @import "./globals.css";
 
+@source "../showcase-common/src/avatar.rs";
 @source "../showcase-common/src/empty.rs";
 @source "../../crates/core/src/components/empty.rs";

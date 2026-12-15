@@ -35,10 +35,15 @@ pub fn run_showcase() -> Result<(), JsValue> {
     {
         data_table::mount()?;
         item::mount()?;
-        if let Some(host) = mikui_web::document().get_element_by_id("kbd-example") {
-            let core = showcase_common::CoreMikui::new().child(showcase_common::kbd::recipe());
-            let preview = render(core)?;
-            host.append_child(&preview)?;
+        for (id, recipe) in [
+            ("kbd-example", showcase_common::kbd::recipe as fn() -> _),
+            ("avatar-example", showcase_common::avatar::recipe),
+        ] {
+            if let Some(host) = mikui_web::document().get_element_by_id(id) {
+                let core = showcase_common::CoreMikui::new().child(recipe());
+                let preview = render(core)?;
+                host.append_child(&preview)?;
+            }
         }
     }
     sidebar::mount()?;

@@ -558,6 +558,10 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            // AppKit's bounded role set exposes the alternative as passive text.
+            (NodeKind::Image(_), AccessRole::Image) if name.is_some() => {
+                AccessibilityRole::StaticText
+            }
             (_, AccessRole::Status)
                 if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
             {
@@ -604,9 +608,11 @@ fn native_nodes(
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
         if menu_bar
+            || matches!(runtime.kind, NodeKind::Text(_)) && runtime.class.raw() == "avatar-fallback"
             || matches!(
                 node.role,
                 AccessRole::Navigation
+                    | AccessRole::Image
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
                     | AccessRole::ProgressBar
@@ -988,6 +994,31 @@ mod tests {
         assert_eq!(no_action.nodes[2].id, button_node.id);
         assert!(!no_action.nodes[2].pressable);
         assert!(no_action.nodes[2].focusable);
+    }
+
+    #[test]
+    fn avatar_alternatives_survive_unpublished_scroll_groups_without_focus() {
+        use mikui_core::components::{Avatar, Image, ScrollArea};
+        use mikui_runtime::TextureHandle;
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(Avatar::new("CN").image(Image::from_texture(TextureHandle(1), 32, 32)))
+                .child(Avatar::new("JD"))
+                .child(Image::from_texture(TextureHandle(2), 32, 32)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(frame.nodes.len(), 2);
+        for (leaf, name) in frame.nodes.iter().zip(["CN", "JD"]) {
+            assert_eq!(leaf.role, AccessibilityRole::StaticText);
+            assert_eq!(leaf.name.as_deref(), Some(name));
+            assert!(!leaf.focusable && !leaf.pressable);
+        }
     }
 
     #[test]

@@ -169,6 +169,12 @@ pub trait LeafMeasure {
         width as f32
     }
 
+    /// Allow text-only backends to size an image by its alternative.
+    /// Pixel renderers and existing measurers keep their usual dimensions.
+    fn measure_image_props(&self, image: &mikui_runtime::ImageProps, style: &ResolvedStyle) -> f32 {
+        self.measure_image(image.width, image.height, style)
+    }
+
     /// Extra padding (px) a [`mikui_runtime::NodeKind::ScrollArea`] box
     /// gets on every side, on top of whatever `padding`/`padding_x`/
     /// `padding_y` class it was given — this crate has no border/padding-

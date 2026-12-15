@@ -435,6 +435,7 @@ impl Owner {
                             | NodeKind::Card(_)
                             | NodeKind::ScrollArea(_)
                             | NodeKind::Text(_)
+                            | NodeKind::Image(_)
                             | NodeKind::Button(_)
                     )
             })

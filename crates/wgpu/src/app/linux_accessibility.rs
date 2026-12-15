@@ -66,7 +66,7 @@ fn nodes(
         .map(|node| {
             let role = match node.role {
                 AccessRole::Window => Role::Frame,
-                AccessRole::StaticText => Role::Label,
+                AccessRole::StaticText | AccessRole::Image => Role::Label,
                 AccessRole::Button => Role::Button,
                 AccessRole::ProgressBar => Role::ProgressBar,
                 _ => Role::Panel,

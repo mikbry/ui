@@ -905,7 +905,7 @@ fn natural_width(
         // hook via `measure_image`'s own default-`width`-unchanged method
         // — see its doc.
         NodeKind::Image(img) => explicit_width_px(&node.resolved)
-            .unwrap_or_else(|| measure.measure_image(img.width, img.height, &node.resolved)),
+            .unwrap_or_else(|| measure.measure_image_props(img, &node.resolved)),
     }
 }
 
@@ -1114,7 +1114,7 @@ fn min_content_width(
         // #274 review round 8: same `measure_image` indirection as
         // `natural_width`'s own `Image` arm, same reason — see its doc.
         NodeKind::Image(img) => explicit_width_px(&node.resolved)
-            .unwrap_or_else(|| measure.measure_image(img.width, img.height, &node.resolved)),
+            .unwrap_or_else(|| measure.measure_image_props(img, &node.resolved)),
         // #432: same `pad_x * 2.0` addition as `natural_width`'s `Text` arm
         // — the widest unbreakable word still carries the leaf's own
         // padding on top, same as a container's min-content floor does.

@@ -14,6 +14,7 @@ pub(super) fn update(
         let role = match projected.role {
             AccessRole::Window => Role::Window,
             AccessRole::StaticText => Role::Label,
+            AccessRole::Image => Role::Image,
             AccessRole::Button => Role::Button,
             AccessRole::ProgressBar => Role::ProgressIndicator,
             AccessRole::Generic | AccessRole::ScrollView | AccessRole::Group => Role::Group,

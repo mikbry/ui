@@ -258,11 +258,9 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             focusable: !field.disabled,
             ..Default::default()
         },
-        NodeKind::Image(_) => AccessSemantics {
-            // `ImageProps` carries no alt-text field yet (#196 never added
-            // one) — a nameless `Image` is a known gap tracked as a
-            // follow-up, not an oversight here; see ADR 0016.
+        NodeKind::Image(img) => AccessSemantics {
             role: AccessRole::Image,
+            name: img.alt.as_deref().and_then(non_empty),
             ..Default::default()
         },
         NodeKind::Table(_) => AccessSemantics {

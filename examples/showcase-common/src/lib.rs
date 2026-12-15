@@ -1,3 +1,4 @@
+pub mod avatar;
 #[path = "../../shadcn-parity/src/button_group.rs"]
 mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]

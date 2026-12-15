@@ -140,6 +140,13 @@ impl LeafMeasure for ConsoleMeasure {
         )
     }
 
+    fn measure_image_props(&self, image: &mikui_runtime::ImageProps, style: &ResolvedStyle) -> f32 {
+        match &image.alt {
+            Some(alt) => display_width(&sanitize_cell_text(alt)) as f32 * COLUMN_PX,
+            None => self.measure_image(image.width, image.height, style),
+        }
+    }
+
     // `mikui-layout`'s own `natural_width`/`min_content_width` read an
     // `Image`'s *real* decoded pixel dimensions by default — a terminal
     // has no pixels to paint, so it substitutes the exact `"[image

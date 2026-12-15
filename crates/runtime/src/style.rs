@@ -621,7 +621,9 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "bg-muted/50" => out.background = Some(ColorRole::MutedHalf),
         "bg-transparent" => out.background = Some(ColorRole::Transparent),
         // Structural markers consumed by the DOM and terminal projections.
-        "mikui-item-sm"
+        "avatar"
+        | "avatar-fallback"
+        | "mikui-item-sm"
         | "mikui-item-outline"
         | "mikui-item-muted"
         | "mikui-item-body"
