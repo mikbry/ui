@@ -18,10 +18,13 @@ const MOBILE_WIDTH: f32 = 288.0;
 /// One window-level Sidebar with retained navigation and main content.
 /// Install it with `Mikui::with_sidebar` or lower it as the sole Sidebar
 /// directly under the AppTree root. Window width is measured in logical pixels.
+/// When lowering directly, release the tree borrow before dropping the
+/// sidebar so failed children can safely release their callbacks.
 pub struct WgpuSidebar {
     label: String,
     side: SidebarSide,
     default_open: bool,
+    retired: mikui_runtime::tree::Retired,
     navigation: Option<Box<dyn Component>>,
     content: Option<Box<dyn Component>>,
 }
@@ -36,6 +39,7 @@ impl WgpuSidebar {
             label: label.into(),
             side: SidebarSide::Left,
             default_open: true,
+            retired: Default::default(),
             navigation: Some(Box::new(navigation)),
             content: Some(Box::new(content)),
         }
@@ -68,8 +72,10 @@ impl LowerToTree for WgpuSidebar {
         let main = tree.push_view(scope, "flex flex-col flex-1")?;
         let toolbar = tree.push_view(main, "shrink-0 p-3")?;
         sidebar_button("Toggle sidebar").lower_to_tree(tree, toolbar, registry)?;
-        if let Some(content) = self.content.take() {
-            registry.lower_boxed(content, tree, main)?;
+        if let Some(content) = self.content.as_deref_mut() {
+            let tree = &mut *self.retired.scope(tree);
+            registry.lower(content, tree, main)?;
+            tree.retire(self.content.take());
         }
         if self.side == SidebarSide::Right {
             self.lower_panel(tree, scope, registry)?;
@@ -105,8 +111,10 @@ impl WgpuSidebar {
         let scroll = ScrollArea::new()
             .class("flex-1")
             .lower_to_tree(tree, panel, registry)?;
-        if let Some(navigation) = self.navigation.take() {
-            registry.lower_boxed(navigation, tree, scroll)?;
+        if let Some(navigation) = self.navigation.as_deref_mut() {
+            let tree = &mut *self.retired.scope(tree);
+            registry.lower(navigation, tree, scroll)?;
+            tree.retire(self.navigation.take());
         }
         Ok(())
     }

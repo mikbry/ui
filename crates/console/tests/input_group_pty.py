@@ -10,7 +10,8 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 100, "[File] [Edit] (Share) [View]", "Progress",
+    session.resize(100, 120, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
+                   "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
                    "Download [", "] 40%", "Project framework", "Input Group",
                    "https://[Project name].dev", "[ Check ]", "Draft", "Message",
@@ -39,21 +40,23 @@ def paged_showcase(session):
         session.expect(*wanted, absent=absent)
 
     send(page_down, "[ Item ]", "Loading...", "Saving changes...")
-    send(page_down, "Progress", "Processing", "In progress")
-    send(page_down, "[ Ghost ]", "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]")
-    # Pass Ghost, Disabled, history and zoom to activate the split actions.
-    send(down * 7 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
-    send(page_down, "Project framework", "https://[Project name].dev", "[ Check ]")
-    # The three standalone fields and Combobox precede the project editor.
-    send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
-    send(down + b"\r", "[ Check ]")
-    send(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
-    send(down + b" ", "[ Send ]")
-    send(page_up, "https://[test].dev", "[ Check ]")
+    send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
+    send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
+    send(b"\r" + down + b" ", "Personal workspace")
+    send(page_down, "[ Primary ]", "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]")
+    # Pass six individual buttons, history and zoom to activate the split actions.
+    send(down * 11 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    send(page_down, "Project framework", "Input Group", absent=("[Project name]",))
+    send(page_down, "https://[Project name].dev", "[ Check ]", "Plain text", "[ Send ]")
+    send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
+    send(down + b"\r" + down * 2 + b" ", "[ Check ]", "[ Send ]")
+    send(page_up, "Project framework", absent=("[ Send ]",))
     send(page_up, "[ Send ][ Schedule ]")
-    send(page_down, "https://[test].dev", absent=("[ Schedule ]",))
-    # The two Send buttons must each dispatch to their own group exactly once.
-    assert re.findall(rb"(?:Button|Input) Group: [^\r\n]+", session.transcript) == [
+    send(page_down, "Project framework")
+    send(page_down, "https://[test].dev", "[ Send ]", absent=("[ Schedule ]",))
+    # Paging must not transfer activation to a retired action or the other Send.
+    assert re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript) == [
+        b"Empty: New project", b"Empty: Import",
         b"Button Group: Send", b"Button Group: Schedule",
         b"Input Group: Check", b"Input Group: Send",
     ]

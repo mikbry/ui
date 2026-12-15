@@ -72,7 +72,7 @@ pub mod prelude {
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
         BadgeSize, BadgeVariant, Breadcrumb, Button, ButtonGroup, ButtonGroupOrientation, Card,
         Checkbox, Collapsible, Combobox as ComboboxComponent, Command, Component, ContextMenu,
-        HoverCard, Image, ImageFit, ImageSource, InputGroup, InputGroupAlign, InputOtp,
+        Empty, HoverCard, Image, ImageFit, ImageSource, InputGroup, InputGroupAlign, InputOtp,
         InputOtpKey, Item, ItemGroup, ItemMedia, ItemSize, ItemVariant, Kbd, KbdGroup, Label,
         MenuList, Menubar, MenubarMenu, MenubarSelection, Mikui, Pagination, Progress, RadioGroup,
         ScrollArea, SegmentedSelect, Select as SelectComponent, Separator, SeparatorOrientation,

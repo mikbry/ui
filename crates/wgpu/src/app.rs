@@ -90,6 +90,8 @@ pub(crate) mod combobox;
 mod navigation_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod sidebar;
+#[cfg(not(target_arch = "wasm32"))]
+mod tab;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
@@ -121,6 +123,10 @@ mod menu_list_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_toggle_keyboard_tests.rs"]
 mod toggle_keyboard_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_windowed_tab_tests.rs"]
+mod windowed_tab_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_slider_chrome_tests.rs"]
@@ -2036,6 +2042,8 @@ impl WgpuApp {
             let mut pass_snapshot = None;
             #[cfg(all(feature = "opentype-shaping", not(target_arch = "wasm32")))]
             let mut shaped_view_labels = Vec::new();
+            // Row builders and evicted handlers may read the owner on drop.
+            let mut retired = mikui_runtime::tree::Retired::default();
             // The retained transforms belong to this particular scene only.
             registry.spinner_slots.replace(Some(Vec::new()));
             let (output, scroll_areas, menubar_closed) = {
@@ -2071,11 +2079,12 @@ impl WgpuApp {
                 });
                 #[cfg(not(all(feature = "opentype-shaping", not(target_arch = "wasm32"))))]
                 let shaped_walk = None;
+                let before_layout = core_ref.tree().subtree_revision(core_ref.tree().root());
                 let mut out = if let Some(out) = shaped_walk {
                     out
                 } else {
-                    match walk_app_tree_windowed_with_snapshot(
-                        core_ref.tree_mut(),
+                    let walk = walk_app_tree_windowed_with_snapshot(
+                        &mut retired.scope(core_ref.tree_mut()),
                         registry,
                         &options,
                         Some(&mut self.walk_cache),
@@ -2091,7 +2100,8 @@ impl WgpuApp {
                         },
                         WalkPaint { preedit, menubars },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
-                    ) {
+                    );
+                    match walk {
                         Ok((out, _stats)) => out,
                         Err(err) => {
                             registry.spinner_slots.take();
@@ -2104,6 +2114,20 @@ impl WgpuApp {
                         }
                     }
                 };
+                // Windowed layout may have mounted Comboboxes after editor
+                // preparation. Lay out their real editors before resolving Tab.
+                let tree = core_ref.tree();
+                if registry.combobox_geometry
+                    && tree.subtree_revision(tree.root()) != before_layout
+                    && tree
+                        .nodes()
+                        .any(|node| node.children.is_empty() && combobox::snapshot(node).is_some())
+                {
+                    registry.spinner_slots.take();
+                    drop(core_ref);
+                    self.prepare_comboboxes();
+                    continue;
+                }
                 // #328: retained for `WindowEvent::MouseWheel` hit-testing.
                 // `out.layouts` is also kept whole, below, as `self.layouts`
                 // (#388 review follow-up) — but the tree borrow needed to
@@ -3474,17 +3498,36 @@ impl WgpuApp {
         fn visit(
             tree: &mikui_runtime::AppTree,
             id: NodeId,
+            width: f32,
             walked: &HashSet<NodeId>,
             out: &mut Vec<NodeId>,
         ) {
             let Some(node) = tree.get(id) else {
                 return;
             };
+            // A retirement callback can hide a subtree after layout.
+            if node.resolved.at_viewport(width).hidden {
+                return;
+            }
+            // A count change takes effect immediately, even though layout
+            // won't unmount the old window until the next frame.
+            let collection = tree.windowed_rows(id);
+            if collection.is_some_and(|spec| spec.count == 0) {
+                return;
+            }
             if walked.contains(&id) && crate::walker::is_keyboard_focusable(node) {
                 out.push(id);
             }
+            if let Some(spec) = collection {
+                for &(index, row) in tree.mounted_windowed_rows(id) {
+                    if index < spec.count {
+                        visit(tree, row, width, walked, out);
+                    }
+                }
+                return;
+            }
             for &child in &node.children {
-                visit(tree, child, walked, out);
+                visit(tree, child, width, walked, out);
             }
         }
 
@@ -3509,6 +3552,7 @@ impl WgpuApp {
         visit(
             tree,
             self.sidebar_modal().unwrap_or_else(|| tree.root()),
+            self.scene.viewport.width,
             &walked,
             &mut order,
         );
@@ -3990,49 +4034,6 @@ impl WgpuApp {
         true
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn windowed_tab_focus(&mut self, order: &[NodeId], reverse: bool) -> Option<NodeId> {
-        let core = Rc::clone(self.core.as_ref()?);
-        let gaps = crate::windowed_tab_gaps(
-            core.borrow().tree(),
-            order,
-            self.focused_node,
-            reverse,
-            true,
-        );
-        let width = self.scene.viewport.width;
-        for mut gap in gaps {
-            if !self.sidebar_allows(core.borrow().tree(), gap.area) {
-                continue;
-            }
-            let next = gap.next(core.borrow_mut().tree_mut(), width);
-            let Some(mut target) = next else { continue };
-            let original_offsets = self.scroll_offsets.clone();
-            core.borrow_mut().tree_mut().retain_windowed_rows(gap.area);
-            let focus = loop {
-                self.scroll_offsets.insert(gap.area, target.offset);
-                if self.try_rebuild_scene_from_tree() {
-                    let order = self.focus_order();
-                    if let Some(id) = target.focus(core.borrow().tree(), &order, reverse) {
-                        break Some(id);
-                    }
-                }
-                let Some(next) = gap.next(core.borrow_mut().tree_mut(), width) else {
-                    self.scroll_offsets = original_offsets;
-                    self.rebuild_scene_from_tree();
-                    break None;
-                };
-                target = next;
-            };
-            core.borrow_mut().tree_mut().release_windowed_rows(gap.area);
-            self.clear_retired_focus();
-            if focus.is_some() {
-                return focus;
-            }
-        }
-        None
-    }
-
     // Windowed layout and Tab probing can retire a row after the pre-walk
     // checks. Only drop dead targets, after releasing the mutable tree borrow.
     // A clipped or temporarily retained row can still own a live composition.
@@ -4112,13 +4113,10 @@ impl WgpuApp {
     /// also now includes the other four #581 controls (`checkbox`/
     /// `radio_group`/`select`/`tabs`); Tab landing on one of those sets
     /// `focused_node` the same as any other stop, but doesn't touch this
-    /// separate text-editing singleton. Returns `true` if anything
-    /// changed — the caller's signal to
-    /// rebuild + redraw; `false` only when nothing in the current frame
-    /// is focusable at all. Tab landing back on the same node (the
-    /// single-focusable-entry wrap-around case) still returns `true` when
-    /// that re-scrolls the node into view (#388 review follow-up), and
-    /// `false` only when even that is a no-op.
+    /// separate text-editing singleton. Returns `true` when the caller
+    /// should rebuild and redraw. Even if focus wraps to the same stop,
+    /// scrolling it into view or a callback editing the tree during a
+    /// windowed probe can change the frame and its hit targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn apply_tab_press(&mut self, shift: bool) -> bool {
         self.menubars.cancel_press();
@@ -4130,36 +4128,29 @@ impl WgpuApp {
         // target) has already moved elsewhere.
         self.key_pressed_button = None;
         let armed_changed = self.update_armed_node();
-        let order = self.focus_order();
-        let new_focus = if let Some(id) = self.windowed_tab_focus(&order, shift) {
-            id
-        } else {
-            if order.is_empty() {
-                return armed_changed;
+        let previous = self.focused_node;
+        let (target, edited) = self.tab_target(shift);
+        let changed = match target {
+            Some(id) => {
+                let changed = self.focus_tab_stop(id);
+                self.sync_native_text_field_ime();
+                changed
             }
-            let len = order.len();
-            let current = self
-                .focused_node
-                .and_then(|id| order.iter().position(|&candidate| candidate == id));
-            let next = match current {
-                None => {
-                    if shift {
-                        len - 1
-                    } else {
-                        0
-                    }
-                }
-                Some(index) => {
-                    if shift {
-                        (index + len - 1) % len
-                    } else {
-                        (index + 1) % len
-                    }
-                }
-            };
-            order[next]
+            None => self.clear_tab_focus(),
         };
-        self.focus_tab_stop(new_focus) || armed_changed
+        changed || previous != self.focused_node || armed_changed || edited
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clear_tab_focus(&mut self) -> bool {
+        let focused = self.focused_node.is_some();
+        self.set_focused_node(None);
+        let blurred = self.handle_text_field_focus_click(None);
+        self.sync_native_text_field_ime();
+        if focused || blurred {
+            self.invalidate_focus_paint();
+        }
+        focused || blurred
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -4187,6 +4178,12 @@ impl WgpuApp {
             // `new_focus` used to sit rather than where it actually
             // ends up once the list collapses.
             self.rebuild_scene_from_tree();
+            // Closing a control can itself run callbacks or retire rows.
+            // Don't start another traversal if this last stop disappeared.
+            if self.focused_node != Some(new_focus) || !self.focus_order().contains(&new_focus) {
+                self.clear_tab_focus();
+                return true;
+            }
         }
         // #388 review follow-up: `new_focus` may be a real, focusable node
         // that `focus_order` found in `self.layouts`, but which currently
@@ -9112,6 +9109,47 @@ mod tests {
             PointerCursor::Default,
             "leaving the window must reset the cursor even mid-hover"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn empty_focus_visits_only_enabled_actions_in_reading_order() {
+        use mikui_core::components::{Button, Empty, Mikui as CoreMikui, Text};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let calls = Rc::new(Cell::new(0));
+        let pressed = Rc::clone(&calls);
+        let core = CoreMikui::new().child(
+            Empty::new("No files")
+                .icon("+")
+                .description("Add a file")
+                .content(Text::new("Local folder"))
+                .action(Button::new("New").on_press(move || pressed.set(pressed.get() + 1)))
+                .action(Button::new("Move").disabled(true).on_press(|| panic!()))
+                .action(Button::new("Import").on_press(|| {})),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 2);
+        {
+            let core = app.core().unwrap().borrow();
+            for (&id, label) in order.iter().zip(["New", "Import"]) {
+                assert!(
+                    matches!(&core.tree().get(id).unwrap().kind, NodeKind::Button(b) if b.label == label)
+                );
+            }
+        }
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[0]));
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert!(app.handle_activation_key(enter, "Enter", true, false));
+        assert!(app.handle_activation_key(enter, "Enter", false, false));
+        assert_eq!(calls.get(), 1);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[1]));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(order[0]));
     }
 
     /// #388: [`WgpuApp::focus_order`] must include only enabled, actionable
