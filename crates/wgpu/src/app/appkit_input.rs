@@ -49,6 +49,7 @@ impl WgpuApp {
                 }
                 self.shift_held = previous;
             }
+            _ if self.apply_chart_key(key) => {}
             _ => {
                 self.route_activation_key(key, true, repeat, false);
             }

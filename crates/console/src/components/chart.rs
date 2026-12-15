@@ -28,8 +28,7 @@ pub(super) fn series_row(chart: &ChartModel, column: usize, width: usize) -> Str
             .saturating_sub(count / 2)
             .min(series.values.len() - count);
         label.push(' ');
-        for i in start..start + count {
-            let v = series.values[i];
+        for (i, &v) in series.values.iter().enumerate().skip(start).take(count) {
             let h = ((chart.data.y(v) - chart.data.y(0.)).abs() * 8.).round() as usize;
             let block = if v < 0. {
                 [' ', '▔', '▔', '▀', '▀', '▀', '▀', '█', '█'][h]
@@ -75,6 +74,7 @@ mod tests {
                 assert!(text.contains("-3"), "{text}");
             }
         }
+        assert_eq!(series_row(&chart, 0, 10), "Mar -3 [▀]");
         let text = series_row(&chart, 0, 40);
         assert!(text.starts_with("Visitors March -3 ") && text.ends_with(']'));
     }

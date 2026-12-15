@@ -163,6 +163,9 @@ pub(super) fn render(
     let plot = plot(doc, &chart)?;
     root.append_child(&plot)?;
     let ticks = doc.create_element("div")?;
+    // SVG x coordinates and hit bands follow source order even inside RTL.
+    // Isolate only the axis, leaving the surrounding text in its own scope.
+    ticks.set_attribute("dir", "ltr")?;
     ticks.set_attribute("aria-hidden", "true")?;
     ticks.set_attribute(
         "style",

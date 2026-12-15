@@ -2439,6 +2439,7 @@ impl WgpuApp {
             AppKitInput::PointerMoved { .. } => {
                 self.update_scroll_thumb_drag(cursor);
                 self.update_hovered_node();
+                self.update_chart_hover();
             }
             AppKitInput::PointerButton { pressed: true, .. } => {
                 self.handle_mouse_press(cursor, std::time::Instant::now());
@@ -4844,6 +4845,29 @@ impl WgpuApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn apply_chart_key(&mut self, key: PhysicalKey) -> bool {
+        use mikui_core::headless::ChartSelection;
+        let step = match key {
+            PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => ChartSelection::Next,
+            PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => ChartSelection::Previous,
+            PhysicalKey::Code(KeyCode::Home) => ChartSelection::First,
+            PhysicalKey::Code(KeyCode::End) => ChartSelection::Last,
+            _ => return false,
+        };
+        let (Some(core), Some(focused)) = (&self.core, self.focused_node) else {
+            return false;
+        };
+        // select validates the focused source, including its type and data.
+        if mikui_core::components::chart::select(core.borrow_mut().tree_mut(), focused, step)
+            .is_none()
+        {
+            return false;
+        }
+        self.scroll_into_view(focused);
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn update_chart_hover(&self) -> bool {
         if self.slider_drag.is_some()
             || self.scroll_drag.is_some()
@@ -5109,23 +5133,7 @@ impl WgpuApp {
                 }
                 _ => return false,
             },
-            "chart" => {
-                use mikui_core::headless::ChartSelection;
-                let step = match physical_key {
-                    PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
-                        ChartSelection::Next
-                    }
-                    PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => {
-                        ChartSelection::Previous
-                    }
-                    PhysicalKey::Code(KeyCode::Home) => ChartSelection::First,
-                    PhysicalKey::Code(KeyCode::End) => ChartSelection::Last,
-                    _ => return false,
-                };
-                mikui_core::components::chart::select(core.borrow_mut().tree_mut(), focused, step);
-                self.scroll_into_view(focused);
-                None
-            }
+            "chart" => return self.apply_chart_key(physical_key),
             "radio_group" => match physical_key {
                 PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
                     mikui_core::components::radio_group::select_next(

@@ -1758,7 +1758,13 @@ Hover or click a category band or use arrow keys while focused. Home and
 End reach the first and last months. The readout stays in the card and
 retains the selection. The adjacent `Chart::table` provides the values in
 reading order. Curves use sampled segments clipped to the plot. Only the
-original data points drive selection, readouts and table rows.
+original data points drive selection, readouts and table rows. In an RTL
+scope the horizontal axis keeps the same source order as the plot.
+
+On macOS, set `MIKUI_APPKIT=1` for the owned window. Each visible chart
+exposes a named, focusable group with the selected category and series
+values. Set accessibility focus or Tab to the group, then use the same
+navigation keys. Hover updates the readout without moving focus.
 
 Console shows the same four datasets as sparklines with one exact readout
 per series. The selected Visitors value determines its row color. Page

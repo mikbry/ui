@@ -113,4 +113,45 @@ export async function checkChart({ evaluate, send, origin }) {
         dot.cx.baseVal.value === feb.x && dot.cy.baseVal.value === feb.y;
     })`), 'active marker follows the authored sample on the interpolated curve');
   }
+
+  // Exercise inherited direction inside the actual DirectionProvider, leaving
+  // the document and the rest of the catalogue in their original direction.
+  await size(900);
+  assert.deepEqual(await evaluate(`(() => {
+    const rtl = [...document.querySelectorAll('#app [dir=rtl]')].find(el => el.textContent.includes('طلب 2048'));
+    rtl.append(document.querySelector('#chart-example'));
+    const chart = charts[1];
+    const svg = chart.querySelector('svg');
+    svg.scrollIntoView({ block: 'center', behavior: 'instant' });
+    window.clicks = [];
+    chart.addEventListener('click', e => clicks.push([e.isTrusted, readout(1)]), true);
+    return [getComputedStyle(document.documentElement).direction, getComputedStyle(chart).direction,
+      getComputedStyle(chart.querySelector('output')).direction];
+  })()`), ['ltr', 'rtl', 'rtl']);
+  for (const i of [2, 5, 0]) {
+    const label = months[i].slice(0, 3);
+    const target = await evaluate(`(() => {
+      const svg = charts[1].querySelector('svg');
+      const tick = [...svg.nextElementSibling.children].find(el => el.textContent === '${label}');
+      const bounds = tick.getBoundingClientRect();
+      const bar = svg.querySelectorAll('g rect')[${i}].getBoundingClientRect();
+      return { x: bounds.left + bounds.width / 2, barX: bar.left + bar.width / 2,
+        y: bar.top + bar.height / 2 };
+    })()`);
+    assert(Math.abs(target.x - target.barX) < 1, label + ' centered on its bar');
+    const before = await evaluate('readout(1)');
+    const expected = months[i] + '  Visitors ' + visitors[i];
+    assert.notEqual(before, expected);
+    // No mouseMoved. The trusted click itself must change selection.
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, x: target.x, y: target.y, button: 'left', clickCount: 1 });
+    }
+    assert.deepEqual(await evaluate('clicks.pop()'), [true, before]);
+    assert.equal(await evaluate('readout(1)'), expected);
+    assert.equal(await evaluate('charts[1].dataset.selected'), String(i));
+    assert(await evaluate('document.activeElement === charts[1]'));
+    console.log('Scoped RTL trusted click', label, target, before, '->', expected);
+  }
+  await key('ArrowRight');
+  assert.equal(await evaluate('readout(1)'), 'February  Visitors 205');
 }
