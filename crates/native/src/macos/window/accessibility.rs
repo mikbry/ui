@@ -26,6 +26,7 @@ extern "C" {
     static NSAccessibilityTextFieldRole: Id;
     static NSAccessibilityProgressIndicatorRole: Id;
     static NSAccessibilitySliderRole: Id;
+    static NSAccessibilityFocusedAttribute: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -450,20 +451,29 @@ unsafe extern "C" fn set_focused(object: Id, _: Sel, focused: ObjcBool) {
 unsafe extern "C" fn is_focused(object: Id, _: Sel) -> ObjcBool {
     to_objc_bool(with_element(object, |_, state, id| state.focus == Some(id)))
 }
+// AppKit can report AXFocused as writable on a press-only element even
+// when isAccessibilitySelectorAllowed: rejects setAccessibilityFocused:.
+// The only attribute write handled by the owner is a focus request.
+unsafe extern "C" fn settable(object: Id, _: Sel, attribute: Id) -> ObjcBool {
+    to_objc_bool(
+        from_objc_bool(send1(
+            attribute,
+            sel("isEqualToString:"),
+            NSAccessibilityFocusedAttribute,
+        )) && with_element(object, |_, state, id| {
+            supports(state, id, AccessibilityAction::Focus)
+        }),
+    )
+}
 unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     let action = if selector == sel_registerName(c"setAccessibilityFocused:".as_ptr()) {
         AccessibilityAction::Focus
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
-    } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr())
-        || selector == sel_registerName(c"setAccessibilityMinValue:".as_ptr())
-        || selector == sel_registerName(c"setAccessibilityMaxValue:".as_ptr())
-    {
-        // Only publication may change a cached control value.
-        return to_objc_bool(with_element(object, |_, state, id| {
-            !state.values.contains_key(&id)
-        }));
     } else if [
+        c"setAccessibilityValue:",
+        c"setAccessibilityMinValue:",
+        c"setAccessibilityMaxValue:",
         c"setAccessibilitySelectedText:",
         c"setAccessibilitySelectedTextRange:",
         c"setAccessibilitySelectedTextRanges:",
@@ -472,13 +482,9 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     .iter()
     .any(|name| selector == sel_registerName(name.as_ptr()))
     {
-        // The editor only routes focus. Leave other controls unchanged.
-        return to_objc_bool(with_element(object, |_, state, id| {
-            !matches!(
-                state.values.get(&id),
-                Some(AccessibilityValue::TextField(_) | AccessibilityValue::Combobox)
-            )
-        }));
+        // Only publication writes cached values. Even an ordinary button or
+        // static label inherits these setters from NSAccessibilityElement.
+        return to_objc_bool(false);
     } else {
         return to_objc_bool(true);
     };
@@ -503,10 +509,19 @@ fn element_class() -> Id {
         let (get, set, allow) = (c"B16@0:8", c"v20@0:8B16", c"B24@0:8:16");
         #[cfg(target_arch = "x86_64")]
         let (get, set, allow) = (c"c16@0:8", c"v20@0:8c16", c"c24@0:8:16");
+        #[cfg(target_arch = "aarch64")]
+        let attribute = c"B24@0:8@16";
+        #[cfg(target_arch = "x86_64")]
+        let attribute = c"c24@0:8@16";
         for (selector, imp, encoding) in [
             ("accessibilityPerformPress", press as *const _, get),
             ("setAccessibilityFocused:", set_focused as *const _, set),
             ("isAccessibilityFocused", is_focused as *const _, get),
+            (
+                "accessibilityIsAttributeSettable:",
+                settable as *const _,
+                attribute,
+            ),
             (
                 "isAccessibilitySelectorAllowed:",
                 allowed as *const _,
