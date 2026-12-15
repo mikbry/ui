@@ -2436,6 +2436,7 @@ impl WgpuApp {
         match input {
             AppKitInput::PointerMoved { .. } => {
                 self.update_scroll_thumb_drag(cursor);
+                self.update_slider_drag(cursor);
                 self.update_hovered_node();
             }
             AppKitInput::PointerButton { pressed: true, .. } => {

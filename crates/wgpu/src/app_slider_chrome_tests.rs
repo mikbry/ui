@@ -431,6 +431,35 @@ fn combobox_popup_owns_presses_over_a_slider_until_dismissed() {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+fn appkit_adjusts_only_the_focused_slider_on_key_down() {
+    use winit::keyboard::KeyCode::*;
+
+    let core = Mikui::new()
+        .child(Slider::new().max(100.0).step(1.0).value(60.0))
+        .child(Slider::new().disabled(true))
+        .child(mikui_core::components::TextField::new("next"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    app.appkit_key(Tab.into(), true, false, false);
+    let id = app.focused_node().unwrap();
+    for (key, value) in [
+        (ArrowRight, 61.0),
+        (PageUp, 71.0),
+        (End, 100.0),
+        (Home, 0.0),
+    ] {
+        app.appkit_key(key.into(), true, false, false);
+        app.appkit_key(key.into(), false, false, false);
+        assert_eq!(slider_props(&app, id)["value"], value);
+    }
+    app.appkit_key(Tab.into(), true, false, false);
+    assert!(app.text_field_ime_target().is_some());
+    app.appkit_key(ArrowRight.into(), true, false, false);
+    assert_eq!(slider_props(&app, id)["value"], 0.0);
+}
+
+#[test]
 fn slider_navigation_consumes_repeats_and_endpoints_without_activating_or_scrolling() {
     use mikui_core::components::{ScrollArea, TextField};
     use winit::keyboard::{KeyCode::*, PhysicalKey::Code};

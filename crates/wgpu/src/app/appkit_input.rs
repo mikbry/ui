@@ -50,7 +50,9 @@ impl WgpuApp {
                 self.shift_held = previous;
             }
             _ => {
-                self.route_activation_key(key, true, repeat, false);
+                if !self.apply_slider_key(key) {
+                    self.route_activation_key(key, true, repeat, false);
+                }
             }
         }
     }
