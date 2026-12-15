@@ -1,8 +1,8 @@
 //! SFNT provider for TrueType and static OpenType CFF outlines.
 //!
-//! The SFNT container, metrics, style metadata, kerning, and TrueType
-//! outlines are decoded here. Skrifa decodes static CFF outlines and
-//! their Unicode maps. Both sources feed the same quadratic outline API.
+//! The SFNT container, metrics, style metadata, kerning, TrueType outlines,
+//! static CFF outlines and Unicode maps are all decoded here. Both outline
+//! sources feed the same quadratic outline API.
 //!
 //! ## Deliberately narrow runtime scope
 //!
@@ -25,7 +25,8 @@
 //!   unreadable — never a hard parse failure,
 //! - horizontal pair kerning from the `GPOS` `kern` feature, with the legacy
 //!   `kern` table's version-0 format-0 horizontal subtables as a fallback,
-//! - static `CFF ` Type 2 outlines, converted to quadratics, and Unicode
+//! - static `CFF ` Type 2 outlines (name- or CID-keyed, with subroutines,
+//!   FDSelect and `FontMatrix`), converted to quadratics, and Unicode
 //!   character mapping via `cmap` format 4 or 12 for these faces,
 //! - advances and simple-or-composite quadratic outlines, y-up in font units.
 //!
@@ -54,6 +55,7 @@ use crate::canonical::{Affine2Fixed, Fixed16_16};
 use crate::outline::{GlyphOutline, OutlineBounds, OutlineCommand};
 
 mod cff;
+mod cmap;
 mod gpos;
 
 /// Typed failure modes of the narrow SFNT decoder.
@@ -161,7 +163,7 @@ const MAX_COMPOSITE_DEPTH: u8 = 8;
 const MAX_COMPOSITE_COMPONENTS: u32 = 64;
 
 /// Offset + length of one table within the blob, validated in bounds.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TableRecord {
     offset: usize,
     length: usize,
@@ -331,7 +333,8 @@ impl SfntFace {
                 glyf,
             }
         } else {
-            OutlineSource::Cff(cff::CffSource::parse(&bytes, index)?)
+            let cff = find(b"CFF ").ok_or(SfntError::MissingTable("CFF "))?;
+            OutlineSource::Cff(cff::CffSource::parse(&bytes, cff, cmap)?)
         };
         let family_name = find(b"name").and_then(|name| Self::read_family_name(&bytes, name).ok());
         let (weight_class, italic) = find(b"OS/2")
@@ -742,43 +745,9 @@ impl SfntFace {
         glyph.filter(|&g| g != 0)
     }
 
-    /// Format-4 segment search. Layout mirrors the Apple/Microsoft spec:
-    /// `segCountX2` (6), then `endCode[]`, a reserved pad, `startCode[]`,
-    /// `idDelta[]`, and `idRangeOffset[]`.
+    /// Format-4 segment search; see [`cmap::format4_lookup`].
     fn cmap_format4_lookup(&self, table: TableRecord, cp: u16) -> Option<u16> {
-        let data = &self.data;
-        let base = table.offset;
-        let seg_count = read_u16(data, base + 6).ok()? as usize / 2;
-        let end_codes = base + 14;
-        let start_codes = end_codes + seg_count * 2 + 2;
-        let id_deltas = start_codes + seg_count * 2;
-        let id_range_offsets = id_deltas + seg_count * 2;
-
-        for seg in 0..seg_count {
-            let end = read_u16(data, end_codes + seg * 2).ok()?;
-            if cp > end {
-                continue;
-            }
-            let start = read_u16(data, start_codes + seg * 2).ok()?;
-            if cp < start {
-                return None; // Segments are sorted; a gap means unmapped.
-            }
-            let delta = read_u16(data, id_deltas + seg * 2).ok()?;
-            let range_offset_addr = id_range_offsets + seg * 2;
-            let range_offset = read_u16(data, range_offset_addr).ok()?;
-            if range_offset == 0 {
-                return Some(((cp as u32 + delta as u32) & 0xFFFF) as u16);
-            }
-            // Indirect: index into the glyph-id array that trails the
-            // idRangeOffset table.
-            let glyph_addr = range_offset_addr + range_offset as usize + (cp - start) as usize * 2;
-            let glyph = read_u16(data, glyph_addr).ok()?;
-            if glyph == 0 {
-                return Some(0);
-            }
-            return Some(((glyph as u32 + delta as u32) & 0xFFFF) as u16);
-        }
-        None
+        cmap::format4_lookup(&self.data, table.offset, cp)
     }
 
     /// Horizontal advance width of `glyph_id`, in font units. Per the `hmtx`
