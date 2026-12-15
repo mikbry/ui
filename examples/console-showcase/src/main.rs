@@ -1,5 +1,6 @@
 mod combobox;
 mod data_table;
+mod input_group;
 mod item;
 mod kbd;
 mod navigation_menu;
@@ -56,6 +57,7 @@ fn main() -> std::io::Result<()> {
                     console
                 );
             }
+            "--input-group" => return input_group::run(),
             "--item" => return item::run(),
             "--kbd" => return kbd::run(),
             "--navigation-menu" => return navigation_menu::run(),
