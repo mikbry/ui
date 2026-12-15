@@ -71,6 +71,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fixed_item_media_and_half_step_gap_drive_wrapping() {
+        use mikui_runtime::{ImageFit, ImageSource, TextureHandle};
+        let mut tree = AppTree::new();
+        let row = tree
+            .push_view(tree.root(), "flex flex-wrap gap-2.5")
+            .unwrap();
+        let media = tree
+            .push_image(
+                row,
+                ImageSource::Texture(TextureHandle(1)),
+                ImageFit::Cover,
+                128,
+                64,
+                "w-10 h-10",
+            )
+            .unwrap();
+        let title = tree.push_text(row, "Text", TextVariant::Body, "").unwrap();
+        let measure = FakeMeasure::new();
+        let layout = compute_layout(&tree, Size::new(82., 120.), &measure);
+        assert_eq!(layout.get(media).unwrap().size, Size::new(40., 40.));
+        assert_eq!(layout.get(title).unwrap().origin.x, 50.);
+        let narrow = compute_layout(&tree, Size::new(81., 120.), &measure);
+        assert_eq!(narrow.get(title).unwrap().origin.y, 50.);
+        tree.set_class(row, "flex gap-2.5 gap-2").unwrap();
+        let layout = compute_layout(&tree, Size::new(82., 120.), &measure);
+        assert_eq!(layout.get(title).unwrap().origin.x, 48.);
+    }
+
+    #[test]
     fn issue_275_flex_measures_only_the_window_at_thousands_or_millions_of_rows() {
         use std::{cell::Cell, collections::HashMap, num::NonZeroU32, rc::Rc};
 
