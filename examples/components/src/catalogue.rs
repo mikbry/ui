@@ -141,6 +141,7 @@ static GROUPS: &[Group] = &[
             },
             recipe!("progress", "Progress", progress),
             recipe!("skeleton", "Skeleton", skeletons),
+            recipe!("spinner", "Spinner", spinners),
             Entry {
                 id: "toast",
                 label: "Toast",
@@ -725,6 +726,70 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn short_window_switches_between_progress_and_spinner() {
+        use mikui_runtime::{access_semantics, AccessRole};
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        app.set_surface_size(900, 240, 1.0);
+        catalogue
+            .select(&mut app, find("progress").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let sidebar = app.scroll_area_ids()[0];
+        assert!(app.scroll_area_by(sidebar, 10_000.0));
+
+        for (id, role, names) in [
+            (
+                "spinner",
+                AccessRole::Status,
+                &["Loading", "Saving changes"][..],
+            ),
+            (
+                "progress",
+                AccessRole::ProgressBar,
+                &["Upload", "Processing", "Download"][..],
+            ),
+        ] {
+            let button = catalogue
+                .navigation
+                .iter()
+                .find(|(entry, _)| entry.id == id)
+                .unwrap()
+                .1;
+            let hits = app.hit_test_entries();
+            let rect = hits.iter().find(|hit| hit.node == button).unwrap().rect;
+            let hit = hit_test(hits, rect.center()).unwrap();
+            let core = Rc::clone(app.core().unwrap());
+            core.borrow().tree().actions().fire(hit.action.unwrap());
+            let Event::Select(next) = selection.take().unwrap() else {
+                panic!("expected selection")
+            };
+            assert_eq!(next.id, id);
+            assert!(catalogue.select(&mut app, next).unwrap());
+            assert!(app.update_frame());
+
+            let statuses: HashSet<_> = core
+                .borrow()
+                .tree()
+                .nodes()
+                .map(access_semantics)
+                .filter(|s| matches!(s.role, AccessRole::Status | AccessRole::ProgressBar))
+                .map(|s| {
+                    assert_eq!(s.role, role);
+                    assert!(!s.focusable && s.actions.is_empty());
+                    s.name.unwrap()
+                })
+                .collect();
+            assert_eq!(statuses.len(), names.len());
+            assert!(names.iter().all(|name| statuses.contains(*name)));
+        }
+        assert!(!app.update_frame());
     }
 
     #[test]

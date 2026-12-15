@@ -8,10 +8,10 @@ from menubar_pty import finish, step
 
 def empty(session):
     session.expect("GitHub")
-    session.resize(100, 48, "Empty", "No results", "Try a different search.",
+    session.resize(100, 56, "Saving changes...", "Empty", "No results", "Try a different search.",
                    "@", "No mentions", "Mentions will appear here.",
                    "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
-    session.resize(30, 48, "No projects", "Create or import a project.",
+    session.resize(30, 56, "No projects", "Create or import a project.",
                    "Personal workspace", "[ New project ]", "[ Import ]")
     # Pass the Data display launchers and skip the static Empty content.
     step(session, b"\x1b[B", "[> File]")
@@ -29,12 +29,12 @@ def empty(session):
     # At ordinary terminal height a page of static content precedes both actions.
     actions = ("[ New project ]", "[ Import ]")
     session.resize(80, 24, "[ Data Table ]", "[ Kbd ]", absent=actions)
-    step(session, b"\x1b[6~", "No results", "No projects", absent=actions)
-    step(session, b"\x1b[6~", *actions)
+    step(session, b"\x1b[6~", "Spinner", "No results", "No mentions", absent=actions)
+    step(session, b"\x1b[6~", "No projects", *actions)
     step(session, b"\x1b[5~", "No results", absent=actions)
     step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
-    # At 15 rows the actions straddle a page break.
-    session.resize(80, 15, "GitHub", absent=actions)
+    # At 17 rows the actions straddle a page break.
+    session.resize(80, 17, "GitHub", absent=actions)
     step(session, b"\x1b[6~", "[ Kbd ]", absent=actions)
     step(session, b"\x1b[6~", "No results", absent=actions)
     step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
