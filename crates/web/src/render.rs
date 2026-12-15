@@ -1674,7 +1674,7 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
                     }
                 }
             }
-            sync_field_messages(&element, invalid)?;
+            sync_field_messages(element, invalid)?;
             "field"
         }
         FieldSlot::Content => "field-content",
