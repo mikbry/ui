@@ -225,9 +225,18 @@ func blurAndRestore(_ handle: AXUIElement) {
     require(AXUIElementSetAttributeValue(app, kAXHiddenAttribute as CFString, kCFBooleanFalse) == .success,
             "unhide failed")
     eventually("still hidden") { read(app, kAXHiddenAttribute) as? Bool == false }
-    require(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success,
-            "activation failed")
-    eventually("HUD did not regain foreground") { foreground() }
+    // AXHidden can flip before the unhide animation finishes. Recheck
+    // activation on the same child before sending any further input.
+    for _ in 0..<3 {
+        if foreground() { return }
+        require(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success,
+                "activation failed")
+        for _ in 0..<15 {
+            if foreground() { return }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+    }
+    require(foreground(), "HUD did not regain foreground")
 }
 
 func callSign(_ value: String, pending: Bool = false) -> [AXUIElement] {
