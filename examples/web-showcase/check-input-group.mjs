@@ -168,6 +168,7 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   }
   await send('Emulation.setDeviceMetricsOverride', {width:1024, height:800, deviceScaleFactor:1, mobile:false});
   // An action longer than the whole group is held inside it, in LTR and RTL.
+  await send('Emulation.setDeviceMetricsOverride', {width:200, height:800, deviceScaleFactor:1, mobile:false});
   const original = await evaluate('parts[7].textContent');
   for (const dir of ['ltr', 'rtl']) {
     const fit = await evaluate(`(() => {

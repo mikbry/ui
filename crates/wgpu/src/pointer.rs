@@ -1014,10 +1014,15 @@ pub fn textarea_caret_hit_for_viewport(
     );
 
     let line_count = lines.len();
+    // A click in the padding (or past the last visible row of a short box)
+    // lands on the nearest *visible* row, never on a line that is scrolled
+    // out of the viewport.
+    let visible_height = visible_rows * line_height;
     let line_index = if line_height > 0.0 {
-        (((y - text_rect.origin.y + scroll_offset_y) / line_height)
+        (((y - text_rect.origin.y).clamp(0.0, (visible_height - 1e-3).max(0.0)) + scroll_offset_y)
+            / line_height)
             .floor()
-            .max(0.0)) as usize
+            .max(0.0) as usize
     } else {
         0
     };
@@ -2197,6 +2202,79 @@ mod tests {
         };
         assert_eq!(caret_at(390.0), 1, "24px lines: still line 0");
         assert_eq!(caret_at(1280.0), 3, "20px lines: line 1");
+    }
+
+    /// A short (`h-8`) grouped editor shows one row. A click in its padding,
+    /// below that row, must not resolve to the hidden second line, at either
+    /// line height, and a scrolled caret line stays the visible one.
+    #[test]
+    fn short_grouped_textarea_click_in_padding_stays_on_the_visible_row() {
+        use mikui_runtime::NodeKind;
+        let mut app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(
+                mikui_core::components::Textarea::new("a\nb\nc").class("h-8"),
+            ),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+            .expect("grouped textarea")
+            .id;
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 32.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let hit = |app: &mikui_core::components::Mikui, viewport: f32, dy: f32| {
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hit_tests,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                rect.origin.x + 10_000.0,
+                rect.origin.y + dy,
+                viewport,
+            )
+            .expect("click resolves")
+            .1
+        };
+        for viewport in [390.0, 1280.0] {
+            // Unfocused, first line: y=30 is padding below the one visible row.
+            assert_eq!(hit(&app, viewport, 30.0), 1, "viewport {viewport}");
+            assert_eq!(
+                hit(&app, viewport, 2.0),
+                1,
+                "top padding, viewport {viewport}"
+            );
+        }
+        // Focused with the caret on the second line: the visible row is line 1
+        // (value offsets a=0..1, b=2..3), still reachable, and the padding
+        // below it does not reach line 2.
+        if let Some(node) = app.tree_mut().get_mut(field) {
+            if let NodeKind::Custom { props, .. } = &mut node.kind {
+                props["caret"] = serde_json::json!(3);
+            }
+        }
+        app.tree_mut().focus_text_field(field);
+        for viewport in [390.0, 1280.0] {
+            assert_eq!(
+                hit(&app, viewport, 16.0),
+                3,
+                "scrolled row, viewport {viewport}"
+            );
+            assert_eq!(hit(&app, viewport, 30.0), 3, "padding, viewport {viewport}");
+        }
     }
 
     #[test]
