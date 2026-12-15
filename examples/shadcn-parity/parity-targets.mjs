@@ -591,17 +591,54 @@ export const SHOT_TARGETS = {
  * here simply loses focus, which is how the `idle` state drops the focus
  * ring of the (otherwise unrelated) button focus target.
  */
-export function isolateForShot(selector, dir = null) {
+export function isolateForShot(selector, dir = null, side = 'mikui') {
   const target = document.querySelector(selector);
   if (!target) throw new Error(`shot: selector "${selector}" matched nothing`);
   // #276: `?dir=rtl|ltr` scopes the component like the shared Direction
-  // provider (a `dir` attribute on its wrapper); the effective direction the
-  // browser resolved is published for the runner to record per pair.
+  // provider (a `dir` attribute on its wrapper).
   if (dir === 'rtl' || dir === 'ltr') target.setAttribute('dir', dir);
-  document.documentElement.dataset.shotDirection = getComputedStyle(target).direction;
   for (let node = target; node !== document.body; node = node.parentElement) {
     for (const sibling of node.parentElement.children) {
       if (sibling !== node) sibling.style.display = 'none';
     }
   }
+  // What this very page instance observes, recomputed on demand so the runner
+  // can read it after it has set the viewport and just before the screenshot
+  // of the same instance (no separate probe launch).
+  const named = (name) => document.querySelector(TARGETS.find((t) => t.name === name)[side]);
+  const rect = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+  window.__shotReport = () => {
+    const group = named('input-group-inline');
+    const editor = named('input-group-inline-control');
+    const start = rect(named('input-group-inline-addon-start'));
+    const end = rect(named('input-group-inline-addon-end'));
+    const active = document.activeElement;
+    return {
+      ready: document.documentElement.dataset.smoke === 'pass',
+      viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+      group: rect(group),
+      direction: { group: getComputedStyle(group).direction, editor: getComputedStyle(editor).direction },
+      placement: { startBeforeEnd: start.x < end.x, startX: start.x, endX: end.x },
+      focus: { withinGroup: group.contains(active) && active.matches(':focus-visible'), active: active ? active.tagName : null },
+    };
+  };
+}
+
+/**
+ * #276: which font the page actually used, not just what it declared. The
+ * fixture's Lato override comes from tokens.css (`--font-sans` with three
+ * `@font-face` files); `faces` is the document's FontFace list with its real
+ * load status, `declared` the computed family of the page body.
+ */
+export function captureFonts() {
+  const faces = [...document.fonts].map((f) => ({ family: f.family.replace(/^"|"$/g, ''), weight: f.weight, status: f.status }));
+  return {
+    declared: getComputedStyle(document.body).fontFamily,
+    override: getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() || null,
+    latoChecks: { regular: document.fonts.check('400 14px Lato'), medium: document.fonts.check('500 14px Lato'), bold: document.fonts.check('700 14px Lato') },
+    faces,
+  };
 }

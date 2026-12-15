@@ -398,36 +398,6 @@ test('buildCandidate distinguishes committed production source from a dirty over
   assert.equal(clean.bundle.digest, 'b1');
 });
 
-const manifestFor = (candidate, shaOf = 'aa') => ({
-  candidate,
-  pairs: [{ shadcn: 'a.png', mikui: 'b.png', sha256: { shadcn: shaOf, mikui: shaOf } }],
-});
-
-test('verifyCaptureManifest rejects stale, tampered, missing and unprovenanced captures', () => {
-  const current = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
-  const good = manifestFor(current);
-  const same = { digestOf: () => 'aa', current };
-  assert.deepEqual(verifyCaptureManifest(good, same), { ok: true, evidence: 'current', problems: [] });
-
-  // A manifest from an older build, checked against the new build.
-  const newer = buildCandidate({ source: src('s9'), bundle: bun('b9'), stamp: stampOf('s9', 'b9') });
-  const old = verifyCaptureManifest(good, { digestOf: () => 'aa', current: newer });
-  assert.equal(old.ok, false);
-  assert.equal(old.evidence, 'stale');
-
-  // A manifest that already recorded a stale build.
-  const staleCandidate = buildCandidate({ source: src('s2'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
-  assert.equal(verifyCaptureManifest(manifestFor(staleCandidate), { digestOf: () => 'aa' }).evidence, 'stale');
-
-  // PNG swapped or deleted after capture.
-  assert.match(verifyCaptureManifest(good, { digestOf: () => 'bb', current }).problems[0], /contents changed/);
-  assert.match(verifyCaptureManifest(good, { digestOf: () => null, current }).problems[0], /file missing/);
-
-  // The earlier, unprovenanced manifest format.
-  const legacy = verifyCaptureManifest({ pairs: [] }, { digestOf: () => null });
-  assert.deepEqual([legacy.ok, legacy.evidence], [false, 'unverified']);
-});
-
 test('result and capture manifests carry the candidate block', () => {
   const candidate = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
   const m = buildCaptureManifest({
@@ -440,48 +410,103 @@ test('result and capture manifests carry the candidate block', () => {
   assert.deepEqual(m.pairs[0].sha256, { shadcn: 'x', mikui: 'y' });
 });
 
-// #276: fresh verification result and stored-result reuse.
-import { buildVerificationResult, stillCurrent } from './compare-lib.mjs';
 
-const mkManifest = (candidate) => ({
-  component: 'input-group',
-  candidate,
-  pairs: [{ shadcn: 'a.png', mikui: 'b.png', sha256: { shadcn: 'aa', mikui: 'bb' } }],
+// #276: valid capture manifests, same-page observation, and fresh verification.
+import { validateCaptureManifest, checkShotReport, buildVerificationResult, stillCurrent, fontBlock } from './compare-lib.mjs';
+
+const H = (c) => c.repeat(64);
+const okReport = (over = {}) => ({
+  ready: true,
+  viewport: { width: 1280, height: 420, dpr: 1 },
+  group: { x: 24, y: 48, width: 320, height: 36 },
+  direction: { group: 'ltr', editor: 'ltr' },
+  placement: { startBeforeEnd: true },
+  focus: { withinGroup: false },
+  ...over,
 });
+const goodPair = (over = {}) => ({
+  theme: 'light', viewport: { name: 'desktop', width: 1280, height: 420, scale: 1 }, state: 'idle', direction: 'ltr', groupWidth: null,
+  shadcn: 'a.png', mikui: 'b.png', sha256: { shadcn: H('a'), mikui: H('b') },
+  observed: { shadcn: okReport(), mikui: okReport() }, ...over,
+});
+const mkManifest = (candidate, pairs = [goodPair()]) => ({ schema: 'mikui-parity-captures/1', component: 'input-group', candidate, pairs });
 const disk = (over = {}) => {
-  const m = { 'a.png': 'aa', 'b.png': 'bb', ...over };
-  return (f) => m[f] ?? null;
+  const m = { 'a.png': H('a'), 'b.png': H('b'), ...over };
+  return (f) => (f in m ? m[f] : null);
 };
 const cand = (s, b) => buildCandidate({ source: src(s), bundle: bun(b), stamp: stampOf(s, b) });
-const verify = (manifest, digestOf, current) =>
-  buildVerificationResult({ manifest, manifestSha256: 'm', digestOf, current, verifiedAt: 't' });
+const verify = (manifest, digestOf, current, extra = {}) =>
+  buildVerificationResult({ manifest, manifestSha256: 'm', digestOf, current, verifiedAt: 't', ...extra });
 
-test('verification: matching manifest, PNGs, source and bundle is verified', () => {
+test('validateCaptureManifest rejects the wrong schema, empty or missing pairs and path-like names', () => {
+  const c = cand('s1', 'b1');
+  assert.deepEqual(validateCaptureManifest(mkManifest(c)), []);
+  assert.equal(validateCaptureManifest({ ...mkManifest(c), schema: 'x' })[0].code, 'invalid-manifest');
+  assert.equal(validateCaptureManifest(mkManifest(c, []))[0].code, 'empty-capture-set');
+  assert.equal(validateCaptureManifest({ schema: 'mikui-parity-captures/1', component: 'input-group' })[0].code, 'invalid-manifest');
+  assert.ok(validateCaptureManifest(mkManifest(c, [goodPair({ mikui: '../evil.png' })])).some((p) => /plain .png/.test(p.detail)));
+  assert.ok(validateCaptureManifest(mkManifest(c, [goodPair(), goodPair()])).some((p) => /repeats/.test(p.detail)));
+  assert.ok(validateCaptureManifest(mkManifest(c, [goodPair({ sha256: { shadcn: 'x', mikui: H('b') } })])).some((p) => /sha256/.test(p.detail)));
+  assert.equal(validateCaptureManifest(mkManifest(c, [goodPair({ observed: undefined })]))[0].code, 'no-observation');
+});
+
+test('checkShotReport enforces readiness, viewport, group width, direction, placement and focus', () => {
+  const pair = { direction: 'ltr', state: 'idle', viewport: { width: 1280 }, groupWidth: null };
+  assert.deepEqual(checkShotReport(okReport(), pair), []);
+  assert.match(checkShotReport(okReport({ ready: false }), pair)[0], /self-check/);
+  assert.match(checkShotReport(okReport({ viewport: { width: 1000 } }), pair).join(), /viewport width/);
+  assert.match(checkShotReport(okReport(), { ...pair, groupWidth: 160 }).join(), /group width/);
+  assert.match(checkShotReport(okReport({ direction: { group: 'rtl', editor: 'rtl' } }), pair).join(), /direction/);
+  const rtl = { ...pair, direction: 'rtl' };
+  assert.match(checkShotReport(okReport({ direction: { group: 'rtl', editor: 'rtl' } }), rtl).join(), /start addon/);
+  assert.deepEqual(checkShotReport(okReport({ direction: { group: 'rtl', editor: 'rtl' }, placement: { startBeforeEnd: false } }), rtl), []);
+  assert.match(checkShotReport(okReport(), { ...pair, state: 'focus-visible' }).join(), /focus/);
+  assert.match(checkShotReport(null, pair)[0], /no shot report/);
+});
+
+test('verification: matching manifest, PNGs, source, bundle and observation is verified', () => {
   const c = cand('s1', 'b1');
   const r = verify(mkManifest(c), disk(), c);
   assert.equal(r.schema, 'mikui-parity-verification/1');
   assert.equal(r.status, 'verified');
   assert.deepEqual(r.problems, []);
-  assert.equal(r.checked.expectedSourceDigest, 's1');
+});
+
+test('verification: an empty capture set or invalid schema is never verified', () => {
+  const c = cand('s1', 'b1');
+  const empty = verify(mkManifest(c, []), disk(), c);
+  assert.equal(empty.status, 'unverified');
+  assert.ok(empty.problems.some((p) => p.code === 'empty-capture-set'));
+  assert.equal(verify({ ...mkManifest(c), schema: 'other' }, disk(), c).status, 'unverified');
+});
+
+test('verification: a failed per-capture observation (readiness, direction, focus) is not verified', () => {
+  const c = cand('s1', 'b1');
+  const bad = mkManifest(c, [goodPair({ observed: { shadcn: okReport({ ready: false }), mikui: okReport() } })]);
+  const r = verify(bad, disk(), c);
+  assert.equal(r.status, 'unverified');
+  assert.ok(r.problems.some((p) => p.code === 'capture-check-failed'));
+});
+
+test('verification: unlisted PNGs in the capture directory are not verified', () => {
+  const c = cand('s1', 'b1');
+  const r = verify(mkManifest(c), disk(), c, { unlisted: ['input-group-old.png'] });
+  assert.equal(r.status, 'unverified');
+  assert.ok(r.problems.some((p) => p.code === 'unlisted-file'));
 });
 
 test('verification: stale source and changed served bundle are stale, not verified', () => {
   const old = mkManifest(cand('s1', 'b1'));
-  const newSource = verify(old, disk(), cand('s2', 'b1'));
-  assert.equal(newSource.status, 'stale');
-  assert.ok(newSource.problems.some((p) => p.code === 'candidate-moved'));
-  const newBundle = verify(old, disk(), cand('s1', 'b2'));
-  assert.equal(newBundle.status, 'stale');
+  assert.equal(verify(old, disk(), cand('s2', 'b1')).status, 'stale');
+  assert.equal(verify(old, disk(), cand('s1', 'b2')).status, 'stale');
 });
 
 test('verification: tampered or missing PNG fails and names the file', () => {
   const c = cand('s1', 'b1');
-  const changed = verify(mkManifest(c), disk({ 'b.png': 'zz' }), c);
+  const changed = verify(mkManifest(c), disk({ 'b.png': H('z') }), c);
   assert.equal(changed.status, 'failed');
   assert.deepEqual(changed.problems.map((p) => [p.code, p.detail]), [['png-changed', 'b.png']]);
-  const missing = verify(mkManifest(c), disk({ 'a.png': null }), c);
-  assert.equal(missing.status, 'failed');
-  assert.equal(missing.problems[0].code, 'png-missing');
+  assert.equal(verify(mkManifest(c), disk({ 'a.png': null }), c).problems[0].code, 'png-missing');
 });
 
 test('verification: missing expected identity or provenance stays unverified', () => {
@@ -489,9 +514,7 @@ test('verification: missing expected identity or provenance stays unverified', (
   const noStamp = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: null });
   assert.equal(verify(mkManifest(c), disk(), noStamp).status, 'unverified');
   const noGit = buildCandidate({ source: { available: false }, bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
-  const r = verify(mkManifest(c), disk(), noGit);
-  assert.equal(r.status, 'unverified');
-  assert.ok(r.problems.some((p) => p.code === 'expected-identity-missing'));
+  assert.ok(verify(mkManifest(c), disk(), noGit).problems.some((p) => p.code === 'expected-identity-missing'));
   assert.equal(verify(mkManifest(c), disk(), null).status, 'unverified');
   assert.equal(verify(mkManifest(undefined), disk(), c).status, 'unverified');
   assert.equal(verify(null, disk(), c).status, 'unverified');
@@ -501,41 +524,51 @@ test('stillCurrent: a stored verified result is only current if a fresh run matc
   const c = cand('s1', 'b1');
   const stored = verify(mkManifest(c), disk(), c);
   assert.equal(stillCurrent(stored, verify(mkManifest(c), disk(), c)), true);
-  assert.equal(stillCurrent(stored, verify(mkManifest(c), disk({ 'a.png': 'zz' }), c)), false);
+  assert.equal(stillCurrent(stored, verify(mkManifest(c), disk({ 'a.png': H('z') }), c)), false);
   assert.equal(stillCurrent(stored, verify(mkManifest(c), disk(), cand('s2', 'b1'))), false);
   assert.equal(stillCurrent(stored, verify(mkManifest(c), disk(), cand('s1', 'b2'))), false);
   assert.equal(stillCurrent(stored, null), false);
-  const unverified = verify(mkManifest(c), disk(), null);
-  assert.equal(stillCurrent(unverified, unverified), false);
 });
 
-// #276: font normalization block and per-pair direction.
-import { fontBlock } from './compare-lib.mjs';
-
-test('fontBlock reports each pane computed family and only flags the Lato override as normalized', () => {
-  const reports = { k: { shadcn: { t: { fontFamily: 'ui-sans-serif, system-ui, sans-serif' } }, mikui: { t: { fontFamily: 'Lato, sans-serif' } } } };
-  const f = fontBlock(reports);
-  assert.deepEqual([f.shadcn.normalized, f.mikui.normalized], [false, true]);
-  assert.equal(f.mikui.family, 'Lato, sans-serif');
-  const none = fontBlock({});
-  assert.deepEqual([none.shadcn.family, none.shadcn.normalized], [null, null]);
+test('fontBlock records the declared override and whether the Lato faces actually loaded', () => {
+  const reports = { k: { shadcn: { t: { fontFamily: 'Lato, sans-serif' } }, mikui: { t: { fontFamily: 'ui-sans-serif, system-ui' } } } };
+  const loaded = { k: { shadcn: { override: 'Lato', faces: [{ family: 'Lato', weight: '400', status: 'loaded' }] }, mikui: { override: '', faces: [] } } };
+  const f = fontBlock(reports, loaded);
+  assert.deepEqual([f.shadcn.normalized, f.shadcn.loadStatus.loaded, f.shadcn.override.declared], [true, true, true]);
+  assert.deepEqual([f.mikui.normalized, f.mikui.loadStatus.loaded], [false, false]);
+  const notLoaded = fontBlock(reports, { k: { shadcn: { override: 'Lato', faces: [{ family: 'Lato', weight: '400', status: 'error' }] }, mikui: { faces: [] } } });
+  assert.equal(notLoaded.shadcn.normalized, false);
+  assert.equal(fontBlock(reports).shadcn.loadStatus, null);
+  assert.equal(fontBlock({}).shadcn.normalized, null);
 });
 
-test('captureJobs expands directions, names RTL files apart and manifest records effective direction per side', () => {
+test('captureJobs expands directions and names RTL files apart; manifest keeps observations per side', () => {
   const shot = { selector: '.x', focus: { idle: 'button' }, height: 420 };
   const jobs = captureJobs(shot, ['light'], [{ name: 'desktop', width: 1280 }], [160], ['ltr', 'rtl']);
-  assert.equal(jobs.length, 2);
   assert.equal(captureFileName('input-group', 'mikui', jobs[0]), 'input-group-mikui-light-desktop-idle-gw160.png');
   assert.equal(captureFileName('input-group', 'mikui', jobs[1]), 'input-group-mikui-light-desktop-idle-gw160-rtl.png');
-  const m = buildCaptureManifest({
-    component: 'input-group', jobs, reference: {}, command: 'c',
-    effectiveDirection: { 'shadcn:ltr': 'ltr', 'mikui:ltr': 'ltr', 'shadcn:rtl': 'rtl', 'mikui:rtl': 'ltr' },
-    font: { shadcn: { normalized: false } },
-  });
+  const observed = { [`mikui:${captureFileName('input-group', 'mikui', jobs[1])}`]: okReport() };
+  const m = buildCaptureManifest({ component: 'input-group', jobs, reference: {}, command: 'c', observed, font: { x: 1 } });
   const rtl = m.pairs.find((p) => p.direction === 'rtl');
-  assert.deepEqual(rtl.effectiveDirection, { shadcn: 'rtl', mikui: 'ltr' });
+  assert.equal(rtl.observed.mikui.ready, true);
+  assert.equal(rtl.observed.shadcn, null);
   assert.equal(m.compared, false);
-  assert.equal(m.font.shadcn.normalized, false);
-  // Default stays LTR-only with unchanged names.
   assert.equal(captureJobs(shot, ['light'], [{ name: 'd', width: 1 }]).length, 1);
+});
+
+test('result rows carry a unique scenario key and an aliased focus target adds no duplicate idle rows', () => {
+  const t = [
+    { name: 'a-inline', component: 'c', mikui: '.x', shadcn: '.y' },
+    { name: 'a-ring', component: 'c', mikui: '.x', shadcn: '.y', focusMode: 'ring' },
+  ];
+  const rep = (v) => ({ mikui: { 'a-inline': { color: v }, 'a-ring': { color: v } }, shadcn: { 'a-inline': { color: v }, 'a-ring': { color: v } } });
+  const res = buildResult({
+    reports: { 'light-desktop-button': rep('red'), 'light-desktop-ring': rep('red') },
+    bounds: {}, targets: t, properties: ['color'], boundsFields: [], knownGaps: {}, unverified: [], reference: {}, command: 'c',
+  });
+  const keys = res.results.map((r) => r.scenarioKey);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(res.results.filter((r) => r.target === 'a-ring').length, 1);
+  assert.equal(res.results.find((r) => r.target === 'a-ring').state, 'focus-visible');
+  assert.equal(res.scenario.groupWidth, 'default');
 });

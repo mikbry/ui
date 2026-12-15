@@ -18,11 +18,11 @@ import { existsSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, fontBlock, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, fontBlock, checkShotReport, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, sha256 } from './provenance.mjs';
 
@@ -76,8 +76,14 @@ if (verifyArg !== -1) {
   };
   const fixtureDir = resolve(fileURLToPath(import.meta.url), '..');
   const current = buildCandidate({ source: sourceIdentity(), bundle: bundleIdentity(fixtureDir), stamp: readBuildStamp(fixtureDir) });
+  // PNGs of this component sitting next to the manifest that it does not list.
+  const listed = new Set((manifest?.pairs ?? []).flatMap((p) => [p?.shadcn, p?.mikui]));
+  let unlisted = [];
+  try {
+    unlisted = readdirSync(dirOf).filter((n) => manifest?.component && n.startsWith(`${manifest.component}-`) && n.endsWith('.png') && !listed.has(n));
+  } catch { /* unreadable directory: no extra files to report */ }
   const result = buildVerificationResult({
-    manifest, manifestSha256, digestOf, current,
+    manifest, manifestSha256, digestOf, current, unlisted,
     verifiedAt: new Date().toISOString(),
     command: 'node examples/shadcn-parity/compare-computed-styles.mjs --verify <captures.json> --report <path>',
   });
@@ -109,6 +115,14 @@ for (const d of directionArgs) {
     console.error(`--direction must be ltr or rtl, got ${JSON.stringify(d)}`);
     process.exit(2);
   }
+}
+// #276: `--theme light|dark|both` limits the paired captures (default both); the
+// measured rows always cover both themes.
+const themeArgIdx = process.argv.indexOf('--theme');
+const themeArg = themeArgIdx !== -1 ? process.argv[themeArgIdx + 1] : 'both';
+if (!['light', 'dark', 'both'].includes(themeArg)) {
+  console.error(`--theme must be light, dark or both, got ${JSON.stringify(themeArg)}`);
+  process.exit(2);
 }
 const componentArg = process.argv.indexOf('--component');
 // #276: classify `--component` before the server starts or Chrome opens.
@@ -230,6 +244,7 @@ try {
 
   const reports = {};
   const bounds = {};
+  const fontReports = {};
   for (const { name: widthLabel, width } of viewports) {
     for (const theme of themes) {
       for (const focus of focusModes) {
@@ -269,6 +284,8 @@ try {
           }
           reports[key][page] = extractReport(result.stdout, name);
           bounds[key][page] = extractReport(result.stdout, name, 'bounds-report');
+          fontReports[key] ??= {};
+          fontReports[key][page] = extractReport(result.stdout, name, 'font-report');
           console.log(`captured ${name}`);
         }
       }
@@ -327,7 +344,7 @@ try {
   if (reportPath) {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
-      reports, bounds, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
+      reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
       unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED,
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
@@ -344,53 +361,66 @@ try {
       console.log(`\n--out-dir: no paired screenshots for ${componentFilter ?? 'the full matrix'} yet (supported: ${Object.keys(SHOT_TARGETS).join(', ')}); nothing written.`);
     } else {
       mkdirSync(outDir, { recursive: true });
-      const jobs = captureJobs(shotTarget, themes, viewports, groupWidths.length ? groupWidths : [null], directionArgs.length ? [...new Set(directionArgs)] : ['ltr']);
-      // Effective direction each page resolves per requested direction.
-      const effectiveDirection = {};
-      for (const dir of new Set(jobs.map((j) => j.direction))) {
-        for (const side of pages) {
-          const dump = await run(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'mikui-parity-dir-'))}`, '--virtual-time-budget=4000', ...EXTRA_CHROME_ARGS, '--dump-dom', `http://127.0.0.1:${port}/${side}.html?theme=light&focus=button&shot=${encodeURIComponent(shotTarget.selector)}&dir=${dir}`], { timeout: 30000 });
-          effectiveDirection[`${side}:${dir}`] = /data-shot-direction="(ltr|rtl)"/.exec(dump.stdout)?.[1] ?? null;
+      // No stale evidence: remove what an earlier run of this component left
+      // here before writing, so a reused directory cannot mix old and new PNGs.
+      for (const name of readdirSync(outDir)) {
+        if (name === `${componentFilter}-captures.json` || (name.startsWith(`${componentFilter}-`) && name.endsWith('.png'))) {
+          rmSync(join(outDir, name), { force: true });
         }
       }
+      const captureThemes = themeArg === 'light' || themeArg === 'dark' ? [themeArg] : themes;
+      const jobs = captureJobs(shotTarget, captureThemes, viewports, groupWidths.length ? groupWidths : [null], directionArgs.length ? [...new Set(directionArgs)] : ['ltr']);
       const digests = {};
-      for (const job of jobs) {
-        for (const side of pages) {
-          const file = join(outDir, captureFileName(componentFilter, side, job));
-          const url = `http://127.0.0.1:${port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}${job.direction && job.direction !== 'ltr' ? `&dir=${job.direction}` : ''}`;
-          const result = await withRetry(
-            async () => {
-              const dataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-shot-'));
-              try {
-                return await run(chrome, [
-                  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-                  `--user-data-dir=${dataDir}`, `--window-size=${job.width},${job.height}`,
-                  '--force-device-scale-factor=1', '--hide-scrollbars',
-                  `--screenshot=${file}`, '--virtual-time-budget=4000',
-                  ...EXTRA_CHROME_ARGS,
-                  url,
-                ], { timeout: 30000 });
-              } finally {
-                rmSync(dataDir, { recursive: true, force: true });
-              }
-            },
-            (r) => r.status !== 0 || !existsSync(file),
-            { onRetry: (r) => console.log(`retrying ${side} screenshot: chrome exited ${r.status}`) },
-          );
-          if (result.status !== 0 || !existsSync(file)) {
-            throw new Error(`${side} screenshot ${file}: chrome exited ${result.status}\n${result.stderr}`);
+      const observed = {};
+      // Each PNG comes from a real CDP Page.captureScreenshot of the very page
+      // instance whose readiness, viewport, group bounds, direction, placement
+      // and focus are read back and checked against the requested pair.
+      const cdp = await import('./measure-input-text.mjs');
+      try {
+        for (const job of jobs) {
+          for (const side of pages) {
+            const file = join(outDir, captureFileName(componentFilter, side, job));
+            const url = `http://127.0.0.1:${cdp.port}/${side}.html?theme=${job.theme}&focus=${job.focus}&shot=${encodeURIComponent(shotTarget.selector)}${job.groupWidth ? `&groupWidth=${job.groupWidth}` : ''}${job.direction && job.direction !== 'ltr' ? `&dir=${job.direction}` : ''}`;
+            const one = async () => cdp.withPage(url, async (page) => {
+              await page.send('Emulation.setDeviceMetricsOverride', { width: job.width, height: job.height, deviceScaleFactor: 1, mobile: false });
+              await cdp.evaluate(page, 'document.fonts.ready.then(() => true)', { awaitPromise: true });
+              await new Promise((r) => setTimeout(r, 150));
+              const report = await cdp.evaluate(page, 'typeof window.__shotReport === "function" ? window.__shotReport() : null');
+              if (!report) throw new Error(`${side}: the page published no shot report (self-check failed or ?shot= not applied)`);
+              const problems = checkShotReport(report, { ...job, viewport: { width: job.width, height: job.height } });
+              if (problems.length) throw new Error(`${side} ${captureFileName(componentFilter, side, job)}: ${problems.join('; ')}`);
+              const shot = await page.send('Page.captureScreenshot', { format: 'png' });
+              return { report, png: Buffer.from(shot.data, 'base64') };
+            });
+            let result;
+            try {
+              result = await withRetry(
+                async () => {
+                  try { return { ok: true, ...(await one()) }; } catch (error) { return { ok: false, error }; }
+                },
+                (r) => !r.ok && /Chrome|CDP|timed out/i.test(String(r.error?.message)),
+                { onRetry: (r) => console.log(`retrying ${side} capture: ${String(r.error?.message).split('\n')[0]}`) },
+              );
+            } catch (error) {
+              throw error;
+            }
+            if (!result.ok) throw result.error;
+            await writeFile(file, result.png);
+            digests[captureFileName(componentFilter, side, job)] = sha256(result.png);
+            observed[`${side}:${captureFileName(componentFilter, side, job)}`] = result.report;
           }
-          digests[captureFileName(componentFilter, side, job)] = sha256(readFileSync(file));
+          console.log(`captured ${componentFilter} ${job.theme}-${job.viewport}-${job.state}-${job.direction}${job.groupWidth ? `-gw${job.groupWidth}` : ''}`);
         }
-        console.log(`captured ${componentFilter} ${job.theme}-${job.viewport}-${job.state}`);
+      } finally {
+        cdp.closeServer();
       }
       const manifest = buildCaptureManifest({
         component: componentFilter,
         jobs,
         candidate,
         digests,
-        font: fontBlock(reports),
-        effectiveDirection,
+        observed,
+        font: fontBlock(reports, fontReports),
         reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: execFileSync(chrome, ['--version']).toString().trim() },
         command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${componentFilter} --out-dir <dir>`,
       });

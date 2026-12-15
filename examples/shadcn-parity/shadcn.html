@@ -248,6 +248,7 @@
   <div id="checkbox-reference"></div>
   <script type="application/json" id="computed-report"></script>
 <script type="application/json" id="bounds-report"></script>
+<script type="application/json" id="font-report"></script>
   <script type="module">
     // #406: compare-computed-styles.mjs's own query param — see mikui.html's
     // matching comment for why this is gated (and dynamically imported)
@@ -427,6 +428,8 @@
         const report = captureReport('shadcn', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
         document.getElementById('bounds-report').textContent = JSON.stringify(parityTargets.captureBounds('shadcn'));
+        await document.fonts.ready;
+        document.getElementById('font-report').textContent = JSON.stringify(parityTargets.captureFonts());
 
         // See mikui.html's matching comment: assert against the actual
         // expected recipe value, not just "changed from baseline", via an
@@ -470,7 +473,7 @@
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
       // #276: `?shot=<selector>` isolates one component for a paired screenshot.
-      if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'));
+      if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'), 'shadcn');
     } catch (error) {
       result.textContent = `FAIL: ${error.stack ?? error}`;
       document.documentElement.dataset.smoke = 'fail';

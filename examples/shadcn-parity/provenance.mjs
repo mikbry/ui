@@ -23,6 +23,23 @@ export const BUNDLE_FILES = [
   'mikui.html',
   'shadcn.html',
   'parity-targets.mjs',
+  // Served at readiness: the shadcn pane imports the checkbox reference, and
+  // both panes load these Lato faces (tokens.css @font-face).
+  'dist/checkbox-reference.js',
+  'fonts/lato/Lato-Regular.ttf',
+  'fonts/lato/Lato-Medium.ttf',
+  'fonts/lato/Lato-Bold.ttf',
+];
+
+/** Workspace inputs that change what a build produces without touching `crates/`. */
+export const WORKSPACE_FILES = [
+  'Cargo.toml',
+  'Cargo.lock',
+  'rust-toolchain.toml',
+  'examples/web-showcase/package.json',
+  'examples/web-showcase/package-lock.json',
+  'examples/shadcn-parity/reference/package.json',
+  'examples/shadcn-parity/reference/package-lock.json',
 ];
 
 export const BUILD_STAMP = 'pkg/build-stamp.json';
@@ -67,7 +84,26 @@ export function sourceIdentity(root = resolve(here, '..', '..')) {
     }
     out[name] = { tree, dirty: paths.length > 0, dirtyPaths: paths, dirtyDigest: paths.length ? h.digest('hex') : null };
   }
-  out.digest = sha256(JSON.stringify([out.production.tree, out.production.dirtyDigest, out.fixture.tree, out.fixture.dirtyDigest]));
+  // Workspace build inputs (lockfiles, toolchain, npm manifests): committed
+  // blob ids of the files that exist, plus the same dirty tracking.
+  const present = WORKSPACE_FILES.filter((file) => git(root, 'cat-file', '-e', `HEAD:${file}`) !== null || existsSync(join(root, file)));
+  const blobs = present.map((file) => `${file}=${git(root, 'rev-parse', `HEAD:${file}`) ?? 'untracked'}`);
+  const wsStatus = present.length ? git(root, 'status', '--porcelain=v1', '-uall', '--', ...present) ?? '' : '';
+  const wsPaths = wsStatus.split('\n').filter(Boolean).map((line) => line.slice(3).replace(/^.* -> /, '')).sort();
+  const wsHash = createHash('sha256');
+  for (const path of wsPaths) {
+    wsHash.update(path);
+    const file = join(root, path);
+    wsHash.update(existsSync(file) && statSync(file).isFile() ? readFileSync(file) : 'deleted');
+  }
+  out.workspace = {
+    tree: sha256(JSON.stringify(blobs)),
+    files: present,
+    dirty: wsPaths.length > 0,
+    dirtyPaths: wsPaths,
+    dirtyDigest: wsPaths.length ? wsHash.digest('hex') : null,
+  };
+  out.digest = sha256(JSON.stringify([out.production.tree, out.production.dirtyDigest, out.fixture.tree, out.fixture.dirtyDigest, out.workspace.tree, out.workspace.dirtyDigest]));
   return out;
 }
 

@@ -105,3 +105,47 @@ test('stampNativeManifest adds the candidate, a font block and per-PNG digests',
   assert.equal(out.captures[0].sha256, 'd-a.png');
   assert.equal(m.captures[0].sha256, undefined);
 });
+
+import { BUNDLE_FILES } from './provenance.mjs';
+
+test('the bundle covers the served fonts and the checkbox reference, not only wasm and css', () => {
+  for (const file of ['dist/checkbox-reference.js', 'fonts/lato/Lato-Regular.ttf', 'fonts/lato/Lato-Medium.ttf', 'fonts/lato/Lato-Bold.ttf']) {
+    assert.ok(BUNDLE_FILES.includes(file), file);
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'parity-fonts-'));
+  try {
+    mkdirSync(join(dir, 'fonts/lato'), { recursive: true });
+    writeFileSync(join(dir, 'fonts/lato/Lato-Bold.ttf'), 'one');
+    const first = bundleIdentity(dir);
+    writeFileSync(join(dir, 'fonts/lato/Lato-Bold.ttf'), 'two');
+    assert.notEqual(bundleIdentity(dir).digest, first.digest);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('workspace build inputs (Cargo.lock, toolchain, npm lockfiles) change the source identity', () => {
+  const root = mkdtempSync(join(tmpdir(), 'parity-ws-'));
+  const c = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { stdio: 'ignore' });
+  try {
+    mkdirSync(join(root, 'crates'), { recursive: true });
+    mkdirSync(join(root, 'examples/shadcn-parity'), { recursive: true });
+    writeFileSync(join(root, 'crates/a.rs'), 'a');
+    writeFileSync(join(root, 'examples/shadcn-parity/m.css'), 'b');
+    writeFileSync(join(root, 'Cargo.lock'), 'v1');
+    c('init', '-q');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'init');
+    const clean = sourceIdentity(root);
+    assert.deepEqual(clean.workspace.files, ['Cargo.lock']);
+    assert.equal(clean.workspace.dirty, false);
+    writeFileSync(join(root, 'Cargo.lock'), 'v2');
+    const dirty = sourceIdentity(root);
+    assert.equal(dirty.workspace.dirty, true);
+    assert.deepEqual(dirty.workspace.dirtyPaths, ['Cargo.lock']);
+    assert.equal(dirty.production.dirty, false);
+    assert.notEqual(dirty.digest, clean.digest);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

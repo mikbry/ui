@@ -319,11 +319,17 @@ export function stateOf(target, focusMode) {
  * `unverified`, never omitted. Raw per-combo captures stay out of this
  * file; it is a summary meant for CI artifacts and the Catalogue app.
  */
-export function buildResult({ reports, bounds, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
-  const font = fontBlock(reports);
+export function buildResult({ reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
+  const font = fontBlock(reports, fontReports);
   const rows = [];
+  // A target that selects the very same nodes as an always-present one (the
+  // focus ring on the first group) would otherwise emit identical idle rows
+  // under every focus mode; keep it only for its own focus mode.
+  const duplicateIdle = (target, focusMode) => target.focusMode !== undefined && target.focusMode !== focusMode &&
+    targets.some((o) => o !== target && o.mikui === target.mikui && o.shadcn === target.shadcn && o.focusMode === undefined);
   const push = (combo, target, property, mikui, shadcn, pass) => {
     const { theme, viewport, focusMode } = parseCombo(combo);
+    if (duplicateIdle(target, focusMode)) return;
     const key = `${target.name}/${property}`;
     rows.push({
       component: componentOf(target),
@@ -333,6 +339,8 @@ export function buildResult({ reports, bounds, targets, properties, boundsFields
       viewport,
       direction: 'ltr',
       backend: 'dom',
+      focusMode,
+      scenarioKey: `${componentOf(target)}/${target.name}/${stateOf(target, focusMode)}/${theme}/${viewport}/${focusMode}/ltr/${property}`,
       property,
       mikui,
       shadcn,
@@ -363,6 +371,9 @@ export function buildResult({ reports, bounds, targets, properties, boundsFields
     // unverified.
     candidate,
     font,
+    // The styles and bounds are measured in this one scenario only; paired
+    // screenshots at other group widths or directions have no measured rows.
+    scenario: { direction: 'ltr', groupWidth: 'default', note: 'measured rows exist only for the default-width LTR scenario' },
     summary: {
       measured: rows.length,
       pass: rows.length - gaps.length,
@@ -487,7 +498,7 @@ export function captureFileName(component, side, job) {
  * theme, viewport and state; `compared` is always false (the images are
  * captured for viewing, no pixel diff is made).
  */
-export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, font = null, effectiveDirection = {} }) {
+export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, font = null, observed = {} }) {
   return {
     schema: 'mikui-parity-captures/1',
     component,
@@ -502,11 +513,11 @@ export function buildCaptureManifest({ component, jobs, reference, command, cand
       state: job.state,
       focusMode: job.focus,
       direction: job.direction ?? 'ltr',
-      effectiveDirection: {
-        shadcn: effectiveDirection[`shadcn:${job.direction ?? 'ltr'}`] ?? null,
-        mikui: effectiveDirection[`mikui:${job.direction ?? 'ltr'}`] ?? null,
-      },
       groupWidth: job.groupWidth ?? null,
+      observed: {
+        shadcn: observed[`shadcn:${captureFileName(component, 'shadcn', job)}`] ?? null,
+        mikui: observed[`mikui:${captureFileName(component, 'mikui', job)}`] ?? null,
+      },
       backend: 'dom',
       shadcn: captureFileName(component, 'shadcn', job),
       mikui: captureFileName(component, 'mikui', job),
@@ -553,6 +564,7 @@ export function buildCandidate({ source, bundle, stamp }) {
           digest: source.digest,
           production: { tree: source.production.tree, dirty: source.production.dirty, dirtyDigest: source.production.dirtyDigest },
           fixture: { tree: source.fixture.tree, dirty: source.fixture.dirty, dirtyDigest: source.fixture.dirtyDigest, dirtyPaths: source.fixture.dirtyPaths },
+          workspace: source.workspace ? { tree: source.workspace.tree, dirty: source.workspace.dirty, dirtyDigest: source.workspace.dirtyDigest, dirtyPaths: source.workspace.dirtyPaths, files: source.workspace.files } : null,
           productionDirtyPaths: source.production.dirtyPaths,
         }
       : { available: false },
@@ -573,7 +585,7 @@ export function buildCandidate({ source, bundle, stamp }) {
  * presented as evidence for the present build.
  */
 export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
-  const problems = [];
+  const problems = validateCaptureManifest(manifest).map((p) => `${p.code}: ${p.detail}`);
   const candidate = manifest.candidate;
   if (!candidate) {
     return { ok: false, evidence: 'unverified', problems: ['manifest has no candidate provenance'] };
@@ -621,7 +633,7 @@ export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
  * The result is a snapshot: `checked` records exactly what was compared, and
  * `stillCurrent` is the only way to reuse a stored one.
  */
-export function buildVerificationResult({ manifest, manifestSha256 = null, digestOf, current, verifiedAt, command = null }) {
+export function buildVerificationResult({ manifest, manifestSha256 = null, digestOf, current, verifiedAt, command = null, unlisted = [] }) {
   const problems = [];
   const files = [];
   let status;
@@ -630,6 +642,9 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     problems.push({ code: 'manifest-unreadable', detail: 'the capture manifest could not be read' });
   } else {
     const base = verifyCaptureManifest(manifest, { digestOf, current });
+    const structural = validateCaptureManifest(manifest);
+    for (const p of structural) problems.push(p);
+    for (const file of unlisted) problems.push({ code: 'unlisted-file', detail: file });
     const candidate = manifest.candidate;
     let tampered = false;
     for (const pair of manifest.pairs ?? []) {
@@ -653,6 +668,7 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     if (candidate && candidate.evidence !== 'current') problems.push({ code: 'recorded-evidence-not-current', detail: `${candidate.evidence}: ${candidate.reason ?? ''}` });
     if (tampered) status = 'failed';
     else if (moved) status = 'stale';
+    else if (structural.length > 0 || unlisted.length > 0) status = 'unverified';
     else if (base.ok && !expectedMissing) status = 'verified';
     else status = 'unverified';
   }
@@ -697,7 +713,7 @@ export function stillCurrent(stored, fresh) {
  * so a consumer can show "pinned default" only when both panes report
  * `normalized: false`. Unmeasured sides stay null (never assumed).
  */
-export function fontBlock(reports) {
+export function fontBlock(reports, fontReports = {}) {
   const family = (side) => {
     for (const perSide of Object.values(reports)) {
       for (const props of Object.values(perSide?.[side] ?? {})) {
@@ -706,9 +722,95 @@ export function fontBlock(reports) {
     }
     return null;
   };
+  const loadInfo = (side) => {
+    for (const perSide of Object.values(fontReports)) {
+      if (perSide?.[side]) return perSide[side];
+    }
+    return null;
+  };
   const one = (side) => {
     const f = family(side);
-    return { family: f, normalized: f === null ? null : /\bLato\b/i.test(f), source: f === null ? 'not measured' : 'computed font-family of the pane' };
+    const info = loadInfo(side);
+    const lato = info ? info.faces.filter((x) => /Lato/i.test(x.family)) : null;
+    const loaded = lato === null ? null : lato.length > 0 && lato.every((x) => x.status === 'loaded');
+    const declaresLato = f === null ? null : /\bLato\b/i.test(f);
+    return {
+      family: f,
+      // The fixture's explicit Lato override is declared (computed family
+      // names Lato) AND the Lato faces actually loaded.
+      override: info ? { variable: '--font-sans', value: info.override, declared: declaresLato } : null,
+      loadStatus: info ? { loaded, faces: lato } : null,
+      normalized: declaresLato === null ? null : declaresLato && loaded === true,
+      source: f === null ? 'not measured' : 'computed font-family and document.fonts load status of the pane',
+    };
   };
   return { shadcn: one('shadcn'), mikui: one('mikui') };
+}
+
+const FILE_NAME = /^[A-Za-z0-9._-]+\.png$/;
+
+/**
+ * #276: structural validation of a `mikui-parity-captures/1` manifest. A
+ * manifest that is not this schema, has no pairs, or names paths instead of
+ * plain file names is invalid and can never verify (an empty capture set must
+ * not read as "verified").
+ */
+export function validateCaptureManifest(manifest) {
+  const problems = [];
+  const bad = (code, detail) => problems.push({ code, detail });
+  if (!manifest || typeof manifest !== 'object') return [{ code: 'invalid-manifest', detail: 'not an object' }];
+  if (manifest.schema !== 'mikui-parity-captures/1') bad('invalid-manifest', `schema is ${JSON.stringify(manifest.schema)}`);
+  if (typeof manifest.component !== 'string' || !manifest.component) bad('invalid-manifest', 'no component');
+  if (!Array.isArray(manifest.pairs)) bad('invalid-manifest', 'pairs is missing or not an array');
+  else if (manifest.pairs.length === 0) bad('empty-capture-set', 'pairs is empty');
+  else {
+    const seen = new Set();
+    manifest.pairs.forEach((pair, i) => {
+      const at = `pairs[${i}]`;
+      if (!pair || typeof pair !== 'object') return bad('invalid-manifest', `${at} is not an object`);
+      for (const side of ['shadcn', 'mikui']) {
+        if (typeof pair[side] !== 'string' || !FILE_NAME.test(pair[side])) bad('invalid-manifest', `${at}.${side} is not a plain .png file name`);
+        else if (seen.has(pair[side])) bad('invalid-manifest', `${at}.${side} repeats ${pair[side]}`);
+        else seen.add(pair[side]);
+        if (!/^[0-9a-f]{64}$/.test(pair.sha256?.[side] ?? '')) bad('invalid-manifest', `${at}.sha256.${side} is not a sha256`);
+      }
+      if (!['light', 'dark'].includes(pair.theme)) bad('invalid-manifest', `${at}.theme`);
+      if (!(pair.viewport?.width > 0 && pair.viewport?.height > 0)) bad('invalid-manifest', `${at}.viewport`);
+      if (!['ltr', 'rtl'].includes(pair.direction)) bad('invalid-manifest', `${at}.direction`);
+      if (!['idle', 'focus-visible'].includes(pair.state)) bad('invalid-manifest', `${at}.state`);
+      if (!pair.observed?.shadcn || !pair.observed?.mikui) bad('no-observation', `${at} has no same-page observation for both panes`);
+      else {
+        for (const side of ['shadcn', 'mikui']) {
+          for (const problem of checkShotReport(pair.observed[side], pair)) bad('capture-check-failed', `${at}.${side}: ${problem}`);
+        }
+      }
+    });
+  }
+  return problems;
+}
+
+/**
+ * #276: what the page itself measured in the same instance that produced the
+ * PNG (`isolateForShot`'s `shot-report`), checked against the requested pair:
+ * the page was ready, the viewport and group width are what was asked, the
+ * group and its editor resolved the requested direction, the start addon sits
+ * on the start side, and focus is where the state says. Returns problems.
+ */
+export function checkShotReport(report, pair) {
+  const problems = [];
+  if (!report || typeof report !== 'object') return ['no shot report'];
+  if (report.ready !== true) problems.push('page self-check did not pass');
+  const want = pair.direction ?? 'ltr';
+  if (report.direction?.group !== want) problems.push(`group direction ${report.direction?.group} != ${want}`);
+  if (report.direction?.editor !== want) problems.push(`editor direction ${report.direction?.editor} != ${want}`);
+  if (report.viewport?.width !== pair.viewport?.width) problems.push(`viewport width ${report.viewport?.width} != ${pair.viewport?.width}`);
+  if (pair.groupWidth && !(Math.abs((report.group?.width ?? -1) - pair.groupWidth) <= 0.5)) {
+    problems.push(`group width ${report.group?.width} != ${pair.groupWidth}`);
+  }
+  if (!(report.group?.width > 0 && report.group?.height > 0)) problems.push('group has no size');
+  if (report.placement?.startBeforeEnd === undefined) problems.push('no start/end placement observed');
+  else if (report.placement.startBeforeEnd !== (want === 'ltr')) problems.push(`start addon is not on the ${want === 'ltr' ? 'left' : 'right'}`);
+  const wantFocus = pair.state === 'focus-visible';
+  if (report.focus?.withinGroup !== wantFocus) problems.push(`focus within group is ${report.focus?.withinGroup}, state ${pair.state} expects ${wantFocus}`);
+  return problems;
 }

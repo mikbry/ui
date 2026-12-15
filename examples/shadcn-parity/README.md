@@ -905,6 +905,25 @@ the viewport. `native-provenance.mjs` stamps native manifests with the
 candidate sha, the overlay revision, production/fixture tree ids, the
 binary digest (when known), a `font` block and per-PNG digests; `evidence`
 is `baseline` only when the built production tree equals the candidate's.
+Capture evidence rules (Sol review of 4b34f4dc): each PNG is a CDP
+`Page.captureScreenshot` of the same page instance whose readiness, viewport,
+group bounds, resolved direction (group and editor), start/end placement and
+focus are read back (`pairs[].observed.<pane>`) and checked against the
+requested pair before the file is written; a mismatch aborts the capture.
+`--verify` rejects a manifest that is not `mikui-parity-captures/1`, has no
+pairs, repeats or path-names files, lacks an observation, fails one, or sits
+next to PNGs it does not list; `--out-dir` first removes this component's old
+PNGs and manifest so a reused directory cannot mix runs. The bundle digest
+covers the served Lato fonts and the checkbox reference bundle, and the source
+digest covers `Cargo.toml`, `Cargo.lock`, the toolchain file and the npm
+lockfiles. `--theme light|dark|both` limits the captures (rows always cover
+both). Result rows carry `focusMode` and a unique `scenarioKey`; a target that
+selects the same nodes as an always-present one adds no duplicate idle rows;
+`scenario` states that measured rows exist only for the default-width LTR
+scenario. `font` records, per pane, the computed family, the declared
+`--font-sans` override and the `document.fonts` load status of the Lato faces;
+`normalized` is true only when Lato is declared and every Lato face loaded.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build
