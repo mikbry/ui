@@ -371,6 +371,7 @@ cargo run -p components -- menubar
 cargo run -p components -- popover
 cargo run -p components -- empty
 cargo run -p components -- progress
+cargo run -p components -- conversation
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
@@ -427,6 +428,7 @@ labels. Use `--spinner` to view them on their own.
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --conversation
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --typography

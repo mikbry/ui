@@ -8,6 +8,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | Selector | Example |
 | --- | --- |
 | `--combobox` | Search and select a framework |
+| `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
@@ -49,14 +50,23 @@ page walker. The focused example also exercises keyed leaf reuse and retained
 output. Inside a Resizable pane the field and its popup follow the divider.
 The popup temporarily covers adjacent rows and leaves the focus order intact.
 
+## Conversation
+
+The grouped Conversation card follows the Image examples.
+Use Page Down to reach Route.pdf, then the arrow keys and Enter to activate
+Open or Save. Each action logs its own event. Neither accesses a file.
+Retry is disabled. At widths too small for button borders the controls
+become read-only labels.
+
 ## Terminal checks
 
-To check the grouped catalogue and all eight selectors on a Unix host, run
+To check the grouped catalogue and all ten selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
