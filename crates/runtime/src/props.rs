@@ -71,9 +71,21 @@ pub enum TextVariant {
     Caption,
     Label,
     Code,
+    Heading4,
 }
 
 impl TextVariant {
+    /// Document outline level, independent of the chosen text size.
+    pub fn heading_level(self) -> Option<u8> {
+        match self {
+            Self::Heading1 => Some(1),
+            Self::Heading2 => Some(2),
+            Self::Heading3 => Some(3),
+            Self::Heading4 => Some(4),
+            _ => None,
+        }
+    }
+
     /// Stable integer code used by C / Python FFI to identify a variant.
     pub fn from_ffi(code: i32) -> Result<Self, TextVariantParseError> {
         match code {
@@ -84,6 +96,7 @@ impl TextVariant {
             4 => Ok(Self::Caption),
             5 => Ok(Self::Label),
             6 => Ok(Self::Code),
+            7 => Ok(Self::Heading4),
             other => Err(TextVariantParseError(other)),
         }
     }
@@ -97,6 +110,7 @@ impl TextVariant {
             Self::Caption => 4,
             Self::Label => 5,
             Self::Code => 6,
+            Self::Heading4 => 7,
         }
     }
 }
@@ -355,6 +369,7 @@ mod tests {
             TextVariant::Caption,
             TextVariant::Label,
             TextVariant::Code,
+            TextVariant::Heading4,
         ] {
             let code = variant.to_ffi();
             assert_eq!(TextVariant::from_ffi(code).unwrap(), variant);

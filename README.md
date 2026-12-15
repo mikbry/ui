@@ -374,6 +374,7 @@ cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
 cargo run -p components -- item
+cargo run -p components -- typography
 cargo run -p components -- spinner
 cargo run -p components -- toast
 cargo run -p components -- --list
@@ -386,6 +387,23 @@ above the preview below 640 logical pixels, or below 768 for Item. Both panes
 scroll independently. Use `--check` to validate a selection without a window or
 GPU. The catalogue uses the shared shadcn parity recipes.
 
+On macOS, set `MIKUI_APPKIT=1` to open the grouped catalogue or a direct
+preview with the owned AppKit accessibility bridge. Scroll the sidebar to
+**Data display → Typography**, or open it directly with the second command.
+
+```sh
+MIKUI_APPKIT=1 cargo run --locked -p components
+MIKUI_APPKIT=1 cargo run --locked -p components -- typography
+MIKUI_APPKIT=1 cargo run --locked -p components -- combobox
+```
+
+The opt-in host supports sidebar clicks, Tab and Enter or Space, scrolling
+and native accessibility actions. In Combobox, type to filter, move with
+Up or Down, confirm with Enter, or dismiss with Escape. Marked text stays
+in the editor until committed. The default window still uses winit.
+See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
+for the foreground macOS tests.
+
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
 At 768 logical pixels and wider, the sidebar expands and collapses in the page
@@ -395,8 +413,9 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 
-Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe)
-or [**Item**](examples/shadcn-parity/README.md#item-recipe) and press Enter.
+Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe),
+[**Item**](examples/shadcn-parity/README.md#item-recipe) or
+[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter.
 Press Esc to return to the showcase. Each preview also has a shortcut.
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
 labels. Use `--spinner` to view them on their own.
@@ -406,13 +425,14 @@ cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
+cargo run -p console-showcase --bin console-showcase -- --typography
 cargo run -p console-showcase --bin console-showcase -- --spinner
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Components → Data Table**, **Kbd** or **Item** in the [web showcase](examples/web-showcase/README.md).
+Choose **Data Table**, **Kbd**, **Item** or **Typography** under **Components** in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase

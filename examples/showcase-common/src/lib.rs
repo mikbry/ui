@@ -10,6 +10,7 @@ pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;
 pub use menubar::{document_menubar, menubar_section};
+pub mod typography;
 
 use mikui::prelude::*;
 use mikui_core::components::{

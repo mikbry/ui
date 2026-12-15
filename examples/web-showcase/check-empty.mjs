@@ -14,7 +14,7 @@ export async function checkEmpty({ evaluate, send, origin }) {
   assert(await evaluate(ready), 'grouped Empty section mounted');
 
   const labels = await evaluate(`(() => {
-    const title = [...document.querySelectorAll('#app p')].find(p => p.textContent === 'Empty');
+    const title = [...document.querySelectorAll('#app h2')].find(h => h.textContent === 'Empty');
     window.states = [...title.nextElementSibling.children];
     window.actions = [...title.parentElement.querySelectorAll('button')];
     window.activations = [];
@@ -27,13 +27,15 @@ export async function checkEmpty({ evaluate, send, origin }) {
     for (const button of actions) {
       button.addEventListener('click', event => trusted.push(event.isTrusted));
     }
-    return states.map(state => [...state.querySelectorAll('p, button')].map(el => el.textContent));
+    return states.map(state => [...state.querySelectorAll('h3, p, button')].map(el => el.textContent));
   })()`);
   assert.deepEqual(labels, [
     ['No results', 'Try a different search.'],
     ['@', 'No mentions', 'Mentions will appear here.'],
     ['No projects', 'Create or import a project.', 'Personal workspace', 'New project', 'Import'],
   ]);
+  assert.deepEqual(await evaluate("states.map(s => s.querySelector('h3')?.textContent)"),
+    ['No results', 'No mentions', 'No projects']);
   assert(await evaluate(`actions.length === 2 && actions.every(b => b.tabIndex === 0 && !b.disabled && b.offsetHeight >= 36)
     && states.every(s => getComputedStyle(s).alignItems === 'center')`));
 
