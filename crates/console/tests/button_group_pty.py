@@ -11,14 +11,15 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 59, "[ Data Table ]", "[ Kbd ]", "[ Open popover ]",
+    session.resize(100, 59, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
+                   "[ Open popover ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # Tab leaves the Menubar for Data Table. Pass Kbd and open Popover.
-    step(session, down + b"\t" + down * 2 + b"\r", "Dimensions", "100%")
+    # Tab leaves the Menubar for Data Table. Pass Kbd and Item to open Popover.
+    step(session, down + b"\t" + down * 3 + b"\r", "Dimensions", "100%")
     step(session, b"\x1b", "[ Open popover ]", absent=("Dimensions",))
     # Focus returned to the trigger. Pass six individual buttons to reach Undo.
     step(session, down * 7, "[ Undo ]")

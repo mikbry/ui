@@ -3,6 +3,7 @@ mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 pub mod data_table;
+pub mod item;
 pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;

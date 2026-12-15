@@ -34,6 +34,7 @@ export async function checkPopover({ evaluate, send, origin }) {
     `);
     await delay(70);
     assert.equal(await evaluate('!!document.querySelector("#toast-preview")'), route === '/');
+    assert.equal(await evaluate('!!document.querySelector("#item-preview")'), route === '/');
     assert(await evaluate('panels.length === 2 && panels.every(p => p.hidden)'));
     await click('triggers[0]');
     assert(await evaluate(`document.activeElement === field && triggers[0].ariaExpanded === "true"
@@ -59,5 +60,17 @@ export async function checkPopover({ evaluate, send, origin }) {
       await send('Input.dispatchMouseEvent', { type, x: 1, y: 1, button: 'left', clickCount: 1 });
     }
     assert(await evaluate('panels[0].hidden && trusted.length >= 8 && trusted.every(Boolean)'));
+    if (route === '/') {
+      // Dismissing a non-modal panel must leave the Item action in control.
+      await click('triggers[0]');
+      await evaluate(`
+        window.openItem = document.querySelector('#item-preview button');
+        openItem.scrollIntoView({block:'center', behavior:'instant'});
+      `);
+      assert(await evaluate('!panels[0].hidden && document.activeElement === field'));
+      await click('openItem');
+      assert(await evaluate('panels[0].hidden && document.activeElement === openItem'));
+      assert.equal(await evaluate('document.querySelector("#item-status").textContent'), 'Open (1)');
+    }
   }
 }

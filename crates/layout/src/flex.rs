@@ -608,7 +608,7 @@ fn gap_px(style: &ResolvedStyle, dir: Direction) -> f32 {
             Direction::Column => style.space_y,
         })
         .unwrap_or(0);
-    units as f32 * TAILWIND_UNIT_PX
+    (units as f32 + if style.gap_half { 0.5 } else { 0.0 }) * TAILWIND_UNIT_PX
 }
 
 /// Gap between in-flow children of a column, in logical pixels.
@@ -931,7 +931,8 @@ fn natural_width(
         // 8: a backend that *doesn't* (a terminal has none) still gets a
         // hook via `measure_image`'s own default-`width`-unchanged method
         // — see its doc.
-        NodeKind::Image(img) => measure.measure_image(img.width, img.height, &node.resolved),
+        NodeKind::Image(img) => explicit_width_px(&node.resolved)
+            .unwrap_or_else(|| measure.measure_image(img.width, img.height, &node.resolved)),
     }
 }
 
@@ -1139,7 +1140,8 @@ fn min_content_width(
         }
         // #274 review round 8: same `measure_image` indirection as
         // `natural_width`'s own `Image` arm, same reason — see its doc.
-        NodeKind::Image(img) => measure.measure_image(img.width, img.height, &node.resolved),
+        NodeKind::Image(img) => explicit_width_px(&node.resolved)
+            .unwrap_or_else(|| measure.measure_image(img.width, img.height, &node.resolved)),
         // #432: same `pad_x * 2.0` addition as `natural_width`'s `Text` arm
         // — the widest unbreakable word still carries the leaf's own
         // padding on top, same as a container's min-content floor does.
@@ -1383,32 +1385,17 @@ fn layout_subtree_inner(
             );
             ComputedNode::leaf(m.size)
         }
-        // #196: without `flex-1`, an `Image` keeps its own intrinsic
-        // width regardless of `avail_width` — unlike `Text`, it never
-        // "wraps" to a container's width, so `avail_width` is not a
-        // constraint to honor by default (a `Column`'s default
-        // `Align::Stretch` hands every child the *full* `inner_width`
-        // regardless of child kind — see `layout_column_children` — so
-        // using it unconditionally here would silently stretch every
-        // plain `Image` under a stretch-aligned column to the column's
-        // width). `flex-1` (`ResolvedStyle::flex_grow`) is the explicit
-        // opt-in: a `Row`'s flex algorithm already resolves `avail_width`
-        // to more than the natural basis once a `flex-1` child's share of
-        // the free space is distributed (`layout_row_children`'s
-        // `distribute_main_axis` call), so using it only in that case is
-        // what lets a box's aspect ratio actually diverge from the
-        // image's own intrinsic one — the scenario `ImageFit::Contain`/
-        // `Cover` exist to handle — with no separate per-leaf `w-*`
-        // override mechanism needed. Height stays the image's own
-        // intrinsic height either way — unlike width there is no
-        // flex-distributed cross-axis budget to prefer over it here.
+        // A fixed image box (e.g. Item media) changes the crop, not the
+        // source dimensions. Otherwise use intrinsic size unless flex-1
+        // explicitly opts into the width allocated by the parent (#196).
         NodeKind::Image(img) => {
             let width = if node.resolved.flex_grow {
                 avail_width.max(0.0)
             } else {
-                img.width as f32
+                explicit_width_px(&node.resolved).unwrap_or(img.width as f32)
             };
-            ComputedNode::leaf(Size::new(width, img.height as f32))
+            let height = explicit_height_px(&node.resolved).unwrap_or(img.height as f32);
+            ComputedNode::leaf(Size::new(width, height))
         }
     }
 }

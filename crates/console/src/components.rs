@@ -1324,12 +1324,14 @@ pub(crate) fn materialize_windowed_areas(
 
 pub(crate) mod combobox;
 pub use combobox::ConsoleCombobox;
+mod item;
 mod progress;
 pub(crate) mod resizable;
 pub(crate) mod retained_layout;
 
 #[derive(Clone, Copy, PartialEq)]
 struct RowStyle {
+    in_item: bool,
     opacity: f32,
     background: Option<ColorRole>,
     foreground: Option<ColorRole>,
@@ -1338,6 +1340,7 @@ struct RowStyle {
 impl Default for RowStyle {
     fn default() -> Self {
         Self {
+            in_item: false,
             opacity: 1.0,
             background: None,
             foreground: None,
@@ -1348,8 +1351,16 @@ impl Default for RowStyle {
 impl RowStyle {
     fn for_node(self, node: &mikui_runtime::Node) -> Self {
         Self {
+            in_item: self.in_item || node.class.raw().starts_with("mikui-item "),
             opacity: self.opacity * node.transform.opacity,
-            background: node.resolved.background.or(self.background),
+            // The terminal has no translucent fill. Keep the underlying
+            // palette so muted descriptions stay readable.
+            background: match node.resolved.background {
+                Some(ColorRole::Transparent | ColorRole::MutedHalf | ColorRole::Muted) => {
+                    self.background
+                }
+                background => background.or(self.background),
+            },
             foreground: node.resolved.foreground.or(self.foreground),
         }
     }
@@ -1602,6 +1613,16 @@ fn walk_children(
                 );
                 layout.push(row_style.apply(Line::CardBottom));
             }
+            NodeKind::Text(t) if row_style.in_item => {
+                let kind = if node.class.raw().starts_with("mikui-item-title ") {
+                    Line::Heading
+                } else if t.variant == TextVariant::Caption {
+                    Line::Muted
+                } else {
+                    Line::Body
+                };
+                item::push_text(layout, &t.content, stats.term_width, kind, row_style);
+            }
             NodeKind::Text(t) => {
                 let content = t.content.clone();
                 let line = match t.variant {
@@ -1619,6 +1640,15 @@ fn walk_children(
                 // equivalent here at all.
                 layout.push(row_style.apply(line));
                 layout.push(Line::Spacer);
+            }
+            NodeKind::Button(b) if row_style.in_item && (b.disabled || b.on_press.is_none()) => {
+                item::push_text(
+                    layout,
+                    &format!("[{}] (disabled)", b.label),
+                    stats.term_width,
+                    Line::Muted,
+                    row_style,
+                );
             }
             NodeKind::Button(b) => {
                 let index = selectables.len();
