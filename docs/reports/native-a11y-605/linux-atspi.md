@@ -132,6 +132,23 @@ It checks roles, names, bounds, disabled state and focus, exercises Press and
 receives the announcement. It verifies distinct IDs for two live applications
 and checks that a separate peer can read each ID but cannot change it.
 It holds references across rebinding, removal,
-reinsertion and shutdown. A separate Orca session on a desktop is still
-needed to assess navigation and actual speech. Verify Tab and Shift+Tab,
-activation, the spoken count and disabled state, then close and reopen.
+reinsertion and shutdown.
+
+## Orca window activation
+
+The frame exports the `active` state and emits `window:activate` and
+`window:deactivate` with the window's keyboard focus, independent of focus
+on a button inside it. Without that event Orca 43 never sets its focus
+locus, so it stays silent for every control. With it, Orca logs the frame and
+each focused push button; a disabled button refuses focus. This
+was measured with Orca 43.1 on Debian 12, headless Sway and Xwayland
+(Orca aborts without `DISPLAY`), driving focus and Press through the
+independent client. Orca's own speech log is the evidence. Audible
+synthesis, physical key navigation (Tab, Shift+Tab, Return) and Orca
+reading `Announcement` events were not exercised. Orca 43 predates handling of
+`Announcement`, so use a newer Orca for that check.
+
+Screen coordinates stay `INT32_MIN`. Wayland offers a client no global
+origin, and moving the window in Sway changed the compositor's rectangle
+without changing any value the client can read. Sway IPC is not a supported
+source for an adapter, so global coordinates remain an open #605 blocker.

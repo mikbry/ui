@@ -72,7 +72,7 @@ typedef struct Node {
     GPtrArray *children;
     int index, bounds[4];
     guint role;
-    gboolean disabled, focusable, press, focused, live;
+    gboolean disabled, focusable, press, focused, live, active;
 } Node;
 
 typedef struct {
@@ -120,7 +120,7 @@ static char *path_for(uint64_t id) {
 
 void mikui_atspi_add(Bus *bus, uint64_t id, uint64_t parent, const char *name,
                      const char *description, uint32_t role, const int32_t *bounds,
-                     int disabled, int focusable, int press, int focused, int live) {
+                     int disabled, int focusable, int press, int focused, int live, int active) {
     g_autofree char *parent_path = id ? path_for(parent) : g_strdup(ROOT);
     Node *ancestor = g_hash_table_lookup(bus->next, parent_path);
     g_assert(ancestor && role < G_N_ELEMENTS(roles));
@@ -140,6 +140,7 @@ void mikui_atspi_add(Bus *bus, uint64_t id, uint64_t parent, const char *name,
     node->press = press;
     node->focused = focused;
     node->live = live;
+    node->active = active;
     g_ptr_array_add(bus->next_order, node);
     g_hash_table_insert(bus->next, node->path, node);
 }
@@ -157,6 +158,12 @@ static void event(Bus *bus, Node *node, const char *signal, const char *detail,
     g_dbus_connection_emit_signal(bus->connection, NULL, node->path,
         ATSPI_DBUS_INTERFACE_EVENT_OBJECT, signal,
         g_variant_new("(siiva{sv})", detail, index, 0, value, NULL), NULL);
+}
+
+static void window_event(Bus *bus, Node *node, const char *signal) {
+    g_dbus_connection_emit_signal(bus->connection, NULL, node->path,
+        "org.a11y.atspi.Event.Window", signal,
+        g_variant_new("(siiva{sv})", "", 0, 0, g_variant_new_int32(0), NULL), NULL);
 }
 
 static GVariant *state(Node *node);
@@ -192,6 +199,8 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
         }
         if (node->focused && (!other || !other->focused))
             event(bus, node, "StateChanged", "focused", adding, g_variant_new_int32(0));
+        if (node->active && (!other || !other->active))
+            window_event(bus, node, adding ? "Activate" : "Deactivate");
         if (!adding || !other)
             continue;
         if (node->disabled != other->disabled) {
@@ -282,6 +291,7 @@ static GVariant *state(Node *node) {
         bits |= (1u << ATSPI_STATE_ENABLED) | (1u << ATSPI_STATE_SENSITIVE);
     if (node->focusable) bits |= 1u << ATSPI_STATE_FOCUSABLE;
     if (node->focused) bits |= 1u << ATSPI_STATE_FOCUSED;
+    if (node->active) bits |= 1u << ATSPI_STATE_ACTIVE;
     guint32 words[] = { (guint32)bits, (guint32)(bits >> 32) };
     return g_variant_new_fixed_array(G_VARIANT_TYPE_UINT32, words, 2, 4);
 }
