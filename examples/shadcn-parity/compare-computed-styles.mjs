@@ -238,7 +238,7 @@ try {
     const result = buildResult({
       reports, bounds, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
-      unverified: componentFilter ? UNVERIFIED.filter((u) => u.component.startsWith(componentFilter)) : UNVERIFIED,
+      unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === process.argv[componentArg + 1]) : UNVERIFIED,
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
       command: `node examples/shadcn-parity/compare-computed-styles.mjs${componentFilter ? ` --component ${componentFilter}` : ''} --report <path>`,
     });
