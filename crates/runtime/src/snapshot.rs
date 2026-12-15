@@ -325,6 +325,65 @@ mod tests {
     }
 
     #[test]
+    fn direction_preserves_exhaustive_view_and_snapshot_shapes() {
+        use crate::{Direction, ViewProps};
+        let props = ViewProps {
+            aspect_ratio: None,
+            button_group: None,
+        };
+        let ViewProps {
+            aspect_ratio,
+            button_group,
+        } = props;
+        assert_eq!((aspect_ratio, button_group), (None, None));
+
+        let mut tree = build_sample_tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        let before = TreeSnapshot::of(&tree).to_json();
+        assert!(tree.set_direction(view, Some(Direction::Rtl)));
+        assert_eq!(tree.local_direction(view), Some(Direction::Rtl));
+        let snapshot = TreeSnapshot::of(&tree);
+        assert_eq!(snapshot.to_json(), before);
+        let NodeSnapshot {
+            id,
+            parent,
+            kind,
+            class,
+            resolved,
+            transform,
+            layout,
+            theme,
+            children,
+        } = snapshot.nodes.into_iter().next().unwrap();
+        let root = NodeSnapshot {
+            id,
+            parent,
+            kind,
+            class,
+            resolved,
+            transform,
+            layout,
+            theme,
+            children,
+        };
+        assert_eq!(root.id, tree.root());
+    }
+
+    #[test]
+    fn recycled_view_slots_do_not_leak_direction() {
+        use crate::Direction;
+        let mut tree = build_sample_tree();
+        let view = tree.get(tree.root()).unwrap().children[0];
+        assert!(tree.set_direction(view, Some(Direction::Rtl)));
+        tree.remove_node(view);
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(replacement.index(), view.index());
+        assert_eq!(tree.local_direction(replacement), None);
+        assert!(tree.set_direction(replacement, Some(Direction::Ltr)));
+        assert_eq!(tree.local_direction(view), None);
+    }
+
+    #[test]
     fn snapshot_roundtrip_is_stable_across_calls() {
         // Same tree → same JSON, every time. This is the byte-identity
         // property the cross-binding parity tests rely on.

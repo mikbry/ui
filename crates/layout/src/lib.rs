@@ -195,6 +195,35 @@ mod tests {
     }
 
     #[test]
+    fn direction_mirrors_each_wrapped_line_but_keeps_logical_order_and_local_overrides() {
+        use mikui_runtime::Direction::{Ltr, Rtl};
+        let mut tree = AppTree::new();
+        let outer = tree.push_view(tree.root(), "p-2").unwrap();
+        let row = tree
+            .push_view(outer, "flex flex-wrap gap-2 justify-between")
+            .unwrap();
+        let first = tree.push_view(row, "w-10 h-4").unwrap();
+        let second = tree.push_view(row, "w-8 h-4").unwrap();
+        let third = tree.push_view(row, "w-12 h-4").unwrap();
+        let nested = tree.push_view(outer, "w-16 flex gap-1").unwrap();
+        let a = tree.push_view(nested, "w-4").unwrap();
+        let b = tree.push_view(nested, "w-4").unwrap();
+        tree.set_direction(outer, Some(Rtl));
+        tree.set_direction(nested, Some(Ltr));
+        let result = compute_layout(&tree, Size::new(116.0, 200.0), &FakeMeasure::new());
+        let x = |id| result.get(id).unwrap().origin.x;
+        assert_eq!([x(first), x(second), x(third)], [68.0, 8.0, 60.0]);
+        assert!(result.get(third).unwrap().origin.y > result.get(first).unwrap().origin.y);
+        assert_eq!([x(nested), x(a), x(b)], [44.0, 44.0, 64.0]);
+        assert!(result.is_rtl(first));
+        assert!(!result.is_rtl(a));
+        assert_eq!(
+            result.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            [outer, row, first, second, third, nested, a, b]
+        );
+    }
+
+    #[test]
     fn aspect_ratio_uses_constrained_width_and_fills_content_without_intrinsic_height() {
         use mikui_runtime::{AspectRatioValue, NodeKind};
         for (w, h) in [(16, 9), (1, 1), (9, 16)] {

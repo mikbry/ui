@@ -45,6 +45,13 @@ fn main() -> std::io::Result<()> {
                     .run();
             }
             "--data-table" => return data_table::run(),
+            "--direction" => {
+                return mikui::run!(
+                    || mikui::Mikui::new()
+                        .map(|app| app.child(showcase_common::direction_section())),
+                    console
+                );
+            }
             "--item" => return item::run(),
             "--avatar" => return passive::AVATAR.run(),
             "--kbd" => return passive::KBD.run(),

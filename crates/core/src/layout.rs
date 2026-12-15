@@ -5,6 +5,8 @@
 //! to row/column placement in a TUI grid, and a WGPU backend to its scene
 //! layout pass. The translation rules live in each backend, not here.
 
+pub use mikui_runtime::Direction;
+
 /// Main-axis direction of a flex container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlexDirection {
