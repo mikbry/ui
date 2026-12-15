@@ -641,11 +641,23 @@ list selection and scroll. The list's Back button returns to Pause.
 Rows that scroll out of view lose their handles. Each detail visit also
 gets fresh handles, even when returning to the same entry.
 
-The Call sign launch button belongs to Pause. Opening Call sign or the
-composed menu demo clears the underlying controls. Their contents remain
-outside the native projection. Escape returns to the previous scope.
-This check covers native queries and actions. VoiceOver speech and the wider
-P0 audit remain open.
+Call sign replaces Pause with a group named for the painted title. The
+focused button includes the displayed value, for example "Request demo
+keyboard, Scout". Press requests the same demo service as Enter or South.
+While waiting, focused static text reports the pending state and the
+displayed draft. The host publishes preedit and completion on their own
+redraw ticks. It offers no direct editing or repeated request action.
+
+The Esc/East hint exposes a press-only Back button. During a request it
+becomes Cancel demo keyboard. Cancel discards the draft and keeps field
+focus. Back returns to Pause with Call sign selected. Each request and
+return to idle gets fresh handles, so a late Cancel cannot act as Back
+or cancel another request. A resize replaces the native handles while
+preserving the request. Blur cancels it. The composed menu demo continues
+to hide the underlying controls.
+
+The observer checks native queries and actions. VoiceOver speech, physical
+IME input and the wider P0 audit remain open.
 
 ### Foreground regression
 
