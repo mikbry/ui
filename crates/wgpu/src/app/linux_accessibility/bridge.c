@@ -152,7 +152,9 @@ void mikui_atspi_add(Bus *bus, uint64_t id, uint64_t parent, const char *name,
 }
 
 static const char *unique(Bus *bus) {
-    return g_dbus_connection_get_unique_name(bus->connection);
+    // A message-bus connection always has a name; a bare peer link does not.
+    const char *name = g_dbus_connection_get_unique_name(bus->connection);
+    return name ? name : "";
 }
 
 static GVariant *reference(Bus *bus, Node *node) {
@@ -503,39 +505,63 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
         reply, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
 }
 
-// Delivery is best effort and bounded: a transport that stops reading must not
-// hold up teardown on the owner thread. State is shared with the completion so a
-// late callback after the deadline never touches freed memory.
-#define FLUSH_DEADLINE_US (250 * 1000)
+// One budget for the whole synchronous close. Delivery, Unembed, close and the
+// drain are plain blocking calls on the owner thread; a watchdog thread shuts the
+// socket down at the deadline so every one of them fails fast instead of waiting
+// on a transport that stopped reading. Nothing asynchronous outlives the close,
+// so no completion can be stranded on the private context.
+#define CLOSE_BUDGET_US (500 * 1000)
 
-static void flush_done(GObject *source, GAsyncResult *result, gpointer data) {
-    gboolean *done = data;
-    g_dbus_connection_flush_finish(G_DBUS_CONNECTION(source), result, NULL);
-    *done = TRUE;
-    g_rc_box_release(done);
+typedef struct {
+    GMutex lock;
+    GCond cond;
+    gboolean done;
+    GSocket *socket;
+    GThread *thread;
+} Watchdog;
+
+static gpointer watchdog_main(gpointer data) {
+    Watchdog *dog = data;
+    gint64 end = g_get_monotonic_time() + CLOSE_BUDGET_US;
+    g_mutex_lock(&dog->lock);
+    while (!dog->done && g_cond_wait_until(&dog->cond, &dog->lock, end)) {}
+    gboolean expired = !dog->done;
+    g_mutex_unlock(&dog->lock);
+    if (expired) g_socket_shutdown(dog->socket, TRUE, TRUE, NULL);
+    return NULL;
 }
 
-static void flush_bounded(Bus *bus) {
-    gboolean *done = g_rc_box_new0(gboolean);
-    g_autoptr(GCancellable) cancel = g_cancellable_new();
-    g_main_context_push_thread_default(bus->context);
-    g_rc_box_acquire(done);
-    g_dbus_connection_flush(bus->connection, cancel, flush_done, done);
-    gint64 deadline = g_get_monotonic_time() + FLUSH_DEADLINE_US;
-    while (!*done && g_get_monotonic_time() < deadline) {
-        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
-    }
-    if (!*done) g_cancellable_cancel(cancel);
-    g_main_context_pop_thread_default(bus->context);
-    g_rc_box_release(done);
+static Watchdog *watchdog_start(GDBusConnection *connection) {
+    GIOStream *stream = connection ? g_dbus_connection_get_stream(connection) : NULL;
+    if (!G_IS_SOCKET_CONNECTION(stream)) return NULL;
+    Watchdog *dog = g_new0(Watchdog, 1);
+    g_mutex_init(&dog->lock);
+    g_cond_init(&dog->cond);
+    dog->socket = g_object_ref(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)));
+    dog->thread = g_thread_new("mikui-atspi-close", watchdog_main, dog);
+    return dog;
+}
+
+static void watchdog_stop(Watchdog *dog) {
+    if (!dog) return;
+    g_mutex_lock(&dog->lock);
+    dog->done = TRUE;
+    g_cond_signal(&dog->cond);
+    g_mutex_unlock(&dog->lock);
+    g_thread_join(dog->thread);
+    g_object_unref(dog->socket);
+    g_mutex_clear(&dog->lock);
+    g_cond_clear(&dog->cond);
+    g_free(dog);
 }
 
 void mikui_atspi_close(Bus *bus) {
-        // Use the retained path: a withdrawn tree has no frame left to look up.
+    Watchdog *dog = watchdog_start(bus->connection);
+    // Use the retained path: a withdrawn tree has no frame left to look up.
     if (bus->announced_active && bus->active_path && bus->connection) {
         set_active(bus, bus->active_path, FALSE);
         // GIO queues signals and drops them on close, so try to deliver them first.
-        flush_bounded(bus);
+        g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
     }
     bus->closing = TRUE;
     bus->accept = FALSE;
@@ -559,6 +585,7 @@ void mikui_atspi_close(Bus *bus) {
         g_signal_handlers_disconnect_by_data(bus->connection, bus);
         g_object_unref(bus->connection);
     }
+    watchdog_stop(dog);
     g_main_context_unref(bus->context);
     g_clear_pointer(&bus->desktop, g_variant_unref);
     g_clear_pointer(&bus->info, g_dbus_node_info_unref);

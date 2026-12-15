@@ -141,9 +141,12 @@ independent of focus on a button inside it. A change emits
 `StateChanged("active")` first, so libatspi's cached state is current, then
 `window:activate` or `window:deactivate`. A commit announces the tree, then
 activation, then which control gained focus (`/atspi/activation-before-focus`).
-Close tries to deliver the deactivation before the transport shuts down,
-waiting at most 250 ms so a stalled bus cannot hold up the owner thread
-(`/atspi/stalled-close`, `/atspi/first-publication`). Blur republishes the
+Close tries to deliver the deactivation before the transport shuts down.
+The whole close, including delivery, `Unembed` and the final drain, shares one
+500 ms budget: a watchdog shuts the socket down at the deadline so each blocking
+call fails fast, and nothing asynchronous outlives the close
+(`/atspi/stalled-close`, `/atspi/stalled-registered-close`, which also assert
+connection finalization; `/atspi/first-publication`). Blur republishes the
 tree and libatspi disposes the old accessible, so the client takes a fresh
 frame reference before the gain check. Withdrawing the tree for a resize or
 a failed presentation changes nothing, so a window that keeps focus is not

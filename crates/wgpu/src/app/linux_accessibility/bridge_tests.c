@@ -355,8 +355,10 @@ static void first_publication(void) {
     g_ptr_array_unref(seen.seen);
 }
 
-// A peer that never reads must not stall owner-thread teardown of an active window.
-static void stalled_close(void) {
+// A peer that never reads must not stall owner-thread teardown of an active
+// window, whether or not the attachment is registered with the registry. The
+// whole close shares one budget, and the connection must still be finalized.
+static void stalled_close_case(gboolean registered) {
     int pair[2];
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
     int small = 4096;
@@ -373,6 +375,27 @@ static void stalled_close(void) {
     g_main_context_pop_thread_default(bus->context);
     g_object_unref(stream);
     g_assert_nonnull(bus->connection);
+    int before = g_atomic_int_get(&finalized);
+    g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
+    if (registered) {
+        static const GDBusSubtreeVTable subtree = {
+            .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
+        };
+        static const GDBusInterfaceVTable cache = { .method_call = method_call };
+        bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
+        mikui_atspi_begin(bus);
+        mikui_atspi_commit(bus);
+        g_main_context_push_thread_default(bus->context);
+        bus->registration = g_dbus_connection_register_subtree(bus->connection, BASE,
+            &subtree, G_DBUS_SUBTREE_FLAGS_DISPATCH_TO_UNENUMERATED_NODES, bus, NULL, NULL);
+        bus->cache_registration = g_dbus_connection_register_object(bus->connection, CACHE,
+            g_dbus_node_info_lookup_interface(bus->info, ATSPI_DBUS_INTERFACE_CACHE),
+            &cache, bus, NULL, NULL);
+        g_main_context_pop_thread_default(bus->context);
+        g_assert_true(bus->registration && bus->cache_registration);
+        // Embedded: close must Unembed, whose reply the silent peer never sends.
+        bus->desktop = g_variant_ref_sink(g_variant_new("(so)", ":1.0", ROOT));
+    }
     bus->announced_active = TRUE;
     bus->active_path = g_strdup(BASE "/n0");
     g_autofree char *big = g_strnfill(4096, 'x');
@@ -386,9 +409,16 @@ static void stalled_close(void) {
     mikui_atspi_close(bus);
     gint64 elapsed = g_get_monotonic_time() - start;
     alarm(0);
-    g_assert_cmpint(elapsed, <, 5 * G_USEC_PER_SEC);
+    // One budget for flush, Unembed, close and drain: under Unembed's own 2 s.
+    g_assert_cmpint(elapsed, <, 1500 * 1000);
+    for (int i = 0; i < 400 && g_atomic_int_get(&finalized) != before + 1; i++)
+        g_usleep(5000);
+    g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
     close(pair[1]);
 }
+
+static void stalled_close(void) { stalled_close_case(FALSE); }
+static void stalled_registered_close(void) { stalled_close_case(TRUE); }
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
@@ -400,5 +430,6 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/activation-before-focus", activation_before_focus);
     g_test_add_func("/atspi/first-publication", first_publication);
     g_test_add_func("/atspi/stalled-close", stalled_close);
+    g_test_add_func("/atspi/stalled-registered-close", stalled_registered_close);
     return g_test_run();
 }
