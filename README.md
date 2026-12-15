@@ -374,6 +374,7 @@ cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
 cargo run -p components -- item
+cargo run -p components -- spinner
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
@@ -401,12 +402,16 @@ Press Esc to return to the showcase. Each preview also has a shortcut.
 The **Context Menu** preview accepts a secondary click, Shift+F10 or
 the Menu key when the terminal forwards those events. Enter also opens it.
 
+The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
+labels. Use `--spinner` to view them on their own.
+
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --context-menu
+cargo run -p console-showcase --bin console-showcase -- --spinner
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

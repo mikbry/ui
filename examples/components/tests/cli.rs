@@ -30,6 +30,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
 
     for id in [
         "button-group",
+        "context-menu",
         "combobox",
         "resizable",
         "data-table",
@@ -38,6 +39,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "menubar",
         "progress",
         "toast",
+        "spinner",
     ] {
         for args in [&[id][..], &["--check", id][..]] {
             let output = run(args);
@@ -56,11 +58,13 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     assert!(list.contains("Actions\n  button\n  button-group\n"));
     assert!(list.contains("Data display\n  badge\n  table\n  data-table\n  kbd\n  item\n"));
     for (group, id) in [
+        ("Actions\n", "  context-menu"),
         ("Actions\n", "  menubar"),
         ("Inputs\n", "  combobox"),
         ("Layout\n", "  resizable"),
         ("Feedback\n", "  progress"),
         ("Feedback\n", "  toast"),
+        ("Feedback\n", "  spinner"),
     ] {
         assert!(list
             .split_once(group)

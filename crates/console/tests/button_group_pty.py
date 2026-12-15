@@ -10,9 +10,10 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    # Fit the Context Menu card and wide actions, keeping narrow Schedule on page two.
-    rows = 61
+    # Fit both previews and the wide actions, keeping narrow Schedule on page two.
+    rows = 69
     session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "Document",
+                   "Loading...", "Saving changes...",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript

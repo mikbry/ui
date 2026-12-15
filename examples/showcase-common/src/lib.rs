@@ -32,6 +32,20 @@ fn text_field_examples() -> View {
     fields
 }
 
+#[cfg(any(feature = "web", feature = "console"))]
+pub fn spinner_preview() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Feedback").variant(TextVariant::Heading2))
+        .child(Text::new("Spinner").variant(TextVariant::Label))
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("text-muted-foreground"),
+        )
+}
+
 fn button_group_preview() -> Card {
     Card::new().class("p-6").child(
         View::new()
@@ -61,7 +75,9 @@ impl ShowcasePreviews for View {
             None => self_with_preview,
         };
         #[cfg(any(feature = "web", feature = "console"))]
-        let previews = previews.child(context_menu::section());
+        let previews = previews
+            .child(context_menu::section())
+            .child(Card::new().class("p-6").child(spinner_preview()));
         previews
     }
 }
@@ -734,7 +750,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_the_document_menus_on_web_and_console() {
+    fn grouped_showcase_adds_document_menus_and_spinners_on_web_and_console() {
         let app = CoreMikui::new().child(View::new().with_previews(None));
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
@@ -745,7 +761,14 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 2);
+        assert_eq!(group.children.len(), 3);
+        let statuses = tree.nodes().filter_map(|node| match &node.kind {
+            NodeKind::Custom { type_name, props } if type_name == Spinner::TYPE_NAME => {
+                props["a11y"]["name"].as_str()
+            }
+            _ => None,
+        });
+        assert!(statuses.eq(["Loading", "Saving changes"]));
         assert!(tree.nodes().any(|node| matches!(
             &node.kind,
             NodeKind::Custom { type_name, props }
