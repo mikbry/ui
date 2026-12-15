@@ -905,7 +905,15 @@ the viewport. `native-provenance.mjs` stamps native manifests with the
 candidate sha, the overlay revision, production/fixture tree ids, the
 binary digest (when known), a `font` block and per-PNG digests; `evidence`
 is `baseline` only when the built production tree equals the candidate's.
-Capture integrity (`--verify`) is separate from the visual rows: a verified
+Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
+bakes the git head, production and fixture tree ids, dirty-path count and the
+stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build
+time) into `shadcn-parity-screenshot`, which writes a `build` block with its
+own executable's SHA-256. `native-provenance.mjs` trusts only that block:
+`baseline` needs a clean tree, production crates equal to the candidate's and
+a hashed executable; a manifest from an older binary, a dirty tree or a
+mismatch is `unverified`/`mismatch`. A baseline label never says anything
+about typography or visual parity. Capture integrity (`--verify`) is separate from the visual rows: a verified
 capture set says nothing about whether the measured differences are gone.
 
 The first run measured the Input Group recipe against the pinned

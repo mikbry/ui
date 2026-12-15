@@ -71,12 +71,30 @@ test('bundleIdentity digests the served files and changes when one changes', () 
 
 import { buildNativeCandidate, stampNativeManifest } from './native-provenance.mjs';
 
-test('native candidate is a baseline only when the built production tree equals the candidate', () => {
-  const trees = { revProduction: 't1', candidateProduction: 't1', fixture: {} };
-  assert.equal(buildNativeCandidate({ rev: 'r', candidate: 'c', trees, binary: {}, stampedAt: 'x' }).evidence, 'baseline');
-  const moved = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { ...trees, candidateProduction: 't2' }, binary: {}, stampedAt: 'x' });
-  assert.equal(moved.evidence, 'mismatch');
-  assert.equal(moved.productionVerified, false);
+const goodBuild = {
+  verified: true, dirtyPaths: '0', productionMatchesCandidate: true, binarySha256: 'abc',
+  productionTree: 't1', candidateProductionTree: 't1', head: 'h', candidate: 'c',
+  parityFixtureTree: 'p', screenshotTree: 's', profile: 'dev', lane: 'slug',
+};
+
+test('native evidence is a baseline only when the binary reports a clean, candidate-matching, hashed build', () => {
+  const ok = buildNativeCandidate({ build: goodBuild, stampedAt: 'x' });
+  assert.equal(ok.evidence, 'baseline');
+  assert.equal(ok.binary.source, 'binary-generated');
+  assert.equal(ok.binary.sha256, 'abc');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, verified: false, dirtyPaths: '3' }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, verified: false, productionMatchesCandidate: false }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, verified: false, binarySha256: null }, stampedAt: 'x' }).evidence, 'unverified');
+});
+
+test('a manifest without a binary-generated build block, or contradicted by the operator, is never a baseline', () => {
+  const legacy = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { revProduction: 't1', candidateProduction: 't1', fixture: {} }, build: null, stampedAt: 'x' });
+  assert.equal(legacy.evidence, 'unverified');
+  assert.equal(legacy.binary.sha256, null);
+  const contradicted = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { revProduction: 'other', candidateProduction: 't1', fixture: {} }, build: goodBuild, stampedAt: 'x' });
+  assert.equal(contradicted.evidence, 'mismatch');
+  const agreed = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { revProduction: 't1', candidateProduction: 't1', fixture: {} }, build: goodBuild, stampedAt: 'x' });
+  assert.deepEqual([agreed.evidence, agreed.crossChecked], ['baseline', true]);
 });
 
 test('stampNativeManifest adds the candidate, a font block and per-PNG digests', () => {
