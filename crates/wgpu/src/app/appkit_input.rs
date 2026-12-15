@@ -50,7 +50,22 @@ impl WgpuApp {
                 self.shift_held = previous;
             }
             _ => {
-                self.route_activation_key(key, true, repeat, false);
+                if self
+                    .route_activation_key(key, true, repeat, false)
+                    .is_none()
+                {
+                    // The same focused-control order as the winit shell, minus
+                    // the text-field and combobox paths handled above.
+                    let _ = self.apply_focused_input_otp_key(key, None)
+                        || self.apply_focused_command_key(key, None)
+                        || self.apply_focused_context_menu_key(key, repeat)
+                        || self.apply_focused_alert_dialog_key(key)
+                        || self.apply_navigation_key(key)
+                        || self.apply_focused_disclosure_key(key, repeat)
+                        || self.apply_focused_textarea_key(key, None)
+                        || self.apply_custom_control_key_down(key, repeat)
+                        || self.apply_key_to_scroll_area(key);
+                }
             }
         }
     }
@@ -409,5 +424,24 @@ mod tests {
         assert_eq!(value(&app, after), "Last");
         app.appkit_key(KeyCode::Tab.into(), true, true, false);
         assert_eq!(app.focused_node(), Some(after));
+    }
+    #[test]
+    fn native_keys_reach_a_focused_scroll_area_and_custom_control() {
+        use mikui_core::components::{ScrollArea, Toggle};
+        let core = Mikui::new().child(
+            ScrollArea::windowed(80, std::num::NonZeroU32::new(32).unwrap(), |index| {
+                Toggle::new().label(format!("Row {index}"))
+            })
+            .class("h-24"),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        let area = app.focused_node().unwrap();
+        let before = app.scroll_offsets.get(&area).copied().unwrap_or(0.0);
+        app.appkit_key(KeyCode::PageDown.into(), true, false, false);
+        app.rebuild_scene_from_tree();
+        let after = app.scroll_offsets.get(&area).copied().unwrap_or(0.0);
+        assert!(after > before, "PageDown scrolled {before} -> {after}");
     }
 }
