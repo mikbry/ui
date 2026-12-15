@@ -193,8 +193,24 @@ was measured with Orca 43.1 on Debian 12, headless Sway and Xwayland
 (Orca aborts without `DISPLAY`), driving focus and Press through the
 independent client. Orca's own speech log is the evidence. Audible
 synthesis, physical key navigation (Tab, Shift+Tab, Return) and Orca
-reading `Announcement` events were not exercised. Orca 43 predates handling of
-`Announcement`, so use a newer Orca for that check.
+reading `Announcement` events were not exercised.
+
+Live-region path, traced from source. The example's `with_live_region` label
+becomes a `live` node; when its name changes the commit emits
+`PropertyChange(accessible-name)` and then `Announcement` (detail1 = polite,
+payload = the new name) from the label's path. Orca 43.1 as packaged on Debian
+12 cannot speak that: its `liveRegionManager.handleEvent` is reached only from
+the web script's live-region branch, which needs `container-live` attributes
+that the bridge does not (and, for a native label, should not) invent. The
+default script has no `object:announcement` handler, and its name-change path
+speaks only for the focused object. The expected Orca 43 result for a status
+label that is not focused is therefore silence, and a silent result there is not
+a bridge defect: the bridge emits the event the toolkit convention defines, and
+an independent libatspi listener receives it. `linux-atspi-live.py` records the
+three observations separately (system AT-SPI event, Orca's debug log, Orca's
+speech log) and takes `--expect silence` for Orca 43 or `--expect speech` for an
+Orca that handles `Announcement`. Audible output stays unexamined. No claim
+beyond that is made until it is run on an allocated exact head.
 
 Screen coordinates stay `INT32_MIN`. Wayland offers a client no global
 origin, and moving the window in Sway changed the compositor's rectangle
