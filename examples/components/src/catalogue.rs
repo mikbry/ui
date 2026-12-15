@@ -994,7 +994,7 @@ mod tests {
         let app = select_from_sidebar("input-group");
         let core = app.core().unwrap().borrow();
         let tree = core.tree();
-        assert_eq!(tree.nodes().filter(|node| is_group(node)).count(), 3);
+        assert_eq!(tree.nodes().filter(|node| is_group(node)).count(), 4);
         let prefix = tree
             .nodes()
             .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == "https://"))
@@ -1147,8 +1147,8 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(editors, 2);
-            assert_eq!(actions, ["Check", "Send"]);
+            assert_eq!(editors, 3);
+            assert_eq!(actions, ["Check", "Send", "Go"]);
         }
     }
 
@@ -1219,7 +1219,12 @@ mod tests {
             .select(&mut app, find("input-group").unwrap())
             .unwrap();
         assert!(app.update_frame());
-        // Reverse Tab skips the disabled group and enters at Send.
+        // Reverse Tab skips the disabled group and enters at the last live
+        // action, then walks back through the short textarea to Send.
+        let go = tab(&mut app, true);
+        button(go, "Go");
+        let short = tab(&mut app, true);
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(short));
         let send = tab(&mut app, true);
         button(send, "Send");
         let area = tab(&mut app, true);
@@ -1236,7 +1241,7 @@ mod tests {
             .unwrap();
         catalogue.sync(&mut app).unwrap();
         assert!(app.update_frame());
-        for id in [field, check, area, send] {
+        for id in [field, check, area, send, short, go] {
             assert!(core.borrow().tree().get(id).is_none());
             assert!(!app.focus_node(id));
         }
