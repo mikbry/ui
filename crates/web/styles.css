@@ -818,8 +818,17 @@
   :where(.input-group-row > input:not(:last-child)) { padding-inline-end: 0.5rem; }
   :where(.input-group-row > textarea) {
     field-sizing: content;
-    min-height: 4rem;
     padding: 0.75rem;
+  }
+  /* Rows keep an intrinsic floor only when no explicit height is set. */
+  :where(.input-group-row > textarea:not([data-explicit-height])) { min-height: 4rem; }
+  :where(.input-group-row > textarea[data-rows]:not([data-explicit-height])) {
+    min-height: calc(var(--rows) * 1.5rem + 1.5rem);
+  }
+  @media (min-width: 48rem) {
+    :where(.input-group-row > textarea[data-rows]:not([data-explicit-height])) {
+      min-height: calc(var(--rows) * 1.25rem + 1.5rem);
+    }
   }
   :where(.input-group:has([data-slot="input-group-control"]:focus-visible)) {
     border-color: var(--ring, oklch(0.708 0 0));

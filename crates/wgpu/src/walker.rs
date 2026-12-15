@@ -5018,6 +5018,16 @@ fn render_button(
     parent_rect: Option<Rect>,
 ) {
     let grouped = mikui_core::components::input_group::slot_parent(ctx.tree, node).is_some();
+    // A grouped action squeezed to no width has nothing to paint or hit. Text
+    // treats a zero width as unlimited, so the label would otherwise spill
+    // over whatever sits beside the group.
+    if grouped && rect.size.width < 1.0 {
+        layouts.push(NodeLayout {
+            node: node.id,
+            rect,
+        });
+        return;
+    }
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let (style, fill, stroke_color, label_color, base_fill, base_stroke, base_label) =
@@ -5236,11 +5246,21 @@ fn render_button(
     if use_label_layer {
         ctx.scene.push_layer(rect.union(label_rect));
     }
+    // A grouped action's label never paints beyond the action's own width.
+    if grouped {
+        ctx.scene.push_clip(Rect::new(
+            Point::new(rect.origin.x, label_rect.origin.y),
+            Size::new(rect.size.width, label_rect.size.height),
+        ));
+    }
     ctx.scene.text(Text {
         rect: label_rect,
         content: button.label.clone(),
         style: label_style,
     });
+    if grouped {
+        ctx.scene.pop_clip();
+    }
     if use_layer || use_label_layer {
         ctx.scene.pop_layer();
     }
@@ -5561,6 +5581,12 @@ fn render_text_field(
         // Committed text keeps its caret steady under reduced motion.
         (&committed, focused && (reduced_motion || ctx.caret_visible))
     };
+    // A grouped editor squeezed narrow keeps its text inside its own box;
+    // otherwise the placeholder runs over the add-ons beside it.
+    let grouped = mikui_core::components::input_group::slot_parent(tree, node).is_some();
+    if grouped {
+        ctx.scene.push_clip(rect);
+    }
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
         rect,
@@ -5602,7 +5628,7 @@ fn render_text_field(
     // model has no notion of one) — painted separately, only while the
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
-    if state.text().is_empty() && !field.placeholder.is_empty() {
+    if state.text().is_empty() && !field.placeholder.is_empty() && text_rect.size.width >= 1.0 {
         let (muted, base_muted) = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
@@ -5614,6 +5640,9 @@ fn render_text_field(
             content: field.placeholder.clone(),
             style: placeholder_style,
         });
+    }
+    if grouped {
+        ctx.scene.pop_clip();
     }
     if use_layer {
         ctx.scene.pop_layer();
@@ -8554,6 +8583,24 @@ mod tests {
             if button.rect.origin.y - row.origin.y > 1.0 {
                 assert_eq!(winner(inside), Some(button.node), "rtl={rtl}");
             }
+            // Inside the neighbouring editor, just above the row, the real
+            // winner is that editor, not the action.
+            let above_editor = out
+                .layouts
+                .iter()
+                .find(|l| {
+                    matches!(
+                        tree.get(l.node).map(|n| &n.kind),
+                        Some(mikui_runtime::NodeKind::TextField(_))
+                    )
+                })
+                .expect("neighbouring group editor")
+                .node;
+            assert_eq!(
+                winner(row.origin.y - 2.5),
+                Some(above_editor),
+                "rtl={rtl}: a tap inside the neighbouring editor goes to that editor"
+            );
             // Above the row (the neighbour's bottom border/editor): never it.
             for dy in [0.5, 1.5, 2.5] {
                 assert_ne!(
@@ -8566,6 +8613,120 @@ mod tests {
                 hit_bounds_for(&out.hit_tests, button.node).origin.y >= row.origin.y - 1e-3,
                 "rtl={rtl}: target clipped to the row"
             );
+        }
+    }
+
+    /// A block action squeezed to no width paints nothing and takes no hits;
+    /// a narrow one clips its label to its own box (Text treats a zero width
+    /// as unlimited, so an unclipped label spilled over its neighbours).
+    #[test]
+    fn grouped_action_label_never_paints_outside_its_box() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::BlockEnd, Textarea};
+        let label = "An action label that is much longer than its box";
+        let build = |class: &str| {
+            CoreMikui::new().child(
+                InputGroup::textarea(Textarea::new("")).class(class).action(
+                    BlockEnd,
+                    Button::new(label)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|| {}),
+                ),
+            )
+        };
+        let button_of = |core: &CoreMikui, out: &WalkOutput| {
+            *out.layouts
+                .iter()
+                .find(|l| {
+                    matches!(
+                        core.tree().get(l.node).map(|n| &n.kind),
+                        Some(mikui_runtime::NodeKind::Button(_))
+                    )
+                })
+                .expect("button laid out")
+        };
+        // 24px group: less than the row's two 13px insets.
+        let core = build("w-6");
+        let out = walk(&core);
+        let button = button_of(&core, &out);
+        assert!(button.rect.size.width < 1.0, "{:?}", button.rect);
+        assert!(
+            !text_primitives(&out.scene)
+                .iter()
+                .any(|t| t.content == label),
+            "an empty action slot paints no label"
+        );
+        assert!(
+            !out.hit_tests.iter().any(|h| h.node == button.node),
+            "and takes no hits"
+        );
+        // 160px group: the label is clipped to the action's own width.
+        let core = build("w-40");
+        let out = walk(&core);
+        let button = button_of(&core, &out);
+        let at = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Text(t) if t.content == label))
+            .expect("label painted");
+        let clip = out.scene.primitives[..at]
+            .iter()
+            .rev()
+            .find_map(|p| match p {
+                Primitive::PushClip(r) => Some(*r),
+                _ => None,
+            })
+            .expect("label is inside a clip");
+        assert!(clip.origin.x >= button.rect.origin.x - 1e-3);
+        assert!(clip.width_end() <= button.rect.width_end() + 1e-3);
+    }
+
+    /// In a narrow group the editor can shrink to a few pixels. Its
+    /// placeholder must stay inside the editor's own box instead of running
+    /// over the add-on and action beside it.
+    #[test]
+    fn grouped_editor_placeholder_is_clipped_to_the_editor_box() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::InlineEnd, TextField};
+        let core = CoreMikui::new().child(
+            InputGroup::new(TextField::new("").placeholder("Project name"))
+                .class("w-28")
+                .addon(InlineEnd, ".dev")
+                .action(
+                    InlineEnd,
+                    Button::new("Check")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|| {}),
+                ),
+        );
+        let out = walk(&core);
+        let editor = out
+            .layouts
+            .iter()
+            .find(|l| {
+                matches!(
+                    core.tree().get(l.node).map(|n| &n.kind),
+                    Some(mikui_runtime::NodeKind::TextField(_))
+                )
+            })
+            .expect("editor laid out")
+            .rect;
+        assert!(editor.size.width < 40.0, "squeezed: {editor:?}");
+        let ink = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Text(t) if t.content == "Project name"));
+        if let Some(at) = ink {
+            let clip = out.scene.primitives[..at]
+                .iter()
+                .rev()
+                .find_map(|p| match p {
+                    Primitive::PushClip(r) => Some(*r),
+                    _ => None,
+                })
+                .expect("placeholder is inside a clip");
+            assert!(clip.origin.x >= editor.origin.x - 1e-3);
+            assert!(clip.width_end() <= editor.width_end() + 1e-3);
         }
     }
 

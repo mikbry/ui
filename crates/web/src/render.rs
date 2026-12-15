@@ -3864,6 +3864,16 @@ fn render_textarea(
         format!("textarea {}", node.class.raw())
     };
     textarea.set_class_name(&class);
+    // An `h-*` class is an explicit height; the grouped recipe's intrinsic
+    // minimum must not floor it (see `.input-group-row > textarea`).
+    if node.resolved.height.is_some() {
+        textarea.set_attribute("data-explicit-height", "")?;
+    }
+    // More than the default three rows asks for a taller intrinsic minimum.
+    if rows > 3 {
+        textarea.set_attribute("data-rows", "")?;
+        textarea.style().set_property("--rows", &rows.to_string())?;
+    }
 
     if !disabled {
         let node_idx = id.index();

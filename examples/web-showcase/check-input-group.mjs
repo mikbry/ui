@@ -7,7 +7,7 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   while (!await evaluate('!!document.querySelector("#project-name")') && Date.now() < end) await delay(25);
   assert(await evaluate(`(() => {
     const groups = document.querySelectorAll('[data-slot="input-group"][role="group"]');
-    if (groups.length !== 3) return false;
+    if (groups.length !== 4) return false;
     window.parts = [...groups].flatMap(g => [...g.querySelectorAll('p,input,textarea,button')]);
     window.actions = [];
     window.trustedEvents = [];
@@ -103,7 +103,8 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   await click(sendButton);
   assert.equal(await active(), sendButton);
   await key('Tab');
-  assert.equal(await active(), -1);
+  // The disabled group is skipped; the next stop is the short textarea.
+  assert.equal(await active(), await evaluate('parts.length - 2'));
   await click(locked);
   await click(edit);
   assert.equal(await active(), -1);
@@ -145,6 +146,13 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   })()`);
   assert(narrow.action.left >= narrow.group.left - 0.5 && narrow.action.right <= narrow.group.right + 0.5,
     'footer action stays inside the group at 200px: ' + JSON.stringify(narrow));
+  // A short explicit textarea height survives the grouped recipe's floor.
+  const short = await evaluate(`(() => {
+    const area = parts[parts.length - 2];
+    return {tag: area.tagName, explicit: area.hasAttribute('data-explicit-height'), height: area.getBoundingClientRect().height};
+  })()`);
+  assert.equal(short.tag, 'TEXTAREA');
+  assert(short.explicit && Math.abs(short.height - 32) < 1, 'h-8 grouped textarea stays 32px: ' + JSON.stringify(short));
   // An action longer than the whole group is held inside it, in LTR and RTL.
   const original = await evaluate('parts[7].textContent');
   for (const dir of ['ltr', 'rtl']) {
@@ -161,14 +169,19 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   await send('Emulation.setDeviceMetricsOverride', {width:1024, height:800, deviceScaleFactor:1, mobile:false});
   // An invalid dark group keeps a visible keyboard ring when no host token
   // for --destructive exists (an invalid custom property drops the shadow).
-  await key('Tab', 8);
   await evaluate(`(() => {
     document.body.classList.add('dark');
     for (const el of [document.documentElement, document.body]) el.style.setProperty('--destructive', 'initial');
     parts[1].setAttribute('aria-invalid', 'true');
-    parts[1].focus();
-    return parts[1].matches(':focus-visible');
+    document.activeElement?.blur();
   })()`);
+  // Reach the invalid field with real keyboard events only.
+  let reached = false;
+  for (let i = 0; i < 60 && !reached; i++) {
+    await key('Tab');
+    reached = await evaluate('document.activeElement === parts[1]');
+  }
+  assert(reached, 'Tab reaches the invalid dark field');
   await delay(400); // the group animates box-shadow for 150ms
   const ring = await evaluate(`(() => {
     const group = parts[1].closest('[data-slot="input-group"]');
