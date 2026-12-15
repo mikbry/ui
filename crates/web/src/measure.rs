@@ -42,6 +42,8 @@ pub(crate) const DEFAULT_ROOT_FONT_SIZE_PX: f32 = 16.0;
 fn font_size_px(style: &ResolvedStyle) -> f32 {
     match style.text_size {
         Some(TextSize::Sm) => 14.0,
+        Some(TextSize::Lg) => 18.0,
+        Some(TextSize::Xl3) => 30.0,
         Some(TextSize::Xl) => 20.0,
         Some(TextSize::Xl2) => 24.0,
         Some(TextSize::Xl4) => 36.0,

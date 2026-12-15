@@ -76,6 +76,8 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
+    /// Outline level (1–6) of a non-interactive static text node.
+    Heading(u8),
     /// A named, read-only static text leaf with a zero minimum.
     Progress { value: f64, max: f64 },
     /// A progress indicator with no numeric attributes.
@@ -98,6 +100,7 @@ impl PartialEq for AccessibilityValue {
                 a == b
             }
             (Self::TextField(a), Self::TextField(b)) => a == b,
+            (Self::Heading(a), Self::Heading(b)) => a == b,
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
                 equal(*a, *b) && equal(*m, *n)
             }
@@ -119,6 +122,12 @@ impl AccessibilityValue {
                 node.role == AccessibilityRole::Button
             }
             Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
+            Self::Heading(level) => {
+                node.role == AccessibilityRole::StaticText
+                    && !node.focusable
+                    && !node.pressable
+                    && (1..=6).contains(level)
+            }
             Self::Progress { value, max }
                 if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
             {
@@ -858,6 +867,11 @@ impl<'window> AccessibilityAttachment<'window> {
                         NSAccessibilityGroupRole
                     }
                     AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::Heading(_))) =>
+                    {
+                        ns_string("AXHeading")
+                    }
+                    AccessibilityRole::StaticText
                         if value.is_some_and(AccessibilityValue::is_progress) =>
                     {
                         NSAccessibilityProgressIndicatorRole
@@ -887,24 +901,35 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::Link { .. } => NSAccessibilityLinkRole,
                 };
                 send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
-                if let Some(AccessibilityValue::TextField(text)) = value {
-                    send1::<_, ()>(object, sel("setAccessibilityValue:"), ns_string(text));
-                }
-                let checked = match value {
-                    Some(AccessibilityValue::Checkbox(checked)) => Some(*checked),
-                    Some(
-                        AccessibilityValue::ToggleButton(pressed)
-                        | AccessibilityValue::Radio(pressed),
-                    ) => Some(Some(*pressed)),
-                    _ => None,
-                };
-                if let Some(checked) = checked {
+                let ax_value = match value {
+                    Some(AccessibilityValue::TextField(text)) => Some(ns_string(text)),
                     // AX uses numeric 0/1/2 for off/on/mixed.
-                    let value: Id = send1(
+                    Some(AccessibilityValue::Checkbox(checked)) => Some(send1::<_, Id>(
                         class("NSNumber"),
                         sel("numberWithInt:"),
                         checked.map_or(2, i32::from),
-                    );
+                    )),
+                    Some(
+                        AccessibilityValue::ToggleButton(pressed)
+                        | AccessibilityValue::Radio(pressed),
+                    ) => Some(send1(
+                        class("NSNumber"),
+                        sel("numberWithInt:"),
+                        i32::from(*pressed),
+                    )),
+                    Some(AccessibilityValue::Heading(level)) => Some(send1(
+                        class("NSNumber"),
+                        sel("numberWithInt:"),
+                        i32::from(*level),
+                    )),
+                    Some(
+                        AccessibilityValue::Combobox
+                        | AccessibilityValue::Progress { .. }
+                        | AccessibilityValue::IndeterminateProgress,
+                    )
+                    | None => None,
+                };
+                if let Some(value) = ax_value {
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
                 }
                 if let Some(AccessibilityValue::Progress { value, max }) = value {
@@ -1076,8 +1101,11 @@ mod tests {
     #[test]
     fn value_changes_require_the_same_control_kind() {
         use AccessibilityValue::{
-            Checkbox, IndeterminateProgress, Progress, Radio, TextField, ToggleButton,
+            Checkbox, Heading, IndeterminateProgress, Progress, Radio, TextField, ToggleButton,
         };
+        assert_eq!(Heading(2), Heading(2));
+        assert!(Heading(3).changed_from(&Heading(2)));
+        assert!(!Heading(2).changed_from(&IndeterminateProgress));
         let empty = TextField(String::new());
         let filled = TextField("é".into());
         assert!(filled.changed_from(&empty));

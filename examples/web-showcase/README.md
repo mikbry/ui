@@ -61,7 +61,8 @@ node examples/web-showcase/check-resizable.mjs --spinner
 
 ## Kbd
 
-Choose **Components → Kbd** to see a single key and two chords. Tab skips
+Choose **Components → Kbd** or open [the direct preview](http://localhost:8000/#kbd-preview)
+to see a single key and two chords. Tab skips
 the keycaps. After building, run the keyboard and geometry check at 360 and
 1024 px from the repository root.
 
@@ -78,6 +79,17 @@ keyboard and pointer input, list semantics and responsive layout in Chrome.
 
 ```sh
 node examples/dialog-dom/check.mjs --item
+```
+
+## Typography
+
+Choose **Components → Typography** or open [the direct preview](http://localhost:8000/#typography-preview)
+to read the [shared typography examples](../shadcn-parity/README.md#typography-recipes).
+After building the showcase, run the keyboard, HTML, accessibility and narrow
+layout checks from the repository root with Node 22+ and Chrome.
+
+```sh
+node examples/dialog-dom/check.mjs --typography
 ```
 
 ## Data Table

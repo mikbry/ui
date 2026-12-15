@@ -114,6 +114,8 @@ pub enum AccessRole {
     ProgressBar,
     /// A named, passive update such as an indeterminate loading indicator.
     Status,
+    /// Non-interactive heading with its one-based document outline level.
+    Heading(u8),
     /// Pressed state of a standalone or multiple-selection toggle.
     ToggleButton(bool),
     /// Checked state of a single-selection toggle group item.
@@ -220,7 +222,10 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             ..Default::default()
         },
         NodeKind::Text(text) => AccessSemantics {
-            role: AccessRole::StaticText,
+            role: text
+                .variant
+                .heading_level()
+                .map_or(AccessRole::StaticText, AccessRole::Heading),
             name: non_empty(&text.content),
             ..Default::default()
         },
@@ -528,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn access_roles_preserve_unit_indices_and_wire_values() {
+    fn role_wire_format_preserves_existing_indices_and_payloads() {
         use serde::de::value::{Error, U32Deserializer};
         use serde_json::json;
         use AccessRole::*;
@@ -593,6 +598,12 @@ mod tests {
                 role
             );
         }
+        let wire = json!({"heading": 4});
+        assert_eq!(serde_json::to_value(Heading(4)).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<AccessRole>(wire).unwrap(),
+            Heading(4)
+        );
     }
 
     #[test]

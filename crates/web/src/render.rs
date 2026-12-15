@@ -432,23 +432,15 @@ fn render_node(
             el
         }
         NodeKind::Text(t) => {
-            // `Label` (#581) is the one `TextVariant` that gets a
-            // different *tag*, not just different styling — every other
-            // variant renders a `<p>` regardless of its own value (a
-            // pre-existing gap this issue doesn't otherwise touch: no
-            // other variant maps to a distinct element or class here).
-            // `TextVariant::Label` maps to a real `<label>` so the
-            // element carries correct semantics on its own. `for_id`
-            // (#581 review round 9) sets the matching real `for`
-            // attribute — see `mikui_core::components::Label::for_id`'s
-            // own doc for the full rationale and why this is the one
-            // backend it reaches.
-            let tag = if node.class.raw().starts_with("mikui-item-title ") {
-                "div"
-            } else if t.variant == TextVariant::Label {
-                "label"
-            } else {
-                "p"
+            let tag = match t.variant {
+                _ if node.class.raw().starts_with("mikui-item-title ") => "div",
+                TextVariant::Heading1 => "h1",
+                TextVariant::Heading2 => "h2",
+                TextVariant::Heading3 => "h3",
+                TextVariant::Heading4 => "h4",
+                TextVariant::Label => "label",
+                TextVariant::Code => "code",
+                _ => "p",
             };
             let el = document.create_element(tag)?;
             if let Some(class) = plain_class_attribute(node.class.raw()) {
@@ -1407,10 +1399,10 @@ fn observe_table_resize(
 /// `AccessKit` half stays separately tracked, blocked on #56).
 ///
 /// It never reads or clears an attribute a node's own render path set
-/// that isn't one of the five this function owns (`aria-invalid` on
+/// that isn't one of the six this function owns (`aria-invalid` on
 /// `TextField`, the native `disabled`/`src` et al.), since none of those
-/// overlap with `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
-/// `tabindex`. Those five it *fully reconciles* — set when the derived
+/// overlap with `role`/`aria-level`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+/// `tabindex`. Those six it *fully reconciles* — set when the derived
 /// [`mikui_a11y::AriaAttributes`] carries a value, removed when it
 /// doesn't — rather than only ever adding (#605 review): a
 /// `NodeKind::Custom` renderer that opted into the generated semantics
@@ -1469,11 +1461,16 @@ fn observe_table_resize(
 /// the attribute entirely gets every one of those cases right for free,
 /// with no code here at all.
 fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
+    // Native heading tags already expose level and name. An aria-label
+    // would mask inline content and go stale on retained text updates.
+    if matches!(&node.kind, NodeKind::Text(t) if t.variant.heading_level().is_some()) {
+        return Ok(());
+    }
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
     let pairs: Vec<(&str, String)> = aria
-        .attribute_pairs()
+        .attribute_pairs_for_role(semantics.role)
         .into_iter()
         // tabindex=-1 would still allow programmatic focus on a status SVG.
         .filter(|(name, _)| {
@@ -1483,6 +1480,7 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
         .collect();
     for name in [
         "role",
+        "aria-level",
         "aria-label",
         "aria-labelledby",
         "aria-disabled",

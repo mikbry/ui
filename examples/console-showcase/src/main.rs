@@ -6,6 +6,7 @@ mod navigation_menu;
 mod resizable;
 mod sidebar;
 mod toast;
+mod typography;
 
 use mikui::{Button, Card, Text, TextVariant};
 use showcase_common::create_showcase_ui_with_section;
@@ -25,6 +26,7 @@ fn previews() -> Card {
         .child(launcher("Data Table", data_table::preview))
         .child(launcher("Kbd", kbd::preview))
         .child(launcher("Item", item::preview))
+        .child(launcher("Typography", typography::preview))
         .child(Text::new("Actions").variant(TextVariant::Heading2))
         .child(launcher("Toggle", || toggles(false)))
         .child(launcher("Toggle Group", || toggles(true)))
@@ -77,6 +79,7 @@ fn main() -> std::io::Result<()> {
                     .map_err(std::io::Error::other);
             }
             "--toast" => return toast::run(args.iter().any(|arg| arg == "--bottom-right")),
+            "--typography" => return typography::run(),
             "--toggle" => return toggles(false),
             "--toggle-group" => return toggles(true),
             _ => {}

@@ -1,6 +1,6 @@
 //! Collect changes under the tree write lock. UIA delivery may synchronously
 //! reenter WM_GETOBJECT, so raise only after both tree and routes are public.
-use super::{name, nullable, progress_range, string, Context, Provider};
+use super::{heading_level, name, nullable, progress_range, string, Context, Provider};
 use accesskit::{Action, Live};
 use accesskit_consumer::{Node, NodeId, TreeChangeHandler};
 use std::collections::HashMap;
@@ -113,6 +113,16 @@ impl TreeChangeHandler for Changes<'_> {
         // enabled state and keyboard focus are all unchanged.
         if old.data().children() != new.data().children() {
             self.push(new, Event::Children);
+        }
+        if old.level() != new.level() {
+            self.push(
+                new,
+                Event::Property(
+                    UIA_HeadingLevelPropertyId,
+                    heading_level(old).0.into(),
+                    heading_level(new).0.into(),
+                ),
+            );
         }
         if name(old) != name(new) {
             self.push(

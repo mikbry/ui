@@ -414,7 +414,7 @@ fn hiding_disabling_and_window_blur_retire_the_open_editor() {
     f.input("a");
     let row = f.row(0);
     f.app.handle_mouse_press(row, Instant::now());
-    assert!(f.app.blur_combobox());
+    assert!(f.app.cancel_window_input());
     f.app.update_frame();
     f.app.handle_mouse_release(row);
     assert!(!f.state().model.is_open());
