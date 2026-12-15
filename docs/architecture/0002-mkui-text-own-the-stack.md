@@ -45,10 +45,13 @@ It is required for typed error propagation across the trait surface but does
 not pull in any text-stack functionality.
 
 Static OpenType CFF support ([#223](https://github.com/mikbry/ui/issues/223))
-uses Skrifa for CFF Type 2 charstring decoding and the CFF face's Unicode
-character map. The adapter returns unhinted quadratic outlines to the same
-pipeline as TrueType. SFNT metadata, kerning, font selection, layout, and
-rasterization remain owned by mikui.
+is owned by mikui. `mikui-text` decodes the CFF 1 container, Type 2
+charstrings and the Unicode `cmap` (formats 4 and 12) itself, and returns
+unhinted quadratic outlines to the same pipeline as TrueType. Static CFF 1
+with Type 2 charstrings is supported: name-keyed and CID-keyed fonts, local
+and global subroutines, FDArray/FDSelect, `FontMatrix`, and `endchar`
+accented characters. CFF2 and Type 1 charstrings are typed errors. Skrifa
+was the earlier provider; `ttf-parser` remains a test-only oracle.
 
 The `mikui-text/opentype-shaping` feature permits **HarfRust 0.16.2** only
 behind the standalone `shaping::opentype::shape_latin_span` adapter. This is

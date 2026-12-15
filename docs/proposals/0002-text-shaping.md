@@ -172,7 +172,7 @@ limit, not universal script support.
 ## Policy and engine comparison
 
 [ADR 0002](../architecture/0002-mkui-text-own-the-stack.md) requires owning the text
-pipeline; its Skrifa exception covers static CFF decoding/character mapping.
+pipeline; static CFF decoding and character mapping are now owned by `mikui-text`.
 The new scoped amendment permits HarfRust behind the opt-in Latin adapter only.
 `deny.toml` still bans `usvg` and `svgtypes` and checks licenses/sources.
 The comparison below motivated the engine choice; the measured pinned-engine
