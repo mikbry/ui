@@ -37,7 +37,8 @@ def button_group(session):
     activate(down + b"\r", [b"Send"])
     activate(down + b" ", [b"Schedule"])
 
-    session.resize(24, 54, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
+    # At 24 columns, end the first page at Send so PageDown lands on Schedule.
+    session.resize(24, 55, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
     # Schedule shares the next page with the Combobox, which enables focus reporting.
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")
