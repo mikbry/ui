@@ -12,7 +12,7 @@ function verticalActions() {
     const file = parts('attachment')[1].cloneNode(true);
     const actions = parts('attachment-actions')[0].cloneNode(true);
     if (!media) file.querySelector('[data-slot=attachment-media]').remove();
-    file.append(actions);
+    file.append(openFile.cloneNode(true), actions);
     thread.append(file);
     const content = file.querySelector('[data-slot=attachment-content]');
     for (const count of [1, 9]) {
@@ -171,6 +171,11 @@ export async function checkConversation({ send, evaluate, origin, target }) {
         const {x, y, width, height} = ${element}.getBoundingClientRect();
         return { x: x + width/2, y: y + height/2 };
       })()`);
+      if (element !== 'saveFile') {
+        await send('Input.dispatchMouseEvent', { ...point, type: 'mouseMoved' });
+        assert(await evaluate(`openFile.matches(':hover') && getComputedStyle(openFile).opacity === '0'`),
+          'hovering the trigger leaves the file visible');
+      }
       for (const type of ['mousePressed', 'mouseReleased']) {
         await send('Input.dispatchMouseEvent', { ...point, type, button: 'left', clickCount: 1 });
       }
@@ -178,6 +183,8 @@ export async function checkConversation({ send, evaluate, origin, target }) {
         framework.value === '' && !framework.hasAttribute('aria-activedescendant')`));
     }
     await evaluate('openFile.focus()');
+    assert(await evaluate(`getComputedStyle(openFile.parentElement).boxShadow !== 'none'`),
+      'the file shows focus on its transparent trigger');
     for (const [key, code] of [['Tab', 9], ['Enter', 13]]) {
       for (const type of ['keyDown', 'keyUp']) {
         const text = key === 'Enter' && type === 'keyDown' ? '\r' : '';
