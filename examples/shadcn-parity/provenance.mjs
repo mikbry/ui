@@ -218,3 +218,12 @@ if (process.argv[2] === '--stamp') {
   const stamp = writeBuildStamp();
   console.log(`build stamp: source ${stamp.source.available ? stamp.source.digest.slice(0, 12) : 'unavailable'}, bundle ${stamp.bundle.digest.slice(0, 12)}`);
 }
+
+/** `toolingIdentity` that never throws: malformed Tailwind metadata is an incomplete identity, not a crash. */
+export function safeToolingIdentity(...args) {
+  try {
+    return toolingIdentity(...args);
+  } catch (error) {
+    return { complete: false, digest: null, tailwind: null, shadcnSourceCssSha256: null, node: process.version, error: String(error.message).slice(0, 200) };
+  }
+}

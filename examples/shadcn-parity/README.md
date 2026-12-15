@@ -995,6 +995,22 @@ loaded and served, and the result/manifest record the mode
 Sans Arabic by `lang`, which is not staged; direction (`dir`) and language are
 distinct.
 
+Round 5 (Sol, 5c718e39): one report lifecycle for run and verify. Before any
+argument validation or preflight, an invocation moves an older `--report` aside
+and writes an `incomplete` marker carrying a fresh `run.invocationId`; the final
+result is written (same id) only after every requested product finished (paired
+captures, export), classified from the final served-byte provenance of both the
+measured and the capture pages. Any exit before that, thrown or not, leaves a
+`failed` marker with the same id (verify reports likewise, never `verified`).
+The previous captures manifest is moved to `<out-dir>/superseded/` first. The
+forced-colors exceptions apply only to a finished build whose evidence is
+`current`, with a recorded build stamp and a completed clean served-byte check
+on a listed clean production tree; anything else leaves them optional-when-absent
+and never blesses the values. An unchecked served record is never rewritten as
+checked. Indexed PNGs need a well-formed PLTE; face statuses must be one of
+unloaded/loading/loaded/error; a missing pane font observation blocks
+`normalized`. The Node suite needs no generated WASM or bundle.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build

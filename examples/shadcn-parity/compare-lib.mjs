@@ -212,10 +212,20 @@ export function inValueScope(key, finding, valueScopes, ctx = {}) {
   return scope.mikui.includes(finding.mikui) && shadcn.includes(finding.shadcn);
 }
 
-/** Is this candidate a clean, explicitly listed Input Group production tree? */
+/**
+ * Is this a finished, checked, current build of a clean, explicitly listed
+ * Input Group production tree? Conditional gaps are derived only from this:
+ * the evidence must be `current`, the build stamp must be recorded, and the
+ * served-byte check must have completed clean.
+ */
 export function isStampedCandidate(candidate, candidateTrees) {
   const production = candidate?.source?.production;
-  return Boolean(production && production.dirty === false && typeof production.tree === 'string' && Object.hasOwn(candidateTrees ?? {}, production.tree));
+  return Boolean(
+    candidate?.evidence === 'current' &&
+    candidate.build?.sourceDigest && candidate.build?.bundleDigest &&
+    servedProblem(candidate.served) === null &&
+    production && production.dirty === false && typeof production.tree === 'string' && Object.hasOwn(candidateTrees ?? {}, production.tree),
+  );
 }
 
 export function partitionFindings(findings, knownGaps, optionalKeys = new Set(), valueScopes = {}, ctx = {}) {
@@ -664,14 +674,17 @@ export function evidenceStatus({ stamp, source, bundle, tooling = null, served =
   if (tooling && (!tooling.complete || stamp.tooling?.digest !== tooling.digest)) {
     return { evidence: tooling.complete ? 'stale' : 'unknown', reason: tooling.complete ? 'the Tailwind install or shadcn source CSS differs from the one that built the bundle' : 'the Tailwind install could not be identified' };
   }
-  if (served && servedProblem({ checked: true, ...served })?.code === 'served-bytes-unclean' && !(Array.isArray(served.mismatched) && Array.isArray(served.notServed))) {
-    return { evidence: 'unknown', reason: 'the served-byte record is malformed' };
-  }
-  if (served && (served.mismatched.length || served.notServed.length)) {
-    return {
-      evidence: served.mismatched.length ? 'stale' : 'unknown',
-      reason: served.mismatched.length ? `served bytes differ from the hashed bundle: ${served.mismatched.join(', ')}` : `bundle files never served during the run: ${served.notServed.join(', ')}`,
-    };
+  if (served) {
+    if (served.checked === false) return { evidence: 'unknown', reason: 'the served bytes were not checked' };
+    if (!Array.isArray(served.mismatched) || !Array.isArray(served.notServed) || !served.mismatched.every((x) => typeof x === 'string') || !served.notServed.every((x) => typeof x === 'string')) {
+      return { evidence: 'unknown', reason: 'the served-byte record is malformed' };
+    }
+    if (served.mismatched.length || served.notServed.length) {
+      return {
+        evidence: served.mismatched.length ? 'stale' : 'unknown',
+        reason: served.mismatched.length ? `served bytes differ from the hashed bundle: ${served.mismatched.join(', ')}` : `bundle files never served during the run: ${served.notServed.join(', ')}`,
+      };
+    }
   }
   if (stamp.source.digest !== source.digest) {
     return { evidence: 'stale', reason: 'the source changed after the bundle was built; rebuild before using this as evidence' };
@@ -720,7 +733,7 @@ export function buildCandidate({ source, bundle, stamp, tooling = null, served =
       : { available: false },
     bundle: { digest: bundle.digest, builtAt: bundle.builtAt, files: bundle.files, missing: bundle.missing },
     tooling: tooling ? { digest: tooling.digest, complete: tooling.complete, tailwind: tooling.tailwind, shadcnSourceCssSha256: tooling.shadcnSourceCssSha256, node: tooling.node } : null,
-    served: served ? { checked: true, mismatched: served.mismatched, notServed: served.notServed } : { checked: false },
+    served: served && served.checked !== false ? { checked: true, mismatched: served.mismatched, notServed: served.notServed } : { checked: false },
     build: stamp
       ? { sourceDigest: stamp.source?.digest ?? null, bundleDigest: stamp.bundle?.digest ?? null }
       : null,
@@ -910,20 +923,22 @@ export function fontBlock(reports, fontReports = {}, targets = null, referenceFo
   };
   const one = (side) => {
     const fams = families(side);
-    const infos = Object.values(fontReports).map((perSide) => perSide?.[side]).filter(Boolean);
+    const combos = Object.keys(reports);
+    const missing = combos.filter((c) => !fontReports[c]?.[side]);
+    const infos = combos.map((c) => fontReports[c]?.[side]).filter(Boolean);
     const pinned = side === 'shadcn' && referenceFont === 'geist';
     const want = pinned ? 'Geist' : 'Lato';
     const states = infos.map((x) => faceState(x, want));
     const invalid = states.some((x) => x.invalid);
     const valid = states.filter((x) => !x.invalid);
-    const loaded = !infos.length || invalid ? null : valid.every((x) => x.loaded);
+    const loaded = !infos.length || invalid || missing.length ? null : valid.every((x) => x.loaded);
     const declaresLato = fams.length ? fams.every((f) => new RegExp(`\\b${want}\\b`, 'i').test(f)) : null;
     return {
       family: fams[0] ?? null,
       families: fams,
       mixed: fams.length > 1,
       override: infos.length ? { variable: '--font-sans', value: infos[0].override ?? null, declared: declaresLato } : null,
-      loadStatus: infos.length ? { loaded, faces: valid[0]?.faces ?? null, invalid, observations: infos.length } : null,
+      loadStatus: infos.length || missing.length ? { loaded, faces: valid[0]?.faces ?? null, invalid, observations: infos.length, missingObservations: missing } : null,
       // `normalized` means the same-font Lato diagnostic only; the pin-faithful
       // reference face is a different font than the product's and never normalizes.
       mode: pinned ? 'pin-faithful-latin' : 'normalized-lato',
@@ -1073,7 +1088,7 @@ export function decodePng(bytes) {
   let offset = 8;
   let header = null;
   const idat = [];
-  let hasPalette = false;
+  let palette = null;
   let ended = false;
   while (offset + 12 <= buf.length) {
     const length = buf.readUInt32BE(offset);
@@ -1085,7 +1100,10 @@ export function decodePng(bytes) {
     if (type === 'IHDR') {
       if (length !== 13) return fail('bad IHDR length');
       header = { width: data.readUInt32BE(0), height: data.readUInt32BE(4), depth: data[8], color: data[9], compression: data[10], filterMethod: data[11], interlace: data[12] };
-    } else if (type === 'PLTE') hasPalette = true;
+    } else if (type === 'PLTE') {
+      if (palette !== null) return fail('more than one PLTE chunk');
+      palette = length;
+    }
     else if (type === 'IDAT') idat.push(data);
     else if (type === 'IEND') {
       ended = true;
@@ -1109,7 +1127,12 @@ export function decodePng(bytes) {
   if (header.filterMethod !== 0) return fail(`unsupported filter method ${header.filterMethod}`);
   if (header.interlace !== 0 && header.interlace !== 1) return fail(`unsupported interlace method ${header.interlace}`);
   if (idat.length === 0) return fail('no IDAT');
-  if (header.color === 3 && !hasPalette) return fail('palette image without PLTE');
+  if (header.color === 3 && palette === null) return fail('palette image without PLTE');
+  if (palette !== null) {
+    if (header.color === 0 || header.color === 4) return fail(`PLTE is not allowed for color type ${header.color}`);
+    if (palette === 0 || palette % 3 !== 0 || palette > 768) return fail(`malformed PLTE (${palette} bytes)`);
+    if (header.color === 3 && palette / 3 > 2 ** header.depth) return fail(`PLTE has more entries than a ${header.depth}-bit index can address`);
+  }
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[header.color];
   const bitsPerPixel = channels * header.depth;
   const passes = header.interlace === 1
@@ -1138,7 +1161,7 @@ export function fontFromObserved(report, want = 'Lato') {
   const f = report?.fonts;
   const family = typeof report?.editorFamily === 'string' ? report.editorFamily.trim() : '';
   if (!family || !f || typeof f !== 'object' || !Array.isArray(f.faces)) return null;
-  if (!f.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && typeof x.status === 'string')) return null;
+  if (!f.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && FACE_STATUSES.includes(x.status))) return null;
   const lato = f.faces.filter((x) => new RegExp(want, 'i').test(x.family));
   const declaresLato = new RegExp(`\\b${want}\\b`, 'i').test(family);
   // On-demand faces the page never needs stay `unloaded`; what matters is that
@@ -1195,23 +1218,41 @@ export function deriveUnverified(unverified, { scenarios, measuredThemes, allThe
 }
 
 /**
- * #276: written to the report path at the start of an invocation, replaced by
- * the real result only when the run completes. A crash or early failure then
- * leaves this marker, never an earlier run's passing-looking report.
+ * #276: one report lifecycle for run and verify. An invocation moves any older
+ * file at its report path aside and writes an `incomplete` marker (with a fresh
+ * `invocationId`) before doing anything else; the final result carries the
+ * same id and is written only after every requested product finished. Any
+ * exit before that (a thrown error, a bad argument, `process.exit`) is turned
+ * into an explicit `failed` marker with the same id by the CLI's exit hook.
  */
-export function incompleteResult({ component = null, command, reference = {}, reason = 'the invocation did not complete' }) {
+export function incompleteResult({ component = null, command, reference = {}, reason = 'the invocation did not complete', invocationId = null, outcome = 'incomplete', exitCode = null }) {
   return {
     schema: 'mikui-parity-result/1',
     reference,
     command,
     candidate: null,
     font: null,
-    run: { outcome: 'incomplete', exitCode: null, newMismatches: null, staleKeys: null, reason, component },
+    run: { invocationId, outcome, exitCode, newMismatches: null, staleKeys: null, reason, component },
     scenarios: [],
     themes: [],
     summary: { measured: 0, pass: 0, gap: 0, knownGap: 0, unverified: 0 },
     results: [],
     unverified: [],
+  };
+}
+
+/** The verification-report twin of `incompleteResult`: never `verified`. */
+export function incompleteVerification({ command, invocationId = null, outcome = 'incomplete', exitCode = null, reason = 'the invocation did not complete' }) {
+  return {
+    schema: 'mikui-parity-verification/1',
+    status: 'unverified',
+    verifiedAt: null,
+    command,
+    component: null,
+    problems: [{ code: 'invocation-incomplete', detail: reason }],
+    files: [],
+    checked: {},
+    run: { invocationId, outcome, exitCode, reason },
   };
 }
 

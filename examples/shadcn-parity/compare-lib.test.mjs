@@ -540,6 +540,7 @@ test('stillCurrent: a stored verified result is only current if a fresh run matc
   assert.equal(stillCurrent(stored, null), false);
 });
 
+const faces1 = (status) => ({ override: 'Lato', faces: [{ family: 'Lato', weight: '400', status }] });
 test('fontBlock records the declared override and whether the Lato faces actually loaded (unused faces may stay unloaded)', () => {
   const reports = { k: { shadcn: { t: { fontFamily: 'Lato, sans-serif' } }, mikui: { t: { fontFamily: 'ui-sans-serif, system-ui' } } } };
   const loaded = { k: { shadcn: { override: 'Lato', faces: [{ family: 'Lato', weight: '400', status: 'loaded' }] }, mikui: { override: '', faces: [] } } };
@@ -550,7 +551,11 @@ test('fontBlock records the declared override and whether the Lato faces actuall
   assert.equal(notLoaded.shadcn.normalized, false);
   const partial = fontBlock(reports, { k: { shadcn: { faces: [{ family: 'Lato', status: 'loaded' }, { family: 'Lato', status: 'unloaded' }] }, mikui: { faces: [] } } });
   assert.equal(partial.shadcn.normalized, true);
-  assert.equal(fontBlock(reports).shadcn.loadStatus, null);
+  // No pane observation at all is never `normalized`, and the gap is recorded rather than dropped.
+  const none = fontBlock(reports).shadcn;
+  assert.deepEqual([none.loadStatus.loaded, none.loadStatus.missingObservations, none.normalized], [null, ['k'], false]);
+  assert.equal(fontBlock(reports, { k: { shadcn: faces1('loaded') } }).shadcn.normalized, true);
+  assert.equal(fontBlock(reports, { k: { shadcn: faces1('loaded') } }).mikui.normalized, false, 'a missing mikui pane observation');
   assert.equal(fontBlock({}).shadcn.normalized, null);
 });
 
@@ -712,27 +717,59 @@ test('candidate-dependent outline gaps are known, forced-colors, and tolerated w
   }
 });
 
-import { candidateOptionalKeys } from './compare-lib.mjs';
+import { candidateOptionalKeys, isStampedCandidate } from './compare-lib.mjs';
 import { CANDIDATE_PRODUCTION_TREES as CPT } from './known-gaps.mjs';
 
-test('candidate-dependent gaps are required on a stamped Input Group candidate and optional on the base', () => {
-  const at = (tree, dirty = false) => ({ source: { production: { tree, dirty } } });
+test('candidate-dependent gaps are required only on a finished, checked, current stamped candidate', () => {
   const listed = Object.keys(CPT)[0];
   const keys = [...CDG];
-  // Stamped candidate (clean, listed production tree): nothing may be absent.
-  const required = candidateOptionalKeys(at(listed), keys, CPT);
+  const full = (over = {}) => ({
+    evidence: 'current',
+    build: { sourceDigest: 's', bundleDigest: 'b' },
+    served: { checked: true, mismatched: [], notServed: [] },
+    source: { production: { tree: listed, dirty: false } },
+    ...over,
+  });
+  const all = Object.fromEntries(keys.map((k) => [k, KG[k]]));
+  // Stamped candidate: nothing may be absent, so the missing rows are stale there...
+  const required = candidateOptionalKeys(full(), keys, CPT);
   assert.equal(required.size, 0);
-  // So the missing expected rows are reported stale there...
-  const missingOnCandidate = partitionFindings([], Object.fromEntries(keys.map((k) => [k, KG[k]])), required);
-  assert.deepEqual(missingOnCandidate.staleKeys.sort(), [...keys].sort());
-  // ...while the base tree, an unidentified tree and a dirty overlay stay tolerant.
-  for (const candidate of [at('0'.repeat(40)), at(listed, true), null, {}]) {
+  assert.deepEqual(partitionFindings([], all, required).staleKeys.sort(), [...keys].sort());
+  assert.equal(isStampedCandidate(full(), CPT), true);
+  // ...while the base tree, an unlisted tree, a dirty overlay, no candidate and every kind of
+  // unverified evidence stay tolerant AND never bless the exception values.
+  const unverified = [
+    full({ source: { production: { tree: '0'.repeat(40), dirty: false } } }),
+    full({ source: { production: { tree: listed, dirty: true } } }),
+    full({ evidence: 'stale' }),
+    full({ evidence: 'unknown' }),
+    full({ build: null }),
+    full({ served: { checked: false } }),
+    full({ served: { checked: true, mismatched: ['pkg/a.wasm'], notServed: [] } }),
+    full({ served: { checked: true, mismatched: [], notServed: ['dist/shadcn.css'] } }),
+    full({ served: { checked: true } }),
+    null,
+    {},
+  ];
+  for (const candidate of unverified) {
+    assert.equal(isStampedCandidate(candidate, CPT), false, JSON.stringify(candidate));
     const optional = candidateOptionalKeys(candidate, keys, CPT);
     assert.equal(optional.size, keys.length);
-    assert.deepEqual(partitionFindings([], Object.fromEntries(keys.map((k) => [k, KG[k]])), optional).staleKeys, []);
+    assert.deepEqual(partitionFindings([], all, optional).staleKeys, []);
   }
   // Both stamped candidates are listed with their full SHAs.
   assert.ok(Object.values(CPT).every((sha) => /^[0-9a-f]{40}$/.test(sha)));
+});
+
+test('buildCandidate never turns an unchecked or malformed served record into checked evidence', () => {
+  const base = { source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') };
+  const unchecked = buildCandidate({ ...base, served: { checked: false, mismatched: [], notServed: [] } });
+  assert.deepEqual(unchecked.served, { checked: false });
+  assert.equal(unchecked.evidence, 'unknown');
+  const malformed = buildCandidate({ ...base, served: { mismatched: 'x', notServed: [] } });
+  assert.equal(malformed.evidence, 'unknown');
+  const good = buildCandidate({ ...base, served: { mismatched: [], notServed: [] } });
+  assert.deepEqual([good.evidence, good.served.checked], ['current', true]);
 });
 
 // #276 round 3 (Sol on 514482ca): verified needs a clean served-byte check, strict PNG and font
@@ -947,7 +984,9 @@ test('font summary follows the selected targets and rejects unknown face statuse
   const b = fontBlock(two, { a: fr('loaded'), 'b@rtl': fr('loaded') }, sel).mikui;
   assert.deepEqual([b.mixed, b.normalized], [true, false]);
   // Every observation must be loaded and well-typed.
-  assert.equal(fontBlock({ a: rep('editor', lato) }, { a: fr('loaded'), b: fr('loading') }, sel).mikui.normalized, false);
+  assert.equal(fontBlock({ a: rep('editor', lato), b: rep('editor', lato) }, { a: fr('loaded'), b: fr('loading') }, sel).mikui.normalized, false);
+  // A combo whose pane observation is missing blocks normalization.
+  assert.equal(fontBlock({ a: rep('editor', lato), b: rep('editor', lato) }, { a: fr('loaded') }, sel).mikui.normalized, false);
   const weird = fontBlock({ a: rep('editor', lato) }, { a: fr('bogus') }, sel).mikui;
   assert.deepEqual([weird.normalized, weird.loadStatus.invalid], [false, true]);
   assert.ok(!FACE_STATUSES.includes('bogus'));
@@ -1059,4 +1098,35 @@ test('a capture page must really use the expected reference face', () => {
   assert.equal(m.reference.font.mode, 'geist');
   assert.equal(m.font.mode, 'pin-faithful-latin');
   assert.equal(buildCaptureManifest({ component: 'x', jobs: [], reference: {}, command: 'c' }).font.mode, 'normalized-lato');
+});
+
+test('decodePng rejects malformed palettes', () => {
+  const png = (color, depth, plte, raw) => {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(1, 0);
+    ihdr.writeUInt32BE(1, 4);
+    ihdr[8] = depth;
+    ihdr[9] = color;
+    const chunks = [chunk('IHDR', ihdr)];
+    if (plte) chunks.push(chunk('PLTE', plte));
+    chunks.push(chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)));
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ...chunks]);
+  };
+  const row = Buffer.from([0, 0]);
+  assert.equal(decodePng(png(3, 8, Buffer.from([1, 2, 3]), row)).ok, true);
+  for (const [name, plte, re] of [['empty', Buffer.alloc(0), /malformed PLTE/], ['not a multiple of 3', Buffer.alloc(4), /malformed PLTE/], ['too long', Buffer.alloc(771), /malformed PLTE/]]) {
+    const r = decodePng(png(3, 8, plte, row));
+    assert.equal(r.ok, false, name);
+    assert.match(r.reason, re, name);
+  }
+  assert.match(decodePng(png(3, 1, Buffer.alloc(9), row)).reason, /more entries/);
+  assert.match(decodePng(png(0, 8, Buffer.from([1, 2, 3]), row)).reason, /PLTE is not allowed/);
+});
+
+test('page font observations with an unknown face status are rejected beside a loaded face', () => {
+  const pair = { direction: 'ltr', state: 'idle', viewport: { width: 1280, height: 420 }, groupWidth: null };
+  const faces = [{ family: 'Lato', weight: '400', status: 'loaded' }, { family: 'Lato', weight: '700', status: 'bogus' }];
+  const r = okReport({ fonts: { declared: 'Lato', faces } });
+  assert.equal(fontFromObserved(r), null);
+  assert.match(checkShotReport(r, pair).join(), /well-formed font faces/);
 });

@@ -90,24 +90,58 @@ test('invalid scenario flag values exit 2', () => {
   assert.equal(run('--component', 'input-group', '--direction', 'up').status, 2);
 });
 
-// #276: a failed invocation must not leave an earlier passing report at the report path (no Chrome needed).
-test('a run that fails before measuring replaces an older report with an incomplete marker and keeps the old one aside', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'parity-stale-'));
+// #276: one report lifecycle. These never need generated WASM or a browser: the
+// invalidation happens before the bundle preflight, so a clean checkout (CI before build) behaves the same.
+const seeded = { schema: 'mikui-parity-result/1', run: { outcome: 'clean', exitCode: 0 }, summary: { measured: 5, gap: 0 }, results: [{ status: 'pass' }] };
+
+test('an invocation that fails early never leaves the older passing report, and keeps it aside', () => {
+  for (const args of [['--component', 'input-group', '--direction', 'rtl', '--group-width', '160'], ['--component', 'bogus'], ['--direction', 'sideways']]) {
+    const dir = mkdtempSync(join(tmpdir(), 'parity-stale-'));
+    try {
+      const path = join(dir, 'result.json');
+      writeFileSync(path, JSON.stringify(seeded));
+      const r = spawnSync(process.execPath, [script, ...args, '--report', path], { encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' } });
+      assert.notEqual(r.status, 0, args.join(' '));
+      const marker = JSON.parse(readFileSync(path, 'utf8'));
+      assert.notEqual(marker.run.outcome, 'clean');
+      assert.ok(['incomplete', 'failed'].includes(marker.run.outcome), marker.run.outcome);
+      assert.match(marker.run.invocationId, /^[0-9a-f-]{36}$/);
+      assert.equal(marker.summary.measured, 0);
+      assert.deepEqual(marker.results, []);
+      assert.match(marker.command, new RegExp(`--report ${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+      const kept = readdirSync(dir).filter((n) => n.startsWith('result.json.superseded-'));
+      assert.equal(kept.length, 1);
+      assert.equal(JSON.parse(readFileSync(join(dir, kept[0]), 'utf8')).summary.measured, 5);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('a failed verify invocation never leaves an older verified report', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-verify-'));
   try {
-    const path = join(dir, 'result.json');
-    writeFileSync(path, JSON.stringify({ schema: 'mikui-parity-result/1', summary: { measured: 5, gap: 0 }, results: [{ status: 'pass' }] }));
-    const r = spawnSync(process.execPath, [script, '--component', 'input-group', '--direction', 'rtl', '--group-width', '160', '--report', path], {
-      encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' },
-    });
-    assert.notEqual(r.status, 0);
-    const marker = JSON.parse(readFileSync(path, 'utf8'));
-    assert.equal(marker.run.outcome, 'incomplete');
-    assert.equal(marker.summary.measured, 0);
-    assert.deepEqual(marker.results, []);
-    assert.match(marker.command, /--component input-group --direction rtl --group-width 160 --report /);
-    const kept = readdirSync(dir).filter((n) => n.startsWith('result.json.superseded-'));
-    assert.equal(kept.length, 1);
-    assert.equal(JSON.parse(readFileSync(join(dir, kept[0]), 'utf8')).summary.measured, 5);
+    const path = join(dir, 'verify.json');
+    writeFileSync(path, JSON.stringify({ schema: 'mikui-parity-verification/1', status: 'verified', problems: [] }));
+    const r = spawnSync(process.execPath, [script, '--verify', join(dir, 'missing-captures.json'), '--report', path], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(r.status, 1);
+    const out = JSON.parse(readFileSync(path, 'utf8'));
+    assert.notEqual(out.status, 'verified');
+    assert.match(out.run.invocationId, /^[0-9a-f-]{36}$/);
+    assert.equal(readdirSync(dir).filter((n) => n.startsWith('verify.json.superseded-')).length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the planned-component report shares the invocation id and a final outcome', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-planned-'));
+  try {
+    const path = join(dir, 'popover.json');
+    assert.equal(run('--component', 'popover', '--report', path).status, 0);
+    const out = JSON.parse(readFileSync(path, 'utf8'));
+    assert.deepEqual([out.run.outcome, out.run.exitCode], ['unverified-only', 0]);
+    assert.match(out.run.invocationId, /^[0-9a-f-]{36}$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
