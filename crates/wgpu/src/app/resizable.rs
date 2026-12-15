@@ -87,7 +87,7 @@ impl WgpuApp {
             .is_some_and(|registry| registry.resizable.with_split(node, f))
     }
 
-    fn begin_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
+    pub(super) fn begin_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
         if self.resizable_input.press.is_some() {
             return true;
         }
@@ -116,7 +116,7 @@ impl WgpuApp {
         true
     }
 
-    fn move_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
+    pub(super) fn move_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
         let Some((node, owner)) = self.resizable_input.press else {
             return false;
         };
@@ -128,7 +128,7 @@ impl WgpuApp {
         true
     }
 
-    fn end_resizable_drag(&mut self, pointer: ResizePointer, cancelled: bool) -> bool {
+    pub(super) fn end_resizable_drag(&mut self, pointer: ResizePointer, cancelled: bool) -> bool {
         let Some((node, owner)) = self.resizable_input.press else {
             return false;
         };

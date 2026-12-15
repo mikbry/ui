@@ -253,6 +253,36 @@ fn string_from_ns_string(value: Id) -> String {
         .into_owned()
 }
 
+/// The general pasteboard's plain text, if it holds any.
+pub fn pasteboard_text() -> Option<String> {
+    let _pool = AutoreleasePool::new();
+    unsafe {
+        let board: Id = send0(class("NSPasteboard"), sel("generalPasteboard"));
+        let text: Id = send1(board, sel("stringForType:"), ns_string(PASTEBOARD_TEXT));
+        (!text.is_null()).then(|| string_from_ns_string(text))
+    }
+}
+
+/// Replace the general pasteboard's contents with plain `text`.
+pub fn set_pasteboard_text(text: &str) -> bool {
+    let _pool = AutoreleasePool::new();
+    unsafe {
+        let board: Id = send0(class("NSPasteboard"), sel("generalPasteboard"));
+        send0::<isize>(board, sel("clearContents"));
+        let set: unsafe extern "C" fn(Id, Sel, Id, Id) -> ObjcBool =
+            std::mem::transmute(objc_msgSend as *const ());
+        from_objc_bool(set(
+            board,
+            sel("setString:forType:"),
+            ns_string(text),
+            ns_string(PASTEBOARD_TEXT),
+        ))
+    }
+}
+
+// NSPasteboardTypeString's value.
+const PASTEBOARD_TEXT: &str = "public.utf8-plain-text";
+
 fn modifier_mask(modifiers: Modifiers) -> NSUInteger {
     let mut mask = 0;
     if modifiers.shift {

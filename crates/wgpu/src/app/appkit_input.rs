@@ -21,12 +21,20 @@ impl WgpuApp {
         shift: bool,
     ) {
         if !pressed {
-            self.route_activation_key(key, false, false, false);
+            // A released Escape still belongs to the popup that consumed it.
+            if self.route_overlay_key(key, false, false, false).is_none() {
+                self.route_activation_key(key, false, false, false);
+            }
             return;
         }
         // AppKit interprets keys against a marked range before the host
         // drains the resulting edits. A commit must not also select a row.
         if self.preedit.is_some() {
+            return;
+        }
+        // Popups, Toasts and the drawer take Escape and menubar keys before
+        // ordinary focus handling, as in the winit shell.
+        if self.route_overlay_key(key, true, repeat, false).is_some() {
             return;
         }
         match key {

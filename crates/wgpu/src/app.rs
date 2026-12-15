@@ -2402,6 +2402,50 @@ impl WgpuApp {
     /// Deliver primary pointer, scroll and keyboard navigation input inside
     /// an owned AppKit frame update. Pass None on key-window loss to cancel
     /// held gestures. The host owns the session and native event dispatch.
+    /// Command-C, X, V and A on the owned AppKit host, through the same
+    /// clipboard and select-all paths as the winit shell's Ctrl/Cmd chords.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    fn appkit_command_key(&mut self, code: u16) {
+        // A live composition owns the keyboard until it commits.
+        if self.preedit.is_some() {
+            return;
+        }
+        let key = crate::platform::physical_key_from_mac_code(code);
+        let previous = std::mem::replace(&mut self.cmd_held, true);
+        match key {
+            PhysicalKey::Code(KeyCode::KeyA) => {
+                // Select-all is Ctrl+A in the shared editors; Command is its
+                // macOS spelling.
+                let ctrl = std::mem::replace(&mut self.ctrl_held, true);
+                let _ = self.apply_focused_text_field_key(key, None)
+                    || self.apply_focused_textarea_key(key, None);
+                self.ctrl_held = ctrl;
+            }
+            PhysicalKey::Code(code @ (KeyCode::KeyC | KeyCode::KeyX | KeyCode::KeyV)) => {
+                let text = match code {
+                    KeyCode::KeyC => "c",
+                    KeyCode::KeyX => "x",
+                    _ => "v",
+                };
+                let _ = self.try_clipboard_shortcut(&Key::Character(text.into()));
+            }
+            _ => {}
+        }
+        self.cmd_held = previous;
+    }
+
+    /// Install `host` as the clipboard and share host unless the application
+    /// already supplied one.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn install_default_platform_host(
+        &mut self,
+        host: Rc<dyn mikui_core::platform::PlatformHost>,
+    ) {
+        if self.platform_host.is_none() {
+            self.platform_host = Some(host);
+        }
+    }
+
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub fn apply_appkit_input(
         &mut self,
@@ -2415,20 +2459,22 @@ impl WgpuApp {
             self.cancel_window_input();
             self.blur_focused_text_field();
             self.handle_cursor_left();
+            // The same owners the winit shell resets when its window loses focus.
+            self.toasts.cancel();
+            self.reset_resizable_input();
+            self.menubars.lose_window_focus(self.focused_node);
             return;
         };
         if !session.accepts(snapshot) {
             return;
         }
         let input = snapshot.input();
-        let position = match input {
-            AppKitInput::PointerMoved { position }
-            | AppKitInput::PointerButton {
-                position,
-                button: 0,
-                ..
-            }
-            | AppKitInput::Scroll { position, .. } => position,
+        match input {
+            AppKitInput::Key {
+                code,
+                pressed: true,
+                repeat: false,
+            } if snapshot.modifiers().command() => self.appkit_command_key(code),
             AppKitInput::Key {
                 code,
                 pressed,
@@ -2445,8 +2491,27 @@ impl WgpuApp {
                         modifiers.shift(),
                     );
                 }
-                return;
             }
+            AppKitInput::PointerMoved { .. }
+            | AppKitInput::PointerButton { .. }
+            | AppKitInput::Scroll { .. } => self.dispatch_appkit_pointer(input),
+            _ => {}
+        }
+    }
+
+    /// One AppKit pointer event, through the same layers as the winit shell.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn dispatch_appkit_pointer(&mut self, input: mikui_native::appkit::AppKitInput) {
+        use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
+
+        let position = match input {
+            AppKitInput::PointerMoved { position }
+            | AppKitInput::PointerButton {
+                position,
+                button: 0 | 1,
+                ..
+            }
+            | AppKitInput::Scroll { position, .. } => position,
             _ => return,
         };
         // The host-owned app has no winit backing scale. AppKit already
@@ -2454,19 +2519,59 @@ impl WgpuApp {
         let [x, y] = position.logical;
         self.pointer.update_cursor_raw(x, y);
         let cursor = crate::Point::new(x as f32 / self.ui_scale, y as f32 / self.ui_scale);
+        // AppKit has one pointer. The same layers the winit shell consults
+        // before window shortcuts see it first: Toasts, then resize drags.
+        let pointer = crate::components::resizable::retained::ResizePointer::Mouse(
+            crate::platform::DeviceId::dummy(),
+        );
+        let device = crate::platform::DeviceId::dummy();
         match input {
             AppKitInput::PointerMoved { .. } => {
+                if self.move_resizable_drag(pointer, cursor) {
+                    return;
+                }
+                self.hover_menubar(cursor);
                 self.update_scroll_thumb_drag(cursor);
+                self.update_slider_drag(cursor);
+                self.extend_text_field_drag_selection(cursor.x);
+                self.update_navigation_hover();
                 self.update_hovered_node();
             }
+            AppKitInput::PointerButton {
+                button: 1,
+                pressed: true,
+                ..
+            } => {
+                if self.route_toast_mouse(device, None) {
+                    return;
+                }
+                // A context menu opens on press, like an OS one.
+                self.dismiss_menubar_outside(cursor);
+                self.handle_secondary_press(cursor);
+            }
+            AppKitInput::PointerButton { button: 1, .. } => {}
             AppKitInput::PointerButton { pressed: true, .. } => {
+                if self.route_toast_mouse(device, Some(crate::platform::ElementState::Pressed))
+                    || self.resizable_input.press.is_some()
+                    || self.begin_resizable_drag(pointer, cursor)
+                {
+                    return;
+                }
                 self.handle_mouse_press(cursor, std::time::Instant::now());
             }
             AppKitInput::PointerButton { pressed: false, .. } => {
+                if self.route_toast_mouse(device, Some(crate::platform::ElementState::Released))
+                    || self.end_resizable_drag(pointer, false)
+                {
+                    return;
+                }
                 self.handle_mouse_release(cursor);
             }
             AppKitInput::Scroll { delta, .. } => {
                 use crate::scroll::WheelDelta;
+                if self.route_toast_mouse(device, None) {
+                    return;
+                }
                 let delta = match delta {
                     AppKitScrollDelta::Lines([_, y]) => WheelDelta::Lines(-y as f32),
                     AppKitScrollDelta::Points([_, y]) => {
@@ -17134,6 +17239,58 @@ mod tests {
         assert_eq!(f.value, "hi");
     }
 
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn command_chords_select_copy_cut_and_paste_on_the_owned_appkit_host() {
+        fn value(app: &WgpuApp, field: NodeId) -> String {
+            let core = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            f.value.clone()
+        }
+        // Mac virtual key codes: A, X, C, V.
+        const A: u16 = 0;
+        const X: u16 = 7;
+        const C: u16 = 8;
+        const V: u16 = 9;
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+
+        app.appkit_command_key(A);
+        app.appkit_command_key(C);
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
+        assert_eq!(value(&app, field), "hi");
+        assert!(
+            !app.cmd_held && !app.ctrl_held,
+            "chords leave modifiers clear"
+        );
+
+        app.appkit_command_key(X);
+        assert_eq!(value(&app, field), "");
+
+        *host.paste_result.borrow_mut() = Some(Ok("yo".into()));
+        app.appkit_command_key(V);
+        assert_eq!(value(&app, field), "yo");
+
+        // A live composition owns the keyboard.
+        *host.paste_result.borrow_mut() = Some(Ok("zz".into()));
+        app.preedit = Some(TextFieldPreedit {
+            node: field,
+            revision: 0,
+            state: crate::text_edit::TextEditState::new(""),
+            show_caret: true,
+            visible: true,
+        });
+        app.appkit_command_key(V);
+        assert_eq!(value(&app, field), "yo");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_x_deletes_only_once_the_host_accepts_the_copy() {
@@ -17516,6 +17673,59 @@ mod tests {
         assert_eq!(app.focused_node, Some(id));
         assert!(!app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::Backspace), None));
         assert_eq!(textarea_value(&app, field), "hi");
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn appkit_secondary_click_opens_the_menu_and_escape_dismisses_it() {
+        use mikui_native::appkit::{AppKitInput, AppKitPointerPosition};
+
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let id = context_menu_trigger_node(&app);
+        let center = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == id)
+            .unwrap()
+            .rect
+            .center();
+        let position = AppKitPointerPosition {
+            logical: [f64::from(center.x), f64::from(center.y)],
+            scale_factor: 1.0,
+        };
+        let open = |app: &WgpuApp| {
+            mikui_core::components::is_context_menu_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                id,
+            )
+        };
+
+        // The primary button does not open a context menu; the secondary does.
+        for pressed in [true, false] {
+            app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+                position,
+                button: 0,
+                pressed,
+            });
+        }
+        assert!(!open(&app));
+        for pressed in [true, false] {
+            app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+                position,
+                button: 1,
+                pressed,
+            });
+        }
+        assert!(open(&app), "secondary press opens on press");
+        assert_eq!(app.focused_node, Some(id));
+
+        // Escape dismisses it through the shared overlay router.
+        app.appkit_key(KeyCode::Escape.into(), true, false, false);
+        app.appkit_key(KeyCode::Escape.into(), false, false, false);
+        assert!(!open(&app), "Escape closes the open menu");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -19,6 +19,30 @@ use mikui_native::{
 
 const QUIT: u64 = 1;
 
+/// The general pasteboard as the app's clipboard when it supplies no host.
+struct PasteboardHost;
+
+impl mikui_core::platform::PlatformHost for PasteboardHost {
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
+        if mikui_native::appkit::set_pasteboard_text(text) {
+            Ok(())
+        } else {
+            Err(MikuiError::generic("the pasteboard rejected the text"))
+        }
+    }
+
+    fn share(&self, _request: mikui_core::platform::ShareRequest) -> Result<(), MikuiError> {
+        Err(MikuiError::generic("the AppKit host has no share sheet"))
+    }
+
+    fn paste_from_clipboard(&self, callback: Box<dyn FnOnce(Result<String, MikuiError>)>) {
+        callback(
+            mikui_native::appkit::pasteboard_text()
+                .ok_or_else(|| MikuiError::generic("the pasteboard holds no text")),
+        );
+    }
+}
+
 /// Host-side changes applied on the owner thread, outside native dispatch.
 pub trait AppKitHooks {
     /// Whether external changes are queued for [`Self::apply`].
@@ -74,7 +98,8 @@ pub struct AppKitHost<'a> {
 
 impl<'a> AppKitHost<'a> {
     /// Take the app and attach native accessibility.
-    pub fn new(window: &'a AppKitWindow, app: WgpuApp) -> Result<Self, MikuiError> {
+    pub fn new(window: &'a AppKitWindow, mut app: WgpuApp) -> Result<Self, MikuiError> {
+        app.install_default_platform_host(std::rc::Rc::new(PasteboardHost));
         let mut owner = AppKitAccessibility::new(window, app);
         if !owner.set_enabled(true) {
             return Err(MikuiError::initialization(

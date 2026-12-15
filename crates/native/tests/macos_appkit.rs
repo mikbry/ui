@@ -177,6 +177,25 @@ fn main() {
 
     drop(handle);
 
+    // The general pasteboard round-trips plain text, including non-ASCII.
+    // Restore whatever text the user had copied.
+    {
+        use mikui_native::appkit::{pasteboard_text, set_pasteboard_text};
+        let previous = pasteboard_text();
+        let sample = "mikui clipboard — café 日本語";
+        check!(
+            set_pasteboard_text(sample),
+            "the pasteboard accepts plain text"
+        );
+        check!(
+            pasteboard_text().as_deref() == Some(sample),
+            "the pasteboard returns the text just written"
+        );
+        if let Some(previous) = previous {
+            set_pasteboard_text(&previous);
+        }
+    }
+
     if failures.is_empty() {
         println!("macos_appkit: all checks passed");
     } else {
