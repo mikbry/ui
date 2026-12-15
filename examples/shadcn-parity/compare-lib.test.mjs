@@ -1220,7 +1220,7 @@ test('computed font summary needs the selected target family in every measured c
   const hole = { ...full, b: both({ e: { fontFamily: 'Lato' } }, { e: {} }) };
   const h = fontBlock(hole, fonts, sel, 'geist').shadcn;
   assert.deepEqual([h.pinFaithful, h.normalized], [false, false]);
-  assert.deepEqual(h.incompleteFamilies, ['b: e']);
+  assert.deepEqual(h.incompleteFamilies, ['b: no selected target font-family']);
   // A combination with no selected target at all is incomplete too, for the Lato diagnostic as well.
   const empty = { ...full, b: both({}, {}) };
   assert.equal(fontBlock(empty, fonts, sel).mikui.normalized, false);
