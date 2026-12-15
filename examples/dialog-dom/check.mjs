@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
@@ -18,6 +19,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
   { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
+  { name: 'item', label: 'Item', check: checkItem },
   { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },

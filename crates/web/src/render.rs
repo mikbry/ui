@@ -47,6 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
+mod item;
 mod menubar;
 mod progress;
 mod windowed;
@@ -347,6 +348,17 @@ fn render_node(
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
+            if props.button_group.is_some() {
+                el.set_attribute("data-slot", "button-group")?;
+                el.set_attribute(
+                    "data-orientation",
+                    if node.resolved.flex_column {
+                        "vertical"
+                    } else {
+                        "horizontal"
+                    },
+                )?;
+            }
             // Review (#672 round 4): `aria-controls` linking a disclosure
             // trigger (`Collapsible`/`AccordionItem`) to its own content
             // `View`. Must happen here, in the parent's own children loop
@@ -365,6 +377,9 @@ fn render_node(
                     _ => "",
                 };
                 let child = render_node(tree, *child_id, document, registry, owner, tables)?;
+                if props.button_group.is_some() && custom_type == "separator" {
+                    child.set_attribute("data-slot", "button-group-separator")?;
+                }
                 // Component-owned visibility must survive the host's layout
                 // rules, such as display:flex on a closed menu's content.
                 if (manages_next_sibling || manages_command_rows) && child.has_attribute("hidden") {
@@ -417,6 +432,7 @@ fn render_node(
         }
         NodeKind::Text(t) => {
             let tag = match t.variant {
+                _ if node.class.raw().starts_with("mikui-item-title ") => "div",
                 TextVariant::Heading1 => "h1",
                 TextVariant::Heading2 => "h2",
                 TextVariant::Heading3 => "h3",
@@ -839,7 +855,7 @@ fn render_node(
         }
         _ => true,
     };
-    if apply_generic_aria {
+    if !item::project(tree, node, &element)? && apply_generic_aria {
         apply_aria_attributes(&element, node)?;
     }
     // Review (#672 round 4): an `AlertDialog`'s content `View` had no

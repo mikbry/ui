@@ -94,10 +94,17 @@ mod navigation_menu;
 mod sidebar;
 #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
+#[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
+mod linux_accessibility;
 #[cfg(any(
     all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
     all(test, not(target_arch = "wasm32"))
 ))]
+mod retained_accessibility;
+#[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
+pub use linux_accessibility::LinuxAccessibility;
+#[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 mod windows_accessibility;
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 pub use windows_accessibility::WindowsAccessibility;
@@ -107,6 +114,9 @@ use winit::keyboard::{Key, KeyCode, PhysicalKey};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod menubar;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "app_button_group_tests.rs"]
+mod button_group_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_menu_list_tests.rs"]
 mod menu_list_tests;

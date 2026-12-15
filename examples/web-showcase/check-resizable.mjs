@@ -95,6 +95,12 @@ async function run() {
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
       return;
     }
+    if (process.argv.includes('--button-group')) {
+      const { checkButtonGroup } = await import('./check-button-group.mjs');
+      await checkButtonGroup({ send, evaluate, origin });
+      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+      return;
+    }
     if (process.argv.includes('--toast')) {
       const { checkToast } = await import('./check-toast.mjs');
       await checkToast({ send, evaluate, origin });

@@ -366,11 +366,13 @@ Experience Mik/ui across different platforms and languages:
 
 ```bash
 cargo run -p components -- button
+cargo run -p components -- button-group
 cargo run -p components -- menubar
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
+cargo run -p components -- item
 cargo run -p components -- typography
 cargo run -p components -- toast
 cargo run -p components -- --list
@@ -378,8 +380,9 @@ cargo run -p components -- --check button
 cargo run -p components -- --check combobox
 ```
 
-The left sidebar switches the preview. Use `--check` to validate a selection
-without a window or GPU. The catalogue uses the shared shadcn parity recipes.
+The menu switches the preview. It moves above the preview below 640 logical
+pixels, or below 768 for Item. Both panes scroll independently. Use `--check`
+to validate a selection without a window or GPU.
 
 On macOS, set `MIKUI_APPKIT=1` to open the grouped catalogue or a direct
 preview with the owned AppKit accessibility bridge. Scroll the sidebar to
@@ -407,21 +410,23 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 
 **Console Showcase** - Terminal UI with crossterm
 
-Under **Data display**, open **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe)
-or **Typography** with Enter. Press Esc to return to the showcase.
-Each preview also has a direct shortcut.
+Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe),
+[**Item**](examples/shadcn-parity/README.md#item-recipe) or
+[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter.
+Press Esc to return to the showcase. Each preview also has a shortcut.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
 cargo run -p console-showcase --bin console-showcase -- --kbd
+cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --typography
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Data Table**, **Kbd** or **Typography** under **Components** in the [web showcase](examples/web-showcase/README.md).
+Choose **Data Table**, **Kbd**, **Item** or **Typography** under **Components** in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase

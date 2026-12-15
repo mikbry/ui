@@ -1,0 +1,542 @@
+// GIO owns transport, authentication, introspection and signature validation.
+// The owner dispatches the private GMainContext during poll and final close.
+// Resolve paths against the current frame on every call, never cache a Node
+// in GIO. The owner swaps frames and tears down outside context dispatch.
+#include <gio/gio.h>
+#include <atspi/atspi-constants.h>
+#include <stdint.h>
+#include <string.h>
+
+#define BASE "/org/a11y/atspi/accessible"
+#define ROOT ATSPI_DBUS_PATH_ROOT
+#define CACHE "/org/a11y/atspi/cache"
+#define ITEM "((so)(so)(so)iiassusau)"
+#define REGISTRY ATSPI_DBUS_NAME_REGISTRY
+#define ACCESSIBLE ATSPI_DBUS_INTERFACE_ACCESSIBLE
+#define APPLICATION ATSPI_DBUS_INTERFACE_APPLICATION
+#define COMPONENT ATSPI_DBUS_INTERFACE_COMPONENT
+#define ACTION ATSPI_DBUS_INTERFACE_ACTION
+#define EQ(a,b) (strcmp((a), (b)) == 0)
+#define POLL_ITERATIONS 32
+
+#define PROP(name,type) "<property name='" name "' type='" type "' access='read'/>"
+#define IN(type) "<arg type='" type "' direction='in'/>"
+#define OUT(type) "<arg type='" type "' direction='out'/>"
+#define METHOD(name,args) "<method name='" name "'>" args "</method>"
+static const char xml[] =
+    "<node><interface name='" ACCESSIBLE "'>"
+    PROP("Name","s") PROP("Description","s") PROP("Parent","(so)")
+    PROP("ChildCount","i") PROP("Locale","s") PROP("AccessibleId","s")
+    METHOD("GetChildAtIndex", IN("i") OUT("(so)"))
+    METHOD("GetChildren", OUT("a(so)"))
+    METHOD("GetIndexInParent", OUT("i"))
+    METHOD("GetRelationSet", OUT("a(ua(so))"))
+    METHOD("GetRole", OUT("u"))
+    METHOD("GetRoleName", OUT("s"))
+    METHOD("GetLocalizedRoleName", OUT("s"))
+    METHOD("GetState", OUT("au"))
+    METHOD("GetAttributes", OUT("a{ss}"))
+    METHOD("GetApplication", OUT("(so)"))
+    METHOD("GetInterfaces", OUT("as"))
+    "</interface><interface name='" APPLICATION "'>"
+    PROP("ToolkitName","s") PROP("Version","s") PROP("ToolkitVersion","s")
+    PROP("AtspiVersion","s")
+    "<property name='Id' type='i' access='readwrite'/>"
+    METHOD("GetLocale", IN("u") OUT("s"))
+    "</interface><interface name='" COMPONENT "'>"
+    METHOD("GetExtents", IN("u") OUT("(iiii)"))
+    METHOD("GetPosition", IN("u") OUT("i") OUT("i"))
+    METHOD("GetSize", OUT("i") OUT("i"))
+    METHOD("GrabFocus", OUT("b"))
+    "</interface><interface name='" ACTION "'>"
+    PROP("NActions","i")
+    METHOD("GetActions", OUT("a(sss)"))
+    METHOD("GetName", IN("i") OUT("s"))
+    METHOD("GetLocalizedName", IN("i") OUT("s"))
+    METHOD("GetDescription", IN("i") OUT("s"))
+    METHOD("GetKeyBinding", IN("i") OUT("s"))
+    METHOD("DoAction", IN("i") OUT("b"))
+    "</interface><interface name='" ATSPI_DBUS_INTERFACE_CACHE "'>"
+    METHOD("GetItems", OUT("a" ITEM))
+    "</interface></node>";
+
+// Order matches the Rust Role enum.
+static const guint roles[] = {
+    ATSPI_ROLE_FRAME, ATSPI_ROLE_PANEL, ATSPI_ROLE_LABEL, ATSPI_ROLE_PUSH_BUTTON
+};
+typedef struct Node {
+    uint64_t id;
+    char *path, *name, *description;
+    struct Node *parent;
+    GPtrArray *children;
+    int index, bounds[4];
+    guint role;
+    gboolean disabled, focusable, press, focused, live;
+} Node;
+
+typedef struct {
+    GMainContext *context;
+    GDBusConnection *connection;
+    GDBusProxy *registry;
+    GDBusNodeInfo *info;
+    guint registration, cache_registration;
+    GVariant *desktop;
+    char *title;
+    int app_id;
+    GHashTable *frame, *next;
+    GPtrArray *order, *next_order;
+    gboolean accept, closing, closed;
+    int request;
+    uint64_t target;
+} Bus;
+
+static void free_node(gpointer data) {
+    Node *node = data;
+    g_free(node->path);
+    g_free(node->name);
+    g_free(node->description);
+    g_ptr_array_unref(node->children);
+    g_free(node);
+}
+
+void mikui_atspi_begin(Bus *bus) {
+    bus->next = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, free_node);
+    bus->next_order = g_ptr_array_new();
+    Node *root = g_new0(Node, 1);
+    root->path = g_strdup(ROOT);
+    root->role = ATSPI_ROLE_APPLICATION;
+    root->name = g_strdup(bus->title);
+    root->description = g_strdup("");
+    root->children = g_ptr_array_new();
+    root->index = -1;
+    g_ptr_array_add(bus->next_order, root);
+    g_hash_table_insert(bus->next, root->path, root);
+}
+
+static char *path_for(uint64_t id) {
+    return g_strdup_printf(BASE "/n%" G_GUINT64_FORMAT, (guint64)id);
+}
+
+void mikui_atspi_add(Bus *bus, uint64_t id, uint64_t parent, const char *name,
+                     const char *description, uint32_t role, const int32_t *bounds,
+                     int disabled, int focusable, int press, int focused, int live) {
+    g_autofree char *parent_path = id ? path_for(parent) : g_strdup(ROOT);
+    Node *ancestor = g_hash_table_lookup(bus->next, parent_path);
+    g_assert(ancestor && role < G_N_ELEMENTS(roles));
+    Node *node = g_new0(Node, 1);
+    node->path = path_for(id);
+    node->id = id;
+    node->name = g_strdup(name);
+    node->description = g_strdup(description);
+    node->role = roles[role];
+    node->parent = ancestor;
+    node->children = g_ptr_array_new();
+    node->index = ancestor->children->len;
+    g_ptr_array_add(ancestor->children, node);
+    memcpy(node->bounds, bounds, sizeof node->bounds);
+    node->disabled = disabled;
+    node->focusable = focusable;
+    node->press = press;
+    node->focused = focused;
+    node->live = live;
+    g_ptr_array_add(bus->next_order, node);
+    g_hash_table_insert(bus->next, node->path, node);
+}
+
+static const char *unique(Bus *bus) {
+    return g_dbus_connection_get_unique_name(bus->connection);
+}
+
+static GVariant *reference(Bus *bus, Node *node) {
+    return g_variant_new("(so)", node ? unique(bus) : "", node ? node->path : ATSPI_DBUS_PATH_NULL);
+}
+
+static void event(Bus *bus, Node *node, const char *signal, const char *detail,
+                  int index, GVariant *value) {
+    g_dbus_connection_emit_signal(bus->connection, NULL, node->path,
+        ATSPI_DBUS_INTERFACE_EVENT_OBJECT, signal,
+        g_variant_new("(siiva{sv})", detail, index, 0, value, NULL), NULL);
+}
+
+static GVariant *state(Node *node);
+
+static GVariant *interface_names(Node *node) {
+    const char *names[] = { ACCESSIBLE, node->parent ? COMPONENT : APPLICATION,
+                            node->press ? ACTION : NULL, NULL };
+    return g_variant_new_strv(names, -1);
+}
+
+static GVariant *cache_item(Bus *bus, Node *node) {
+    return g_variant_new("(@(so)(so)@(so)ii@assus@au)", reference(bus, node), unique(bus), ROOT,
+        node->parent ? reference(bus, node->parent) : bus->desktop, node->index,
+        (int)node->children->len, interface_names(node), node->name, node->role,
+        node->description, state(node));
+}
+
+static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding) {
+    // Remove children before parents, add parents before children.
+    for (guint i = 0; i < order->len; i++) {
+        Node *node = g_ptr_array_index(order, adding ? i : order->len - i - 1);
+        Node *other = g_hash_table_lookup(to, node->path);
+        if (!other)
+            g_dbus_connection_emit_signal(bus->connection, NULL, CACHE, ATSPI_DBUS_INTERFACE_CACHE,
+                adding ? "AddAccessible" : "RemoveAccessible",
+                adding ? g_variant_new("(@" ITEM ")", cache_item(bus, node))
+                       : g_variant_new("(@(so))", reference(bus, node)), NULL);
+        if (node->parent && (!other || node->index != other->index ||
+                             !EQ(node->parent->path, other->parent->path))) {
+            if (g_hash_table_contains(to, node->parent->path))
+                event(bus, node->parent, "ChildrenChanged", adding ? "add" : "remove",
+                      node->index, reference(bus, node));
+        }
+        if (node->focused && (!other || !other->focused))
+            event(bus, node, "StateChanged", "focused", adding, g_variant_new_int32(0));
+        if (!adding || !other)
+            continue;
+        if (node->disabled != other->disabled) {
+            event(bus, node, "StateChanged", "enabled", !node->disabled, g_variant_new_int32(0));
+            event(bus, node, "StateChanged", "sensitive", !node->disabled, g_variant_new_int32(0));
+        }
+        if (!EQ(node->description, other->description))
+            event(bus, node, "PropertyChange", "accessible-description", 0,
+                  g_variant_new_string(node->description));
+        if (!EQ(node->name, other->name)) {
+            event(bus, node, "PropertyChange", "accessible-name", 0, g_variant_new_string(node->name));
+            if (node->live)
+                event(bus, node, "Announcement", "", 1, g_variant_new_string(node->name));
+        }
+        if (memcmp(node->bounds, other->bounds, sizeof node->bounds) != 0)
+            event(bus, node, "BoundsChanged", "", 0, g_variant_new("(iiii)",
+                node->bounds[0], node->bounds[1], node->bounds[2], node->bounds[3]));
+    }
+}
+
+void mikui_atspi_commit(Bus *bus) {
+    GHashTable *old = bus->frame;
+    GPtrArray *old_order = bus->order;
+    bus->order = g_steal_pointer(&bus->next_order);
+    bus->frame = g_steal_pointer(&bus->next);
+    if (old) {
+        changes(bus, old_order, bus->frame, FALSE);
+        changes(bus, bus->order, old, TRUE);
+        g_ptr_array_unref(old_order);
+        g_hash_table_unref(old);
+    }
+}
+
+static GVariant *property(GDBusConnection *connection, const char *sender, const char *path,
+                          const char *interface, const char *key, GError **error, gpointer data) {
+    Bus *bus = data;
+    Node *node = g_hash_table_lookup(bus->frame, path);
+    if (!node) {
+        g_set_error_literal(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_OBJECT, "Retired object");
+        return NULL;
+    }
+    if (EQ(key, "Name")) return g_variant_new_string(node->name);
+    if (EQ(key, "Description")) return g_variant_new_string(node->description);
+    if (EQ(key, "AccessibleId")) return g_variant_new_string(path);
+    if (EQ(key, "Parent")) return node->parent ? reference(bus, node->parent) : g_variant_ref(bus->desktop);
+    if (EQ(key, "ChildCount")) return g_variant_new_int32(node->children->len);
+    if (EQ(key, "NActions")) return g_variant_new_int32(node->press);
+    if (EQ(key, "Id")) return g_variant_new_int32(bus->app_id);
+    if (EQ(key, "ToolkitName")) return g_variant_new_string("mikui");
+    if (EQ(key, "AtspiVersion")) return g_variant_new_string("2.1");
+    return g_variant_new_string("");
+}
+
+static gboolean set_property(GDBusConnection *connection, const char *sender, const char *path,
+                             const char *interface, const char *key, GVariant *value,
+                             GError **error, gpointer data) {
+    Bus *bus = data;
+    // GIO tracks NameOwnerChanged on this same context, including activation
+    // by Embed. The desktop reference is not proof of the sender's identity.
+    g_autofree char *owner = bus->registry ? g_dbus_proxy_get_name_owner(bus->registry) : NULL;
+    if (bus->closing || bus->closed || connection != bus->connection || !owner || !sender ||
+        !g_dbus_is_unique_name(sender) || !EQ(sender, owner) ||
+        g_strcmp0(path, ROOT) || g_strcmp0(interface, APPLICATION) || g_strcmp0(key, "Id") ||
+        !value || !g_variant_is_of_type(value, G_VARIANT_TYPE_INT32)) {
+        g_set_error_literal(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
+                            "Only the registry may assign Application.Id");
+        return FALSE;
+    }
+    bus->app_id = g_variant_get_int32(value);
+    return TRUE;
+}
+
+static const char *role_name(guint role) {
+    switch (role) {
+        case ATSPI_ROLE_APPLICATION: return "application";
+        case ATSPI_ROLE_FRAME: return "frame";
+        case ATSPI_ROLE_LABEL: return "label";
+        case ATSPI_ROLE_PUSH_BUTTON: return "push button";
+        default: return "panel";
+    }
+}
+
+static GVariant *state(Node *node) {
+    guint64 bits = (G_GUINT64_CONSTANT(1) << ATSPI_STATE_VISIBLE) |
+                   (G_GUINT64_CONSTANT(1) << ATSPI_STATE_SHOWING);
+    if (!node->disabled)
+        bits |= (1u << ATSPI_STATE_ENABLED) | (1u << ATSPI_STATE_SENSITIVE);
+    if (node->focusable) bits |= 1u << ATSPI_STATE_FOCUSABLE;
+    if (node->focused) bits |= 1u << ATSPI_STATE_FOCUSED;
+    guint32 words[] = { (guint32)bits, (guint32)(bits >> 32) };
+    return g_variant_new_fixed_array(G_VARIANT_TYPE_UINT32, words, 2, 4);
+}
+
+static GVariant *request(Bus *bus, Node *node, int action, gboolean supported) {
+    gboolean accepted = supported && !bus->closing && bus->accept && !bus->request;
+    if (accepted) {
+        bus->target = node->id;
+        bus->request = action;
+    }
+    return g_variant_new("(b)", accepted);
+}
+
+static GVariant *call(Bus *bus, Node *node, const char *method, GVariant *params) {
+    if (EQ(method, "GetRole")) return g_variant_new("(u)", node->role);
+    if (EQ(method, "GetRoleName") || EQ(method, "GetLocalizedRoleName"))
+        return g_variant_new("(s)", role_name(node->role));
+    if (EQ(method, "GetState")) return g_variant_new("(@au)", state(node));
+    if (EQ(method, "GetIndexInParent")) return g_variant_new("(i)", node->index);
+    if (EQ(method, "GetApplication")) return g_variant_new("((so))", unique(bus), ROOT);
+    if (EQ(method, "GetAttributes")) return g_variant_new("(a{ss})", NULL);
+    if (EQ(method, "GetRelationSet")) return g_variant_new("(a(ua(so)))", NULL);
+    if (EQ(method, "GetLocale")) return g_variant_new("(s)", "");
+    if (EQ(method, "GetInterfaces")) return g_variant_new("(@as)", interface_names(node));
+    if (EQ(method, "GetChildren")) {
+        GVariantBuilder children;
+        g_variant_builder_init(&children, G_VARIANT_TYPE("a(so)"));
+        for (guint i = 0; i < node->children->len; i++)
+            g_variant_builder_add_value(&children, reference(bus, g_ptr_array_index(node->children, i)));
+        return g_variant_new("(a(so))", &children);
+    }
+    if (EQ(method, "GetChildAtIndex")) {
+        int i;
+        g_variant_get(params, "(i)", &i);
+        Node *child = (guint)i < node->children->len ? g_ptr_array_index(node->children, i) : NULL;
+        return g_variant_new("(@(so))", reference(bus, child));
+    }
+    if (EQ(method, "GrabFocus")) return request(bus, node, 1, node->focusable);
+    if (EQ(method, "GetSize")) return g_variant_new("(ii)", node->bounds[2], node->bounds[3]);
+    if (EQ(method, "GetExtents") || EQ(method, "GetPosition")) {
+        guint coords;
+        g_variant_get(params, "(u)", &coords);
+        int x = node->bounds[0], y = node->bounds[1];
+        if (coords == ATSPI_COORD_TYPE_PARENT && node->parent) {
+            x -= node->parent->bounds[0];
+            y -= node->parent->bounds[1];
+        } else if (coords != ATSPI_COORD_TYPE_WINDOW) {
+            // No reliable global origin on Wayland. Never return local x/y as screen pixels.
+            x = y = G_MININT;
+        }
+        if (EQ(method, "GetPosition")) return g_variant_new("(ii)", x, y);
+        return g_variant_new("((iiii))", x, y, node->bounds[2], node->bounds[3]);
+    }
+    if (EQ(method, "GetActions")) {
+        GVariantBuilder actions;
+        g_variant_builder_init(&actions, G_VARIANT_TYPE("a(sss)"));
+        g_variant_builder_add(&actions, "(sss)", "press", "Press", "");
+        return g_variant_new("(a(sss))", &actions);
+    }
+    // Remaining Action methods all take a signed index.
+    int i;
+    g_variant_get(params, "(i)", &i);
+    if (EQ(method, "DoAction")) return request(bus, node, 2, node->press && i == 0);
+    if (i || EQ(method, "GetKeyBinding")) return g_variant_new("(s)", "");
+    return g_variant_new("(s)", EQ(method, "GetDescription") ? "Press" : "press");
+}
+
+static void method_call(GDBusConnection *connection, const char *sender, const char *path,
+                        const char *interface, const char *method, GVariant *params,
+                        GDBusMethodInvocation *invocation, gpointer data) {
+    Bus *bus = data;
+    Node *node = g_hash_table_lookup(bus->frame, path);
+    if (EQ(path, CACHE)) {
+        GVariantBuilder items;
+        g_variant_builder_init(&items, G_VARIANT_TYPE("a" ITEM));
+        for (guint i = 0; i < bus->order->len; i++)
+            g_variant_builder_add_value(&items, cache_item(bus, g_ptr_array_index(bus->order, i)));
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(a" ITEM ")", &items));
+        return;
+    }
+    if (!node || (EQ(interface, ACTION) && !node->press)) {
+        g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
+            G_DBUS_ERROR_UNKNOWN_OBJECT, "Retired object");
+        return;
+    }
+    g_dbus_method_invocation_return_value(invocation, call(bus, node, method, params));
+}
+
+static char **enumerate(GDBusConnection *connection, const char *sender, const char *path,
+                        gpointer data) {
+    Bus *bus = data;
+    char **names = g_new0(char *, g_hash_table_size(bus->frame) + 1);
+    GHashTableIter iter;
+    gpointer key;
+    guint i = 0;
+    g_hash_table_iter_init(&iter, bus->frame);
+    while (g_hash_table_iter_next(&iter, &key, NULL))
+        names[i++] = g_path_get_basename(key);
+    return names;
+}
+
+static GDBusInterfaceInfo **introspect(GDBusConnection *connection, const char *sender,
+                                       const char *path, const char *name, gpointer data) {
+    Bus *bus = data;
+    if (!name) return g_new0(GDBusInterfaceInfo *, 1);
+    g_autofree char *full = g_strconcat(BASE "/", name, NULL);
+    Node *node = g_hash_table_lookup(bus->frame, full);
+    if (!node) return NULL;
+    GDBusInterfaceInfo **interfaces = g_new0(GDBusInterfaceInfo *, 4);
+    interfaces[0] = g_dbus_interface_info_ref(g_dbus_node_info_lookup_interface(bus->info, ACCESSIBLE));
+    interfaces[1] = g_dbus_interface_info_ref(g_dbus_node_info_lookup_interface(bus->info,
+        node->parent ? COMPONENT : APPLICATION));
+    if (node->press)
+        interfaces[2] = g_dbus_interface_info_ref(g_dbus_node_info_lookup_interface(bus->info, ACTION));
+    return interfaces;
+}
+
+static const GDBusInterfaceVTable *dispatch(GDBusConnection *connection, const char *sender,
+        const char *path, const char *interface, const char *name, gpointer *out, gpointer data) {
+    static const GDBusInterfaceVTable vtable = {
+        .method_call = method_call, .get_property = property, .set_property = set_property
+    };
+    *out = data;
+    return &vtable;
+}
+
+static void connection_closed(GDBusConnection *connection, gboolean vanished,
+                              GError *error, gpointer data) {
+    Bus *bus = data;
+    bus->closed = TRUE;
+    bus->accept = FALSE;
+    bus->request = 0;
+}
+
+static void own_connection(Bus *bus, GDBusConnection *connection) {
+    bus->connection = connection;
+    // Install before the first poll: the peer may initiate shutdown.
+    g_signal_connect(connection, "closed", G_CALLBACK(connection_closed), bus);
+}
+
+static void dispatch_pending(Bus *bus) {
+    // One iteration can dispatch every ready source of the highest priority.
+    // request() enforces the single action slot even within that iteration.
+    for (int i = 0; i < POLL_ITERATIONS && !bus->request; i++) {
+        // Only teardown waits, and only for GIO's one-shot closed signal.
+        // An empty context can race the worker posting that signal.
+        gboolean wait = bus->closing && !bus->closed;
+        if (!g_main_context_iteration(bus->context, wait) && !wait) break;
+    }
+}
+
+int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
+    bus->accept = accept && !bus->closed;
+    bus->request = 0;
+    dispatch_pending(bus);
+    bus->accept = FALSE;
+    *id = bus->target;
+    return bus->request;
+}
+
+static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *reply) {
+    return g_dbus_connection_call_sync(bus->connection, REGISTRY, ROOT,
+        ATSPI_DBUS_INTERFACE_SOCKET, method, g_variant_new("((so))", unique(bus), ROOT),
+        reply, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
+}
+
+void mikui_atspi_close(Bus *bus) {
+    bus->closing = TRUE;
+    bus->accept = FALSE;
+    bus->request = 0;
+    if (bus->cache_registration)
+        g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
+    if (bus->registration)
+        g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
+    if (bus->desktop) {
+        g_autoptr(GVariant) result = socket_call(bus, "Unembed", G_VARIANT_TYPE_UNIT);
+    }
+    if (bus->connection) {
+        g_dbus_connection_close_sync(bus->connection, NULL, NULL);
+        g_clear_object(&bus->registry);
+        // close_sync finishes transport shutdown on a different context.
+        // The queued closed signal still owns the connection, which in turn
+        // owns our context. With ingress cut off, dispatch the remaining
+        // subtree lookups and their deferred calls, then release backing data.
+        // Cap the drain even if a source keeps returning G_SOURCE_CONTINUE.
+        dispatch_pending(bus);
+        g_signal_handlers_disconnect_by_data(bus->connection, bus);
+        g_object_unref(bus->connection);
+    }
+    g_main_context_unref(bus->context);
+    g_clear_pointer(&bus->desktop, g_variant_unref);
+    g_clear_pointer(&bus->info, g_dbus_node_info_unref);
+    g_clear_pointer(&bus->order, g_ptr_array_unref);
+    g_clear_pointer(&bus->frame, g_hash_table_unref);
+    g_free(bus->title);
+    g_free(bus);
+}
+
+static GDBusConnection *connect_bus(GMainContext *context) {
+    const char *address = g_getenv("AT_SPI_BUS_ADDRESS");
+    g_autoptr(GVariant) result = NULL;
+    if (!address || !*address) {
+        g_autoptr(GDBusConnection) session = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+        if (!session) return NULL;
+        result = g_dbus_connection_call_sync(session, "org.a11y.Bus", "/org/a11y/bus",
+            "org.a11y.Bus", "GetAddress", NULL, G_VARIANT_TYPE("(s)"),
+            G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
+        if (!result) return NULL;
+        g_variant_get(result, "(&s)", &address);
+    }
+    // Never bind the process-wide session bus to the attachment's context.
+    g_main_context_push_thread_default(context);
+    GDBusConnection *connection = g_dbus_connection_new_for_address_sync(address,
+        G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+        NULL, NULL, NULL);
+    g_main_context_pop_thread_default(context);
+    return connection;
+}
+
+static GDBusProxy *registry_proxy(GDBusConnection *connection) {
+    return g_dbus_proxy_new_sync(connection,
+        G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES | G_DBUS_PROXY_FLAGS_DO_NOT_CONNECT_SIGNALS |
+        G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL, REGISTRY, ROOT,
+        ATSPI_DBUS_INTERFACE_SOCKET, NULL, NULL);
+}
+
+Bus *mikui_atspi_connect(const char *title) {
+    static const GDBusSubtreeVTable subtree = {
+        .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
+    };
+    Bus *bus = g_new0(Bus, 1);
+    bus->context = g_main_context_new();
+    bus->title = g_strdup(title);
+    bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus);
+    GDBusConnection *connection = connect_bus(bus->context);
+    if (connection) own_connection(bus, connection);
+    g_main_context_push_thread_default(bus->context);
+    if (bus->connection && bus->info)
+        bus->registry = registry_proxy(bus->connection);
+    if (bus->registry)
+        bus->registration = g_dbus_connection_register_subtree(bus->connection, BASE,
+            &subtree, G_DBUS_SUBTREE_FLAGS_DISPATCH_TO_UNENUMERATED_NODES, bus, NULL, NULL);
+    static const GDBusInterfaceVTable cache = { .method_call = method_call };
+    if (bus->registration)
+        bus->cache_registration = g_dbus_connection_register_object(bus->connection, CACHE,
+            g_dbus_node_info_lookup_interface(bus->info, ATSPI_DBUS_INTERFACE_CACHE),
+            &cache, bus, NULL, NULL);
+    g_main_context_pop_thread_default(bus->context);
+    if (bus->cache_registration) {
+        g_autoptr(GVariant) result = socket_call(bus, "Embed", G_VARIANT_TYPE("((so))"));
+        if (result) {
+            bus->desktop = g_variant_get_child_value(result, 0);
+            return bus;
+        }
+    }
+    mikui_atspi_close(bus);
+    return NULL;
+}
