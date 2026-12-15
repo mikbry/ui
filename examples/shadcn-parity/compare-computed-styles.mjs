@@ -22,7 +22,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS } from './known-gaps.mjs';
 
 // #590: the pinned shadcn/ui reference this whole fixture compares
@@ -182,6 +182,8 @@ try {
     ? TARGETS.filter((t) => (t.component ?? t.name.split(/[-\s]/)[0]) === componentFilter)
     : TARGETS;
   if (targets.length === 0) throw new Error(`--component ${componentFilter}: no matching targets`);
+  // Only the gaps keyed to the selected targets can match in a scoped run.
+  const knownGaps = scopeKnownGaps(KNOWN_GAPS, targets);
   const findings = [
     ...diffReports(reports, targets, PROPERTIES),
     ...diffBounds(bounds, targets, BOUNDS_FIELDS),
@@ -194,11 +196,11 @@ try {
   // first run already found (see that file's own doc and README.md's
   // "Computed-style diff workflow"); without this partition, wiring this
   // script into CI as a required check would be red on arrival.
-  const { known, unknown, staleKeys } = partitionFindings(findings, KNOWN_GAPS);
+  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps);
   if (known.length > 0) {
     console.log(`\n${known.length} known (allowlisted) gap(s) found, not failing the build:`);
     for (const f of known) {
-      console.log(`  - ${f.target} @ ${f.combo}, ${f.property}: ${KNOWN_GAPS[`${f.target}/${f.property}`]}`);
+      console.log(`  - ${f.target} @ ${f.combo}, ${f.property}: ${knownGaps[`${f.target}/${f.property}`]}`);
     }
   }
   if (staleKeys.length > 0) {
@@ -228,7 +230,7 @@ try {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
       reports, bounds, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
-      knownGaps: KNOWN_GAPS,
+      knownGaps,
       unverified: componentFilter ? UNVERIFIED.filter((u) => u.component.startsWith(componentFilter)) : UNVERIFIED,
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
       command: `node examples/shadcn-parity/compare-computed-styles.mjs${componentFilter ? ` --component ${componentFilter}` : ''} --report <path>`,
@@ -238,7 +240,7 @@ try {
   }
 
   if (exportPath) {
-    const cases = buildCases(reports, TARGETS, PROPERTIES);
+    const cases = buildCases(reports, targets, PROPERTIES);
     const shadcnRaw = {};
     for (const [combo, { shadcn }] of Object.entries(reports)) {
       shadcnRaw[combo] = shadcn;
@@ -251,7 +253,7 @@ try {
         source: 'examples/shadcn-parity/shadcn.html',
         viewports,
       },
-      known_gaps: Object.entries(KNOWN_GAPS),
+      known_gaps: Object.entries(knownGaps),
       cases,
       shadcn_raw: shadcnRaw,
     };

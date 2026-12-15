@@ -364,3 +364,18 @@ export function buildResult({ reports, bounds, targets, properties, boundsFields
     unverified: unverified.map((u) => ({ ...u, status: 'unverified' })),
   };
 }
+
+/**
+ * #276: a `--component` run only compares a subset of targets, so only the
+ * known gaps keyed to those targets can match anything. Passing the full map
+ * to `partitionFindings` would report every unrelated entry as stale. Scope
+ * the map to the selected targets for classification and export; a full run
+ * (every target selected) keeps the whole map, so stale-key detection is
+ * unchanged there. Keys are `${target}/${property}`.
+ */
+export function scopeKnownGaps(knownGaps, targets) {
+  const names = new Set(targets.map((t) => t.name));
+  return Object.fromEntries(
+    Object.entries(knownGaps).filter(([key]) => names.has(key.slice(0, key.lastIndexOf('/')))),
+  );
+}

@@ -267,3 +267,22 @@ test('outline paint properties are not compared while outline-style is none on b
   assert.equal(isComparable('outlineColor', none, none), false);
   assert.equal(isComparable('outlineColor', none, { outlineStyle: 'solid' }), true);
 });
+
+// #276: a --component run must not report unrelated known gaps as stale.
+import { scopeKnownGaps } from './compare-lib.mjs';
+
+test('scopeKnownGaps keeps only gaps of selected targets so unrelated entries are not stale', () => {
+  const known = { 'input-group-inline/height': 'a', 'button-default/bounds.width': 'b', 'toggle-group-item-2 (board)/color': 'c' };
+  const selected = [{ name: 'button-default' }];
+  const scoped = scopeKnownGaps(known, selected);
+  assert.deepEqual(Object.keys(scoped), ['button-default/bounds.width']);
+  const finding = { target: 'button-default', property: 'bounds.width' };
+  const { unknown, staleKeys } = partitionFindings([finding], scoped);
+  assert.deepEqual(unknown, []);
+  assert.deepEqual(staleKeys, []);
+  // Unscoped, the same run would flag the unrelated keys as stale.
+  assert.equal(partitionFindings([finding], known).staleKeys.length, 2);
+  // A full selection keeps the whole map, so stale detection still works.
+  const all = [{ name: 'input-group-inline' }, { name: 'button-default' }, { name: 'toggle-group-item-2 (board)' }];
+  assert.equal(Object.keys(scopeKnownGaps(known, all)).length, 3);
+});
