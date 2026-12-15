@@ -2,6 +2,10 @@
 // The owner dispatches the private GMainContext during poll and final close.
 // Resolve paths against the current frame on every call, never cache a Node
 // in GIO. The owner swaps frames and tears down outside context dispatch.
+// fcntl(F_DUPFD_CLOEXEC) is POSIX.1-2008; the build compiles this as strict C11.
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
