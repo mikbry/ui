@@ -213,10 +213,14 @@ impl Mikui {
         let line = row.checked_sub(CONTENT_START_ROW).map(usize::from);
         let point = Point::new(f32::from(column) + 0.5, f32::from(row) + 0.5);
         let inside = self.popovers.open() && !self.popovers.owner.outside(point, None);
-        let Some(index) = line
-            .and_then(|i| self.layout.get(i))
-            .and_then(|line| line.control_at(column.into(), &self.selectables))
-        else {
+        let Some(index) = line.and_then(|i| self.layout.get(i)).and_then(|line| {
+            let logical = if line.buttons_rtl(self.core.tree(), &self.selectables) {
+                width - 1 - column
+            } else {
+                column
+            };
+            line.control_at(logical.into(), &self.selectables)
+        }) else {
             return inside || self.close_popover();
         };
         let item = &self.selectables[index];
@@ -299,6 +303,23 @@ mod tests {
         app.handle_resize((25, height));
         assert!(app.popover_press(23, CONTENT_START_ROW));
         assert_eq!(calls.get(), 3);
+
+        // Switching direction mirrors the joined spans and the stacked rows.
+        let root = app
+            .core
+            .tree()
+            .get(app.core.tree().root())
+            .unwrap()
+            .children[0];
+        app.core
+            .tree_mut()
+            .set_direction(root, Some(mikui_runtime::Direction::Rtl));
+        app.handle_resize((25, height));
+        assert!(app.popover_press(1, CONTENT_START_ROW));
+        assert_eq!(calls.get(), 4);
+        app.handle_resize((24, height));
+        assert!(app.popover_press(19, CONTENT_START_ROW));
+        assert_eq!(calls.get(), 5);
     }
 
     #[test]

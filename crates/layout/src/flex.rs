@@ -287,7 +287,11 @@ impl LayoutResult {
         let start = self.order.len();
         self.order.push(panel);
         self.rects.insert(panel, rect);
-        flatten(body, &computed, rect.origin, self);
+        let rtl = tree.direction(panel) == mikui_runtime::Direction::Rtl;
+        if rtl {
+            self.rtl.insert(panel);
+        }
+        flatten(tree, body, &computed, rect.origin, rtl, self);
         self.rects.insert(body, rect);
         self.order[index + 1..].rotate_left(start - index - 1);
     }

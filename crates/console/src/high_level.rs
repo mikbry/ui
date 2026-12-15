@@ -1671,18 +1671,7 @@ impl Mikui {
                 }
                 Line::Spacer => {}
                 Line::ButtonGroup(items) => {
-                    // All buttons share the same enclosing View. Mirror only
-                    // the painted spans, leaving selectable indices logical.
-                    let rtl = items
-                        .iter()
-                        .flatten()
-                        .find_map(|&i| match self.selectables.get(i) {
-                            Some(Selectable::Button(button)) => {
-                                Some(self.core.tree().direction(button.node))
-                            }
-                            _ => None,
-                        })
-                        == Some(mikui_runtime::Direction::Rtl);
+                    let rtl = line.buttons_rtl(self.core.tree(), &self.selectables);
                     let mut spans: Vec<_> = items
                         .iter()
                         .map(|item| {
@@ -1710,9 +1699,7 @@ impl Mikui {
                         let is_selected = self.app.selected_index() == *index
                             || self.is_item_highlighted(button.node);
                         let styled = button_styled_content(button, is_selected);
-                        let x = if self.core.tree().direction(button.node)
-                            == mikui_runtime::Direction::Rtl
-                        {
+                        let x = if line.buttons_rtl(self.core.tree(), &self.selectables) {
                             let cells = column_width(styled.content());
                             usize::from(button_end).saturating_sub(cells) as u16
                         } else {

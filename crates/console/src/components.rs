@@ -1278,7 +1278,10 @@ pub(crate) fn popover_rows(
         None,
         None,
         &mut stats,
-        RowStyle::default(),
+        RowStyle {
+            direction: tree.direction(body),
+            ..Default::default()
+        },
     );
     rows.retain(|line| !matches!(line, Line::Spacer));
     rows
@@ -2344,6 +2347,18 @@ impl Line {
             Self::ButtonGroup(items) => items.iter().flatten().copied().any(matches),
             _ => self.control_index().is_some_and(matches),
         }
+    }
+
+    /// Buttons in a group share one direction. Keep their logical order for
+    /// focus and mirror both painting and panel presses around the same axis.
+    pub(crate) fn buttons_rtl(&self, tree: &AppTree, controls: &[Selectable]) -> bool {
+        let index = match self {
+            Self::Button(i) => Some(i),
+            Self::ButtonGroup(items) => items.iter().flatten().next(),
+            _ => None,
+        };
+        matches!(index.and_then(|i| controls.get(*i)), Some(Selectable::Button(button))
+            if tree.direction(button.node) == mikui_runtime::Direction::Rtl)
     }
 
     /// Resolve a panel press within the same spans used to join button rows.
