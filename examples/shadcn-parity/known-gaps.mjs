@@ -343,30 +343,6 @@ export const KNOWN_GAPS = {
     "Input Group production recipe (crates/web/styles.css .input-group, mikui-core lowering) diverges from the pinned input-group.tsx same-row recipe; the production fix is owned by the Input Group lane (#276).",
   "input-group-textarea/paddingTop":
     "Input Group production recipe (crates/web/styles.css .input-group, mikui-core lowering) diverges from the pinned input-group.tsx same-row recipe; the production fix is owned by the Input Group lane (#276).",
-  "badge-default/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "badge-destructive/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "badge-ghost/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "badge-link/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "badge-outline/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "badge-secondary/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "button-default/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "button-disabled/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "button-focus-target/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "button-outline/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "card-footer-cancel (button, outline)/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "card-footer-invite (button, default)/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
   "input-focus-target/outlineColor":
     "mikui text-field focus recipe keeps a transparent 2px outline (forced-colors fallback); pinned shadcn uses outline-style none. Invisible except in forced-colors mode (#276 re-audit).",
   "input-focus-target/outlineStyle":
@@ -374,14 +350,6 @@ export const KNOWN_GAPS = {
   "input-focus-target/outlineWidth":
     "mikui text-field focus recipe keeps a transparent 2px outline (forced-colors fallback); pinned shadcn uses outline-style none. Invisible except in forced-colors mode (#276 re-audit).",
   "scroll-item (representative)/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "toggle-group-item-1-selected (list)/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "toggle-group-item-2 (board)/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "toggle-group-item-3 (table)/bounds.width":
-    "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
-  "toggle-group-item-disabled/bounds.width":
     "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
   // Present only on a build with the #1150 Input Group production change (the
   // textarea and disabled editors only gain the forced-colors outline there);
@@ -401,14 +369,15 @@ export const KNOWN_GAPS = {
 };
 
 /**
- * #276: gaps measured with macOS system fonts that did not reproduce on the
- * Ubuntu CI runner (PR #1147, job 152830771361: exactly these seven keys were
- * reported stale; no unlisted mismatch). Each is a font-metric effect of a
- * real, unfixed difference, not a fixture mismatch and not fixed:
- * - the `bounds.width` keys (badge-secondary/-destructive/-link, toggle-group item 1
- *   and the disabled item): the label advance width differs by 1-4 px on macOS
- *   with the same resolved font family, size and weight; the Linux fallback
- *   font gives both pages the same width.
+ * #276: gaps measured with macOS system fonts that do not reproduce on the
+ * Ubuntu CI runner (PR #1147: job 152830771361 reported seven stale keys).
+ * Each remaining entry is a font-metric effect of a real, unfixed difference.
+ * History: sixteen Badge/Button/Card/Toggle Group `bounds.width` entries (five of
+ * them here as Linux-absent) described label widths sampled before
+ * `document.fonts.ready`; both pages now wait for the faces before reading any
+ * style or bounds, the widths are identical on macOS and CI (job
+ * 152932038251, daf361c2, reported eleven of them stale on Linux) and the
+ * entries were removed as obsolete rather than narrowed.
  * - `input-group-textarea-control/(height|bounds.height)`: mikui's editor has
  *   `line-height: normal`, the pinned textarea 20px, so rows x line height
  *   differ only where the font's normal line height is not 20px (macOS: 67 vs
@@ -418,13 +387,8 @@ export const KNOWN_GAPS = {
  * platform (macOS must reproduce them), so this is not a global suppression.
  */
 export const PLATFORM_ABSENT_GAPS = {
-  'badge-destructive/bounds.width': ['linux'],
-  'badge-link/bounds.width': ['linux'],
-  'badge-secondary/bounds.width': ['linux'],
   'input-group-textarea-control/bounds.height': ['linux'],
   'input-group-textarea-control/height': ['linux'],
-  'toggle-group-item-1-selected (list)/bounds.width': ['linux'],
-  'toggle-group-item-disabled/bounds.width': ['linux'],
 };
 
 /**
