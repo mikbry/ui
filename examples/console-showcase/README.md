@@ -10,7 +10,8 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
-| `--direction` | Compare left-to-right and right-to-left order actions |
+| `--direction` | Compare LTR and RTL order actions with a nested LTR invoice number |
+| `--input-group` | Edit a project name or message and activate Check or Send |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
 | `--native-select` | Choose fruit and delivery options in a retained preview |
@@ -18,8 +19,8 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
-| `--typography` | Read the document under **Data display → Typography** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
+| `--typography` | Read the type samples, also available under **Data display → Typography** |
 
 ## Native Select
 
@@ -66,6 +67,15 @@ page walker. The focused example also exercises keyed leaf reuse and retained
 output. Inside a Resizable pane the field and its popup follow the divider.
 The popup temporarily covers adjacent rows and leaves the focus order intact.
 
+## Input Group
+
+In the grouped showcase, press Tab in the open **Project framework**
+Combobox to move to the project name field. Press Enter to edit it.
+In the direct `--input-group` example, Tab and Shift-Tab move between
+the editors and their actions, skipping the disabled archive group.
+Press Enter in the message editor to insert a line break. The example
+prints the activated actions after restoring the terminal.
+
 ## Conversation
 
 The grouped Conversation card follows Direction.
@@ -86,6 +96,7 @@ python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcas
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/direction_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/empty_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/native_select_pty.py target/debug/console-showcase

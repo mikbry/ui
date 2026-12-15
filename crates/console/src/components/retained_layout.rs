@@ -200,7 +200,9 @@ fn collect_leaves<'a>(
                 aspect_ratio: None,
                 button_group: None,
             }) => {
-                view_depth < MAX_VIEW_DEPTH
+                // Inline add-ons depend on sibling order, not just leaf data.
+                !mikui_core::components::input_group::is_group(node)
+                    && view_depth < MAX_VIEW_DEPTH
                     && collect_leaves(
                         tree,
                         node,

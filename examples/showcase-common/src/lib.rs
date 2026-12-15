@@ -8,6 +8,8 @@ pub mod data_table;
 mod direction;
 pub use direction::{direction_preview, direction_section};
 pub mod empty;
+mod input_group;
+pub use input_group::input_groups;
 pub mod item;
 pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
@@ -388,6 +390,17 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                         .child(text_field_examples())
+                                )
+                                .child(
+                                    Card::new()
+                                        .class("p-6")
+                                        .child(Text::new("Input Group").variant(TextVariant::Heading2))
+                                        .child(input_groups(|name| {
+                                            #[cfg(feature = "web")]
+                                            web_sys::console::log_1(&format!("Input Group: {name}").into());
+                                            #[cfg(not(feature = "web"))]
+                                            println!("Input Group: {name}");
+                                        }))
                                 )
                                 .child(
                                     // Image showcase section (#196) — the second
