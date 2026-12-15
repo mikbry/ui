@@ -57,10 +57,12 @@ impl ToggleGroupItem {
         if let Some(handler) = handler {
             for (key, value) in [("on_press_action", true), ("on_release_action", false)] {
                 let handler = Rc::clone(&handler);
-                props[key] = json!(tree.register_node_action(id, move |ctx| {
+                let action = tree.actions_mut().register_local(move |ctx| {
                     handler(value);
                     ctx.mark_dirty();
-                }));
+                });
+                tree.own_action(id, action);
+                props[key] = json!(action);
             }
             tree.set_custom_props(id, &props);
         }

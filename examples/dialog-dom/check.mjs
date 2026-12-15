@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkToggles } from '../web-showcase/check-toggles.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
@@ -17,6 +18,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'item', label: 'Item', check: checkItem },
   { name: 'toggles', label: 'Toggle and Toggle Group', check: checkToggles },
   { name: 'kbd', label: 'Kbd', check: checkKbd },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },

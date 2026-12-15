@@ -189,8 +189,13 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             role: AccessRole::Window,
             ..Default::default()
         },
-        NodeKind::View(_) => AccessSemantics {
-            role: AccessRole::Generic,
+        NodeKind::View(props) => AccessSemantics {
+            role: if props.button_group.is_some() {
+                AccessRole::Group
+            } else {
+                AccessRole::Generic
+            },
+            name: props.button_group.as_deref().and_then(non_empty),
             ..Default::default()
         },
         NodeKind::Card(_) => AccessSemantics {

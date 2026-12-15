@@ -2,8 +2,8 @@
 #[cfg(target_os = "macos")]
 mod appkit {
     use mikui_native::appkit::{
-        AccessibilityAction, AccessibilityAttachment, AccessibilityNode, AccessibilityRole,
-        AppKitWindow,
+        AccessibilityAction, AccessibilityAttachment, AccessibilityControls, AccessibilityNode,
+        AccessibilityRole, AppKitWindow,
     };
     use std::cell::{Cell, RefCell};
     use std::ffi::{c_char, c_void, CStr};
@@ -472,10 +472,33 @@ mod appkit {
         );
         assert!(publish_pair("é", true, false).is_empty());
         assert_eq!(publish_pair("", true, false), [layout, changed]);
+        // A role-only change on the same disclosure needs a layout notification,
+        // without repeating either sibling's value notification.
+        let disclosure = AccessibilityNode {
+            role: AccessibilityRole::Disclosure { expanded: false },
+            pressable: false,
+            ..node(4)
+        };
+        for is_combo in [false, true, false] {
+            attachment.invalidate();
+            let mut values = [(1, Checkbox(Some(true))), (3, TextField(String::new()))]
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>();
+            if is_combo {
+                values.insert(4, mikui_native::appkit::AccessibilityValue::Combobox);
+            }
+            assert!(attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![editor.clone(), node(1), disclosure.clone()],
+                Some(3),
+                values,
+            ));
+            assert_eq!(take(), [layout]);
+        }
         println!("macos_window_owner: TextField and Checkbox retry passed");
     }
 
-    unsafe fn check_navigation_roles(window: &AppKitWindow) {
+    unsafe fn check_control_roles(window: &AppKitWindow) {
         let view = window.content_view().as_raw().as_ptr();
         let attachment = AccessibilityAttachment::attach(window).unwrap();
         let node = |id, parent, role, name: &str, focusable| AccessibilityNode {
@@ -510,10 +533,112 @@ mod appkit {
             "Documentation",
             true,
         );
-        assert!(attachment.publish(
+        let mut combo = node(
+            4,
+            None,
+            AccessibilityRole::Disclosure { expanded: true },
+            "Fruit",
+            true,
+        );
+        for id in [1, 4, 5] {
+            assert!(!attachment.publish_with_roles(
+                attachment.generation().unwrap(),
+                vec![landmark.clone(), combo.clone()],
+                None,
+                AccessibilityControls {
+                    comboboxes: [id].into(),
+                    ..Default::default()
+                },
+                &[],
+                None,
+            ));
+        }
+        combo.pressable = false;
+
+        // Typed buttons share a publication with the editor without taking
+        // over its disclosure role or its native focus handling.
+        use mikui_native::appkit::AccessibilityValue::{Combobox, Radio, ToggleButton};
+        for value in [Radio(true), ToggleButton(false)] {
+            assert!(!attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![combo.clone()],
+                None,
+                [(4, value)].into(),
+            ));
+        }
+        let toggle = node(5, None, AccessibilityRole::Button, "Bold", true);
+        let radio = node(6, None, AccessibilityRole::Button, "Right", true);
+        for pressed in [false, true] {
+            attachment.invalidate();
+            assert!(attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![toggle.clone(), combo.clone(), radio.clone()],
+                Some(4),
+                [
+                    (4, Combobox),
+                    (5, ToggleButton(pressed)),
+                    (6, Radio(!pressed))
+                ]
+                .into(),
+            ));
+            let children = query::<Id>(view, c"accessibilityChildren");
+            for (selector, role, expected) in [
+                (c"firstObject", c"AXButton", pressed),
+                (c"lastObject", c"AXRadioButton", !pressed),
+            ] {
+                let button = query::<Id>(children, selector);
+                let actual = query::<Id>(button, c"accessibilityRole");
+                assert_eq!(CStr::from_ptr(query(actual, c"UTF8String")), role);
+                let value = query::<Id>(button, c"accessibilityValue");
+                assert!(!value.is_null());
+                assert_eq!(query::<Bool>(value, c"boolValue"), Bool::from(expected));
+                assert_eq!(
+                    query::<Bool>(button, c"isAccessibilityFocused"),
+                    Bool::from(false)
+                );
+            }
+        }
+        attachment.invalidate();
+        // A single editor cannot also publish a checkbox value.
+        assert!(!attachment.publish_with_roles(
             attachment.generation().unwrap(),
-            vec![landmark.clone(), trigger.clone(), link],
-            Some(3)
+            vec![combo.clone()],
+            None,
+            AccessibilityControls {
+                checkboxes: [(4, None)].into(),
+                comboboxes: [4].into(),
+            },
+            &[],
+            None,
+        ));
+        // A disclosure under a bar is a menu trigger, never a combo box editor.
+        assert!(!attachment.publish_with_roles(
+            attachment.generation().unwrap(),
+            vec![
+                node(1, None, AccessibilityRole::Group, "Commands", false),
+                AccessibilityNode {
+                    parent: Some(1),
+                    ..combo.clone()
+                },
+            ],
+            None,
+            AccessibilityControls {
+                comboboxes: [4].into(),
+                ..Default::default()
+            },
+            &[1],
+            None,
+        ));
+        assert!(attachment.publish_with_roles(
+            attachment.generation().unwrap(),
+            vec![landmark.clone(), trigger.clone(), link, combo],
+            Some(3),
+            AccessibilityControls {
+                comboboxes: [4].into(),
+                ..Default::default()
+            },
+            &[],
+            None,
         ));
         trigger.role = AccessibilityRole::Disclosure { expanded: false };
         let closed_menu = vec![landmark, trigger];
@@ -534,6 +659,14 @@ mod appkit {
         );
         assert_eq!(property(trigger, c"accessibilityRole"), c"AXButton");
         assert_eq!(property(link, c"accessibilityRole"), c"AXLink");
+        let combo = query::<Id>(query(view, c"accessibilityChildren"), c"lastObject");
+        assert_eq!(property(combo, c"accessibilityRole"), c"AXComboBox");
+        assert_eq!(property(combo, c"accessibilityLabel"), c"Fruit");
+        assert!(!press(combo));
+        assert_eq!(
+            query::<Bool>(combo, c"isAccessibilityExpanded"),
+            Bool::from(true)
+        );
         assert_eq!(
             query::<Bool>(trigger, c"isAccessibilityExpanded"),
             Bool::from(true)
@@ -687,7 +820,7 @@ mod appkit {
         unsafe {
             check_accessibility_lease(&accessibility_window, &replacement);
             check_checkbox_notifications(&replacement);
-            check_navigation_roles(&replacement);
+            check_control_roles(&replacement);
         }
         println!("macos_window_owner: lifecycle, backing metrics and redraw checks passed");
     }

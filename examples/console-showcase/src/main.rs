@@ -1,4 +1,6 @@
+mod combobox;
 mod data_table;
+mod item;
 mod kbd;
 mod navigation_menu;
 mod resizable;
@@ -22,6 +24,7 @@ fn previews() -> Card {
         .child(Text::new("Data display").variant(TextVariant::Heading2))
         .child(launcher("Data Table", data_table::preview))
         .child(launcher("Kbd", kbd::preview))
+        .child(launcher("Item", item::preview))
         .child(Text::new("Actions").variant(TextVariant::Heading2))
         .child(launcher("Toggle", || toggles(false)))
         .child(launcher("Toggle Group", || toggles(true)))
@@ -57,31 +60,21 @@ fn toggles(group: bool) -> std::io::Result<()> {
 }
 
 fn main() -> std::io::Result<()> {
-    match std::env::args().nth(1).as_deref() {
-        Some("--toggle") => return toggles(false),
-        Some("--toggle-group") => return toggles(true),
-        _ => {}
-    }
-    if std::env::args().nth(1).as_deref() == Some("--kbd") {
-        return kbd::run();
-    }
-    if std::env::args().nth(1).as_deref() == Some("--data-table") {
-        return data_table::run();
-    }
-    if std::env::args().any(|arg| arg == "--navigation-menu") {
-        return navigation_menu::run();
-    }
-    if std::env::args().nth(1).as_deref() == Some("--toast") {
-        return toast::run(std::env::args().any(|arg| arg == "--bottom-right"));
-    }
-
-    if std::env::args().nth(1).as_deref() == Some("--resizable") {
-        return resizable::run().map_err(std::io::Error::other);
-    }
-
-    if std::env::args().any(|arg| arg == "--sidebar") {
-        let right = std::env::args().any(|arg| arg == "--right");
-        return sidebar::run(right);
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    for arg in &args {
+        match arg.as_str() {
+            "--combobox" => return combobox::run(&args),
+            "--data-table" => return data_table::run(),
+            "--item" => return item::run(),
+            "--kbd" => return kbd::run(),
+            "--navigation-menu" => return navigation_menu::run(),
+            "--resizable" => return resizable::run().map_err(std::io::Error::other),
+            "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),
+            "--toast" => return toast::run(args.iter().any(|arg| arg == "--bottom-right")),
+            "--toggle" => return toggles(false),
+            "--toggle-group" => return toggles(true),
+            _ => {}
+        }
     }
 
     println!("mikui: Creating console app...");

@@ -163,7 +163,7 @@ pub use button::BlendSpace;
 // focus-ring halo with the exact same shape/alpha convention
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
 pub(crate) use button::FOCUS_RING_HALO_ALPHA;
-pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
+pub(crate) use button::{emit_focus_ring, emit_focus_ring_with_radii, emit_inset_focus_ring};
 pub use card::card;
 pub use checkbox::{checkbox, CheckboxRegions};
 pub use chip_group::chip_group;
@@ -175,6 +175,8 @@ pub use dialog::{dialog, titled_dialog};
 pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub(crate) use menu::menu_row_height;
 pub use menu::{menu_rows, MenuRow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use overlay_binding::{OverlayBinding, RouteDismissal};

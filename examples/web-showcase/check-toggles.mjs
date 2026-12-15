@@ -36,7 +36,7 @@ export async function checkToggles({ evaluate, send, origin }) {
       window.entry = document.querySelector('#navigation-menu-example a[href="#toggle-preview"]');
       entry.closest('.mikui-navigation-item').querySelector('button').focus()`);
     await key('Enter');
-    for (let i = 0; i < 4; i++) await key('Tab');
+    for (let i = 0; i < 5; i++) await key('Tab');
     assert(await evaluate('document.activeElement === entry'));
     await key('Enter');
     assert(await evaluate('document.activeElement.id === "toggle-preview"'));
@@ -85,7 +85,7 @@ export async function checkToggles({ evaluate, send, origin }) {
     }
     await evaluate('entry.closest(".mikui-navigation-item").querySelector("button").focus()');
     await key('Enter');
-    for (let i = 0; i < 5; i++) await key('Tab');
+    for (let i = 0; i < 6; i++) await key('Tab');
     await key('Enter');
     assert(await evaluate('location.hash === "#toggle-group-preview" && document.activeElement.id === "toggle-group-preview"'));
     await key('Tab');

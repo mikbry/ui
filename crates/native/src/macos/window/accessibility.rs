@@ -6,7 +6,7 @@ use crate::macos::{
     AutoreleasePool, Id, NSRect, ObjcBool, Sel,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ptr;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 extern "C" {
     static NSAccessibilityButtonRole: Id;
     static NSAccessibilityCheckBoxRole: Id;
+    static NSAccessibilityComboBoxRole: Id;
     static NSAccessibilityRadioButtonRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
@@ -74,9 +75,26 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
+    /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
+    /// editor reports its expanded state and result feedback through the node.
+    Combobox,
 }
 
 impl AccessibilityValue {
+    fn compatible_with(&self, node: &AccessibilityNode, bars: &[u64]) -> bool {
+        match self {
+            Self::Checkbox(_) | Self::ToggleButton(_) | Self::Radio(_) => {
+                node.role == AccessibilityRole::Button
+            }
+            Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
+            Self::Combobox => {
+                matches!(node.role, AccessibilityRole::Disclosure { .. })
+                    && !node.pressable
+                    && !node.parent.is_some_and(|id| bars.contains(&id))
+            }
+        }
+    }
+
     fn changed_from(&self, previous: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(previous) && self != previous
     }
@@ -97,6 +115,15 @@ pub struct AccessibilityNode {
     pub enabled: bool,
     pub focusable: bool,
     pub pressable: bool,
+}
+
+/// Additional native roles for elements in one accessibility frame.
+#[derive(Default)]
+pub struct AccessibilityControls {
+    /// Button IDs and their checked values. A missing value means mixed.
+    pub checkboxes: HashMap<u64, Option<bool>>,
+    /// Non-pressable disclosure IDs for searchable combo box editors.
+    pub comboboxes: HashSet<u64>,
 }
 
 struct Element(Id);
@@ -374,7 +401,7 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
         return to_objc_bool(with_element(object, |_, state, id| {
             !matches!(
                 state.values.get(&id),
-                Some(AccessibilityValue::TextField(_))
+                Some(AccessibilityValue::TextField(_) | AccessibilityValue::Combobox)
             )
         }));
     } else {
@@ -621,10 +648,40 @@ impl<'window> AccessibilityAttachment<'window> {
         bars: &[u64],
         popup: Option<u64>,
     ) -> bool {
-        let values = checkboxes
+        self.publish_with_roles(
+            ticket,
+            nodes,
+            focus,
+            AccessibilityControls {
+                checkboxes,
+                ..Default::default()
+            },
+            bars,
+            popup,
+        )
+    }
+
+    /// Publish menu, checkbox and combo box roles together. Combo box editors
+    /// expose their disclosure's expanded state and cannot also be menu triggers.
+    pub fn publish_with_roles(
+        &self,
+        ticket: AccessibilityGeneration,
+        nodes: Vec<AccessibilityNode>,
+        focus: Option<u64>,
+        controls: AccessibilityControls,
+        bars: &[u64],
+        popup: Option<u64>,
+    ) -> bool {
+        let mut values: Values = controls
+            .checkboxes
             .into_iter()
             .map(|(id, checked)| (id, AccessibilityValue::Checkbox(checked)))
             .collect();
+        for id in controls.comboboxes {
+            if values.insert(id, AccessibilityValue::Combobox).is_some() {
+                return false;
+            }
+        }
         self.publish_with_values_and_menus(ticket, nodes, focus, values, bars, popup)
     }
 
@@ -691,29 +748,21 @@ impl<'window> AccessibilityAttachment<'window> {
                 || !node.bounds.iter().all(|v| v.is_finite())
                 || width <= 0.0
                 || height <= 0.0
-                || (popup.is_some() && node.parent == popup && values.contains_key(&node.id))
+                || values.get(&node.id).is_some_and(|value| {
+                    (popup.is_some() && node.parent == popup) || !value.compatible_with(node, bars)
+                })
                 || node.parent.is_some_and(|id| {
                     !roles
                         .get(&id)
                         .is_some_and(|role: &AccessibilityRole| role.is_container())
                 })
                 || roles.insert(node.id, node.role).is_some()
-                || matches!(values.get(&node.id), Some(AccessibilityValue::TextField(_)))
-                    && node.pressable
             {
                 return false;
             }
             children.entry(node.parent).or_default().push(node.id);
         }
-        if values.iter().any(|(id, value)| {
-            let expected = match value {
-                AccessibilityValue::Checkbox(_)
-                | AccessibilityValue::ToggleButton(_)
-                | AccessibilityValue::Radio(_) => AccessibilityRole::Button,
-                AccessibilityValue::TextField(_) => AccessibilityRole::StaticText,
-            };
-            roles.get(id) != Some(&expected)
-        }) {
+        if values.keys().any(|id| !roles.contains_key(id)) {
             return false;
         }
         // Stage new objects before touching the native child lists.
@@ -768,6 +817,9 @@ impl<'window> AccessibilityAttachment<'window> {
                         if matches!(value, Some(AccessibilityValue::Checkbox(_))) =>
                     {
                         NSAccessibilityCheckBoxRole
+                    }
+                    AccessibilityRole::Disclosure { .. } if value.is_some() => {
+                        NSAccessibilityComboBoxRole
                     }
                     AccessibilityRole::Button | AccessibilityRole::Disclosure { .. } => {
                         NSAccessibilityButtonRole

@@ -89,6 +89,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(mikui_core::components::Text::new("Progress"))
                 .child(shadcn_parity::progress(false)),
         )
+        .child(shadcn_parity::button_groups(false))
         .child(
             View::new()
                 .class("flex flex-col gap-3 px-6 py-2")
@@ -351,23 +352,24 @@ mod tests {
         app.set_surface_size(1280, 720, 1.0);
         assert!(app.update_frame());
         let page = app.scroll_area_ids()[0];
-        assert!(app.scroll_area_by(page, f32::MAX));
-
-        let core = app.core().unwrap().borrow();
-        let bar = core
+        let bar = app
+            .core()
+            .unwrap()
+            .borrow()
             .tree()
             .nodes()
             .find(|node| {
                 matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == mikui_core::components::menubar::TYPE_NAME)
             })
-            .unwrap();
-        assert!(app
-            .hit_test_entries()
-            .iter()
-            .any(|entry| entry.node == bar.id
-                && entry.rect.size.width > 0.0
-                && entry.rect.size.height > 0.0));
+            .unwrap()
+            .id;
+        // Later sections can push the Menubar above the last viewport.
+        while !app.hit_test_entries().iter().any(|entry| {
+            entry.node == bar && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0
+        }) {
+            assert!(app.scroll_area_by(page, 360.0), "Menubar out of reach");
+        }
     }
 
     /// #570 — `main`'s app (built from this file's own `showcase_root()`,
@@ -429,6 +431,15 @@ mod tests {
             assert_eq!(semantics.name.as_deref(), Some(name));
             assert_eq!(semantics.description.as_deref(), Some(status));
         }
+
+        let groups = app.tree().get(scroll_wrapper.children[4]).unwrap();
+        let labels = groups.children.iter().map(|&id| {
+            let NodeKind::View(props) = &app.tree().get(id).unwrap().kind else {
+                panic!("expected a Button Group")
+            };
+            props.button_group.as_deref().unwrap()
+        });
+        assert!(labels.eq(["History", "Zoom", "Delivery"]));
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(

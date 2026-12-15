@@ -29,9 +29,12 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     );
 
     for id in [
+        "button-group",
+        "combobox",
         "resizable",
         "data-table",
         "kbd",
+        "item",
         "toggle",
         "toggle-group",
         "menubar",
@@ -52,9 +55,13 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     let output = run(&["--list"]);
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
-    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n  kbd\n"));
+    assert!(list.contains("Actions\n  button\n  button-group\n"));
+    assert!(list.contains("Data display\n  badge\n  table\n  data-table\n  kbd\n  item\n"));
     for (group, id) in [
+        ("Actions\n", "  toggle"),
+        ("Actions\n", "  toggle-group"),
         ("Actions\n", "  menubar"),
+        ("Inputs\n", "  combobox"),
         ("Layout\n", "  resizable"),
         ("Feedback\n", "  progress"),
         ("Feedback\n", "  toast"),

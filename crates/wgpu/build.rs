@@ -1,0 +1,75 @@
+//! Only the opt-in Linux bridge needs native headers or a C toolchain.
+use std::{env, path::PathBuf, process::Command};
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    if env::var_os("CARGO_FEATURE_LINUX_ACCESSIBILITY").is_none()
+        || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
+    {
+        return;
+    }
+    let source = "src/app/linux_accessibility/bridge.c";
+    println!("cargo:rerun-if-changed={source}");
+    for name in [
+        "CC",
+        "AR",
+        "PKG_CONFIG",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "PKG_CONFIG_LIBDIR",
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let pkg = |args: &[&str]| {
+        let output = Command::new(env::var_os("PKG_CONFIG").unwrap_or_else(|| "pkg-config".into()))
+            .args(args)
+            .output()
+            .expect("linux-accessibility requires pkg-config");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let object = out.join("bridge.o");
+    assert!(
+        Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args([
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Wno-unused-parameter",
+                "-Werror",
+                "-fPIC",
+                "-fvisibility=hidden",
+                "-c",
+                source,
+                "-o"
+            ])
+            .arg(&object)
+            .args(pkg(&["--cflags", "gio-2.0", "atspi-2"]).split_whitespace())
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(env::var_os("AR").unwrap_or_else(|| "ar".into()))
+            .arg("crs")
+            .arg(out.join("libmikui_atspi.a"))
+            .arg(object)
+            .status()
+            .unwrap()
+            .success()
+    );
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=mikui_atspi");
+    for flag in pkg(&["--libs", "gio-2.0"]).split_whitespace() {
+        if let Some(name) = flag.strip_prefix("-l") {
+            println!("cargo:rustc-link-lib={name}");
+        } else if let Some(path) = flag.strip_prefix("-L") {
+            println!("cargo:rustc-link-search=native={path}");
+        }
+    }
+}
