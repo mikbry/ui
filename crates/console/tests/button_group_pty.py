@@ -12,16 +12,16 @@ from retained_toast_pty import check_modes
 def button_group(session):
     session.expect("GitHub")
     # Fit Popover, Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
-    rows = 87
-    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Open popover ]",
+    rows = 88
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Typography ]", "[ Open popover ]",
                    "Loading...", "Saving changes...", "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # Tab leaves the Menubar for Data Table. Pass Kbd and Item to open Popover.
-    step(session, down + b"\t" + down * 3 + b"\r", "Dimensions", "100%")
+    # Tab leaves the Menubar for Data Table. Pass Kbd, Item and Typography to open Popover.
+    step(session, down + b"\t" + down * 4 + b"\r", "Dimensions", "100%")
     step(session, b"\x1b", "[ Open popover ]", absent=("Dimensions",))
     # Focus returned to the trigger. Pass both Empty actions and six individual buttons to reach Undo.
     step(session, down * 9, "[ Undo ]")

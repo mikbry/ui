@@ -19,6 +19,7 @@ def empty(session):
     step(session, b"\t", "[File]", "[ Data Table ]")
     step(session, b"\x1b[B", "[ Kbd ]")
     step(session, b"\x1b[B", "[ Item ]")
+    step(session, b"\x1b[B", "[ Typography ]")
     step(session, b"\x1b[B\r", "Dimensions", "100%")
     step(session, b"\x1b", "[ Open popover ]", absent=("Dimensions",))
     step(session, b"\x1b[B", "[ New project ]")
@@ -44,8 +45,8 @@ def empty(session):
     step(session, b"\x1b[6~", *actions)
     step(session, b"\x1b[5~" * 4, "GitHub", absent=actions)
     # Put the two actions on opposite sides of the first page break.
-    session.resize(80, 58, "No projects", "[ New project ]", absent=("[ Import ]",))
-    new_project = b"\x1b[B\t" + b"\x1b[B" * 4
+    session.resize(80, 59, "No projects", "[ New project ]", absent=("[ Import ]",))
+    new_project = b"\x1b[B\t" + b"\x1b[B" * 5
     step(session, new_project, "[ New project ]")
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3

@@ -48,6 +48,28 @@ pub(in crate::app) fn fixture() -> (Owner, NodeId, Rc<Cell<u32>>) {
     (Owner::new(app).unwrap(), button, calls)
 }
 
+pub(in crate::app) fn heading_fixture() -> (Owner, NodeId) {
+    let (owner, _, _) = fixture();
+    let core = owner.app.borrow().core().unwrap().clone();
+    let root = core.borrow().tree().root();
+    let title = core
+        .borrow_mut()
+        .tree_mut()
+        .push_text(root, "Été", TextVariant::Heading4, "text-sm")
+        .unwrap();
+    (owner, title)
+}
+
+#[test]
+fn presented_heading_preserves_level_and_source_without_actions() {
+    let (mut owner, title) = heading_fixture();
+    let snapshot = frame(&mut owner);
+    let heading = snapshot.get(find(&snapshot, "Été")).unwrap();
+    assert_eq!(heading.source, Some(title));
+    assert_eq!(heading.role, mikui_runtime::AccessRole::Heading(4));
+    assert!(heading.actions.is_empty());
+}
+
 fn frame(owner: &mut Owner) -> NativeSnapshot {
     let result = owner
         .turn(

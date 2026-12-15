@@ -122,7 +122,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
-| Typography (docs) | `Text`/`Label` primitives; no complete typography recipe suite | Partial | Partial | Partial | Partial |
+| Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
 
 Qualifications and evidence:
 
@@ -157,10 +157,8 @@ Qualifications and evidence:
   [#689](https://github.com/mikbry/ui/pull/689) (`0940e32b`) adds
   `Text::from_markup` inline formatting for host-sanitized markup in DOM
   and embedded WGPU, with DOM inline tests and WGPU layout/paint tests.
-  These changes retain Button's `Yes` and Typography's `Partial`: a safe
-  inline subset is not a complete typography recipe suite. This update
-  verifies merged source and test coverage; it does not claim a fresh
-  backend test run or change other rows to reflect in-flight PRs.
+  The [Typography recipes](#typography-recipes) below build on that inline
+  subset and update the historical coverage row.
 - **Popover (#276)** supports direct and grouped previews in the
   [web showcase](../web-showcase/README.md#popover), [native catalogue](../../docs/popover.md)
   and [Console showcase](../console-showcase/README.md). The [Chrome fixture](../dialog-dom/check.mjs)
@@ -361,6 +359,60 @@ python3 crates/console/tests/item_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --item
 ```
 
+### Typography recipes
+
+The [shared examples](../showcase-common/src/typography.rs) follow the individual
+[pinned Typography samples](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/content/docs/components/radix/typography.mdx)
+in order. Four heading levels precede a paragraph, quotation, treasury table,
+list, inline code, lead, large, small and muted text. The paragraph uses a
+strong run to demonstrate inline emphasis.
+
+- **Native WGPU** — choose **Data display → Typography**. The preview has its
+  own scroll range. The shared accessibility tree carries heading levels,
+  names and table roles. With `MIKUI_APPKIT=1` on macOS, the
+  [AppKit owner](../appkit-surface-probe/README.md#owned-wgpu-accessibility)
+  exposes visible headings and static text, including cells in row order.
+  Slug uses Lato Italic for the quote. Bitmap retains
+  size, spacing and indentation with its single face.
+- **DOM** — choose **Components → Typography**. The browser uses native
+  `h1`–`h4`, `blockquote`, `ul`, `li`, `code`, `small` and table elements.
+  Chrome checks keyboard entry, the accessible outline and layout at
+  1024 and 360 CSS pixels.
+- **Console** — open **Data display → Typography** with Enter. Heading markers
+  convey level without color. Use Up, Down, Page Up, Page Down, Home and End
+  to read the document. Press q or Esc to return or exit the direct preview.
+
+Run the Chrome check after [building web-showcase](../web-showcase/README.md).
+The checks cover the grouped examples. WebGPU canvas and pixel comparison
+against the reference remain separate.
+
+```sh
+cargo run --locked -p components -- typography
+cargo run --locked -p components -- --window-smoke typography
+cargo run --locked -p components --no-default-features -- --window-smoke typography
+cargo build --locked -p console-showcase
+python3 crates/console/tests/typography_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --typography
+```
+
+On an unlocked macOS desktop, run both text paths separately. Each test
+launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
+then with `typography` and `combobox`. Keep the window in front. The grouped
+run presses Kbd through AppKit, checks its heading, then presses Typography
+in the same sidebar. Both Typography runs read the four heading levels and
+all 22 labels or values through native child arrays,
+check clipped frames and reading order while scrolling, switch back to
+Button and check retained elements after removal and close. The Combobox
+run posts native click and key events and reads the focused editor’s
+filter, highlight, selection and dismissal through AppKit. These checks
+cover in-process AppKit queries and actions. Physical IME input and
+VoiceOver output are unverified.
+
+```sh
+cargo test --locked -p components --test cli -- --ignored --nocapture
+cargo test --locked -p components --no-default-features --test cli -- --ignored --nocapture
+```
+
 ### Data Table recipe
 
 The [shared payments example](../showcase-common/src/data_table.rs) uses the
@@ -415,10 +467,11 @@ Open **Feedback → Empty** in the native catalogue, or use
 `cargo run -p components -- empty`. The catalogue tests check both buttons
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
-Console, Tab leaves the Menubar on **Data Table**. Press Down to reach
-**Kbd**, then Down again to reach **New project**. At 80×24, press Page Down
+Console, Tab leaves the Menubar on **Data Table**. Press Down four times
+through **Kbd**, **Item** and **Typography** to reach **New project**.
+At 80×24, press Page Down
 twice from the first page to reach both actions. The Console test also checks
-both buttons at 30 columns and paging between them at 80×18.
+both buttons at 30 columns and paging between them at 80×12.
 The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
 Canvas shares the underlying primitives but has no dedicated Empty input
 or visual comparison here.

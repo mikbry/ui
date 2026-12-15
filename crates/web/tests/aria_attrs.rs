@@ -18,7 +18,7 @@
 //! `crates/web/src/render.rs`).
 //!
 //! **Reconciliation for opted-in `Custom` nodes.** `apply_aria_attributes`
-//! fully reconciles `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+//! fully reconciles `role`/`aria-level`/`aria-label`/`aria-labelledby`/`aria-disabled`/
 //! `tabindex` for a `NodeKind::Custom` node that opts into the generated
 //! semantics via an explicit `"a11y"` props hint — clearing one of these a
 //! `CustomWebRenderable` already set that the hint now contradicts, not
@@ -54,6 +54,28 @@ fn render(core: CoreMikui) -> web_sys::Element {
         .append_child(&wrapper)
         .expect("append wrapper");
     wrapper
+}
+
+#[wasm_bindgen_test]
+fn heading_level_is_independent_of_size_and_preserves_inline_unicode() {
+    use mikui_runtime::TextVariant;
+
+    let wrapper = render(
+        CoreMikui::new()
+            .child(
+                Text::from_markup("Été <em>東京</em> &amp; ☀")
+                    .variant(TextVariant::Heading4)
+                    .class("text-sm"),
+            )
+            .child(Text::new("Body").class("text-4xl font-bold")),
+    );
+    let heading = wrapper.query_selector("h4.text-sm").unwrap().unwrap();
+    assert_eq!(heading.text_content().as_deref(), Some("Été 東京 & ☀"));
+    assert!(heading.query_selector("em").unwrap().is_some());
+    assert!(!heading.has_attribute("aria-label"));
+    assert!(!heading.has_attribute("tabindex"));
+    assert!(wrapper.query_selector("h4 + p.text-4xl").unwrap().is_some());
+    wrapper.remove();
 }
 
 #[wasm_bindgen_test]
@@ -329,6 +351,13 @@ fn custom_renderer_with_an_explicit_a11y_hint_still_gets_the_generic_pass() {
         "",
     )
     .expect("push_custom");
+    tree.push_custom(
+        root,
+        "dialog_stub",
+        serde_json::json!({ "a11y": { "role": { "heading": 4 }, "name": "Été" } }),
+        "",
+    )
+    .expect("push_custom");
     let tree_rc = Rc::new(RefCell::new(tree));
     let doc = document();
     let mut registry = WebRendererRegistry::with_defaults();
@@ -347,6 +376,9 @@ fn custom_renderer_with_an_explicit_a11y_hint_still_gets_the_generic_pass() {
         dialog.get_attribute("aria-disabled"),
         Some("true".to_string())
     );
+    let heading = wrapper.query_selector("[role=heading]").unwrap().unwrap();
+    assert_eq!(heading.get_attribute("aria-level").as_deref(), Some("4"));
+    assert_eq!(heading.get_attribute("aria-label").as_deref(), Some("Été"));
 }
 
 struct LabelForRenderer;
