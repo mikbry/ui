@@ -197,6 +197,16 @@ struct TextFieldPreedit {
     visible: bool,
 }
 
+/// The modifiers of a native shortcut chord.
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[derive(Clone, Copy, Default)]
+struct AppKitChord {
+    command: bool,
+    control: bool,
+    shift: bool,
+    option: bool,
+}
+
 /// A physical left press can outlive its hit target, or be blocked before
 /// arming one. Only a cancelled press owns an otherwise inert release.
 #[cfg(not(target_arch = "wasm32"))]
@@ -757,11 +767,12 @@ pub struct WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
     /// An owned host drives timers (caret, Toast, spinner) from its own loop.
+    #[cfg(not(target_arch = "wasm32"))]
     owner_loop: bool,
     /// The control that had focus when each held key went down, so a repeat
     /// that outlives a focus change never edits the newly focused control.
-    #[cfg(not(target_arch = "wasm32"))]
-    appkit_key_owner: HashMap<PhysicalKey, NodeId>,
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    appkit_key_owner: HashMap<PhysicalKey, Option<NodeId>>,
     /// Per-`"hover_card_trigger"` anchor (#582) for `mikui_core::
     /// components::hover_card::should_be_open`/`pending_deadline`'s own
     /// `elapsed_since_hover_changed` parameter, plus a `suppressed` flag
@@ -1154,8 +1165,9 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
-            owner_loop: false,
             #[cfg(not(target_arch = "wasm32"))]
+            owner_loop: false,
+            #[cfg(all(target_os = "macos", feature = "appkit-host"))]
             appkit_key_owner: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             hover_card_anchors: HashMap::new(),
@@ -2412,21 +2424,26 @@ impl WgpuApp {
         (result, if rebuilt { snapshot } else { None })
     }
 
-    /// Deliver primary pointer, scroll and keyboard navigation input inside
-    /// an owned AppKit frame update. Pass None on key-window loss to cancel
-    /// held gestures. The host owns the session and native event dispatch.
     /// Command-C, X, V and A on the owned AppKit host, through the same
-    /// clipboard and select-all paths as the winit shell's Ctrl/Cmd chords.
+    /// clipboard and select-all paths as the winit shell's Ctrl/Cmd chords,
+    /// and the Command or Control+B sidebar shortcut.
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-    fn appkit_command_key(&mut self, code: u16) {
+    fn appkit_shortcut_key(&mut self, code: u16, chord: AppKitChord) {
         // A live composition owns the keyboard until it commits.
         if self.preedit.is_some() {
             return;
         }
         let key = crate::platform::physical_key_from_mac_code(code);
-        let previous = std::mem::replace(&mut self.cmd_held, true);
+        // The shared shortcuts read the held-modifier flags, so a chord with
+        // Shift or Option must present them, as the winit shell would.
+        let held = (
+            std::mem::replace(&mut self.cmd_held, chord.command),
+            std::mem::replace(&mut self.ctrl_held, chord.control),
+            std::mem::replace(&mut self.shift_held, chord.shift),
+            std::mem::replace(&mut self.alt_held, chord.option),
+        );
         match key {
-            PhysicalKey::Code(KeyCode::KeyA) => {
+            PhysicalKey::Code(KeyCode::KeyA) if chord.command => {
                 // Select-all is Ctrl+A in the shared editors; Command is its
                 // macOS spelling.
                 let ctrl = std::mem::replace(&mut self.ctrl_held, true);
@@ -2434,7 +2451,9 @@ impl WgpuApp {
                     || self.apply_focused_textarea_key(key, None);
                 self.ctrl_held = ctrl;
             }
-            PhysicalKey::Code(code @ (KeyCode::KeyC | KeyCode::KeyX | KeyCode::KeyV)) => {
+            PhysicalKey::Code(code @ (KeyCode::KeyC | KeyCode::KeyX | KeyCode::KeyV))
+                if chord.command =>
+            {
                 let text = match code {
                     KeyCode::KeyC => "c",
                     KeyCode::KeyX => "x",
@@ -2451,7 +2470,23 @@ impl WgpuApp {
             }
             _ => {}
         }
-        self.cmd_held = previous;
+        (
+            self.cmd_held,
+            self.ctrl_held,
+            self.shift_held,
+            self.alt_held,
+        ) = held;
+    }
+
+    #[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
+    fn appkit_command_key(&mut self, code: u16) {
+        self.appkit_shortcut_key(
+            code,
+            AppKitChord {
+                command: true,
+                ..Default::default()
+            },
+        );
     }
 
     /// Install `host` as the clipboard and share host unless the application
@@ -2466,6 +2501,9 @@ impl WgpuApp {
         }
     }
 
+    /// Deliver primary pointer, scroll and keyboard navigation input inside
+    /// an owned AppKit frame update. Pass None on key-window loss to cancel
+    /// held gestures. The host owns the session and native event dispatch.
     #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub fn apply_appkit_input(
         &mut self,
@@ -2495,7 +2533,21 @@ impl WgpuApp {
                 code,
                 pressed: true,
                 repeat: false,
-            } if snapshot.modifiers().command() => self.appkit_command_key(code),
+            } if snapshot.modifiers().command()
+                // Control+B is the sidebar shortcut where Command is not held.
+                || (snapshot.modifiers().control() && code == 11) =>
+            {
+                let modifiers = snapshot.modifiers();
+                self.appkit_shortcut_key(
+                    code,
+                    AppKitChord {
+                        command: modifiers.command(),
+                        control: modifiers.control(),
+                        shift: modifiers.shift(),
+                        option: modifiers.option(),
+                    },
+                )
+            }
             AppKitInput::Key {
                 code,
                 pressed,

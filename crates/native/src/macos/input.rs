@@ -54,6 +54,16 @@ impl AppKitModifiers {
         self.0 & (1 << 17) != 0
     }
 
+    /// Whether either Control key was held.
+    pub fn control(self) -> bool {
+        self.0 & (1 << 18) != 0
+    }
+
+    /// Whether either Option key was held.
+    pub fn option(self) -> bool {
+        self.0 & (1 << 19) != 0
+    }
+
     /// Whether either Command key was held.
     pub fn command(self) -> bool {
         self.0 & (1 << 20) != 0

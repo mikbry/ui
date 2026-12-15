@@ -94,6 +94,21 @@ impl WgpuApp {
         if self.preedit.is_some() {
             return;
         }
+        // A held key belongs to the control it started on. Moving focus while
+        // it is down must not let the repeat edit the new control.
+        let owner = self
+            .text_field_ime_target()
+            .map(|(node, _)| node)
+            .or(self.focused_node);
+        if repeat {
+            // A repeat needs the press that started it, on the same control
+            // (or on no control, for page-level keys such as scrolling).
+            if self.appkit_key_owner.get(&key) != Some(&owner) {
+                return;
+            }
+        } else {
+            self.appkit_key_owner.insert(key, owner);
+        }
         // Popups, Toasts and the drawer take Escape and menubar keys before
         // ordinary focus handling, as in the winit shell.
         if self.route_overlay_key(key, true, repeat, false).is_some() {
@@ -106,19 +121,6 @@ impl WgpuApp {
                 self.request_redraw();
             }
             return;
-        }
-        // A held key belongs to the control it started on. Moving focus while
-        // it is down must not let the repeat edit the new control.
-        let owner = self
-            .text_field_ime_target()
-            .map(|(node, _)| node)
-            .or(self.focused_node);
-        if repeat {
-            if owner.is_none() || self.appkit_key_owner.get(&key) != owner.as_ref() {
-                return;
-            }
-        } else if let Some(owner) = owner {
-            self.appkit_key_owner.insert(key, owner);
         }
         match key {
             PhysicalKey::Code(KeyCode::Tab) => {

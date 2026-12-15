@@ -276,6 +276,8 @@ fn idle_ticks_report_a_toast_expiry_to_arm_then_ask_for_the_frame() {
     );
     WgpuApp::present_owner_frame(&app, |_| true);
 
+    // The push raised a redraw request; the first post-frame tick owns it.
+    let _ = app.borrow_mut().owner_tick();
     let (due, next) = app.borrow_mut().owner_tick();
     assert!(!due, "nothing has expired yet");
     assert!(next.is_some(), "the loop must arm a wake for the expiry");
@@ -347,6 +349,9 @@ fn an_expired_toast_retry_is_consumed_and_a_redraw_request_is_honored() {
     let (app, _mount) = owned_toast_fixture();
     WgpuApp::present_owner_frame(&app, |_| true);
     let mut app = app.borrow_mut();
+    // The Toast push and the presentation left one redraw request behind;
+    // the first post-frame tick consumes it, as the shared owner does.
+    let _ = app.owner_tick();
     let (due, _) = app.owner_tick();
     assert!(!due, "an idle app asks for nothing");
 
@@ -461,4 +466,54 @@ fn leaving_the_view_clears_hover_but_an_outside_drag_keeps_updating() {
         app.resizable_input.press.is_some(),
         "the drag still owns the pointer"
     );
+}
+
+#[test]
+fn a_repeat_does_not_reach_a_menubar_focused_after_the_key_went_down() {
+    use mikui_core::components::{Menubar, MenubarMenu};
+    let core = Mikui::new()
+        .child(Textarea::new("ab"))
+        .child(Menubar::new("Commands").menu(MenubarMenu::new("File").item("First")));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    assert!(app.update_frame());
+    let area = {
+        let core = app.core().unwrap().borrow();
+        core.tree().get(core.tree().root()).unwrap().children[0]
+    };
+    assert!(app.handle_text_field_focus_click(Some(area)));
+    assert!(app.sync_focused_node_on_click(Some(area)));
+    app.appkit_key(KeyCode::ArrowRight.into(), true, false, false);
+    // Focus moves onto the menubar while the arrow stays down.
+    assert!(app.apply_tab_press(false));
+    assert_ne!(app.focused_node, Some(area));
+    let focus = app.focused_node;
+    app.appkit_key(KeyCode::ArrowRight.into(), true, true, false);
+    app.appkit_key(KeyCode::ArrowDown.into(), true, true, false);
+    assert_eq!(
+        app.focused_node, focus,
+        "the repeat did not navigate the bar"
+    );
+}
+
+#[test]
+fn control_and_command_b_shortcuts_present_their_modifiers() {
+    // Shift or Option on the chord must reach the shared exclusions, and a
+    // chord leaves the held-modifier flags as it found them.
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    app.appkit_shortcut_key(
+        11,
+        AppKitChord {
+            command: true,
+            shift: true,
+            ..Default::default()
+        },
+    );
+    app.appkit_shortcut_key(
+        11,
+        AppKitChord {
+            control: true,
+            ..Default::default()
+        },
+    );
+    assert!(!app.cmd_held && !app.ctrl_held && !app.shift_held && !app.alt_held);
 }
