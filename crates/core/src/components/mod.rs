@@ -53,6 +53,7 @@ pub mod collapsible;
 pub mod combobox;
 pub mod command;
 pub mod context_menu;
+pub mod conversation;
 pub mod disclosure;
 pub mod empty;
 pub mod hover_card;
@@ -113,6 +114,7 @@ pub use checkbox::Checkbox;
 pub use collapsible::*;
 pub use combobox::Combobox;
 pub use command::*;
+pub use conversation::*;
 // Not a glob re-export: `context_menu::move_highlight`/`confirm_highlighted`
 // share their names with `command`'s own (by design — both are the
 // backend-facing half of the shared `highlighted_button_id` dispatcher,
@@ -251,6 +253,13 @@ impl LoweringRegistry {
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
         reg.register::<View>();
+        reg.register::<Attachment>();
+        reg.register::<AttachmentGroup>();
+        reg.register::<Bubble>();
+        reg.register::<BubbleGroup>();
+        reg.register::<Marker>();
+        reg.register::<Message>();
+        reg.register::<MessageGroup>();
         reg.register::<AspectRatio>();
         reg.register::<Empty>();
         reg.register::<Text>();

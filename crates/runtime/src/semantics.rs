@@ -144,7 +144,7 @@ pub enum AccessChecked {
 }
 
 /// The accessibility-relevant facts [`access_semantics`] derives from a
-/// node's `kind` alone: role, accessible name/description, disabled state,
+/// node's kind and presentation slot: role, accessible name/description, disabled state,
 /// and whether it participates in focus traversal + what it can do once
 /// focused. Deliberately carries no `NodeId`, bounds, or tree position —
 /// see this module's own docs for why those live one layer up, in
@@ -181,11 +181,17 @@ struct CustomAccessHint {
     actions: Vec<AccessAction>,
 }
 
-/// Derive a node's accessibility semantics from its `kind` alone (#68).
+/// Derive a node's accessibility semantics from its kind and presentation slot (#68).
 /// This is the one place every backend/adapter should read role/name/
 /// action metadata from — never re-deriving a button's role from its
 /// `NodeKind` tag independently.
 pub fn access_semantics(node: &Node) -> AccessSemantics {
+    if matches!(
+        node.class.conversation(),
+        Some(crate::conversation::ConversationSlot::MarkerIcon)
+    ) {
+        return AccessSemantics::default();
+    }
     match &node.kind {
         NodeKind::Root => AccessSemantics {
             role: AccessRole::Window,

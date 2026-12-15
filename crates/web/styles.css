@@ -1058,6 +1058,236 @@
 }
 
 @layer mikui-defaults {
+  /* Conversation primitives remain usable without a utility CSS build. */
+  :where([data-mikui-conversation]) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: .875rem;
+  }
+  :where([data-mikui-conversation]:is([data-slot="message-group"], [data-slot="message-content"], [data-slot="bubble-group"], [data-slot="bubble"])) {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+  }
+  :where([data-mikui-conversation][data-slot="message"]) {
+    display: flex;
+    gap: .5rem;
+    width: 100%;
+    &[data-align="end"] {
+      flex-direction: row-reverse;
+      & > [data-slot="message-content"] {
+        & > [data-slot], & > [data-slot="bubble-group"] > [data-slot="bubble"] { align-self: flex-end; }
+        & > [data-slot="message-footer"] { justify-content: flex-end; }
+      }
+    }
+    &:has(> [data-slot="message-content"] > [data-slot="message-footer"]) > [data-slot="message-avatar"] {
+      transform: translateY(-2rem);
+    }
+    & > [data-slot="message-content"]:has(
+      > [data-slot="bubble"][data-variant="ghost"],
+      > [data-slot="bubble-group"] > [data-slot="bubble"][data-variant="ghost"]
+    ) > :is([data-slot="message-header"], [data-slot="message-footer"]) { padding-inline: 0; }
+  }
+  :where([data-mikui-conversation][data-slot="message-avatar"]) {
+    display: grid;
+    place-items: center;
+    align-self: flex-end;
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--muted, oklch(0.97 0 0));
+  }
+  :where([data-mikui-conversation][data-slot="message-content"]) { width: 100%; gap: .625rem; }
+  :where([data-mikui-conversation]:is([data-slot="message-header"], [data-slot="message-footer"])) {
+    display: flex;
+    align-items: center;
+    padding-inline: .75rem;
+    font-size: .75rem;
+    font-weight: 500;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+  :where([data-mikui-conversation][data-slot="bubble"]) {
+    position: relative;
+    width: fit-content;
+    max-width: 80%;
+    gap: .25rem;
+    &[data-align="end"], &[data-align="end"] > [data-slot="bubble-content"] { align-self: flex-end; }
+    & > [data-slot="bubble-content"] {
+      width: fit-content;
+      overflow: hidden;
+      white-space: pre-wrap;
+      border-radius: .75rem;
+      border: 1px solid transparent;
+      padding: .5rem .75rem;
+      line-height: 1.625;
+    }
+    &[data-variant="default"] > [data-slot="bubble-content"] {
+      background: var(--primary, oklch(0.205 0 0));
+      color: var(--primary-foreground, oklch(0.985 0 0));
+    }
+    &[data-variant="secondary"] > [data-slot="bubble-content"] {
+      background: var(--secondary, oklch(0.97 0 0));
+      color: var(--secondary-foreground, oklch(0.205 0 0));
+    }
+    &[data-variant="muted"] > [data-slot="bubble-content"] { background: var(--muted, oklch(0.97 0 0)); }
+    &[data-variant="tinted"] > [data-slot="bubble-content"] {
+      background: oklch(from var(--primary, oklch(0.205 0 0)) .93 calc(c * .4) h);
+      color: var(--foreground, oklch(0.145 0 0));
+      .dark & { background: oklch(from var(--primary, oklch(0.205 0 0)) .3 calc(c * .4) h); }
+    }
+    &[data-variant="outline"] > [data-slot="bubble-content"] {
+      background: var(--background, oklch(1 0 0));
+      border-color: var(--border, oklch(0.922 0 0));
+    }
+    &[data-variant="ghost"] {
+      max-width: 100%;
+      & > [data-slot="bubble-content"] { padding: 0; border-radius: 0; }
+    }
+    &[data-variant="destructive"] > [data-slot="bubble-content"] {
+      color: var(--destructive, oklch(0.577 0.245 27.325));
+      background: color-mix(in oklab, currentColor 10%, transparent);
+      .dark & { background: color-mix(in oklab, currentColor 20%, transparent); }
+    }
+    &:has([data-side="top"]) { margin-top: 1rem; }
+    &:has([data-side="bottom"]) { margin-bottom: 1rem; }
+  }
+  :where([data-mikui-conversation][data-slot="bubble-reactions"]) {
+    position: absolute;
+    z-index: 1;
+    border-radius: 9999px;
+    background: var(--muted, oklch(0.97 0 0));
+    box-shadow: 0 0 0 3px var(--card, oklch(1 0 0));
+    padding: .125rem .375rem;
+    max-width: calc(100% - .75rem);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    &[data-side="top"] { top: 0; transform: translateY(-75%); }
+    &[data-side="bottom"] { bottom: 0; transform: translateY(75%); }
+    &[data-align="start"] { inset-inline-start: .75rem; }
+    &[data-align="end"] { inset-inline-end: .75rem; }
+  }
+  :where([data-mikui-conversation][data-slot="marker"]) {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    gap: .5rem;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    &[data-variant="border"] { border-bottom: 1px solid var(--border, oklch(0.922 0 0)); padding-bottom: .5rem; }
+    &[data-variant="separator"]::before, &[data-variant="separator"]::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border, oklch(0.922 0 0));
+    }
+    & [data-slot="marker-icon"] { width: 1rem; flex: none; overflow: hidden; }
+    &[data-variant="separator"] [data-slot="marker-content"] { text-align: center; }
+  }
+
+  :where([data-mikui-conversation][data-slot="attachment-group"]) {
+    display: flex;
+    gap: .75rem;
+    padding-block: .25rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: .25rem;
+    scrollbar-width: none;
+  }
+  :where([data-mikui-conversation][data-slot="attachment"]) {
+    position: relative;
+    display: flex;
+    gap: .5rem;
+    flex: none;
+    flex-wrap: wrap;
+    width: fit-content;
+    scroll-snap-align: start;
+    border: 1px solid var(--border, oklch(0.922 0 0));
+    border-radius: .75rem;
+    background: var(--card, oklch(1 0 0));
+    color: var(--card-foreground, oklch(0.145 0 0));
+    padding: .5rem;
+    --media-size: 2.5rem;
+    &[data-size="sm"] { padding: .375rem; gap: .625rem; --media-size: 2rem; }
+    &[data-size="xs"] { padding: .25rem; gap: .375rem; --media-size: 1.75rem; border-radius: .5rem; }
+    &[data-size="sm"], &[data-size="xs"] { font-size: .75rem; }
+    &[data-orientation="horizontal"] { min-width: min(10rem, 100%); align-items: center; }
+    &[data-orientation="vertical"] {
+      width: 7.5rem;
+      flex-direction: column;
+      --media-size: 100%;
+      & [data-slot="attachment-content"] { padding-inline: .25rem; }
+      & > [data-slot="attachment-actions"] { justify-content: flex-end; }
+      /* Sharing an auto-sized grid row lets wrapped actions grow beyond
+         the preview. Without media they follow the metadata in flow. */
+      &:has(> [data-slot="attachment-media"]):has(> [data-slot="attachment-actions"]) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        & > :is([data-slot="attachment-media"], [data-slot="attachment-actions"]) { grid-area: 1 / 1; }
+        & > [data-slot="attachment-actions"] {
+          place-self: start end;
+          margin: .25rem;
+          max-width: calc(100% - .5rem);
+        }
+      }
+    }
+    &[data-state="idle"] { border-style: dashed; }
+    &[data-state="error"] {
+      border-color: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 30%, transparent);
+      & :is([data-slot="attachment-description"], [data-slot="attachment-media"]) {
+        color: var(--destructive, oklch(0.577 0.245 27.325));
+      }
+      & [data-slot="attachment-media"] { background: color-mix(in oklab, currentColor 10%, transparent); }
+    }
+    &:not([data-state="idle"], [data-state="done"]) [data-variant="image"] { opacity: .6; }
+    &:is([data-state="processing"], [data-state="uploading"]) [data-slot="attachment-title"] {
+      color: var(--muted-foreground, oklch(0.556 0 0));
+      @media (prefers-reduced-motion: no-preference) { animation: mikui-attachment 1.6s ease-in-out infinite alternate; }
+    }
+    &:has(> button:enabled):hover { background: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent); }
+    &:focus-within { box-shadow: 0 0 0 1px var(--ring, oklch(0.708 0 0)); }
+    & [data-slot="attachment-media"] {
+      display: grid;
+      place-items: center;
+      width: var(--media-size);
+      height: auto;
+      aspect-ratio: 1;
+      overflow: hidden;
+      object-fit: cover;
+      background: var(--muted, oklch(0.97 0 0));
+      border-radius: .5rem;
+    }
+    & [data-slot="attachment-content"] { flex: 1; line-height: 1.25; }
+    & :is([data-slot="attachment-title"], [data-slot="attachment-description"]) {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    & [data-slot="attachment-title"] { font-size: inherit; font-weight: 500; }
+    & [data-slot="attachment-description"] { margin-top: .125rem; font-size: .75rem; color: var(--muted-foreground, oklch(0.556 0 0)); }
+    & [data-slot="attachment-actions"] { position: relative; z-index: 2; display: flex; flex-wrap: wrap; gap: .25rem; }
+    & [data-slot="attachment-action"] { min-height: 1.5rem; padding-inline: .375rem; overflow: hidden; }
+    & [data-slot="attachment-trigger"] {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      /* The card paints hover and focus-within. Keep the hit target and
+         accessible name even when a button theme paints its own hover. */
+      opacity: 0;
+      cursor: pointer;
+    }
+  }
+  @keyframes mikui-attachment { from { opacity: .65; } to { opacity: 1; } }
+}
+
+@layer mikui-defaults {
   :where(.mikui-item-group, .mikui-item, .mikui-item-content, .mikui-item-actions, .mikui-item-media) {
     box-sizing: border-box;
     display: flex;
