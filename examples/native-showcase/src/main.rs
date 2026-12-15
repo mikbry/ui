@@ -188,7 +188,20 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
     }
 }
 
-fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mikui::WgpuSidebar {
+fn showcase_page(mut args: impl Iterator<Item = String>) -> mikui_core::components::ScrollArea {
+    if args.any(|arg| arg == "--popover") {
+        mikui_core::components::ScrollArea::new()
+            .class("flex-1")
+            .child(showcase_common::popover_section())
+    } else {
+        showcase_root()
+    }
+}
+
+fn showcase_sidebar(
+    theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>,
+    page: mikui_core::components::ScrollArea,
+) -> mikui::WgpuSidebar {
     let navigation = mikui_core::components::MenuList::new()
         .class("w-full")
         .item("Overview")
@@ -199,7 +212,7 @@ fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mi
     // height. The ScrollArea gets the space left above the theme button.
     let content = View::new()
         .class("flex flex-col flex-1 h-0")
-        .child(showcase_root())
+        .child(page)
         .child(
             View::new().class("border-t px-4 py-2").child(
                 Button::new("Toggle theme")
@@ -232,7 +245,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = mikui::Mikui::new()?;
-    let sidebar = showcase_sidebar(app.theme_toggle_flag());
+    let sidebar = showcase_sidebar(
+        app.theme_toggle_flag(),
+        showcase_page(std::env::args().skip(1)),
+    );
     let app = app.with_sidebar(sidebar);
 
     #[cfg(feature = "slug")]
@@ -294,9 +310,28 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
+    fn direct_popover_route_only_mounts_the_dimensions_recipe() {
+        let page = super::showcase_page(std::iter::once("--popover".to_owned()));
+        let app = CoreMikui::new().child(page);
+        let tree = app.tree();
+        let scroll = tree
+            .get(tree.get(tree.root()).unwrap().children[0])
+            .unwrap();
+        assert_eq!(scroll.children.len(), 1);
+        let triggers = tree.nodes().filter_map(|node| {
+            mikui_core::components::popover::Parts::for_trigger(tree, node.id)?;
+            let NodeKind::Button(button) = &node.kind else {
+                return None;
+            };
+            Some(button.label.as_str())
+        });
+        assert!(triggers.eq(["Open popover", "More options"]));
+    }
+
+    #[test]
     fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
         let showcase = mikui_wgpu::Mikui::new().unwrap();
-        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
+        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag(), showcase_root());
         let showcase = showcase.with_sidebar(sidebar);
         #[cfg(feature = "slug")]
         let showcase = {
