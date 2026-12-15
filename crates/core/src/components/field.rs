@@ -68,6 +68,7 @@ pub struct Field {
     description: String,
     errors: Vec<String>,
     invalid: bool,
+    required: bool,
     disabled: bool,
 }
 
@@ -80,6 +81,7 @@ impl Field {
             description: String::new(),
             errors: Vec::new(),
             invalid: false,
+            required: false,
             disabled: false,
         }
     }
@@ -103,6 +105,15 @@ impl Field {
     /// Mark invalid even without an error message.
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
+        self
+    }
+
+    /// Mark the control as required. Optional by default, and independent of
+    /// validation: a required control is not invalid until it is marked so or
+    /// given messages. Exposed as `aria-required` in the DOM, through the
+    /// accessibility snapshot, and as a "(required)" label suffix in Console.
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
         self
     }
 
@@ -272,6 +283,7 @@ impl LowerToTree for Field {
                 disabled: self.disabled,
                 invalid,
                 declared_invalid,
+                required: self.required,
             },
         );
         mark(tree, caption, FieldSlot::Label);
@@ -584,6 +596,7 @@ pub fn set_field_errors(
         disabled,
         invalid: current,
         declared_invalid,
+        required,
     }) = tree.field_slot(field)
     else {
         return Err(NotAField(field));
@@ -684,6 +697,7 @@ pub fn set_field_errors(
             disabled,
             invalid,
             declared_invalid,
+            required,
         },
     );
     Ok(Some(update))
@@ -840,6 +854,43 @@ mod tests {
             .unwrap();
         assert!(again.error.is_some());
         assert_eq!(texts(tree, FieldSlot::Message), ["Required"]);
+    }
+
+    #[test]
+    fn required_is_optional_by_default_and_independent_of_invalidity() {
+        let required = |field: Field| {
+            let mut app = Mikui::new().child(field);
+            let tree = app.tree_mut();
+            let id = only_field(tree);
+            match tree.field_slot(id) {
+                Some(FieldSlot::Field {
+                    required, invalid, ..
+                }) => (required, invalid),
+                _ => panic!("expected a Field"),
+            }
+        };
+        let base = || Field::new("Email", TextField::new(""));
+        assert_eq!(required(base()), (false, false));
+        assert_eq!(required(base().required(true)), (true, false));
+        assert_eq!(required(base().invalid(true)), (false, true));
+        assert_eq!(
+            required(base().required(true).errors(["Bad"])),
+            (true, true)
+        );
+        // Live validation never changes whether the control is required.
+        let mut app = Mikui::new().child(base().required(true));
+        let tree = app.tree_mut();
+        let field = only_field(tree);
+        set_field_errors(tree, field, ["Bad"]).unwrap();
+        set_field_errors(tree, field, Vec::<String>::new()).unwrap();
+        assert!(matches!(
+            tree.field_slot(field),
+            Some(FieldSlot::Field {
+                required: true,
+                invalid: false,
+                ..
+            })
+        ));
     }
 
     #[test]

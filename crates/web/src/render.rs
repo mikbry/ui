@@ -1632,6 +1632,7 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             automatic_id,
             disabled,
             invalid,
+            required,
             ..
         } => {
             element.set_attribute("role", "group")?;
@@ -1649,7 +1650,13 @@ fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
             if invalid {
                 element.set_attribute("data-invalid", "true")?;
             }
+            if required {
+                element.set_attribute("data-required", "true")?;
+            }
             if let Some(input) = element.query_selector("[data-slot=field-control]")? {
+                if required {
+                    input.set_attribute("aria-required", "true")?;
+                }
                 if automatic_id {
                     // Independent mounts share a document, but snapshots stay tree-local.
                     thread_local! {

@@ -94,6 +94,8 @@ pub struct FieldRelations<Id> {
     pub labelled_by: Option<Id>,
     pub described_by: Vec<Id>,
     pub invalid: bool,
+    /// The control must be filled in. Independent of `invalid`.
+    pub required: bool,
 }
 
 /// Exact numeric data supplied by the host alongside a human-readable description.
@@ -346,6 +348,10 @@ fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
             labelled_by: label,
             described_by,
             invalid,
+            required: matches!(
+                tree.field_slot(root),
+                Some(FieldSlot::Field { required: true, .. })
+            ),
         },
     );
 }
@@ -690,6 +696,42 @@ mod tests {
                 assert_eq!(access.get(*child).unwrap().parent, Some(*id));
             }
         }
+    }
+
+    #[test]
+    fn field_relations_report_required_independently_of_invalid() {
+        let relations = |required: bool, invalid: bool| {
+            let mut tree = AppTree::new();
+            let root = tree.root();
+            let field = tree.push_view(root, "flex flex-col").unwrap();
+            tree.set_field_slot(
+                field,
+                FieldSlot::Field {
+                    orientation: mikui_runtime::FieldOrientation::Vertical,
+                    automatic_id: false,
+                    disabled: false,
+                    invalid,
+                    declared_invalid: invalid,
+                    required,
+                },
+            );
+            let label = tree
+                .push_text(field, "Email", TextVariant::Label, "")
+                .unwrap();
+            tree.set_field_slot(label, FieldSlot::Label);
+            let control = tree
+                .push_text_field(field, "", "", "", false, invalid, None)
+                .unwrap();
+            tree.set_field_slot(control, FieldSlot::Control);
+            let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+            let access = compute_accessibility_tree(&tree, &layout);
+            let found = access.field_relations(control).unwrap().clone();
+            (found.required, found.invalid)
+        };
+        assert_eq!(relations(false, false), (false, false));
+        assert_eq!(relations(true, false), (true, false));
+        assert_eq!(relations(false, true), (false, true));
+        assert_eq!(relations(true, true), (true, true));
     }
 
     #[test]

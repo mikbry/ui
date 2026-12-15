@@ -1449,6 +1449,21 @@ fn field_lines(text: &str, width: usize, style: RowStyle, layout: &mut Vec<Line>
     }
 }
 
+/// Whether `node` is the caption of a required Field.
+fn required_field_label(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    if tree.field_slot(node.id) != Some(FieldSlot::Label) {
+        return false;
+    }
+    let mut parent = node.parent;
+    while let Some(id) = parent {
+        match tree.field_slot(id) {
+            Some(FieldSlot::Field { required, .. }) => return required,
+            _ => parent = tree.get(id).and_then(|node| node.parent),
+        }
+    }
+    false
+}
+
 /// `ancestor_style.opacity` is the product of every ancestor's
 /// own `node.transform.opacity` already walked through on the way here
 /// (`1.0` at the root, same as an untransformed tree always produced
@@ -1741,10 +1756,17 @@ fn walk_children(
                 if matches!(slot, Some((_, true))) {
                     continue;
                 }
-                let content = if node.resolved.text_center {
-                    t.content.clone()
+                // The trailing `*` on a control already means invalid, so a
+                // required Field says so in words on its label.
+                let shown = if required_field_label(tree, node) {
+                    std::borrow::Cow::Owned(format!("{} (required)", t.content))
                 } else {
-                    row_style.align_start(&t.content, text_width)
+                    std::borrow::Cow::Borrowed(t.content.as_str())
+                };
+                let content = if node.resolved.text_center {
+                    shown.to_string()
+                } else {
+                    row_style.align_start(&shown, text_width)
                 };
                 let line = match t.variant {
                     variant if variant.heading_level().is_some() => Line::Heading(content),
@@ -3199,6 +3221,33 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn required_fields_say_so_on_the_label_and_optional_ones_do_not() {
+        use mikui_core::components::Field;
+        let app = Mikui::new()
+            .child(Field::new("Name", TextField::new("")).required(true))
+            .child(
+                Field::new("Email", TextField::new(""))
+                    .required(true)
+                    .invalid(true),
+            )
+            .child(Field::new("Nick", TextField::new("")));
+        let mut lines = Vec::new();
+        let mut controls = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut controls,
+            ScrollWindow::default(),
+            40,
+        );
+        let copy = field_copy(&lines);
+        assert!(copy.contains(&"Name (required)"), "{copy:?}");
+        assert!(copy.contains(&"Email (required)"), "{copy:?}");
+        assert!(copy.contains(&"Nick"), "{copy:?}");
+        assert!(!copy.iter().any(|line| line.contains("Nick (")), "{copy:?}");
     }
 
     #[test]

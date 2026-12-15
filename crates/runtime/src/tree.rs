@@ -158,6 +158,8 @@ pub enum FieldSlot {
         /// Invalidity the caller declared on the Field or its control, kept
         /// so clearing validation messages restores it.
         declared_invalid: bool,
+        /// The control must be filled in. Independent of invalidity.
+        required: bool,
     },
     Content,
     Control,

@@ -1027,6 +1027,43 @@ fn checkbox_with_no_id_gets_no_id_attribute() {
 }
 
 #[wasm_bindgen_test]
+fn field_required_reaches_the_control_independently_of_invalidity() {
+    use mikui_core::components::{Field, Textarea};
+    for (required, invalid) in [(false, false), (true, false), (false, true), (true, true)] {
+        let wrapper = render(
+            CoreMikui::new()
+                .child(
+                    Field::new("Email", TextField::new(""))
+                        .required(required)
+                        .invalid(invalid),
+                )
+                .child(
+                    Field::new("Bio", Textarea::default())
+                        .required(required)
+                        .invalid(invalid),
+                ),
+        );
+        for selector in ["input", "textarea"] {
+            let control = wrapper.query_selector(selector).unwrap().unwrap();
+            let field = control.closest("[data-slot=field]").unwrap().unwrap();
+            let state = (required, invalid, selector);
+            assert_eq!(
+                control.get_attribute("aria-required").as_deref(),
+                required.then_some("true"),
+                "{state:?}"
+            );
+            assert_eq!(field.has_attribute("data-required"), required, "{state:?}");
+            assert_eq!(
+                control.get_attribute("aria-invalid").as_deref(),
+                invalid.then_some("true"),
+                "{state:?}"
+            );
+            assert_eq!(field.has_attribute("data-invalid"), invalid, "{state:?}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
 fn field_validation_and_disabled_state_target_the_whole_control() {
     use mikui_core::components::{Field, FieldGroup, FieldSet, RadioGroup, Select, Textarea};
     let fields = FieldGroup::new()

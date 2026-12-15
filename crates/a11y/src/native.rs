@@ -242,6 +242,7 @@ impl NativeProjection {
                         labelled_by: field.labelled_by.map(|label| self.ids[&label]),
                         described_by: field.described_by.iter().map(|id| self.ids[id]).collect(),
                         invalid: field.invalid,
+                        required: field.required,
                     },
                 )
             })
