@@ -1483,7 +1483,10 @@ impl Mikui {
         if interactive && (self.toast.mounted() || self.popovers.open()) {
             let frame = self.interactive_frame(size)?;
             for (row, spans) in frame.rows.iter().enumerate() {
-                let visible = crate::renderer::visible_spans(spans, size.0.saturating_sub(1));
+                let visible = crate::renderer::visible_spans(
+                    spans,
+                    size.0.saturating_sub(crate::renderer::RESERVED_COLUMNS),
+                );
                 ConsoleRenderer.print_spans(0, row as u16, &visible)?;
             }
         } else {

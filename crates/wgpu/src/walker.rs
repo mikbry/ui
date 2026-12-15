@@ -1846,6 +1846,25 @@ fn node_rect(layout: &mikui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
     layout.get(id).map(layout_rect_to_wgpu)
 }
 
+/// An expanded Select paints its options inside a single layout box. Both
+/// panel translation and scroll ancestors must reveal the same active row.
+pub(crate) fn select_highlight_rect(tree: &AppTree, id: NodeId, mut rect: Rect) -> Option<Rect> {
+    let NodeKind::Custom { type_name, props } = &tree.get(id)?.kind else {
+        return None;
+    };
+    if type_name != "select" || !props.get("open")?.as_bool()? {
+        return None;
+    }
+    let index = props
+        .get("highlighted")
+        .and_then(|v| v.as_u64())
+        .or_else(|| props.get("selected")?.as_u64())
+        .unwrap_or_default();
+    rect.size.height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+    rect.origin.y += crate::components::SELECT_TRIGGER_HEIGHT_PX + index as f32 * rect.size.height;
+    Some(rect)
+}
+
 /// Walk `tree` from the root and return a fresh [`WalkOutput`] (scene,
 /// hit-tests, per-node layouts).
 ///
@@ -2898,9 +2917,13 @@ fn walk_app_tree_inner_with_snapshot(
                 .or(options.focused_node);
             if let Some(focus) = target
                 .filter(|&id| parts.contains(tree, id))
-                .and_then(|id| node_rect(&layout_result, id))
+                .and_then(|id| {
+                    let bounds = node_rect(&layout_result, id)?;
+                    Some(select_highlight_rect(tree, id, bounds).unwrap_or(bounds))
+                })
             {
-                let offset = (focus.height_end() - rect.height_end() + 4.0).max(0.0);
+                let margin = (rect.size.height - focus.size.height).clamp(0.0, 4.0);
+                let offset = (focus.height_end() - rect.height_end() + margin).max(0.0);
                 if offset > 0.0 {
                     let ids: Vec<_> = layout_result
                         .iter()

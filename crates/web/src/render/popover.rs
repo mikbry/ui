@@ -13,7 +13,10 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event, HtmlElement, KeyboardEvent, PointerEvent};
 
 use super::windowed::{listen_for_element, tabbable, TAB_CANDIDATES};
-use crate::{dialog::claim_popup_backdrop, utils::event_path};
+use crate::{
+    dialog::{claim_popup_backdrop, popup_claimed_backdrop},
+    utils::event_path,
+};
 
 thread_local! { static NEXT_ID: Cell<u64> = const { Cell::new(0) }; }
 
@@ -34,6 +37,13 @@ impl Projection {
         else {
             return Ok(());
         };
+        // Fixed top-layer boxes use viewport coordinates even below transforms.
+        // Measure with the scrollbar gutter excluded, before deciding which side fits.
+        let style = self.panel.style();
+        let width = viewport.client_width();
+        let height = viewport.client_height();
+        style.set_property("max-width", &format!("{width}px"))?;
+        style.set_property("max-height", &format!("{height}px"))?;
         let anchor = self.trigger.get_bounding_client_rect();
         let popup = self.panel.get_bounding_client_rect();
         let rect = place(
@@ -42,14 +52,10 @@ impl Projection {
                 Size::new(anchor.width() as f32, anchor.height() as f32),
             ),
             Size::new(popup.width() as f32, popup.height() as f32),
-            Size::new(
-                viewport.client_width() as f32,
-                viewport.client_height() as f32,
-            ),
+            Size::new(width as f32, height as f32),
             4.0,
         );
         self.stack.set_top_rect(rect);
-        let style = self.panel.style();
         style.set_property("left", &format!("{}px", rect.origin.x))?;
         style.set_property("top", &format!("{}px", rect.origin.y))
     }
@@ -60,6 +66,9 @@ impl Projection {
         self.trigger.set_attribute("aria-expanded", "false")?;
         self.trigger.set_attribute("data-state", "closed")?;
         self.panel.set_attribute("data-state", "closed")?;
+        if self.panel.matches(":popover-open")? {
+            self.panel.hide_popover()?;
+        }
         self.panel.set_hidden(true);
         self.panel.style().set_property("display", "none")?;
         if restore {
@@ -88,6 +97,7 @@ impl Projection {
                 self.panel.set_attribute("data-state", "open")?;
                 self.panel.set_hidden(false);
                 self.panel.style().remove_property("display")?;
+                self.panel.show_popover()?;
                 self.place()?;
                 let nodes = self.panel.query_selector_all(TAB_CANDIDATES)?;
                 for i in 0..nodes.length() {
@@ -117,9 +127,10 @@ impl Projection {
                 Ok(())
             }
             "pointerdown" | "focusin" => {
-                if event
-                    .dyn_ref::<PointerEvent>()
-                    .is_some_and(|p| p.button() != 0)
+                if popup_claimed_backdrop(event)
+                    || event
+                        .dyn_ref::<PointerEvent>()
+                        .is_some_and(|p| p.button() != 0)
                     || event_path(event)
                         .any(|n| self.panel.contains(Some(&n)) || self.trigger.contains(Some(&n)))
                 {
@@ -143,7 +154,8 @@ pub(super) fn wire(document: &Document, root: &Element, parts: Parts) -> Result<
     panel.set_attribute("role", "dialog")?;
     panel.set_attribute("data-slot", "popover-content")?;
     panel.set_tab_index(-1);
-    panel.style().set_css_text("position:fixed;z-index:1000;inset:auto;width:min(18rem,100vw);max-height:100vh;overflow:auto;box-sizing:border-box");
+    panel.set_attribute("popover", "manual")?;
+    panel.style().set_css_text("position:fixed;inset:auto;margin:0;padding:0;border:0;width:18rem;overflow:auto;box-sizing:border-box");
     trigger.set_attribute("data-slot", "popover-trigger")?;
     trigger.set_attribute("aria-haspopup", "dialog")?;
     trigger.set_attribute("aria-controls", &panel.id())?;

@@ -2,10 +2,15 @@
 use super::ax::{children, class, frame, press, send0, text, Bool, Document, Id, Retained};
 use crate::catalogue::Entry;
 use mikui_native::appkit::AppKitWindow;
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 enum Stage {
     Initial,
+    OpenPopover,
+    PressChild,
+    ReplacePopover,
+    StaleChild,
+    CheckCallback,
     Combobox(usize),
     Sidebar,
     Kbd,
@@ -24,11 +29,39 @@ pub(super) struct Proof {
     scroll: Option<(usize, f32)>,
     document: Document,
     button: Option<Retained>,
+    child_calls: Rc<Cell<usize>>,
 }
 
 impl Proof {
-    pub(super) fn new(entry: &Entry) -> Self {
-        assert!(matches!(entry.id, "button" | "typography" | "combobox"));
+    pub(super) fn new(entry: &Entry, app: &mikui_wgpu::WgpuApp) -> Self {
+        assert!(matches!(
+            entry.id,
+            "button" | "typography" | "combobox" | "popover"
+        ));
+        let child_calls = Rc::new(Cell::new(0));
+        if entry.id == "popover" {
+            // Give the real Dimensions panel a countable action only in this smoke.
+            use mikui_core::components::{popover::Parts, Button, LowerToTree};
+            let mut core = app.core().unwrap().borrow_mut();
+            let registry = core.registry().clone();
+            let tree = core.tree_mut();
+            let panel = tree
+                .nodes()
+                .find_map(|node| match &node.kind {
+                    mikui_runtime::NodeKind::Button(b) if b.label == "Open popover" => {
+                        Parts::for_trigger(tree, node.id)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let called = child_calls.clone();
+            tree.with_owned_actions(panel.body, |tree| {
+                Button::new("Apply dimensions")
+                    .on_press(move || called.set(called.get() + 1))
+                    .lower_to_tree(tree, panel.body, &registry)
+            })
+            .unwrap();
+        }
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(30));
             eprintln!("Components AppKit smoke timed out");
@@ -36,10 +69,11 @@ impl Proof {
         });
         Self {
             grouped: entry.id == "button",
-            stage: if entry.id == "combobox" {
-                Stage::Combobox(0)
-            } else {
-                Stage::Initial
+            child_calls,
+            stage: match entry.id {
+                "combobox" => Stage::Combobox(0),
+                "popover" => Stage::OpenPopover,
+                _ => Stage::Initial,
             },
             scroll: None,
             document: Document::default(),
@@ -84,7 +118,48 @@ impl Proof {
             assert_eq!(text(title, c"accessibilityRole"), "AXHeading");
             text(title, c"accessibilityLabel")
         };
+        let preview_button = |label: &str| unsafe {
+            let mut pending = children(preview);
+            while let Some(node) = pending.pop() {
+                match text(node, c"accessibilityRole").as_str() {
+                    "AXButton" if text(node, c"accessibilityLabel") == label => return Some(node),
+                    "AXGroup" => pending.extend(children(node)),
+                    _ => {}
+                }
+            }
+            None
+        };
         match self.stage {
+            Stage::OpenPopover => {
+                assert_eq!(heading(), "Popover");
+                assert!(preview_button("Apply dimensions").is_none());
+                assert!(press(preview_button("Open popover").unwrap()));
+                self.stage = Stage::PressChild;
+            }
+            Stage::PressChild => {
+                let child = preview_button("Apply dimensions").unwrap();
+                self.button = Some(unsafe { Retained::new(child) });
+                assert!(press(child));
+                self.stage = Stage::ReplacePopover;
+            }
+            Stage::ReplacePopover => {
+                assert_eq!(self.child_calls.get(), 1);
+                assert!(press(button("Button").unwrap()));
+                self.stage = Stage::StaleChild;
+            }
+            Stage::StaleChild => {
+                assert_eq!(heading(), "Button");
+                assert!(preview_button("Apply dimensions").is_none());
+                self.button.as_ref().unwrap().assert_detached();
+                // Give any mistakenly queued action a full owner redraw.
+                self.stage = Stage::CheckCallback;
+            }
+            Stage::CheckCallback => {
+                assert_eq!(self.child_calls.get(), 1);
+                self.stage = Stage::Closed;
+                window.close();
+                return;
+            }
             Stage::Combobox(step) => {
                 // Check the published editor after real NSEvent dispatch. Send
                 // the click, text and navigation together to catch reordering.
@@ -239,6 +314,10 @@ impl Proof {
         } else {
             "bitmap"
         };
+        if self.child_calls.get() == 1 {
+            println!("Components AppKit Popover {lane} passed AX Press, one child callback, replacement, stale press rejection and teardown");
+            return;
+        }
         let Some(button) = self.button else {
             println!("Components AppKit Combobox {lane} passed click, filter, arrows, Enter, Backspace, Escape, Tab and teardown");
             return;

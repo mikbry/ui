@@ -39,12 +39,19 @@ nested custom controls. A replacement preview starts with fresh state.
 The opt-in AppKit accessibility owner routes a trigger press through the
 native Popover. While the panel is open, its TextFields publish committed
 values and focus. Marked text stays local to the editor. Closing the panel
-removes those fields from the accessibility tree.
+removes those fields from the accessibility tree. The macOS catalogue smoke
+uses `accessibilityPerformPress` to open the panel and invoke a child button.
+It retains that button across preview replacement, then checks that AppKit
+rejects the stale press and the callback count stays at one.
 
 The [pinned component](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/popover.tsx)
 centers content with a four-pixel offset. DOM and retained native WGPU
 prefer the bottom, flip above when needed and clamp to the viewport.
-Console uses available whole rows. On short surfaces, native and Console
+The DOM panel uses the browser's manual Popover API to escape ancestor
+transforms and clipping while preserving DOM ancestry. It measures against
+the document's client dimensions, excluding scrollbar space. Each Dialog
+backdrop press dismisses only the innermost open popup.
+Console uses available whole rows and leaves the final column free. On short surfaces, native and Console
 follow keyboard focus through clipped content. The catalogue adapts the
 Dimensions form to exercise nesting and ordinary controls. Coverage excludes
 WebGPU canvas, arbitrary portals, animated transitions and pixel comparison.

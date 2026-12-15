@@ -294,14 +294,22 @@ async function run() {
     assert(await opened(0));
     assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
     await click(showSettings);
+    await click(nestedField);
+    assert(await evaluate('!settings.querySelector(".combobox-popup").hidden'));
     await press('mousePressed');
     await press('mouseReleased');
-    assert(await opened(0), 'the popup owns the first backdrop gesture');
+    assert(await opened(0) && await active(nestedField));
+    assert(await evaluate('!settings.hidden && settings.querySelector(".combobox-popup").hidden'),
+      'the innermost editor alone owns the first backdrop gesture');
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(await opened(0), 'the Popover owns the second backdrop gesture');
     assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(!await opened(0), 'the third gesture closes the Dialog');
     await evaluate('recipe.unmount_popup(popoverRoot)');
-    await escape();
-    assert(!await opened(0));
-    checks.push('Popover restores focus and leaves the containing Dialog open');
+    checks.push('Trusted backdrop gestures close Combobox, Popover and Dialog in order');
 
     await evaluate(`window.modalBar=recipe.mount_menubar(document.querySelector('#content-0'));
       window.modalMenu=modalBar.querySelector('[role=menu]');

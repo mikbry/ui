@@ -2448,7 +2448,9 @@ fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable]
             _ => return,
         }
     }
-    if columns <= width && items.len() > 1 {
+    if columns <= width.saturating_sub(usize::from(crate::renderer::RESERVED_COLUMNS))
+        && items.len() > 1
+    {
         layout.truncate(start);
         layout.push(Line::ButtonGroup(items));
     }

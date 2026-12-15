@@ -195,7 +195,9 @@ impl Mikui {
 
     pub(super) fn popover_press(&mut self, column: u16, row: u16) -> bool {
         let (width, height) = self.app.last_terminal_size();
-        if column >= width.saturating_sub(1) || row >= height.saturating_sub(1) {
+        if column >= width.saturating_sub(crate::renderer::RESERVED_COLUMNS)
+            || row >= height.saturating_sub(1)
+        {
             return false;
         }
         if self.toast.browsing()
@@ -254,6 +256,50 @@ mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
     use mikui_core::components::{Button, Menubar, MenubarMenu, Popover, TextField};
+
+    #[test]
+    fn exact_width_group_preserves_focus_and_the_last_button_hit() {
+        use crossterm::style::Attribute;
+        use mikui_core::components::ButtonGroup;
+        use std::{cell::Cell, rc::Rc};
+
+        let calls = Rc::new(Cell::new(0));
+        let clicked = calls.clone();
+        let mut app = Mikui::new().unwrap().child(
+            Popover::new("Show", "Delivery").child(
+                ButtonGroup::new()
+                    .child(Button::new("Send").on_press(|| {}))
+                    .child(
+                        Button::new("Schedule").on_press(move || clicked.set(clicked.get() + 1)),
+                    ),
+            ),
+        );
+        // Indent + Send + Schedule takes exactly 24 columns. Only one row fits.
+        let height = CONTENT_START_ROW + 2;
+        app.handle_resize((25, height));
+        app.handle_enter();
+        assert!(matches!(app.layout[0], Line::ButtonGroup(_)));
+        assert!(app.popover_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+        let selected = app.app.selected_index();
+        assert_eq!(app.selectables[selected].label(), "Schedule");
+        app.handle_resize((24, height));
+        assert_eq!(app.layout[0], Line::Button(selected));
+        assert_eq!(app.app.selected_index(), selected);
+        let frame = app.interactive_frame((24, height)).unwrap();
+        let row = &frame.rows[usize::from(CONTENT_START_ROW)];
+        let visible = crate::renderer::visible_spans(row, 23);
+        let last = visible.last().unwrap();
+        assert_eq!(last.content(), "[ Schedule ]");
+        assert!(last.style().attributes.has(Attribute::Bold));
+        app.handle_enter();
+        assert_eq!(calls.get(), 1);
+        assert!(!app.popover_press(23, CONTENT_START_ROW));
+        assert!(app.popover_press(15, CONTENT_START_ROW));
+        assert_eq!(calls.get(), 2);
+        app.handle_resize((25, height));
+        assert!(app.popover_press(23, CONTENT_START_ROW));
+        assert_eq!(calls.get(), 3);
+    }
 
     #[test]
     fn clipped_panel_follows_grouped_actions_across_reflow() {

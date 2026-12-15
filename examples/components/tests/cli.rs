@@ -113,6 +113,7 @@ fn appkit_catalogue_reads_typography_and_edits_combobox() {
         (&[][..], "grouped"),
         (&["typography"][..], "direct"),
         (&["combobox"][..], "Combobox"),
+        (&["popover"][..], "Popover"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_components"))
             .args(args)

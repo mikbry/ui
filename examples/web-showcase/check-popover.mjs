@@ -29,7 +29,7 @@ export async function checkPopover({ evaluate, send, origin }) {
       window.panels = triggers.map(t => document.getElementById(t.getAttribute('aria-controls')));
       window.field = document.getElementById('layer-width');
       window.trusted = [];
-      for (const name of ['keydown', 'click']) document.addEventListener(name, e => trusted.push(e.isTrusted), true);
+      for (const name of ['keydown', 'pointerdown', 'click']) document.addEventListener(name, e => trusted.push(e.isTrusted), true);
       triggers[0].scrollIntoView({block:'center',behavior:'instant'});
     `);
     await delay(70);
@@ -42,11 +42,11 @@ export async function checkPopover({ evaluate, send, origin }) {
     assert(await evaluate(`(() => {
       const r = panels[0].getBoundingClientRect();
       const anchor = triggers[0].getBoundingClientRect();
-      const left = Math.max(0, Math.min(innerWidth - r.width, anchor.left + (anchor.width - r.width) / 2));
-      const top = anchor.bottom + 4 + r.height <= innerHeight
+      const left = Math.max(0, Math.min(document.documentElement.clientWidth - r.width, anchor.left + (anchor.width - r.width) / 2));
+      const top = anchor.bottom + 4 + r.height <= document.documentElement.clientHeight
         ? anchor.bottom + 4 : Math.max(0, anchor.top - 4 - r.height);
       return Math.abs(r.left - left) < 1 && Math.abs(r.top - top) < 1
-        && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+        && r.left >= 0 && r.top >= 0 && r.right <= document.documentElement.clientWidth && r.bottom <= document.documentElement.clientHeight;
     })()`));
     assert.deepEqual(await evaluate(`(() => {
       const body = getComputedStyle(panels[0].firstElementChild);
@@ -69,6 +69,32 @@ export async function checkPopover({ evaluate, send, origin }) {
       await send('Input.dispatchMouseEvent', { type, x: 1, y: 1, button: 'left', clickCount: 1 });
     }
     assert(await evaluate('panels[0].hidden && trusted.length >= 8 && trusted.every(Boolean)'));
+    if (route === '/?popover') {
+      // A transformed containing block normally traps and clips fixed descendants.
+      // Give Chrome a non-overlay scrollbar even on hosts using overlay scrollbars.
+      const [usable, full] = await evaluate(`(() => {
+        const style = document.head.appendChild(document.createElement('style'));
+        style.textContent = 'html{overflow-y:scroll;scrollbar-gutter:stable}html::-webkit-scrollbar{width:17px}';
+        const host = triggers[0].parentElement;
+        host.style.cssText = 'position:fixed;bottom:8px;left:8px;transform:translateX(11px) scale(.9);overflow:hidden;width:180px;height:48px;z-index:10';
+        return [document.documentElement.clientWidth, innerWidth];
+      })()`);
+      assert(usable < full, `expected a classic scrollbar, got ${usable}/${full}`);
+      await click('triggers[0]');
+      assert(await evaluate(`(() => {
+        const r = panels[0].getBoundingClientRect();
+        const a = triggers[0].getBoundingClientRect();
+        const f = field.getBoundingClientRect();
+        return a.bottom > innerHeight - 40 && Math.abs(r.bottom + 4 - a.top) < 1
+          && r.left >= 0 && r.right <= document.documentElement.clientWidth
+          && r.width === document.documentElement.clientWidth && r.top >= 0
+          && document.elementFromPoint(f.x + 5, f.y + 5) === field;
+      })()`), 'the unclipped panel flips above the transformed trigger and fits the usable viewport');
+      await click('field');
+      assert(await evaluate('document.activeElement === field && trusted.every(Boolean)'));
+      await key('Escape', 27);
+      assert(await evaluate('panels[0].hidden && document.activeElement === triggers[0]'));
+    }
     if (route === '/') {
       // Dismissing a non-modal panel must leave the Item action in control.
       await click('triggers[0]');

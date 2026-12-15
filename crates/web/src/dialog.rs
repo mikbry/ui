@@ -79,6 +79,12 @@ fn pointer_point(pointer: &PointerEvent) -> Option<Point> {
     ))
 }
 
+/// Child projections install their capture listeners before their container.
+/// Leave the claim intact until the Dialog takes over the rest of the gesture.
+pub(crate) fn popup_claimed_backdrop(event: &Event) -> bool {
+    CLAIMED_BACKDROPS.with(|claims| claims.has(event.unchecked_ref()))
+}
+
 /// A popup in this modal gets first refusal on its backdrop. The Dialog
 /// listener retains the rest of the gesture using its normal pointer guard.
 pub(crate) fn claim_popup_backdrop(event: &Event, popup: &Element) -> bool {
@@ -362,6 +368,7 @@ impl WebDialogLayer {
                         .is_some_and(PointerEvent::is_primary)
                 {
                     layer.pointer.set(None);
+                    CLAIMED_BACKDROPS.with(|claims| claims.delete(event.unchecked_ref()));
                 }
                 if layer.foreign_native_input(&event) {
                     layer

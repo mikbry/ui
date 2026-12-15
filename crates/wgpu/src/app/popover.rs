@@ -98,6 +98,124 @@ mod tests {
     }
 
     #[test]
+    fn panel_button_owns_a_press_over_a_live_page_thumb() {
+        use mikui_core::components::{ScrollArea, Text, View};
+        use std::{cell::Cell, rc::Rc, time::Instant};
+
+        let calls = Rc::new(Cell::new(0));
+        let clicked = calls.clone();
+        let mut content = View::new().child(
+            Popover::new("Show", "Settings").child(
+                Button::new("Apply all pending changes to document")
+                    .on_press(move || clicked.set(clicked.get() + 1)),
+            ),
+        );
+        for _ in 0..15 {
+            content = content.child(Text::new("Page content"));
+        }
+        let core = Mikui::new().child(ScrollArea::new().class("w-48 h-64").child(content));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(400.0, 360.0));
+        let page = app.scroll_area_ids()[0];
+        let trigger = app.focus_order()[1];
+        assert!(app.activate_popover(trigger));
+        let button = app.focused_node().unwrap();
+        let hit = app.hit_tests.iter().find(|h| h.node == button).unwrap();
+        let viewport = app.scroll_viewports[&page];
+        let state = crate::scroll::ScrollState::new(
+            app.scroll_content_lens[&page],
+            viewport.rect.size.height,
+        );
+        assert!(state.is_scrollable());
+        let thumb = crate::components::scroll_area_regions(
+            viewport.rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            viewport.corner_radius,
+            &state,
+            app.theme.scrollbar().min_thumb_len,
+        )
+        .thumb_rect;
+        let point = thumb.intersect(hit.rect).center();
+        assert!(
+            crate::types::rect_contains(thumb, point)
+                && crate::types::rect_contains(hit.rect, point),
+            "{thumb:?} {:?}",
+            hit.rect
+        );
+        assert_eq!(hit_entry(&app.hit_tests, point).unwrap().node, button);
+        app.handle_mouse_press(point, Instant::now());
+        assert!(app.scroll_drag.is_none());
+        assert!(app.handle_mouse_release(point));
+        assert_eq!(calls.get(), 1);
+        assert!(app.close_popover());
+        app.rebuild_scene_from_tree();
+        app.handle_mouse_press(point, Instant::now());
+        assert_eq!(app.scroll_drag.as_ref().unwrap().0, page);
+        assert!(app.update_scroll_thumb_drag(Point::new(point.x, point.y + 10.0)));
+        app.handle_mouse_release(point);
+        assert!(app.scroll_offsets[&page] > 0.0);
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn short_panel_reveals_the_highlight_and_commits_that_option_once() {
+        use crate::components::{SELECT_OPTION_ROW_HEIGHT_PX, SELECT_TRIGGER_HEIGHT_PX};
+        use mikui_core::components::Select;
+        use std::{cell::RefCell, rc::Rc};
+
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let changed = calls.clone();
+        let mut select = Select::new().on_change(move |i| changed.borrow_mut().push(i));
+        for label in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+            select = select.option(label);
+        }
+        let core = Mikui::new().child(Popover::new("Show", "Options").child(select));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.resize_scene_viewport(Size::new(360.0, 144.0));
+        assert!(app.apply_tab_press(false));
+        activate(&mut app, KeyCode::Enter);
+        let id = app.focused_node().unwrap();
+        for (step, index) in (0..8).chain([6, 5]).enumerate() {
+            let code = if step >= 8 {
+                KeyCode::ArrowUp
+            } else {
+                KeyCode::ArrowDown
+            };
+            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(code), false));
+            let hit = app.hit_tests.iter().find(|h| h.node == id).unwrap();
+            let clip = hit.clip_rect.unwrap();
+            let mut row = hit.rect;
+            row.origin.y += SELECT_TRIGGER_HEIGHT_PX + index as f32 * SELECT_OPTION_ROW_HEIGHT_PX;
+            row.size.height = SELECT_OPTION_ROW_HEIGHT_PX;
+            assert_eq!(
+                row.intersect(clip),
+                row,
+                "option {index} clipped by {clip:?}"
+            );
+            assert!(app
+                .scene()
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::Primitive::Quad(q)
+                if q.rect == row && q.fill == app.theme.select_list().option_highlighted_fill)));
+            assert!(calls.borrow().is_empty());
+        }
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        assert!(!app.select_is_open(id));
+        assert_eq!(*calls.borrow(), [5]);
+        let core = app.core().unwrap().borrow();
+        let mikui_runtime::NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind
+        else {
+            panic!("expected Select");
+        };
+        let selected = props["selected"].as_u64().unwrap() as usize;
+        assert_eq!(props["options"][selected], "F");
+        assert_eq!(app.focused_node(), Some(id));
+        let hit = app.hit_tests.iter().find(|h| h.node == id).unwrap();
+        assert_eq!(hit.rect.intersect(hit.clip_rect.unwrap()), hit.rect);
+    }
+
+    #[test]
     fn disabling_a_trigger_retires_focus_and_ime_without_unmounting_the_field() {
         use winit::event::Ime;
 

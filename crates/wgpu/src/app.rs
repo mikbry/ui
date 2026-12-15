@@ -3257,6 +3257,13 @@ impl WgpuApp {
             if !crate::types::rect_contains(regions.thumb_rect, cursor) {
                 continue;
             }
+            // The outside-press path has already handled dismissal. Only
+            // scrollbars in the receiving panel can preempt its controls.
+            if let (Some(panel), Some(core)) = (self.popovers.top(), &self.core) {
+                if !panel.contains(core.borrow().tree(), scroll_id) {
+                    continue;
+                }
+            }
             let track_origin_y = regions.track_rect.origin.y;
             let thumb_pos = regions.thumb_rect.origin.y - track_origin_y;
             state.begin_drag(
@@ -4746,35 +4753,11 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let highlighted = {
-            let core_ref = core.borrow();
-            match core_ref.tree().get(select_id).map(|node| &node.kind) {
-                Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
-                    let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-                    if !open {
-                        return false;
-                    }
-                    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0);
-                    props
-                        .get("highlighted")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(selected)
-                }
-                _ => return false,
-            }
+        let Some(option_rect) =
+            crate::walker::select_highlight_rect(core.borrow().tree(), select_id, select_rect)
+        else {
+            return false;
         };
-        let option_rect = crate::types::Rect::new(
-            crate::types::Point::new(
-                select_rect.origin.x,
-                select_rect.origin.y
-                    + crate::components::SELECT_TRIGGER_HEIGHT_PX
-                    + highlighted as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            ),
-            Size::new(
-                select_rect.size.width,
-                crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            ),
-        );
         self.scroll_rect_into_view(&areas, option_rect)
     }
 
