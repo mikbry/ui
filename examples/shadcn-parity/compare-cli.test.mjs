@@ -73,3 +73,19 @@ test('--verify on valid JSON with the wrong shape reports unverified instead of 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// #276: scenario flags apply to Input Group only; everything else is an explicit exit 2 (no Chrome).
+test('direction/group-width with another component or the full matrix is rejected with exit 2', () => {
+  for (const args of [['--component', 'button', '--direction', 'rtl'], ['--component', 'popover', '--group-width', '160'], ['--direction', 'rtl']]) {
+    const r = run(...args);
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, /not supported for/);
+    assert.doesNotMatch(r.stdout, /captured/);
+  }
+});
+
+test('invalid scenario flag values exit 2', () => {
+  assert.equal(run('--component', 'input-group', '--group-width', 'abc').status, 2);
+  assert.equal(run('--component', 'input-group', '--group-width', '0').status, 2);
+  assert.equal(run('--component', 'input-group', '--direction', 'up').status, 2);
+});

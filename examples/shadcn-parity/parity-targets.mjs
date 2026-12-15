@@ -649,3 +649,22 @@ export function captureFonts() {
     faces,
   };
 }
+
+/**
+ * #276: the requested measurement scenario. `?dir=rtl|ltr` scopes the Input
+ * Group wrapper (the DOM equivalent of the shared Direction provider) before
+ * any style or bounds are read; `?groupWidth=<px>` is already applied by the
+ * pages as a CSS cap. Returns what the page actually resolved, so the runner
+ * checks the measured case really is the requested one.
+ */
+export function applyScenario(params) {
+  const wrapper = document.querySelector('.parity-input-groups');
+  const dir = params.get('dir');
+  if (wrapper && (dir === 'rtl' || dir === 'ltr')) wrapper.setAttribute('dir', dir);
+  return {
+    requested: { dir: dir ?? null, groupWidth: params.get('groupWidth') ?? null },
+    direction: wrapper ? getComputedStyle(wrapper).direction : null,
+    groupWidth: wrapper ? wrapper.getBoundingClientRect().width : null,
+    wrapper: Boolean(wrapper),
+  };
+}

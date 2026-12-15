@@ -302,10 +302,78 @@ function boundsRows(bounds, targets, fields) {
   return rows;
 }
 
-/** Splits a `${theme}-${viewport}-${focus}` combo key. */
+/**
+ * #276: a measured scenario is a requested (direction, group width). The
+ * default (LTR, the fixture's own width) keeps the legacy combo keys and the
+ * legacy `known-gaps.mjs` map; every other scenario has its own id.
+ */
+export function scenarioOf(direction = 'ltr', groupWidth = null) {
+  const gw = groupWidth ? Number(groupWidth) : null;
+  const id = direction === 'ltr' && !gw ? 'default' : `${direction}${gw ? `-gw${gw}` : ''}`;
+  return { id, direction, groupWidth: gw };
+}
+
+/** The scenarios a run measures: directions x widths (default: just LTR at the fixture width). */
+export function buildScenarios(directions = [], groupWidths = []) {
+  const ds = directions.length ? [...new Set(directions)] : ['ltr'];
+  const ws = groupWidths.length ? [...new Set(groupWidths)] : [null];
+  return ds.flatMap((d) => ws.map((w) => scenarioOf(d, w)));
+}
+
+/** `${theme}-${viewport}-${focus}` for the default scenario, `...@<id>` otherwise. */
+export function comboKey(theme, viewport, focus, scenario) {
+  return `${theme}-${viewport}-${focus}${scenario.id === 'default' ? '' : `@${scenario.id}`}`;
+}
+
+/** Splits a combo key into theme, viewport, focus mode and scenario. */
 export function parseCombo(combo) {
-  const [theme, viewport, ...focus] = combo.split('-');
-  return { theme, viewport, focusMode: focus.join('-') };
+  const [base, id = 'default'] = combo.split('@');
+  const [theme, viewport, ...focus] = base.split('-');
+  const match = /^(ltr|rtl)?(?:-?gw(\d+))?$/.exec(id);
+  const scenario = id === 'default' ? scenarioOf() : scenarioOf(match?.[1] ?? 'ltr', match?.[2] ? Number(match[2]) : null);
+  return { theme, viewport, focusMode: focus.join('-'), scenario };
+}
+
+/**
+ * Whether a component's fixture honours the requested scenario flags. Only
+ * Input Group has the width cap and `dir` wrapper hooks; any other component
+ * with a non-default scenario, or the full matrix with one, is unsupported.
+ */
+export const SCENARIO_COMPONENTS = ['input-group'];
+export function scenarioSupport(component, scenarios) {
+  const nondefault = scenarios.filter((sc) => sc.id !== 'default');
+  if (nondefault.length === 0) return { ok: true };
+  if (component && SCENARIO_COMPONENTS.includes(component)) return { ok: true };
+  return {
+    ok: false,
+    message: `--direction/--group-width (${nondefault.map((sc) => sc.id).join(', ')}) are not supported for ${component ? `component "${component}"` : 'the full matrix'}; supported components: ${SCENARIO_COMPONENTS.join(', ')}`,
+  };
+}
+
+/** The known-gap map that may classify findings of this scenario: the legacy map only for the default one. */
+export function knownGapsFor(scenario, defaultGaps, scenarioGaps = {}) {
+  return scenario.id === 'default' ? defaultGaps : scenarioGaps[scenario.id] ?? {};
+}
+
+/**
+ * Classify findings per scenario so default/LTR gaps never bless RTL or
+ * narrow results. Stale entries are only meaningful for the default scenario
+ * and only when it ran in every theme (`staleCheck`).
+ */
+export function partitionByScenario(findings, { scenarios, defaultGaps, scenarioGaps = {}, optionalKeys = new Set(), valueScopes = {}, staleCheck = true }) {
+  const known = [];
+  const unknown = [];
+  let staleKeys = [];
+  for (const sc of scenarios) {
+    const mine = findings.filter((f) => parseCombo(f.combo).scenario.id === sc.id);
+    const gaps = knownGapsFor(sc, defaultGaps, scenarioGaps);
+    const part = partitionFindings(mine, gaps, optionalKeys, valueScopes);
+    known.push(...part.known);
+    unknown.push(...part.unknown);
+    if (sc.id === 'default' && staleCheck) staleKeys = part.staleKeys;
+    else if (staleCheck && sc.id !== 'default') staleKeys.push(...part.staleKeys.map((k) => `${sc.id}:${k}`));
+  }
+  return { known, unknown, staleKeys };
 }
 
 export function componentOf(target) {
@@ -331,7 +399,7 @@ export function stateOf(target, focusMode) {
  * `unverified`, never omitted. Raw per-combo captures stay out of this
  * file; it is a summary meant for CI artifacts and the Catalogue app.
  */
-export function buildResult({ valueScopes = {}, reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
+export function buildResult({ scenarioKnownGaps = {}, scenarios = null, themes = null, valueScopes = {}, reports, bounds, fontReports = {}, targets, properties, boundsFields, knownGaps, unverified, reference, command, candidate = null }) {
   const font = fontBlock(reports, fontReports);
   const rows = [];
   // A target that selects the very same nodes as an always-present one (the
@@ -340,8 +408,9 @@ export function buildResult({ valueScopes = {}, reports, bounds, fontReports = {
   const duplicateIdle = (target, focusMode) => target.focusMode !== undefined && target.focusMode !== focusMode &&
     targets.some((o) => o !== target && o.mikui === target.mikui && o.shadcn === target.shadcn && o.focusMode === undefined);
   const push = (combo, target, property, mikui, shadcn, pass) => {
-    const { theme, viewport, focusMode } = parseCombo(combo);
+    const { theme, viewport, focusMode, scenario } = parseCombo(combo);
     if (duplicateIdle(target, focusMode)) return;
+    const gaps = knownGapsFor(scenario, knownGaps, scenarioKnownGaps);
     const key = `${target.name}/${property}`;
     rows.push({
       component: componentOf(target),
@@ -349,15 +418,16 @@ export function buildResult({ valueScopes = {}, reports, bounds, fontReports = {
       state: stateOf(target, focusMode),
       theme,
       viewport,
-      direction: 'ltr',
+      direction: scenario.direction,
+      groupWidth: scenario.groupWidth,
       backend: 'dom',
       focusMode,
-      scenarioKey: `${componentOf(target)}/${target.name}/${stateOf(target, focusMode)}/${theme}/${viewport}/${focusMode}/ltr/${property}`,
+      scenarioKey: `${componentOf(target)}/${target.name}/${stateOf(target, focusMode)}/${theme}/${viewport}/${focusMode}/${scenario.direction}${scenario.groupWidth ? `/gw${scenario.groupWidth}` : ''}/${property}`,
       property,
       mikui,
       shadcn,
       status: pass ? 'pass' : 'gap',
-      ...(pass ? {} : { known: Object.hasOwn(knownGaps, key) && inValueScope(key, { mikui, shadcn }, valueScopes) }),
+      ...(pass ? {} : { known: Object.hasOwn(gaps, key) && inValueScope(key, { mikui, shadcn }, valueScopes) }),
     });
   };
   for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
@@ -385,7 +455,9 @@ export function buildResult({ valueScopes = {}, reports, bounds, fontReports = {
     font,
     // The styles and bounds are measured in this one scenario only; paired
     // screenshots at other group widths or directions have no measured rows.
-    scenario: { direction: 'ltr', groupWidth: 'default', note: 'measured rows exist only for the default-width LTR scenario' },
+    scenario: { direction: 'ltr', groupWidth: 'default', note: 'the legacy default scenario; see `scenarios` for what this run measured' },
+    scenarios: (scenarios ?? [scenarioOf()]).map((sc) => ({ id: sc.id, direction: sc.direction, groupWidth: sc.groupWidth, knownGaps: sc.id === 'default' ? 'known-gaps.mjs' : 'none (default/LTR gaps are never reused)' })),
+    themes: themes ?? ['light', 'dark'],
     summary: {
       measured: rows.length,
       pass: rows.length - gaps.length,

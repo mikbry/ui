@@ -952,6 +952,20 @@ are known only at the values measured on the #1150 candidate (Mikui
 `KNOWN_GAP_VALUE_SCOPES`); a different value is a new mismatch, and on a
 stamped candidate tree the keys are required, so removing them is stale.
 
+Measured scenarios (Input Group only): `--direction ltr|rtl` and
+`--group-width <px>` (both repeatable) now apply to the measured computed-style
+and bounds comparison, not just `--out-dir` captures; `--theme light|dark`
+limits the measured themes too (stale known-gap checking is then skipped, since
+one theme cannot show a fixed gap). Each case loads `?dir=`/`?groupWidth=`, and
+the page's own `scenario-report` (resolved direction, wrapper width) must match
+the request or the run fails. Without flags nothing changes: legacy combo keys
+(`light-desktop-input-group`) and `known-gaps.mjs`. A non-default scenario uses
+`@<id>` combo keys (`@rtl`, `@ltr-gw160`, `@rtl-gw240`), result rows carry
+`direction`/`groupWidth` and a scenario-qualified `scenarioKey`, and
+`scenarios` lists what was measured. Default/LTR known gaps are never reused for
+RTL or a capped width: those findings are NEW until a per-scenario gap map names
+them. Other components or the full matrix with these flags exit 2.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build

@@ -223,7 +223,7 @@ test('diffBounds compares size always and position only when both sides have it'
 });
 
 test('combo, component and state helpers', () => {
-  assert.deepEqual(parseCombo('dark-narrow-input-group'), { theme: 'dark', viewport: 'narrow', focusMode: 'input-group' });
+  assert.deepEqual(parseCombo('dark-narrow-input-group'), { theme: 'dark', viewport: 'narrow', focusMode: 'input-group', scenario: { id: 'default', direction: 'ltr', groupWidth: null } });
   assert.equal(componentOf({ name: 'button-default' }), 'button');
   assert.equal(componentOf({ name: 'input-group-inline', component: 'input-group' }), 'input-group');
   assert.equal(stateOf({ name: 'button-focus-target', focusMode: 'button' }, 'button'), 'focus-visible');
@@ -803,4 +803,72 @@ test('the six forced-colors gaps are known only at their measured values', () =>
   const res = (a, b) => buildResult({ valueScopes: VS, knownGaps: known, reports: { 'light-desktop-button': rep(a, b) }, bounds: {}, targets: t, properties: ['outlineStyle'], boundsFields: [], unverified: [], reference: {}, command: 'c' }).results[0];
   assert.equal(res('solid', 'none').known, true);
   assert.equal(res('dashed', 'none').known, false);
+});
+
+// #276: requested direction / group-width scenarios for the measured (computed + bounds) comparison.
+import { scenarioOf, buildScenarios, comboKey, scenarioSupport, knownGapsFor, partitionByScenario } from './compare-lib.mjs';
+
+test('scenario ids: the default keeps legacy combo keys, others are explicit and round-trip', () => {
+  assert.deepEqual(buildScenarios().map((s) => s.id), ['default']);
+  assert.deepEqual(buildScenarios(['ltr'], []).map((s) => s.id), ['default']);
+  assert.deepEqual(buildScenarios(['ltr', 'rtl'], [160, 320]).map((s) => s.id), ['ltr-gw160', 'ltr-gw320', 'rtl-gw160', 'rtl-gw320']);
+  assert.deepEqual(buildScenarios(['rtl'], []).map((s) => s.id), ['rtl']);
+  assert.deepEqual(buildScenarios([], [240]).map((s) => s.id), ['ltr-gw240']);
+  const def = scenarioOf();
+  assert.equal(comboKey('dark', 'narrow', 'input-group', def), 'dark-narrow-input-group');
+  for (const sc of buildScenarios(['ltr', 'rtl'], [null, 160])) {
+    const parsed = parseCombo(comboKey('light', 'desktop', 'input-group', sc));
+    assert.deepEqual([parsed.theme, parsed.viewport, parsed.focusMode], ['light', 'desktop', 'input-group']);
+    assert.deepEqual(parsed.scenario, sc);
+  }
+});
+
+test('unsupported component/flag combinations are explicit', () => {
+  const rtl = buildScenarios(['rtl'], []);
+  assert.equal(scenarioSupport('input-group', rtl).ok, true);
+  assert.equal(scenarioSupport('button', buildScenarios([], [160])).ok, false);
+  assert.match(scenarioSupport('button', rtl).message, /not supported for component "button"; supported components: input-group/);
+  assert.match(scenarioSupport(null, rtl).message, /the full matrix/);
+  assert.equal(scenarioSupport('button', buildScenarios()).ok, true);
+  assert.equal(scenarioSupport(null, buildScenarios()).ok, true);
+});
+
+test('default/LTR known gaps never bless RTL or narrow results', () => {
+  const target = 'input-group-inline';
+  const known = { [`${target}/bounds.width`]: 'macOS text advance' };
+  const f = (combo) => ({ combo, target, property: 'bounds.width', mikui: '1', shadcn: '2' });
+  const findings = [f('light-desktop-input-group'), f('light-desktop-input-group@rtl'), f('light-desktop-input-group@ltr-gw160')];
+  const scenarios = buildScenarios(['ltr', 'rtl'], [null, 160]);
+  const part = partitionByScenario(findings, { scenarios, defaultGaps: known });
+  assert.deepEqual(part.known.map((x) => x.combo), ['light-desktop-input-group']);
+  assert.deepEqual(part.unknown.map((x) => x.combo).sort(), ['light-desktop-input-group@ltr-gw160', 'light-desktop-input-group@rtl']);
+  // An explicit per-scenario map is the only way to classify a non-default gap, and is keyed to that scenario.
+  assert.deepEqual(knownGapsFor(scenarioOf('rtl'), known, {}), {});
+  const withRtl = partitionByScenario(findings, { scenarios, defaultGaps: known, scenarioGaps: { rtl: known } });
+  assert.deepEqual(withRtl.known.map((x) => x.combo).sort(), ['light-desktop-input-group', 'light-desktop-input-group@rtl']);
+  // Stale: default entries are judged only for the default scenario and only when staleCheck is on.
+  assert.deepEqual(partitionByScenario([], { scenarios: [scenarioOf()], defaultGaps: known }).staleKeys, [`${target}/bounds.width`]);
+  assert.deepEqual(partitionByScenario([], { scenarios: [scenarioOf()], defaultGaps: known, staleCheck: false }).staleKeys, []);
+  assert.deepEqual(partitionByScenario([], { scenarios: [scenarioOf('rtl')], defaultGaps: known }).staleKeys, []);
+});
+
+test('result rows carry the requested scenario and only default rows use the legacy known-gaps map', () => {
+  const t = [{ name: 'input-group-inline', component: 'input-group', mikui: '.x', shadcn: '.y' }];
+  const known = { 'input-group-inline/bounds.width': 'legacy' };
+  const mk = (combo) => ({ [combo]: { mikui: { 'input-group-inline': { x: 0, y: 0, width: 1, height: 1 } }, shadcn: { 'input-group-inline': { x: 0, y: 0, width: 2, height: 1 } } } });
+  const scenarios = buildScenarios(['ltr', 'rtl'], [160]);
+  const res = buildResult({
+    scenarios, knownGaps: known, reports: {}, targets: t, properties: [], unverified: [], reference: {}, command: 'c',
+    bounds: { ...mk('light-desktop-input-group@ltr-gw160'), ...mk('light-desktop-input-group@rtl-gw160') }, boundsFields: ['width'],
+  });
+  const rows = res.results.filter((r) => r.property === 'bounds.width');
+  const by = Object.fromEntries(rows.map((r) => [r.direction, r]));
+  assert.equal(by.ltr.groupWidth, 160);
+  assert.equal(by.rtl.groupWidth, 160);
+  assert.notEqual(by.ltr.scenarioKey, by.rtl.scenarioKey);
+  assert.match(by.rtl.scenarioKey, /\/rtl\/gw160\//);
+  assert.equal(by.ltr.known, false);
+  assert.equal(by.rtl.known, false);
+  assert.deepEqual(res.scenarios.map((s) => s.id), ['ltr-gw160', 'rtl-gw160']);
+  assert.ok(res.scenarios.every((s) => /never reused/.test(s.knownGaps)));
 });

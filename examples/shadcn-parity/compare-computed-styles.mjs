@@ -22,7 +22,7 @@ import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildScenarios, comboKey, partitionByScenario, scenarioSupport, candidateOptionalKeys, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES, KNOWN_GAP_VALUE_SCOPES } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, sha256 } from './provenance.mjs';
 
@@ -131,6 +131,15 @@ if (!['light', 'dark', 'both'].includes(themeArg)) {
   console.error(`--theme must be light, dark or both, got ${JSON.stringify(themeArg)}`);
   process.exit(2);
 }
+for (const w of groupWidths) {
+  if (!Number.isInteger(w) || w <= 0) {
+    console.error(`--group-width must be a positive integer number of px, got ${JSON.stringify(w)}`);
+    process.exit(2);
+  }
+}
+// #276: the measured scenarios (direction x group width); the default LTR /
+// fixture-width scenario keeps the legacy combo keys and known-gaps map.
+const scenarios = buildScenarios(directionArgs, groupWidths);
 const componentArg = process.argv.indexOf('--component');
 // #276: classify `--component` before the server starts or Chrome opens.
 // Aliases (`text-field` -> `input`, ...) live in compare-lib.mjs.
@@ -145,6 +154,11 @@ if (componentArg !== -1) {
     );
     process.exit(2);
   }
+  const support = scenarioSupport(resolution.component, scenarios);
+  if (!support.ok) {
+    console.error(support.message);
+    process.exit(2);
+  }
   if (resolution.status === 'unverified') {
     const result = buildUnverifiedResult({
       component: resolution.component,
@@ -157,6 +171,12 @@ if (componentArg !== -1) {
     process.exit(0);
   }
   componentFilter = resolution.component;
+} else {
+  const support = scenarioSupport(null, scenarios);
+  if (!support.ok) {
+    console.error(support.message);
+    process.exit(2);
+  }
 }
 
 // Same rationale as capture.mjs's own `run()`: `spawnSync` would block this
@@ -265,15 +285,17 @@ try {
   const reports = {};
   const bounds = {};
   const fontReports = {};
+  const measuredThemes = themeArg === 'light' || themeArg === 'dark' ? [themeArg] : themes;
+  for (const scenario of scenarios) {
   for (const { name: widthLabel, width } of viewports) {
-    for (const theme of themes) {
+    for (const theme of measuredThemes) {
       for (const focus of focusModes) {
-        const key = `${theme}-${widthLabel}-${focus}`;
+        const key = comboKey(theme, widthLabel, focus, scenario);
         reports[key] = {};
         bounds[key] = {};
         for (const page of pages) {
           const name = `${page}-${key}`;
-          const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}&computed=1`;
+          const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}&computed=1${scenario.direction === 'rtl' ? '&dir=rtl' : ''}${scenario.groupWidth ? `&groupWidth=${scenario.groupWidth}` : ''}`;
           // One retry for a transient Chrome start/exit (killed, null status or
           // a non-zero exit), for this capture only; a persistent failure or a
           // failed in-page self-check is still thrown below.
@@ -306,10 +328,18 @@ try {
           bounds[key][page] = extractReport(result.stdout, name, 'bounds-report');
           fontReports[key] ??= {};
           fontReports[key][page] = extractReport(result.stdout, name, 'font-report');
+          // The measured case must be the requested one, as the page resolved it.
+          const observedScenario = extractReport(result.stdout, name, 'scenario-report');
+          if (componentFilter === 'input-group' || scenario.id !== 'default') {
+            if (!observedScenario.wrapper) throw new Error(`${name}: no .parity-input-groups wrapper to apply the scenario to`);
+            if (observedScenario.direction !== scenario.direction) throw new Error(`${name}: page resolved direction ${observedScenario.direction}, requested ${scenario.direction}`);
+            if (scenario.groupWidth && Math.abs(observedScenario.groupWidth - scenario.groupWidth) > 0.5) throw new Error(`${name}: page resolved group width ${observedScenario.groupWidth}, requested ${scenario.groupWidth}`);
+          }
           console.log(`captured ${name}`);
         }
       }
     }
+  }
   }
 
   // #276: `--component` narrows the compared targets (capture is unchanged).
@@ -331,7 +361,18 @@ try {
   // first run already found (see that file's own doc and README.md's
   // "Computed-style diff workflow"); without this partition, wiring this
   // script into CI as a required check would be red on arrival.
-  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps, new Set([...OPTIONAL_HERE, ...candidateOptionalKeys(candidate, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES)]), KNOWN_GAP_VALUE_SCOPES);
+  // Stale entries are only judged when the default scenario ran in both themes
+  // (a one-theme run cannot tell a fixed gap from one that only shows in the
+  // other theme); non-default scenarios never reuse the default gaps.
+  const staleCheck = measuredThemes.length === themes.length;
+  if (!staleCheck) console.log(`\nStale known-gap checking skipped: only ${measuredThemes.join(', ')} measured.`);
+  const { known, unknown, staleKeys } = partitionByScenario(findings, {
+    scenarios,
+    defaultGaps: knownGaps,
+    optionalKeys: new Set([...OPTIONAL_HERE, ...candidateOptionalKeys(candidate, CANDIDATE_DEPENDENT_GAPS, CANDIDATE_PRODUCTION_TREES)]),
+    valueScopes: KNOWN_GAP_VALUE_SCOPES,
+    staleCheck,
+  });
   if (known.length > 0) {
     console.log(`\n${known.length} known (allowlisted) gap(s) found, not failing the build:`);
     for (const f of known) {
@@ -366,7 +407,7 @@ try {
   if (reportPath) {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
-      valueScopes: KNOWN_GAP_VALUE_SCOPES, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
+      scenarios, themes: measuredThemes, valueScopes: KNOWN_GAP_VALUE_SCOPES, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
       unverified: componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED,
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
