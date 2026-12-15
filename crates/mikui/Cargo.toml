@@ -11,6 +11,10 @@ mikui-core = { path = "../core" }
 # Optional dependencies based on features
 mikui-web = { path = "../web", optional = true }
 mikui-console = { path = "../console", optional = true }
+# Web-specific deps (only when web feature is enabled)
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true }
+
 # `default-features = false`: `mikui-wgpu`'s own crate default pulls in
 # `slug` (#285). Pinning this here moves the single point of truth for
 # "does a consumer of this crate get Slug" up to *this* crate's own `slug`
@@ -25,10 +29,6 @@ mikui-wgpu = { path = "../wgpu", optional = true, default-features = false, feat
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-wgpu = { path = "../wgpu", optional = true, default-features = false, features = ["appkit-host"] }
-
-# Web-specific deps (only when web feature is enabled)
-wasm-bindgen = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true }
 
 [features]
 # `slug` default-on (#311), mirroring `mikui-wgpu`'s own default (#285) one
