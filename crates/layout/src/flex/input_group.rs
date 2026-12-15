@@ -21,7 +21,6 @@ pub(super) fn layout(
     let ids = visible_children(tree, measure, viewport, node);
     let mut children = Vec::with_capacity(ids.len());
     let mut editor = None;
-    let mut height = 0.0_f32;
     let mut used = 0.0;
     for id in ids {
         let child = tree.get(id).expect("visible child");
@@ -39,24 +38,30 @@ pub(super) fn layout(
                 editor = Some(children.len());
                 let h = match &child.kind {
                     NodeKind::Custom { props, .. } => {
-                        let lines = props["value"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .split('\n')
-                            .count();
+                        // The configured contract: explicit height, then the
+                        // `height` prop, then `rows` lines of the viewport's
+                        // line height plus the editor's 12px padding. Content
+                        // scrolls inside; it never grows the group.
                         let leading = if viewport < mikui_runtime::BREAKPOINT_MD_PX {
                             24.0
                         } else {
                             20.0
                         };
-                        (lines as f32 * leading + 24.0).max(64.0)
+                        let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+                        explicit_height_px(&child.resolved)
+                            .or_else(|| {
+                                props
+                                    .get("height")
+                                    .and_then(|v| v.as_f64())
+                                    .map(|v| v as f32)
+                            })
+                            .unwrap_or((rows * leading + 24.0).max(64.0))
                     }
                     _ => 36.0,
                 };
                 ComputedNode::leaf(Size::new(0.0, h))
             }
         };
-        height = height.max(computed.size.height);
         used += computed.size.width;
         children.push((id, Point::new(0.0, 0.0), computed));
     }
@@ -104,6 +109,27 @@ pub(super) fn layout(
         let gaps = (0..children.len()).map(gap).sum::<f32>();
         children[i].2.size.width = (width - used - left - right - gaps).max(0.0);
     }
+    // Block rows have no flexible editor. When their label and action do not
+    // fit side by side they flow onto further lines, so an action is never
+    // pushed past the group's edge (left in RTL once mirrored).
+    let avail = (width - left - right).max(0.0);
+    let mut lines: Vec<(Vec<usize>, f32)> = Vec::new();
+    let (mut cur, mut cur_w, mut cur_h): (Vec<usize>, f32, f32) = (Vec::new(), 0.0, 0.0);
+    for (i, slot) in children.iter().enumerate() {
+        let (w, h) = (slot.2.size.width, slot.2.size.height);
+        if editor.is_none() && !cur.is_empty() && cur_w + gap(i) + w > avail {
+            lines.push((std::mem::take(&mut cur), cur_h));
+            (cur_w, cur_h) = (0.0, 0.0);
+        }
+        cur_w += if cur.is_empty() { 0.0 } else { gap(i) } + w;
+        cur_h = cur_h.max(h);
+        cur.push(i);
+    }
+    if !cur.is_empty() {
+        lines.push((cur, cur_h));
+    }
+    let height =
+        lines.iter().map(|l| l.1).sum::<f32>() + 8.0 * lines.len().saturating_sub(1) as f32;
     let (top, bottom) = if node.class.raw().starts_with("input-group-start ") {
         (13.0, 6.0)
     } else if node.class.raw().starts_with("input-group-end ") {
@@ -125,11 +151,18 @@ pub(super) fn layout(
     } else {
         (0.0, 0.0)
     };
-    let mut x = left;
-    for (i, (_, offset, child)) in children.iter_mut().enumerate() {
-        x += gap(i);
-        *offset = Point::new(x, top + (height - child.size.height) / 2.0);
-        x += child.size.width;
+    let mut y = top;
+    for (members, line_height) in &lines {
+        let mut x = left;
+        for (n, &i) in members.iter().enumerate() {
+            if n > 0 {
+                x += gap(i);
+            }
+            let child_height = children[i].2.size.height;
+            children[i].1 = Point::new(x, y + (line_height - child_height) / 2.0);
+            x += children[i].2.size.width;
+        }
+        y += line_height + 8.0;
     }
     ComputedNode {
         size: Size::new(width, height + top + bottom),

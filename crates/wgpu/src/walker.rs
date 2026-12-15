@@ -5272,9 +5272,20 @@ fn render_button(
         rounded_clip: None,
         value_rect: None,
     });
-    if !button.disabled && !grouped {
-        let hit_rect = rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
-        let hit_rect = edges.constrain(rect, hit_rect);
+    if !button.disabled {
+        let hit_rect = if grouped {
+            // Grow only to the 36px editor row height, vertically. Sideways
+            // growth would take hits from the editor and add-ons next to it.
+            let extra = ((INPUT_GROUP_ROW_HEIGHT_PX - rect.size.height) * 0.5).max(0.0);
+            Rect::new(
+                Point::new(rect.origin.x, rect.origin.y - extra),
+                Size::new(rect.size.width, rect.size.height + 2.0 * extra),
+            )
+        } else {
+            let hit_rect =
+                rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
+            edges.constrain(rect, hit_rect)
+        };
         for padding in touch_target_padding_strips(rect, hit_rect)
             .into_iter()
             .flatten()
@@ -5695,6 +5706,10 @@ fn pack_node_id(id: mikui_runtime::NodeId) -> u64 {
 /// rejection at that line doesn't propagate to an overall miss — the
 /// strip still claims the point.
 const PADDING_STRIP_INSET_PX: f32 = 0.01;
+
+/// Height of an Input Group editor row, the vertical limit for a grouped
+/// action's expanded hit target.
+const INPUT_GROUP_ROW_HEIGHT_PX: f32 = 36.0;
 
 /// Decompose the ring between `rect` (the painted silhouette) and
 /// `hit_rect` (`rect` widened to the touch-target floor) into up to four
@@ -8441,6 +8456,39 @@ mod tests {
             (layout_center_y - bounds_center_y).abs() < 1e-4,
             "the widened hit-entry union must stay centered on the painted button"
         );
+    }
+
+    /// A grouped action keeps vertical touch-target growth up to the 36px
+    /// editor row, but never grows sideways into the editor or add-ons.
+    #[test]
+    fn grouped_action_grows_its_hit_target_vertically_only() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::InlineEnd, TextField};
+        let core = CoreMikui::new().child(
+            InputGroup::new(TextField::new("").placeholder("Name"))
+                .addon(InlineEnd, ".dev")
+                .action(
+                    InlineEnd,
+                    Button::new("Go")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|| {}),
+                ),
+        );
+        let out = walk(&core);
+        let button = out
+            .layouts
+            .iter()
+            .find(|l| {
+                matches!(
+                    core.tree().get(l.node).map(|n| &n.kind),
+                    Some(mikui_runtime::NodeKind::Button(_))
+                )
+            })
+            .expect("grouped button laid out");
+        let bounds = hit_bounds_for(&out.hit_tests, button.node);
+        assert_eq!(button.rect.size.height, 24.0);
+        assert!(bounds.size.height >= 36.0 - 0.1, "row-high target");
+        assert!((bounds.origin.x - button.rect.origin.x).abs() < 1e-3);
+        assert!((bounds.size.width - button.rect.size.width).abs() < 1e-3);
     }
 
     /// #270: `NodeKind::Card` paints the same themed chrome

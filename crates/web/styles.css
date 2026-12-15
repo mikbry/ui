@@ -768,6 +768,7 @@
   }
   :where(.input-group-row:only-child:has(input)) { height: calc(2.25rem - 2px); }
   :where(.input-group-start, .input-group-end) {
+    flex-wrap: wrap;
     gap: 0.5rem;
     padding: 0.375rem 0.75rem;
   }
@@ -829,7 +830,7 @@
     --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
   }
   :where(.dark .input-group:has([aria-invalid="true"])) {
-    --group-ring: color-mix(in oklab, var(--destructive) 40%, transparent);
+    --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
   :where(.input-group-disabled [data-slot="input-group-addon"]) { opacity: 0.5; }
 

@@ -947,8 +947,10 @@ pub fn textarea_caret_hit(
     )
 }
 
+/// [`textarea_caret_hit`] with the host's real viewport width, so a click
+/// resolves against the same line metrics (24px below `md`) the renderer paints.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn textarea_caret_hit_for_viewport(
+pub fn textarea_caret_hit_for_viewport(
     tree: &AppTree,
     hit_entries: &[HitTestEntry],
     text_system: &dyn mikui_text::TextSystem,
@@ -2139,6 +2141,62 @@ mod tests {
         let root = app.tree().get(app.tree().root()).unwrap();
         let field = root.children[0];
         (app, field)
+    }
+
+    /// Below `md` a grouped textarea paints 24px lines; a click 22px under
+    /// the text origin is still on line 0 there, but line 1 on desktop.
+    #[test]
+    fn grouped_textarea_caret_hit_uses_the_viewport_line_height() {
+        use mikui_runtime::NodeKind;
+        let app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(mikui_core::components::Textarea::new(
+                "a\nb\nc",
+            )),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+            .expect("grouped textarea")
+            .id;
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 120.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let caret_at = |viewport: f32| {
+            let style = crate::walker::input_group::area_style(
+                app.tree(),
+                app.tree().get(field).unwrap(),
+                &theme,
+                viewport,
+                theme.input(true),
+            );
+            let origin = rect.inset(style.padding).origin;
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hit_tests,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                origin.x + 10_000.0,
+                origin.y + 22.0,
+                viewport,
+            )
+            .expect("click on a grouped textarea resolves")
+            .1
+        };
+        assert_eq!(caret_at(390.0), 1, "24px lines: still line 0");
+        assert_eq!(caret_at(1280.0), 3, "20px lines: line 1");
     }
 
     #[test]
