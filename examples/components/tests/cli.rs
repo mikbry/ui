@@ -30,6 +30,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
 
     for id in [
         "button-group",
+        "input-group",
         "combobox",
         "resizable",
         "conversation",
@@ -65,21 +66,23 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         list.contains("Feedback\n  alert\n  empty\n  progress\n  skeleton\n  spinner\n  toast\n")
     );
     for (group, id) in [
-        ("Actions\n", "  menubar"),
-        ("Inputs\n", "  combobox"),
-        ("Layout\n", "  resizable"),
-        ("Layout\n", "  direction"),
-        ("Feedback\n", "  progress"),
-        ("Feedback\n", "  toast"),
-        ("Feedback\n", "  spinner"),
+        ("Actions", "menubar"),
+        ("Inputs", "input-group"),
+        ("Inputs", "combobox"),
+        ("Layout", "resizable"),
+        ("Layout", "direction"),
+        ("Feedback", "progress"),
+        ("Feedback", "toast"),
+        ("Feedback", "spinner"),
     ] {
-        assert!(list
-            .split_once(group)
-            .unwrap()
-            .1
-            .lines()
-            .take_while(|line| line.starts_with("  "))
-            .any(|line| line == id));
+        let mut lines = list.lines().skip_while(|line| *line != group);
+        assert_eq!(lines.next(), Some(group));
+        assert!(
+            lines
+                .take_while(|line| line.starts_with("  "))
+                .any(|line| line.strip_prefix("  ") == Some(id)),
+            "missing {id} under {group}"
+        );
     }
 
     let output = run(&["not-a-component"]);
