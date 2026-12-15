@@ -84,4 +84,35 @@ async function exercise(evaluate, send, direct) {
   await delay(1100);
   await key('p', 80, 'KeyP');
   assert.deepEqual(await evaluate('commits'), ['Fruit: apple', 'Fruit: plum', 'Fruit: plum']);
+
+  // Move the committed control without another change. Replaying Plum
+  // distinguishes a silent model reset from the browser's own DOM reset.
+  await evaluate(`
+    window.a = fruit.form;
+    window.b = document.body.appendChild(document.createElement('form'));
+    b.id = 'external-fruit';
+    window.replay = () => {
+      fruit.value = 'plum';
+      fruit.dispatchEvent(new Event('change'));
+      return commits.length;
+    };
+    b.appendChild(fruit);
+    a.reset();
+  `);
+  assert(await evaluate('fruit.form === b && fruit.value === "plum"'));
+  assert.equal(await evaluate('replay()'), 3, 'former owner must not reset Plum');
+  await evaluate('b.reset()');
+  assert(await evaluate('fruit.selectedIndex === 0 && commits.length === 3'));
+  assert.equal(await evaluate('replay()'), 4, 'new owner resets the model');
+
+  // The explicit owner takes precedence over the containing form.
+  await evaluate(`a.appendChild(fruit); fruit.setAttribute('form', b.id); a.reset()`);
+  assert(await evaluate('fruit.form === b && fruit.value === "plum"'));
+  assert.equal(await evaluate('replay()'), 4);
+  await evaluate(`b.reset(); fruit.removeAttribute('form')`);
+  assert(await evaluate('fruit.form === a && fruit.selectedIndex === 0'));
+  assert.equal(await evaluate('replay()'), 4, 'ignore a deferred reset after reassociation');
+  await evaluate(`fruit.setAttribute('form', b.id); b.reset()`);
+  assert(await evaluate('fruit.selectedIndex === 0 && commits.length === 4'));
+  assert.equal(await evaluate('replay()'), 5, 'external owner resets the model');
 }

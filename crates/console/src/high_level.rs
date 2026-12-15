@@ -434,18 +434,8 @@ impl Mikui {
                     KeyCode::Right if self.selected_is_adjustable() => {
                         self.adjust_selected(true);
                     }
-                    KeyCode::Left | KeyCode::Up => {
-                        self.app.select_prev(self.selectables.len());
-                        // #345: arrow-key navigation moves scroll focus
-                        // along with the cursor once it lands inside a
-                        // different top-level `ScrollArea` — see this
-                        // method's own doc.
-                        self.sync_focused_scroll_area();
-                    }
-                    KeyCode::Right | KeyCode::Down => {
-                        self.app.select_next(self.selectables.len());
-                        self.sync_focused_scroll_area();
-                    }
+                    KeyCode::Left | KeyCode::Up => self.step_cursor(true),
+                    KeyCode::Right | KeyCode::Down => self.step_cursor(false),
                     KeyCode::Enter => self.handle_enter(),
                     KeyCode::Char(' ') => self.activate_selected(),
                     KeyCode::PageDown => {
@@ -667,6 +657,50 @@ impl Mikui {
         if ctx.is_dirty() {
             self.core.tree_mut().mark_dirty();
         }
+    }
+
+    fn selected_select(&self) -> Option<NodeId> {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::Select(select)) => Some(select.node),
+            _ => None,
+        }
+    }
+
+    // Only the cursor owner can confirm a highlight. Compare identities
+    // because a layout pass can also move a control to a different index.
+    fn close_departed_select(&mut self, previous: Option<NodeId>) -> bool {
+        let Some(node) = previous.filter(|&id| self.selected_select() != Some(id)) else {
+            return false;
+        };
+        if !matches!(self.core.tree().get(node).map(|n| &n.kind),
+            Some(NodeKind::Custom { props, .. }) if props["open"] == true)
+        {
+            return false;
+        }
+        mikui_core::components::select::close(self.core.tree_mut(), node);
+        true
+    }
+
+    fn step_cursor(&mut self, backwards: bool) {
+        let previous = self.selected_select();
+        if backwards {
+            self.app.select_prev(self.selectables.len());
+        } else {
+            self.app.select_next(self.selectables.len());
+        }
+        self.sync_focused_scroll_area();
+        if self.close_departed_select(previous) {
+            self.build_layout();
+        }
+    }
+
+    // Pointer targets are resolved against the painted layout. Move first,
+    // then collapse the old rows before projecting the new popup.
+    fn focus_control(&mut self, index: usize) {
+        let previous = self.selected_select();
+        self.app.set_selected_index(index);
+        self.sync_focused_scroll_area();
+        self.close_departed_select(previous);
     }
 
     /// Move the console's per-area scroll focus (#345) onto whichever
@@ -1307,7 +1341,9 @@ impl Mikui {
     }
 
     fn build_layout_following(&mut self, resize_focus: Option<NodeId>) {
+        let previous = self.selected_select();
         self.build_layout_pass(resize_focus);
+        let select_closed = self.close_departed_select(previous);
         // #582: every `HoverCard` trigger's own `open` is derived purely
         // from selection, so it must be re-synced after *every*
         // `build_layout` call, not just a specific key handler — see
@@ -1318,7 +1354,7 @@ impl Mikui {
         // trigger in document order, so toggling it can't shift which
         // selectable index the trigger itself (or anything above it)
         // occupies.
-        if self.sync_hover_cards() {
+        if self.sync_hover_cards() || select_closed {
             self.build_layout_pass(resize_focus);
         }
         let focused = self.selected_menubar();

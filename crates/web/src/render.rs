@@ -3763,8 +3763,9 @@ fn render_select(
     if !disabled {
         let owner = Rc::clone(owner);
         let offset = i32::from(placeholder.is_some());
-        // A form may only become an ancestor after the tree is mounted.
-        let mut reset_listener = None;
+        if native {
+            listen_for_select_reset(&owner, id, document, &select)?;
+        }
         let onchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
             let Some(target) = event
                 .target()
@@ -3774,11 +3775,6 @@ fn render_select(
             };
             if target.disabled() {
                 return;
-            }
-            if native && reset_listener.is_none() {
-                if let Ok(Some(form)) = target.closest("form") {
-                    reset_listener = select_reset_listener(&owner, id, &form).ok();
-                }
             }
             // selectedIndex counts options (including the prompt), never
             // optgroups. Form values are opaque, even when they look numeric.
@@ -3830,26 +3826,37 @@ fn render_select(
     Ok(wrapper)
 }
 
-fn select_reset_listener(
+// A form can acquire or lose this control without a change event, even
+// outside its subtree via the form attribute. Resolve ownership at reset.
+fn listen_for_select_reset(
     owner: &Rc<RefCell<AppTree>>,
     id: NodeId,
-    form: &Element,
-) -> Result<windowed::AttachedListener, JsValue> {
+    document: &Document,
+    select: &web_sys::HtmlSelectElement,
+) -> Result<(), JsValue> {
     let owner = Rc::downgrade(owner);
+    let control = Rc::new(select.clone());
     let reset = Closure::wrap(Box::new(move |event: web_sys::Event| {
+        let Some(form) = control.form() else {
+            return;
+        };
+        if event.target().as_ref() != Some(form.as_ref()) {
+            return;
+        }
         let owner = owner.clone();
-        // Wait for the cancelable reset event to finish. A form reset
-        // changes the selected option without dispatching a change event.
+        let control = Rc::downgrade(&control);
+        // Wait for cancellation and ignore a disposed or reassociated control.
         let restore = Closure::once_into_js(move || {
-            if !event.default_prevented() {
-                if let Some(tree) = owner.upgrade() {
-                    mikui_core::components::select::reset(&mut tree.borrow_mut(), id);
-                }
+            let (Some(control), Some(tree)) = (control.upgrade(), owner.upgrade()) else {
+                return;
+            };
+            if !event.default_prevented() && control.form().as_ref() == Some(&form) {
+                mikui_core::components::select::reset(&mut tree.borrow_mut(), id);
             }
         });
         crate::utils::window().queue_microtask(restore.unchecked_ref());
     }) as Box<dyn FnMut(_)>);
-    windowed::AttachedListener::attach(form, "reset", false, reset)
+    windowed::listen_for_element(select, document, "reset", true, reset)
 }
 
 /// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real

@@ -5686,7 +5686,14 @@ impl WgpuApp {
         }
         // Press-to-arm: record the topmost-hit node; never fire on press
         // (Codex round-10 Q4).
-        let armed = self.pointer.on_press(&self.hit_tests, cursor);
+        let armed = {
+            let core = self.core.as_ref().map(|core| core.borrow());
+            self.pointer.on_press_with_tree(
+                &self.hit_tests,
+                cursor,
+                core.as_ref().map(|core| core.tree()),
+            )
+        };
         self.navigation_pointer_press =
             armed.is_some_and(|id| self.navigation_menu_index(id).is_some());
         let navigation_closed =
@@ -5912,7 +5919,14 @@ impl WgpuApp {
                 return changed;
             }
         }
-        let click = self.pointer.on_release(&self.hit_tests, cursor);
+        let (pressed_node, click) = {
+            let core = self.core.as_ref().map(|core| core.borrow());
+            self.pointer.on_release_with_tree(
+                &self.hit_tests,
+                cursor,
+                core.as_ref().map(|core| core.tree()),
+            )
+        };
         if navigation_press
             && click.is_none_or(|hit| self.navigation_menu_index(hit.node).is_none())
         {
@@ -5943,7 +5957,7 @@ impl WgpuApp {
         // instead of `click`'s node — `on_release` only fires when the
         // release lands back on the armed node, so this only ever
         // overrides the miss case, never disagrees with a real hit.
-        let focus_target = gesture_node.or(drag_node).or_else(|| click.map(|c| c.node));
+        let focus_target = gesture_node.or(drag_node).or(pressed_node);
         // #388: a click's keyboard-focus consequence, independent of
         // `focus_changed`'s text-editing one above — see
         // `sync_focused_node_on_click`'s own doc for why a Button click
@@ -9998,7 +10012,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn native_select_headings_and_disabled_rows_are_inert_in_the_retained_list() {
+    fn native_select_requires_matching_enabled_pointer_targets() {
         use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
         use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -10015,7 +10029,7 @@ mod tests {
                         SelectOption::new("p", "Pear").disabled(true),
                     ],
                 )
-                .group("Citrus", [SelectOption::new("o", "Orange")])
+                .group("Stone fruit", [SelectOption::new("plum", "Plum")])
                 .on_change(move |i| record.borrow_mut().push(i)),
         );
         let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
@@ -10038,13 +10052,49 @@ mod tests {
             .unwrap()
             .rect;
         assert_eq!(rect.size.height, 32.0 + 5.0 * 32.0);
-        for row in [0, 2, 3, 4] {
-            let point =
-                crate::types::Point::new(rect.center().x, rect.origin.y + 48.0 + row as f32 * 32.0);
-            app.handle_mouse_press(point, std::time::Instant::now());
-            app.handle_mouse_release(point);
-            assert_eq!(app.select_is_open(id), row != 4);
+        let band = |i: i32| {
+            crate::types::Point::new(rect.center().x, rect.origin.y + 16.0 + i as f32 * 32.0)
+        };
+        let trigger = band(0);
+        let apple = band(2);
+        let pear = band(3);
+        let heading = band(4);
+        let plum = band(5);
+        for (start, end, armed) in [
+            (pear, plum, false),
+            (heading, plum, false),
+            (apple, plum, true),
+            (trigger, plum, true),
+            (plum, trigger, true),
+            (plum, pear, true),
+            (pear, pear, false),
+            (heading, heading, false),
+        ] {
+            app.handle_mouse_press(start, std::time::Instant::now());
+            assert_eq!(app.pointer.armed(), armed.then_some(id));
+            app.handle_mouse_release(end);
+            assert!(app.pointer.armed().is_none());
+            assert!(app.select_is_open(id));
+            assert_eq!(app.focused_node, Some(id));
+            assert!(seen.borrow().is_empty());
         }
+        app.handle_mouse_press(plum, std::time::Instant::now());
+        app.handle_mouse_release(band(6));
+        assert!(app.pointer.armed().is_none());
+        assert!(!app.select_is_open(id));
+        assert!(seen.borrow().is_empty());
+
+        for open in [true, false, true] {
+            app.handle_mouse_press(trigger, std::time::Instant::now());
+            assert_eq!(app.pointer.armed(), Some(id));
+            app.handle_mouse_release(trigger);
+            assert_eq!(app.select_is_open(id), open);
+            assert!(seen.borrow().is_empty());
+        }
+        app.handle_mouse_press(plum, std::time::Instant::now());
+        assert!(seen.borrow().is_empty());
+        app.handle_mouse_release(plum);
+        assert!(!app.select_is_open(id));
         assert_eq!(*seen.borrow(), [2]);
         assert_eq!(app.focused_node, Some(id));
     }

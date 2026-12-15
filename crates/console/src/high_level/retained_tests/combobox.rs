@@ -568,3 +568,34 @@ fn a_toast_over_the_release_cancels_the_field_press_without_retargeting() {
     assert!(!field(&app).open);
     assert_eq!(stack.borrow().stack().active().len(), 2);
 }
+
+#[test]
+fn combobox_click_cancels_the_outgoing_native_select() {
+    let mut app = retained_app()
+        .unwrap()
+        .child(
+            mikui_core::components::Select::native("Colour")
+                .option("Blue")
+                .option("Red")
+                .selected(0)
+                .on_change(|_| panic!("focus transfer committed the highlight")),
+        )
+        .child(fruit());
+    app.handle_resize((40, 24));
+    for code in [KeyCode::Enter, KeyCode::Down] {
+        assert!(app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)));
+    }
+    let expanded = screen(&app);
+    assert!(expanded.contains("> Red"));
+    let row = expanded
+        .lines()
+        .position(|line| line.contains("Find fruit"))
+        .unwrap();
+    click(&mut app, row as u16);
+    assert!(field(&app).open);
+    assert!(!screen(&app).contains("Red"));
+    key(&mut app, KeyCode::BackTab);
+    assert_eq!(app.app.selected_index(), 0);
+    assert_eq!(app.selectables[0].label(), "Blue");
+    assert!(!screen(&app).contains("Red"));
+}

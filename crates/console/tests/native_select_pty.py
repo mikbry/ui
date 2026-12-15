@@ -3,7 +3,7 @@
 import sys
 
 from carousel_pty import run
-from menubar_pty import step
+from menubar_pty import click, step
 
 
 def grouped_native_select(session):
@@ -12,7 +12,12 @@ def grouped_native_select(session):
 
     step(session, b"\x1b[B", "[> File]")
     # Tab leaves the Menubar on Data Table. Move past Kbd, Item and Typography to Fruit.
-    step(session, b"\t" + b"\x1b[B" * 4 + b"\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
+    open_fruit = b"\t" + b"\x1b[B" * 4 + b"\r"
+    step(session, open_fruit, "Orchard", "Pear (disabled)", "> Apple", "Citrus")
+    step(session, b"\x1b[B", "> Plum", "Choose a fruit")
+    step(session, click(session, "File"), "[v File]", "> New", "Choose a fruit", absent=("Orchard", "Plum"))
+    step(session, b"\x1b", "[> File]", absent=("Orchard", "Plum"))
+    step(session, open_fruit, "> Apple", "Choose a fruit")
     exercise(session)
 
 
