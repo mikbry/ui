@@ -31,7 +31,7 @@ Then open http://localhost:8000 in your browser.
 
 ## Slider
 
-Choose **Components → Slider** and press Tab to focus the enabled range.
+Choose **Components → Slider** or open `/#slider-preview` and press Tab to focus the enabled range.
 Drag the thumb or use arrows, Page Up, Page Down, Home and End. After building
 the showcase, run the 360 × 240 Chrome check from the repository root.
 

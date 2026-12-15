@@ -803,7 +803,17 @@ mod tests {
 
         assert_eq!(group.children.len(), 2);
         let feedback = tree.get(group.children[1]).unwrap();
-        assert_eq!(feedback.children.len(), 1);
+        let statuses = tree.get(feedback.children[0]).unwrap();
+        let names: Vec<_> = statuses
+            .children
+            .iter()
+            .filter_map(|id| {
+                let node = tree.get(*id).unwrap();
+                let semantics = mikui_runtime::access_semantics(node);
+                (semantics.role == mikui_runtime::AccessRole::Status).then_some(semantics.name?)
+            })
+            .collect();
+        assert_eq!(names, ["Loading", "Saving changes"]);
         let card = tree.get(group.children[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(
