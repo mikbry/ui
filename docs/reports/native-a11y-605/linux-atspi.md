@@ -142,11 +142,19 @@ independent of focus on a button inside it. A change emits
 `window:activate` or `window:deactivate`. A commit announces the tree, then
 activation, then which control gained focus (`/atspi/activation-before-focus`).
 Close tries to deliver the deactivation before the transport shuts down.
-The whole close, including delivery, `Unembed` and the final drain, shares one
-500 ms budget: a watchdog shuts the socket down at the deadline so each blocking
-call fails fast, and nothing asynchronous outlives the close
-(`/atspi/stalled-close`, `/atspi/stalled-registered-close`, which also assert
-connection finalization; `/atspi/first-publication`). Blur republishes the
+Delivery, `Unembed`, the transport close and the final drain are blocking calls
+on the owner thread. A watchdog thread started at the top of close bounds the
+transport waits: 500 ms after close begins it shuts the socket down, so any call
+still waiting fails fast and GIO sees EOF and closes. The watchdog never touches
+a GIO object; it owns a duplicate of the descriptor, so GIO closing its own
+descriptor cannot race it or redirect the shutdown to a reused number. The
+budget bounds transport waiting, not local teardown, so the tests assert a
+margin (under 1.5 s) rather than a hard real-time limit. Regressions:
+`/atspi/stalled-close` and `/atspi/stalled-registered-close` (saturated peer,
+connection finalized), `/atspi/unembed-unanswered` (a peer drains the signals,
+sees `Unembed` and never replies; close waits for the budget, not `Unembed`'s
+2 s timeout), the finalization check after a normal registered close in
+`/atspi/registry-assignment`, and `/atspi/first-publication`. Blur republishes the
 tree and libatspi disposes the old accessible, so the client takes a fresh
 frame reference before the gain check. Withdrawing the tree for a resize or
 a failed presentation changes nothing, so a window that keeps focus is not
