@@ -555,6 +555,24 @@ fn current_messages(tree: &AppTree, error: NodeId) -> Vec<String> {
 /// and returns `Ok(None)`.
 ///
 /// Hosts that project the tree (the DOM) apply the returned update.
+///
+/// ```
+/// use mikui_core::components::{field::set_field_errors, Field, Mikui, TextField};
+/// use mikui_runtime::FieldSlot;
+///
+/// let mut app = Mikui::new().child(Field::new("Email", TextField::new("").id("email")));
+/// let tree = app.tree_mut();
+/// let field = tree
+///     .nodes()
+///     .find(|node| matches!(tree.field_slot(node.id), Some(FieldSlot::Field { .. })))
+///     .map(|node| node.id)
+///     .unwrap();
+/// // Add an alert and mark the control invalid.
+/// assert!(set_field_errors(tree, field, ["Enter an email address."]).unwrap().is_some());
+/// // The same call again changes nothing. An empty list clears the messages.
+/// assert!(set_field_errors(tree, field, ["Enter an email address."]).unwrap().is_none());
+/// assert!(set_field_errors(tree, field, Vec::<String>::new()).unwrap().is_some());
+/// ```
 pub fn set_field_errors(
     tree: &mut AppTree,
     field: NodeId,
