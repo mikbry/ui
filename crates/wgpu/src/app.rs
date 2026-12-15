@@ -5670,6 +5670,14 @@ impl WgpuApp {
         Some(node_id)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn input_group_addon_target(&self, id: NodeId) -> Option<NodeId> {
+        let core = self.core.as_ref()?.borrow();
+        let tree = core.tree();
+        mikui_core::components::input_group::addon_target(tree, tree.get(id)?)
+            .filter(|target| self.layouts.iter().any(|layout| layout.node == *target))
+    }
+
     /// `WindowEvent::MouseInput`'s `ElementState::Pressed` arm's full
     /// decision, factored out (#571, same rationale as
     /// [`WgpuApp::handle_mouse_release`]) so the click-count path —
@@ -5690,7 +5698,13 @@ impl WgpuApp {
         // Keep ownership of this press even after resetting marked text.
         // The popup still shows results for the last committed query.
         let had_preedit = self.preedit.is_some();
-        if had_preedit {
+        // A plain add-on for the composing editor moves neither focus nor
+        // the caret. Buttons and presses outside that group still reset IME.
+        if self.preedit.as_ref().is_some_and(|preedit| {
+            crate::pointer::hit_test(&self.hit_tests, cursor)
+                .and_then(|hit| self.input_group_addon_target(hit.node))
+                != Some(preedit.node)
+        }) {
             self.reset_native_text_field_ime(self.ime_target);
         }
         let key_cancelled = self.cancel_pending_activation_key();
@@ -5984,7 +5998,12 @@ impl WgpuApp {
         // instead of `click`'s node — `on_release` only fires when the
         // release lands back on the armed node, so this only ever
         // overrides the miss case, never disagrees with a real hit.
-        let focus_target = gesture_node.or(drag_node).or_else(|| click.map(|c| c.node));
+        let focus_target = gesture_node.or(drag_node).or_else(|| {
+            let id = click?.node;
+            // Resolve plain add-ons only on a completed click. The ordinary
+            // focus path below still checks disabled state for both editors.
+            Some(self.input_group_addon_target(id).unwrap_or(id))
+        });
         // #388: a click's keyboard-focus consequence, independent of
         // `focus_changed`'s text-editing one above — see
         // `sync_focused_node_on_click`'s own doc for why a Button click
@@ -16268,6 +16287,132 @@ mod tests {
             "extending a drag selection must restart the blink as the \
              caret's own end of the selection moves"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn input_group_retains_editor_ime_tab_order_and_separate_pointer_actions() {
+        use mikui_core::components::{
+            Button, InputGroup, InputGroupAlign::*, Mikui, TextField, Textarea, View,
+        };
+        use std::{cell::Cell, rc::Rc, time::Instant};
+
+        let presses = Rc::new(Cell::new(0));
+        let count = presses.clone();
+        let core = Mikui::new().child(
+            View::new()
+                .class("flex flex-col gap-4")
+                .child(
+                    InputGroup::new(TextField::new("one").placeholder("Name"))
+                        .addon(InlineStart, "@")
+                        .addon(InlineEnd, ".dev")
+                        .action(
+                            InlineEnd,
+                            Button::new("Check").on_press(move || count.set(count.get() + 1)),
+                        )
+                        .action(
+                            InlineEnd,
+                            Button::new("Skip").disabled(true).on_press(|| panic!()),
+                        ),
+                )
+                .child(
+                    InputGroup::textarea(Textarea::new("").placeholder("Message"))
+                        .addon(BlockStart, "Draft")
+                        .addon(BlockEnd, "Plain text")
+                        .action(BlockEnd, Button::new("Send").on_press(|| {})),
+                )
+                .child(
+                    InputGroup::new(TextField::new("locked"))
+                        .addon(InlineStart, "Locked")
+                        .action(InlineEnd, Button::new("Edit").on_press(|| panic!()))
+                        .disabled(true),
+                ),
+        );
+        let text = |name| {
+            core.tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == name))
+                .unwrap()
+                .id
+        };
+        let (prefix, suffix, top, bottom, locked) = (
+            text("@"),
+            text(".dev"),
+            text("Draft"),
+            text("Plain text"),
+            text("Locked"),
+        );
+        #[cfg(feature = "slug")]
+        let mut app = {
+            let mut fonts = mikui_text::CompositeTextSystem::new();
+            let font = fonts
+                .register_sfnt_face(
+                    Arc::from(
+                        include_bytes!("../../text/tests/fixtures/lato/Lato-Regular.ttf")
+                            .as_slice(),
+                    ),
+                    0,
+                )
+                .unwrap();
+            let mut app = WgpuApp::with_app_tree_and_text_system(
+                core,
+                WgpuRendererRegistry::with_defaults(),
+                Arc::new(fonts),
+            );
+            app.set_slug_font_id(Some(font));
+            app
+        };
+        #[cfg(not(feature = "slug"))]
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let [field, check, area, send] = app.focus_order().try_into().unwrap();
+        let click = |app: &mut WgpuApp, id| {
+            let point = center_of(app, id);
+            app.handle_mouse_press(point, Instant::now());
+            app.handle_mouse_release(point);
+            app.update_frame();
+        };
+        let core = app.core.as_ref().unwrap().clone();
+        assert!(center_of(&app, prefix).x < center_of(&app, field).x);
+        assert!(center_of(&app, field).x < center_of(&app, suffix).x);
+        assert!(center_of(&app, suffix).x < center_of(&app, check).x);
+        assert!(center_of(&app, top).y < center_of(&app, area).y);
+        assert!(center_of(&app, area).y < center_of(&app, bottom).y);
+        click(&mut app, prefix);
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("に".into(), None)));
+        click(&mut app, suffix);
+        assert!(app.preedit.is_some());
+        assert!(app.apply_text_field_ime(Ime::Commit("に".into())));
+        assert!(
+            matches!(focused_editable_snapshot(&core), Some(FocusedEditableSnapshot::TextField {value, ..}) if value == "oneに")
+        );
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(check));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(field));
+        app.flush_native_text_field_ime();
+        app.ime_target = Some(field);
+        app.apply_text_field_ime(Ime::Enabled);
+        assert!(app.apply_text_field_ime(Ime::Preedit("再".into(), None)));
+        app.handle_mouse_press(center_of(&app, check), Instant::now());
+        assert!(app.preedit.is_none());
+        app.handle_mouse_release(center_of(&app, prefix));
+        assert_eq!(presses.get(), 0);
+        click(&mut app, check);
+        assert_eq!(presses.get(), 1);
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
+        click(&mut app, top);
+        assert_eq!(app.focused_node, Some(area));
+        assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::Enter), None));
+        click(&mut app, bottom);
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(area));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(send));
+        click(&mut app, locked);
+        assert_eq!(core.borrow().tree().focused_text_field(), None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
