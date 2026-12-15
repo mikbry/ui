@@ -152,7 +152,8 @@ function raceTimeout(promise, ms, message) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function waitForDevToolsPort(userDataDir, deadline, checkChild) {
+async function waitForDevToolsPort(userDataDir, started, timeoutMs, checkChild) {
+  const deadline = started + timeoutMs;
   while (Date.now() < deadline) {
     checkChild();
     const found = readDevToolsPort(userDataDir);
@@ -160,7 +161,7 @@ async function waitForDevToolsPort(userDataDir, deadline, checkChild) {
     await new Promise((r) => setTimeout(r, 50));
   }
   checkChild();
-  throw new Error('Chrome never wrote DevToolsActivePort within 10s');
+  throw new Error(`Chrome never wrote DevToolsActivePort within ${timeoutMs / 1000}s`);
 }
 
 const REAL_WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
@@ -169,7 +170,7 @@ const SETTLE_MS = 500;
 // Launches Chrome on `url`, waits for `data-smoke="pass"` over real wall
 // time (same rationale as webgpu-smoke.mjs's `dumpDomOnce`), then hands
 // `withPage(cdp)` a live CDP session to drive before teardown.
-export async function withPage(url, withPageFn) {
+export async function withPage(url, withPageFn, { coldStart = false } = {}) {
   const chrome = chromeBinary();
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-measure-'));
   const args = [
@@ -209,8 +210,9 @@ export async function withPage(url, withPageFn) {
   try {
     const connection = new AbortController();
     try {
-      // One startup deadline; no detached polling loop remains after timeout.
-      const cdpPort = await waitForDevToolsPort(userDataDir, started + 10000, checkChild);
+      // A cold Linux launch can take over 10s to publish the port. Keep
+      // waiting on the same child without resetting the page deadline.
+      const cdpPort = await waitForDevToolsPort(userDataDir, started, coldStart ? 20000 : 10000, checkChild);
       cdp = await raceTimeout(Promise.race([
         connectCdp(cdpPort, connection.signal),
         stopped.then(() => { checkChild(); throw new Error('Chrome stopped before CDP was ready'); }),

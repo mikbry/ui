@@ -397,6 +397,35 @@ mod tests {
     }
 
     #[test]
+    fn legacy_trigger_props_keep_default_delays_and_survive_open_and_close() {
+        let mut app = Mikui::new().child(HoverCard::new("Link").content("Preview"));
+        let id = trigger_id(&app);
+        let tree = app.tree_mut();
+        let props = json!({"label": "Link", "open": false, "x": 12, "y": 24});
+        assert!(tree.set_custom_props(id, &props));
+        assert_eq!(
+            hover_card_open_delay(tree, id),
+            Some(Duration::from_millis(700))
+        );
+        assert_eq!(
+            hover_card_close_delay(tree, id),
+            Some(Duration::from_millis(300))
+        );
+        assert!(open_hover_card(tree, id));
+        assert_eq!(content(tree, id), Some("Preview"));
+        assert!(close_hover_card(tree, id));
+        let NodeKind::Custom {
+            type_name,
+            props: closed,
+        } = &tree.get(id).unwrap().kind
+        else {
+            panic!("expected a custom trigger")
+        };
+        assert_eq!(type_name, "hover_card_trigger");
+        assert_eq!(closed, &props);
+    }
+
+    #[test]
     fn open_then_close_keeps_preview_out_of_flow() {
         let mut app = Mikui::new().child(HoverCard::new("Hover me").content("Details"));
         let id = trigger_id(&app);

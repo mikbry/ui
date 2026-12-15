@@ -142,6 +142,7 @@ use crate::types::{
     NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+mod button_group;
 pub mod frames;
 pub(crate) mod hover_card;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
@@ -3183,9 +3184,14 @@ fn walk_node_dispatch(
             layout,
             layouts,
         ),
-        NodeKind::Button(b) => {
-            render_button(node, b, ctx, rect.unwrap_or_else(fallback_rect), layouts)
-        }
+        NodeKind::Button(b) => render_button(
+            node,
+            b,
+            ctx,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            button_group::Edges::for_button(tree, node, layout.geometry),
+        ),
         NodeKind::TextField(f) => {
             // #351: a focused field's caret visibility is the host's own
             // blink-timer phase (`ctx.caret_visible`), which never touches
@@ -3426,14 +3432,30 @@ fn render_view(
     ctx.current_background =
         view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space);
 
+    // Paint the focused segment last so adjacent fills cannot cover its
+    // ring. Focus traversal still follows the tree. Cache the whole group,
+    // since sibling changes affect a child's chrome without revising it.
+    let grouped = matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
+    let mut paint_order;
+    let mut children = node.children.as_slice();
+    if grouped {
+        if let Some(index) = ctx
+            .focused_node
+            .and_then(|id| children.iter().position(|&child| child == id))
+        {
+            paint_order = children.to_vec();
+            paint_order[index..].rotate_left(1);
+            children = &paint_order;
+        }
+    }
     walk_children(
         tree,
-        &node.children,
+        children,
         ctx,
         layout,
         rect.origin.x,
         layouts,
-        cache,
+        if grouped { None } else { cache },
         stats,
     )?;
 
@@ -4874,6 +4896,7 @@ fn render_button(
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
+    edges: button_group::Edges,
 ) {
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
@@ -5041,9 +5064,20 @@ fn render_button(
         });
     }
 
-    let corner_radii = CornerRadii::all(style.corner_radius);
-    ctx.scene.quad(Quad {
+    let corner_radii = edges.radii(style.corner_radius);
+    let chrome = edges.chrome(
         rect,
+        if quad_stroke.a > 0.0 {
+            effective_stroke_width
+        } else {
+            0.0
+        },
+    );
+    if chrome != rect {
+        ctx.scene.push_clip(rect);
+    }
+    ctx.scene.quad(Quad {
+        rect: chrome,
         fill: quad_fill,
         corner_radii,
         stroke: Some(Stroke {
@@ -5051,6 +5085,9 @@ fn render_button(
             width: effective_stroke_width,
         }),
     });
+    if chrome != rect {
+        ctx.scene.pop_clip();
+    }
     if use_shader_group_opacity {
         ctx.scene.pop_transform();
     }
@@ -5067,10 +5104,10 @@ fn render_button(
     // the check is kept here too so this paint path can never show a ring a
     // disabled button structurally cannot have focused in the first place.
     if !button.disabled && ctx.focused_node == Some(node.id) {
-        emit_focus_ring(
+        crate::components::emit_focus_ring_with_radii(
             ctx.scene,
             rect,
-            style.corner_radius,
+            corner_radii,
             style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
         );
     }
@@ -5120,6 +5157,7 @@ fn render_button(
     });
     if !button.disabled {
         let hit_rect = rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
+        let hit_rect = edges.constrain(rect, hit_rect);
         for padding in touch_target_padding_strips(rect, hit_rect)
             .into_iter()
             .flatten()
