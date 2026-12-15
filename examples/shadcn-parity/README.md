@@ -70,7 +70,7 @@ that path does and doesn't cover yet.
 Historical source audit at `86db6d4c` (2026-12-12, before #687 and #689),
 documented in `c720a130`, for the existing public
 [tracker #276](https://github.com/mikbry/ui/issues/276). The table records
-feature coverage at that snapshot, with a verified main update below.
+feature coverage at that snapshot, with later changes documented below.
 The visual oracle measures selected rendering states.
 WGPU, DOM and console are ADR 0013's three backends. WebGPU canvas shares
 WGPU's walker and has its own input dispatcher.
@@ -102,6 +102,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
+| empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
 | avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
@@ -115,7 +116,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, chart, direction, empty, field, form, input-group, marker, message, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, chart, direction, field, form, input-group, marker, message, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
@@ -305,7 +306,8 @@ text and never register shortcuts.
   An ellipsis replaces keys that don't fit. Press Esc or q to leave the preview.
 
 Run the following checks after building the [web showcase](../web-showcase/README.md).
-The native tests inspect the catalogue at 360 and 1024 logical pixels.
+The native tests check the key labels below the menu at 320 and 360 logical
+pixels wide and beside it at 1024×600 and 900×240.
 The PTY test resizes both launch paths from 100 columns down to one and
 back through the 22-column boundary where the full chord fits.
 
@@ -393,6 +395,41 @@ cargo run --locked -p components --no-default-features -- --window-smoke data-ta
 cargo build --locked -p console-showcase
 python3 crates/console/tests/data_table_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --data-table
+```
+
+### Empty (#276)
+
+The [shared showcase recipe](../showcase-common/src/empty.rs) shows plain,
+icon and actionable states. `Empty::new(title)` accepts optional
+`.description(...)` and either `.media(component)` or `.icon(symbol)`.
+Repeated `.content(component)` calls precede the `.action(button)` row.
+Buttons retain their own labels, variants, handlers and focus behavior.
+If a child fails to lower, the tree and its action registrations stay unchanged.
+The example logs **New project** and **Import** to the host console.
+
+Open **Feedback → Empty** in the native catalogue, or use
+`cargo run -p components -- empty`. The catalogue tests check both buttons
+against the viewport and preview clip at 320 and 360 logical pixels.
+The same examples appear in the native, web and Console showcases. In the
+Console, Tab leaves the Menubar on **Data Table**. Press Down to reach
+**Kbd**, then Down again to reach **New project**. At 80×24, press Page Down
+twice from the first page to reach both actions. The Console test also checks
+both buttons at 30 columns and paging between them at 80×18.
+The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
+Canvas shares the underlying primitives but has no dedicated Empty input
+or visual comparison here.
+
+Run these checks from the repository root after building the
+[web showcase](../web-showcase/README.md).
+
+```sh
+node examples/dialog-dom/check.mjs --empty
+cargo test --locked -p components empty_preview
+cargo test --locked -p components --no-default-features empty_preview
+cargo run --locked -p components -- --window-smoke empty
+cargo run --locked -p components --no-default-features -- --window-smoke empty
+cargo build --locked -p console-showcase
+python3 crates/console/tests/empty_pty.py target/debug/console-showcase
 ```
 
 ### Example and verification routes

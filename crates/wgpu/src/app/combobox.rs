@@ -39,7 +39,7 @@ impl WgpuRenderable for Renderer {
     }
 }
 
-fn snapshot(node: &Node) -> Option<Snapshot> {
+pub(super) fn snapshot(node: &Node) -> Option<Snapshot> {
     match &node.kind {
         NodeKind::Custom { type_name, props } if type_name == TYPE_NAME => {
             Snapshot::from_props(props)

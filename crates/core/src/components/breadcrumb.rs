@@ -17,6 +17,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 pub struct Breadcrumb {
     items: Vec<String>,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -25,6 +26,7 @@ impl Breadcrumb {
         Self {
             items: Vec::new(),
             class: String::new(),
+            retired: Default::default(),
             on_select: None,
         }
     }
@@ -66,9 +68,10 @@ impl LowerToTree for Breadcrumb {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let items = std::mem::take(&mut self.items);
         let class = std::mem::take(&mut self.class);
-        let on_select = self.on_select.take();
+        let on_select = super::take_handler(tree, &mut self.on_select);
         let last = items.len().saturating_sub(1);
 
         let item_actions: Vec<Option<ActionId>> = items
@@ -93,7 +96,9 @@ impl LowerToTree for Breadcrumb {
             "current_index": last,
             "item_actions": item_actions,
         });
-        tree.push_custom(parent, "breadcrumb", props, class)
+        let id = tree.push_custom(parent, "breadcrumb", props, class)?;
+        tree.own_actions(id, item_actions.into_iter().flatten());
+        Ok(id)
     }
 }
 

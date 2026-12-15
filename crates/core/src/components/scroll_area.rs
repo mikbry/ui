@@ -17,6 +17,7 @@ type RowBuilder = Box<dyn Fn(usize) -> Box<dyn Component>>;
 /// it).
 pub struct ScrollArea {
     class: String,
+    retired: mikui_runtime::tree::Retired,
     children: Vec<Box<dyn Component>>,
     windowed: Option<(WindowedRows, RowBuilder)>,
     focusable_rows: Option<Vec<usize>>,
@@ -26,6 +27,7 @@ impl ScrollArea {
     pub fn new() -> Self {
         Self {
             class: String::new(),
+            retired: Default::default(),
             children: Vec::new(),
             windowed: None,
             focusable_rows: None,
@@ -97,7 +99,6 @@ impl LowerToTree for ScrollArea {
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
-        let children = std::mem::take(&mut self.children);
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let id = tree.push_scroll_area_unchecked(parent, style);
@@ -110,9 +111,7 @@ impl LowerToTree for ScrollArea {
                 tree.set_windowed_focusable_rows(id, indices);
             }
         }
-        for child in children {
-            registry.lower_boxed(child, tree, id)?;
-        }
+        registry.lower_children(&mut self.children, &mut self.retired.scope(tree), id)?;
         Ok(id)
     }
 }

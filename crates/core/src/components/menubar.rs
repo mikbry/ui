@@ -15,6 +15,7 @@ pub struct Menubar {
     label: String,
     menus: Vec<MenubarMenu>,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_select: Option<Rc<dyn Fn(MenubarSelection)>>,
 }
 
@@ -24,6 +25,7 @@ impl Menubar {
             label: label.into(),
             menus: Vec::new(),
             class: String::new(),
+            retired: Default::default(),
             on_select: None,
         }
     }
@@ -53,6 +55,7 @@ impl LowerToTree for Menubar {
         parent: NodeId,
         _registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let menus = std::mem::take(&mut self.menus);
         let menu_props: Vec<_> = menus
             .iter()
@@ -71,7 +74,7 @@ impl LowerToTree for Menubar {
             json!({ "label": self.label, "menus": menu_props }),
             std::mem::take(&mut self.class),
         )?;
-        if let Some(handler) = self.on_select.take() {
+        if let Some(handler) = super::take_handler(tree, &mut self.on_select) {
             let actions: Vec<Vec<Option<ActionId>>> = menus
                 .iter()
                 .enumerate()
@@ -99,6 +102,7 @@ impl LowerToTree for Menubar {
             let mut props = props.clone();
             props["actions"] = json!(actions);
             tree.set_custom_props(id, &props);
+            tree.own_actions(id, actions.into_iter().flatten().flatten());
         }
         Ok(id)
     }

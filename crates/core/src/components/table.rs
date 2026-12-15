@@ -44,6 +44,7 @@ use super::{Component, LowerToTree, LoweringRegistry, Text};
 /// (see `mikui_console::components::push_table_lines`'s own doc comment).
 pub struct Table {
     class: String,
+    retired: mikui_runtime::tree::Retired,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
     footer: Option<TableRow>,
@@ -53,6 +54,7 @@ impl Table {
     pub fn new() -> Self {
         Self {
             class: String::new(),
+            retired: Default::default(),
             header: None,
             rows: Vec::new(),
             footer: None,
@@ -111,36 +113,25 @@ impl LowerToTree for Table {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
-        let header = self.header.take();
-        let rows = std::mem::take(&mut self.rows);
-        let footer = self.footer.take();
 
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
         let table_id = tree.push_table_unchecked(parent, style);
 
-        if let Some(row) = header {
-            lower_section(
-                tree,
-                table_id,
-                registry,
-                TableSectionKind::Header,
-                vec![row],
-            )?;
+        for (kind, rows) in [
+            (TableSectionKind::Header, self.header.as_mut_slice()),
+            (TableSectionKind::Body, self.rows.as_mut_slice()),
+            (TableSectionKind::Footer, self.footer.as_mut_slice()),
+        ] {
+            if !rows.is_empty() {
+                lower_section(tree, table_id, registry, kind, rows)?;
+            }
         }
-        if !rows.is_empty() {
-            lower_section(tree, table_id, registry, TableSectionKind::Body, rows)?;
-        }
-        if let Some(row) = footer {
-            lower_section(
-                tree,
-                table_id,
-                registry,
-                TableSectionKind::Footer,
-                vec![row],
-            )?;
-        }
+        self.header = None;
+        self.rows.clear();
+        self.footer = None;
 
         Ok(table_id)
     }
@@ -151,13 +142,12 @@ fn lower_section(
     parent: NodeId,
     registry: &LoweringRegistry,
     kind: TableSectionKind,
-    rows: Vec<TableRow>,
+    rows: &mut [TableRow],
 ) -> Result<(), ClassParseError> {
     let section_id =
         tree.push_table_section_unchecked(parent, kind, StyleClass::from_str(String::new()));
-    for mut row in rows {
+    for row in rows {
         let row_class = std::mem::take(&mut row.class);
-        let cells = std::mem::take(&mut row.cells);
         // #63/flex.rs: `NodeKind::TableRow`'s cells lay out side by side
         // *intrinsically* (`crates/layout/src/flex.rs`'s `direction()`) —
         // unlike every other container, a row needs no explicit `flex`
@@ -167,15 +157,12 @@ fn lower_section(
         let row_style = StyleClass::from_str(row_class);
         let _ = row_style.parse()?;
         let row_id = tree.push_table_row_unchecked(section_id, row_style);
-        for mut cell in cells {
+        for cell in &mut row.cells {
             let cell_class = std::mem::take(&mut cell.class);
             let cell_style = StyleClass::from_str(cell_class);
             let _ = cell_style.parse()?;
             let cell_id = tree.push_table_cell_unchecked(row_id, cell.kind, cell_style);
-            let children = std::mem::take(&mut cell.children);
-            for child in children {
-                registry.lower_boxed(child, tree, cell_id)?;
-            }
+            registry.lower_children(&mut cell.children, tree, cell_id)?;
         }
     }
     Ok(())

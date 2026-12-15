@@ -61,6 +61,7 @@ pub struct Accordion {
     items: Vec<AccordionItem>,
     multiple: bool,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_toggle: Option<std::rc::Rc<dyn Fn(Vec<bool>)>>,
 }
 
@@ -70,6 +71,7 @@ impl Accordion {
             items: Vec::new(),
             multiple: false,
             class: String::new(),
+            retired: Default::default(),
             on_toggle: None,
         }
     }
@@ -122,9 +124,10 @@ impl LowerToTree for Accordion {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
-        let items = std::mem::take(&mut self.items);
-        let on_toggle = self.on_toggle.take();
+        let items = &mut self.items;
+        let on_toggle = super::take_handler(tree, &mut self.on_toggle);
         let multiple = self.multiple;
         let item_count = items.len();
 
@@ -151,7 +154,7 @@ impl LowerToTree for Accordion {
             .as_ref()
             .map(|_| Rc::new(RefCell::new(normalized_open.clone())));
 
-        for (index, mut item) in items.into_iter().enumerate() {
+        for (index, item) in items.iter_mut().enumerate() {
             let open = normalized_open[index];
             let on_toggle_action = match (&on_toggle, &mirror) {
                 (Some(handler), Some(mirror)) => {
@@ -180,10 +183,9 @@ impl LowerToTree for Accordion {
                 on_toggle_action,
             )?;
 
-            for child in std::mem::take(&mut item.content) {
-                registry.lower_boxed(child, tree, content_id)?;
-            }
+            registry.lower_children(&mut item.content, tree, content_id)?;
         }
+        items.clear();
 
         Ok(wrapper_id)
     }

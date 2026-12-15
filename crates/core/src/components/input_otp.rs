@@ -101,7 +101,9 @@ impl LowerToTree for InputOtp {
             "disabled": self.disabled,
             "on_complete_action": on_complete_action,
         });
-        tree.push_custom(parent, "input_otp", props, class)
+        let id = tree.push_custom(parent, "input_otp", props, class)?;
+        tree.own_actions(id, on_complete_action);
+        Ok(id)
     }
 }
 

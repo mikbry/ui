@@ -18,6 +18,7 @@ pub(crate) const TYPE_NAME: &str = "console_resizable";
 pub struct ConsoleResizable {
     model: Resizable,
     rows: u16,
+    retired: mikui_runtime::tree::Retired,
     panes: [Option<Box<dyn Component>>; 2],
     on_resize: Option<Box<dyn Fn()>>,
 }
@@ -36,6 +37,7 @@ impl ConsoleResizable {
             } else {
                 1
             }),
+            retired: Default::default(),
             panes: [Some(Box::new(primary)), Some(Box::new(secondary))],
             on_resize: None,
         }
@@ -71,12 +73,15 @@ impl LowerToTree for ConsoleResizable {
             "primary": self.model.sizes()[0],
             "rows": self.rows,
         });
-        let id = tree.push_custom(parent, TYPE_NAME, props, "")?;
-        let result = (|| {
+        // A later failure must also undo actions owned by custom controls,
+        // which cannot be recovered by removing just the Button nodes.
+        self.retired.edit(tree, |tree| {
+            let id = tree.push_custom(parent, TYPE_NAME, props, "")?;
             for pane in &mut self.panes {
                 let slot = tree.push_view(id, "")?;
-                if let Some(content) = pane.take() {
-                    registry.lower_boxed(content, tree, slot)?;
+                if let Some(content) = pane.as_deref_mut() {
+                    registry.lower(content, tree, slot)?;
+                    tree.retire(pane.take());
                 }
             }
             if let Some(callback) = self.on_resize.take() {
@@ -87,11 +92,7 @@ impl LowerToTree for ConsoleResizable {
                     .lower_to_tree(tree, id, registry)?;
             }
             Ok(id)
-        })();
-        if result.is_err() {
-            tree.remove_node(id);
-        }
-        result
+        })
     }
 }
 

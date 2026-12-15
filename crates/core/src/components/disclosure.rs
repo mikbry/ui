@@ -184,6 +184,8 @@ pub(crate) fn push_disclosure_trigger(
         "disclosure-trigger",
     )?;
 
+    tree.own_actions(trigger_id, on_toggle_action);
+
     let layout_tokens = tree
         .get(wrapper_id)
         .map(|n| layout_axis_tokens(n.class.raw()))

@@ -42,6 +42,14 @@ before discarding a detached `render_tree` result. Low-level console hosts
 should call `materialize_windowed_page` with the same `ScrollWindow` they
 pass to `walk_tree` or `walk_tree_with_width`.
 
+For an owned `AppTree`, use `tree.sync_windowed_rows(area, range)` or
+`materialize_windowed_page(&mut tree, &scroll)`. If a `RefCell` owns the
+tree, use `Retired::with_borrow` and pass `retired.scope(tree)` to the row
+sync method or `materialize_windowed_page_scoped`. Keep the retirement
+owner outside every enclosing renderer and tree borrow so discarded
+callbacks can safely access the host. End each focus probe's borrow before
+building the next candidate.
+
 ## Fixed-height gap
 
 Variable and measured row heights are outside #275's initial scope.
