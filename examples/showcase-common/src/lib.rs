@@ -4,6 +4,7 @@ mod button_group;
 mod combobox;
 pub mod context_menu;
 pub mod data_table;
+pub mod empty;
 pub mod item;
 pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
@@ -205,6 +206,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .with_previews(section)
+                                .child(empty::section())
                                 .child(
                                     Card::new()
                                         .class("p-6")
@@ -493,7 +495,8 @@ pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
                     .child(text_field_section())
                     .child(scroll_area_section())
                     .child(image_section())
-                    .child(table_section()),
+                    .child(table_section())
+                    .child(empty::section()),
             ),
     ))
 }

@@ -40,6 +40,7 @@ pub struct ContextMenu {
     trigger_label: String,
     items: Vec<ContextMenuItem>,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     disabled: bool,
     on_select: Option<Rc<dyn Fn(usize)>>,
 }
@@ -50,6 +51,7 @@ impl ContextMenu {
             trigger_label: trigger_label.into(),
             items: Vec::new(),
             class: String::new(),
+            retired: Default::default(),
             disabled: false,
             on_select: None,
         }
@@ -96,11 +98,12 @@ impl LowerToTree for ContextMenu {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let trigger_label = std::mem::take(&mut self.trigger_label);
         let items = std::mem::take(&mut self.items);
         let disabled = self.disabled;
-        let on_select = self.on_select.take();
+        let on_select = super::take_handler(tree, &mut self.on_select);
 
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;

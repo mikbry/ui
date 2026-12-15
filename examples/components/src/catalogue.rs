@@ -139,6 +139,11 @@ static GROUPS: &[Group] = &[
         name: "Feedback",
         entries: &[
             recipe!("alert", "Alert", alerts),
+            Entry {
+                id: "empty",
+                label: "Empty",
+                preview: Preview::Recipe(showcase_common::empty::previews),
+            },
             recipe!("progress", "Progress", progress),
             recipe!("skeleton", "Skeleton", skeletons),
             recipe!("spinner", "Spinner", spinners),
@@ -278,10 +283,11 @@ impl Catalogue {
         let mut toast_mount = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
+                // Discarded controls may read the owner when the builder drops.
+                let mut view = recipe();
                 let mut core = core.borrow_mut();
                 let registry = core.registry().clone();
-                recipe()
-                    .lower_to_tree(core.tree_mut(), content, &registry)
+                view.lower_to_tree(core.tree_mut(), content, &registry)
                     .map(|_| ())
                     .map_err(Into::into)
             }
@@ -301,8 +307,10 @@ impl Catalogue {
             }
         };
 
+        let mut retired = mikui_runtime::tree::Retired::default();
         let mut core = core.borrow_mut();
-        let tree = core.tree_mut();
+        let mut scope = retired.scope(core.tree_mut());
+        let tree = &mut *scope;
         if let Err(error) = mounted {
             tree.remove_node(preview);
             return Err(error);
@@ -339,6 +347,7 @@ impl Catalogue {
             && app.focused_node().is_some()
             && (BREAKPOINT_SM_PX..BREAKPOINT_MD_PX).contains(&app.scene().viewport.width)
         {
+            drop(scope);
             drop(core);
             app.update_frame();
             crate::desktop::reveal_focus_after_resize(app);
@@ -356,31 +365,76 @@ mod tests {
     use std::rc::Rc;
 
     #[test]
+    fn switching_to_empty_retires_each_menubar_action() {
+        use mikui_core::components::menubar::{self, MenubarSelection};
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        let mut stale = Vec::new();
+        for _ in 0..3 {
+            catalogue
+                .select(&mut app, find("menubar").unwrap())
+                .unwrap();
+            assert!(app.update_frame());
+            {
+                let core = app.core().unwrap().borrow();
+                let tree = core.tree();
+                let bar = tree
+                    .nodes()
+                    .find(|node| {
+                        matches!(&node.kind,
+                            NodeKind::Custom { type_name, .. } if type_name == menubar::TYPE_NAME
+                        )
+                    })
+                    .unwrap();
+                for menu in [0, 1, 3] {
+                    for item in 0..2 {
+                        let action =
+                            menubar::action(tree, bar.id, MenubarSelection { menu, item }).unwrap();
+                        assert!(tree.actions().contains(action));
+                        stale.push(action);
+                    }
+                }
+            }
+            catalogue.select(&mut app, find("empty").unwrap()).unwrap();
+            assert!(app.update_frame());
+            let core = app.core().unwrap().borrow();
+            for &id in &stale {
+                assert!(!core.tree().actions().fire(id).is_dirty());
+                assert!(!core.tree().actions().contains(id));
+            }
+        }
+    }
+
+    #[test]
     fn short_window_scrolls_to_toast_independently_of_the_preview() {
-        check_scrolled_selection("toast");
+        for id in ["table", "data-table", "empty"] {
+            check_scrolled_selection(id, "toast");
+        }
     }
 
     #[test]
     fn short_window_reaches_item_from_the_grouped_sidebar() {
-        check_scrolled_selection("item");
+        check_scrolled_selection("table", "item");
     }
 
     #[test]
     fn short_window_reaches_kbd_from_the_grouped_sidebar() {
-        check_scrolled_selection("kbd");
+        check_scrolled_selection("table", "kbd");
     }
 
-    fn check_scrolled_selection(id: &str) {
+    fn check_scrolled_selection(preview: &str, id: &str) {
+        let entry = find(preview).unwrap();
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = crate::desktop::renderer(core).unwrap();
         app.set_surface_size(900, 240, 1.0);
-        catalogue.select(&mut app, find("table").unwrap()).unwrap();
+        catalogue.select(&mut app, entry).unwrap();
         assert!(app.update_frame());
 
         let [sidebar, preview] = app.scroll_area_ids()[..] else {
-            panic!("expected separate sidebar and table scroll areas")
+            panic!("expected separate sidebar and preview scroll areas")
         };
         let button = catalogue
             .navigation
@@ -403,7 +457,7 @@ mod tests {
         let rect = button_rect(&app).unwrap();
         assert!(rect.origin.y >= 0.0 && rect.origin.y + rect.size.height <= 240.0);
         assert!(!app.scroll_area_by(preview, -40.0));
-        assert!(app.scroll_area_by(preview, 40.0));
+        assert!(app.scroll_area_by(preview, 40.0), "{}", entry.id);
         assert_eq!(button_rect(&app), Some(rect));
 
         let hit = hit_test(app.hit_test_entries(), rect.center()).unwrap();
@@ -423,18 +477,18 @@ mod tests {
     }
 
     #[test]
-    fn switching_between_button_group_and_item_keeps_sidebar_focus_visible() {
+    fn switching_between_button_group_item_and_empty_keeps_sidebar_focus_visible() {
         let selection = Rc::new(Cell::new(None));
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
-        // Button Group fits beside the menu here, but Item stacks below it.
+        // Button Group and Empty fit beside the menu here, but Item stacks below it.
         app.set_surface_size(640, 240, 1.);
         catalogue
             .select(&mut app, find("button-group").unwrap())
             .unwrap();
         assert!(app.update_frame());
-        for id in ["item", "button-group"] {
+        for id in ["item", "button-group", "item", "empty", "item"] {
             let &(entry, button) = catalogue
                 .navigation
                 .iter()
@@ -471,7 +525,7 @@ mod tests {
         use mikui_core::components::context_menu;
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
-        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let mut app = crate::desktop::renderer(core).unwrap();
         let core = Rc::clone(app.core().unwrap());
         for _ in 0..2 {
             catalogue
@@ -508,6 +562,49 @@ mod tests {
                 .iter()
                 .all(|&id| !core.tree().actions().contains(id)));
         }
+    }
+
+    #[test]
+    fn replacing_empty_releases_actions_after_removing_the_preview() {
+        struct Probe(Box<dyn Fn()>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("empty").unwrap()).unwrap();
+        let (_, preview) = catalogue.preview.unwrap();
+        let owner = app.core().unwrap();
+        let dropped = Rc::new(Cell::new(0));
+        let probe = {
+            let owner = Rc::downgrade(owner);
+            let dropped = dropped.clone();
+            Probe(Box::new(move || {
+                assert!(owner
+                    .upgrade()
+                    .unwrap()
+                    .borrow()
+                    .tree()
+                    .get(preview)
+                    .is_none());
+                dropped.set(dropped.get() + 1);
+            }))
+        };
+        let registry = owner.borrow().registry().clone();
+        Button::new("Discard")
+            .on_press(move || {
+                let _keep = &probe;
+            })
+            .lower_to_tree(owner.borrow_mut().tree_mut(), preview, &registry)
+            .unwrap();
+        assert_eq!(dropped.get(), 0);
+        catalogue
+            .select(&mut app, find("menubar").unwrap())
+            .unwrap();
+        assert_eq!(dropped.get(), 1);
     }
 
     #[test]
@@ -555,11 +652,16 @@ mod tests {
         let mut app = crate::desktop::renderer(core).unwrap();
         catalogue.select(&mut app, find("kbd").unwrap()).unwrap();
 
-        // The preview sits below the h-32 menu on narrow screens and
-        // beside the w-56 sidebar on desktop.
-        for (width, left, top) in [(360, 0.0, 128.0), (1024, 224.0, 0.0)] {
-            app.set_surface_size(width, 600, 1.0);
+        for (width, height) in [(360, 600), (1024, 600), (320, 480), (900, 240)] {
+            app.set_surface_size(width, height, 1.0);
             assert!(app.update_frame());
+            let menu = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == catalogue.navigation[0].1)
+                .unwrap()
+                .clip_rect
+                .expect("navigation clip");
             let nodes: Vec<_> = app
                 .core()
                 .unwrap()
@@ -594,11 +696,16 @@ mod tests {
                 labels.push(text.content.as_str());
                 let rect = text.rect;
                 assert!(
-                    rect.origin.x >= left
-                        && rect.origin.y >= top
-                        && rect.width_end() <= scene.viewport.width
-                        && rect.height_end() <= scene.viewport.height,
-                    "{text:?}"
+                    rect.origin.x >= 0.0
+                        && rect.origin.y >= 0.0
+                        && rect.width_end() <= width as f32
+                        && rect.height_end() <= height as f32
+                        && if width < 640 {
+                            rect.origin.y >= menu.height_end()
+                        } else {
+                            rect.origin.x >= menu.width_end()
+                        },
+                    "{text:?} outside preview at {width}×{height}, menu {menu:?}"
                 );
                 assert_eq!(text.style.align, TextAlign::Center);
                 if text.content == "+" {

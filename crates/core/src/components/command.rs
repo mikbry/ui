@@ -92,6 +92,7 @@ pub struct Command {
     placeholder: String,
     empty_message: String,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     disabled: bool,
     on_select: Option<Rc<dyn Fn(usize)>>,
 }
@@ -103,6 +104,7 @@ impl Command {
             placeholder: String::new(),
             empty_message: "No results found.".to_string(),
             class: String::new(),
+            retired: Default::default(),
             disabled: false,
             on_select: None,
         }
@@ -160,12 +162,13 @@ impl LowerToTree for Command {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let items = std::mem::take(&mut self.items);
         let placeholder = std::mem::take(&mut self.placeholder);
         let empty_message = std::mem::take(&mut self.empty_message);
         let disabled = self.disabled;
-        let on_select = self.on_select.take();
+        let on_select = super::take_handler(tree, &mut self.on_select);
         let has_items = !items.is_empty();
 
         let style = StyleClass::from_str(class);

@@ -15,6 +15,7 @@ pub(super) fn update(
             AccessRole::Window => Role::Window,
             AccessRole::StaticText => Role::Label,
             AccessRole::Button => Role::Button,
+            AccessRole::ProgressBar => Role::ProgressIndicator,
             AccessRole::Generic | AccessRole::ScrollView | AccessRole::Group => Role::Group,
             _ => Role::GenericContainer,
         };
@@ -33,6 +34,14 @@ pub(super) fn update(
         }
         if let Some(help) = &projected.description {
             node.set_description(help.as_str());
+        }
+        if let Some(range) = snapshot.range(projected.id) {
+            node.set_read_only();
+            if let Some(value) = range.value {
+                node.set_numeric_value(value.into());
+                node.set_min_numeric_value(range.min.into());
+                node.set_max_numeric_value(range.max.into());
+            }
         }
         if projected.disabled {
             node.set_disabled();
