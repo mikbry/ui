@@ -368,6 +368,7 @@ Experience Mik/ui across different platforms and languages:
 cargo run -p components -- button
 cargo run -p components -- button-group
 cargo run -p components -- menubar
+cargo run -p components -- empty
 cargo run -p components -- progress
 cargo run -p components -- resizable
 cargo run -p components -- data-table
@@ -381,9 +382,10 @@ cargo run -p components -- --check button
 cargo run -p components -- --check combobox
 ```
 
-The menu switches the preview. It moves above the preview below 640 logical
-pixels, or below 768 for Item. Both panes scroll independently. Use `--check`
-to validate a selection without a window or GPU.
+Select a component in the sidebar to switch the preview. The sidebar moves
+above the preview below 640 logical pixels, or below 768 for Item. Both panes
+scroll independently. Use `--check` to validate a selection without a window or
+GPU. The catalogue uses the shared shadcn parity recipes.
 
 On macOS, set `MIKUI_APPKIT=1` to open the grouped catalogue or a direct
 preview with the owned AppKit accessibility bridge. Scroll the sidebar to

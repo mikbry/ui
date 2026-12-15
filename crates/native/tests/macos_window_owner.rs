@@ -401,7 +401,7 @@ mod appkit {
         assert_eq!(restored, [layout, (replacement, focus.1)]);
         println!("macos_window_owner: checkbox value notification ordering and retry passed");
 
-        use mikui_native::appkit::AccessibilityValue::{Checkbox, TextField};
+        use AccessibilityValue::{Checkbox, IndeterminateProgress, Progress, TextField};
         let editor = AccessibilityNode {
             role: AccessibilityRole::StaticText,
             pressable: false,
@@ -442,36 +442,57 @@ mod appkit {
         ));
         assert!(take().is_empty());
 
-        // The text and checkbox baselines must advance independently even
-        // when an observer interrupts the first value notification.
-        let publish_pair = |text: &str, checked, interrupt: bool| {
+        // Reentry during the text notification must leave both the checkbox
+        // and progress change pending, in tree order and before focus.
+        let indicator = AccessibilityNode {
+            role: AccessibilityRole::StaticText,
+            focusable: false,
+            pressable: false,
+            ..node(4)
+        };
+        let publish_controls = |text: &str, checked, interrupt: bool| {
+            let progress = if checked {
+                Progress {
+                    value: 1.0,
+                    max: 4.0,
+                }
+            } else {
+                IndeterminateProgress
+            };
             attachment.invalidate();
             RESIZE_AFTER
                 .with(|next| next.set(interrupt.then_some((window.as_raw().as_ptr(), a.1))));
             assert_eq!(
                 attachment.publish_with_values(
                     attachment.generation().unwrap(),
-                    vec![editor.clone(), node(1)],
+                    vec![editor.clone(), node(1), indicator.clone()],
                     Some(3),
-                    [(1, Checkbox(Some(checked))), (3, TextField(text.into()))].into(),
+                    [
+                        (1, Checkbox(Some(checked))),
+                        (3, TextField(text.into())),
+                        (4, progress)
+                    ]
+                    .into(),
                 ),
                 !interrupt
             );
             take()
         };
-        let initial = publish_pair("", false, false);
+        let initial = publish_controls("", false, false);
         let children: Id = query(view, c"accessibilityChildren");
         let field = query::<Id>(children, c"firstObject");
+        let progress = query::<Id>(children, c"lastObject");
         let focused = (field, focus.1);
         let changed = (field, a.1);
         assert_eq!(initial, [layout, focused]);
-        assert_eq!(publish_pair("é", true, true), [layout, changed]);
+        assert_eq!(publish_controls("é", true, true), [layout, changed]);
         assert_eq!(
-            publish_pair("é", true, false),
-            [layout, (replacement, a.1), focused]
+            publish_controls("é", true, false),
+            [layout, (replacement, a.1), (progress, a.1), focused]
         );
-        assert!(publish_pair("é", true, false).is_empty());
-        assert_eq!(publish_pair("", true, false), [layout, changed]);
+        assert!(publish_controls("é", true, false).is_empty());
+        assert_eq!(publish_controls("", true, false), [layout, changed]);
+
         // A role-only change on the same disclosure needs a layout notification,
         // without repeating either sibling's value notification.
         let disclosure = AccessibilityNode {
@@ -479,7 +500,12 @@ mod appkit {
             pressable: false,
             ..node(4)
         };
-        for is_combo in [false, true, false] {
+        for (is_combo, expected) in [
+            (false, vec![layout]),
+            (true, vec![layout]),
+            (true, vec![]),
+            (false, vec![layout]),
+        ] {
             attachment.invalidate();
             let mut values = [(1, Checkbox(Some(true))), (3, TextField(String::new()))]
                 .into_iter()
@@ -493,9 +519,181 @@ mod appkit {
                 Some(3),
                 values,
             ));
-            assert_eq!(take(), [layout]);
+            assert_eq!(take(), expected);
         }
-        println!("macos_window_owner: TextField and Checkbox retry passed");
+        println!("macos_window_owner: TextField, Checkbox and Progress retry passed");
+    }
+
+    unsafe fn check_progress(window: &AppKitWindow) {
+        use AccessibilityValue::{IndeterminateProgress, Progress};
+        let attachment = AccessibilityAttachment::attach(window).unwrap();
+        let view = window.content_view().as_raw().as_ptr();
+        let node = AccessibilityNode {
+            id: 1,
+            parent: None,
+            role: AccessibilityRole::StaticText,
+            name: Some("Upload".into()),
+            help: Some("15%".into()),
+            bounds: [20., 30., 100., 8.],
+            enabled: true,
+            focusable: false,
+            pressable: false,
+        };
+        let take = || AX_NOTIFICATIONS.with(RefCell::take);
+        take();
+        let submit = |node, value| {
+            attachment.publish_with_values(
+                attachment.generation().unwrap(),
+                vec![node],
+                Some(1),
+                [(1, value)].into(),
+            )
+        };
+        let initial = Progress {
+            value: 1.125,
+            max: 7.5,
+        };
+        for bad in [
+            Progress {
+                value: 8.,
+                max: 7.5,
+            },
+            Progress {
+                value: f64::NAN,
+                max: 1.,
+            },
+            Progress {
+                value: 0.,
+                max: f64::INFINITY,
+            },
+        ] {
+            assert!(!submit(node.clone(), bad));
+        }
+        assert!(!submit(
+            AccessibilityNode {
+                focusable: true,
+                ..node.clone()
+            },
+            initial.clone()
+        ));
+        for (bars, popup) in [(&[1][..], None), (&[][..], Some(1))] {
+            assert!(!attachment.publish_with_values_and_menus(
+                attachment.generation().unwrap(),
+                vec![node.clone()],
+                None,
+                [(1, IndeterminateProgress)].into(),
+                bars,
+                popup,
+            ));
+        }
+        assert!(take().is_empty());
+        let publish = |value| {
+            attachment.invalidate();
+            let help = if value == IndeterminateProgress {
+                "In progress"
+            } else {
+                "15%"
+            };
+            assert!(submit(
+                AccessibilityNode {
+                    help: Some(help.into()),
+                    ..node.clone()
+                },
+                value
+            ));
+            take()
+        };
+        let layout = (view, NSAccessibilityLayoutChangedNotification);
+        assert_eq!(publish(initial.clone()), [layout]);
+        let child = || query::<Id>(query(view, c"accessibilityChildren"), c"firstObject");
+        let el = query::<Id>(child(), c"retain");
+        let changed = (el, NSAccessibilityValueChangedNotification);
+        let text = |selector| {
+            CStr::from_ptr(query(query(el, selector), c"UTF8String"))
+                .to_str()
+                .unwrap()
+        };
+        let number = |selector| {
+            let value: Id = query(el, selector);
+            assert!(!value.is_null(), "missing number for {selector:?}");
+            query::<f64>(value, c"doubleValue")
+        };
+        assert_eq!(text(c"accessibilityRole"), "AXProgressIndicator");
+        assert_eq!(text(c"accessibilityLabel"), "Upload");
+        assert_eq!(number(c"accessibilityValue"), 1.125);
+        assert_eq!(number(c"accessibilityMinValue"), 0.);
+        assert_eq!(number(c"accessibilityMaxValue"), 7.5);
+        let allowed: unsafe extern "C" fn(Id, Sel, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        for selector in [
+            c"setAccessibilityValue:",
+            c"setAccessibilityMinValue:",
+            c"setAccessibilityMaxValue:",
+            c"setAccessibilityFocused:",
+            c"accessibilityPerformPress",
+        ] {
+            assert_eq!(
+                allowed(
+                    el,
+                    sel_registerName(c"isAccessibilitySelectorAllowed:".as_ptr()),
+                    sel_registerName(selector.as_ptr())
+                ),
+                Bool::from(false)
+            );
+        }
+        assert_eq!(
+            query::<Bool>(el, c"accessibilityPerformPress"),
+            Bool::from(false)
+        );
+        assert!(attachment.take_action().is_none());
+        assert!(publish(initial.clone()).is_empty());
+        // Both values round to 15%. Reentry before the value post must
+        // leave it pending on retry, even with an unchanged label and help.
+        let next = Progress {
+            value: 1.126,
+            max: 7.5,
+        };
+        attachment.invalidate();
+        RESIZE_AFTER.with(|r| r.set(Some((window.as_raw().as_ptr(), layout.1))));
+        assert!(!submit(node.clone(), next.clone()));
+        assert_eq!(take(), [layout]);
+        assert_eq!(publish(next.clone()), [layout, changed]);
+        assert_eq!(number(c"accessibilityValue"), 1.126);
+        assert_eq!(
+            publish(Progress {
+                value: 1.126,
+                max: 7.51
+            }),
+            [layout, changed]
+        );
+        assert_eq!(publish(IndeterminateProgress), [layout, changed]);
+        assert_eq!(child(), el);
+        assert_eq!(text(c"accessibilityHelp"), "In progress");
+        let no_numbers = || {
+            for selector in [
+                c"accessibilityValue",
+                c"accessibilityMinValue",
+                c"accessibilityMaxValue",
+            ] {
+                assert!(query::<Id>(el, selector).is_null());
+            }
+        };
+        no_numbers();
+        assert!(publish(IndeterminateProgress).is_empty());
+        assert_eq!(publish(initial.clone()), [layout, changed]);
+        attachment.invalidate();
+        assert!(attachment.publish(attachment.generation().unwrap(), vec![], None));
+        assert_eq!(take(), [layout]);
+        no_numbers();
+        assert!(query::<Id>(el, c"accessibilityParent").is_null());
+        assert_eq!(publish(next), [layout]);
+        assert_ne!(child(), el);
+        drop(attachment);
+        no_numbers();
+        query::<()>(el, c"release");
+        println!(
+            "macos_window_owner: read-only progress, exact range, retry and retirement passed"
+        );
     }
 
     unsafe fn check_control_roles(window: &AppKitWindow) {
@@ -822,6 +1020,7 @@ mod appkit {
         unsafe {
             check_accessibility_lease(&accessibility_window, &replacement);
             check_checkbox_notifications(&replacement);
+            check_progress(&replacement);
             check_control_roles(&replacement);
         }
         println!("macos_window_owner: lifecycle, backing metrics and redraw checks passed");

@@ -269,6 +269,23 @@ pub async fn issue_275_mount_canvas(
     let mut core = Mikui::new().child(ScrollArea::new().class("h-24"));
     let tree = core.tree_mut();
     let area = tree.get(tree.root()).unwrap().children[0];
+    // Keep the handle outside the row factory so the tree cannot own itself.
+    thread_local! {
+        static HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> = const { RefCell::new(None) };
+    }
+    struct ReadCanvas(web_sys::HtmlCanvasElement, usize);
+    impl Drop for ReadCanvas {
+        fn drop(&mut self) {
+            HANDLE.with_borrow(|handle| {
+                // This read panics if a probe or scene walk still borrows the app.
+                let _ = handle.as_ref().unwrap().active_render_mode();
+            });
+            self.0
+                .set_attribute(&format!("data-retired-{}", self.1), "yes")
+                .unwrap();
+        }
+    }
+
     let marker = canvas.clone();
     let lowering = LoweringRegistry::with_defaults();
     tree.install_windowed_rows(
@@ -278,6 +295,18 @@ pub async fn issue_275_mount_canvas(
             row_height: NonZeroU32::new(32).unwrap(),
         },
         move |tree, row, index| {
+            // Rows 10 and 11 are outside every painted window. The failed
+            // probe must retire before the next candidate starts.
+            if index == 11 {
+                assert!(marker.has_attribute("data-retired-10"));
+            }
+            let capture = ReadCanvas(marker.clone(), index);
+            tree.actions_mut().register_local(move |_| {
+                let _ = &capture;
+            });
+            if index == 10 {
+                return Err(mikui_runtime::ClassParseError::UnknownToken("probe".into()));
+            }
             let parent = match index {
                 0 | 76 => row,
                 20 | 50 | 108 => {
@@ -296,10 +325,10 @@ pub async fn issue_275_mount_canvas(
             Ok(())
         },
     );
-    tree.set_windowed_focusable_rows(area, [0, 20, 50, 76, 108]);
+    tree.set_windowed_focusable_rows(area, [0, 10, 11, 20, 50, 76, 108]);
     let mut registry = WgpuRendererRegistry::with_defaults();
     registry.register(HideChildren);
-    mikui_web::canvas::mount(
+    let handle = mikui_web::canvas::mount(
         canvas,
         core,
         registry,
@@ -310,6 +339,7 @@ pub async fn issue_275_mount_canvas(
         None,
     )
     .await?;
+    HANDLE.set(Some(handle));
     Ok(())
 }
 
@@ -347,6 +377,82 @@ fn mount_windowed(core: Mikui) -> (web_sys::Element, Rc<RefCell<mikui_runtime::A
     document().body().unwrap().append_child(&wrapper).unwrap();
     refresh_windowed_collections(&owner).unwrap();
     (wrapper, owner)
+}
+
+#[wasm_bindgen_test]
+fn windowed_empty_releases_failed_and_evicted_handlers_after_the_tree_borrow() {
+    use mikui_core::components::{Combobox, Component, Empty};
+    use mikui_runtime::AppTree;
+    use std::rc::Weak;
+
+    struct Unsupported;
+    impl Component for Unsupported {}
+
+    struct Probe(Weak<RefCell<AppTree>>, Rc<Cell<usize>>);
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            let owner = self.0.upgrade().unwrap();
+            let tree = owner.borrow();
+            let area = tree.get(tree.root()).unwrap().children[0];
+            assert!(tree.mounted_windowed_rows(area).is_empty());
+            self.1.set(self.1.get() + 1);
+        }
+    }
+
+    let tree = Rc::new(RefCell::new(Weak::new()));
+    let drops = Rc::new(Cell::new(0));
+    let selections = Rc::new(RefCell::new(Vec::new()));
+    let rows = {
+        let tree = tree.clone();
+        let drops = drops.clone();
+        let selections = selections.clone();
+        ScrollArea::windowed(0, NonZeroU32::new(96).unwrap(), move |_| {
+            let probe = Probe(tree.borrow().clone(), drops.clone());
+            let selections = selections.clone();
+            let combo = Combobox::new("Filter")
+                .item_disabled("Unavailable")
+                .item("Available")
+                .on_select(move |index| {
+                    let _keep = &probe;
+                    selections.borrow_mut().push(index);
+                });
+            let row = Empty::new("No results").content(combo);
+            if drops.get() == 0 {
+                row.content(Unsupported)
+            } else {
+                row
+            }
+        })
+    };
+    let (wrapper, owner) = mount_windowed(Mikui::new().child(rows));
+    *tree.borrow_mut() = Rc::downgrade(&owner);
+    let area = {
+        let tree = owner.borrow();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    owner.borrow_mut().set_windowed_count(area, 1);
+    assert!(refresh_windowed_collections(&owner).is_err());
+    assert_eq!(drops.get(), 1);
+    assert!(owner.borrow().actions().is_empty());
+    assert!(owner.borrow().mounted_windowed_rows(area).is_empty());
+
+    refresh_windowed_collections(&owner).unwrap();
+    let input = wrapper.query_selector("input").unwrap().unwrap();
+    input.unchecked_ref::<HtmlElement>().focus().unwrap();
+    for key in ["ArrowDown", "Enter"] {
+        let init = KeyboardEventInit::new();
+        init.set_key(key);
+        init.set_bubbles(true);
+        let event = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+        input.dispatch_event(&event).unwrap();
+    }
+    assert_eq!(*selections.borrow(), [1]);
+    assert_eq!(drops.get(), 1);
+    owner.borrow_mut().set_windowed_count(area, 0);
+    refresh_windowed_collections(&owner).unwrap();
+    assert_eq!(drops.get(), 2);
+    dispose_windowed_collections(&wrapper);
+    wrapper.remove();
 }
 
 thread_local! {
@@ -617,4 +723,139 @@ fn issue_275_tab_crosses_the_dom_window_in_both_directions() {
     assert!(!dispatch_tab(false));
     dispose_windowed_collections(&wrapper);
     wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn windowed_drop_can_refresh_on_rollback_success_eviction_and_tab() {
+    use mikui_core::components::{Component, Empty, Tabs};
+    use mikui_runtime::AppTree;
+    use std::rc::Weak;
+
+    struct Unsupported;
+    impl Component for Unsupported {}
+
+    struct Refresh(Weak<RefCell<AppTree>>, Rc<Cell<usize>>);
+    impl Drop for Refresh {
+        fn drop(&mut self) {
+            let Some(owner) = self.0.upgrade() else {
+                return;
+            };
+            self.1.set(self.1.get() + 1);
+            refresh_windowed_collections(&owner).unwrap();
+        }
+    }
+
+    let link = Rc::new(RefCell::new(Weak::new()));
+    let drops = Rc::new(Cell::new(0));
+    let rows = {
+        let link = Rc::clone(&link);
+        let drops = Rc::clone(&drops);
+        ScrollArea::windowed(0, NonZeroU32::new(96).unwrap(), move |index| {
+            let probe = Refresh(link.borrow().clone(), Rc::clone(&drops));
+            let row = Empty::new("Row");
+            if drops.get() == 0 || (5..995).contains(&index) {
+                return row
+                    .content(Button::new("Failed").on_press(move || {
+                        let _ = &probe;
+                    }))
+                    .content(Unsupported);
+            }
+            if index == 0 || index == 999 {
+                row.action(Button::new(format!("Go {index}")).on_press(move || {
+                    let _ = &probe;
+                }))
+            } else {
+                row.content(Tabs::new().on_change(move |_| {
+                    let _ = &probe;
+                }))
+            }
+        })
+    };
+    let (wrapper, owner) = mount_windowed(Mikui::new().child(rows));
+    *link.borrow_mut() = Rc::downgrade(&owner);
+    let area = {
+        let tree = owner.borrow();
+        tree.get(tree.root()).unwrap().children[0]
+    };
+    owner.borrow_mut().set_windowed_count(area, 1000);
+    // The failed row's destructor retries the refresh after rollback.
+    assert!(refresh_windowed_collections(&owner).is_err());
+    assert_eq!(drops.get(), 3);
+    wrapper
+        .query_selector("button")
+        .unwrap()
+        .unwrap()
+        .unchecked_ref::<HtmlElement>()
+        .focus()
+        .unwrap();
+    assert!(dispatch_tab(false));
+    assert_eq!(
+        document().active_element().unwrap().text_content().unwrap(),
+        "Go 999"
+    );
+    assert_eq!(drops.get(), 1003);
+    owner.borrow_mut().set_windowed_count(area, 0);
+    refresh_windowed_collections(&owner).unwrap();
+    assert_eq!(drops.get(), 1004);
+    dispose_windowed_collections(&wrapper);
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn reverse_tab_rechecks_the_mounted_row_after_eviction() {
+    use mikui_core::components::Empty;
+    use mikui_runtime::AppTree;
+    use std::rc::Weak;
+
+    struct Shrink(Rc<RefCell<Weak<RefCell<AppTree>>>>, usize);
+    impl Drop for Shrink {
+        fn drop(&mut self) {
+            let Some(owner) = self.0.borrow().upgrade() else {
+                return;
+            };
+            let area = {
+                let tree = owner.borrow();
+                tree.get(tree.root()).unwrap().children[0]
+            };
+            if owner.borrow_mut().set_windowed_count(area, self.1) {
+                refresh_windowed_collections(&owner).unwrap();
+            }
+        }
+    }
+
+    for count in [15, 10] {
+        let link = Rc::new(RefCell::new(Weak::new()));
+        let callback = link.clone();
+        let rows = ScrollArea::windowed(40, NonZeroU32::new(96).unwrap(), move |index| {
+            let shrink = (index == 0).then(|| Shrink(callback.clone(), count));
+            Empty::new("Row").action(
+                Button::new(format!("Go {index}"))
+                    .disabled(!matches!(index, 10 | 30))
+                    .on_press(move || {
+                        let _ = &shrink;
+                    }),
+            )
+        })
+        .with_focusable_rows([10, 30]);
+        let (wrapper, owner) = mount_windowed(
+            Mikui::new()
+                .child(rows)
+                .child(Button::new("After").on_press(|| {})),
+        );
+        *link.borrow_mut() = Rc::downgrade(&owner);
+        let after = wrapper.last_element_child().unwrap();
+        after.unchecked_ref::<HtmlElement>().focus().unwrap();
+        let intercepted = dispatch_tab(true);
+        let active = document().active_element().unwrap();
+        dispose_windowed_collections(&wrapper);
+        wrapper.remove();
+        if count == 15 {
+            assert!(intercepted);
+            assert_eq!(active.text_content().unwrap(), "Go 10");
+        } else {
+            // With no remaining row, the browser still owns Shift+Tab.
+            assert!(!intercepted);
+            assert_eq!(active, after);
+        }
+    }
 }

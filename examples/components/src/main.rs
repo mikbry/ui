@@ -204,6 +204,61 @@ mod desktop {
         Ok(app.into_app().with_window_title("Mik/ui Components"))
     }
 
+    #[test]
+    fn empty_preview_has_two_distinct_reachable_actions() {
+        use mikui_runtime::NodeKind;
+        use mikui_wgpu::{pointer::hit_test, rect_contains, Point, Rect, Size};
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = renderer(core).unwrap();
+        catalogue
+            .select(&mut app, catalogue::find("empty").unwrap())
+            .unwrap();
+        for (width, height) in [(1280, 720), (360, 720), (320, 720), (320, 480)] {
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            let viewport = Rect::new(Point::new(0.0, 0.0), app.scene().viewport);
+            assert_eq!(viewport.size, Size::new(width as f32, height as f32));
+            if height == 480 {
+                // The menu and the preview scroll independently.
+                let [_, preview] = app.scroll_area_ids()[..] else {
+                    panic!("expected menu and preview");
+                };
+                assert!(app.scroll_area_by(preview, 720.0));
+            }
+            let core = app.core().unwrap().borrow();
+            let hits = app.hit_test_entries();
+            let actions = ["New project", "Import"].map(|label| {
+                let target = hits
+                    .iter()
+                    .find(|hit| {
+                        let node = core.tree().get(hit.node).unwrap();
+                        matches!(&node.kind, NodeKind::Button(b) if b.label == label)
+                    })
+                    .expect("action must be rendered");
+                let visible = viewport.intersect(target.clip_rect.expect("preview clip"));
+                let rect = target.rect;
+                assert!(
+                    rect.size.width > 0.0
+                        && rect.size.height > 0.0
+                        && rect.origin.x >= visible.origin.x
+                        && rect.origin.y >= visible.origin.y
+                        && rect.width_end() <= visible.width_end()
+                        && rect.height_end() <= visible.height_end(),
+                    "{label} at {width}: {rect:?} outside {visible:?}"
+                );
+                let center = rect.center();
+                assert!(rect_contains(visible, center));
+                let hit = hit_test(hits, center).unwrap();
+                assert_eq!(hit.node, target.node);
+                let action = hit.action.unwrap();
+                assert!(core.tree().actions().fire(action).is_dirty());
+                action
+            });
+            assert_ne!(actions[0], actions[1]);
+        }
+    }
+
     fn open(entry: &'static Entry, mode: Mode) -> Result<(), Box<dyn Error>> {
         if mode == Mode::Check {
             let (core, mut catalogue) = Catalogue::build(|_| {})?;

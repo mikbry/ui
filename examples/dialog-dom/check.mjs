@@ -1,5 +1,6 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
@@ -22,6 +23,7 @@ const showcase = [
   { name: 'item', label: 'Item', check: checkItem },
   { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
+  { name: 'empty', label: 'Empty', check: checkEmpty },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },

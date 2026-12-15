@@ -391,3 +391,158 @@ fn resolved_invoke_and_focus_cannot_enter_the_retried_providers_inbox() {
     // SAFETY: the hidden window belongs to this test thread.
     unsafe { DestroyWindow(hwnd) }.unwrap();
 }
+
+#[test]
+fn retained_progress_exposes_only_the_current_read_only_range() {
+    use super::super::{Owner, Surface, WgpuApp};
+    use crate::WgpuRendererRegistry;
+    use mikui_core::components::{Mikui, Progress};
+    use windows::Win32::System::Variant::VT_BSTR;
+
+    let hwnd = hidden_window();
+    let subclass = Subclass::install(hwnd, Weak::new(), Arc::default()).unwrap();
+    let context = &subclass.0.context;
+    let root: IRawElementProviderFragment = context.root().unwrap().cast().unwrap();
+    let core = Mikui::new().child(Progress::new("Upload").value(1.125).max(7.5));
+    let source = core.tree().get(core.tree().root()).unwrap().children[0];
+    let mut owner = Owner::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    ))
+    .unwrap();
+    let surface = Surface {
+        width: 400,
+        height: 240,
+        dpi_scale: 1.0,
+    };
+    let mut update = |value: Option<f32>, max: f32| {
+        let tree = owner
+            .turn(
+                surface,
+                || {},
+                |app| {
+                    let props =
+                        serde_json::json!({"value":value, "max":max, "a11y":{"name":"Upload"}});
+                    app.core()
+                        .unwrap()
+                        .borrow_mut()
+                        .tree_mut()
+                        .set_custom_props(source, &props);
+                },
+                |_| true,
+                |snapshot, walk, _, providers| {
+                    mapping::update(snapshot, walk, surface, None, providers)
+                },
+            )
+            .unwrap();
+        context.update(tree, Some(&owner.published.as_ref().unwrap().providers))
+    };
+    assert!(update(Some(1.125), 7.5).properties().is_empty());
+    let stale = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+    // SAFETY: exercise the HWND's actual COM interfaces, retaining them
+    // through a range withdrawal, replacement and window destruction.
+    unsafe {
+        let child = || root.Navigate(NavigateDirection_FirstChild).unwrap();
+        let fragment = child();
+        let simple: IRawElementProviderSimple = fragment.cast().unwrap();
+        let prop = |id| simple.GetPropertyValue(id).unwrap();
+        assert_eq!(
+            i32::try_from(&prop(UIA_ControlTypePropertyId)).unwrap(),
+            UIA_ProgressBarControlTypeId.0
+        );
+        let name = prop(UIA_NamePropertyId);
+        assert_eq!(name.vt(), VT_BSTR);
+        // VT_BSTR selects this union member. Borrow it while the variant owns it.
+        assert_eq!(
+            name.Anonymous.Anonymous.Anonymous.bstrVal.to_string(),
+            "Upload"
+        );
+        assert!(!bool::try_from(&prop(UIA_IsKeyboardFocusablePropertyId)).unwrap());
+        assert!(fragment.SetFocus().is_err());
+        let absent =
+            |id| assert_null(|out| (simple.vtable().GetPatternProvider)(simple.as_raw(), id, out));
+        absent(UIA_InvokePatternId);
+        absent(UIA_ValuePatternId);
+        let range: IRangeValueProvider = simple
+            .GetPatternProvider(UIA_RangeValuePatternId)
+            .unwrap()
+            .cast()
+            .unwrap();
+        assert!(bool::try_from(&prop(UIA_IsRangeValuePatternAvailablePropertyId)).unwrap());
+        assert!(bool::try_from(&prop(UIA_RangeValueIsReadOnlyPropertyId)).unwrap());
+        assert_eq!(
+            f64::try_from(&prop(UIA_RangeValueMinimumPropertyId)).unwrap(),
+            0.
+        );
+        assert_eq!(
+            f64::try_from(&prop(UIA_RangeValueValuePropertyId)).unwrap(),
+            1.125
+        );
+        assert_eq!(
+            f64::try_from(&prop(UIA_RangeValueMaximumPropertyId)).unwrap(),
+            7.5
+        );
+        assert!(range.IsReadOnly().unwrap().as_bool());
+        assert_eq!(range.Minimum().unwrap(), 0.);
+        assert_eq!(range.Maximum().unwrap(), 7.5);
+        assert_eq!(
+            range.SetValue(3.).unwrap_err().code(),
+            HRESULT(UIA_E_INVALIDOPERATION as i32)
+        );
+        assert_eq!(range.Value().unwrap(), 1.125);
+        assert!(update(Some(1.125), 7.5).properties().is_empty());
+        let events = update(Some(1.126), 7.5);
+        assert_eq!(events.properties(), [UIA_RangeValueValuePropertyId]);
+        events.raise(|| subclass.alive());
+        assert_eq!(range.Value().unwrap(), f64::from(1.126_f32));
+        assert_eq!(
+            update(Some(1.126), 7.51).properties(),
+            [UIA_RangeValueMaximumPropertyId]
+        );
+        assert_eq!(range.Maximum().unwrap(), f64::from(7.51_f32));
+        // The new value exceeds the old maximum. Publish the new limit
+        // before the value, even though the rounded status stays at 15%.
+        assert_eq!(
+            update(Some(15.), 100.).properties(),
+            [
+                UIA_RangeValueMaximumPropertyId,
+                UIA_RangeValueValuePropertyId
+            ]
+        );
+        assert_eq!(range.Maximum().unwrap(), 100.);
+        assert_eq!(range.Value().unwrap(), 15.);
+        assert_eq!(
+            update(None, 7.51).properties(),
+            [
+                UIA_FullDescriptionPropertyId,
+                UIA_IsRangeValuePatternAvailablePropertyId
+            ]
+        );
+        assert_eq!(child(), fragment);
+        absent(UIA_RangeValuePatternId);
+        assert!(!bool::try_from(&prop(UIA_IsRangeValuePatternAvailablePropertyId)).unwrap());
+        for id in [
+            UIA_RangeValueValuePropertyId,
+            UIA_RangeValueMinimumPropertyId,
+            UIA_RangeValueMaximumPropertyId,
+        ] {
+            assert!(prop(id).is_empty());
+        }
+        assert_eq!(range.Value().unwrap_err().code(), stale);
+        assert_eq!(range.SetValue(1.).unwrap_err().code(), stale);
+        assert!(update(None, 100.).properties().is_empty());
+        assert!(update(Some(0.), 100.)
+            .properties()
+            .contains(&UIA_IsRangeValuePatternAvailablePropertyId));
+        assert_eq!(range.Value().unwrap(), 0.);
+        subclass.publish(None);
+        assert_eq!(range.Maximum().unwrap_err().code(), stale);
+        update(Some(1.), 4.);
+        assert_ne!(child(), fragment);
+        assert_eq!(range.Value().unwrap_err().code(), stale);
+        let current: IRangeValueProvider = child().cast().unwrap();
+        assert_eq!(current.Value().unwrap(), 1.);
+        DestroyWindow(hwnd).unwrap();
+        assert_eq!(current.Value().unwrap_err().code(), stale);
+    }
+}

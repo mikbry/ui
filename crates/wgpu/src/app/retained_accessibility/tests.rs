@@ -479,3 +479,143 @@ fn destruction_during_present_cannot_reopen_ingress() {
         .is_none());
     assert_eq!(calls.get(), 0);
 }
+
+#[test]
+fn progress_is_a_visible_leaf_with_no_admissions_across_presentations() {
+    use mikui_core::components::{Progress, View};
+    let core = Mikui::new().child(
+        View::new()
+            .class("w-64 h-40")
+            .child(
+                Progress::new("Upload")
+                    .max(7.5)
+                    .value(1.125)
+                    .class("w-40 h-2"),
+            )
+            .child(Progress::new("Sync").disabled(true)),
+    );
+    let mut owner = Owner::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    ))
+    .unwrap();
+    let initial = frame(&mut owner);
+    let id = find(&initial, "Upload");
+    let sync = find(&initial, "Sync");
+    let source = initial.get(id).unwrap().source.unwrap();
+    let first = provider(&owner, id);
+    assert_eq!(initial.iter().count(), 4);
+    assert_eq!(initial.focus, NativeNodeId::WINDOW);
+    assert_eq!(initial.range(id).unwrap().value, Some(1.125));
+    assert_eq!(initial.range(id).unwrap().max, 7.5);
+    assert!(initial.get(sync).unwrap().disabled);
+    assert_eq!(initial.range(sync).unwrap().value, None);
+    assert!(generation(&owner).is_empty());
+    assert_eq!(
+        SIZE.bounds(&owner.published.as_ref().unwrap().walk, Some(source)),
+        [0., 0., 320., 16.]
+    );
+    let core = owner.app.borrow().core().unwrap().clone();
+    let hide = |class| {
+        core.borrow_mut()
+            .tree_mut()
+            .set_class(source, class)
+            .unwrap()
+    };
+    assert!(owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {
+                hide("hidden");
+            },
+            |_| false,
+            |_, _, _, _| ()
+        )
+        .is_none());
+    hide("w-40 h-2");
+    core.borrow_mut()
+        .tree_mut()
+        .set_custom_props(source, &serde_json::json!({"a11y":{"name":"Upload"}}));
+    let unknown = frame(&mut owner);
+    assert_eq!(unknown.range(id).unwrap().value, None);
+    assert_eq!(provider(&owner, id), first);
+    hide("hidden");
+    assert!(frame(&mut owner).get(id).is_none());
+    hide("w-40 h-2");
+    let shown = frame(&mut owner);
+    assert_ne!(provider(&owner, find(&shown, "Upload")), first);
+}
+
+#[test]
+fn retained_progress_paint_and_native_range_follow_live_props() {
+    use mikui_a11y::ReadOnlyRange;
+    use mikui_core::components::{progress, Progress};
+    use mikui_runtime::AccessRole;
+    use serde_json::json;
+
+    let core = Mikui::new().child(Progress::new("  Upload  ").value(25.).disabled(true));
+    let source = core.tree().get(core.tree().root()).unwrap().children[0];
+    let mut owner = Owner::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    ))
+    .unwrap();
+    let initial = frame(&mut owner);
+    let id = find(&initial, "  Upload  ");
+    let first = provider(&owner, id);
+    let paint = owner.app.borrow().scene().primitives.clone();
+    assert!(!paint.is_empty());
+    let core = owner.app.borrow().core().unwrap().clone();
+    let mut props = json!({"value": 25, "max": -1, "a11y": {
+        "name": "  Upload  ", "disabled": true, "description": "stale",
+        "role": "button", "focusable": true, "actions": ["press"]
+    }});
+    for (value, status, same_paint) in [
+        (json!(25), "25%", true),
+        (json!(25.125), "25%", false),
+        (json!("unknown"), "In progress", false),
+        (json!(1e100), "In progress", false),
+        (json!(150), "100%", false),
+        (json!(-0.0), "0%", false),
+    ] {
+        props["value"] = value;
+        assert!(core
+            .borrow_mut()
+            .tree_mut()
+            .set_custom_props(source, &props));
+        let snapshot = frame(&mut owner);
+        let node = snapshot.get(id).unwrap();
+        let state = progress::model(&props);
+        assert_eq!(
+            snapshot.range(id),
+            Some(ReadOnlyRange {
+                min: 0.,
+                max: state.max(),
+                value: state.value(),
+            })
+        );
+        assert_eq!(node.description.as_deref(), Some(status));
+        assert_eq!(node.role, AccessRole::ProgressBar);
+        assert_eq!(node.name, initial.get(id).unwrap().name);
+        assert!(node.disabled && !node.focusable && node.actions.is_empty());
+        assert_eq!(provider(&owner, id), first);
+        assert_eq!(owner.app.borrow().scene().primitives == paint, same_paint);
+    }
+    let missing = json!({"a11y": {"name": " ", "focusable": true, "actions": ["press"]}});
+    assert!(core
+        .borrow_mut()
+        .tree_mut()
+        .set_custom_props(source, &missing));
+    let pending = frame(&mut owner);
+    let node = pending.get(id).unwrap();
+    assert_eq!(node.name.as_deref(), Some("Progress"));
+    assert_eq!(node.description.as_deref(), Some("In progress"));
+    assert!(!node.disabled && !node.focusable && node.actions.is_empty());
+    assert_eq!(pending.range(id).unwrap().value, None);
+    assert_eq!(provider(&owner, id), first);
+    assert!(core.borrow_mut().tree_mut().remove_node(source).is_some());
+    let removed = frame(&mut owner);
+    assert!(removed.get(id).is_none());
+    assert_eq!(removed.range(id), None);
+}

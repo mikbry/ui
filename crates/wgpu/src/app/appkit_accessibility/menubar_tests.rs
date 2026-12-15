@@ -158,11 +158,12 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
 
 #[test]
 fn editor_and_menu_exchange_focus_without_reviving_commands_or_composition() {
-    use mikui_core::components::TextField;
+    use mikui_core::components::{Progress, TextField};
     use winit::event::Ime;
 
     let core = Mikui::new()
         .child(TextField::new("Jo").placeholder("Name"))
+        .child(Progress::new("Upload").value(1.0).max(4.0))
         .child(
             Menubar::new("Commands")
                 .menu(MenubarMenu::new("File").item("Open"))
@@ -179,6 +180,7 @@ fn editor_and_menu_exchange_focus_without_reviving_commands_or_composition() {
         assert!(core.borrow_mut().tree_mut().focus_text_field(field));
     });
     let editor = named(&initial, "Name").id;
+    let upload = named(&initial, "Upload").id;
     let trigger = named(&initial, "File").id;
     assert_eq!(initial.focus, Some(editor));
     let dispatch = |plan: &Plan, id, action| {
@@ -196,6 +198,19 @@ fn editor_and_menu_exchange_focus_without_reviving_commands_or_composition() {
     });
     let command = named(&opened, "Open").id;
     assert_eq!(opened.focus, Some(command));
+    assert_eq!(
+        opened.values[&upload],
+        AccessibilityValue::Progress {
+            value: 1.0,
+            max: 4.0
+        }
+    );
+    for action in [Focus, Press] {
+        assert!(opened
+            .published
+            .resolve_action(&app.borrow(), upload, action)
+            .is_none());
+    }
     assert_eq!(
         opened.values[&editor],
         AccessibilityValue::TextField("Jo".into())
