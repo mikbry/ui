@@ -56,6 +56,36 @@ fn button_tree(id: u64) -> (TreeUpdate, Providers) {
     (tree, providers)
 }
 
+#[test]
+fn heading_reports_text_control_type_and_outline_level() {
+    let hwnd = hidden_window();
+    let subclass = Subclass::install(hwnd, Weak::new(), Arc::default()).unwrap();
+    let mut tree = mapping::empty();
+    let mut heading = Node::new(Role::Heading);
+    heading.set_label("Title");
+    heading.set_level(4);
+    tree.nodes[0].1.push_child(NodeId(1));
+    tree.nodes.push((NodeId(1), heading));
+    let providers = Providers::default();
+    subclass.publish(Some((tree.clone(), &providers)));
+    let root: IRawElementProviderFragment = subclass.0.context.root().unwrap().cast().unwrap();
+    // SAFETY: the window and both providers stay live throughout the queries.
+    unsafe {
+        let heading: IRawElementProviderSimple = root
+            .Navigate(NavigateDirection_FirstChild)
+            .unwrap()
+            .cast()
+            .unwrap();
+        let property = |id| i32::try_from(&heading.GetPropertyValue(id).unwrap()).unwrap();
+        assert_eq!(property(UIA_ControlTypePropertyId), UIA_TextControlTypeId.0);
+        assert_eq!(property(UIA_HeadingLevelPropertyId), HeadingLevel4.0);
+        tree.nodes[1].1.set_level(2);
+        subclass.publish(Some((tree, &providers)));
+        assert_eq!(property(UIA_HeadingLevelPropertyId), HeadingLevel2.0);
+        DestroyWindow(hwnd).unwrap();
+    }
+}
+
 struct Probe {
     root: IRawElementProviderFragmentRoot,
     window: IRawElementProviderFragment,

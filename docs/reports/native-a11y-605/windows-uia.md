@@ -21,8 +21,10 @@ window. The existing `WgpuApp` event loop and AppKit owner are unchanged.
   Forward resize, scale, focus, modifier and keyboard events to `window_event`.
 - Project the walk's post-scroll layout after filtering by visible frames.
   A visible child of an omitted wrapper moves to its nearest retained
-  ancestor. View, Card and ScrollArea map to groups. Text maps to Label,
-  with the value supplying the UIA name. An optional status Text is a
+  ancestor. View, Card and ScrollArea map to groups. Ordinary Text maps to
+  Label, with the value supplying the UIA name. Heading variants map to
+  AccessKit Heading and expose the UIA text control type, name and heading
+  level independently of their font size. An optional status Text is a
   polite live region. Only enabled built-in buttons with current local
   handlers, keyboard routes and matching hits get Focus and Invoke.
   The built-in Progress leaf maps to a named, nonfocusable ProgressBar.

@@ -529,16 +529,17 @@ jobs:
           key: ${{ runner.os }}-cargo-windows-uia-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-windows-uia-
-      - name: Test HWND teardown, structure changes and retained UIA providers
+      - name: Test HWND teardown, structure changes, heading levels, progress and retained UIA providers
         shell: bash
         run: |
           set -euo pipefail
           # The UIA fixture needs WgpuApp even when Slug and defaults are off.
           cargo check --locked -p mikui-wgpu --no-default-features --features windows-accessibility --example windows_uia
           # A missing libtest filter succeeds, and portable owner tests run
-          # even without the feature. Require all six native cases to pass.
+          # even without the feature. Require all seven native cases to pass.
           cargo test --locked -p mikui-wgpu --features windows-accessibility --lib -- \
             --exact --test-threads=1 --color never \
+            app::windows_accessibility::subclass::tests::heading_reports_text_control_type_and_outline_level \
             app::windows_accessibility::subclass::tests::retained_fragments_reject_queries_during_and_after_native_destruction \
             app::windows_accessibility::subclass::tests::rebinding_invalidates_the_parent_even_without_focus \
             app::windows_accessibility::subclass::tests::replacing_an_unfocused_button_retires_only_the_old_provider \
@@ -546,8 +547,8 @@ jobs:
             app::windows_accessibility::subclass::tests::resolved_invoke_and_focus_cannot_enter_the_retried_providers_inbox \
             app::windows_accessibility::subclass::tests::retained_progress_exposes_only_the_current_read_only_range \
             | tee windows-uia.log
-          if ! grep -Fq 'test result: ok. 6 passed; 0 failed; 0 ignored;' windows-uia.log; then
-            echo "::error::Expected all six native Windows UIA regressions to pass."
+          if ! grep -Fq 'test result: ok. 7 passed; 0 failed; 0 ignored;' windows-uia.log; then
+            echo "::error::Expected all seven native Windows UIA regressions to pass."
             exit 1
           fi
 

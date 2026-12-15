@@ -145,3 +145,57 @@ body {
     @apply h-10 w-10;
   }
 }
+
+#typography-preview {
+  overflow-wrap: anywhere;
+}
+
+#typography-preview h1 {
+  text-wrap: balance;
+  font-weight: 800;
+}
+
+#typography-preview > div > p:not(.text-sm, .text-lg, .leading-none) {
+  line-height: 1.75rem;
+}
+
+#typography-preview blockquote {
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 1.5rem;
+}
+
+#typography-preview ul {
+  list-style: disc;
+  margin-inline-start: 1.5rem;
+}
+
+#typography-preview li + li {
+  margin-top: .5rem;
+}
+
+#typography-preview code {
+  background: var(--muted);
+  padding: .2rem .3rem;
+  border-radius: .25rem;
+  font-family: var(--font-mono, monospace);
+}
+
+#typography-preview small {
+  font-size: .875rem;
+  line-height: 1;
+}
+
+#typography-preview :is(td, th) {
+  border: 1px solid var(--border);
+  padding: .5rem 1rem;
+  white-space: normal;
+  text-align: start;
+}
+
+#typography-preview th {
+  font-weight: 700;
+}
+
+#typography-preview tbody tr:nth-child(even) {
+  background: var(--muted);
+}

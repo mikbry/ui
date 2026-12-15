@@ -865,6 +865,7 @@ pub fn mikui_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("TEXT_HEADING_1", TextVariant::Heading1.to_ffi())?;
     m.add("TEXT_HEADING_2", TextVariant::Heading2.to_ffi())?;
     m.add("TEXT_HEADING_3", TextVariant::Heading3.to_ffi())?;
+    m.add("TEXT_HEADING_4", TextVariant::Heading4.to_ffi())?;
     m.add("TEXT_CAPTION", TextVariant::Caption.to_ffi())?;
     m.add("TEXT_LABEL", TextVariant::Label.to_ffi())?;
     m.add("TEXT_CODE", TextVariant::Code.to_ffi())?;

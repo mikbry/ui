@@ -1,42 +1,16 @@
 //! The demo owns NSApplication startup and a bounded main-thread event pump.
 use mikui_native::appkit::AppKitWindow;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::CStr;
 
-pub(super) type Id = *mut c_void;
-pub(super) type Sel = *const c_void;
-#[cfg(target_arch = "aarch64")]
-pub(super) type Bool = bool;
-#[cfg(target_arch = "x86_64")]
-pub(super) type Bool = i8;
+pub(super) use super::ax::class;
+use super::ax::{objc_msgSend, sel_registerName, send0, send1, Bool, Id, Sel};
 
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     static NSDefaultRunLoopMode: Id;
 }
-#[link(name = "objc")]
-extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
-    fn objc_msgSend();
-    pub(super) fn sel_registerName(name: *const c_char) -> Sel;
-}
 extern "C" {
     fn pthread_main_np() -> i32;
-}
-
-pub(super) unsafe fn class(name: &CStr) -> Id {
-    objc_getClass(name.as_ptr())
-}
-
-// Fixed ABI shims shared by the host and its in-process AX smoke.
-pub(super) unsafe fn send0<R>(object: Id, selector: &CStr) -> R {
-    let send: unsafe extern "C" fn(Id, Sel) -> R = std::mem::transmute(objc_msgSend as *const ());
-    send(object, sel_registerName(selector.as_ptr()))
-}
-
-pub(super) unsafe fn send1<A, R>(object: Id, selector: &CStr, value: A) -> R {
-    let send: unsafe extern "C" fn(Id, Sel, A) -> R =
-        std::mem::transmute(objc_msgSend as *const ());
-    send(object, sel_registerName(selector.as_ptr()), value)
 }
 
 #[repr(C)]
@@ -189,37 +163,6 @@ impl Application {
             }
             send0::<()>(self.0, c"updateWindows");
         }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Frame {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-pub(super) unsafe fn frame(object: Id) -> Frame {
-    #[cfg(target_arch = "aarch64")]
-    {
-        send0(object, c"accessibilityFrame")
-    }
-    #[cfg(target_arch = "x86_64")]
-    {
-        extern "C" {
-            fn objc_msgSend_stret();
-        }
-        let send: unsafe extern "C" fn(*mut Frame, Id, Sel) =
-            std::mem::transmute(objc_msgSend_stret as *const ());
-        let mut frame = Frame::default();
-        send(
-            &mut frame,
-            object,
-            sel_registerName(c"accessibilityFrame".as_ptr()),
-        );
-        frame
     }
 }
 

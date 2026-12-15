@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod appkit;
 #[cfg(not(target_arch = "wasm32"))]
 mod catalogue;
 #[cfg(not(target_arch = "wasm32"))]
@@ -190,6 +192,13 @@ mod desktop {
                 ),
                 0,
             )?;
+            fonts.register_sfnt_face(
+                Arc::from(
+                    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Italic.ttf")
+                        .as_slice(),
+                ),
+                0,
+            )?;
             app.with_slug_font_weights(fonts, regular, Some(bold), Some(medium))?
         };
         Ok(app.into_app().with_window_title("Mik/ui Components"))
@@ -260,6 +269,14 @@ mod desktop {
             }
             println!("Component preview ready: {}", entry.id);
             return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        if mode == Mode::Window {
+            if let Some(smoke) =
+                crate::appkit::selection(std::env::var("MIKUI_APPKIT").ok().as_deref())
+            {
+                return crate::appkit::run(entry, smoke);
+            }
         }
         let event_loop = EventLoop::<Event>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();

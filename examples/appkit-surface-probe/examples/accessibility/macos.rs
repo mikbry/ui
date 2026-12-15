@@ -1,3 +1,5 @@
+#[path = "ax.rs"]
+mod ax;
 #[path = "native.rs"]
 mod native;
 #[path = "smoke.rs"]

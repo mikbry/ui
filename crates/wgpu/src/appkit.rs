@@ -378,18 +378,15 @@ impl<'window> AppKitTextWindow<'window> {
         width: f32,
     ) -> Option<AppKitTextCaret> {
         let style = WgpuTheme::default().input_for_viewport(true, width);
-        let rect = hits
-            .iter()
-            .find(|hit| hit.node == node)?
-            .rect
-            .inset(style.padding);
-        let offsets = glyph_offsets(&self.text, edit.text(), FontId::BITMAP, &style.text_style);
-        let x = offsets[edit.text()[..edit.caret()].chars().count()].min(rect.size.width);
-        let points = |v: f32| v as f64 * self.zoom;
-        Some(AppKitTextCaret {
-            position: [points(rect.origin.x + x), points(rect.origin.y)],
-            size: [self.zoom, points(rect.size.height.max(1.0))],
-        })
+        let rect = hits.iter().find(|hit| hit.node == node)?.rect;
+        Some(text_caret(
+            rect,
+            &style,
+            &self.text,
+            FontId::BITMAP,
+            edit,
+            self.zoom,
+        ))
     }
 
     /// Foreground fixture. Fail one acquisition after layout and surface
@@ -522,11 +519,29 @@ fn tab_target(mut fields: impl Iterator<Item = NodeId>, current: Option<NodeId>)
     Some(fields.next().unwrap_or(first))
 }
 
-fn input_error(error: AppKitTextInputError) -> MikuiError {
+pub(crate) fn text_caret(
+    rect: crate::Rect,
+    style: &crate::theme::InputStyle,
+    text: &dyn mikui_text::TextSystem,
+    font: FontId,
+    edit: &TextEditState,
+    zoom: f64,
+) -> AppKitTextCaret {
+    let rect = rect.inset(style.padding);
+    let offsets = glyph_offsets(text, edit.text(), font, &style.text_style);
+    let x = offsets[edit.text()[..edit.caret()].chars().count()].min(rect.size.width);
+    let points = |v: f32| v as f64 * zoom;
+    AppKitTextCaret {
+        position: [points(rect.origin.x + x), points(rect.origin.y)],
+        size: [zoom, points(rect.size.height.max(1.0))],
+    }
+}
+
+pub(crate) fn input_error(error: AppKitTextInputError) -> MikuiError {
     MikuiError::generic(format!("AppKit text input: {error:?}"))
 }
 
-fn field(tree: &AppTree, node: NodeId) -> Option<TextEditState> {
+pub(crate) fn field(tree: &AppTree, node: NodeId) -> Option<TextEditState> {
     match &tree.get(node)?.kind {
         NodeKind::TextField(field) if !field.disabled => Some(TextEditState::from_parts(
             &field.value,
@@ -537,14 +552,14 @@ fn field(tree: &AppTree, node: NodeId) -> Option<TextEditState> {
     }
 }
 
-fn selection(edit: &TextEditState) -> Range<usize> {
+pub(crate) fn selection(edit: &TextEditState) -> Range<usize> {
     edit.selection()
         .map_or(edit.caret()..edit.caret(), |(a, b)| a..b)
 }
 
 // The native state already includes the replacement. Select that exact run
 // before applying it as a preview, leaving the committed tree untouched.
-fn visible_edit(state: &AppKitTextState) -> TextEditState {
+pub(crate) fn visible_edit(state: &AppKitTextState) -> TextEditState {
     if let Some(mark) = &state.marked {
         let mut edit = TextEditState::from_parts(&state.text, mark.end, Some(mark.start));
         edit.set_composing_with_cursor_range(

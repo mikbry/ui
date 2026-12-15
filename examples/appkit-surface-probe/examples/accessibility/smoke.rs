@@ -2,55 +2,17 @@
 mod menubar;
 #[path = "text_field.rs"]
 mod text_field;
+#[path = "smoke/typography.rs"]
+mod typography;
 
-use super::native::{frame, sel_registerName, send0, send1, Application, Bool, Frame, Id, Pool};
+use super::ax::{children, frame, press, sel_registerName, send0, send1, text, Bool, Id, Retained};
+use super::native::{Application, Pool};
 use super::{tree, Surface};
 use mikui_native::appkit::{AccessibilityAttachment, AppKitWindow};
 use mikui_runtime::NodeId;
 use mikui_wgpu::app::AppKitAccessibility;
 use std::cell::Cell;
-use std::ffi::{c_char, CStr};
 use std::time::{Duration, Instant};
-
-unsafe fn children(element: Id) -> Vec<Id> {
-    let array: Id = send0(element, c"accessibilityChildren");
-    (0..send0::<usize>(array, c"count"))
-        .map(|index| send1(array, c"objectAtIndex:", index))
-        .collect()
-}
-
-unsafe fn text(element: Id, selector: &CStr) -> String {
-    let value: Id = send0(element, selector);
-    assert!(!value.is_null(), "missing value for {selector:?}");
-    let bytes: *const c_char = send0(value, c"UTF8String");
-    CStr::from_ptr(bytes).to_str().unwrap().to_owned()
-}
-
-fn press(button: Id) -> bool {
-    unsafe { send0::<Bool>(button, c"accessibilityPerformPress") != Bool::from(false) }
-}
-
-struct Retained(Id);
-impl Retained {
-    unsafe fn new(element: Id) -> Self {
-        Self(send0(element, c"retain"))
-    }
-
-    fn assert_detached(&self) {
-        assert!(!press(self.0));
-        assert!(unsafe { send0::<Id>(self.0, c"accessibilityParent") }.is_null());
-        assert_eq!(unsafe { frame(self.0) }, Frame::default());
-        assert_eq!(
-            unsafe { send0::<Bool>(self.0, c"isAccessibilityFocused") },
-            Bool::from(false)
-        );
-    }
-}
-impl Drop for Retained {
-    fn drop(&mut self) {
-        unsafe { send0::<()>(self.0, c"release") };
-    }
-}
 
 pub(super) fn exercise(
     application: &Application,
@@ -104,13 +66,24 @@ pub(super) fn exercise(
     assert!(press(button.0));
     assert!(!press(button.0));
     assert!(window.take_redraw_request());
-    let result = owner.redraw(|app| {
-        assert!(
-            unsafe { children(view) }.is_empty(),
-            "AX publication preceded presentation"
-        );
-        surface.present(app)
-    });
+    let mut input_delivered = false;
+    let result = owner.redraw_with_input(
+        |_| {
+            // Coalesced input sees the action exactly once, with the old
+            // publication already retired and the new one still pending.
+            assert_eq!(count.get(), 1);
+            assert!(unsafe { children(view) }.is_empty());
+            input_delivered = true;
+        },
+        |app| {
+            assert!(
+                unsafe { children(view) }.is_empty(),
+                "AX publication preceded presentation"
+            );
+            surface.present(app)
+        },
+    );
+    assert!(input_delivered);
     assert!(result.action_applied && result.presented && result.published);
     assert_eq!(count.get(), 1);
     assert_eq!(unsafe { children(roots[0]) }[1], button.0);
@@ -163,6 +136,7 @@ pub(super) fn exercise(
     let new_root = unsafe { children(view) }[0];
     let newest = unsafe { Retained::new(children(new_root)[1]) };
     assert_ne!(newest.0, new_button.0);
+    typography::exercise(view, owner, surface);
     let trigger = scrolled_navigation(view, owner, surface);
     let checkbox = checkboxes(application, window, owner, surface);
     assert_eq!(unsafe { children(children(view)[1])[0] }, trigger.0);

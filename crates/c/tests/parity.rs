@@ -32,6 +32,26 @@ use mikui_runtime::{
     ButtonVariant, ImageFit, ImageFormat, ImageSource, TextVariant, TextureHandle,
 };
 
+#[test]
+fn text_variant_codes_match_the_published_abi() {
+    for (code, (constant, variant)) in [
+        (MIKUI_TEXT_BODY, TextVariant::Body),
+        (MIKUI_TEXT_HEADING_1, TextVariant::Heading1),
+        (MIKUI_TEXT_HEADING_2, TextVariant::Heading2),
+        (MIKUI_TEXT_HEADING_3, TextVariant::Heading3),
+        (MIKUI_TEXT_CAPTION, TextVariant::Caption),
+        (MIKUI_TEXT_LABEL, TextVariant::Label),
+        (MIKUI_TEXT_CODE, TextVariant::Code),
+        (MIKUI_TEXT_HEADING_4, TextVariant::Heading4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(constant, code as i32);
+        assert_eq!(TextVariant::from_ffi(constant).unwrap(), variant);
+    }
+}
+
 /// Build the canonical reference tree directly through the runtime API.
 /// This is what every binding should produce when the same logical
 /// construction is mirrored through its public surface.

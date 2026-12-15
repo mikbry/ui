@@ -143,6 +143,8 @@ extern const int MIKUI_TEXT_LABEL;
 
 extern const int MIKUI_TEXT_CODE;
 
+extern const int MIKUI_TEXT_HEADING_4;
+
 extern const int MIKUI_IMAGE_FIT_CONTAIN;
 
 extern const int MIKUI_IMAGE_FIT_COVER;
