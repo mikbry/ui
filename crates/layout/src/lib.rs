@@ -2974,4 +2974,26 @@ mod tests {
         assert_eq!(result.get(row).unwrap().size.height, 36.0);
         assert_eq!(result.get(group).unwrap().size.height, 39.0 + 36.0 + 39.0);
     }
+
+    #[test]
+    fn input_group_text_addon_runs_into_its_action_with_twelve_pixels() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        tree.push_text_field(row, "", "domain", "", false, false, None)
+            .unwrap();
+        let text = tree
+            .push_text(row, ".dev", TextVariant::Body, "text-sm")
+            .unwrap();
+        let action = tree
+            .push_button(row, "Check", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        let result = compute_layout(&tree, Size::new(300.0, 200.0), &FakeMeasure::new());
+        let (text, action) = (result.get(text).unwrap(), result.get(action).unwrap());
+        assert!((action.origin.x - (text.origin.x + text.size.width + 12.0)).abs() < 0.01);
+    }
 }

@@ -77,9 +77,25 @@ pub(super) fn layout(
     });
     // Gaps belong *within* an add-on. The inset at its boundary with
     // the editor is part of the editor's clickable, scrollable box.
+    // A text add-on runs straight into its action with the add-on's own
+    // 12px padding, matching the DOM's `p:has(+ button)` rule.
+    let text_then_action = |i: usize| {
+        i > 0
+            && matches!(
+                tree.get(children[i - 1].0).map(|n| &n.kind),
+                Some(NodeKind::Text(_))
+            )
+            && matches!(
+                tree.get(children[i].0).map(|n| &n.kind),
+                Some(NodeKind::Button(_))
+            )
+    };
+    let joined: Vec<bool> = (0..children.len()).map(text_then_action).collect();
     let gap = |i: usize| {
         if i == 0 || editor == Some(i) || editor == Some(i - 1) {
             0.0
+        } else if joined[i] {
+            12.0
         } else {
             8.0
         }

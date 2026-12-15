@@ -776,6 +776,9 @@
   :where(.input-group:has(input) > .input-group-start) { padding-top: 0.625rem; }
   :where(.input-group:has(input) > .input-group-end) { padding-bottom: 0.625rem; }
   :where(.input-group-row > :is(p,button) + :is(p,button)) { margin-inline-start: 0.5rem; }
+  /* A text add-on runs straight into its action: its own padding is the gap. */
+  :where(.input-group-row > p:has(+ button)) { padding-inline-end: 0.75rem; }
+  :where(.input-group-row > p + button) { margin-inline-start: 0; }
   :where(.input-group-row > p:first-child) { padding-inline-start: 0.75rem; }
   :where(.input-group-row > p:last-child) { padding-inline-end: 0.75rem; }
   :where(.input-group-row > :first-child:has(~ button ~ [data-slot="input-group-control"]),
@@ -1497,7 +1500,7 @@
   justify-content: center;
   flex: none;
   height: 1.5rem;
-  padding: 0.5rem;
+  padding: 0 0.5rem;
   border-radius: calc(var(--radius, 10px) - 5px);
   font: inherit;
   white-space: nowrap;
