@@ -20,6 +20,12 @@ impl ProgressState {
         Self { value, max }
     }
 
+    /// Decode the same normalized range for paint and accessibility.
+    pub fn from_props(props: &serde_json::Value) -> Self {
+        let number = |key: &str| props[key].as_f64().map(|n| n as f32);
+        Self::new(number("value"), number("max").unwrap_or(100.0))
+    }
+
     pub fn value(self) -> Option<f32> {
         self.value
     }
@@ -38,6 +44,12 @@ impl ProgressState {
             None => "In progress".into(),
         }
     }
+}
+
+/// Preserve the supplied label verbatim unless it has no visible text.
+pub fn progress_name(name: Option<&str>) -> &str {
+    name.filter(|name| !name.trim().is_empty())
+        .unwrap_or("Progress")
 }
 
 #[cfg(test)]

@@ -136,6 +136,46 @@ mod slider_chrome_tests;
 #[path = "macos_ime.rs"]
 mod macos_ime;
 
+// All native hosts publish the same live component state. A retained props
+// update can leave the lowering-time role and status missing or out of date.
+#[cfg(any(
+    all(target_os = "macos", feature = "appkit-accessibility"),
+    all(target_os = "windows", feature = "windows-accessibility"),
+    all(target_os = "linux", feature = "linux-accessibility"),
+    all(test, not(target_arch = "wasm32"))
+))]
+fn native_accessibility_tree(
+    tree: &mikui_runtime::AppTree,
+    walk: &WalkSnapshot,
+    root: NodeId,
+) -> mikui_a11y::AccessTree {
+    use mikui_a11y::{compute_accessibility_subtree_with, ReadOnlyRange};
+    use mikui_core::{components::progress, headless::progress_name};
+    use mikui_runtime::{AccessRole, AccessSemantics};
+
+    compute_accessibility_subtree_with(tree, &walk.layout, root, |node, semantics| {
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            return None;
+        };
+        if type_name != "progress" || !props.is_object() || !node.children.is_empty() {
+            return None;
+        }
+        let state = progress::model(props);
+        *semantics = AccessSemantics {
+            role: AccessRole::ProgressBar,
+            name: Some(progress_name(semantics.name.as_deref()).into()),
+            description: Some(state.status()),
+            disabled: semantics.disabled,
+            ..Default::default()
+        };
+        Some(ReadOnlyRange {
+            min: 0.0,
+            max: state.max(),
+            value: state.value(),
+        })
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 struct TextFieldPreedit {
     node: NodeId,
@@ -9615,14 +9655,14 @@ mod tests {
     #[test]
     fn filtered_field_relations_project_only_surviving_nodes() {
         use mikui_a11y::{
-            compute_accessibility_tree,
             native::{HostActions, NativeProjection},
+            ReadOnlyRange,
         };
         use mikui_core::components::{
-            Checkbox, Field, FieldControl, FieldGroup, FieldSet, Mikui, RadioGroup, Select,
-            TextField, Textarea,
+            Checkbox, Field, FieldControl, FieldGroup, FieldSet, Mikui, Progress, RadioGroup,
+            Select, TextField, Textarea,
         };
-        use mikui_runtime::{FieldSlot, NodeKind};
+        use mikui_runtime::{AccessRole, FieldSlot, NodeKind};
 
         for control in [
             FieldControl::from(TextField::new("")),
@@ -9635,6 +9675,7 @@ mod tests {
                 .description("Help")
                 .errors(["Required"]);
             let core = Mikui::new()
+                .child(Progress::new("Upload").value(3.0).max(8.0))
                 .child(FieldSet::new("Profile", FieldGroup::new().child(field)).disabled(true));
             let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
                 core,
@@ -9658,16 +9699,31 @@ mod tests {
             if matches!(tree.get(id).unwrap().kind, NodeKind::TextField(_)) {
                 assert!(tree.set_text_field_state(id, "changed", 0, None, "", false));
             }
-            let mut access = compute_accessibility_tree(tree, &frame.layout);
+            let mut access = super::native_accessibility_tree(tree, &frame, tree.root());
             let mut projection = NativeProjection::default();
             let refs = access.field_relations(id).unwrap().clone();
             assert_eq!(refs.described_by.len(), 2);
-            let mut subset = compute_accessibility_tree(tree, &frame.layout);
+            let mut subset = super::native_accessibility_tree(tree, &frame, tree.root());
             subset.retain(|n| Some(n.id) != refs.labelled_by && n.id != refs.described_by[0]);
             let native = projection
                 .update(&subset, "Profile", None, |_| HostActions::default())
                 .unwrap();
             let owner = native.iter().find(|n| n.source == Some(id)).unwrap();
+            let upload = native
+                .iter()
+                .find(|n| n.role == AccessRole::ProgressBar)
+                .unwrap();
+            assert!(!upload.focusable && upload.actions.is_empty());
+            let progress_id = upload.id;
+            assert_eq!(
+                native.range(progress_id),
+                Some(ReadOnlyRange {
+                    min: 0.0,
+                    max: 8.0,
+                    value: Some(3.0)
+                })
+            );
+            assert!(native.range(owner.id).is_none());
             let remaining = native.field_relations(owner.id).unwrap();
             assert!(remaining.invalid && remaining.labelled_by.is_none());
             assert_eq!(remaining.described_by.len(), 1);
@@ -9676,7 +9732,7 @@ mod tests {
                 Some(refs.described_by[1])
             );
 
-            // Mirror the Windows host's supported nodes and visible-frame filter.
+            // Drop both the control and the progress bar, retaining the group.
             access.retain(|n| {
                 frame.frames.get(n.id).is_ok()
                     && tree.get(n.id).is_some_and(|node| {
@@ -9694,6 +9750,7 @@ mod tests {
             let native = projection
                 .update(&access, "Profile", None, |_| HostActions::default())
                 .unwrap();
+            assert!(native.range(progress_id).is_none());
             let group = native
                 .iter()
                 .find(|n| n.source.is_some() && n.name.as_deref() == Some("Profile"))
