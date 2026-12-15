@@ -200,8 +200,10 @@ fn collect_leaves<'a>(
                 aspect_ratio: None,
                 button_group: None,
             }) => {
-                // Field containers add spacing after their children.
+                // Field containers add spacing after their children, and inline
+                // add-ons depend on sibling order, not just leaf data.
                 tree.field_slot(node.id).is_none()
+                    && !mikui_core::components::input_group::is_group(node)
                     && view_depth < MAX_VIEW_DEPTH
                     && collect_leaves(
                         tree,

@@ -261,3 +261,155 @@ fn retained_menu_and_command_highlights_patch_only_the_changed_rows() {
         assert!(!update.contains("stationary") && !update.contains("\x1b[2J"));
     }
 }
+
+#[test]
+fn input_group_keeps_selection_spans_and_tabs_across_enabled_controls() {
+    use crossterm::style::Attribute;
+    use mikui_core::components::{InputGroup, InputGroupAlign::*, Textarea};
+
+    let calls = Rc::new(Cell::new(0));
+    let presses = calls.clone();
+    let mut app = retained_app()
+        .unwrap()
+        .child(
+            InputGroup::new(TextField::new("aé"))
+                .addon(InlineStart, "@")
+                .addon(InlineEnd, ".dev")
+                .action(
+                    InlineEnd,
+                    Button::new("Skip").disabled(true).on_press(|| panic!()),
+                )
+                .action(
+                    InlineEnd,
+                    Button::new("Check").on_press(move || presses.set(presses.get() + 1)),
+                ),
+        )
+        .child(
+            InputGroup::textarea(Textarea::new("").placeholder("Message"))
+                .addon(BlockStart, "Draft")
+                .addon(BlockEnd, "Plain text"),
+        )
+        .child(InputGroup::new(TextField::new("locked")).disabled(true));
+    app.handle_resize((80, 24));
+    assert_eq!(app.selectables.len(), 5);
+    app.handle_enter();
+    app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+    let rows = frame(&app, (80, 24)).rows;
+    assert_eq!(rows[2][1].content(), "@");
+    assert_eq!(rows[2][3].content(), "é");
+    assert!(rows[2][3].style().attributes.has(Attribute::Reverse));
+    assert_eq!(rows[2].last().unwrap().content(), ".dev");
+    assert!(app.tab_input_group(false));
+    assert!(!app.editing);
+    assert_eq!(app.app.selected_index(), 2);
+    app.handle_enter();
+    assert_eq!(calls.get(), 1);
+    assert!(app.tab_input_group(false));
+    app.handle_enter();
+    app.apply_textarea_editing_key(KeyCode::Char('A'));
+    app.apply_textarea_editing_key(KeyCode::Enter);
+    app.apply_textarea_editing_key(KeyCode::Char('B'));
+    assert_eq!(app.selectables[3].label(), "A\nB");
+    assert!(app.tab_input_group(false));
+    assert_eq!(app.app.selected_index(), 0);
+    assert!(app.tab_input_group(true));
+    assert_eq!(app.app.selected_index(), 3);
+    let mut output = RetainedPresenter::new(Sink::default());
+    app.render_retained(&mut output, (80, 24)).unwrap();
+    assert_eq!(app.render_retained(&mut output, (80, 24)).unwrap(), 0);
+}
+
+#[test]
+fn input_group_scrolls_by_cells_and_preserves_selection_and_value() {
+    use crossterm::style::Attribute;
+    use mikui_core::components::{InputGroup, InputGroupAlign::*};
+
+    let value = "abcdefghijklmnopqrstuv界e\u{301}👩‍💻";
+    let mut app = retained_app().unwrap().child(
+        InputGroup::new(TextField::new(value).invalid(true))
+            .addon(InlineStart, "界")
+            .addon(InlineEnd, ".dev")
+            .action(InlineEnd, Button::new("Check").on_press(|| {})),
+    );
+    let size = (20, 12);
+    app.handle_resize(size);
+    app.handle_enter();
+    let check = |app: &Mikui, expected: &str, selected: Option<&str>| {
+        let rows = frame(app, size).rows;
+        let row = &rows[2];
+        let text: String = row.iter().map(|s| s.content().as_str()).collect();
+        assert_eq!(text, expected);
+        assert!(column_width(&text) < usize::from(size.0));
+        assert_eq!(
+            row.iter()
+                .find(|s| s.style().attributes.has(Attribute::Reverse))
+                .map(|s| s.content().as_str()),
+            selected
+        );
+        assert!(rows[3].iter().any(|span| span.content().contains("Check")));
+    };
+    check(&app, "    界[界e\u{301}👩‍💻█]*.dev", None);
+    app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Home, KeyModifiers::SHIFT));
+    check(&app, "    界[█abcde]*.dev", Some("abcde"));
+    app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+    app.apply_text_field_editing_key(KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT));
+    check(&app, "    界[界e\u{301}👩‍💻█]*.dev", Some("界e\u{301}👩‍💻"));
+    app.apply_text_field_editing_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+    check(&app, "    界[X█]*.dev", None);
+    assert_eq!(app.selectables[0].label(), "X");
+}
+
+#[test]
+fn input_group_textarea_scrolls_vertically_and_horizontally() {
+    use mikui_core::components::{InputGroup, InputGroupAlign::*, Textarea};
+    let mut app = retained_app().unwrap().child(
+        InputGroup::textarea(Textarea::new("hidden\n0123456789\nabcdefghijk界").rows(2))
+            .addon(InlineStart, "@")
+            .addon(InlineEnd, "!"),
+    );
+    let size = (16, 12);
+    app.handle_resize(size);
+    app.handle_enter();
+    let lines = |app: &Mikui| {
+        frame(app, size).rows[2..4]
+            .iter()
+            .map(|row| row.iter().map(|s| s.content().as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&app), ["    @| 0123456!", "    | fghijk界█"]);
+    app.apply_textarea_editing_key(KeyCode::Up);
+    assert_eq!(lines(&app), ["    @| hidden!", "    | 23456789█"]);
+}
+
+#[test]
+fn input_group_budgets_for_its_pane_and_keeps_standalone_projection() {
+    use mikui_core::components::{InputGroup, InputGroupAlign::*};
+    let value = "abcdefghijklmnopqrstuvwxyz";
+    let mut app = retained_app()
+        .unwrap()
+        .child(
+            InputGroup::new(TextField::new(value))
+                .addon(InlineStart, "@")
+                .addon(InlineEnd, ".dev"),
+        )
+        .child(TextField::new(value));
+    app.handle_resize((80, 12));
+    let mut spans = Vec::new();
+    app.render_resize_pane(app.layout.first(), 14, &mut spans)
+        .unwrap();
+    let text = |spans: &[StyledContent<String>]| {
+        spans
+            .iter()
+            .map(|s| s.content().as_str())
+            .collect::<String>()
+    };
+    assert_eq!(text(&spans), "  @[abcde].dev");
+    app.handle_enter();
+    spans.clear();
+    app.render_resize_pane(app.layout.first(), 14, &mut spans)
+        .unwrap();
+    assert_eq!(text(&spans), "  @[wxyz█].dev");
+    let rows = frame(&app, (14, 12)).rows;
+    assert_eq!(text(&rows[2]), "    @[z█].dev");
+    assert_eq!(text(&rows[3]), format!("    [{value}]"));
+}

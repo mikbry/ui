@@ -331,6 +331,46 @@ pub(crate) fn render_ordinary_child(
     })
 }
 
+/// Keep the native editor and buttons (including their listeners and tab
+/// order). Only plain add-ons forward clicks. Suppress the default mouse
+/// down blur so an already focused editor keeps its selection/composition.
+fn wire_input_group(group: &Element) -> Result<(), JsValue> {
+    group.set_attribute("role", "group")?;
+    group.set_attribute("data-slot", "input-group")?;
+    let Some(editor) = group.query_selector(":scope > div > :is(input, textarea)")? else {
+        return Ok(());
+    };
+    editor.set_attribute("data-slot", "input-group-control")?;
+    let editor = editor.dyn_into::<web_sys::HtmlElement>()?;
+    let addons = group.query_selector_all(":scope > p, :scope > div > p")?;
+    for i in 0..addons.length() {
+        let Some(addon) = addons.get(i) else { continue };
+        let addon = addon.dyn_into::<Element>()?;
+        let inline = addon.parent_element().as_ref() != Some(group);
+        let before = addon.compare_document_position(&editor)
+            & web_sys::Node::DOCUMENT_POSITION_FOLLOWING
+            != 0;
+        let align = match (inline, before) {
+            (true, true) => "inline-start",
+            (true, false) => "inline-end",
+            (false, true) => "block-start",
+            (false, false) => "block-end",
+        };
+        addon.set_attribute("data-slot", "input-group-addon")?;
+        addon.set_attribute("data-align", align)?;
+        let down = Closure::wrap(
+            Box::new(|event: web_sys::Event| event.prevent_default()) as Box<dyn Fn(_)>
+        );
+        windowed::listen_for_element(&addon, &addon, "mousedown", false, down)?;
+        let target = editor.clone();
+        let click = Closure::wrap(Box::new(move |_: web_sys::Event| {
+            let _ = target.focus();
+        }) as Box<dyn Fn(_)>);
+        windowed::listen_for_element(&addon, &addon, "click", false, click)?;
+    }
+    Ok(())
+}
+
 fn render_node(
     tree: &AppTree,
     id: NodeId,
@@ -891,6 +931,9 @@ fn render_node(
     }
     if let Some(slot) = tree.field_slot(node.id) {
         apply_field_part(&element, slot)?;
+    }
+    if mikui_core::components::input_group::is_group(node) {
+        wire_input_group(&element)?;
     }
     if let Some(slot) = node.class.conversation() {
         conversation::attributes(&element, slot)?;

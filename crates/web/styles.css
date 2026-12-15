@@ -786,6 +786,52 @@
     pointer-events: auto;
   }
 
+  /* The input group owns the chrome. Only its editor can light the ring.
+     The action buttons retain their own focus treatment. */
+  :where(.input-group) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    min-width: 0;
+    border: 1px solid var(--input, oklch(0.922 0 0));
+    border-radius: var(--radius-md, 8px);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+  }
+  :where(.input-group > div) {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 0.5rem;
+  }
+  :where([data-slot="input-group-addon"]) {
+    margin: 0;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 0.875rem;
+    user-select: none;
+    cursor: text;
+  }
+  :where([data-slot="input-group-control"]) {
+    min-width: 0;
+    flex: 1;
+    resize: none;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding-inline: 0.25rem;
+  }
+  :where(.input-group:has([data-slot="input-group-control"]:focus-visible)) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+  :where(.input-group:has([aria-invalid="true"])) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+  }
+  :where(.input-group:has([data-slot="input-group-control"]:disabled) [data-slot="input-group-addon"]) {
+    opacity: 0.5;
+  }
+
   /* `Separator` (#581): a single hairline divider, themed with the same
      `--border` token `.card`/`.scroll-area` already use above. */
   :where(.separator) {

@@ -369,6 +369,7 @@ cargo run -p components -- button
 cargo run -p components -- button-group
 cargo run -p components -- field
 cargo run -p components -- menubar
+cargo run -p components -- input-group
 cargo run -p components -- empty
 cargo run -p components -- direction
 cargo run -p components -- progress
@@ -433,6 +434,7 @@ labels. Use `--spinner` to view them on their own.
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
+cargo run -p console-showcase --bin console-showcase -- --input-group
 cargo run -p console-showcase --bin console-showcase -- --conversation
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
@@ -446,7 +448,7 @@ cargo run -p console-showcase --bin console-showcase -- --direction
 **Web Showcase** - WebAssembly in browser
 
 Choose **Components → Data Table**, **Kbd**, [**Item**](examples/web-showcase/README.md#item),
-[**Field**](examples/web-showcase/README.md#field) or [**Typography**](examples/web-showcase/README.md#typography) in the [web showcase](examples/web-showcase/README.md).
+[**Field**](examples/web-showcase/README.md#field), **Input Group** or [**Typography**](examples/web-showcase/README.md#typography) in the [web showcase](examples/web-showcase/README.md).
 
 ```bash
 cd examples/web-showcase
