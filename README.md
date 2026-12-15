@@ -375,6 +375,7 @@ cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
 cargo run -p components -- item
+cargo run -p components -- spinner
 cargo run -p components -- toast
 cargo run -p components -- --list
 cargo run -p components -- --check button
@@ -398,6 +399,8 @@ Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/
 or [**Item**](examples/shadcn-parity/README.md#item-recipe) and press Enter.
 Press Esc to return to the showcase. Each preview also has a shortcut.
 Under **Actions**, choose **Toggle** or **Toggle Group**.
+The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
+labels. Use `--spinner` to view them on their own.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
@@ -406,6 +409,7 @@ cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --toggle
 cargo run -p console-showcase --bin console-showcase -- --toggle-group
+cargo run -p console-showcase --bin console-showcase -- --spinner
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
 ```
 

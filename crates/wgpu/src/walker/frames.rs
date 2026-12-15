@@ -8,7 +8,7 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Button/Text/TextField/Checkbox and the retained
+//! This supports built-in View/Card/ScrollArea/Button/Text/TextField/Checkbox/Spinner and the retained
 //! Sidebar, Menubar and Navigation Menu with zero rotation. Other renderers may
 //! introduce scopes. They and all rotations fail closed, including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
@@ -51,6 +51,7 @@ pub struct FrameSnapshot {
     toggle_geometry: [bool; 2],
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
+    spinner_geometry: bool,
     sidebar_overlay: Option<NodeId>,
 }
 impl FrameSnapshot {
@@ -84,6 +85,7 @@ impl FrameSnapshot {
             toggle_geometry: registry.toggle_geometry,
             menubar_geometry,
             menubar_transforms: HashMap::new(),
+            spinner_geometry: registry.spinner_geometry,
             sidebar_overlay,
             nodes: HashMap::new(),
         };
@@ -153,7 +155,14 @@ impl FrameSnapshot {
             let supported_toggle = matches!(&node.kind, NodeKind::Custom {type_name,..}
                 if (type_name=="toggle_group" && self.toggle_geometry[0])
                 || (type_name=="toggle_button" && self.toggle_geometry[1] && node.children.is_empty()));
+            // The arc rotates inside a fixed square. Only the leaf box
+            // contributes a frame, independent of the current phase.
+            let supported_spinner = self.spinner_geometry
+                && node.children.is_empty()
+                && matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                    if type_name == mikui_core::components::Spinner::TYPE_NAME);
             if !panel
+                && !supported_spinner
                 && !supported_toggle
                 && !menubar
                 && !supported_navigation

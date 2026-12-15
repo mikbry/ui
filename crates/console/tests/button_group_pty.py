@@ -10,14 +10,17 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 54, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
+    # Fit the Actions and Feedback sections, but keep narrow Schedule on page two.
+    rows = 66
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
+                   "[ Toggle ]", "[ Toggle Group ]", "Loading...", "Saving changes...",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # Tab leaves the Menubar for Data Table. Pass Kbd, Item and six individual buttons.
-    os.write(session.master, down + b"\t" + down * 9)
+    # Tab leaves the Menubar for Data Table. Pass Kbd, Item, both Toggle previews and six buttons.
+    os.write(session.master, down + b"\t" + down * 11)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):
@@ -37,7 +40,7 @@ def button_group(session):
     activate(down + b"\r", [b"Send"])
     activate(down + b" ", [b"Schedule"])
 
-    session.resize(24, 54, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
+    session.resize(24, rows, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
     # Schedule shares the next page with the Combobox, which enables focus reporting.
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

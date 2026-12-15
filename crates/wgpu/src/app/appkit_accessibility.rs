@@ -587,6 +587,11 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            (_, AccessRole::Status)
+                if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
+            {
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
             (_, AccessRole::Group) if props(runtime, "toggle_group").is_some() => {
                 AccessibilityRole::Group
@@ -622,7 +627,7 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift menu bars, landmarks, checkboxes and text fields to their nearest published group.
+        // Lift controls, status labels and toggle groups to the nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
         if menu_bar
@@ -632,6 +637,7 @@ fn native_nodes(
                 AccessRole::Navigation
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
+                    | AccessRole::Status
                     | AccessRole::ToggleButton(_)
                     | AccessRole::Radio(_)
             )
@@ -1015,11 +1021,12 @@ mod tests {
 
     #[test]
     fn toggle_group_publishes_all_items_and_dispatches_a_non_tab_stop() {
-        use mikui_core::components::{ScrollArea, Toggle, ToggleGroup, ToggleGroupItem};
+        use mikui_core::components::{ScrollArea, Spinner, Toggle, ToggleGroup, ToggleGroupItem};
         let core = Mikui::new().child(
             ScrollArea::new()
                 .class("w-64 h-48")
                 .child(Toggle::new().label("Bold").pressed(true))
+                .child(Spinner::new().label("Saving changes"))
                 .child(
                     ToggleGroup::single("Alignment")
                         .item(ToggleGroupItem::new("L").pressed(true))
@@ -1033,13 +1040,16 @@ mod tests {
         )));
         let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
         let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
-        let [bold, group, left, center, right] = first.nodes.as_slice() else {
+        let [bold, status, group, left, center, right] = first.nodes.as_slice() else {
             panic!("{:?}", first.nodes)
         };
         assert_eq!(
             first.values[&bold.id],
             AccessibilityValue::ToggleButton(true)
         );
+        assert_eq!(status.name.as_deref(), Some("Saving changes"));
+        assert!(!status.focusable && !status.pressable);
+        assert!(!first.values.contains_key(&status.id));
         assert_eq!(group.name.as_deref(), Some("Alignment"));
         assert_eq!(right.parent, Some(group.id));
         assert_eq!(right.name.as_deref(), Some("Right"));
@@ -1047,11 +1057,47 @@ mod tests {
         assert!(right.focusable && right.pressable);
         let id = *app.borrow().focus_order().last().unwrap();
         assert_eq!(first.published.press_routes[&id], PressRoute::ToggleButton);
-        assert!(dispatch_action(&app, Some(Dispatch::TogglePress(id))));
+        let press = |target| {
+            first
+                .published
+                .resolve_action(&app.borrow(), target, AccessibilityAction::Press)
+        };
+        assert!(press(status.id).is_none());
+        assert!(press(center.id).is_none());
+        assert!(dispatch_action(&app, press(right.id)));
         let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
         let after = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
         assert_eq!(after.values[&left.id], AccessibilityValue::Radio(false));
         assert_eq!(after.values[&right.id], AccessibilityValue::Radio(true));
+    }
+
+    #[test]
+    fn spinner_publishes_a_passive_name_beside_a_scroll_area_editor() {
+        use mikui_core::components::{ScrollArea, Spinner, TextField};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(Spinner::new().label("Saving changes"))
+                .child(TextField::new("Jo").placeholder("Name")),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [status, editor] = frame.nodes.as_slice() else {
+            panic!("{:?}", frame.nodes)
+        };
+        assert_eq!(status.name.as_deref(), Some("Saving changes"));
+        assert_eq!(status.role, AccessibilityRole::StaticText);
+        assert!(!status.focusable && !status.pressable);
+        assert!(!frame.values.contains_key(&status.id));
+        assert!(editor.focusable && !editor.pressable);
+        assert_eq!(
+            frame.values[&editor.id],
+            AccessibilityValue::TextField("Jo".into())
+        );
     }
 
     #[test]

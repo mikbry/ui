@@ -70,6 +70,12 @@ fn main() -> std::io::Result<()> {
             "--navigation-menu" => return navigation_menu::run(),
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
             "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),
+            "--spinner" => {
+                let preview = mikui::ScrollArea::new().child(showcase_common::spinner_preview());
+                return mikui::Mikui::new()
+                    .and_then(|app| app.child(preview).run_retained())
+                    .map_err(std::io::Error::other);
+            }
             "--toast" => return toast::run(args.iter().any(|arg| arg == "--bottom-right")),
             "--toggle" => return toggles(false),
             "--toggle-group" => return toggles(true),

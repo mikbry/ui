@@ -112,6 +112,8 @@ pub enum AccessRole {
     Checkbox(AccessChecked),
     /// Non-interactive progress toward completion of a task.
     ProgressBar,
+    /// A named, passive update such as an indeterminate loading indicator.
+    Status,
     /// Pressed state of a standalone or multiple-selection toggle.
     ToggleButton(bool),
     /// Checked state of a single-selection toggle group item.
@@ -526,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn only_checkbox_roles_carry_a_value_on_the_wire() {
+    fn access_roles_preserve_unit_indices_and_wire_values() {
         use serde::de::value::{Error, U32Deserializer};
         use serde_json::json;
         use AccessRole::*;
@@ -572,10 +574,25 @@ mod tests {
                 Checkbox(state)
             );
         }
+        for state in [false, true] {
+            for (role, wire) in [
+                (ToggleButton(state), json!({"toggle_button": state})),
+                (Radio(state), json!({"radio": state})),
+            ] {
+                assert_eq!(serde_json::to_value(role).unwrap(), wire);
+                assert_eq!(serde_json::from_value::<AccessRole>(wire).unwrap(), role);
+            }
+        }
         // Checkbox occupies index 16 with a payload. New unit roles follow it.
-        let variant = U32Deserializer::<Error>::new(17);
-        assert_eq!(AccessRole::deserialize(variant).unwrap(), ProgressBar);
-        assert_eq!(serde_json::to_value(ProgressBar).unwrap(), "progress_bar");
+        for (index, role, name) in [(17, ProgressBar, "progress_bar"), (18, Status, "status")] {
+            let variant = U32Deserializer::<Error>::new(index);
+            assert_eq!(AccessRole::deserialize(variant).unwrap(), role);
+            assert_eq!(serde_json::to_value(role).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<AccessRole>(json!(name)).unwrap(),
+                role
+            );
+        }
     }
 
     #[test]
