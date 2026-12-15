@@ -66,6 +66,7 @@ pub struct AlertDialog {
     cancel_label: String,
     action_label: String,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     disabled: bool,
     on_cancel: Option<Rc<dyn Fn()>>,
     on_action: Option<Rc<dyn Fn()>>,
@@ -80,6 +81,7 @@ impl AlertDialog {
             cancel_label: "Cancel".to_string(),
             action_label: "Continue".to_string(),
             class: String::new(),
+            retired: Default::default(),
             disabled: false,
             on_cancel: None,
             on_action: None,
@@ -146,6 +148,7 @@ impl LowerToTree for AlertDialog {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
         let trigger_label = std::mem::take(&mut self.trigger_label);
         let title = std::mem::take(&mut self.title);
@@ -153,8 +156,8 @@ impl LowerToTree for AlertDialog {
         let cancel_label = std::mem::take(&mut self.cancel_label);
         let action_label = std::mem::take(&mut self.action_label);
         let disabled = self.disabled;
-        let on_cancel = self.on_cancel.take();
-        let on_action = self.on_action.take();
+        let on_cancel = super::take_handler(tree, &mut self.on_cancel);
+        let on_action = super::take_handler(tree, &mut self.on_action);
 
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;

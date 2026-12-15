@@ -950,6 +950,24 @@
     display: none;
   }
 
+  @keyframes mikui-spin {
+    to { transform: rotate(1turn); }
+  }
+
+  :where([data-mikui-root] .mikui-spinner) {
+    flex-shrink: 0;
+    vertical-align: middle;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :where(:root:not([data-mikui-reduced-motion]) [data-mikui-root] .mikui-spinner > path) {
+      transform-origin: center;
+      animation-name: mikui-spin;
+      animation-timing-function: linear;
+      animation-iteration-count: infinite;
+    }
+  }
+
   /* Removing the transition properties also cancels transitions already running. */
   :where(:root[data-mikui-reduced-motion] [data-mikui-root] :is(
     .scroll-area, .table-row, .text-field, .segmented-select-option, .textarea, .tabs-trigger, .select, .checkbox

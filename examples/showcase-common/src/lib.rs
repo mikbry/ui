@@ -3,6 +3,7 @@ mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 pub mod data_table;
+pub mod empty;
 pub mod item;
 pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
@@ -33,6 +34,20 @@ fn text_field_examples() -> View {
     fields
 }
 
+#[cfg(any(feature = "web", feature = "console"))]
+pub fn spinner_preview() -> View {
+    View::new()
+        .class("flex flex-col gap-3")
+        .child(Text::new("Feedback").variant(TextVariant::Heading2))
+        .child(Text::new("Spinner").variant(TextVariant::Label))
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("text-muted-foreground"),
+        )
+}
+
 fn button_group_preview() -> Card {
     Card::new().class("p-6").child(
         View::new()
@@ -53,17 +68,18 @@ trait ShowcasePreviews {
 
 impl ShowcasePreviews for View {
     fn with_previews(self, section: Option<Card>) -> Self {
-        let mut previews = self;
-        if cfg!(any(feature = "web", feature = "console")) {
-            previews = previews.child(menubar_section());
-        }
-        // Keep the Console Data Table launcher immediately after Menubar.
-        if let Some(card) = section {
-            previews = previews.child(card);
-        }
-        if cfg!(any(feature = "web", feature = "console")) {
-            previews = previews.child(popover_section());
-        }
+        #[cfg(any(feature = "web", feature = "console"))]
+        let self_with_preview = self.child(menubar_section());
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let self_with_preview = self;
+        let previews = match section {
+            Some(card) => self_with_preview.child(card),
+            None => self_with_preview,
+        };
+        #[cfg(any(feature = "web", feature = "console"))]
+        let previews = previews
+            .child(popover_section())
+            .child(Card::new().class("p-6").child(spinner_preview()));
         previews
     }
 }
@@ -191,6 +207,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .with_previews(section)
+                                .child(empty::section())
                                 .child(
                                     Card::new()
                                         .class("p-6")
@@ -479,7 +496,8 @@ pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
                     .child(text_field_section())
                     .child(scroll_area_section())
                     .child(image_section())
-                    .child(table_section()),
+                    .child(table_section())
+                    .child(empty::section()),
             ),
     ))
 }
@@ -736,7 +754,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_adds_menubar_and_popover_on_web_and_console() {
+    fn grouped_showcase_adds_menubar_popover_and_spinner_on_web_and_console() {
         let app = CoreMikui::new().child(View::new().with_previews(None));
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
@@ -747,7 +765,11 @@ mod tests {
             return;
         }
 
-        assert_eq!(group.children.len(), 2);
+        assert_eq!(group.children.len(), 3);
+        let feedback = tree.get(group.children[2]).unwrap();
+        let column = tree.get(feedback.children[0]).unwrap();
+        assert!(matches!(&tree.get(column.children[1]).unwrap().kind,
+            NodeKind::Text(text) if text.content == "Spinner"));
         let popup_card = tree.get(group.children[1]).unwrap();
         let content = tree.get(popup_card.children[0]).unwrap();
         let popup = tree.get(content.children[1]).unwrap();

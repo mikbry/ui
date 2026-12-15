@@ -336,6 +336,9 @@ pub fn compute_layout_with_viewport(
 }
 
 /// Resolve flex viewports before materializing their fixed-height rows.
+/// When the tree is retained in a `RefCell`, use
+/// [`mikui_runtime::tree::Retired::with_borrow`] and pass the scoped tree
+/// so discarded row handlers can re-enter the owner after the walk.
 pub fn compute_windowed_layout(
     tree: &mut AppTree,
     viewport: Size,
@@ -443,7 +446,10 @@ fn expand_windows(
                 padding_y.into(),
                 padding_y.into(),
             );
-            tree.sync_windowed_rows(id, range)?;
+            // A retained renderer supplies the outer scope for the entire walk.
+            mikui_runtime::tree::Retired::default()
+                .scope(tree)
+                .sync_windowed_rows(id, range)?;
         }
 
         let tree = source.tree();

@@ -11,8 +11,10 @@ from retained_toast_pty import check_modes
 
 def button_group(session):
     session.expect("GitHub")
-    session.resize(100, 59, "[ Data Table ]", "[ Kbd ]", "[ Item ]",
-                   "[ Open popover ]",
+    # Fit Popover, Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
+    rows = 87
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Open popover ]",
+                   "Loading...", "Saving changes...", "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
@@ -21,8 +23,8 @@ def button_group(session):
     # Tab leaves the Menubar for Data Table. Pass Kbd and Item to open Popover.
     step(session, down + b"\t" + down * 3 + b"\r", "Dimensions", "100%")
     step(session, b"\x1b", "[ Open popover ]", absent=("Dimensions",))
-    # Focus returned to the trigger. Pass six individual buttons to reach Undo.
-    step(session, down * 7, "[ Undo ]")
+    # Focus returned to the trigger. Pass both Empty actions and six individual buttons to reach Undo.
+    step(session, down * 9, "[ Undo ]")
 
     def activate(keys, expected):
         start = len(session.transcript)
@@ -41,7 +43,7 @@ def button_group(session):
     activate(down + b"\r", [b"Send"])
     activate(down + b" ", [b"Schedule"])
 
-    session.resize(24, 59, "[ Undo ]\n    [ Redo ]\n    [ Reset ]")
+    session.resize(24, rows, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
     # Schedule shares the next page with the Combobox, which enables focus reporting.
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

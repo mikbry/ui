@@ -83,6 +83,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 ),
         )
         .child(showcase_common::menubar_section())
+        .child(showcase_common::empty::section())
         .child(
             View::new()
                 .class("flex flex-col gap-4 p-6")
@@ -323,13 +324,16 @@ mod tests {
                 matches!(&node.kind, NodeKind::Custom { type_name, .. }
                 if type_name == mikui_core::components::menubar::TYPE_NAME)
             })
-            .unwrap();
-        assert!(app
-            .hit_test_entries()
-            .iter()
-            .any(|entry| entry.node == bar.id
-                && entry.rect.size.width > 0.0
-                && entry.rect.size.height > 0.0));
+            .unwrap()
+            .id;
+        drop(core);
+        // Reveal the menu from the end of the page.
+        assert!(app.focus_node(bar));
+        app.rebuild_scene_from_tree();
+        assert_eq!(app.focused_node(), Some(bar));
+        assert!(app.hit_test_entries().iter().any(|entry| entry.node == bar
+            && entry.rect.size.width > 0.0
+            && entry.rect.size.height > 0.0));
     }
 
     /// #570 — `main`'s app (built from this file's own `showcase_root()`,
@@ -375,7 +379,13 @@ mod tests {
                 && props["actions"][0][0].is_object())
         );
 
-        let progress = app.tree().get(scroll_wrapper.children[3]).unwrap();
+        let empty = app.tree().get(scroll_wrapper.children[3]).unwrap();
+        let heading = app.tree().get(empty.children[0]).unwrap();
+        assert!(matches!(&heading.kind, NodeKind::Text(text) if text.content == "Empty"));
+        let previews = app.tree().get(empty.children[1]).unwrap();
+        assert_eq!(previews.children.len(), 3);
+
+        let progress = app.tree().get(scroll_wrapper.children[4]).unwrap();
         let rows = app.tree().get(progress.children[1]).unwrap();
         let expected = [
             ("Upload", "60%"),
@@ -392,7 +402,7 @@ mod tests {
             assert_eq!(semantics.description.as_deref(), Some(status));
         }
 
-        let groups = app.tree().get(scroll_wrapper.children[4]).unwrap();
+        let groups = app.tree().get(scroll_wrapper.children[5]).unwrap();
         let labels = groups.children.iter().map(|&id| {
             let NodeKind::View(props) = &app.tree().get(id).unwrap().kind else {
                 panic!("expected a Button Group")

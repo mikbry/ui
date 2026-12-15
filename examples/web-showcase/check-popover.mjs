@@ -41,8 +41,17 @@ export async function checkPopover({ evaluate, send, origin }) {
       && panels[0].getAttribute('aria-label') === 'Dimensions' && panels[0].role === 'dialog'`));
     assert(await evaluate(`(() => {
       const r = panels[0].getBoundingClientRect();
-      return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+      const anchor = triggers[0].getBoundingClientRect();
+      const left = Math.max(0, Math.min(innerWidth - r.width, anchor.left + (anchor.width - r.width) / 2));
+      const top = anchor.bottom + 4 + r.height <= innerHeight
+        ? anchor.bottom + 4 : Math.max(0, anchor.top - 4 - r.height);
+      return Math.abs(r.left - left) < 1 && Math.abs(r.top - top) < 1
+        && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
     })()`));
+    assert.deepEqual(await evaluate(`(() => {
+      const body = getComputedStyle(panels[0].firstElementChild);
+      return [body.display, body.flexDirection, body.gap, body.padding];
+    })()`), ['flex', 'column', '8px', '16px']);
     await send('Input.insertText', {text: '7'});
     await key('Tab', 9);
     await key(' ', 32);
