@@ -546,6 +546,71 @@ mod tests {
     }
 
     #[test]
+    fn empty_focus_ring_follows_tab_after_switching_previews() {
+        use mikui_wgpu::Primitive;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1280, 720, 1.0);
+        for id in ["native-select", "spinner", "empty"] {
+            catalogue.select(&mut app, find(id).unwrap()).unwrap();
+            assert!(app.update_frame());
+        }
+
+        let core = Rc::clone(app.core().unwrap());
+        let actions = ["New project", "Import"].map(|label| {
+            core.borrow()
+                .tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == label))
+                .unwrap()
+                .id
+        });
+        let hit = |app: &WgpuApp, id| {
+            let entry = app
+                .hit_test_entries()
+                .iter()
+                .find(|h| h.node == id)
+                .unwrap();
+            (entry.rect, entry.action.unwrap())
+        };
+        let check = |app: &WgpuApp, focused| {
+            assert_eq!(app.focused_node(), Some(focused));
+            for id in actions {
+                let (rect, _) = hit(app, id);
+                // The focus stroke surrounds the button's own chrome.
+                let ring = app.scene().primitives.iter().any(|p| {
+                    let Primitive::Quad(quad) = p else {
+                        return false;
+                    };
+                    quad.stroke.as_ref().is_some_and(|s| {
+                        s.width > 0.0 && s.color.a > 0.0 && quad.rect == rect.expand(s.width)
+                    })
+                });
+                assert_eq!(ring, id == focused, "focus ring on {id:?}");
+            }
+        };
+        assert!(app.focus_node(catalogue.preview.unwrap().1));
+        assert!(app.update_frame());
+        for id in actions {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            check(&app, id);
+            let (_, action) = hit(&app, id);
+            assert!(core.borrow().tree().actions().fire(action).is_dirty());
+        }
+        for width in [360, 320] {
+            app.set_surface_size(width, 720, 1.0);
+            assert!(app.update_frame());
+            crate::desktop::reveal_focus_after_resize(&mut app);
+            check(&app, actions[1]);
+        }
+        assert!(app.apply_tab_press(true));
+        assert!(app.update_frame());
+        check(&app, actions[0]);
+    }
+
+    #[test]
     fn select_callbacks_are_reclaimed_on_failed_and_replaced_previews() {
         use mikui_core::components::{Component, Select, SelectOption};
 
