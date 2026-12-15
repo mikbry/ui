@@ -436,7 +436,7 @@ const disk = (over = {}) => {
   const m = { 'a.png': H('a'), 'b.png': H('b'), ...over };
   return (f) => (f in m ? m[f] : null);
 };
-const cand = (s, b) => buildCandidate({ source: src(s), bundle: bun(b), stamp: stampOf(s, b), served: { mismatched: [], notServed: [] } });
+const cand = (s, b) => buildCandidate({ source: src(s), bundle: bun(b), stamp: stampOf(s, b), served: { checked: true, mismatched: [], notServed: [] } });
 const goodPng = () => ({ ok: true, width: 1280, height: 420 });
 const verify = (manifest, digestOf, current, extra = {}) =>
   buildVerificationResult({ manifest, manifestSha256: 'm', digestOf, pngInfoOf: goodPng, current, verifiedAt: 't', ...extra });
@@ -683,14 +683,14 @@ test('an incomplete bundle, unserved or differently served bytes and a changed T
   const full = bun('b1');
   const tool = (digest, complete = true) => ({ digest, complete, tailwind: {}, shadcnSourceCssSha256: 'x', node: 'v' });
   const stamp = { ...stampOf('s1', 'b1'), tooling: tool('t1') };
-  const ok = { stamp, source: src('s1'), bundle: full, tooling: tool('t1'), served: { mismatched: [], notServed: [] } };
+  const ok = { stamp, source: src('s1'), bundle: full, tooling: tool('t1'), served: { checked: true, mismatched: [], notServed: [] } };
   assert.equal(evidenceStatus(ok).evidence, 'current');
   const missingFont = { ...full, missing: ['fonts/lato/Lato-Bold.ttf'] };
   const m1 = evidenceStatus({ ...ok, bundle: missingFont });
   assert.equal(m1.evidence, 'unknown');
   assert.match(m1.reason, /Lato-Bold/);
-  assert.equal(evidenceStatus({ ...ok, served: { mismatched: ['pkg/shadcn_parity_bg.wasm'], notServed: [] } }).evidence, 'stale');
-  assert.equal(evidenceStatus({ ...ok, served: { mismatched: [], notServed: ['dist/shadcn.css'] } }).evidence, 'unknown');
+  assert.equal(evidenceStatus({ ...ok, served: { checked: true, mismatched: ['pkg/shadcn_parity_bg.wasm'], notServed: [] } }).evidence, 'stale');
+  assert.equal(evidenceStatus({ ...ok, served: { checked: true, mismatched: [], notServed: ['dist/shadcn.css'] } }).evidence, 'unknown');
   assert.equal(evidenceStatus({ ...ok, tooling: tool('t2') }).evidence, 'stale');
   assert.equal(evidenceStatus({ ...ok, tooling: tool('t1', false) }).evidence, 'unknown');
   // A candidate that never compared served bytes cannot verify captures.
@@ -768,7 +768,7 @@ test('buildCandidate never turns an unchecked or malformed served record into ch
   assert.equal(unchecked.evidence, 'unknown');
   const malformed = buildCandidate({ ...base, served: { mismatched: 'x', notServed: [] } });
   assert.equal(malformed.evidence, 'unknown');
-  const good = buildCandidate({ ...base, served: { mismatched: [], notServed: [] } });
+  const good = buildCandidate({ ...base, served: { checked: true, mismatched: [], notServed: [] } });
   assert.deepEqual([good.evidence, good.served.checked], ['current', true]);
 });
 
@@ -955,18 +955,15 @@ test('decodePng rejects unsupported PNG formats even with valid CRCs', () => {
   };
   assert.equal(decodePng(png(() => {})).ok, true);
   const bad = (name, buf, re) => { const r = decodePng(buf); assert.equal(r.ok, false, name); assert.match(r.reason, re, name); };
-  bad('color type 7', png((h) => { h[9] = 7; }, Buffer.from([0, 0])), /illegal PNG color type 7/);
-  bad('depth 3', png((h) => { h[8] = 3; }), /illegal bit depth 3/);
-  bad('rgb depth 4', png((h) => { h[9] = 2; h[8] = 4; }), /illegal bit depth 4/);
-  bad('compression', png((h) => { h[10] = 1; }), /compression method 1/);
-  bad('filter method', png((h) => { h[11] = 1; }), /filter method 1/);
+  bad('color type 7', png((h) => { h[9] = 7; }, Buffer.from([0, 0])), /unsupported PNG encoding \(color type 7/);
+  bad('depth 3', png((h) => { h[8] = 3; }), /unsupported PNG encoding/);
+  bad('rgb depth 4', png((h) => { h[9] = 2; h[8] = 4; }), /unsupported PNG encoding/);
+  bad('compression', png((h) => { h[10] = 1; }), /compression\/filter method \(1\/0\)/);
+  bad('filter method', png((h) => { h[11] = 1; }), /compression\/filter method \(0\/1\)/);
   bad('interlace 2', png((h) => { h[12] = 2; }), /interlace method 2/);
-  bad('palette without PLTE', png((h) => { h[9] = 3; h[8] = 8; }, Buffer.from([0, 0])), /without PLTE/);
+  bad('interlaced', png((h) => { h[12] = 1; }, Buffer.concat([Buffer.from([0]), Buffer.alloc(4, 255)])), /interlace method 1/);
   bad('extra data', png(() => {}, Buffer.concat([Buffer.from([0]), Buffer.alloc(4, 255), Buffer.from([0])])), /length does not match/);
-  // A valid 1-bit grayscale and an Adam7 image both decode with exact lengths.
-  assert.equal(decodePng(png((h) => { h[9] = 0; h[8] = 1; }, Buffer.from([0, 0]))).ok, true);
-  assert.equal(decodePng(png((h) => { h[12] = 1; }, Buffer.concat([Buffer.from([0]), Buffer.alloc(4, 255)]))).ok, true);
-  assert.equal(decodePng(png((h) => { h[12] = 1; }, Buffer.concat([Buffer.from([5]), Buffer.alloc(4, 255)]))).ok, false);
+  bad('indexed', png((h) => { h[9] = 3; h[8] = 8; }, Buffer.from([0, 0])), /unsupported PNG encoding/);
 });
 
 test('font summary follows the selected targets and rejects unknown face statuses', () => {
@@ -1092,35 +1089,44 @@ test('a capture page must really use the expected reference face', () => {
   const geist = (status, family = 'Geist, system-ui') => okReport({ editorFamily: family, fonts: { declared: family, faces: [{ family: 'Geist', weight: '400', status }] } });
   assert.deepEqual(checkShotReport(geist('loaded'), pair, { expectFamily: 'Geist' }), []);
   assert.match(checkShotReport(geist('error'), pair, { expectFamily: 'Geist' }).join(), /no Geist face loaded/);
-  assert.match(checkShotReport(geist('loaded', 'Lato, sans-serif'), pair, { expectFamily: 'Geist' }).join(), /to name Geist, got Lato/);
-  assert.match(checkShotReport(okReport({ editorFamily: 'system-ui', fonts: { faces: [] } }), pair, { expectFamily: 'Geist' }).join(), /to name Geist/);
+  assert.match(checkShotReport(geist('loaded', 'Lato, sans-serif'), pair, { expectFamily: 'Geist' }).join(), /to resolve to Geist, got Lato/);
+  assert.match(checkShotReport(okReport({ editorFamily: 'system-ui', fonts: { faces: [] } }), pair, { expectFamily: 'Geist' }).join(), /to resolve to Geist/);
   const m = buildCaptureManifest({ component: 'input-group', jobs: [], reference: { pin: 'p' }, command: 'c', referenceFont: { mode: 'geist', family: 'Geist', release: 'vercel/geist-font v1.10.0', files: {} } });
   assert.equal(m.reference.font.mode, 'geist');
   assert.equal(m.font.mode, 'pin-faithful-latin');
   assert.equal(buildCaptureManifest({ component: 'x', jobs: [], reference: {}, command: 'c' }).font.mode, 'normalized-lato');
 });
 
-test('decodePng rejects malformed palettes', () => {
-  const png = (color, depth, plte, raw) => {
+test('decodePng supports only the producer contract (8-bit RGB/RGBA, non-interlaced) and rejects indexed input', () => {
+  const png = (color, depth, raw, { plte = null, plteAfterIdat = false } = {}) => {
     const ihdr = Buffer.alloc(13);
-    ihdr.writeUInt32BE(1, 0);
+    ihdr.writeUInt32BE(2, 0);
     ihdr.writeUInt32BE(1, 4);
     ihdr[8] = depth;
     ihdr[9] = color;
+    const idat = chunk('IDAT', deflateSync(raw));
     const chunks = [chunk('IHDR', ihdr)];
-    if (plte) chunks.push(chunk('PLTE', plte));
-    chunks.push(chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)));
+    if (plte && !plteAfterIdat) chunks.push(chunk('PLTE', plte));
+    chunks.push(idat);
+    if (plte && plteAfterIdat) chunks.push(chunk('PLTE', plte));
+    chunks.push(chunk('IEND', Buffer.alloc(0)));
     return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ...chunks]);
   };
-  const row = Buffer.from([0, 0]);
-  assert.equal(decodePng(png(3, 8, Buffer.from([1, 2, 3]), row)).ok, true);
-  for (const [name, plte, re] of [['empty', Buffer.alloc(0), /malformed PLTE/], ['not a multiple of 3', Buffer.alloc(4), /malformed PLTE/], ['too long', Buffer.alloc(771), /malformed PLTE/]]) {
-    const r = decodePng(png(3, 8, plte, row));
-    assert.equal(r.ok, false, name);
-    assert.match(r.reason, re, name);
+  const rgb = Buffer.concat([Buffer.from([0]), Buffer.alloc(6, 255)]);
+  const rgba = Buffer.concat([Buffer.from([0]), Buffer.alloc(8, 255)]);
+  assert.equal(decodePng(png(2, 8, rgb)).ok, true);
+  assert.equal(decodePng(png(6, 8, rgba)).ok, true);
+  // Sol's two invalid indexed examples: PLTE after IDAT, and a pixel index beyond a one-entry palette.
+  const afterIdat = decodePng(png(3, 8, Buffer.from([0, 0, 0]), { plte: Buffer.from([1, 2, 3]), plteAfterIdat: true }));
+  assert.equal(afterIdat.ok, false);
+  assert.match(afterIdat.reason, /unsupported PNG encoding \(color type 3/);
+  const outOfRange = decodePng(png(3, 8, Buffer.from([0, 0, 1]), { plte: Buffer.from([1, 2, 3]) }));
+  assert.equal(outOfRange.ok, false);
+  assert.match(outOfRange.reason, /unsupported PNG encoding/);
+  // Valid indexed, grayscale, 16-bit and interlaced files are unsupported too, not guessed at.
+  for (const [name, bytes] of [['valid indexed', png(3, 8, Buffer.from([0, 0, 0]), { plte: Buffer.from([1, 2, 3]) })], ['grayscale', png(0, 8, Buffer.from([0, 0, 0]))], ['16-bit rgb', png(2, 16, Buffer.concat([Buffer.from([0]), Buffer.alloc(12)]))]]) {
+    assert.match(decodePng(bytes).reason, /unsupported PNG encoding/, name);
   }
-  assert.match(decodePng(png(3, 1, Buffer.alloc(9), row)).reason, /more entries/);
-  assert.match(decodePng(png(0, 8, Buffer.from([1, 2, 3]), row)).reason, /PLTE is not allowed/);
 });
 
 test('page font observations with an unknown face status are rejected beside a loaded face', () => {
@@ -1129,4 +1135,75 @@ test('page font observations with an unknown face status are rejected beside a l
   const r = okReport({ fonts: { declared: 'Lato', faces } });
   assert.equal(fontFromObserved(r), null);
   assert.match(checkShotReport(r, pair).join(), /well-formed font faces/);
+});
+
+// #276 round 6 (Sol on 3d564c33): explicit boolean proof, exact Geist/Lato resolution, offline mode agreement.
+test('served proof must say checked: true; other values are never promoted to current evidence', () => {
+  const base = { source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') };
+  for (const checked of ['false', 'true', null, undefined, 0, 1, 'yes']) {
+    const c = buildCandidate({ ...base, served: { checked, mismatched: [], notServed: [] } });
+    assert.deepEqual(c.served, { checked: false }, String(checked));
+    assert.notEqual(c.evidence, 'current', String(checked));
+    const listed = { ...c, build: { sourceDigest: 's', bundleDigest: 'b' }, source: { production: { tree: Object.keys(CPT)[0], dirty: false } } };
+    assert.equal(isStampedCandidate(listed, CPT), false, String(checked));
+  }
+  const ok = buildCandidate({ ...base, served: { checked: true, mismatched: [], notServed: [] } });
+  assert.deepEqual([ok.evidence, ok.served.checked], ['current', true]);
+});
+
+test('geist reference mode: exact resolved family and a face with that exact name, never a look-alike or a Lato pair', () => {
+  const lato = 'Lato, sans-serif';
+  const face = (family, status = 'loaded') => ({ family, weight: '400', status });
+  const rep = (shadcnFamily, shadcnFaces) => ({
+    c: { mikui: { e: { fontFamily: lato } }, shadcn: { e: { fontFamily: shadcnFamily } } },
+  });
+  const fonts = (shadcnFaces) => ({ c: { mikui: { override: 'Lato', faces: [face('Lato')] }, shadcn: { override: 'x', faces: shadcnFaces } } });
+  const sel = [{ name: 'e' }];
+  const geist = (reportsFamily, faces) => fontBlock(rep(reportsFamily), fonts(faces), sel, 'geist').shadcn;
+  assert.equal(geist('Geist, ui-sans-serif', [face('Geist')]).pinFaithful, true);
+  assert.equal(geist('"Geist", system-ui', [face('Geist')]).pinFaithful, true);
+  // Sol: `system-ui, Geist` resolves to system-ui; a face named NotGeist is not Geist.
+  assert.equal(geist('system-ui, Geist', [face('Geist')]).pinFaithful, false);
+  assert.equal(geist('Geist, system-ui', [face('NotGeist')]).pinFaithful, false);
+  assert.equal(geist('Geist, system-ui', [face('Geist Mono')]).pinFaithful, false);
+  assert.equal(geist('NotGeist, system-ui', [face('Geist')]).pinFaithful, false);
+  assert.equal(geist(lato, [face('Lato')]).pinFaithful, false, 'the Lato diagnostic is not pin-faithful');
+  // Lato mode is exact too.
+  assert.equal(fontBlock({ c: { mikui: { e: { fontFamily: 'system-ui, Lato' } }, shadcn: { e: { fontFamily: lato } } } }, { c: { mikui: { faces: [face('Lato')] }, shadcn: { faces: [face('Lato')] } } }, sel).mikui.normalized, false);
+});
+
+import { SHOT_TARGETS } from './parity-targets.mjs';
+test('a Geist capture manifest is labelled pin-faithful, and offline verification rejects mode/observation disagreement', () => {
+  const geistObs = (family, faceFamily, status = 'loaded') => okReport({ editorFamily: family, fonts: { declared: family, faces: [{ family: faceFamily, weight: '400', status }] } });
+  const latoObs = geistObs('Lato, sans-serif', 'Lato');
+  const job = captureJobs(SHOT_TARGETS['input-group'], ['light'], [{ name: 'desktop', width: 1280 }], [null], ['ltr'])[0];
+  const make = (reference, shadcnObs, mikuiObs) => buildCaptureManifest({
+    component: 'input-group', jobs: [job], reference: { pin: 'p' }, command: 'c', referenceFont: reference,
+    observed: { [`shadcn:${captureFileName('input-group', 'shadcn', job)}`]: shadcnObs, [`mikui:${captureFileName('input-group', 'mikui', job)}`]: mikuiObs },
+  });
+  const geistRef = { mode: 'geist', family: 'Geist', release: 'r', files: {} };
+  const good = make(geistRef, geistObs('Geist, system-ui', 'Geist'), latoObs);
+  assert.equal(good.font.mode, 'pin-faithful-latin');
+  assert.deepEqual([good.font.shadcn.pinFaithful, good.font.shadcn.normalized, good.font.mikui.normalized], [true, false, true]);
+  const fontProblems = (m) => validateCaptureManifest(m).filter((p) => p.code === 'font-mode-mismatch');
+  // The captured pair's shape is what the validator looks at; reuse the real pair fields.
+  const withPair = (m) => ({ ...m, pairs: m.pairs.map((p) => ({ ...p, sha256: { shadcn: 'a'.repeat(64), mikui: 'b'.repeat(64) }, viewport: { width: 1280, height: 420 } })) });
+  assert.deepEqual(fontProblems(withPair(good)), []);
+  // Declares Geist, but both observations show Lato (the same-font diagnostic): rejected.
+  const latoBoth = withPair(make(geistRef, latoObs, latoObs));
+  assert.ok(fontProblems(latoBoth).some((p) => /expected the computed editor font-family to resolve to Geist/.test(p.detail)));
+  // A look-alike face or a fallback-first family is rejected too.
+  assert.ok(fontProblems(withPair(make(geistRef, geistObs('Geist, system-ui', 'NotGeist'), latoObs))).length > 0);
+  assert.ok(fontProblems(withPair(make(geistRef, geistObs('system-ui, Geist', 'Geist'), latoObs))).length > 0);
+  // The product pane must stay Lato in Geist mode.
+  assert.ok(fontProblems(withPair(make(geistRef, geistObs('Geist, system-ui', 'Geist'), geistObs('Geist, system-ui', 'Geist')))).length > 0);
+  // The labelled summary must agree with the declared reference font, and the mode must be known.
+  assert.ok(fontProblems({ ...withPair(good), font: { ...good.font, mode: 'normalized-lato' } }).length > 0);
+  assert.ok(validateCaptureManifest({ ...withPair(good), reference: { pin: 'p', font: { mode: 'comic-sans' } } }).some((p) => /not lato or geist/.test(p.detail)));
+  // Default Lato mode stays valid and labelled normalized.
+  const lato = make(null, latoObs, latoObs);
+  assert.equal(lato.font.mode, 'normalized-lato');
+  assert.deepEqual(validateCaptureManifest(withPair(lato)).filter((p) => /font/.test(p.code)), []);
+  // The invocation id is carried when given.
+  assert.equal(buildCaptureManifest({ component: 'x', jobs: [], reference: {}, command: 'c', invocationId: 'abc' }).invocationId, 'abc');
 });

@@ -607,10 +607,11 @@ export function captureFileName(component, side, job) {
  * theme, viewport and state; `compared` is always false (the images are
  * captured for viewing, no pixel diff is made).
  */
-export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, observed = {}, referenceFont = null }) {
+export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, observed = {}, referenceFont = null, invocationId = null }) {
   const shadcnFamily = referenceFont?.mode === 'geist' ? 'Geist' : 'Lato';
   const manifest = {
     schema: 'mikui-parity-captures/1',
+    invocationId,
     component,
     reference: referenceFont ? { ...reference, font: referenceFont } : reference,
     command,
@@ -645,8 +646,8 @@ export function buildCaptureManifest({ component, jobs, reference, command, cand
   const aggregate = (side) => {
     const all = manifest.pairs.map((p) => p.font[side]);
     if (all.length === 0 || all.some((f) => f === null)) return { normalized: null, mixed: false, source: 'not observed' };
-    const values = new Set(all.map((f) => f.normalized));
-    return { family: all[0].family, normalized: values.size === 1 ? all[0].normalized : null, mixed: values.size > 1, source: 'per-capture page observation (document.fonts and computed editor font-family)' };
+    const values = new Set(all.map((f) => `${f.normalized}/${f.pinFaithful}/${f.resolved}`));
+    return { family: all[0].family, resolved: all[0].resolved, normalized: values.size === 1 ? all[0].normalized : null, pinFaithful: values.size === 1 ? all[0].pinFaithful : null, mixed: values.size > 1, source: 'per-capture page observation (document.fonts and computed editor font-family)' };
   };
   manifest.font = { shadcn: aggregate('shadcn'), mikui: aggregate('mikui'), mode: shadcnFamily === 'Geist' ? 'pin-faithful-latin' : 'normalized-lato' };
   return manifest;
@@ -675,7 +676,7 @@ export function evidenceStatus({ stamp, source, bundle, tooling = null, served =
     return { evidence: tooling.complete ? 'stale' : 'unknown', reason: tooling.complete ? 'the Tailwind install or shadcn source CSS differs from the one that built the bundle' : 'the Tailwind install could not be identified' };
   }
   if (served) {
-    if (served.checked === false) return { evidence: 'unknown', reason: 'the served bytes were not checked' };
+    if (served.checked !== true) return { evidence: 'unknown', reason: 'the served bytes were not checked (the record must say checked: true)' };
     if (!Array.isArray(served.mismatched) || !Array.isArray(served.notServed) || !served.mismatched.every((x) => typeof x === 'string') || !served.notServed.every((x) => typeof x === 'string')) {
       return { evidence: 'unknown', reason: 'the served-byte record is malformed' };
     }
@@ -733,7 +734,7 @@ export function buildCandidate({ source, bundle, stamp, tooling = null, served =
       : { available: false },
     bundle: { digest: bundle.digest, builtAt: bundle.builtAt, files: bundle.files, missing: bundle.missing },
     tooling: tooling ? { digest: tooling.digest, complete: tooling.complete, tailwind: tooling.tailwind, shadcnSourceCssSha256: tooling.shadcnSourceCssSha256, node: tooling.node } : null,
-    served: served && served.checked !== false ? { checked: true, mismatched: served.mismatched, notServed: served.notServed } : { checked: false },
+    served: served && served.checked === true ? { checked: true, mismatched: served.mismatched, notServed: served.notServed } : { checked: false },
     build: stamp
       ? { sourceDigest: stamp.source?.digest ?? null, bundleDigest: stamp.bundle?.digest ?? null }
       : null,
@@ -865,6 +866,7 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     files,
     checked: {
       manifestSha256,
+      captureInvocationId: manifest?.invocationId ?? null,
       recordedSourceDigest: manifest?.candidate?.source?.digest ?? null,
       recordedBundleDigest: manifest?.candidate?.bundle?.digest ?? null,
       expectedSourceDigest: current?.source?.digest ?? null,
@@ -898,13 +900,19 @@ export function stillCurrent(stored, fresh) {
  */
 export const FACE_STATUSES = ['unloaded', 'loading', 'loaded', 'error'];
 
-/** Lato load state from one page's `captureFonts()` report; `invalid` when malformed. */
+/** The first (resolved) family of a CSS font-family list, quotes stripped: `"Geist", system-ui` -> `Geist`. */
+export function resolvedFamily(list) {
+  if (typeof list !== 'string') return '';
+  return list.split(',')[0].trim().replace(/^["']|["']$/g, '');
+}
+
+/** Face load state for exactly `family` (not a substring match); `invalid` when malformed. */
 function faceState(info, family = 'Lato') {
   if (!info || typeof info !== 'object' || !Array.isArray(info.faces)) return { invalid: true };
   const ok = info.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && FACE_STATUSES.includes(x.status));
   if (!ok) return { invalid: true };
-  const lato = info.faces.filter((x) => new RegExp(family, 'i').test(x.family));
-  return { faces: lato, loaded: lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading') };
+  const own = info.faces.filter((x) => x.family === family);
+  return { faces: own, loaded: own.some((x) => x.status === 'loaded') && !own.some((x) => x.status === 'error' || x.status === 'loading') };
 }
 
 export function fontBlock(reports, fontReports = {}, targets = null, referenceFont = 'lato') {
@@ -932,7 +940,7 @@ export function fontBlock(reports, fontReports = {}, targets = null, referenceFo
     const invalid = states.some((x) => x.invalid);
     const valid = states.filter((x) => !x.invalid);
     const loaded = !infos.length || invalid || missing.length ? null : valid.every((x) => x.loaded);
-    const declaresLato = fams.length ? fams.every((f) => new RegExp(`\\b${want}\\b`, 'i').test(f)) : null;
+    const declaresLato = fams.length ? fams.every((f) => resolvedFamily(f) === want) : null;
     return {
       family: fams[0] ?? null,
       families: fams,
@@ -966,6 +974,12 @@ export function validateCaptureManifest(manifest) {
   if (manifest.schema !== 'mikui-parity-captures/1') bad('invalid-manifest', `schema is ${JSON.stringify(manifest.schema)}`);
   if (typeof manifest.component !== 'string' || !manifest.component) bad('invalid-manifest', 'no component');
   if (manifest.candidate !== undefined && manifest.candidate !== null && (typeof manifest.candidate !== 'object' || Array.isArray(manifest.candidate))) bad('invalid-manifest', 'candidate is not an object');
+  const declaredMode = manifest.reference?.font?.mode ?? 'lato';
+  if (!['lato', 'geist'].includes(declaredMode)) bad('invalid-manifest', `reference.font.mode ${JSON.stringify(declaredMode)} is not lato or geist`);
+  const geist = declaredMode === 'geist';
+  // The declared reference face must agree with the labelled summary and the observations below.
+  if (manifest.font?.mode !== undefined && manifest.font.mode !== (geist ? 'pin-faithful-latin' : 'normalized-lato')) bad('font-mode-mismatch', `manifest.font.mode ${JSON.stringify(manifest.font.mode)} does not match the declared reference font ${declaredMode}`);
+  if (manifest.invocationId !== undefined && typeof manifest.invocationId !== 'string') bad('invalid-manifest', 'invocationId is not a string');
   if (!Array.isArray(manifest.pairs)) bad('invalid-manifest', 'pairs is missing or not an array');
   else if (manifest.pairs.length === 0) bad('empty-capture-set', 'pairs is empty');
   else {
@@ -986,7 +1000,10 @@ export function validateCaptureManifest(manifest) {
       if (!pair.observed?.shadcn || !pair.observed?.mikui) bad('no-observation', `${at} has no same-page observation for both panes`);
       else {
         for (const side of ['shadcn', 'mikui']) {
-          for (const problem of checkShotReport(pair.observed[side], pair)) bad('capture-check-failed', `${at}.${side}: ${problem}`);
+          // Geist mode: the reference must resolve to a loaded Geist face and the product to a loaded Lato face
+          // (Lato on both sides is the same-font diagnostic, not a pin-faithful capture).
+          const expectFamily = geist ? (side === 'shadcn' ? 'Geist' : 'Lato') : null;
+          for (const problem of checkShotReport(pair.observed[side], pair, { expectFamily })) bad(geist ? 'font-mode-mismatch' : 'capture-check-failed', `${at}.${side}: ${problem}`);
         }
       }
     });
@@ -1033,10 +1050,10 @@ function checkShotReportUnsafe(report, pair, expectFamily = null) {
   const font = fontFromObserved(report, expectFamily ?? 'Lato');
   if (!font) problems.push('no computed editor font-family and well-formed font faces from this page');
   else if (expectFamily) {
-    // The pin-faithful reference must really be that face, declared and loaded; never a fallback.
-    if (!font.declaresLato) problems.push(`expected the computed editor font-family to name ${expectFamily}, got ${font.family}`);
-    else if (font.loaded !== true) problems.push(`${expectFamily} is declared but no ${expectFamily} face loaded or one failed`);
-  } else if (font.declaresLato && font.loaded !== true) problems.push('Lato is declared but no Lato face loaded or one failed');
+    // The pin-faithful reference must really be that face, resolved first and loaded; never a fallback.
+    if (!font.declaresLato) problems.push(`expected the computed editor font-family to resolve to ${expectFamily}, got ${font.resolved}`);
+    else if (!font.matches) problems.push(`${expectFamily} is declared but no ${expectFamily} face loaded or one failed`);
+  } else if (font.declaresLato && !font.matches) problems.push('Lato is declared but no Lato face loaded or one failed');
   return problems;
 }
 
@@ -1078,7 +1095,7 @@ const crc32 = (bytes) => {
  * inflated scanline data length) and return its real dimensions. A zero-byte
  * file, plain text or a truncated/corrupt image is `{ ok: false }` with why.
  */
-const PNG_COLOR_DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+const PNG_SUPPORTED = { 2: { channels: 3 }, 6: { channels: 4 } };
 
 export function decodePng(bytes) {
   const fail = (reason) => ({ ok: false, width: null, height: null, reason });
@@ -1088,7 +1105,6 @@ export function decodePng(bytes) {
   let offset = 8;
   let header = null;
   const idat = [];
-  let palette = null;
   let ended = false;
   while (offset + 12 <= buf.length) {
     const length = buf.readUInt32BE(offset);
@@ -1100,11 +1116,7 @@ export function decodePng(bytes) {
     if (type === 'IHDR') {
       if (length !== 13) return fail('bad IHDR length');
       header = { width: data.readUInt32BE(0), height: data.readUInt32BE(4), depth: data[8], color: data[9], compression: data[10], filterMethod: data[11], interlace: data[12] };
-    } else if (type === 'PLTE') {
-      if (palette !== null) return fail('more than one PLTE chunk');
-      palette = length;
-    }
-    else if (type === 'IDAT') idat.push(data);
+    } else if (type === 'IDAT') idat.push(data);
     else if (type === 'IEND') {
       ended = true;
       break;
@@ -1114,42 +1126,25 @@ export function decodePng(bytes) {
   if (!header) return fail('no IHDR');
   if (!ended) return fail('no IEND');
   if (!(header.width > 0 && header.height > 0)) return fail('zero dimension');
+  // Producer contract: every capture this tooling writes or verifies is a non-interlaced 8-bit RGB
+  // (browser CDP screenshots) or RGBA (native screenshot binary) PNG; all 232 archived captures are.
+  // Anything else (indexed, grayscale, 16-bit, interlaced) is unsupported, not decoded or guessed at.
+  const channels = PNG_SUPPORTED[header.color]?.channels;
+  if (!channels || header.depth !== 8) return fail(`unsupported PNG encoding (color type ${header.color}, ${header.depth}-bit); captures must be 8-bit RGB or RGBA`);
+  if (header.compression !== 0 || header.filterMethod !== 0) return fail(`unsupported PNG compression/filter method (${header.compression}/${header.filterMethod})`);
+  if (header.interlace !== 0) return fail(`unsupported PNG interlace method ${header.interlace}; captures are non-interlaced`);
   let raw;
   try {
     raw = inflateSync(Buffer.concat(idat));
   } catch (error) {
     return fail(`image data does not inflate: ${error.message}`);
   }
-  const depths = PNG_COLOR_DEPTHS[header.color];
-  if (!depths) return fail(`illegal PNG color type ${header.color}`);
-  if (!depths.includes(header.depth)) return fail(`illegal bit depth ${header.depth} for color type ${header.color}`);
-  if (header.compression !== 0) return fail(`unsupported compression method ${header.compression}`);
-  if (header.filterMethod !== 0) return fail(`unsupported filter method ${header.filterMethod}`);
-  if (header.interlace !== 0 && header.interlace !== 1) return fail(`unsupported interlace method ${header.interlace}`);
   if (idat.length === 0) return fail('no IDAT');
-  if (header.color === 3 && palette === null) return fail('palette image without PLTE');
-  if (palette !== null) {
-    if (header.color === 0 || header.color === 4) return fail(`PLTE is not allowed for color type ${header.color}`);
-    if (palette === 0 || palette % 3 !== 0 || palette > 768) return fail(`malformed PLTE (${palette} bytes)`);
-    if (header.color === 3 && palette / 3 > 2 ** header.depth) return fail(`PLTE has more entries than a ${header.depth}-bit index can address`);
+  const stride = header.width * channels;
+  if (raw.length !== header.height * (1 + stride)) return fail('image data length does not match the dimensions');
+  for (let row = 0; row < header.height; row++) {
+    if (raw[row * (1 + stride)] > 4) return fail(`scanline ${row} has illegal filter type ${raw[row * (1 + stride)]}`);
   }
-  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[header.color];
-  const bitsPerPixel = channels * header.depth;
-  const passes = header.interlace === 1
-    ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
-    : [[0, 0, 1, 1]];
-  let at = 0;
-  for (const [xs, ys, dx, dy] of passes) {
-    const w = Math.ceil((header.width - xs) / dx);
-    const h = Math.ceil((header.height - ys) / dy);
-    if (w <= 0 || h <= 0) continue;
-    const stride = Math.ceil((w * bitsPerPixel) / 8);
-    for (let row = 0; row < h; row++, at += 1 + stride) {
-      if (at >= raw.length) return fail('image data length does not match the dimensions');
-      if (raw[at] > 4) return fail(`scanline ${row} has illegal filter type ${raw[at]}`);
-    }
-  }
-  if (at !== raw.length) return fail('image data length does not match the dimensions');
   return { ok: true, width: header.width, height: header.height, reason: null };
 }
 
@@ -1161,17 +1156,22 @@ export function fontFromObserved(report, want = 'Lato') {
   const f = report?.fonts;
   const family = typeof report?.editorFamily === 'string' ? report.editorFamily.trim() : '';
   if (!family || !f || typeof f !== 'object' || !Array.isArray(f.faces)) return null;
-  if (!f.faces.every((x) => x && typeof x === 'object' && typeof x.family === 'string' && FACE_STATUSES.includes(x.status))) return null;
-  const lato = f.faces.filter((x) => new RegExp(want, 'i').test(x.family));
-  const declaresLato = new RegExp(`\\b${want}\\b`, 'i').test(family);
-  // On-demand faces the page never needs stay `unloaded`; what matters is that
-  // at least one Lato face loaded and none failed or is still loading.
-  const loaded = lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading');
+  const state = faceState(f, want);
+  if (state.invalid) return null;
+  // The exact resolved (first) family of the measured editor must be `want`, and a face with
+  // exactly that family must have loaded; on-demand faces the page never needs may stay `unloaded`.
+  const declares = resolvedFamily(family) === want;
+  const matches = declares && state.faces.length > 0 && state.loaded === true;
   return {
     family,
-    declaresLato,
-    loaded: lato.length ? loaded : null,
-    normalized: declaresLato && loaded,
+    resolved: resolvedFamily(family),
+    expected: want,
+    declaresLato: declares,
+    loaded: state.faces.length ? state.loaded : null,
+    matches,
+    // `normalized` is the same-font Lato diagnostic only; `pinFaithful` is the Geist reference face.
+    normalized: want === 'Lato' ? matches : false,
+    pinFaithful: want === 'Geist' ? matches : null,
     override: typeof f.override === 'string' ? f.override : null,
   };
 }

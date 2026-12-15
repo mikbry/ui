@@ -62,13 +62,32 @@ const lifeReport = lifeIdx !== -1 && process.argv[lifeIdx + 1] && !process.argv[
 const lifeVerify = process.argv.includes('--verify');
 const rawCommand = `node examples/shadcn-parity/compare-computed-styles.mjs ${process.argv.slice(2).join(' ')}`.trim();
 let finalized = false;
+// The active capture publication (this component's manifest in --out-dir) is invalidated up front
+// too, and bound to this invocation; historical run directories are never touched.
+const lifeOutIdx = process.argv.indexOf('--out-dir');
+const lifeOut = lifeOutIdx !== -1 && process.argv[lifeOutIdx + 1] && !process.argv[lifeOutIdx + 1].startsWith('--') ? process.argv[lifeOutIdx + 1] : null;
+const lifeCompIdx = process.argv.indexOf('--component');
+const lifeComp = lifeCompIdx !== -1 ? process.argv[lifeCompIdx + 1] : null;
+const lifeManifest = lifeOut && lifeComp && Object.hasOwn(SHOT_TARGETS, lifeComp) && !lifeVerify ? join(lifeOut, `${lifeComp}-captures.json`) : null;
+let manifestFinalized = false;
+const manifestMarker = (extra = {}) => ({ schema: 'mikui-parity-captures/1', invocationId, component: lifeComp, command: rawCommand, run: { outcome: 'incomplete', ...extra }, pairs: [] });
+if (lifeManifest) {
+  supersede(lifeManifest, join(lifeOut, 'superseded'));
+  mkdirSync(lifeOut, { recursive: true });
+  writeFileSync(lifeManifest, JSON.stringify(manifestMarker(), null, 2));
+}
 const marker = (extra = {}) => (lifeVerify ? incompleteVerification : incompleteResult)({ command: rawCommand, invocationId, ...extra });
-if (lifeReport) {
-  supersede(lifeReport);
-  writeFileSync(lifeReport, JSON.stringify(marker(), null, 2));
+if (lifeReport || lifeManifest) {
+  if (lifeReport) {
+    supersede(lifeReport);
+    writeFileSync(lifeReport, JSON.stringify(marker(), null, 2));
+  }
   // Any exit before finalization (throw, bad argument, process.exit) leaves an explicit failure with this id.
   process.on('exit', (code) => {
-    if (finalized) return;
+    if (lifeManifest && !manifestFinalized) {
+      try { writeFileSync(lifeManifest, JSON.stringify(manifestMarker({ outcome: 'failed', exitCode: code === 0 ? 1 : code }), null, 2)); } catch { /* best effort */ }
+    }
+    if (finalized || !lifeReport) return;
     try {
       writeFileSync(lifeReport, JSON.stringify(marker({ outcome: 'failed', exitCode: code === 0 ? 1 : code, reason: `the invocation exited (${code}) before its requested outputs finished` }), null, 2));
     } catch { /* nothing more can be done at exit */ }
@@ -298,9 +317,9 @@ try {
   const actualCommand = commandLine({ component: componentFilter, reportPath: reportPath ?? null, outDir, themeArg, directions: directionArgs, groupWidths, referenceFont });
   const chrome = chromeBinary();
   execFileSync(chrome, ['--version']);
-  if (outDir && componentFilter) {
-    // The previous manifest is invalid for this invocation until the new one is written.
-    supersede(join(outDir, `${componentFilter}-captures.json`), join(outDir, 'superseded'));
+  if (outDir && !(componentFilter && SHOT_TARGETS[componentFilter])) {
+    // Requested screenshots that cannot be produced are a failure, never a clean run that logs and moves on.
+    throw new Error(`--out-dir: no paired screenshots for ${componentFilter ?? 'the full matrix'} (supported: ${Object.keys(SHOT_TARGETS).join(', ')}); the requested output cannot be produced`);
   }
 
   // The staged reference font bytes must be exactly the pinned ones; never substituted silently.
@@ -317,7 +336,7 @@ try {
   const withServed = (...maps) => {
     const merged = {};
     for (const map of maps) for (const [k, v] of Object.entries(map)) for (const d of v) (merged[k] ??= new Set()).add(d);
-    return buildCandidate({ source: sourceNow, bundle: bundleNow, stamp: stampNow, tooling: toolingNow, served: checkServed({ ...bundleNow.files, ...refFontNow.files }, merged) });
+    return buildCandidate({ source: sourceNow, bundle: bundleNow, stamp: stampNow, tooling: toolingNow, served: { checked: true, ...checkServed({ ...bundleNow.files, ...refFontNow.files }, merged) } });
   };
   console.log(`candidate evidence: ${candidate.evidence}${candidate.reason ? ` (${candidate.reason})` : ''}; bundle ${candidate.bundle.digest.slice(0, 12)}${candidate.source.digest ? `, source ${candidate.source.digest.slice(0, 12)}` : ''}`);
 
@@ -387,10 +406,11 @@ try {
   }
 
   let cdpServed = {};
+  let captureOutput = null;
   if (outDir) {
     const shotTarget = componentFilter ? SHOT_TARGETS[componentFilter] : null;
     if (!shotTarget) {
-      console.log(`\n--out-dir: no paired screenshots for ${componentFilter ?? 'the full matrix'} yet (supported: ${Object.keys(SHOT_TARGETS).join(', ')}); nothing written.`);
+      throw new Error(`--out-dir: no paired screenshots for ${componentFilter ?? 'the full matrix'}`);
     } else {
       mkdirSync(outDir, { recursive: true });
       // No stale evidence: remove what an earlier run of this component left
@@ -450,6 +470,7 @@ try {
       const manifest = buildCaptureManifest({
         component: componentFilter,
         jobs,
+        invocationId,
         candidate: withServed(served, cdp.served),
         digests,
         observed,
@@ -458,6 +479,8 @@ try {
         command: actualCommand,
       });
       await writeFile(join(outDir, `${componentFilter}-captures.json`), JSON.stringify(manifest, null, 2));
+      manifestFinalized = true;
+      captureOutput = { manifest: `${componentFilter}-captures.json`, pairs: jobs.length, invocationId };
       console.log(`\nWrote ${jobs.length * pages.length} PNGs and ${componentFilter}-captures.json to ${outDir}`);
     }
   }
@@ -552,7 +575,7 @@ try {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
       scenarios, themes: measuredThemes, valueScopes: KNOWN_GAP_VALUE_SCOPES, scopeContext: { candidate: isStampedCandidate(candidate, CANDIDATE_PRODUCTION_TREES) },
-      run: { invocationId, outcome: unknown.length > 0 ? 'new-mismatches' : staleKeys.length > 0 ? 'stale-known-gaps' : 'clean', exitCode: unknown.length > 0 || staleKeys.length > 0 ? 1 : 0, newMismatches: unknown.length, staleKeys, staleChecked: staleCheck, component: componentFilter }, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
+      run: { invocationId, outputs: { captures: captureOutput, export: exportPath ?? null }, outcome: unknown.length > 0 ? 'new-mismatches' : staleKeys.length > 0 ? 'stale-known-gaps' : 'clean', exitCode: unknown.length > 0 || staleKeys.length > 0 ? 1 : 0, newMismatches: unknown.length, staleKeys, staleChecked: staleCheck, component: componentFilter }, reports, bounds, fontReports, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
       knownGaps,
       unverified: deriveUnverified(componentFilter ? UNVERIFIED.filter((u) => u.component === componentFilter || u.component === componentArgValue) : UNVERIFIED, { scenarios, measuredThemes, allThemes: themes }),
       reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion, font: { mode: referenceFont, family: REFERENCE_FONTS[referenceFont].family, release: REFERENCE_FONTS[referenceFont].release ?? null, files: refFontNow.files } },

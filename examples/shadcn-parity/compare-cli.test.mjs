@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,4 +151,49 @@ test('an unknown --reference-font exits 2 before any browser work', () => {
   const r = run('--component', 'input-group', '--reference-font', 'comic-sans');
   assert.equal(r.status, 2);
   assert.match(r.stderr, /--reference-font must be one of lato, geist/);
+});
+
+// #276 round 6: a requested screenshot output that cannot be produced is a failure, and the active
+// capture publication is invalidated and bound to the same invocation, with history preserved.
+test('--out-dir for a component without paired screenshots fails instead of finishing clean', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-out-'));
+  try {
+    const path = join(dir, 'result.json');
+    writeFileSync(path, JSON.stringify(seeded));
+    const r = spawnSync(process.execPath, [script, '--component', 'button', '--out-dir', join(dir, 'shots'), '--report', path], { encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' } });
+    assert.notEqual(r.status, 0);
+    const out = JSON.parse(readFileSync(path, 'utf8'));
+    assert.notEqual(out.run.outcome, 'clean');
+    assert.ok(['failed', 'incomplete'].includes(out.run.outcome));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an early failure replaces only the active capture manifest, with the same invocation id, and keeps the old one aside', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-manifest-'));
+  const other = mkdtempSync(join(tmpdir(), 'parity-history-'));
+  try {
+    const shots = join(dir, 'shots');
+    mkdirSync(shots);
+    const oldManifest = { schema: 'mikui-parity-captures/1', component: 'input-group', pairs: [{ stale: true }] };
+    writeFileSync(join(shots, 'input-group-captures.json'), JSON.stringify(oldManifest));
+    writeFileSync(join(other, 'input-group-captures.json'), JSON.stringify(oldManifest));
+    const path = join(dir, 'result.json');
+    const r = spawnSync(process.execPath, [script, '--component', 'input-group', '--out-dir', shots, '--report', path], { encoding: 'utf8', timeout: 30000, env: { ...process.env, CHROME_BIN: '/nonexistent/chrome' } });
+    assert.notEqual(r.status, 0);
+    const report = JSON.parse(readFileSync(path, 'utf8'));
+    const active = JSON.parse(readFileSync(join(shots, 'input-group-captures.json'), 'utf8'));
+    assert.equal(active.invocationId, report.run.invocationId);
+    assert.deepEqual(active.pairs, []);
+    assert.ok(['failed', 'incomplete'].includes(active.run.outcome));
+    const kept = readdirSync(join(shots, 'superseded'));
+    assert.equal(kept.length, 1);
+    assert.deepEqual(JSON.parse(readFileSync(join(shots, 'superseded', kept[0]), 'utf8')).pairs, [{ stale: true }]);
+    // A different, historical run directory is untouched.
+    assert.deepEqual(JSON.parse(readFileSync(join(other, 'input-group-captures.json'), 'utf8')), oldManifest);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
 });

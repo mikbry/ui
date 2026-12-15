@@ -1011,6 +1011,25 @@ checked. Indexed PNGs need a well-formed PLTE; face statuses must be one of
 unloaded/loading/loaded/error; a missing pane font observation blocks
 `normalized`. The Node suite needs no generated WASM or bundle.
 
+Round 6 (Sol, 3d564c33): a requested `--out-dir` that cannot be produced (a
+component without paired screenshots, or the full matrix) fails the invocation
+(`failed` report, exit 1) instead of finishing clean. The active capture
+manifest for the requested component is moved to `<out-dir>/superseded/` and
+replaced by an incomplete marker bound to the same `invocationId` as the
+report; the final manifest carries that id and the report lists it under
+`run.outputs`. Other run directories are never touched. A served-byte record
+counts only with an explicit boolean `checked: true`; any other value is
+unchecked and the evidence is not `current`. PNG verification supports only the
+producer contract, non-interlaced 8-bit RGB (browser CDP screenshots) and RGBA
+(native binary): every one of the 232 archived captures is, so indexed,
+grayscale, 16-bit and interlaced files are rejected as unsupported rather than
+decoded. Font resolution is exact: the first family of the computed editor
+font-family must be the expected face and a loaded face must carry exactly that
+name (`system-ui, Geist` and a face named `NotGeist` do not count). A manifest
+that declares `reference.font.mode: geist` must observe a loaded Geist
+reference and a loaded Lato product on every pair, and its `font.mode` label
+must agree; Lato on both sides is the labelled same-font diagnostic.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build
