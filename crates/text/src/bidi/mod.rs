@@ -13,12 +13,14 @@
 //! The OpenType bidi planner (`shaping::opentype::bidi`) resolves levels and
 //! visual order with this module; HarfRust still performs shaping.
 
+mod caret;
 mod reorder;
 mod resolve;
 mod tables;
 
 use std::ops::Range;
 
+pub use caret::{cluster_boundaries, Affinity, CaretLine, ClusterError, Move, SelectionSegment};
 pub use reorder::{reorder_visual, LevelRun};
 pub use tables::UNICODE_VERSION;
 
