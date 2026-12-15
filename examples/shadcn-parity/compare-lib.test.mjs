@@ -700,3 +700,14 @@ test('checkServed compares served digests with the hashed bundle and flags files
   assert.deepEqual(r.mismatched, ['b.css']);
   assert.deepEqual(r.notServed, ['c.wasm']);
 });
+
+import { KNOWN_GAPS as KG, CANDIDATE_DEPENDENT_GAPS as CDG } from './known-gaps.mjs';
+
+test('candidate-dependent outline gaps are known, forced-colors, and tolerated when absent', () => {
+  assert.equal(CDG.length, 6);
+  for (const key of CDG) {
+    assert.match(KG[key], /forced-colors/);
+    assert.deepEqual(partitionFindings([], { [key]: KG[key] }, new Set([key])).staleKeys, []);
+    assert.deepEqual(partitionFindings([], { [key]: KG[key] }, new Set()).staleKeys, [key]);
+  }
+});

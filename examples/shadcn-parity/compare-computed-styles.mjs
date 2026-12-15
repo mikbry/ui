@@ -23,14 +23,15 @@ import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
 import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
-import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
+import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS, CANDIDATE_DEPENDENT_GAPS } from './known-gaps.mjs';
 import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, sha256 } from './provenance.mjs';
 
 // Keys this platform may legitimately not reproduce (see known-gaps.mjs).
 const OPTIONAL_HERE = new Set(
   Object.entries(PLATFORM_ABSENT_GAPS)
     .filter(([, platforms]) => platforms.includes(process.platform))
-    .map(([key]) => key),
+    .map(([key]) => key)
+    .concat(CANDIDATE_DEPENDENT_GAPS),
 );
 
 // #590: the pinned shadcn/ui reference this whole fixture compares

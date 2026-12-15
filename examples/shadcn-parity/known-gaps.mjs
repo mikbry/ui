@@ -383,6 +383,21 @@ export const KNOWN_GAPS = {
     "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
   "toggle-group-item-disabled/bounds.width":
     "Label text advance width differs by 1-4px against the pinned reference at identical font family, size and weight; cause not yet isolated (#276 re-audit).",
+  // Present only on a build with the #1150 Input Group production change (the
+  // textarea and disabled editors only gain the forced-colors outline there);
+  // see CANDIDATE_DEPENDENT_GAPS.
+  "input-group-textarea-control/outlineStyle":
+    "Editor keeps `outline: 2px solid transparent` for forced-colors (crates/web forbids outline:none near :focus-visible); the pinned recipe sets outline-style none. Intentional accessibility difference, not to be fixed (#276).",
+  "input-group-textarea-control/outlineWidth":
+    "Editor keeps `outline: 2px solid transparent` for forced-colors (crates/web forbids outline:none near :focus-visible); the pinned recipe sets outline-style none. Intentional accessibility difference, not to be fixed (#276).",
+  "input-group-textarea-control/outlineColor":
+    "Editor keeps `outline: 2px solid transparent` for forced-colors (crates/web forbids outline:none near :focus-visible); the pinned recipe sets outline-style none. Intentional accessibility difference, not to be fixed (#276).",
+  "input-group-disabled-control/outlineStyle":
+    "Editor keeps `outline: 2px solid transparent` for forced-colors (crates/web forbids outline:none near :focus-visible); the pinned recipe sets outline-style none. Intentional accessibility difference, not to be fixed (#276).",
+  "input-group-disabled-control/outlineWidth":
+    "Editor keeps `outline: 2px solid transparent` for forced-colors (crates/web forbids outline:none near :focus-visible); the pinned recipe sets outline-style none. Intentional accessibility difference, not to be fixed (#276).",
+  "input-group-disabled-control/outlineColor":
+    "Editor keeps `outline: 2px solid transparent` for forced-colors (crates/web forbids outline:none near :focus-visible); the pinned recipe sets outline-style none. Intentional accessibility difference, not to be fixed (#276).",
 };
 
 /**
@@ -411,3 +426,20 @@ export const PLATFORM_ABSENT_GAPS = {
   'toggle-group-item-1-selected (list)/bounds.width': ['linux'],
   'toggle-group-item-disabled/bounds.width': ['linux'],
 };
+
+/**
+ * #276: known-gap keys that exist only with the #1150 Input Group production
+ * candidate (measured at 31eb2993 and c4b7bf66: 12 rows each). On the base
+ * bundle they match nothing, so they are tolerated as absent instead of
+ * reported stale; with the candidate they are classified as known gaps with
+ * the forced-colors reason. Remove this list once #1150 lands, so stale
+ * checking covers them again.
+ */
+export const CANDIDATE_DEPENDENT_GAPS = [
+  'input-group-textarea-control/outlineStyle',
+  'input-group-textarea-control/outlineWidth',
+  'input-group-textarea-control/outlineColor',
+  'input-group-disabled-control/outlineStyle',
+  'input-group-disabled-control/outlineWidth',
+  'input-group-disabled-control/outlineColor',
+];
