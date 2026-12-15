@@ -20,10 +20,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
-  { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
+  { name: 'kbd', label: 'Kbd', check: checkKbd, samples: [['#kbd-preview', 'kbd']] },
   { name: 'item', label: 'Item', check: checkItem },
-  { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
-  { name: 'toggles', label: 'Toggle and Toggle Group', check: checkToggles },
+  { name: 'typography', label: 'Typography', check: checkTypography, samples: [['#typography-preview', 'h1']] },
+  {
+    name: 'toggles', label: 'Toggle and Toggle Group', check: checkToggles,
+    samples: [['#toggle-preview', 'button.mikui-toggle'], ['#toggle-group-preview', 'button.mikui-toggle']],
+  },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'empty', label: 'Empty', check: checkEmpty },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },
@@ -110,9 +113,8 @@ async function run() {
     await send('Runtime.enable');
     if (showcase) {
       await showcase.check({ evaluate, send, origin });
-      if (showcase.sample) {
+      for (const [hash, sample] of showcase.samples ?? []) {
         // Change the query to force a fresh document before each fragment scroll.
-        const hash = `#${showcase.name}-preview`;
         for (const [width, height, search] of [[1024, 400, '?direct'], [360, 469, '']]) {
           await send('Emulation.setDeviceMetricsOverride', {
             width, height, deviceScaleFactor: 1, mobile: false,
@@ -121,13 +123,13 @@ async function run() {
           assert(!navigation.errorText);
           const deadline = Date.now() + 10000;
           while (!await evaluate(`location.search === '${search}' &&
-            !!document.querySelector('${hash}:target ${showcase.sample}')`)) {
+            !!document.querySelector('${hash}:target ${sample}')`)) {
             assert(Date.now() < deadline, `direct ${hash} mounted`);
             await delay(50);
           }
           await evaluate('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
           assert(await evaluate(`(() => {
-            const rect = document.querySelector('${hash} ${showcase.sample}').getBoundingClientRect();
+            const rect = document.querySelector('${hash} ${sample}').getBoundingClientRect();
             return rect.top >= 0 && rect.height > 0 && rect.bottom <= innerHeight;
           })()`), `direct ${hash} shows its first sample at ${width}×${height}`);
         }
