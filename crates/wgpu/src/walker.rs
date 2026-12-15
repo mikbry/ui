@@ -5623,6 +5623,9 @@ pub(crate) fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
 fn color_role_fill(role: ColorRole, theme: &WgpuTheme) -> Color {
     match role {
         ColorRole::Card => theme.tokens.card_fill,
+        ColorRole::Muted => theme.tokens.muted,
+        ColorRole::MutedHalf => theme.tokens.muted.with_alpha(0.5),
+        ColorRole::Transparent => theme.tokens.surface.with_alpha(0.0),
         // #352: `hover:bg-accent` (showcase-common's Ghost/Link button
         // feedback) — reuse the Ghost variant's own hover fill rather than
         // a new dedicated token, since that's exactly what shadcn's

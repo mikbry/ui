@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkNativeSelect } from '../web-showcase/check-native-select.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
@@ -18,6 +19,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'native-select', label: 'Native Select', check: checkNativeSelect },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'item', label: 'Item', check: checkItem },
   { name: 'kbd', label: 'Kbd', check: checkKbd },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },

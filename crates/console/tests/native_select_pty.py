@@ -11,16 +11,18 @@ def grouped_native_select(session):
     session.resize(100, 45, "[File]", "Native Select", "Choose a fruit", "Europe (disabled)")
 
     step(session, b"\x1b[B", "[> File]")
-    # Tab leaves the Menubar on Data Table. Move past Kbd to Fruit.
-    step(session, b"\t\x1b[B\x1b[B\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
+    # Tab leaves the Menubar on Data Table. Move past Kbd and Item to Fruit.
+    step(session, b"\t\x1b[B\x1b[B\x1b[B\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
     exercise(session)
 
 
 def narrow_grouped_native_select(session):
     session.expect("GitHub")
     session.resize(40, 24, "[ Data Table ]", "[ Kbd ]")
-    step(session, b"\x1b[6~", "Native Select", "Choose a fruit", "Europe (disabled)")
-    step(session, b"\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
+    step(session, b"\x1b[6~", "[ Item ]", "Native Select", "Choose a fruit", "Europe (disabled)")
+    step(session, b"\r", "Project files", "> [Open]", "No actions yet")
+    step(session, b"\x1b", "[ Item ]", "Choose a fruit", absent=("Project files",))
+    step(session, b"\x1b[B\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
     exercise(session)
 
 

@@ -1,5 +1,7 @@
 #[cfg(target_arch = "wasm32")]
 mod data_table;
+#[cfg(target_arch = "wasm32")]
+mod item;
 mod navigation_menu;
 #[cfg(target_arch = "wasm32")]
 mod resizable;
@@ -32,6 +34,7 @@ pub fn run_showcase() -> Result<(), JsValue> {
     #[cfg(target_arch = "wasm32")]
     {
         data_table::mount()?;
+        item::mount()?;
         for (id, recipe) in [
             ("kbd-example", showcase_common::kbd::recipe as fn() -> _),
             (

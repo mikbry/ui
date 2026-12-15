@@ -25,6 +25,8 @@ async function exercise(evaluate, send, direct) {
       entry.closest('.mikui-navigation-item').querySelector('button').focus()`);
     await key('Enter', 13);
     for (let i = 0; i < 4; i++) await key('Tab', 9);
+    assert(await evaluate('document.activeElement.hash === "#item-preview"'));
+    await key('Tab', 9);
     assert(await evaluate('document.activeElement === entry'));
     await key('Enter', 13);
     assert(await evaluate('document.activeElement.id === "native-select-preview"'));
