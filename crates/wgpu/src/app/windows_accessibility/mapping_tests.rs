@@ -1,6 +1,35 @@
-use super::super::retained_accessibility::tests::{find, fixture, generation, SIZE};
+use super::super::retained_accessibility::tests::{
+    find, fixture, generation, heading_fixture, SIZE,
+};
 use super::*;
 use mikui_runtime::ButtonVariant;
+
+#[test]
+fn headings_keep_their_level_and_name_without_button_actions() {
+    use accesskit::{Action, Live, Role};
+    let (mut owner, title) = heading_fixture();
+    let update = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| {
+                mapping::update(snapshot, walk, SIZE, Some(title), providers)
+            },
+        )
+        .unwrap();
+    let (_, heading) = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Heading)
+        .unwrap();
+    assert_eq!(heading.label(), Some("Été"));
+    assert_eq!(heading.level(), Some(4));
+    assert_eq!(heading.live(), Some(Live::Polite));
+    assert!(!heading.supports_action(Action::Focus));
+    assert!(!heading.supports_action(Action::Click));
+}
 
 #[test]
 fn complete_accesskit_updates_map_labels_focus_and_actions() {

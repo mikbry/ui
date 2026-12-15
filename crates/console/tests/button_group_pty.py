@@ -11,16 +11,16 @@ from retained_toast_pty import check_modes
 def button_group(session):
     session.expect("GitHub")
     # Fit Document, Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
-    rows = 89
-    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "Document",
+    rows = 90
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Typography ]", "Document",
                    "Loading...", "Saving changes...", "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # From Data Table, pass Kbd, Item, Document, both Empty actions and six individual buttons.
-    os.write(session.master, down + b"\t" + down * 12)
+    # From Data Table, pass Kbd, Item, Typography, Document, both Empty actions and six individual buttons.
+    os.write(session.master, down + b"\t" + down * 13)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):

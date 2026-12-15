@@ -18,6 +18,7 @@ def empty(session):
     step(session, b"\t", "[File]", "[ Data Table ]")
     step(session, b"\x1b[B", "[ Kbd ]")
     step(session, b"\x1b[B", "[ Item ]")
+    step(session, b"\x1b[B", "[ Typography ]")
     step(session, b"\x1b[B", "Document")
     step(session, b"\x1b[B", "[ New project ]")
     step(session, b"\r", "[ New project ]")
@@ -34,11 +35,10 @@ def empty(session):
     step(session, b"\x1b[6~", "No results", "No mentions", "No projects", *actions)
     step(session, b"\x1b[5~", "Document", absent=actions)
     step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
-    # At 16 rows a static page precedes the actions, which straddle a page break.
-    session.resize(80, 16, "GitHub", absent=actions)
-    step(session, b"\x1b[6~", "[ Kbd ]", absent=actions)
-    step(session, b"\x1b[6~", "Document", "Spinner", absent=actions)
-    step(session, b"\x1b[6~", "No results", absent=actions)
+    # At 12 rows the actions straddle a page break.
+    session.resize(80, 12, "GitHub", absent=actions)
+    for label in ("Menubar", "[ Kbd ]", "Document", "Spinner", "No results", "No mentions"):
+        step(session, b"\x1b[6~", label, absent=actions)
     step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3

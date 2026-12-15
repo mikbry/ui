@@ -5,6 +5,7 @@ import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
+import { checkTypography } from '../web-showcase/check-typography.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
@@ -19,8 +20,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
   { name: 'item', label: 'Item', check: checkItem },
-  { name: 'kbd', label: 'Kbd', check: checkKbd },
+  { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'context-menu', label: 'Context Menu', check: checkContextMenu },
   { name: 'empty', label: 'Empty', check: checkEmpty },
@@ -108,6 +110,28 @@ async function run() {
     await send('Runtime.enable');
     if (showcase) {
       await showcase.check({ evaluate, send, origin });
+      if (showcase.sample) {
+        // Change the query to force a fresh document before each fragment scroll.
+        const hash = `#${showcase.name}-preview`;
+        for (const [width, height, search] of [[1024, 400, '?direct'], [360, 469, '']]) {
+          await send('Emulation.setDeviceMetricsOverride', {
+            width, height, deviceScaleFactor: 1, mobile: false,
+          });
+          const navigation = await send('Page.navigate', { url: `${origin}/${search}${hash}` });
+          assert(!navigation.errorText);
+          const deadline = Date.now() + 10000;
+          while (!await evaluate(`location.search === '${search}' &&
+            !!document.querySelector('${hash}:target ${showcase.sample}')`)) {
+            assert(Date.now() < deadline, `direct ${hash} mounted`);
+            await delay(50);
+          }
+          await evaluate('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
+          assert(await evaluate(`(() => {
+            const rect = document.querySelector('${hash} ${showcase.sample}').getBoundingClientRect();
+            return rect.top >= 0 && rect.height > 0 && rect.bottom <= innerHeight;
+          })()`), `direct ${hash} shows its first sample at ${width}×${height}`);
+        }
+      }
       assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
       console.log(`PASS: ${showcase.label} on ${browser.product}`);
       return;

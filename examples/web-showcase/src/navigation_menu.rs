@@ -36,6 +36,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
                 NavigationLink::new("Data Table", "#data-table-preview"),
                 NavigationLink::new("Kbd", "#kbd-preview"),
                 NavigationLink::new("Item", "#item-preview"),
+                NavigationLink::new("Typography", "#typography-preview"),
                 NavigationLink::new("Context Menu", "#context-menu-preview"),
             ],
         },
