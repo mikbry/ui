@@ -91,6 +91,12 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(shadcn_parity::progress(false)),
         )
         .child(shadcn_parity::button_groups(false))
+        .child(
+            View::new()
+                .class("flex flex-col gap-4 p-6")
+                .child(mikui_core::components::Text::new("Conversation"))
+                .child(showcase_common::conversation()),
+        )
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
@@ -181,6 +187,38 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
     }
 }
 
+fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mikui::WgpuSidebar {
+    let navigation = mikui_core::components::MenuList::new()
+        .class("w-full")
+        .item("Overview")
+        .item("Components")
+        .item("Settings")
+        .on_select(|index| println!("Navigation item {} activated", index + 1));
+    // Grow from zero so the full thread cannot set the sidebar's minimum
+    // height. The ScrollArea gets the space left above the theme button.
+    let content = View::new()
+        .class("flex flex-col flex-1 h-0")
+        .child(showcase_root())
+        .child(
+            View::new().class("border-t px-4 py-2").child(
+                Button::new("Toggle theme")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move || theme_toggle_flag.set(true)),
+            ),
+        );
+    mikui::WgpuSidebar::new("Navigation", navigation, content)
+}
+
+#[cfg(feature = "slug")]
+fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
+    let mut text = mikui::CompositeTextSystem::new();
+    let faces = [LATO_TTF, LATO_BOLD_TTF, LATO_MEDIUM_TTF].map(|bytes| {
+        text.register_sfnt_face(std::sync::Arc::from(bytes), 0)
+            .expect("Lato registers")
+    });
+    (text, faces)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args()
         .skip(1)
@@ -193,49 +231,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = mikui::Mikui::new()?;
-    let theme_toggle_flag = app.theme_toggle_flag();
-    let navigation = mikui_core::components::MenuList::new()
-        .class("w-full")
-        .item("Overview")
-        .item("Components")
-        .item("Settings")
-        .on_select(|index| println!("Navigation item {} activated", index + 1));
-    let content = View::new()
-        .class("flex flex-col flex-1")
-        .child(showcase_root())
-        .child(
-            View::new().class("border-t px-4 py-2").child(
-                Button::new("Toggle theme")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move || theme_toggle_flag.set(true)),
-            ),
-        );
-    let app = app.with_sidebar(mikui::WgpuSidebar::new("Navigation", navigation, content));
+    let sidebar = showcase_sidebar(app.theme_toggle_flag());
+    let app = app.with_sidebar(sidebar);
 
     #[cfg(feature = "slug")]
     let app = {
-        let mut text_system = mikui::CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato registers");
-        // #434: register the bold/medium counterparts alongside the
-        // regular face, same three-face pattern `examples/shadcn-parity`'s
-        // `canvas_demo` already uses for the browser WebGPU canvas pane.
-        let bold_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_BOLD_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato Bold registers");
-        let medium_font_id = text_system
-            .register_sfnt_face(
-                std::sync::Arc::from(LATO_MEDIUM_TTF.to_vec().into_boxed_slice()),
-                0,
-            )
-            .expect("Lato Medium registers");
+        let (text_system, [font_id, bold_font_id, medium_font_id]) = showcase_fonts();
         match app.with_slug_font_weights(
             text_system,
             font_id,
@@ -292,7 +293,57 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn retained_showcase_projects_the_shared_menubar() {
+    fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
+        let showcase = mikui_wgpu::Mikui::new().unwrap();
+        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
+        let showcase = showcase.with_sidebar(sidebar);
+        #[cfg(feature = "slug")]
+        let showcase = {
+            let (text, [regular, bold, medium]) = super::showcase_fonts();
+            showcase
+                .with_slug_font_weights(text, regular, Some(bold), Some(medium))
+                .unwrap()
+        };
+        let mut app = showcase.into_app();
+        app.set_surface_size(780, 520, 1.0);
+        assert!(app.update_frame());
+        for label in ["Toggle theme", "Save", "Open Route.pdf"] {
+            assert!(app.apply_tab_press(true));
+            app.update_frame();
+            let id = app.focused_node().unwrap();
+            let core = app.core().unwrap().borrow();
+            let NodeKind::Button(button) = &core.tree().get(id).unwrap().kind else {
+                panic!("expected {label}")
+            };
+            assert_eq!(button.label, label);
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|h| h.node == id)
+                .unwrap();
+            // The one painted 3px halo must follow focus before activation.
+            let rings: Vec<_> = app
+                .scene()
+                .primitives
+                .iter()
+                .filter_map(|p| {
+                    let mikui_wgpu::Primitive::Quad(q) = p else {
+                        return None;
+                    };
+                    (q.stroke.as_ref()?.width == 3.0).then_some(q.rect)
+                })
+                .collect();
+            assert_eq!(rings, [hit.rect.expand(3.0)]);
+            let point = hit.rect.center();
+            assert!(
+                (0.0..780.0).contains(&point.x) && (0.0..520.0).contains(&point.y),
+                "{label} is outside the window at {point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_showcase_reaches_the_shared_menubar_and_conversation() {
         let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
@@ -306,13 +357,10 @@ mod tests {
         app.set_surface_size(1280, 720, 1.0);
         assert!(app.update_frame());
         let page = app.scroll_area_ids()[0];
-        assert!(app.scroll_area_by(page, f32::MAX));
-
-        let bar = app
-            .core()
-            .unwrap()
-            .borrow()
-            .tree()
+        let owner = app.core().unwrap().clone();
+        let core = owner.borrow();
+        let tree = core.tree();
+        let bar = tree
             .nodes()
             .find(|node| {
                 matches!(&node.kind, NodeKind::Custom { type_name, .. }
@@ -320,7 +368,34 @@ mod tests {
             })
             .unwrap()
             .id;
-        // Empty, Progress and Button Group follow the menu. Reveal it from the end of the page.
+        let [open, save]: [_; 2] = tree
+            .nodes()
+            .filter_map(|node| {
+                let NodeKind::Button(button) = &node.kind else {
+                    return None;
+                };
+                (node.class.conversation().is_some() && !button.disabled).then_some(node.id)
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        drop(core);
+
+        // Visit overlapping viewports. The menubar precedes Progress and
+        // Conversation, so scrolling straight to the end can skip it.
+        for id in [bar, open, save] {
+            while !app.hit_test_entries().iter().any(|entry| {
+                entry.node == id && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0
+            }) {
+                assert!(
+                    app.scroll_area_by(page, 360.0),
+                    "unreachable control {id:?}"
+                );
+            }
+        }
+
+        assert!(app.scroll_area_by(page, f32::MAX));
+        // Empty, Progress, Button Group and Conversation follow the menu. Reveal it from the end of the page.
         assert!(app.focus_node(bar));
         app.rebuild_scene_from_tree();
         assert_eq!(app.focused_node(), Some(bar));

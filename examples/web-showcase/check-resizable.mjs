@@ -89,6 +89,12 @@ async function run() {
     await send('Emulation.setDeviceMetricsOverride', {
       width: 1200, height: 900, deviceScaleFactor: 1, mobile: false,
     });
+    if (process.argv.includes('--conversation')) {
+      const { checkConversation } = await import('./check-conversation.mjs');
+      await checkConversation({ send, evaluate, origin, target });
+      assert.deepEqual(browserErrors, [], 'no browser exceptions or Rust errors');
+      return;
+    }
     if (process.argv.includes('--progress')) {
       const { checkProgress } = await import('./check-progress.mjs');
       await checkProgress({ send, evaluate, origin, target });

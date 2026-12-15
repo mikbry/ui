@@ -58,6 +58,7 @@
 
 pub mod actions;
 pub mod animation;
+pub mod conversation;
 pub mod diff;
 pub mod interact;
 pub mod props;

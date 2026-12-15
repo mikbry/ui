@@ -104,6 +104,45 @@ fn filtered_confirmation_uses_live_original_index_and_retains_siblings() {
 }
 
 #[test]
+fn narrowing_a_conversation_keeps_combobox_and_attachment_callbacks_separate() {
+    use mikui_core::components::{Attachment, Message};
+
+    let selected = Rc::new(RefCell::new(Vec::new()));
+    let indices = selected.clone();
+    let opened = Rc::new(Cell::new(0));
+    let count = opened.clone();
+    let mut app = retained_app()
+        .unwrap()
+        .child(fruit().on_select(move |i| indices.borrow_mut().push(i)))
+        .child(
+            Message::new()
+                .child(Attachment::new("Route.pdf").on_open(move || count.set(count.get() + 1))),
+        );
+    let mut cached = RetainedPresenter::new(Sink::default());
+    let mut fresh = RetainedPresenter::new(Sink::default());
+    app.handle_resize((40, 14));
+    ansi_matches(&mut app, &mut cached, &mut fresh);
+    app.handle_enter();
+    key(&mut app, KeyCode::Char('v'));
+    assert!(screen(&app).contains(">  Avocado"));
+    app.handle_resize((18, 14));
+    assert!(!field(&app).open);
+    assert!(selected.borrow().is_empty());
+    assert!(screen(&app).contains("[ Open Ro… ]"));
+    ansi_matches(&mut app, &mut cached, &mut fresh);
+    app.handle_enter();
+    assert_eq!(field(&app).query, "v");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(*selected.borrow(), [2]);
+    assert_eq!(opened.get(), 0);
+    app.app.set_selected_index(1);
+    app.handle_enter();
+    assert_eq!(opened.get(), 1);
+    assert_eq!(*selected.borrow(), [2]);
+    ansi_matches(&mut app, &mut cached, &mut fresh);
+}
+
+#[test]
 fn unicode_editing_empty_and_disabled_matches_dismiss_without_commit() {
     let mut app = retained_app()
         .unwrap()
