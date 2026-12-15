@@ -42,7 +42,7 @@ export async function checkContextMenu({ evaluate, send, origin }) {
     await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...args});
     return {x,y};
   };
-  const focused = target => evaluate(`document.activeElement === ${target}`);
+  const focused = target => evaluate(`(${target}).getRootNode().activeElement === ${target}`);
   const open = () => evaluate('trigger.ariaExpanded === "true" && !!menu.getClientRects().length');
   assert(await evaluate(`trigger.closest('#context-menu-preview') &&
     document.querySelector('a[href="#context-menu-preview"]') &&
@@ -119,4 +119,74 @@ export async function checkContextMenu({ evaluate, send, origin }) {
   await key('Escape',27);
   assert(await evaluate('trusted.length >= 5 && trusted.every(Boolean)'));
   console.log({point,rect,anchor,box,corner,flipped,last});
+
+  await size(600);
+  await evaluate(`window.wrapper = trigger.parentElement;
+    wrapper.style.cssText = 'position:fixed;left:64px;top:80px;width:160px;height:40px;' +
+      'overflow:hidden;transform:translate(24px, 16px) scale(.8);transform-origin:top left'`);
+  const transformed = await click('trigger', 'right');
+  const bounds = () => evaluate('menu.getBoundingClientRect().toJSON()');
+  const pointerBox = await bounds();
+  assert(Math.abs(pointerBox.x - transformed.x - 2) <= 1 && Math.abs(pointerBox.y - transformed.y) <= 1,
+    JSON.stringify({ transformed, pointerBox }));
+  await click('rows[3]');
+  assert(await focused('trigger'));
+  assert.deepEqual(await evaluate('commands.splice(0)'), ['Context command 3','Context command 1','Context command 3']);
+  await key('F10', 121, 8);
+  const button = await evaluate('trigger.getBoundingClientRect().toJSON()');
+  const keyboardBox = await bounds();
+  assert(Math.abs(keyboardBox.x - button.left - 2) <= 1 && Math.abs(keyboardBox.y - button.bottom) <= 1);
+  await evaluate('outside.focus()');
+  assert(!await open() && await focused('outside'), 'programmatic departure dismisses without taking focus');
+  await evaluate("wrapper.style.left = '700px'; wrapper.style.top = '540px'");
+  const edge = await click('trigger', 'right');
+  const clamped = await bounds();
+  assert(Math.abs(clamped.right - edge.x + 2) <= 1 && clamped.bottom <= 600 && clamped.top >= 0);
+  await key('Escape', 27);
+  await key('F10', 121, 8);
+  const keyboardEdge = await bounds();
+  const edgeTrigger = await evaluate('trigger.getBoundingClientRect().toJSON()');
+  assert(Math.abs(keyboardEdge.right - edgeTrigger.left + 2) <= 1 && keyboardEdge.bottom <= 600);
+  await evaluate('trigger.focus()');
+  assert(await open() && await focused('trigger'));
+  await evaluate('outside.focus()');
+  assert(!await open() && await focused('outside'));
+  console.log({ transformed, pointerBox, keyboardBox, clamped });
+
+  // Move an already rendered menu. The owning root is only known at invocation.
+  await evaluate(`window.host = document.createElement('div');
+    document.body.append(host);
+    window.shadow = host.attachShadow({mode:'closed'});
+    wrapper.style.cssText = 'position:fixed;left:60px;top:90px';
+    shadow.append(wrapper);
+    window.peer = document.createElement('button');
+    peer.textContent = 'Peer';
+    peer.style.cssText = 'position:fixed;left:430px;top:90px';
+    shadow.append(peer)`);
+  await click('trigger', 'right');
+  assert(await focused('menu'));
+  await key('ArrowDown', 40);
+  assert(await focused('rows[1]'));
+  await key('ArrowUp', 38);
+  assert(await focused('rows[3]'));
+  await key('Escape', 27);
+  assert(!await open() && await focused('trigger'));
+  await key('ContextMenu', 93);
+  await click('rows[1]');
+  assert(!await open() && await focused('trigger'));
+  await key('F10', 121, 8);
+  await key('ArrowDown', 40);
+  await key('Enter', 13);
+  assert(!await open() && await focused('trigger'));
+  assert.deepEqual(await evaluate('commands'), ['Context command 1', 'Context command 3']);
+  await key('Enter', 13);
+  await evaluate('peer.focus()');
+  assert(!await open() && await focused('peer'));
+  await click('trigger', 'right');
+  await click('peer');
+  assert(!await open() && await focused('peer'));
+  await click('trigger', 'right');
+  await evaluate('outside.focus()');
+  assert(!await open() && await focused('outside'));
+  assert.deepEqual(await evaluate('commands'), ['Context command 1', 'Context command 3']);
 }

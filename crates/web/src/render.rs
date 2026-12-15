@@ -1259,6 +1259,15 @@ fn ancestor_tree_roots(element: &Element) -> impl Iterator<Item = Node> {
     })
 }
 
+// A closed shadow tree exposes only its host at an outer capture listener.
+fn closed_shadow_at(element: &Element, origin: Option<&Node>) -> Option<web_sys::ShadowRoot> {
+    ancestor_tree_roots(element)
+        .filter_map(|root| root.dyn_into::<web_sys::ShadowRoot>().ok())
+        .find(|root| {
+            root.mode() == web_sys::ShadowRootMode::Closed && root.host().is_same_node(origin)
+        })
+}
+
 // contains() stops at each shadow boundary. Walk outward from the owned node
 // so the same test works before and after the host leaves the document.
 fn shadow_including_contains(root: &Element, node: &Node) -> bool {
@@ -4363,7 +4372,7 @@ fn render_context_menu_trigger(
     button.set_attribute("aria-haspopup", "menu")?;
     button.set_attribute("aria-expanded", "false")?;
     if !disabled {
-        context_menu::install(document, &button, id, owner)?;
+        context_menu::install(&button, id, owner)?;
     }
     Ok(button.into())
 }

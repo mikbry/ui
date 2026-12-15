@@ -1,7 +1,7 @@
 //! The existing sibling View floats in viewport coordinates. Keeping the
 //! original elements preserves aria-controls and the mount's listener lifetime.
-use super::{fire_action, set_content_display, windowed};
-use crate::{dialog::claim_popup_backdrop, utils::event_path};
+use super::{ancestor_tree_roots, fire_action, set_content_display, windowed};
+use crate::{dialog::claim_popup_backdrop, live_update::focused_element, utils::event_path};
 use mikui_core::{
     components::{alert_dialog, context_menu as menu},
     geometry::{Point, Size},
@@ -12,35 +12,110 @@ use std::{
     rc::Rc,
 };
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{Document, Event, HtmlButtonElement, HtmlElement, KeyboardEvent, MouseEvent};
+use web_sys::{
+    Event, EventTarget, FocusEvent, HtmlButtonElement, HtmlElement, KeyboardEvent, MouseEvent, Node,
+};
 
 thread_local! { static NEXT_ID: Cell<u64> = const { Cell::new(0) }; }
 
-#[derive(Clone)]
 struct Popup {
     trigger: HtmlButtonElement,
     id: NodeId,
     owner: Rc<RefCell<AppTree>>,
-    anchor: Rc<Cell<Option<Point>>>,
+    anchor: Cell<Option<Point>>,
+    listeners: RefCell<Vec<windowed::AttachedListener>>,
 }
 
 impl Popup {
-    // Bind document events to this trigger's render scope, including when
-    // just the menu subtree is disposed while the surrounding app stays live.
+    // Resolve roots at invocation. The renderer builds a detached subtree,
+    // and a host may move it between documents or shadow roots before opening.
     fn listen(
-        &self,
-        document: &Document,
+        self: &Rc<Self>,
+        target: &EventTarget,
         name: &'static str,
         capture: bool,
         handler: impl Fn(&Self, &Event) + 'static,
     ) -> Result<(), JsValue> {
-        let menu = self.clone();
+        let weak = Rc::downgrade(self);
         let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
-            if menu.trigger.is_connected() && menu.open() {
-                handler(&menu, &event);
+            if let Some(menu) = weak.upgrade() {
+                if menu.trigger.is_connected() && menu.open() {
+                    handler(&menu, &event);
+                }
             }
         });
-        windowed::listen_for_element(&self.trigger, document, name, capture, listener)
+        let listener = windowed::AttachedListener::attach(target, name, capture, listener)?;
+        self.listeners.borrow_mut().push(listener);
+        Ok(())
+    }
+
+    fn listen_while_open(self: &Rc<Self>, content: &HtmlElement) -> Result<(), JsValue> {
+        let wrapper = self.trigger.parent_element().ok_or(JsValue::UNDEFINED)?;
+        self.listen(&wrapper, "keydown", false, |menu, event| {
+            if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
+                menu.key(key);
+            }
+        })?;
+        self.listen(content, "click", false, |menu, event| {
+            if event
+                .dyn_ref::<MouseEvent>()
+                .is_some_and(|e| e.button() == 0 && !e.default_prevented())
+            {
+                if let Some(item) = menu.item(event) {
+                    menu.select(item);
+                }
+            }
+        })?;
+        self.listen(content, "pointerover", false, |menu, event| {
+            if let Some(item) = menu.item(event) {
+                if menu::set_highlighted(&mut menu.owner.borrow_mut(), menu.id, item) {
+                    menu.focus();
+                }
+            }
+        })?;
+        self.listen(&wrapper, "focusout", true, |menu, event| {
+            let next = event
+                .dyn_ref::<FocusEvent>()
+                .and_then(FocusEvent::related_target)
+                .and_then(|target| target.dyn_into::<Node>().ok());
+            if !next.is_some_and(|node| {
+                menu.trigger.contains(Some(&node))
+                    || menu.content().is_some_and(|el| el.contains(Some(&node)))
+            }) {
+                menu.close(false);
+            }
+        })?;
+
+        // A closed root hides its descendants from outer capture. Let the
+        // inner listener classify those events, including presses on peers.
+        for root in ancestor_tree_roots(&self.trigger) {
+            for name in ["pointerdown", "contextmenu", "click"] {
+                self.listen(&root, name, true, |menu, event| {
+                    let origin = event_path(event).next();
+                    if !menu.inside(event)
+                        && super::closed_shadow_at(&menu.trigger, origin.as_ref()).is_none()
+                    {
+                        menu.close(claim_popup_backdrop(event, &menu.trigger));
+                    }
+                })?;
+            }
+            self.listen(&root, "scroll", true, |menu, event| {
+                if let Some(content) = menu.content() {
+                    if event.target().as_ref() != Some(content.as_ref()) {
+                        menu.place(&content);
+                    }
+                }
+            })?;
+        }
+        if let Some(window) = content.owner_document().and_then(|d| d.default_view()) {
+            self.listen(&window, "blur", false, |menu, _| menu.close(false))?;
+            self.listen(&window, "resize", false, |menu, _| {
+                if let Some(content) = menu.content() {
+                    menu.place(&content);
+                }
+            })?;
+        }
+        Ok(())
     }
 
     fn content(&self) -> Option<HtmlElement> {
@@ -72,7 +147,7 @@ impl Popup {
         .then_some(item)
     }
 
-    fn show(&self, point: Option<Point>) -> bool {
+    fn show(self: &Rc<Self>, point: Option<Point>) -> bool {
         let Some(content) = self.content() else {
             return false;
         };
@@ -97,6 +172,7 @@ impl Popup {
         let style = content.style();
         for (name, value) in [
             ("position", "fixed"),
+            ("inset", "auto"),
             ("display", "grid"),
             ("z-index", "50"),
             ("margin", "0"),
@@ -110,6 +186,20 @@ impl Popup {
             ("top", "0"),
         ] {
             let _ = style.set_property(name, value);
+        }
+        // The top layer keeps viewport coordinates even below transforms
+        // and overflow clips. Manual mode leaves dismissal with this menu.
+        if js_sys::Reflect::has(&content, &"showPopover".into()).unwrap_or(false)
+            && (content.set_popover(Some("manual")).is_err()
+                || content.show_popover().is_err()
+                || !content.matches(":popover-open").unwrap_or(false))
+        {
+            self.close(false);
+            return false;
+        }
+        if self.listen_while_open(&content).is_err() {
+            self.close(false);
+            return false;
         }
         self.place(&content);
         self.focus();
@@ -167,8 +257,12 @@ impl Popup {
     }
 
     fn hide(&self, restore: bool) {
+        self.listeners.borrow_mut().clear();
         let _ = self.trigger.set_attribute("aria-expanded", "false");
         if let Some(content) = self.content() {
+            if content.has_attribute("popover") {
+                let _ = content.hide_popover();
+            }
             set_content_display(&content, false);
         }
         if restore && self.trigger.is_connected() && !self.trigger.disabled() {
@@ -187,18 +281,16 @@ impl Popup {
         // focus until the command has run.
         menu::close_context_menu(&mut tree, self.id);
         drop(tree);
+        // A callback may reopen the same menu with a new set of listeners.
+        self.listeners.borrow_mut().clear();
         if let Some(action) = action {
             fire_action(&self.owner, action.index(), action.generation());
         }
         if !self.open() {
-            let restore = self
-                .trigger
-                .owner_document()
-                .and_then(|d| d.active_element())
-                .is_some_and(|active| {
-                    self.content()
-                        .is_some_and(|content| content.contains(Some(&active)))
-                });
+            let restore = focused_element(&self.trigger).is_some_and(|active| {
+                self.content()
+                    .is_some_and(|content| content.contains(Some(&active)))
+            });
             self.hide(restore);
         }
     }
@@ -246,8 +338,18 @@ impl Popup {
     }
 }
 
+impl Drop for Popup {
+    fn drop(&mut self) {
+        if !self.listeners.get_mut().is_empty() {
+            if let Ok(mut tree) = self.owner.try_borrow_mut() {
+                menu::close_context_menu(&mut tree, self.id);
+            }
+            self.hide(false);
+        }
+    }
+}
+
 pub(super) fn install(
-    document: &Document,
     trigger: &HtmlButtonElement,
     id: NodeId,
     owner: &Rc<RefCell<AppTree>>,
@@ -257,12 +359,13 @@ pub(super) fn install(
         format!("mikui-context-{}", next.get())
     });
     trigger.set_id(&name);
-    let popup = Popup {
+    let popup = Rc::new(Popup {
         trigger: trigger.clone(),
         id,
         owner: owner.clone(),
-        anchor: Rc::new(Cell::new(None)),
-    };
+        anchor: Cell::new(None),
+        listeners: RefCell::new(Vec::new()),
+    });
     let menu = popup.clone();
     let context = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
         if event.default_prevented() || event.buttons() & 1 != 0 {
@@ -277,7 +380,7 @@ pub(super) fn install(
     });
     windowed::listen_for_element(trigger, trigger, "contextmenu", false, context)?;
 
-    let menu = popup.clone();
+    let menu = popup;
     let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
         if event.default_prevented() || event.ctrl_key() || event.meta_key() || event.alt_key() {
             return;
@@ -293,53 +396,5 @@ pub(super) fn install(
             event.stop_propagation();
         }
     });
-    windowed::listen_for_element(trigger, trigger, "keydown", false, keydown)?;
-
-    for name in ["pointerdown", "contextmenu", "click"] {
-        popup.listen(document, name, true, |menu, event| {
-            if !menu.inside(event) {
-                menu.close(claim_popup_backdrop(event, &menu.trigger));
-            }
-        })?;
-    }
-    if let Some(window) = document.default_view() {
-        for name in ["resize", "scroll", "blur"] {
-            let menu = popup.clone();
-            let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-                if !menu.trigger.is_connected() || !menu.open() {
-                    return;
-                }
-                if name == "blur" {
-                    menu.close(false);
-                } else if let Some(content) = menu.content() {
-                    if event.target().as_ref() != Some(content.as_ref()) {
-                        menu.place(&content);
-                    }
-                }
-            });
-            windowed::listen_for_element(trigger, &window, name, name == "scroll", listener)?;
-        }
-    }
-    popup.listen(document, "click", false, |menu, event| {
-        if event
-            .dyn_ref::<MouseEvent>()
-            .is_some_and(|e| e.button() == 0 && !e.default_prevented())
-        {
-            if let Some(item) = menu.item(event) {
-                menu.select(item);
-            }
-        }
-    })?;
-    popup.listen(document, "pointerover", false, |menu, event| {
-        if let Some(item) = menu.item(event) {
-            if menu::set_highlighted(&mut menu.owner.borrow_mut(), menu.id, item) {
-                menu.focus();
-            }
-        }
-    })?;
-    popup.listen(document, "keydown", false, |menu, event| {
-        if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
-            menu.key(key);
-        }
-    })
+    windowed::listen_for_element(trigger, trigger, "keydown", false, keydown)
 }
