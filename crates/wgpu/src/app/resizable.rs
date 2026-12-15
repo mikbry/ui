@@ -94,6 +94,7 @@ impl WgpuApp {
         if self.pointer.armed().is_some()
             || self.slider_drag.is_some()
             || self.scroll_drag.is_some()
+            || self.over_combobox_popup(cursor)
         {
             return false;
         }
@@ -160,7 +161,7 @@ impl WgpuApp {
         self.resizable_input = ResizableInput::default();
     }
 
-    fn resizable_key(
+    pub(super) fn resizable_key(
         &mut self,
         physical: PhysicalKey,
         logical: &Key,

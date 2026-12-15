@@ -1,0 +1,289 @@
+//! Regressions entered at the owned host's event and frame boundaries,
+//! without a winit window or the winit render-outcome handler.
+use super::*;
+use crate::platform::KeyCode;
+use crate::WgpuRendererRegistry;
+use mikui_core::components::{LowerToTree, Mikui, Textarea, ToastViewport};
+use mikui_core::headless::toast::{ToastTarget, ToastVariant};
+use mikui_native::appkit::{AppKitInput, AppKitPointerPosition};
+
+fn owned_toast_fixture() -> (Rc<RefCell<WgpuApp>>, NodeId) {
+    let mut core = Mikui::new();
+    let registry = core.registry().clone();
+    let tree = core.tree_mut();
+    let mount = ToastViewport::default()
+        .lower_to_tree(tree, tree.root(), &registry)
+        .unwrap();
+    let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    )));
+    WgpuApp::update_owner_frame(
+        &app,
+        || {},
+        || {
+            let mut app = app.borrow_mut();
+            app.set_surface_size(600, 400, 1.0);
+            app.push_toast(mount, ToastVariant::Info, "Saved", None)
+                .unwrap();
+        },
+    );
+    (app, mount)
+}
+
+fn toast_center(app: &WgpuApp, mount: NodeId) -> crate::types::Point {
+    let id = app.toast_stack(mount).unwrap().stack().active()[0].id;
+    app.toast_stack(mount)
+        .unwrap()
+        .layout()
+        .hit_regions
+        .iter()
+        .find(|hit| hit.target == ToastTarget::MarkRead(id))
+        .unwrap()
+        .rect
+        .center()
+}
+
+fn at(point: crate::types::Point) -> AppKitPointerPosition {
+    AppKitPointerPosition {
+        logical: [f64::from(point.x), f64::from(point.y)],
+        scale_factor: 1.0,
+    }
+}
+
+#[test]
+fn a_toast_owns_clicks_once_the_owner_frame_presents_it() {
+    let (app, mount) = owned_toast_fixture();
+    let center = toast_center(&app.borrow(), mount);
+    app.borrow_mut()
+        .pointer
+        .update_cursor_raw(f64::from(center.x), f64::from(center.y));
+    assert!(
+        !app.borrow().over_toast(),
+        "not covering before presentation"
+    );
+
+    assert!(WgpuApp::present_owner_frame(&app, |_| true));
+    assert!(app.borrow().over_toast(), "presented frame covers the page");
+
+    // A skipped frame keeps the coverage the user last saw.
+    assert!(!WgpuApp::present_owner_frame(&app, |_| false));
+    assert!(app.borrow().over_toast());
+
+    for pressed in [true, false] {
+        app.borrow_mut()
+            .dispatch_appkit_pointer(AppKitInput::PointerButton {
+                position: at(center),
+                button: 0,
+                pressed,
+            });
+    }
+    WgpuApp::update_owner_frame(&app, || {}, || {});
+    assert!(app.borrow().toast_stack(mount).unwrap().stack().active()[0].read);
+}
+
+#[test]
+fn the_default_pasteboard_never_replaces_an_embedder_host() {
+    struct Mine;
+    impl mikui_core::platform::PlatformHost for Mine {
+        fn copy_to_clipboard(&self, _: &str) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+        fn share(
+            &self,
+            _: mikui_core::platform::ShareRequest,
+        ) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+    }
+    let new = || WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    let mut app = new();
+    assert!(app.platform_host.is_none());
+    app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+    assert!(
+        app.platform_host.is_some(),
+        "a plain app gets the pasteboard"
+    );
+
+    let mine: Rc<dyn mikui_core::platform::PlatformHost> = Rc::new(Mine);
+    let mut embedded = new();
+    embedded.set_platform_host(Rc::clone(&mine));
+    embedded.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+    assert!(Rc::ptr_eq(embedded.platform_host.as_ref().unwrap(), &mine));
+}
+
+#[test]
+fn printable_keys_type_into_a_textarea_without_a_native_text_session() {
+    let core = Mikui::new().child(Textarea::new("hi"));
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let area = {
+        let core = app.core().unwrap().borrow();
+        core.tree().get(core.tree().root()).unwrap().children[0]
+    };
+    assert!(app.handle_text_field_focus_click(Some(area)));
+    assert!(app.sync_focused_node_on_click(Some(area)));
+    app.appkit_key_text(KeyCode::KeyA.into(), true, false, true, Some("A"));
+    let value = {
+        let core = app.core().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core.tree().get(area).unwrap().kind else {
+            panic!("expected a Custom textarea")
+        };
+        props["value"].as_str().unwrap().to_string()
+    };
+    assert!(
+        value.contains('A'),
+        "typed text reached the Textarea: {value:?}"
+    );
+    // Without the characters, only editing commands act (the old behavior).
+    app.appkit_key_text(KeyCode::KeyB.into(), true, false, false, None);
+}
+
+#[test]
+fn a_release_the_editor_swallows_still_clears_the_escape_latch() {
+    let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
+    app.appkit_key(KeyCode::Escape.into(), true, false, false);
+    assert!(
+        app.menubars.escape_held,
+        "the press owns the key until release"
+    );
+    app.release_overlay_key(KeyCode::Escape.into());
+    assert!(!app.menubars.escape_held);
+}
+
+fn divider_fixture() -> (WgpuApp, NodeId) {
+    use mikui_core::headless::{PanelLimits, Resizable, ResizableOrientation};
+    let mut core = Mikui::new();
+    let tree = core.tree_mut();
+    let parent = tree
+        .push_view(tree.root(), "flex flex-col gap-4 p-4")
+        .unwrap();
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let limits = PanelLimits {
+        min: 20.0,
+        max: 75.0,
+    };
+    let split = app
+        .mount_resizable(
+            parent,
+            "h-24",
+            Resizable::new(ResizableOrientation::Horizontal, 40.0, limits, limits).unwrap(),
+            false,
+            |_, _, _, _| {},
+        )
+        .unwrap();
+    assert!(app.update_frame());
+    (app, split)
+}
+
+fn divider_center(app: &WgpuApp, split: NodeId) -> crate::types::Point {
+    app.hit_test_entries()
+        .iter()
+        .find(|hit| hit.node == split)
+        .unwrap()
+        .rect
+        .center()
+}
+
+#[test]
+fn owned_keys_drive_a_focused_divider_and_own_its_release() {
+    let (mut app, split) = divider_fixture();
+    assert!(app.apply_tab_press(false));
+    assert_eq!(app.focused_node, Some(split));
+    assert!(app.update_frame());
+    app.appkit_key(KeyCode::Home.into(), true, false, false);
+    assert_eq!(app.resizable_sizes(split), Some([25.0, 75.0]));
+    app.appkit_key(KeyCode::End.into(), true, false, false);
+    assert_eq!(app.resizable_sizes(split), Some([75.0, 25.0]));
+    // Shift is not a divider chord.
+    app.appkit_key(KeyCode::Home.into(), true, false, true);
+    assert_eq!(app.resizable_sizes(split), Some([75.0, 25.0]));
+}
+
+#[test]
+fn escape_cancels_an_owned_divider_drag_and_keeps_release_ownership() {
+    let (mut app, split) = divider_fixture();
+    let start = divider_center(&app, split);
+    let moved = crate::types::Point::new(start.x + 60.0, start.y);
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: at(start),
+    });
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: at(start),
+        button: 0,
+        pressed: true,
+    });
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: at(moved),
+    });
+    let dragged = app.resizable_sizes(split).unwrap();
+    assert_ne!(dragged, [40.0, 60.0], "the drag moved the divider");
+
+    app.appkit_key(KeyCode::Escape.into(), true, false, false);
+    assert_eq!(app.resizable_sizes(split), Some([40.0, 60.0]));
+    app.appkit_key(KeyCode::Escape.into(), false, false, false);
+    assert!(
+        app.resizable_input.press.is_some(),
+        "the press still owns its release"
+    );
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: at(moved),
+        button: 0,
+        pressed: false,
+    });
+    assert!(app.resizable_input.press.is_none());
+    assert_eq!(app.resizable_sizes(split), Some([40.0, 60.0]));
+
+    // A secondary press during a drag is consumed, never a page context menu.
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: at(start),
+        button: 0,
+        pressed: true,
+    });
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: at(start),
+        button: 1,
+        pressed: true,
+    });
+    assert!(
+        app.resizable_input.press.is_some(),
+        "drag survives a right press"
+    );
+}
+
+#[test]
+fn idle_ticks_report_a_toast_expiry_to_arm_then_ask_for_the_frame() {
+    use std::time::{Duration, Instant};
+    let mut core = Mikui::new();
+    let registry = core.registry().clone();
+    let tree = core.tree_mut();
+    let mount = ToastViewport::default()
+        .lower_to_tree(tree, tree.root(), &registry)
+        .unwrap();
+    let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    )));
+    let expiry = Instant::now() + Duration::from_millis(80);
+    WgpuApp::update_owner_frame(
+        &app,
+        || {},
+        || {
+            let mut app = app.borrow_mut();
+            app.set_surface_size(600, 400, 1.0);
+            app.push_toast(mount, ToastVariant::Info, "Saved", Some(expiry))
+                .unwrap();
+        },
+    );
+    WgpuApp::present_owner_frame(&app, |_| true);
+
+    let (due, next) = app.borrow_mut().owner_tick();
+    assert!(!due, "nothing has expired yet");
+    assert!(next.is_some(), "the loop must arm a wake for the expiry");
+
+    std::thread::sleep(Duration::from_millis(120));
+    let (due, _) = app.borrow_mut().owner_tick();
+    assert!(
+        due,
+        "the expired Toast asks for a frame while the loop is idle"
+    );
+}

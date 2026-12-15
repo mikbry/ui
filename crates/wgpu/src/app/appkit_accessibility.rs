@@ -127,7 +127,10 @@ pub struct AppKitAccessibility<'window> {
 impl<'window> AppKitAccessibility<'window> {
     /// Take ownership of a host-rendered WGPU app. A declarative app tree is
     /// required to enable accessibility.
-    pub fn new(window: &'window AppKitWindow, app: WgpuApp) -> Self {
+    pub fn new(window: &'window AppKitWindow, mut app: WgpuApp) -> Self {
+        // Every owned-AppKit launcher shares this owner, so each gets the
+        // system pasteboard unless the embedder already supplied a host.
+        app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
         let tree_identity = app.core().map(|core| core.borrow().tree().identity());
         Self {
             window,
@@ -136,6 +139,12 @@ impl<'window> AppKitAccessibility<'window> {
             tree_identity,
             published: None,
         }
+    }
+
+    /// Advance retained timers between events. Returns whether a frame is due
+    /// and the next deadline to wake for.
+    pub fn idle_tick(&self) -> (bool, Option<std::time::Instant>) {
+        self.app.borrow_mut().owner_tick()
     }
 
     /// Enable or disable this window's native child lease. Returns false if
@@ -273,7 +282,7 @@ impl<'window> AppKitAccessibility<'window> {
             plan(&app.borrow(), published.as_ref(), walk).map(|plan| (generation, plan))
         });
         if !window.is_closed() && !window.is_occluded() {
-            result.presented = present(&app.borrow());
+            result.presented = WgpuApp::present_owner_frame(app, present);
         }
         if let Some((generation, plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");

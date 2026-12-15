@@ -20,7 +20,7 @@ use mikui_native::{
 const QUIT: u64 = 1;
 
 /// The general pasteboard as the app's clipboard when it supplies no host.
-struct PasteboardHost;
+pub(crate) struct PasteboardHost;
 
 impl mikui_core::platform::PlatformHost for PasteboardHost {
     fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
@@ -94,12 +94,13 @@ pub struct AppKitHost<'a> {
     input: Vec<Option<AppKitInputSnapshot>>,
     retry: bool,
     dark: Option<bool>,
+    /// The earliest idle wake already scheduled.
+    armed: Option<std::time::Instant>,
 }
 
 impl<'a> AppKitHost<'a> {
     /// Take the app and attach native accessibility.
-    pub fn new(window: &'a AppKitWindow, mut app: WgpuApp) -> Result<Self, MikuiError> {
-        app.install_default_platform_host(std::rc::Rc::new(PasteboardHost));
+    pub fn new(window: &'a AppKitWindow, app: WgpuApp) -> Result<Self, MikuiError> {
         let mut owner = AppKitAccessibility::new(window, app);
         if !owner.set_enabled(true) {
             return Err(MikuiError::initialization(
@@ -114,6 +115,7 @@ impl<'a> AppKitHost<'a> {
             input: Vec::new(),
             retry: false,
             dark: None,
+            armed: None,
         })
     }
 
@@ -163,10 +165,27 @@ impl<'a> AppKitHost<'a> {
                 }
             }
         }
-        if matches!(event, AppKitEvent::BeforeWaiting)
-            && self.dark != Some(self.window.prefers_dark())
-        {
-            self.window.request_redraw();
+        if matches!(event, AppKitEvent::BeforeWaiting) {
+            if self.dark != Some(self.window.prefers_dark()) {
+                self.window.request_redraw();
+            }
+            // The loop sleeps between events. Toast expiry, spinners and
+            // hover-card delays advance only through a timed wake.
+            if self
+                .armed
+                .is_some_and(|armed| armed <= std::time::Instant::now())
+            {
+                self.armed = None;
+            }
+            let (due, deadline) = self.owner.idle_tick();
+            if due {
+                self.window.request_redraw();
+            }
+            if let Some(at) = deadline.filter(|&at| self.armed.is_none_or(|armed| at < armed)) {
+                self.armed = Some(at);
+                self.window
+                    .wake_after(at.saturating_duration_since(std::time::Instant::now()));
+            }
         }
         // Finish a focus change or edit before AppKit interprets the next
         // key. Motion and scrolling can still coalesce until BeforeWaiting.

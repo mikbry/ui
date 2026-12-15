@@ -13,6 +13,12 @@ use std::collections::HashSet;
 use std::sync::Weak;
 
 impl WgpuApp {
+    /// Retire a held overlay key whose release never reached [`Self::appkit_key`].
+    pub(super) fn release_overlay_key(&mut self, key: PhysicalKey) {
+        let _ = self.route_overlay_key(key, false, false, false);
+    }
+
+    #[cfg(test)]
     pub(super) fn appkit_key(
         &mut self,
         key: PhysicalKey,
@@ -20,6 +26,52 @@ impl WgpuApp {
         repeat: bool,
         shift: bool,
     ) {
+        self.appkit_key_text(key, pressed, repeat, shift, None);
+    }
+
+    /// A key edge with the characters it produced. Printable text reaches the
+    /// retained editors that have no native text session (Textarea, OTP,
+    /// Command), as `event.text` does in the winit shell.
+    pub(super) fn appkit_key_text(
+        &mut self,
+        key: PhysicalKey,
+        pressed: bool,
+        repeat: bool,
+        shift: bool,
+        text: Option<&str>,
+    ) {
+        // A focused divider takes arrows, Home and End, and Escape cancels a
+        // drag in flight, ahead of the overlay router as in the winit shell.
+        {
+            use crate::platform::{ElementState, Key, NamedKey};
+            if pressed && key == PhysicalKey::Code(KeyCode::Escape) {
+                self.cancel_resizable_drag();
+            }
+            let logical = match key {
+                PhysicalKey::Code(KeyCode::ArrowLeft) => Some(NamedKey::ArrowLeft),
+                PhysicalKey::Code(KeyCode::ArrowRight) => Some(NamedKey::ArrowRight),
+                PhysicalKey::Code(KeyCode::ArrowUp) => Some(NamedKey::ArrowUp),
+                PhysicalKey::Code(KeyCode::ArrowDown) => Some(NamedKey::ArrowDown),
+                PhysicalKey::Code(KeyCode::Home) => Some(NamedKey::Home),
+                PhysicalKey::Code(KeyCode::End) => Some(NamedKey::End),
+                _ => None,
+            };
+            let state = if pressed {
+                ElementState::Pressed
+            } else {
+                ElementState::Released
+            };
+            if let Some(named) = logical.filter(|_| !shift && !(pressed && self.preedit.is_some()))
+            {
+                if self.resizable_key(key, &Key::Named(named), state, repeat) {
+                    return;
+                }
+            } else if !pressed
+                && self.resizable_key(key, &Key::Named(NamedKey::Escape), state, false)
+            {
+                return;
+            }
+        }
         if !pressed {
             // A released Escape still belongs to the popup that consumed it.
             if self.route_overlay_key(key, false, false, false).is_none() {
@@ -64,15 +116,17 @@ impl WgpuApp {
                 {
                     // The same focused-control order as the winit shell, minus
                     // the text-field and combobox paths handled above.
-                    let _ = self.apply_focused_input_otp_key(key, None)
-                        || self.apply_focused_command_key(key, None)
+                    let previous = std::mem::replace(&mut self.shift_held, shift);
+                    let _ = self.apply_focused_input_otp_key(key, text)
+                        || self.apply_focused_command_key(key, text)
                         || self.apply_focused_context_menu_key(key, repeat)
                         || self.apply_focused_alert_dialog_key(key)
                         || self.apply_navigation_key(key)
                         || self.apply_focused_disclosure_key(key, repeat)
-                        || self.apply_focused_textarea_key(key, None)
+                        || self.apply_focused_textarea_key(key, text)
                         || self.apply_custom_control_key_down(key, repeat)
                         || self.apply_key_to_scroll_area(key);
+                    self.shift_held = previous;
                 }
             }
         }
@@ -183,20 +237,30 @@ impl<'window> AppKitRetainedInput<'window> {
             repeat,
         } = snapshot.input()
         {
+            // An editor may swallow the release, but the app's overlay router
+            // still owns the matching press (Escape stays latched otherwise).
+            let release = |app: &mut WgpuApp| {
+                if !pressed {
+                    app.release_overlay_key(crate::platform::physical_key_from_mac_code(code));
+                }
+            };
             if let Some(editor) = &mut self.editor {
                 // A simultaneous AX focus request can retire the original
                 // target between event capture and this frame.
                 if !editor.current(app) || self.router.text_input().is_none() {
                     self.blur();
+                    release(app);
                     return;
                 }
                 // A native edit takes precedence over a physical command.
                 if !editor.command(code, pressed, repeat, snapshot.is_text_key_continuation())
                     || self.has_edits()
                 {
+                    release(app);
                     return;
                 }
             } else if repeat || snapshot.is_text_key_continuation() {
+                release(app);
                 return;
             }
         }

@@ -88,6 +88,8 @@ mod owner_frame_tests;
 
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 mod appkit_accessibility;
+#[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
+mod appkit_host_tests;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
 mod appkit_input;
 #[cfg(all(target_os = "macos", feature = "appkit-host"))]
@@ -2452,7 +2454,7 @@ impl WgpuApp {
         session: &mikui_native::appkit::AppKitInputSession<'_>,
         snapshot: Option<&mikui_native::appkit::AppKitInputSnapshot>,
     ) {
-        use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
+        use mikui_native::appkit::AppKitInput;
 
         let Some(snapshot) = snapshot else {
             self.preedit = None;
@@ -2484,11 +2486,12 @@ impl WgpuApp {
                 // Control and Option combinations belong to the native input context.
                 const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
                 if !pressed || modifiers.bits() & CONTROL_OR_OPTION == 0 {
-                    self.appkit_key(
+                    self.appkit_key_text(
                         crate::platform::physical_key_from_mac_code(code),
                         pressed,
                         repeat,
                         modifiers.shift(),
+                        snapshot.text(),
                     );
                 }
             }
@@ -2542,7 +2545,12 @@ impl WgpuApp {
                 pressed: true,
                 ..
             } => {
-                if self.route_toast_mouse(device, None) {
+                // An active divider drag and a popup painted above the page
+                // both own the press, as in the winit shell.
+                if self.route_toast_mouse(device, None)
+                    || self.resizable_input.press.is_some()
+                    || self.over_combobox_popup(cursor)
+                {
                     return;
                 }
                 // A context menu opens on press, like an OS one.
@@ -2781,6 +2789,24 @@ impl WgpuApp {
         } else {
             self.scene.viewport = new_viewport;
         }
+    }
+
+    /// Present one owner-hosted frame and record whether it reached the
+    /// screen. Retained Toast coverage follows the presented frame, and a
+    /// skipped frame keeps the previous coverage. The owned loop has no winit
+    /// redraw handler to do this.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn present_owner_frame(
+        app: &Rc<RefCell<Self>>,
+        present: impl FnOnce(&Self) -> bool,
+    ) -> bool {
+        let drawn = present(&app.borrow());
+        app.borrow_mut().handle_render_outcome_for_redraw(if drawn {
+            RenderOutcome::Drawn
+        } else {
+            RenderOutcome::Skipped
+        });
+        drawn
     }
 
     /// Advance first-paint retry state for a completed render outcome and
@@ -8234,6 +8260,27 @@ impl WgpuApp {
     /// Returns the earliest pending wake. Only a change of blink phase
     /// sets `caret_blink_redraw_pending`, even when other timers fire.
     #[cfg(not(target_arch = "wasm32"))]
+    /// One idle turn for a host that owns the loop: advance the retained
+    /// timers the winit waiting tick advances. Returns whether a frame is
+    /// due now and the next deadline still to arm.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn owner_tick(&mut self) -> (bool, Option<std::time::Instant>) {
+        let now = std::time::Instant::now();
+        let (hover_changed, hover_deadline) = self.update_hover_cards(now);
+        let deadline = hover_deadline
+            .into_iter()
+            .chain(self.toasts.deadline())
+            .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .chain(
+                self.spinners
+                    .deadline()
+                    .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
+            )
+            .min();
+        let due = hover_changed || deadline.is_some_and(|at| at <= now);
+        (due, deadline.filter(|&at| at > now))
+    }
+
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         if self.surface_suspended || self.surface_zero_sized {
             return None;

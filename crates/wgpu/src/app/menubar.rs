@@ -47,7 +47,7 @@ pub(crate) struct Menubars {
     overlays: OverlayStack,
     popup: Option<paint::Popup>,
     press: Option<Press>,
-    escape_held: bool,
+    pub(super) escape_held: bool,
 }
 
 fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {

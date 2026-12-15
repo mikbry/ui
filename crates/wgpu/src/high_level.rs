@@ -485,7 +485,9 @@ impl Mikui {
         // macOS runs the owned AppKit host unless the winit compatibility
         // route was compiled in and selected with `MIKUI_APPKIT=0|winit`.
         #[cfg(all(target_os = "macos", feature = "appkit-host"))]
-        if appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref()) {
+        if appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref())
+            .map_err(MikuiError::initialization)?
+        {
             let chrome = if app.embedded_titlebar() {
                 mikui_native::appkit::AppKitWindowChrome::Compact
             } else {
@@ -1062,15 +1064,22 @@ mod tests {
 }
 
 /// Whether the owned AppKit host runs. It is the macOS default; only an
-/// explicit `0` or `winit` selects the compatibility loop, and only when
-/// winit is compiled in.
+/// explicit `0` or `winit` selects the compatibility loop. Asking for it
+/// from a build without winit is an error, never a silent AppKit launch.
 #[cfg(all(
     target_os = "macos",
     feature = "appkit-host",
     not(target_arch = "wasm32")
 ))]
-fn appkit_selected(value: Option<&str>) -> bool {
-    !(cfg!(feature = "winit") && matches!(value, Some("0" | "winit")))
+fn appkit_selected(value: Option<&str>) -> Result<bool, &'static str> {
+    if !matches!(value, Some("0" | "winit")) {
+        return Ok(true);
+    }
+    if cfg!(feature = "winit") {
+        Ok(false)
+    } else {
+        Err("MIKUI_APPKIT=0 or winit needs a build with the winit fallback (mikui feature `macos-winit`); unset it to use the owned AppKit window")
+    }
 }
 
 #[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
@@ -1079,9 +1088,18 @@ mod appkit_selection_tests {
 
     #[test]
     fn appkit_is_default_and_winit_needs_explicit_opt_out() {
-        assert!(appkit_selected(None));
-        assert!(appkit_selected(Some("1")));
-        assert_eq!(appkit_selected(Some("0")), !cfg!(feature = "winit"));
-        assert_eq!(appkit_selected(Some("winit")), !cfg!(feature = "winit"));
+        assert_eq!(appkit_selected(None), Ok(true));
+        assert_eq!(appkit_selected(Some("1")), Ok(true));
+        for value in ["0", "winit"] {
+            let selected = appkit_selected(Some(value));
+            if cfg!(feature = "winit") {
+                assert_eq!(selected, Ok(false));
+            } else {
+                assert!(
+                    selected.is_err(),
+                    "an unavailable fallback must not launch AppKit"
+                );
+            }
+        }
     }
 }
