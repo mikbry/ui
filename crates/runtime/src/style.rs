@@ -332,6 +332,9 @@ pub struct ResolvedStyle {
     /// non-negative integer scale value is accepted (#269), not just the
     /// literals the showcase happens to use.
     pub gap: Option<u32>,
+    /// Half-step in addition to the integer gap scale (e.g. gap-2.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gap_half: bool,
     pub space_x: Option<u32>,
     pub space_y: Option<u32>,
     /// mb-* / mt-* / mt-N — vertical margin in tailwind half-rem units.
@@ -501,6 +504,9 @@ pub enum ColorRole {
     CardForeground,
     Foreground,
     MutedForeground,
+    Muted,
+    MutedHalf,
+    Transparent,
     Accent,
     AccentForeground,
 }
@@ -611,6 +617,27 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "border-b" => out.border_bottom = true,
         "border-t" => out.border_top = true,
         "rounded-lg" => out.rounded_lg = true,
+        "bg-muted" => out.background = Some(ColorRole::Muted),
+        "bg-muted/50" => out.background = Some(ColorRole::MutedHalf),
+        "bg-transparent" => out.background = Some(ColorRole::Transparent),
+        // Structural markers consumed by the DOM and terminal projections.
+        "mikui-item-sm"
+        | "mikui-item-outline"
+        | "mikui-item-muted"
+        | "mikui-item-body"
+        | "mikui-item-art"
+        | "mikui-item"
+        | "mikui-item-group"
+        | "mikui-item-separator"
+        | "mikui-item-media"
+        | "mikui-item-icon"
+        | "mikui-item-image"
+        | "mikui-item-content"
+        | "mikui-item-title"
+        | "mikui-item-description"
+        | "mikui-item-actions"
+        | "mikui-item-header"
+        | "mikui-item-footer" => out.tier2_count += 1,
         "bg-card" => out.background = Some(ColorRole::Card),
         "text-card-foreground" => out.foreground = Some(ColorRole::CardForeground),
         "text-foreground" => out.foreground = Some(ColorRole::Foreground),
@@ -758,8 +785,10 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
         };
     }
 
-    if let Some(n) = scale_suffix(token, "gap-") {
+    let gap = token.strip_suffix(".5");
+    if let Some(n) = scale_suffix(gap.unwrap_or(token), "gap-") {
         out.gap = Some(n);
+        out.gap_half = gap.is_some();
         return true;
     }
     if let Some(n) = scale_suffix(token, "space-x-") {
