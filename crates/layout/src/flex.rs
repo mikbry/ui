@@ -107,8 +107,12 @@
 //!   flow entirely, along with everything under it — this crate has no
 //!   registry to recurse into an opaque extension node's children safely.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use mikui_runtime::conversation::{
+    AttachmentOrientation, AttachmentSize, BubbleVariant, ConversationSlot as Slot, MessageAlign,
+    ReactionSide,
+};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle};
 
 use crate::geometry::{Insets, Point, Rect, Size};
@@ -174,12 +178,18 @@ const TEXT_FIELD_MIN_WIDTH_PX: f32 = 64.0;
 #[derive(Debug, Default)]
 pub struct LayoutResult {
     order: Vec<NodeId>,
+    rtl: HashSet<NodeId>,
     rects: HashMap<NodeId, Rect>,
     text_content_widths: HashMap<NodeId, f32>,
     custom_content_offsets: HashMap<NodeId, Point>,
 }
 
 impl LayoutResult {
+    /// Effective inline flow used for placement and text painting.
+    pub fn is_rtl(&self, id: NodeId) -> bool {
+        self.rtl.contains(&id)
+    }
+
     /// The computed border-box rect for `id`, or `None` if `id` was hidden,
     /// inside a dropped overlay subtree, or never visited.
     pub fn get(&self, id: NodeId) -> Option<Rect> {
@@ -234,12 +244,16 @@ impl LayoutResult {
         let Some(parent_index) = self.order.iter().position(|&id| id == parent) else {
             return;
         };
+        let rtl = self.is_rtl(parent);
         let ids = children.into_iter().filter_map(|(id, rect)| {
             use std::collections::hash_map::Entry;
             let Entry::Vacant(entry) = self.rects.entry(id) else {
                 return None;
             };
             entry.insert(rect);
+            if rtl {
+                self.rtl.insert(id);
+            }
             Some(id)
         });
         self.order.splice(parent_index + 1..parent_index + 1, ids);
@@ -371,7 +385,7 @@ fn layout_tree(
     // The synthetic Root never gets a rect of its own — same precedent as
     // the `mikui-wgpu` walker, which starts painting from `root.children`.
     for (child_id, origin, child) in &computed.children {
-        flatten(*child_id, child, *origin, &mut result);
+        flatten(source.tree(), *child_id, child, *origin, false, &mut result);
     }
     if let Some((id, rect)) = overlay {
         let mut computed = layout_subtree_inner(
@@ -387,7 +401,14 @@ fn layout_tree(
         if source.tree().has_windowed_rows() {
             expand_windows(&mut source, measure, viewport_width, id, &mut computed)?;
         }
-        flatten(id, &computed, rect.origin, &mut result);
+        flatten(
+            source.tree(),
+            id,
+            &computed,
+            rect.origin,
+            source.tree().direction(id) == mikui_runtime::Direction::Rtl,
+            &mut result,
+        );
     }
     Ok(result)
 }
@@ -454,7 +475,20 @@ pub fn windowed_content_height(tree: &AppTree, id: NodeId) -> Option<f32> {
     Some((spec.content_height() + 2.0 * f64::from(padding_y_px(&node.resolved))) as f32)
 }
 
-fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutResult) {
+fn flatten(
+    tree: &AppTree,
+    id: NodeId,
+    computed: &ComputedNode,
+    origin: Point,
+    inherited_rtl: bool,
+    out: &mut LayoutResult,
+) {
+    let rtl = tree
+        .local_direction(id)
+        .map_or(inherited_rtl, |dir| dir == mikui_runtime::Direction::Rtl);
+    if rtl {
+        out.rtl.insert(id);
+    }
     out.order.push(id);
     out.rects.insert(id, Rect::new(origin, computed.size));
     if let Some(w) = computed.text_content_width {
@@ -464,7 +498,14 @@ fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutR
         out.custom_content_offsets.insert(id, offset);
     }
     for (child_id, rel_origin, child) in &computed.children {
-        flatten(*child_id, child, origin + *rel_origin, out);
+        // Resolve logical x once, after wrapping, shrink and alignment.
+        // The parent places the child even when that child starts a new
+        // scope. Custom renderers retain their own physical content insets.
+        let mut offset = *rel_origin;
+        if rtl && computed.custom_content_offset.is_none() {
+            offset.x = computed.size.width - offset.x - child.size.width;
+        }
+        flatten(tree, *child_id, child, origin + offset, rtl, out);
     }
 }
 
@@ -787,6 +828,45 @@ fn measure_node_text(
     }
 }
 
+// Conversation slots opt into fit-content sizing and breakable text.
+// Keep these decisions local so ordinary Views retain their intrinsic floors.
+fn media_size(tree: &AppTree, node: &Node) -> f32 {
+    match node
+        .parent
+        .and_then(|id| tree.get(id))
+        .and_then(|n| n.class.conversation())
+    {
+        Some(Slot::Attachment(_, _, AttachmentOrientation::Vertical)) => 104.0,
+        Some(Slot::Attachment(_, AttachmentSize::Sm, _)) => 32.0,
+        Some(Slot::Attachment(_, AttachmentSize::Xs, _)) => 28.0,
+        _ => 40.0,
+    }
+}
+
+fn end_aligned(tree: &AppTree, parent: &Node, child: &Node) -> bool {
+    match child.class.conversation() {
+        Some(Slot::MessageAvatar) => {
+            return parent.class.conversation() == Some(Slot::Message(MessageAlign::End));
+        }
+        Some(Slot::BubbleReactions(_, align)) => return align == MessageAlign::End,
+        Some(Slot::Bubble(_, MessageAlign::End)) => return true,
+        None => return false,
+        _ => {}
+    }
+    let mut at = Some(parent);
+    while let Some(node) = at {
+        match node.class.conversation() {
+            Some(Slot::MessageContent(align)) => return align == MessageAlign::End,
+            Some(Slot::Bubble(_, MessageAlign::End)) => return true,
+            Some(Slot::BubbleGroup | Slot::Bubble(..)) => {
+                at = node.parent.and_then(|id| tree.get(id))
+            }
+            _ => break,
+        }
+    }
+    false
+}
+
 /// Max-content (shrink-to-fit, never-wrapped) width of `id`'s subtree. Used
 /// only to compute a Row container's children's flex basis — see the
 /// module docs' "Two measurement calls per subtree" section for why this
@@ -800,6 +880,12 @@ fn natural_width(
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
+    match node.class.conversation() {
+        Some(Slot::MessageAvatar) => return 32.0,
+        Some(Slot::AttachmentMedia { .. }) => return media_size(tree, node),
+        Some(Slot::Attachment(_, _, AttachmentOrientation::Vertical)) => return 120.0,
+        _ => {}
+    }
     // The reference takes content out of flow: it cannot set the frame's
     // intrinsic width (notably in a flex row).
     if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
@@ -867,6 +953,9 @@ fn natural_width(
                     .fold(0.0_f32, f32::max),
             };
             let mut width = inner + padding;
+            if matches!(node.class.conversation(), Some(Slot::Attachment(..))) {
+                width = width.max(160.0);
+            }
             if let Some(max) = max_width_px(style) {
                 width = width.min(max);
             }
@@ -1008,6 +1097,9 @@ fn min_content_width(
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
+    if node.class.conversation().is_some() {
+        return 0.0;
+    }
     if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
         return 0.0;
     }
@@ -1240,6 +1332,13 @@ fn layout_subtree_inner(
     let Some(node) = tree.get(id) else {
         return ComputedNode::leaf(Size::ZERO);
     };
+    if matches!(
+        node.class.conversation(),
+        Some(Slot::AttachmentMedia { .. })
+    ) {
+        let side = media_size(tree, node).min(avail_width.max(0.0));
+        return ComputedNode::leaf(Size::new(side, side));
+    }
     let custom_insets = custom_container_insets(node, measure);
     match &node.kind {
         // #274 review round 3: a `Table`'s cells need their column widths
@@ -1335,10 +1434,14 @@ fn layout_subtree_inner(
             let inner_avail_width =
                 (avail_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
             let m = measure_node_text(tree, id, measure, t, style, Some(inner_avail_width));
-            ComputedNode::text_leaf(
-                Size::new(m.size.width + pad_x * 2.0, m.size.height + pad_y * 2.0),
-                inner_avail_width,
-            )
+            let mut size = Size::new(m.size.width + pad_x * 2.0, m.size.height + pad_y * 2.0);
+            if node.class.conversation().is_some() {
+                size.width = size.width.min(avail_width.max(0.0));
+                if node.class.conversation() == Some(Slot::MessageAvatar) {
+                    size = Size::new(avail_width.min(32.0), 32.0);
+                }
+            }
+            ComputedNode::text_leaf(size, inner_avail_width)
         }
         NodeKind::Button(b) => {
             let m = measure.measure_button(
@@ -1347,6 +1450,12 @@ fn layout_subtree_inner(
                 &node.resolved,
                 Some(avail_width.max(0.0)),
             );
+            if node.class.conversation().is_some() {
+                return ComputedNode::leaf(Size::new(
+                    m.size.width.min(avail_width.max(0.0)),
+                    m.size.height,
+                ));
+            }
             ComputedNode::leaf(m.size)
         }
         NodeKind::TextField(f) => {
@@ -1387,7 +1496,10 @@ fn layout_container(
 ) -> ComputedNode {
     let style = &node.resolved;
     let scroll_area_inset = scroll_area_inset_px(node, measure);
-    let pad_x = padding_x_px(style) + scroll_area_inset;
+    let mut pad_x = padding_x_px(style) + scroll_area_inset;
+    if node.class.conversation().is_some() {
+        pad_x = pad_x.min(avail_width.max(0.0) / 2.0);
+    }
     let pad_y = padding_y_px(style) + scroll_area_inset;
     let insets = custom_insets.unwrap_or_default();
     let content_offset = Point::new(pad_x + insets.left, pad_y + insets.top);
@@ -1472,6 +1584,10 @@ fn layout_container(
         &node.kind,
         node.resolved.at_viewport(viewport_width).as_ref(),
     );
+    let dir = match node.class.conversation() {
+        Some(Slot::Message(_) | Slot::Marker(_)) if inner_width < 80.0 => Direction::Column,
+        _ => dir,
+    };
     let (mut children, mut content_height) = match dir {
         Direction::Row => {
             // An explicit `h-*` is a definite cross size for a *single*
@@ -2444,10 +2560,28 @@ fn layout_column_children(
     // natural (auto) height at that width.
     let child_widths: Vec<f32> = plans
         .iter()
-        .map(|p| match align_mode {
-            _ if matches!(&tree.get(p.id).unwrap().kind, NodeKind::View(v) if v.aspect_ratio.is_some()) => inner_width,
-            Align::Stretch => inner_width,
-            Align::Center => natural_width(tree, measure, viewport_width, p.id).min(inner_width),
+        .map(|p| {
+            let child = tree.get(p.id).expect("visible child");
+            if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
+                return inner_width;
+            }
+            let limit = match child.class.conversation() {
+                Some(Slot::Bubble(variant, _)) if variant != BubbleVariant::Ghost => {
+                    inner_width * 0.8
+                }
+                Some(
+                    Slot::MessageHeader
+                    | Slot::MessageFooter
+                    | Slot::Bubble(..)
+                    | Slot::BubbleContent(_)
+                    | Slot::BubbleReactions(..)
+                    | Slot::Attachment(..)
+                    | Slot::AttachmentTrigger,
+                ) => inner_width,
+                _ if align_mode == Align::Center => inner_width,
+                _ => return inner_width,
+            };
+            natural_width(tree, measure, viewport_width, p.id).min(limit)
         })
         .collect();
     let mut computed: Vec<ComputedNode> = plans
@@ -2567,6 +2701,9 @@ fn layout_column_children(
     for (i, plan) in plans.iter().enumerate() {
         cursor_y += auto_margin_before[i] + margins[i].0;
         let x = match align_mode {
+            _ if end_aligned(tree, node, tree.get(plan.id).unwrap()) => {
+                (inner_width - computed[i].size.width).max(0.0)
+            }
             Align::Stretch if plan.mx_auto && computed[i].size.width < inner_width => {
                 (inner_width - computed[i].size.width) / 2.0
             }
@@ -2582,6 +2719,19 @@ fn layout_column_children(
         }
     }
 
+    // Reserve real space for badges on both sides, without reordering
+    // the accessible content or letting a badge cover the next message.
+    if matches!(node.class.conversation(), Some(Slot::Bubble(..))) {
+        if let [(_, body_pos, _), (id, badge_pos, badge)] = out.as_mut_slice() {
+            if matches!(
+                tree.get(*id).unwrap().class.conversation(),
+                Some(Slot::BubbleReactions(ReactionSide::Top, _))
+            ) {
+                body_pos.y += badge.size.height + gap;
+                badge_pos.y = 0.0;
+            }
+        }
+    }
     (out, Size::new(inner_width, cursor_y))
 }
 
@@ -2605,11 +2755,24 @@ fn layout_row_children(
     let basis: Vec<f32> = plans
         .iter()
         .map(|p| {
-            if matches!(&tree.get(p.id).unwrap().kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
+            let child = tree.get(p.id).expect("visible child");
+            if matches!(&child.kind, NodeKind::View(v) if v.aspect_ratio.is_some()) {
                 // Radix's wrapper has width:100%, including as a row item.
-                inner_width
-            } else {
-                natural_width(tree, measure, viewport_width, p.id)
+                return inner_width;
+            }
+            let width = natural_width(tree, measure, viewport_width, p.id);
+            // Ordinary leaves are atomic in this flex engine. Bound the
+            // breakable marker and wrapped control before line packing.
+            match child.class.conversation() {
+                Some(Slot::MarkerIcon) => 16.0,
+                Some(Slot::MarkerContent) if plans.len() > 1 => {
+                    width.min((inner_width - gap - 16.0).max(0.0))
+                }
+                Some(Slot::Bubble(variant, _)) if variant != BubbleVariant::Ghost => {
+                    width.min(inner_width * 0.8)
+                }
+                Some(_) => width.min(inner_width),
+                None => width,
             }
         })
         .collect();
@@ -2618,7 +2781,12 @@ fn layout_row_children(
     // module docs); without it every child is one line regardless of
     // overflow, matching ordinary `flex-nowrap` overflow behaviour.
     let mut lines: Vec<Vec<usize>> = Vec::new();
-    if style.flex_wrap {
+    if style.flex_wrap
+        || matches!(
+            node.class.conversation(),
+            Some(Slot::AttachmentGroup | Slot::Attachment(..))
+        )
+    {
         let mut current: Vec<usize> = Vec::new();
         let mut current_width = 0.0_f32;
         for (i, &w) in basis.iter().enumerate() {
@@ -2780,7 +2948,24 @@ fn layout_row_children(
                 Align::Stretch => 0.0,
                 Align::Center => (line_height - h) / 2.0,
             };
-            out.push((p.id, Point::new(cursor_x, line_top + y), child));
+            let x = if node.class.conversation() == Some(Slot::Message(MessageAlign::End)) {
+                (inner_width - cursor_x - w).max(0.0)
+            } else {
+                cursor_x
+            };
+            let y = if tree.get(p.id).unwrap().class.conversation() == Some(Slot::MessageAvatar) {
+                let has_footer = node
+                    .children
+                    .last()
+                    .and_then(|id| tree.get(*id))
+                    .and_then(|body| body.children.last())
+                    .and_then(|id| tree.get(*id))
+                    .is_some_and(|n| n.class.conversation() == Some(Slot::MessageFooter));
+                (line_height - h - if has_footer { 32.0 } else { 0.0 }).max(0.0)
+            } else {
+                y
+            };
+            out.push((p.id, Point::new(x, line_top + y), child));
             cursor_x += w + gap + extra_gap;
         }
 

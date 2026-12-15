@@ -104,6 +104,11 @@ static GROUPS: &[Group] = &[
         name: "Layout",
         entries: &[
             recipe!("card", "Card", card),
+            Entry {
+                id: "direction",
+                label: "Direction",
+                preview: Preview::Recipe(showcase_common::direction_preview),
+            },
             recipe!("scroll-area", "Scroll Area", scroll_area),
             recipe!("separator", "Separator", separators),
             Entry {
@@ -117,6 +122,11 @@ static GROUPS: &[Group] = &[
         name: "Data display",
         entries: &[
             recipe!("badge", "Badge", badges),
+            Entry {
+                id: "conversation",
+                label: "Conversation",
+                preview: Preview::Recipe(showcase_common::conversation),
+            },
             recipe!("table", "Table", table),
             Entry {
                 id: "data-table",
@@ -1004,6 +1014,76 @@ mod tests {
     }
 
     #[test]
+    fn direction_preview_mirrors_hits_without_changing_focus_or_callbacks() {
+        use mikui_core::layout::Direction;
+        use mikui_wgpu::{Primitive, TextAlign};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1000, 800, 1.0);
+        catalogue
+            .select(&mut app, find("direction").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        let controls = |app: &WgpuApp| {
+            let core = core.borrow();
+            let mut seen = HashSet::new();
+            app.hit_test_entries()
+                .iter()
+                .filter(|hit| seen.insert(hit.node))
+                .filter_map(|hit| {
+                    let NodeKind::Button(button) = &core.tree().get(hit.node)?.kind else {
+                        return None;
+                    };
+                    matches!(button.label.as_str(), "Edit order" | "Confirm").then_some((
+                        hit.node,
+                        hit.action,
+                        hit.rect.center(),
+                    ))
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = controls(&app);
+        let [edit, confirm, rtl_edit, rtl_confirm] = before[..] else {
+            panic!("two action rows")
+        };
+        assert!(edit.2.x < confirm.2.x && rtl_edit.2.x > rtl_confirm.2.x);
+        assert!(rtl_edit.1.is_some() && rtl_edit.1 != rtl_confirm.1);
+        let hit = hit_test(app.hit_test_entries(), rtl_edit.2).unwrap();
+        assert_eq!((hit.node, hit.action), (rtl_edit.0, rtl_edit.1));
+        let heading = |app: &WgpuApp| {
+            app.scene().primitives.iter().find_map(|p| match p {
+                Primitive::Text(t) if t.content.contains("طلب") => Some(t.style.align),
+                _ => None,
+            })
+        };
+        assert_eq!(heading(&app), Some(TextAlign::End));
+        assert!(app.focus_node(rtl_edit.0));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node(), Some(rtl_confirm.0));
+        assert!(app.apply_tab_press(true));
+        {
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let row = tree.get(rtl_edit.0).unwrap().parent.unwrap();
+            let scope = tree.get(row).unwrap().parent.unwrap();
+            assert!(tree.set_direction(scope, Some(Direction::Ltr)));
+        }
+        assert!(app.update_frame());
+        assert_eq!(heading(&app), Some(TextAlign::Start));
+        assert_eq!(app.focused_node(), Some(rtl_edit.0));
+        let after = controls(&app);
+        assert!(after[2].2.x < after[3].2.x);
+        for (i, (node, action, point)) in after.iter().enumerate() {
+            assert_eq!((*node, *action), (before[i].0, before[i].1));
+            assert_eq!(
+                hit_test(app.hit_test_entries(), *point).unwrap().node,
+                *node
+            );
+        }
+    }
+
+    #[test]
     fn sidebar_hit_selects_resizable() {
         let selection = Rc::new(Cell::new(None));
         let selected_by_button = Rc::clone(&selection);
@@ -1051,6 +1131,105 @@ mod tests {
             .hit_test_entries()
             .iter()
             .any(|hit| { app.resizable_sizes(hit.node) == Some([40.0, 60.0]) }));
+    }
+
+    #[test]
+    fn conversation_focus_reveals_both_controls_and_replacing_the_preview_retires_them() {
+        use mikui_runtime::conversation::ConversationSlot;
+        use mikui_runtime::interact::{press, Selector};
+        let event = Rc::new(Cell::new(None));
+        let sent = event.clone();
+        let (core, mut catalogue) = Catalogue::build(move |e| sent.set(Some(e))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(520, 200, 1.0);
+        let core = app.core().unwrap().clone();
+        catalogue
+            .select(&mut app, find("combobox").unwrap())
+            .unwrap();
+        assert!(app.update_frame());
+        let [_, preview] = app.scroll_area_ids()[..] else {
+            panic!()
+        };
+        assert!(app.focus_node(preview));
+        assert!(app.apply_tab_press(false));
+        let editor = app.focused_node().unwrap();
+        assert!(matches!(
+            core.borrow().tree().get(editor).unwrap().kind,
+            NodeKind::TextField(_)
+        ));
+
+        press(core.borrow().tree(), Selector::Label("Conversation")).unwrap();
+        let Event::Select(next) = event.take().unwrap() else {
+            panic!()
+        };
+        assert_eq!(next.id, "conversation");
+        catalogue.select(&mut app, next).unwrap();
+        assert!(app.update_frame());
+        assert!(!app.focus_node(editor));
+        assert!(!app.hit_test_entries().iter().any(|h| h.node == editor));
+        let actions: Vec<_> = core
+            .borrow()
+            .tree()
+            .nodes()
+            .filter_map(|n| {
+                let NodeKind::Button(b) = &n.kind else {
+                    return None;
+                };
+                if !matches!(
+                    n.class.conversation(),
+                    Some(ConversationSlot::AttachmentAction | ConversationSlot::AttachmentTrigger)
+                ) || b.disabled
+                {
+                    return None;
+                }
+                Some((n.id, b.on_press.unwrap()))
+            })
+            .collect();
+        assert_eq!(actions.len(), 2);
+        let [_, preview] = app.scroll_area_ids()[..] else {
+            panic!()
+        };
+        assert!(app.focus_node(preview));
+        for (shift, (id, action)) in [(false, actions[0]), (false, actions[1]), (true, actions[0])]
+        {
+            assert!(app.apply_tab_press(shift));
+            assert_eq!(app.focused_node(), Some(id));
+            app.update_frame();
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|h| h.node == id)
+                .unwrap();
+            // The one painted 3px halo must follow focus before activation.
+            let rings: Vec<_> = app
+                .scene()
+                .primitives
+                .iter()
+                .filter_map(|p| {
+                    let mikui_wgpu::Primitive::Quad(q) = p else {
+                        return None;
+                    };
+                    (q.stroke.as_ref()?.width == 3.0).then_some(q.rect)
+                })
+                .collect();
+            assert_eq!(rings, [hit.rect.expand(3.0)]);
+            let point = hit.rect.center();
+            assert!(
+                point.x > 224.0 && point.x < 520.0 && point.y >= 0.0 && point.y < 200.0,
+                "{point:?}"
+            );
+            assert_eq!(
+                hit_test(app.hit_test_entries(), point).unwrap().action,
+                Some(action)
+            );
+        }
+        catalogue.select(&mut app, find("table").unwrap()).unwrap();
+        assert!(app.update_frame());
+        for (id, action) in actions {
+            assert!(!app.focus_node(id));
+            assert!(!core.borrow().tree().actions().contains(action));
+            assert!(!app.hit_test_entries().iter().any(|h| h.node == id));
+        }
     }
 
     #[test]

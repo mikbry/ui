@@ -150,6 +150,7 @@ pub(crate) mod menubar;
 // Isolated #253 diagnostic; no production cache policy is changed by the probe.
 #[cfg(test)]
 mod cache_probe;
+mod conversation;
 #[cfg(test)]
 mod copy_cache_probe;
 #[cfg(test)]
@@ -568,6 +569,9 @@ pub(crate) struct WalkPaint<'a> {
 /// subsumes position *and* the width the node was laid out against.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct CacheKey {
+    // A direction change can leave both the descendant revision and
+    // border box unchanged while moving its glyphs or children.
+    rtl: bool,
     subtree_revision: u64,
     rect: Rect,
     foreground: Color,
@@ -2504,6 +2508,12 @@ fn subtree_node_ids(tree: &AppTree, id: NodeId, stop_at_windows: bool) -> Vec<No
     out
 }
 
+/// Prepared runs have intrinsic coordinates. Align their complete line,
+/// excluding the measurement tolerance, for both the ink guard and paint.
+pub(crate) fn label_start_offset(width: f32, advance: f32) -> f32 {
+    (width - mikui_layout::WIDTH_RECOVERY_EPSILON_PX - advance).max(0.0)
+}
+
 pub(crate) struct PreparedLabel<'a> {
     pub measured: &'a mikui_text::TextLayout,
     pub paint_runs: &'a [mikui_text::LayoutRun],
@@ -2976,6 +2986,7 @@ fn walk_node_or_cached(
     };
 
     let key = CacheKey {
+        rtl: layout.geometry.is_rtl(node.id),
         subtree_revision,
         rect,
         foreground: ctx.current_foreground,
@@ -3400,6 +3411,8 @@ fn render_view(
     stats: &mut WalkTraversal<'_>,
 ) -> Result<(), MikuiError> {
     let style = &node.resolved;
+
+    conversation::container(ctx, node, layout, rect);
 
     // `bg-card` (today the only class that sets `ResolvedStyle::background`)
     // paints a themed quad behind the container's children — previously
@@ -4536,8 +4549,16 @@ fn render_text(
     let body_style = ctx.theme.body_style();
     let color = resolve_text_color(style, ctx.theme, ctx.current_foreground);
 
+    let color = conversation::text(ctx, node, rect, color);
+    let slot = node.class.conversation();
+    if slot.is_some() {
+        ctx.scene.push_clip(rect);
+    }
+
     let align = if style.text_center {
         TextAlign::Center
+    } else if layout.geometry.is_rtl(node.id) {
+        TextAlign::End
     } else {
         TextAlign::Start
     };
@@ -4597,6 +4618,17 @@ fn render_text(
     // way CSS's own auto-height border-box model does.
     let (border_top, border_bottom) =
         text_border_insets_px(style, ctx.theme.tokens.spacing.stroke_width_hairline);
+    let pad_y = if matches!(
+        slot,
+        Some(
+            mikui_runtime::conversation::ConversationSlot::AttachmentMedia { .. }
+                | mikui_runtime::conversation::ConversationSlot::MessageAvatar
+        )
+    ) {
+        ((rect.size.height - line_height) / 2.0).max(0.0)
+    } else {
+        pad_y
+    };
     let content_rect = Rect::new(
         Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y + border_top),
         Size::new(
@@ -4615,13 +4647,17 @@ fn render_text(
     // — same text system, same spec, same width, so the two can never
     // disagree.
     if let Some(label) = layout.labels.and_then(|labels| labels.get(&node.id)) {
+        let mut origin = content_rect.origin;
+        if layout.geometry.is_rtl(node.id) {
+            origin.x += label_start_offset(inner_width, label.measured.logical_width_px);
+        }
         ctx.scene.primitives.extend(
             label
                 .paint_runs
                 .iter()
                 .map(|run| Primitive::PositionedText {
                     run: Arc::new(run.clone()),
-                    origin: content_rect.origin,
+                    origin,
                     color,
                 }),
         );
@@ -4650,6 +4686,9 @@ fn render_text(
         });
     }
 
+    if slot.is_some() {
+        ctx.scene.pop_clip();
+    }
     layouts.push(NodeLayout {
         node: node.id,
         rect,
@@ -5551,6 +5590,18 @@ fn render_image(
             cache_key: pack_node_id(node.id),
         },
     };
+    let dim = node.class.conversation().is_some()
+        && matches!(
+            conversation::state(ctx, node),
+            Some(
+                mikui_runtime::conversation::AttachmentState::Uploading
+                    | mikui_runtime::conversation::AttachmentState::Processing
+                    | mikui_runtime::conversation::AttachmentState::Error
+            )
+        );
+    if dim {
+        ctx.scene.push_layer_with_opacity(rect, 0.6);
+    }
     render_image_primitive(
         ctx.scene,
         rect,
@@ -5560,6 +5611,9 @@ fn render_image(
         ctx.theme.image(),
     );
 
+    if dim {
+        ctx.scene.pop_layer();
+    }
     layouts.push(NodeLayout {
         node: node.id,
         rect,
@@ -5915,6 +5969,92 @@ mod tests {
         assert!(out.hit_tests.is_empty());
         let bar = out.layouts.iter().find(|layout| layout.node == id).unwrap();
         assert_eq!(bar.rect.size.height, 0.0);
+    }
+
+    #[test]
+    fn conversation_wraps_inside_a_bounded_column_and_keeps_actions_in_flow() {
+        use mikui_core::components::{
+            Attachment, Bubble, BubbleVariant, Button, Marker, MarkerVariant, Message,
+            MessageAlign, MessageGroup, ReactionSide,
+        };
+        use mikui_runtime::conversation::ConversationSlot as Slot;
+        let long = "東京é".repeat(32);
+        let core = CoreMikui::new().child(
+            MessageGroup::new()
+                .child(
+                    Marker::new(&long)
+                        .variant(MarkerVariant::Separator)
+                        .icon("*"),
+                )
+                .child(
+                    Message::new()
+                        .align(MessageAlign::End)
+                        .avatar("ME")
+                        .child(Bubble::new(&long).reactions_at(
+                            "ok",
+                            ReactionSide::Top,
+                            MessageAlign::End,
+                        ))
+                        .child(Bubble::new("ok").variant(BubbleVariant::Ghost))
+                        .child(
+                            Attachment::new(&long)
+                                .description("2 KB")
+                                .icon("F")
+                                .on_open(|| {})
+                                .action(Button::new("Save").on_press(|| {})),
+                        ),
+                ),
+        );
+        for width in [48.0, 144.0, 360.0, 800.0] {
+            let frame = walk_with_viewport(&core, Size::new(width, 12000.0));
+            let slot = |id| core.tree().get(id).unwrap().class.conversation();
+            let rect = |kind| {
+                frame
+                    .layouts
+                    .iter()
+                    .find(|l| slot(l.node) == Some(kind))
+                    .unwrap()
+                    .rect
+            };
+            for l in &frame.layouts {
+                assert!(
+                    l.rect.origin.x >= -0.01 && l.rect.origin.x + l.rect.size.width <= width + 0.01,
+                    "width {width}, {:?} {:?}",
+                    slot(l.node),
+                    l.rect
+                );
+            }
+            let avatar = rect(Slot::MessageAvatar);
+            assert!(
+                (avatar.origin.x + avatar.size.width - width).abs() < 0.01,
+                "end avatar at width {width}: {avatar:?}"
+            );
+            let bubble = rect(Slot::BubbleContent(BubbleVariant::Default));
+            let body = rect(Slot::MessageContent(MessageAlign::End));
+            let reaction = rect(Slot::BubbleReactions(ReactionSide::Top, MessageAlign::End));
+            assert!(bubble.size.width <= body.size.width * 0.8 + 0.01);
+            assert!(
+                (bubble.origin.x + bubble.size.width - body.origin.x - body.size.width).abs()
+                    < 0.01
+            );
+            assert!(reaction.origin.y + reaction.size.height <= bubble.origin.y);
+            assert!(frame.scene.primitives.iter().any(|p| matches!(p, Primitive::Quad(q) if q.rect == bubble && q.fill == WgpuTheme::default().tokens.primary)));
+            let open = rect(Slot::AttachmentTrigger);
+            let save = rect(Slot::AttachmentAction);
+            assert!(
+                open.origin.y + open.size.height <= save.origin.y
+                    || open.origin.x + open.size.width <= save.origin.x
+            );
+            assert_eq!(
+                frame
+                    .hit_tests
+                    .iter()
+                    .filter_map(|hit| hit.action)
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                2
+            );
+        }
     }
 
     #[test]

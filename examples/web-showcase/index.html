@@ -115,6 +115,12 @@
         import init, { set_resizable_preview_visible, set_toast_preview, show_toast } from './pkg/web_showcase.js';
         
         async function run() {
+            if (new URLSearchParams(location.search).get('component') === 'direction') {
+                const preview = document.createElement('main');
+                preview.id = 'direction-example';
+                document.body.replaceChildren(preview);
+                return init();
+            }
             await init();
             // WASM adds content above these recipes after the initial fragment scroll.
             document.querySelector('#kbd-preview:target, #typography-preview:target')

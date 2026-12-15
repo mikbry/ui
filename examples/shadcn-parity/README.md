@@ -116,7 +116,9 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | progress | [`Progress`](../../crates/core/src/components/progress.rs) (#276) | Yes | Yes | Yes | Yes |
 | sonner, toast | WGPU `toast_stack` helper; no integrated shared builder | None | None | None | None |
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
-| attachment, bubble, chart, direction, field, form, input-group, marker, message, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
+| attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
+| direction | [DirectionProvider](#direction) and scoped View | Yes | Yes | Partial | Yes |
+| chart, field, form, input-group, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
 | native-select (updated after the snapshot) | [Native Select](#native-select) via `Select::native` | Yes | Yes | Partial | Yes |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
@@ -125,6 +127,23 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
 
 Qualifications and evidence:
+
+- **Conversation display (#276)** uses [one thread](../showcase-common/src/conversation.rs)
+  in the grouped showcases and `cargo run -p components -- conversation`.
+  The [Chrome check](../web-showcase/check-conversation.mjs) covers both
+  alignments, RTL reactions, title truncation and attachment actions while
+  the grouped Combobox has a draft. [Native](../../crates/wgpu/src/walker/conversation.rs)
+  wraps file groups and keeps reactions and labeled controls in flow. The
+  [catalogue test](../components/src/catalogue.rs) checks focus and hit
+  targets when switching from Combobox at 520 × 200. Canvas
+  shares this walker but has no separate interaction or pixel verification here.
+  [Console](../../crates/console/src/components/conversation.rs) wraps graphemes,
+  prints file state, and pages enabled controls with the enclosing ScrollArea.
+  The [PTY check](../../crates/console/tests/conversation_pty.py) exercises
+  grouped and direct routes, including truncated and read-only labels.
+  Try `cargo run -p console-showcase --bin console-showcase -- --conversation`.
+  File state, media bytes and actions come from the caller. Message Scroller
+  follow and anchoring remain separate.
 
 - **Progress (#276)** uses a [shared range](../../crates/core/src/headless/progress.rs)
   and exposes a named, non-focusable status. The [DOM check](../web-showcase/check-progress.mjs)
@@ -442,6 +461,62 @@ VoiceOver output are unverified.
 cargo test --locked -p components --test cli -- --ignored --nocapture
 cargo test --locked -p components --no-default-features --test cli -- --ignored --nocapture
 ```
+
+### Direction
+
+The [pinned Direction wrapper](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/direction.tsx)
+passes `direction ?? dir` to Radix and exports its direction lookup.
+[DirectionProvider](../../crates/core/src/components/direction.rs) accepts
+both names with the same precedence and lowers to one ordinary View.
+Use `View::direction(Direction::Rtl)` to scope an existing container.
+`AppTree::direction(id)` reads the nearest explicit scope, defaulting to
+LTR. Passing `None` to `AppTree::set_direction` restores inheritance.
+A nested override affects the child's contents. Its parent still places
+the child within the outer flow.
+
+The runtime stores explicit scopes in private tree slots. Read one with
+`AppTree::local_direction(id)`. The exhaustive `ViewProps` and `NodeSnapshot`
+shapes stay unchanged, and structural snapshot JSON omits direction.
+
+- **Placement.** Inline start is left in LTR and right in RTL. End is
+  the opposite edge. A `flex justify-between` row places its first child at
+  start and its last at end. Wrapped rows mirror independently. Columns
+  still flow down. Source order, focus traversal, action IDs and keyboard
+  commands stay unchanged. Physical edges and custom widget controls keep
+  their own placement rules.
+- **DOM.** Explicit scopes set the HTML `dir` attribute. The browser handles
+  inherited flow and bidi text, including the surrounding page direction
+  for unscoped content. `DomMount::set_direction` updates ordinary Views
+  in place under the same ancestry restrictions as text class updates.
+- **Native.** The shared layout supplies positions for painting and hit
+  testing. Horizontal Button Groups mirror their corners, strokes and touch
+  targets together. Text aligns to start unless centered. Eligible opt-in retained
+  OpenType labels pass the scoped paragraph direction to the existing
+  [bidi planner](../../crates/text/src/shaping/README.md). Unscoped labels
+  keep the host's paragraph policy. The ordinary Lato and bitmap catalogue
+  paths have limited glyph coverage and do not provide full Arabic shaping.
+  Canvas shares layout code but has no dedicated Direction interaction check.
+- **Console.** Text aligns to start within the terminal gutters or the
+  measured Aspect Ratio frame. Item text aligns after wrapping. Joined
+  Button Groups mirror the row and its dividers in RTL. Narrow groups
+  stack in source order. The terminal handles glyph shaping and bidi
+  display. Unknown widths leave unframed text unpadded.
+
+The [order preview](../showcase-common/src/direction.rs) keeps its invoice
+LTR inside both scopes. Edit order and Confirm log the order, scope and
+action. Open **Layout → Direction** in the native catalogue, or use the
+Direction card in the web and Console showcases.
+
+```sh
+cargo run -p components -- direction
+cargo run -p components --no-default-features -- direction
+cargo run -p console-showcase --bin console-showcase -- --direction
+python3 crates/console/tests/direction_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --direction
+cargo test --locked -p mikui-wgpu --features opentype-shaping --test bidi_text_bridge direction_scopes
+```
+
+The Chrome check uses the [built web showcase](../web-showcase/README.md#direction-browser-check).
 
 ### Data Table recipe
 

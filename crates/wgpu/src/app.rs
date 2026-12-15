@@ -7973,6 +7973,14 @@ impl ApplicationHandler for WgpuApp {
                         }
                     }
                 };
+                // On macOS Metal presents with the current Core Animation
+                // transaction. A one-shot redraw can arrive after the run
+                // loop's commit and sit pending until the next input event.
+                // Keep resize presentation synchronized with AppKit.
+                #[cfg(target_os = "macos")]
+                if outcome == RenderOutcome::Drawn && !self.resize_redraw_pump_armed() {
+                    objc2_quartz_core::CATransaction::flush();
+                }
                 // Schedule another redraw when the outcome warrants it — a
                 // reconfigure, or a first-paint `Skipped` retry (#93).
                 if self.handle_render_outcome_for_redraw(outcome) {

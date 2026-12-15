@@ -47,6 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
+mod conversation;
 mod item;
 mod menubar;
 mod progress;
@@ -345,6 +346,9 @@ fn render_node(
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(props) => {
             let el = document.create_element("div")?;
+            if let Some(direction) = tree.local_direction(id) {
+                el.set_attribute("dir", direction.as_str())?;
+            }
             if !node.class.raw().is_empty() {
                 el.set_class_name(node.class.raw());
             }
@@ -862,6 +866,9 @@ fn render_node(
     };
     if !item::project(tree, node, &element)? && apply_generic_aria {
         apply_aria_attributes(&element, node)?;
+    }
+    if let Some(slot) = node.class.conversation() {
+        conversation::attributes(&element, slot)?;
     }
     // Review (#672 round 4): an `AlertDialog`'s content `View` had no
     // dialog semantics at all — a screen reader could announce "Cancel"

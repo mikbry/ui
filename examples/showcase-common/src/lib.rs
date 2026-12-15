@@ -2,7 +2,11 @@
 mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
+mod conversation;
+pub use conversation::conversation;
 pub mod data_table;
+mod direction;
+pub use direction::{direction_preview, direction_section};
 pub mod empty;
 pub mod item;
 pub mod kbd;
@@ -65,17 +69,20 @@ fn button_group_preview() -> Card {
 
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_direction(self) -> Self;
+    fn with_conversation(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
     fn with_previews(self, section: Option<Card>) -> Self {
         #[cfg(any(feature = "web", feature = "console"))]
-        let self_with_preview = self.child(menubar_section());
+        let previews = self.child(menubar_section());
         #[cfg(not(any(feature = "web", feature = "console")))]
-        let self_with_preview = self;
+        let previews = self;
+        // Keep the Console Data Table launcher immediately after Menubar.
         let previews = match section {
-            Some(card) => self_with_preview.child(card),
-            None => self_with_preview,
+            Some(card) => previews.child(card),
+            None => previews,
         };
         // Keep the Menubar and Data display launchers ahead of the Console inputs.
         // Web mounts the same recipe in its own form.
@@ -91,6 +98,40 @@ impl ShowcasePreviews for View {
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
         previews
+    }
+
+    fn with_direction(self) -> Self {
+        #[cfg(feature = "web")]
+        let preview = self.child(direction_section());
+        // Omit the two border rows so Direction adds exactly two pages at
+        // 40×14 and keeps the following attachment actions and status together.
+        #[cfg(feature = "console")]
+        let preview = self.child(
+            View::new()
+                .child(Text::new("Direction").variant(TextVariant::Heading2))
+                .child(direction_preview()),
+        );
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let preview = self;
+        preview
+    }
+
+    // Keep the existing Console pages and their keyboard order intact.
+    fn with_conversation(self) -> Self {
+        #[cfg(any(feature = "web", feature = "console"))]
+        let view = self.child(
+            Card::new()
+                .class("p-6")
+                .child(
+                    Text::new("Conversation")
+                        .variant(TextVariant::Heading2)
+                        .class("text-2xl font-semibold mb-6"),
+                )
+                .child(conversation()),
+        );
+        #[cfg(not(any(feature = "web", feature = "console")))]
+        let view = self;
+        view
     }
 }
 
@@ -419,6 +460,8 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                 )
+                                .with_direction()
+                                .with_conversation()
                         )
                 )
                 .child(
@@ -764,8 +807,15 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_keeps_the_document_menubar_before_inputs_and_feedback() {
-        let app = CoreMikui::new().child(View::new().with_previews(None));
+    fn grouped_showcase_keeps_direction_scoped_before_conversation() {
+        use mikui_runtime::Direction::{Ltr, Rtl};
+
+        let app = CoreMikui::new().child(
+            View::new()
+                .with_previews(None)
+                .with_direction()
+                .with_conversation(),
+        );
         let tree = app.tree();
         let root = tree.get(tree.root()).unwrap();
         let group = tree.get(root.children[0]).unwrap();
@@ -775,9 +825,11 @@ mod tests {
             return;
         }
 
+        let [ref previews @ .., direction, conversation] = group.children[..] else {
+            panic!("expected Direction and Conversation after the preview cards");
+        };
         // Web mounts Native Select separately in its own form.
-        let headings: Vec<_> = group
-            .children
+        let headings: Vec<_> = previews
             .iter()
             .map(|&id| {
                 let card = tree.get(id).unwrap();
@@ -793,7 +845,7 @@ mod tests {
         } else {
             assert_eq!(headings, ["Menubar", "Feedback"]);
         }
-        let card = tree.get(group.children[0]).unwrap();
+        let card = tree.get(previews[0]).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(
             column.class.raw(),
@@ -813,6 +865,20 @@ mod tests {
         assert!(props["actions"][0][1].is_object());
         assert!(props["actions"][0][2].is_null());
         assert!(props["actions"][2][0].is_null());
+
+        let section = tree.get(direction).unwrap();
+        let preview = tree.get(section.children[1]).unwrap();
+        let [ltr, rtl] = preview.children[..] else {
+            panic!("expected one order per direction");
+        };
+        assert_eq!(tree.direction_scope(ltr), Some(Ltr));
+        assert_eq!(tree.direction_scope(rtl), Some(Rtl));
+        let [_, invoice, actions] = tree.get(rtl).unwrap().children[..] else {
+            panic!("expected a heading, invoice and actions");
+        };
+        assert_eq!(tree.direction(invoice), Ltr);
+        assert_eq!(tree.direction(actions), Rtl);
+        assert_eq!(tree.direction(conversation), Ltr);
     }
 
     /// #310 — the Button section must render all six `ButtonVariant`s

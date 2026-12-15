@@ -14,9 +14,9 @@ struct LeafContext {
 }
 
 impl LeafContext {
-    fn for_container(self, node: &Node) -> Self {
+    fn for_container(self, tree: &AppTree, node: &Node) -> Self {
         Self {
-            ancestor_style: self.ancestor_style.for_node(node),
+            ancestor_style: self.ancestor_style.for_node(tree, node),
             // Same visibility probe as the full walker. Each leaf's own
             // visibility is already part of its Node comparison.
             ancestor_hidden: self.ancestor_hidden
@@ -163,7 +163,7 @@ fn eligible_leaves(tree: &AppTree) -> Option<(&Node, Vec<(&Node, LeafContext)>)>
             ancestor_style: RowStyle::default(),
             ancestor_hidden: false,
         }
-        .for_container(root),
+        .for_container(tree, root),
         0,
         &mut HashSet::from([root.id]),
         &mut leaves,
@@ -188,6 +188,11 @@ fn collect_leaves<'a>(
         if node.id != id || node.parent != Some(parent.id) || !seen.insert(id) {
             return false;
         }
+        // Conversation rows depend on their enclosing alignment and file
+        // state, which the ordinary leaf cache does not include.
+        if node.class.conversation().is_some() {
+            return false;
+        }
         match &node.kind {
             // The normal walker emits no rows or geometry for a plain View.
             // Ratio Views fit and pad their descendants using shared layout.
@@ -199,7 +204,7 @@ fn collect_leaves<'a>(
                     && collect_leaves(
                         tree,
                         node,
-                        context.for_container(node),
+                        context.for_container(tree, node),
                         view_depth + 1,
                         seen,
                         leaves,

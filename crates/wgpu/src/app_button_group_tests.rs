@@ -106,3 +106,84 @@ fn button_group_stretches_cross_axis_without_overlapping_neighbour_hits() {
         assert_eq!(hit_test(hits, end).unwrap().node, ids[2]);
     }
 }
+
+#[test]
+fn button_group_mirrors_physical_edges_and_hits_on_inherited_direction_change() {
+    use mikui_core::components::View;
+    use mikui_runtime::Direction::{Ltr, Rtl};
+
+    let button = |label| {
+        Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .on_press(|| {})
+    };
+    let core = Mikui::new().child(
+        View::new().direction(Rtl).child(
+            ButtonGroup::new()
+                .child(button("A"))
+                .separator()
+                .child(button("B")),
+        ),
+    );
+    let tree = core.tree();
+    let scope = tree.get(tree.root()).unwrap().children[0];
+    let group = tree.get(scope).unwrap().children[0];
+    let [first, divider, last] = tree.get(group).unwrap().children[..] else {
+        panic!()
+    };
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    for direction in [Rtl, Ltr, Rtl] {
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_direction(scope, Some(direction));
+        assert!(app.update_frame());
+        assert_eq!(app.focus_order(), [first, last]);
+        let (left, right) = if direction == Rtl {
+            (last, first)
+        } else {
+            (first, last)
+        };
+        let [a, seam, b] = [left, divider, right]
+            .map(|id| app.layouts.iter().find(|l| l.node == id).unwrap().rect);
+        assert_eq!(a.width_end(), seam.origin.x);
+        assert_eq!(seam.width_end(), b.origin.x);
+        let hits = app.hit_test_entries();
+        assert!(hit_test(hits, seam.center()).is_none());
+        for (rect, id, x) in [(a, left, a.width_end() - 0.5), (b, right, b.origin.x + 0.5)] {
+            assert_eq!(hit_test(hits, rect.center()).unwrap().node, id);
+            for y in [
+                rect.origin.y + 0.5,
+                rect.center().y,
+                rect.height_end() - 0.5,
+            ] {
+                assert_eq!(hit_test(hits, Point::new(x, y)).unwrap().node, id);
+            }
+            let corners = hits
+                .iter()
+                .find(|h| h.node == id && h.rect == rect)
+                .unwrap()
+                .corner_radii;
+            assert_eq!(corners.top_left > 0.0, id == left);
+            assert_eq!(corners.top_right > 0.0, id == right);
+            assert_eq!(corners.top_left, corners.bottom_left);
+            assert_eq!(corners.top_right, corners.bottom_right);
+            // Only the physical right button clips its leading outline.
+            assert!(app.scene.primitives.iter().any(|primitive| {
+                let crate::Primitive::Quad(quad) = primitive else {
+                    return false;
+                };
+                let Some(stroke) = &quad.stroke else {
+                    return false;
+                };
+                let offset = if id == right { stroke.width } else { 0.0 };
+                stroke.width > 0.0
+                    && quad.corner_radii == corners
+                    && quad.rect.origin.x == rect.origin.x - offset
+                    && quad.rect.width_end() == rect.width_end()
+            }));
+        }
+    }
+}
