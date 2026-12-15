@@ -1,9 +1,11 @@
 use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
 
 use super::{Component, LowerToTree, LoweringRegistry};
+use crate::layout::Direction;
 
 /// Cross-platform `View` container.
 pub struct View {
+    direction: Option<Direction>,
     class: String,
     retired: mikui_runtime::tree::Retired,
     children: Vec<Box<dyn Component>>,
@@ -12,10 +14,18 @@ pub struct View {
 impl View {
     pub fn new() -> Self {
         Self {
+            direction: None,
             class: String::new(),
             retired: Default::default(),
             children: Vec::new(),
         }
+    }
+
+    /// Scope inline flow to this View. A nested View can override it.
+    /// Source, keyboard and action order are unchanged.
+    pub fn direction(mut self, direction: Direction) -> Self {
+        self.direction = Some(direction);
+        self
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -60,6 +70,9 @@ impl LowerToTree for View {
         // Validate eagerly so showcase typos surface at construction.
         let _ = style.parse()?;
         let id = tree.push_view_unchecked(parent, style);
+        if let Some(direction) = self.direction {
+            tree.set_direction(id, Some(direction));
+        }
         registry.lower_children(&mut self.children, &mut self.retired.scope(tree), id)?;
         Ok(id)
     }
