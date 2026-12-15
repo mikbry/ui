@@ -156,7 +156,7 @@ pub fn shape_span(
         return Ok(ClusterLine::new(String::new(), vec![], vec![]).expect("empty contract"));
     }
     for &font_id in candidates {
-        if let Some(line) = shape_face(system, source, size_px, font_id, direction, script) {
+        if let Some(line) = try_face(system, source, size_px, font_id, direction, script) {
             return Ok(line);
         }
     }
@@ -208,7 +208,7 @@ fn validate(source: &str, script: Script) -> Result<(), OwnedShapeError> {
     Ok(())
 }
 
-pub(crate) fn shape_face(
+fn try_face(
     system: &CompositeTextSystem,
     source: &str,
     size_px: f32,

@@ -299,23 +299,24 @@ fn arabic_matches_harfrust_pairs_triples_marks_and_random_runs() {
 }
 
 /// Candidate selection: with Abel primary and Lato secondary, the owned
-/// shaper must pick the face a HarfRust reference picks, with identical rows,
-/// or fail the same way. The reference is built here from HarfRust directly
-/// because the production adapter no longer uses it.
+/// shaper must pick the same face as the HarfRust adapter, or fail the same.
 #[test]
-fn whole_span_fallback_matches_harfrust_reference() {
-    let abel_bytes: &'static [u8] = include_bytes!("fixtures/abel/Abel-Regular.ttf");
-    let lato_bytes: &'static [u8] = include_bytes!("fixtures/lato/Lato-Regular.ttf");
+fn whole_span_fallback_matches_harfrust_adapter() {
+    use mikui_text::shaping::opentype::{shape_latin_span, ShapeError};
     let mut system = CompositeTextSystem::new();
-    let abel = system.register_sfnt_face(Arc::from(abel_bytes), 0).unwrap();
-    let lato = system.register_sfnt_face(Arc::from(lato_bytes), 0).unwrap();
-    let hb = |id: FontId| -> (Font, f32) {
-        let data = if id == abel { abel_bytes } else { lato_bytes };
-        let backing: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(data);
-        let upem = f32::from(ttf_parser::Face::parse(data, 0).unwrap().units_per_em());
-        (Font::new(backing, 0).unwrap(), upem)
-    };
-    let mut seen = [0usize; 2];
+    let abel = system
+        .register_sfnt_face(
+            Arc::from(&include_bytes!("fixtures/abel/Abel-Regular.ttf")[..]),
+            0,
+        )
+        .unwrap();
+    let lato = system
+        .register_sfnt_face(
+            Arc::from(&include_bytes!("fixtures/lato/Lato-Regular.ttf")[..]),
+            0,
+        )
+        .unwrap();
+    let mut seen = [0usize; 3];
     for text in [
         "abc",
         "éffi",
@@ -323,46 +324,35 @@ fn whole_span_fallback_matches_harfrust_reference() {
         "q\u{301} fi",
         "ǆ",
         "Ɓ",
+        "ạ",
         "a\u{323}",
         "z",
-        "ĊĊ",
-        "33",
     ] {
         for cands in [&[abel, lato][..], &[lato, abel][..], &[abel][..]] {
-            // Reference: first candidate whose HarfRust shaping has no notdef.
-            let reference = cands.iter().find_map(|&id| {
-                let (font, _) = hb(id);
-                let rows = reference(&font, text, false, HbScript::LATIN)?;
-                (!rows.is_empty() && rows.iter().all(|r| r.0 != 0)).then_some((id, rows))
-            });
-            let own = shape_span(&system, text, 1000.0, cands, Direction::Ltr, Script::Latin);
-            match (reference, own) {
-                (Some((id, _)), Ok(line)) => {
-                    // The owned shaper may refuse a face the reference accepts
-                    // (legacy kern/fallback marks); it must then fall through
-                    // and never choose an earlier face than the reference.
-                    let chosen = line.clusters()[0].font_id;
-                    let pos = |f: FontId| cands.iter().position(|&c| c == f).unwrap();
-                    assert!(pos(chosen) >= pos(id), "{text}");
+            let hb = shape_latin_span(&system, text, 16.0, cands);
+            let own = shape_span(&system, text, 16.0, cands, Direction::Ltr, Script::Latin);
+            match (hb, own) {
+                (Ok(h), Ok(o)) => {
+                    assert_eq!(h.clusters()[0].font_id, o.clusters()[0].font_id, "{text}");
+                    let flat = |l: &mikui_text::shaping::ClusterLine| {
+                        l.clusters()
+                            .iter()
+                            .map(|c| (c.bytes.clone(), c.glyphs.clone()))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(flat(&h), flat(&o), "{text}");
                     seen[0] += 1;
                 }
-                // Abel (no GPOS) is refused where the reference uses legacy
-                // kern or fallback mark positioning; nothing else may be.
-                (Some((id, _)), Err(OwnedShapeError::NoUsableFace)) if id == abel => {
-                    seen[1] += 1;
+                (Err(ShapeError::NoUsableFace), Err(OwnedShapeError::NoUsableFace)) => seen[1] += 1,
+                (Err(ShapeError::UnsupportedSource), Err(OwnedShapeError::UnsupportedSource)) => {
+                    seen[2] += 1
                 }
-                (None, Err(OwnedShapeError::NoUsableFace | OwnedShapeError::UnsupportedSource)) => {
-                    seen[1] += 1;
-                }
-                (r, o) => panic!(
-                    "{text:?}: reference {:?} owned {:?}",
-                    r.is_some(),
-                    o.is_ok()
-                ),
+                (h, o) => panic!("{text:?}: harfrust {:?} owned {:?}", h.is_ok(), o.is_ok()),
             }
         }
     }
-    assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+    // Both the fallback and the exhaustion paths were exercised.
+    assert!(seen[0] > 0 && seen[1] > 0 && seen[2] > 0, "{seen:?}");
 }
 
 fn font_of(f: &Fixture) -> Font {
