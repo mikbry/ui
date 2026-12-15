@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 // Standalone so the descriptor count belongs to this test process. Exercise
 // the production callbacks without exporting a test ABI or needing a display.
+#include <errno.h>
 #include "bridge.c"
 #include <sys/socket.h>
 #include <unistd.h>
@@ -378,6 +379,11 @@ static void first_publication(void) {
 // whole close shares one budget, and the connection must still be finalized.
 typedef struct { int fd; volatile gint unembed; } Drain;
 
+static int failing_dup(int fd) {
+    errno = EMFILE;
+    return -1;
+}
+
 // Reads everything the bridge sends and records when Unembed arrives, but
 // never replies, like a registry that accepted the call and went silent.
 static gpointer drain_peer(gpointer data) {
@@ -393,7 +399,8 @@ static gpointer drain_peer(gpointer data) {
     return NULL;
 }
 
-static void stalled_close_case(gboolean registered, gboolean draining) {
+static void stalled_close_case(gboolean registered, gboolean draining, gboolean no_watchdog) {
+    if (no_watchdog) dup_descriptor = failing_dup;
     int pair[2];
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
     int small = 4096;
@@ -446,6 +453,8 @@ static void stalled_close_case(gboolean registered, gboolean draining) {
     mikui_atspi_close(bus);
     gint64 elapsed = g_get_monotonic_time() - start;
     alarm(0);
+    dup_descriptor = duplicate_descriptor;
+    if (no_watchdog) g_assert_cmpint(elapsed, <, 400 * 1000); // no wait at all
     // The watchdog cuts the wait at 500 ms after close begins. Teardown around
     // it is local, so allow a margin; Unembed's own timeout is 2 s.
     g_assert_cmpint(elapsed, <, 1500 * 1000);
@@ -460,9 +469,10 @@ static void stalled_close_case(gboolean registered, gboolean draining) {
     close(pair[1]);
 }
 
-static void stalled_close(void) { stalled_close_case(FALSE, FALSE); }
-static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE); }
-static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE); }
+static void stalled_close(void) { stalled_close_case(FALSE, FALSE, FALSE); }
+static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE, FALSE); }
+static void no_watchdog_close(void) { stalled_close_case(TRUE, FALSE, TRUE); }
+static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE, FALSE); }
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
@@ -476,5 +486,6 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/stalled-close", stalled_close);
     g_test_add_func("/atspi/stalled-registered-close", stalled_registered_close);
     g_test_add_func("/atspi/unembed-unanswered", unembed_unanswered);
+    g_test_add_func("/atspi/no-watchdog-close", no_watchdog_close);
     return g_test_run();
 }

@@ -541,11 +541,16 @@ static gpointer watchdog_main(gpointer data) {
     return NULL;
 }
 
+static int duplicate_descriptor(int fd) { return fcntl(fd, F_DUPFD_CLOEXEC, 3); }
+// Replaced by tests to inject a duplication failure (EMFILE) without touching
+// the process's real descriptor limits.
+static int (*dup_descriptor)(int) = duplicate_descriptor;
+
 static Watchdog *watchdog_start(GDBusConnection *connection) {
     GIOStream *stream = connection ? g_dbus_connection_get_stream(connection) : NULL;
     if (!G_IS_SOCKET_CONNECTION(stream)) return NULL;
     int fd = g_socket_get_fd(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)));
-    int own = fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 3) : -1;
+    int own = fd >= 0 ? dup_descriptor(fd) : -1;
     if (own < 0) return NULL;
     Watchdog *dog = g_new0(Watchdog, 1);
     g_mutex_init(&dog->lock);
@@ -554,6 +559,17 @@ static Watchdog *watchdog_start(GDBusConnection *connection) {
     dog->end = g_get_monotonic_time() + CLOSE_BUDGET_US;
     dog->thread = g_thread_new("mikui-atspi-close", watchdog_main, dog);
     return dog;
+}
+
+// No watchdog could be set up (for example descriptor exhaustion). Nothing is
+// left that could bound a flush, so abandon delivery and cut the transport now,
+// on the owner thread that is also the one that closes it, so every later
+// blocking call fails fast. The deactivation may be lost; teardown is not.
+static void abandon_transport(Bus *bus) {
+    GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
+    if (G_IS_SOCKET_CONNECTION(stream))
+        g_socket_shutdown(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)),
+                          TRUE, TRUE, NULL);
 }
 
 static void watchdog_stop(Watchdog *dog) {
@@ -571,8 +587,9 @@ static void watchdog_stop(Watchdog *dog) {
 
 void mikui_atspi_close(Bus *bus) {
     Watchdog *dog = watchdog_start(bus->connection);
+    if (!dog) abandon_transport(bus);
     // Use the retained path: a withdrawn tree has no frame left to look up.
-    if (bus->announced_active && bus->active_path && bus->connection) {
+    if (dog && bus->announced_active && bus->active_path && bus->connection) {
         set_active(bus, bus->active_path, FALSE);
         // GIO queues signals and drops them on close, so try to deliver them first.
         g_dbus_connection_flush_sync(bus->connection, NULL, NULL);

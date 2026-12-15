@@ -154,7 +154,12 @@ margin (under 1.5 s) rather than a hard real-time limit. Regressions:
 connection finalized), `/atspi/unembed-unanswered` (a peer drains the signals,
 sees `Unembed` and never replies; close waits for the budget, not `Unembed`'s
 2 s timeout), the finalization check after a normal registered close in
-`/atspi/registry-assignment`, and `/atspi/first-publication`. Blur republishes the
+`/atspi/registry-assignment`, and `/atspi/first-publication`. If the watchdog
+cannot duplicate the descriptor (for example `EMFILE`), close abandons the
+deactivation, shuts the transport down on the owner thread and proceeds, so
+teardown stays bounded and only that notification is lost
+(`/atspi/no-watchdog-close`, which injects the failure through a test seam and
+leaves host limits alone). Blur republishes the
 tree and libatspi disposes the old accessible, so the client takes a fresh
 frame reference before the gain check. Withdrawing the tree for a resize or
 a failed presentation changes nothing, so a window that keeps focus is not
