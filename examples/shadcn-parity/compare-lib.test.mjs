@@ -421,7 +421,9 @@ const okReport = (over = {}) => ({
   group: { x: 24, y: 48, width: 320, height: 36 },
   direction: { group: 'ltr', editor: 'ltr' },
   placement: { startBeforeEnd: true },
-  focus: { withinGroup: false },
+  focus: { withinGroup: false, editorFocused: false, active: 'BODY' },
+  editorFamily: 'Lato, sans-serif',
+  fonts: { declared: 'Lato, sans-serif', override: 'Lato', faces: [{ family: 'Lato', weight: '400', status: 'loaded' }] },
   ...over,
 });
 const goodPair = (over = {}) => ({
@@ -434,9 +436,10 @@ const disk = (over = {}) => {
   const m = { 'a.png': H('a'), 'b.png': H('b'), ...over };
   return (f) => (f in m ? m[f] : null);
 };
-const cand = (s, b) => buildCandidate({ source: src(s), bundle: bun(b), stamp: stampOf(s, b) });
+const cand = (s, b) => buildCandidate({ source: src(s), bundle: bun(b), stamp: stampOf(s, b), served: { mismatched: [], notServed: [] } });
+const goodPng = () => ({ ok: true, width: 1280, height: 420 });
 const verify = (manifest, digestOf, current, extra = {}) =>
-  buildVerificationResult({ manifest, manifestSha256: 'm', digestOf, current, verifiedAt: 't', ...extra });
+  buildVerificationResult({ manifest, manifestSha256: 'm', digestOf, pngInfoOf: goodPng, current, verifiedAt: 't', ...extra });
 
 test('validateCaptureManifest rejects the wrong schema, empty or missing pairs and path-like names', () => {
   const c = cand('s1', 'b1');
@@ -451,7 +454,7 @@ test('validateCaptureManifest rejects the wrong schema, empty or missing pairs a
 });
 
 test('checkShotReport enforces readiness, viewport, group width, direction, placement and focus', () => {
-  const pair = { direction: 'ltr', state: 'idle', viewport: { width: 1280 }, groupWidth: null };
+  const pair = { direction: 'ltr', state: 'idle', viewport: { width: 1280, height: 420 }, groupWidth: null };
   assert.deepEqual(checkShotReport(okReport(), pair), []);
   assert.match(checkShotReport(okReport({ ready: false }), pair)[0], /self-check/);
   assert.match(checkShotReport(okReport({ viewport: { width: 1000 } }), pair).join(), /viewport width/);
@@ -460,7 +463,14 @@ test('checkShotReport enforces readiness, viewport, group width, direction, plac
   const rtl = { ...pair, direction: 'rtl' };
   assert.match(checkShotReport(okReport({ direction: { group: 'rtl', editor: 'rtl' } }), rtl).join(), /start addon/);
   assert.deepEqual(checkShotReport(okReport({ direction: { group: 'rtl', editor: 'rtl' }, placement: { startBeforeEnd: false } }), rtl), []);
-  assert.match(checkShotReport(okReport(), { ...pair, state: 'focus-visible' }).join(), /focus/);
+  assert.match(checkShotReport(okReport(), { ...pair, state: 'focus-visible' }).join(), /not the focus-visible/);
+  // A focused button inside the group is not the editor.
+  assert.match(checkShotReport(okReport({ focus: { withinGroup: true, editorFocused: false, active: 'BUTTON' } }), { ...pair, state: 'focus-visible' }).join(), /BUTTON/);
+  assert.deepEqual(checkShotReport(okReport({ focus: { withinGroup: true, editorFocused: true, active: 'INPUT' } }), { ...pair, state: 'focus-visible' }), []);
+  assert.match(checkShotReport(okReport({ viewport: { width: 1280, height: 300, dpr: 1 } }), pair).join(), /viewport height/);
+  assert.match(checkShotReport(okReport({ viewport: { width: 1280, height: 420, dpr: 2 } }), pair).join(), /pixel ratio/);
+  assert.match(checkShotReport(okReport({ fonts: undefined }), pair).join(), /font observation/);
+  assert.match(checkShotReport(okReport({ fonts: { declared: 'Lato', faces: [{ family: 'Lato', status: 'error' }] } }), pair).join(), /no Lato face loaded or one failed/);
   assert.match(checkShotReport(null, pair)[0], /no shot report/);
 });
 
@@ -530,7 +540,7 @@ test('stillCurrent: a stored verified result is only current if a fresh run matc
   assert.equal(stillCurrent(stored, null), false);
 });
 
-test('fontBlock records the declared override and whether the Lato faces actually loaded', () => {
+test('fontBlock records the declared override and whether the Lato faces actually loaded (unused faces may stay unloaded)', () => {
   const reports = { k: { shadcn: { t: { fontFamily: 'Lato, sans-serif' } }, mikui: { t: { fontFamily: 'ui-sans-serif, system-ui' } } } };
   const loaded = { k: { shadcn: { override: 'Lato', faces: [{ family: 'Lato', weight: '400', status: 'loaded' }] }, mikui: { override: '', faces: [] } } };
   const f = fontBlock(reports, loaded);
@@ -538,6 +548,8 @@ test('fontBlock records the declared override and whether the Lato faces actuall
   assert.deepEqual([f.mikui.normalized, f.mikui.loadStatus.loaded], [false, false]);
   const notLoaded = fontBlock(reports, { k: { shadcn: { override: 'Lato', faces: [{ family: 'Lato', weight: '400', status: 'error' }] }, mikui: { faces: [] } } });
   assert.equal(notLoaded.shadcn.normalized, false);
+  const partial = fontBlock(reports, { k: { shadcn: { faces: [{ family: 'Lato', status: 'loaded' }, { family: 'Lato', status: 'unloaded' }] }, mikui: { faces: [] } } });
+  assert.equal(partial.shadcn.normalized, true);
   assert.equal(fontBlock(reports).shadcn.loadStatus, null);
   assert.equal(fontBlock({}).shadcn.normalized, null);
 });
@@ -571,4 +583,120 @@ test('result rows carry a unique scenario key and an aliased focus target adds n
   assert.equal(res.results.filter((r) => r.target === 'a-ring').length, 1);
   assert.equal(res.results.find((r) => r.target === 'a-ring').state, 'focus-visible');
   assert.equal(res.scenario.groupWidth, 'default');
+});
+
+// #276 round 2: real PNG decoding, malformed shapes, incomplete or unstable bundles.
+import { deflateSync } from 'node:zlib';
+import { decodePng, checkServed, safePairs } from './compare-lib.mjs';
+
+const crcTable = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+const crc = (b) => {
+  let c = 0xffffffff;
+  for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+const chunk = (type, data) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'latin1');
+  const tail = Buffer.alloc(4);
+  tail.writeUInt32BE(crc(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, tail]);
+};
+const makePng = (w, h) => {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 4, 255)]);
+  const raw = Buffer.concat(Array.from({ length: h }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+};
+
+test('decodePng accepts a real PNG and reports its actual dimensions', () => {
+  const r = decodePng(makePng(7, 5));
+  assert.deepEqual([r.ok, r.width, r.height], [true, 7, 5]);
+});
+
+test('decodePng rejects zero-byte, text, truncated, corrupt-CRC and wrong-data payloads', () => {
+  assert.equal(decodePng(Buffer.alloc(0)).ok, false);
+  assert.match(decodePng(Buffer.from('this is not a png at all, just text of some length yes')).reason, /signature/);
+  const good = makePng(4, 4);
+  assert.match(decodePng(good.subarray(0, good.length - 20)).reason, /truncated|IEND/);
+  const corrupt = Buffer.from(good);
+  corrupt[20] ^= 0xff;
+  assert.match(decodePng(corrupt).reason, /CRC/);
+  // Valid chunks but image data that does not match the declared size.
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(9, 0);
+  ihdr.writeUInt32BE(9, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const lying = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.alloc(10))), chunk('IEND', Buffer.alloc(0))]);
+  assert.match(decodePng(lying).reason, /does not match the dimensions/);
+});
+
+test('verification decodes each PNG and rejects bogus payloads and wrong dimensions even when digests match', () => {
+  const c = cand('s1', 'b1');
+  const m = mkManifest(c);
+  const info = (map) => (f) => map[f];
+  const real = decodePng(makePng(1280, 420));
+  assert.equal(verify(m, disk(), c, { pngInfoOf: info({ 'a.png': real, 'b.png': real }) }).status, 'verified');
+  const empty = verify(m, disk(), c, { pngInfoOf: info({ 'a.png': decodePng(Buffer.alloc(0)), 'b.png': real }) });
+  assert.equal(empty.status, 'failed');
+  assert.equal(empty.problems[0].code, 'png-invalid');
+  const text = verify(m, disk(), c, { pngInfoOf: info({ 'a.png': real, 'b.png': decodePng(Buffer.from('plain text payload, not an image of any kind')) }) });
+  assert.equal(text.status, 'failed');
+  assert.equal(text.files.find((f) => f.file === 'b.png').state, 'invalid-png');
+  const wrong = verify(m, disk(), c, { pngInfoOf: info({ 'a.png': real, 'b.png': decodePng(makePng(1280, 300)) }) });
+  assert.equal(wrong.status, 'failed');
+  assert.match(wrong.problems[0].detail, /1280x300, expected 1280x420/);
+  assert.equal(wrong.files.find((f) => f.file === 'b.png').height, 300);
+});
+
+test('malformed manifest shapes give a structured unverified result without throwing', () => {
+  const c = cand('s1', 'b1');
+  for (const bad of [{ schema: 'mikui-parity-captures/1', component: 'input-group', pairs: {}, candidate: c }, { schema: 'mikui-parity-captures/1', component: 'input-group', pairs: [null, 5, 'x'], candidate: c }, { schema: 'mikui-parity-captures/1', component: 'input-group', pairs: [goodPair()], candidate: 'nope' }, [], 7, 'text']) {
+    const r = verify(bad, disk(), c);
+    assert.equal(r.status, 'unverified', JSON.stringify(bad).slice(0, 60));
+    assert.ok(r.problems.length > 0);
+  }
+  assert.deepEqual(safePairs({ pairs: {} }), []);
+  assert.deepEqual(safePairs({ pairs: [null, { a: 1 }, 3] }), [{ a: 1 }]);
+});
+
+test('an incomplete bundle, unserved or differently served bytes and a changed Tailwind install are never current', () => {
+  const full = bun('b1');
+  const tool = (digest, complete = true) => ({ digest, complete, tailwind: {}, shadcnSourceCssSha256: 'x', node: 'v' });
+  const stamp = { ...stampOf('s1', 'b1'), tooling: tool('t1') };
+  const ok = { stamp, source: src('s1'), bundle: full, tooling: tool('t1'), served: { mismatched: [], notServed: [] } };
+  assert.equal(evidenceStatus(ok).evidence, 'current');
+  const missingFont = { ...full, missing: ['fonts/lato/Lato-Bold.ttf'] };
+  const m1 = evidenceStatus({ ...ok, bundle: missingFont });
+  assert.equal(m1.evidence, 'unknown');
+  assert.match(m1.reason, /Lato-Bold/);
+  assert.equal(evidenceStatus({ ...ok, served: { mismatched: ['pkg/shadcn_parity_bg.wasm'], notServed: [] } }).evidence, 'stale');
+  assert.equal(evidenceStatus({ ...ok, served: { mismatched: [], notServed: ['dist/shadcn.css'] } }).evidence, 'unknown');
+  assert.equal(evidenceStatus({ ...ok, tooling: tool('t2') }).evidence, 'stale');
+  assert.equal(evidenceStatus({ ...ok, tooling: tool('t1', false) }).evidence, 'unknown');
+  // A candidate that never compared served bytes cannot verify captures.
+  const unchecked = buildCandidate({ source: src('s1'), bundle: bun('b1'), stamp: stampOf('s1', 'b1') });
+  assert.ok(verify(mkManifest(unchecked), disk(), unchecked).problems.some((p) => p.code === 'served-not-checked'));
+});
+
+test('checkServed compares served digests with the hashed bundle and flags files never requested', () => {
+  const files = { 'a.js': 'h1', 'b.css': 'h2', 'c.wasm': 'h3' };
+  const served = { '/a.js': new Set(['h1']), '/b.css': new Set(['h2', 'other']) };
+  const r = checkServed(files, served);
+  assert.deepEqual(r.mismatched, ['b.css']);
+  assert.deepEqual(r.notServed, ['c.wasm']);
 });

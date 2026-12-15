@@ -22,9 +22,9 @@ import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED, PLANNED_COMPONENTS, SHOT_TARGETS } from './parity-targets.mjs';
-import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, fontBlock, checkShotReport, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, scopeKnownGaps, resolveComponent, buildUnverifiedResult, withRetry, buildCandidate, buildVerificationResult, fontBlock, checkShotReport, checkServed, decodePng, safePairs, captureJobs, captureFileName, buildCaptureManifest, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS, PLATFORM_ABSENT_GAPS } from './known-gaps.mjs';
-import { sourceIdentity, bundleIdentity, readBuildStamp, sha256 } from './provenance.mjs';
+import { sourceIdentity, bundleIdentity, readBuildStamp, toolingIdentity, sha256 } from './provenance.mjs';
 
 // Keys this platform may legitimately not reproduce (see known-gaps.mjs).
 const OPTIONAL_HERE = new Set(
@@ -75,15 +75,22 @@ if (verifyArg !== -1) {
     }
   };
   const fixtureDir = resolve(fileURLToPath(import.meta.url), '..');
-  const current = buildCandidate({ source: sourceIdentity(), bundle: bundleIdentity(fixtureDir), stamp: readBuildStamp(fixtureDir) });
+  const current = buildCandidate({ source: sourceIdentity(), bundle: bundleIdentity(fixtureDir), stamp: readBuildStamp(fixtureDir), tooling: toolingIdentity() });
   // PNGs of this component sitting next to the manifest that it does not list.
-  const listed = new Set((manifest?.pairs ?? []).flatMap((p) => [p?.shadcn, p?.mikui]));
+  const listed = new Set(safePairs(manifest).flatMap((p) => [p.shadcn, p.mikui]));
   let unlisted = [];
   try {
     unlisted = readdirSync(dirOf).filter((n) => manifest?.component && n.startsWith(`${manifest.component}-`) && n.endsWith('.png') && !listed.has(n));
   } catch { /* unreadable directory: no extra files to report */ }
   const result = buildVerificationResult({
     manifest, manifestSha256, digestOf, current, unlisted,
+    pngInfoOf: (file) => {
+      try {
+        return decodePng(readFileSync(join(dirOf, file)));
+      } catch {
+        return { ok: false, reason: 'unreadable' };
+      }
+    },
     verifiedAt: new Date().toISOString(),
     command: 'node examples/shadcn-parity/compare-computed-styles.mjs --verify <captures.json> --report <path>',
   });
@@ -192,6 +199,8 @@ function chromeBinary() {
 // instead of a hardcoded flag here — tune ci.yml without touching this file.
 const EXTRA_CHROME_ARGS = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
 
+// #276: sha256 of the bytes this server actually sent, per request path.
+const served = {};
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -200,6 +209,7 @@ const server = createServer(async (req, res) => {
     const file = join(here, path);
     if (!file.startsWith(here)) { res.writeHead(403); res.end(); return; }
     const body = await readFile(file);
+    (served[path] ??= new Set()).add(sha256(body));
     res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
@@ -234,7 +244,17 @@ try {
 
   // #276: identity of what is being measured: source (committed vs dirty)
   // and the bundle actually served, checked against the build stamp.
-  const candidate = buildCandidate({ source: sourceIdentity(), bundle: bundleIdentity(here), stamp: readBuildStamp(here) });
+  const sourceNow = sourceIdentity();
+  const bundleNow = bundleIdentity(here);
+  const stampNow = readBuildStamp(here);
+  const toolingNow = toolingIdentity();
+  let candidate = buildCandidate({ source: sourceNow, bundle: bundleNow, stamp: stampNow, tooling: toolingNow });
+  // Re-evaluated after the pages were really served: the bytes sent must be the bytes hashed.
+  const withServed = (...maps) => {
+    const merged = {};
+    for (const map of maps) for (const [k, v] of Object.entries(map)) for (const d of v) (merged[k] ??= new Set()).add(d);
+    return buildCandidate({ source: sourceNow, bundle: bundleNow, stamp: stampNow, tooling: toolingNow, served: checkServed(bundleNow.files, merged) });
+  };
   console.log(`candidate evidence: ${candidate.evidence}${candidate.reason ? ` (${candidate.reason})` : ''}; bundle ${candidate.bundle.digest.slice(0, 12)}${candidate.source.digest ? `, source ${candidate.source.digest.slice(0, 12)}` : ''}`);
 
   const viewports = [{ name: 'desktop', width: 1280 }, { name: 'narrow', width: 500 }];
@@ -341,6 +361,8 @@ try {
     console.log('\nNo new mismatches found (only known, allowlisted gaps).');
   }
 
+  candidate = withServed(served);
+
   if (reportPath) {
     const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
     const result = buildResult({
@@ -417,10 +439,9 @@ try {
       const manifest = buildCaptureManifest({
         component: componentFilter,
         jobs,
-        candidate,
+        candidate: withServed(served, cdp.served),
         digests,
         observed,
-        font: fontBlock(reports, fontReports),
         reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: execFileSync(chrome, ['--version']).toString().trim() },
         command: `node examples/shadcn-parity/compare-computed-styles.mjs --component ${componentFilter} --out-dir <dir>`,
       });

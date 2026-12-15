@@ -924,6 +924,23 @@ scenario. `font` records, per pane, the computed family, the declared
 `--font-sans` override and the `document.fonts` load status of the Lato faces;
 `normalized` is true only when Lato is declared and every Lato face loaded.
 
+Round 2 (Sol, ac58281d): `--verify` validates the manifest shape before
+traversing it (a wrong shape is a structured `unverified`, never a throw),
+decodes every PNG (signature, chunk CRCs, inflated scanline length) and
+checks its real width and height against the pair's viewport; a zero-byte,
+text or mis-sized payload is `failed` even when its digest matches. Evidence
+is `current` only for a complete bundle (every served file present), served
+bytes equal to the hashed bundle (each server records the digest of what it
+sent; files never requested are flagged), and the same Tailwind install
+(`TAILWIND_NODE_MODULES` or web-showcase: package version, CLI digest and the
+shadcn source CSS are part of the build stamp). Each PNG's own page also
+reports viewport height and DPR, whether the group *editor* (not any
+descendant) holds `:focus-visible`, and its computed editor font and
+`document.fonts` status; `font` is per pair and the manifest summary says
+`mixed` when pages disagree. On-demand Lato faces may stay `unloaded`;
+`normalized` needs one loaded Lato face and none failed. Normalized (Lato
+fixture) typography is never reported as the canonical pinned stack.
+
 Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
 bakes the git head, production and fixture tree ids, dirty-path count and the
 stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build

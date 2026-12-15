@@ -23,45 +23,71 @@ const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 
  * it. A manifest without a `build` block (captured by an older binary) can
  * never be better than `unverified`.
  */
+const HEX64 = /^[0-9a-f]{64}$/;
+const HEX40 = /^[0-9a-f]{40}$/;
+
+/**
+ * Why a `build` block does not qualify as a baseline, as strings. The binary's
+ * own `verified` boolean is never trusted by itself: a baseline needs the
+ * executable digest, the head, equal non-empty production and candidate tree
+ * ids, and a clean tree, all present and well formed.
+ */
+export function buildBlockProblems(build) {
+  if (!build || typeof build !== 'object') return ['no binary-generated build block'];
+  const why = [];
+  if (build.schema !== 'mikui-parity-native-build/1') why.push(`build schema is ${JSON.stringify(build.schema)}`);
+  if (!HEX64.test(build.binarySha256 ?? '')) why.push('no executable SHA-256');
+  if (!HEX40.test(build.head ?? '')) why.push('no git head');
+  if (!HEX40.test(build.productionTree ?? '')) why.push('no production tree id');
+  if (!HEX40.test(build.candidateProductionTree ?? '')) why.push('no candidate production tree id');
+  else if (build.productionTree !== build.candidateProductionTree) why.push('production tree does not equal the stated candidate');
+  if (!HEX40.test(build.candidate ?? '')) why.push('no stated candidate');
+  if (build.dirtyPaths !== '0') why.push(`dirty source (${build.dirtyPaths})`);
+  if (!['slug', 'bitmap'].includes(build.lane)) why.push('unknown lane');
+  return why;
+}
+
+/**
+ * Pure: the `candidate` block for a native manifest. The authority is the
+ * binary-generated `build` block; operator-supplied `--rev`/`--candidate`
+ * only cross-check it. A manifest without a valid build block can never be
+ * better than `unverified`.
+ */
 export function buildNativeCandidate({ rev, candidate, trees, build, stampedAt }) {
+  const problems = buildBlockProblems(build);
   let evidence;
   let reason;
-  if (!build) {
+  if (problems.length > 0) {
     evidence = 'unverified';
-    reason = 'the manifest has no binary-generated build block (older binary): source and executable identity are unknown';
-  } else if (!build.verified) {
-    evidence = 'unverified';
-    const why = [];
-    if (build.dirtyPaths !== '0') why.push(`dirty source (${build.dirtyPaths})`);
-    if (!build.productionMatchesCandidate) why.push('production tree does not equal the stated candidate');
-    if (!build.binarySha256) why.push('executable could not be hashed');
-    reason = why.join('; ') || 'the binary did not report itself verified';
+    reason = problems.join('; ');
   } else if (trees && (trees.revProduction !== build.productionTree || trees.candidateProduction !== build.candidateProductionTree)) {
     evidence = 'mismatch';
     reason = 'the operator-supplied revision or candidate disagrees with what the binary reports it was built from';
   } else {
     evidence = 'baseline';
-    reason = 'built from a clean tree whose production crates equal the stated candidate; a baseline for that candidate only, not a visual or typography verdict';
+    reason = 'built from a clean tree whose production crates equal the stated candidate, with a hashed executable; a baseline for that candidate only, not a visual or typography verdict';
   }
+  const valid = problems.length === 0;
   return {
     schema: 'mikui-parity-native-candidate/1',
     evidence,
     reason,
-    candidateSha: build?.candidate || candidate || null,
-    overlayRev: build?.head || rev || null,
-    productionTree: build?.productionTree ?? trees?.revProduction ?? null,
-    candidateProductionTree: build?.candidateProductionTree ?? trees?.candidateProduction ?? null,
-    fixtureTrees: build
-      ? { 'examples/shadcn-parity': build.parityFixtureTree, 'examples/wgpu-screenshot': build.screenshotTree }
-      : trees?.fixture ?? null,
-    binary: build ? { sha256: build.binarySha256 ?? null, profile: build.profile, lane: build.lane, source: 'binary-generated' } : { sha256: null, source: 'unknown' },
-    crossChecked: Boolean(build && trees),
+    candidateSha: valid ? build.candidate : candidate || null,
+    overlayRev: valid ? build.head : rev || null,
+    productionTree: build?.productionTree || trees?.revProduction || null,
+    candidateProductionTree: build?.candidateProductionTree || trees?.candidateProduction || null,
+    fixtureTrees: valid ? { 'examples/shadcn-parity': build.parityFixtureTree, 'examples/wgpu-screenshot': build.screenshotTree } : trees?.fixture ?? null,
+    binary: valid ? { sha256: build.binarySha256, profile: build.profile, lane: build.lane, source: 'binary-generated' } : { sha256: null, source: 'unknown' },
+    crossChecked: Boolean(valid && trees),
     stampedAt,
   };
 }
 
 /** Pure: stamp a parsed manifest in place of reading files. */
 export function stampNativeManifest(manifest, { candidate, fileDigest }) {
+  if (manifest?.schema !== 'mikui-parity-native/1' || !Array.isArray(manifest.captures)) {
+    throw new Error('not a mikui-parity-native/1 component manifest (an aggregate canvas manifest has `shots`, not `captures`)');
+  }
   const lane = manifest.captures?.[0]?.textLane ?? null;
   return {
     ...manifest,

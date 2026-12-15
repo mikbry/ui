@@ -107,6 +107,29 @@ export function sourceIdentity(root = resolve(here, '..', '..')) {
   return out;
 }
 
+/**
+ * The Tailwind install `build.sh` actually used (`TAILWIND_NODE_MODULES`, else
+ * web-showcase's node_modules): package version and the digest of the CLI
+ * entry file, so a different install changes the identity even when the
+ * lockfiles do not.
+ */
+export function toolingIdentity(root = resolve(here, '..', '..'), env = process.env) {
+  const modules = env.TAILWIND_NODE_MODULES ? resolve(env.TAILWIND_NODE_MODULES) : join(root, 'examples/web-showcase/node_modules');
+  const pkg = join(modules, '@tailwindcss/cli/package.json');
+  const entry = join(modules, '@tailwindcss/cli/dist/index.mjs');
+  const version = existsSync(pkg) ? JSON.parse(readFileSync(pkg, 'utf8')).version ?? null : null;
+  const cliSha256 = existsSync(entry) ? sha256(readFileSync(entry)) : null;
+  const css = join(here, 'shadcn-source.css');
+  const out = {
+    tailwind: { modules: env.TAILWIND_NODE_MODULES ? 'TAILWIND_NODE_MODULES' : 'examples/web-showcase/node_modules', version, cliSha256 },
+    shadcnSourceCssSha256: existsSync(css) ? sha256(readFileSync(css)) : null,
+    node: process.version,
+  };
+  out.digest = sha256(JSON.stringify([out.tailwind.version, out.tailwind.cliSha256, out.shadcnSourceCssSha256]));
+  out.complete = Boolean(version && cliSha256 && out.shadcnSourceCssSha256);
+  return out;
+}
+
 /** Digest of the served bundle: per-file sha256 plus one combined digest. */
 export function bundleIdentity(dir = here) {
   const files = {};
@@ -142,6 +165,7 @@ export function writeBuildStamp(dir = here, root = resolve(here, '..', '..')) {
     schema: 'mikui-parity-build-stamp/1',
     source: sourceIdentity(root),
     bundle: bundleIdentity(dir),
+    tooling: toolingIdentity(root),
   };
   writeFileSync(join(dir, BUILD_STAMP), JSON.stringify(stamp, null, 2));
   return stamp;

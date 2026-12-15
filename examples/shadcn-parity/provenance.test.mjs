@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sourceIdentity, bundleIdentity, sha256 } from './provenance.mjs';
@@ -71,30 +71,52 @@ test('bundleIdentity digests the served files and changes when one changes', () 
 
 import { buildNativeCandidate, stampNativeManifest } from './native-provenance.mjs';
 
+const h40 = (c) => c.repeat(40);
 const goodBuild = {
-  verified: true, dirtyPaths: '0', productionMatchesCandidate: true, binarySha256: 'abc',
-  productionTree: 't1', candidateProductionTree: 't1', head: 'h', candidate: 'c',
-  parityFixtureTree: 'p', screenshotTree: 's', profile: 'dev', lane: 'slug',
+  schema: 'mikui-parity-native-build/1', verified: true, dirtyPaths: '0', productionMatchesCandidate: true, binarySha256: 'a'.repeat(64),
+  productionTree: h40('1'), candidateProductionTree: h40('1'), head: h40('2'), candidate: h40('3'),
+  parityFixtureTree: h40('4'), screenshotTree: h40('5'), profile: 'dev', lane: 'slug',
 };
 
-test('native evidence is a baseline only when the binary reports a clean, candidate-matching, hashed build', () => {
+test('native evidence is a baseline only with a hashed executable, tree ids that agree, a head and a clean tree', () => {
   const ok = buildNativeCandidate({ build: goodBuild, stampedAt: 'x' });
   assert.equal(ok.evidence, 'baseline');
-  assert.equal(ok.binary.source, 'binary-generated');
-  assert.equal(ok.binary.sha256, 'abc');
-  assert.equal(buildNativeCandidate({ build: { ...goodBuild, verified: false, dirtyPaths: '3' }, stampedAt: 'x' }).evidence, 'unverified');
-  assert.equal(buildNativeCandidate({ build: { ...goodBuild, verified: false, productionMatchesCandidate: false }, stampedAt: 'x' }).evidence, 'unverified');
-  assert.equal(buildNativeCandidate({ build: { ...goodBuild, verified: false, binarySha256: null }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(ok.binary.sha256, 'a'.repeat(64));
+  // The binary's own verified flag is never enough.
+  const forged = { ...goodBuild, binarySha256: null };
+  assert.equal(buildNativeCandidate({ build: forged, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { verified: true }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, productionTree: '' }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, candidateProductionTree: h40('9') }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, dirtyPaths: '3' }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, dirtyPaths: 'unknown' }, stampedAt: 'x' }).evidence, 'unverified');
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, schema: 'x' }, stampedAt: 'x' }).evidence, 'unverified');
 });
 
-test('a manifest without a binary-generated build block, or contradicted by the operator, is never a baseline', () => {
-  const legacy = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { revProduction: 't1', candidateProduction: 't1', fixture: {} }, build: null, stampedAt: 'x' });
+test('a manifest without a valid build block, or contradicted by the operator, is never a baseline', () => {
+  const legacy = buildNativeCandidate({ build: null, stampedAt: 'x' });
   assert.equal(legacy.evidence, 'unverified');
   assert.equal(legacy.binary.sha256, null);
-  const contradicted = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { revProduction: 'other', candidateProduction: 't1', fixture: {} }, build: goodBuild, stampedAt: 'x' });
-  assert.equal(contradicted.evidence, 'mismatch');
-  const agreed = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { revProduction: 't1', candidateProduction: 't1', fixture: {} }, build: goodBuild, stampedAt: 'x' });
+  const trees = (rev) => ({ revProduction: rev, candidateProduction: h40('1'), fixture: {} });
+  assert.equal(buildNativeCandidate({ rev: 'r', candidate: 'c', trees: trees(h40('8')), build: goodBuild, stampedAt: 'x' }).evidence, 'mismatch');
+  const agreed = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: trees(h40('1')), build: goodBuild, stampedAt: 'x' });
   assert.deepEqual([agreed.evidence, agreed.crossChecked], ['baseline', true]);
+});
+
+test('the native writer actually emits every build key the stamper reads (contract with the Rust producer)', () => {
+  const rust = readFileSync(new URL('../wgpu-screenshot/src/bin/shadcn-parity-screenshot.rs', import.meta.url), 'utf8');
+  for (const key of ['schema', 'lane', 'profile', 'head', 'productionTree', 'parityFixtureTree', 'screenshotTree', 'dirtyPaths', 'candidate', 'candidateProductionTree', 'productionMatchesCandidate', 'binarySha256', 'verified']) {
+    assert.ok(rust.includes(`\\"${key}\\"`), `producer must write build.${key}`);
+  }
+  assert.ok(rust.includes('mikui-parity-native-build/1'));
+  assert.ok(existsSync(new URL('../wgpu-screenshot/build.rs', import.meta.url)), 'build.rs bakes the identity');
+  for (const env of ['MIKUI_BUILD_HEAD', 'MIKUI_BUILD_PRODUCTION_TREE', 'MIKUI_BUILD_DIRTY_PATHS', 'MIKUI_BUILD_CANDIDATE_TREE']) {
+    assert.ok(rust.includes(env) && readFileSync(new URL('../wgpu-screenshot/build.rs', import.meta.url), 'utf8').includes(env), env);
+  }
+});
+
+test('stampNativeManifest refuses an aggregate canvas manifest', () => {
+  assert.throws(() => stampNativeManifest({ shots: [] }, { candidate: {}, fileDigest: () => '' }), /component manifest/);
 });
 
 test('stampNativeManifest adds the candidate, a font block and per-PNG digests', () => {

@@ -622,7 +622,14 @@ export function isolateForShot(selector, dir = null, side = 'mikui') {
       group: rect(group),
       direction: { group: getComputedStyle(group).direction, editor: getComputedStyle(editor).direction },
       placement: { startBeforeEnd: start.x < end.x, startX: start.x, endX: end.x },
-      focus: { withinGroup: group.contains(active) && active.matches(':focus-visible'), active: active ? active.tagName : null },
+      focus: {
+        withinGroup: group.contains(active) && active.matches(':focus-visible'),
+        // The editor itself, not any focusable descendant such as the action.
+        editorFocused: active === editor && active.matches(':focus-visible'),
+        active: active ? active.tagName : null,
+      },
+      editorFamily: getComputedStyle(editor).fontFamily,
+      fonts: captureFonts(),
     };
   };
 }

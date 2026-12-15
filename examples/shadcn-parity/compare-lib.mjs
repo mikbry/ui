@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 // #406: pure comparison logic for compare-computed-styles.mjs, split out so
 // it's testable with `node --test` and no browser/Chrome — see
 // compare-computed-styles.test.mjs.
@@ -498,14 +499,13 @@ export function captureFileName(component, side, job) {
  * theme, viewport and state; `compared` is always false (the images are
  * captured for viewing, no pixel diff is made).
  */
-export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, font = null, observed = {} }) {
-  return {
+export function buildCaptureManifest({ component, jobs, reference, command, candidate = null, digests = {}, observed = {} }) {
+  const manifest = {
     schema: 'mikui-parity-captures/1',
     component,
     reference,
     command,
     candidate,
-    font,
     compared: false,
     pairs: jobs.map((job) => ({
       theme: job.theme,
@@ -525,8 +525,22 @@ export function buildCaptureManifest({ component, jobs, reference, command, cand
         shadcn: digests[captureFileName(component, 'shadcn', job)] ?? null,
         mikui: digests[captureFileName(component, 'mikui', job)] ?? null,
       },
+      font: {
+        shadcn: fontFromObserved(observed[`shadcn:${captureFileName(component, 'shadcn', job)}`]),
+        mikui: fontFromObserved(observed[`mikui:${captureFileName(component, 'mikui', job)}`]),
+      },
     })),
   };
+  // One summary per pane, only when every capture page agrees; each PNG keeps
+  // its own observation above.
+  const aggregate = (side) => {
+    const all = manifest.pairs.map((p) => p.font[side]);
+    if (all.length === 0 || all.some((f) => f === null)) return { normalized: null, mixed: false, source: 'not observed' };
+    const values = new Set(all.map((f) => f.normalized));
+    return { family: all[0].family, normalized: values.size === 1 ? all[0].normalized : null, mixed: values.size > 1, source: 'per-capture page observation (document.fonts and computed editor font-family)' };
+  };
+  manifest.font = { shadcn: aggregate('shadcn'), mikui: aggregate('mikui') };
+  return manifest;
 }
 
 /**
@@ -537,13 +551,25 @@ export function buildCaptureManifest({ component, jobs, reference, command, cand
  * when either moved (so an old build cannot stand in for the new source);
  * `unknown` when identity cannot be established (no stamp or no git).
  */
-export function evidenceStatus({ stamp, source, bundle }) {
+export function evidenceStatus({ stamp, source, bundle, tooling = null, served = null }) {
+  if (bundle?.missing?.length) {
+    return { evidence: 'unknown', reason: `incomplete bundle: missing ${bundle.missing.join(', ')}` };
+  }
   if (!stamp) return { evidence: 'unknown', reason: 'no build stamp: the bundle was not produced by build.sh' };
   if (!source?.available || !stamp.source?.available) {
     return { evidence: 'unknown', reason: 'git source identity unavailable' };
   }
   if (stamp.bundle?.digest !== bundle.digest) {
     return { evidence: 'stale', reason: 'the served bundle differs from the build stamp (files changed after the build)' };
+  }
+  if (tooling && (!tooling.complete || stamp.tooling?.digest !== tooling.digest)) {
+    return { evidence: tooling.complete ? 'stale' : 'unknown', reason: tooling.complete ? 'the Tailwind install or shadcn source CSS differs from the one that built the bundle' : 'the Tailwind install could not be identified' };
+  }
+  if (served && (served.mismatched.length || served.notServed.length)) {
+    return {
+      evidence: served.mismatched.length ? 'stale' : 'unknown',
+      reason: served.mismatched.length ? `served bytes differ from the hashed bundle: ${served.mismatched.join(', ')}` : `bundle files never served during the run: ${served.notServed.join(', ')}`,
+    };
   }
   if (stamp.source.digest !== source.digest) {
     return { evidence: 'stale', reason: 'the source changed after the bundle was built; rebuild before using this as evidence' };
@@ -552,8 +578,8 @@ export function evidenceStatus({ stamp, source, bundle }) {
 }
 
 /** The `candidate` block carried by every result and capture manifest. */
-export function buildCandidate({ source, bundle, stamp }) {
-  const status = evidenceStatus({ stamp, source, bundle });
+export function buildCandidate({ source, bundle, stamp, tooling = null, served = null }) {
+  const status = evidenceStatus({ stamp, source, bundle, tooling, served });
   return {
     evidence: status.evidence,
     reason: status.reason,
@@ -569,6 +595,8 @@ export function buildCandidate({ source, bundle, stamp }) {
         }
       : { available: false },
     bundle: { digest: bundle.digest, builtAt: bundle.builtAt, files: bundle.files, missing: bundle.missing },
+    tooling: tooling ? { digest: tooling.digest, complete: tooling.complete, tailwind: tooling.tailwind, shadcnSourceCssSha256: tooling.shadcnSourceCssSha256, node: tooling.node } : null,
+    served: served ? { checked: true, mismatched: served.mismatched, notServed: served.notServed } : { checked: false },
     build: stamp
       ? { sourceDigest: stamp.source?.digest ?? null, bundleDigest: stamp.bundle?.digest ?? null }
       : null,
@@ -593,7 +621,7 @@ export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
   if (candidate.evidence !== 'current') {
     problems.push(`recorded evidence is ${candidate.evidence}: ${candidate.reason ?? 'no reason recorded'}`);
   }
-  for (const pair of manifest.pairs ?? []) {
+  for (const pair of safePairs(manifest)) {
     for (const side of ['shadcn', 'mikui']) {
       const recorded = pair.sha256?.[side];
       const actual = digestOf(pair[side]);
@@ -633,7 +661,7 @@ export function verifyCaptureManifest(manifest, { digestOf, current = null }) {
  * The result is a snapshot: `checked` records exactly what was compared, and
  * `stillCurrent` is the only way to reuse a stored one.
  */
-export function buildVerificationResult({ manifest, manifestSha256 = null, digestOf, current, verifiedAt, command = null, unlisted = [] }) {
+export function buildVerificationResult({ manifest, manifestSha256 = null, digestOf, pngInfoOf = () => null, current, verifiedAt, command = null, unlisted = [] }) {
   const problems = [];
   const files = [];
   let status;
@@ -647,7 +675,7 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     for (const file of unlisted) problems.push({ code: 'unlisted-file', detail: file });
     const candidate = manifest.candidate;
     let tampered = false;
-    for (const pair of manifest.pairs ?? []) {
+    for (const pair of safePairs(manifest)) {
       for (const side of ['shadcn', 'mikui']) {
         const recorded = pair.sha256?.[side] ?? null;
         const actual = digestOf(pair[side]);
@@ -655,9 +683,23 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
         if (!recorded) state = 'no-recorded-digest';
         else if (actual === null) state = 'missing';
         else if (actual !== recorded) state = 'changed';
-        if (state === 'missing' || state === 'changed') tampered = true;
-        files.push({ file: pair[side], state, sha256: actual });
-        if (state !== 'ok') problems.push({ code: `png-${state}`, detail: pair[side] });
+        let width = null;
+        let height = null;
+        if (state === 'ok') {
+          const info = pngInfoOf(pair[side]);
+          width = info?.width ?? null;
+          height = info?.height ?? null;
+          if (!info?.ok) {
+            state = 'invalid-png';
+            problems.push({ code: 'png-invalid', detail: `${pair[side]}: ${info?.reason ?? 'not decoded'}` });
+          } else if (width !== pair.viewport?.width || height !== pair.viewport?.height) {
+            state = 'wrong-dimensions';
+            problems.push({ code: 'png-dimensions', detail: `${pair[side]}: ${width}x${height}, expected ${pair.viewport?.width}x${pair.viewport?.height}` });
+          }
+        }
+        if (['missing', 'changed', 'invalid-png', 'wrong-dimensions'].includes(state)) tampered = true;
+        files.push({ file: pair[side], state, sha256: actual, width, height });
+        if (['missing', 'changed', 'no-recorded-digest'].includes(state)) problems.push({ code: `png-${state}`, detail: pair[side] });
       }
     }
     const expectedMissing = !current || current.evidence === 'unknown' || !current.source?.digest || !current.bundle?.digest;
@@ -665,10 +707,11 @@ export function buildVerificationResult({ manifest, manifestSha256 = null, diges
     if (expectedMissing) problems.push({ code: 'expected-identity-missing', detail: current?.reason ?? 'no expected source/bundle identity' });
     const moved = candidate && !expectedMissing && (candidate.source?.digest !== current.source?.digest || candidate.bundle?.digest !== current.bundle?.digest);
     if (moved) problems.push({ code: 'candidate-moved', detail: 'captured from a different source or served bundle than the current one' });
+    if (candidate && candidate.served?.checked !== true) problems.push({ code: 'served-not-checked', detail: 'the manifest does not record that the served bytes were compared with the hashed bundle' });
     if (candidate && candidate.evidence !== 'current') problems.push({ code: 'recorded-evidence-not-current', detail: `${candidate.evidence}: ${candidate.reason ?? ''}` });
     if (tampered) status = 'failed';
-    else if (moved) status = 'stale';
     else if (structural.length > 0 || unlisted.length > 0) status = 'unverified';
+    else if (moved) status = 'stale';
     else if (base.ok && !expectedMissing) status = 'verified';
     else status = 'unverified';
   }
@@ -732,7 +775,7 @@ export function fontBlock(reports, fontReports = {}) {
     const f = family(side);
     const info = loadInfo(side);
     const lato = info ? info.faces.filter((x) => /Lato/i.test(x.family)) : null;
-    const loaded = lato === null ? null : lato.length > 0 && lato.every((x) => x.status === 'loaded');
+    const loaded = lato === null ? null : lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading');
     const declaresLato = f === null ? null : /\bLato\b/i.test(f);
     return {
       family: f,
@@ -761,6 +804,7 @@ export function validateCaptureManifest(manifest) {
   if (!manifest || typeof manifest !== 'object') return [{ code: 'invalid-manifest', detail: 'not an object' }];
   if (manifest.schema !== 'mikui-parity-captures/1') bad('invalid-manifest', `schema is ${JSON.stringify(manifest.schema)}`);
   if (typeof manifest.component !== 'string' || !manifest.component) bad('invalid-manifest', 'no component');
+  if (manifest.candidate !== undefined && manifest.candidate !== null && (typeof manifest.candidate !== 'object' || Array.isArray(manifest.candidate))) bad('invalid-manifest', 'candidate is not an object');
   if (!Array.isArray(manifest.pairs)) bad('invalid-manifest', 'pairs is missing or not an array');
   else if (manifest.pairs.length === 0) bad('empty-capture-set', 'pairs is empty');
   else {
@@ -810,7 +854,117 @@ export function checkShotReport(report, pair) {
   if (!(report.group?.width > 0 && report.group?.height > 0)) problems.push('group has no size');
   if (report.placement?.startBeforeEnd === undefined) problems.push('no start/end placement observed');
   else if (report.placement.startBeforeEnd !== (want === 'ltr')) problems.push(`start addon is not on the ${want === 'ltr' ? 'left' : 'right'}`);
-  const wantFocus = pair.state === 'focus-visible';
-  if (report.focus?.withinGroup !== wantFocus) problems.push(`focus within group is ${report.focus?.withinGroup}, state ${pair.state} expects ${wantFocus}`);
+  if (report.viewport?.height !== pair.viewport?.height) problems.push(`viewport height ${report.viewport?.height} != ${pair.viewport?.height}`);
+  if (report.viewport?.dpr !== 1) problems.push(`device pixel ratio ${report.viewport?.dpr} != 1`);
+  if (pair.state === 'focus-visible') {
+    if (report.focus?.editorFocused !== true) problems.push(`the group editor is not the focus-visible element (active: ${report.focus?.active ?? 'none'})`);
+  } else if (report.focus?.withinGroup !== false || report.focus?.editorFocused === true) {
+    problems.push('focus is inside the group but the state is idle');
+  }
+  const font = fontFromObserved(report);
+  if (!font) problems.push('no font observation from this page');
+  else if (font.declaresLato && font.loaded !== true) problems.push('Lato is declared but no Lato face loaded or one failed');
   return problems;
+}
+
+/**
+ * #276: compare what the servers actually sent (`served`: path -> sha256 of
+ * the response body) with the hashed bundle (`bundleFiles`: path -> sha256).
+ * `mismatched`: served bytes differ from the hash taken at start;
+ * `notServed`: a bundle file no page ever requested (the run did not load the
+ * panes it claims to have captured).
+ */
+export function checkServed(bundleFiles, served) {
+  const mismatched = [];
+  const notServed = [];
+  for (const [name, digest] of Object.entries(bundleFiles)) {
+    const seen = served[name] ?? served[`/${name}`];
+    if (!seen || seen.size === 0) notServed.push(name);
+    else if ([...seen].some((d) => d !== digest)) mismatched.push(name);
+  }
+  return { mismatched, notServed };
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+const crc32 = (bytes) => {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+
+/**
+ * #276: actually decode a PNG payload (signature, every chunk CRC, IHDR,
+ * inflated scanline data length) and return its real dimensions. A zero-byte
+ * file, plain text or a truncated/corrupt image is `{ ok: false }` with why.
+ */
+export function decodePng(bytes) {
+  const fail = (reason) => ({ ok: false, width: null, height: null, reason });
+  if (!bytes || bytes.length < 8 + 25 + 12) return fail('too short to be a PNG');
+  const buf = Buffer.from(bytes);
+  if (!buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return fail('not a PNG (bad signature)');
+  let offset = 8;
+  let header = null;
+  const idat = [];
+  let ended = false;
+  while (offset + 12 <= buf.length) {
+    const length = buf.readUInt32BE(offset);
+    const type = buf.toString('latin1', offset + 4, offset + 8);
+    const end = offset + 8 + length;
+    if (end + 4 > buf.length) return fail(`chunk ${type} is truncated`);
+    const data = buf.subarray(offset + 8, end);
+    if (crc32(buf.subarray(offset + 4, end)) !== buf.readUInt32BE(end)) return fail(`chunk ${type} fails its CRC`);
+    if (type === 'IHDR') {
+      if (length !== 13) return fail('bad IHDR length');
+      header = { width: data.readUInt32BE(0), height: data.readUInt32BE(4), depth: data[8], color: data[9], interlace: data[12] };
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') {
+      ended = true;
+      break;
+    }
+    offset = end + 4;
+  }
+  if (!header) return fail('no IHDR');
+  if (!ended) return fail('no IEND');
+  if (!(header.width > 0 && header.height > 0)) return fail('zero dimension');
+  let raw;
+  try {
+    raw = inflateSync(Buffer.concat(idat));
+  } catch (error) {
+    return fail(`image data does not inflate: ${error.message}`);
+  }
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[header.color];
+  if (channels && header.interlace === 0 && header.depth >= 8) {
+    const stride = Math.ceil((header.width * channels * header.depth) / 8);
+    if (raw.length !== header.height * (1 + stride)) return fail('image data length does not match the dimensions');
+  } else if (raw.length === 0) return fail('empty image data');
+  return { ok: true, width: header.width, height: header.height, reason: null };
+}
+
+/** Pairs, or an empty list when the manifest's shape cannot be traversed. */
+export const safePairs = (manifest) => (Array.isArray(manifest?.pairs) ? manifest.pairs.filter((p) => p && typeof p === 'object') : []);
+
+/** A per-PNG font summary from that capture page's own observation. */
+export function fontFromObserved(report) {
+  const f = report?.fonts;
+  if (!f || !Array.isArray(f.faces)) return null;
+  const lato = f.faces.filter((x) => /Lato/i.test(x.family));
+  const declaresLato = /\bLato\b/i.test(report.editorFamily ?? f.declared ?? '');
+  // On-demand faces the page never needs stay `unloaded`; what matters is that
+  // at least one Lato face loaded and none failed or is still loading.
+  const loaded = lato.some((x) => x.status === 'loaded') && !lato.some((x) => x.status === 'error' || x.status === 'loading');
+  return {
+    family: report.editorFamily ?? f.declared ?? null,
+    declaresLato,
+    loaded: lato.length ? loaded : null,
+    normalized: declaresLato && loaded,
+    override: f.override ?? null,
+  };
 }

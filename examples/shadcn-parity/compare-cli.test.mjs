@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,27 @@ test('--verify on an unreadable manifest reports unverified and exits 1', () => 
     assert.equal(v.schema, 'mikui-parity-verification/1');
     assert.equal(v.status, 'unverified');
     assert.equal(v.problems[0].code, 'manifest-unreadable');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--verify on valid JSON with the wrong shape reports unverified instead of throwing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'parity-verify-shape-'));
+  try {
+    for (const [name, body] of [['pairs-object', { schema: 'mikui-parity-captures/1', component: 'input-group', pairs: {} }], ['array', []], ['number', 7]]) {
+      const manifest = join(dir, `${name}.json`);
+      writeFileSync(manifest, JSON.stringify(body));
+      const out = join(dir, `${name}-v.json`);
+      const r = run('--verify', manifest, '--report', out);
+      assert.equal(r.status, 1, `${name}: ${r.stderr}`);
+      assert.doesNotMatch(r.stderr, /TypeError/);
+      const v = JSON.parse(readFileSync(out, 'utf8'));
+      assert.equal(v.status, 'unverified');
+    }
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, '{ not json');
+    assert.equal(run('--verify', bad, '--report', join(dir, 'bad-v.json')).status, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
