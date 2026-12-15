@@ -85,9 +85,11 @@ def short_profile(session, *, grouped):
     before = len(session.transcript)
     session.resize(90, 60)
     if grouped:
-        # Empty pushes the Combobox onto the last page. Leaving it for
-        # Button Group stops focus reports before we return to Profile.
-        session.expect("Project framework")
+        # Return through Conversation and the Combobox. Only the page with
+        # the Combobox should enable terminal focus reporting.
+        session.expect("End of conversation")
+        assert b"\x1b[?1004h" not in session.transcript[before:]
+        step(session, PAGE_UP, "Project framework")
         assert b"\x1b[?1004h" in session.transcript[before:]
         exposed = len(session.transcript)
         step(session, PAGE_UP, "[ Undo ][ Redo ][ Reset ]", absent=("Project framework",))

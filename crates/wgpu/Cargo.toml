@@ -47,7 +47,7 @@ gpu-tests = ["offscreen"]
 # glyphs.
 slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
 # The standalone shell and winit event adapters are independent of text rendering.
-winit = ["dep:winit", "dep:mikui-native", "dep:pollster"]
+winit = ["dep:objc2-quartz-core", "dep:winit", "dep:mikui-native", "dep:pollster"]
 default = ["slug", "winit"]
 # Explicit guarded integration seam; does not enable a renderer or provider.
 opentype-shaping = ["mikui-text/opentype-shaping"]
@@ -126,6 +126,7 @@ mikui-a11y = { path = "../a11y", optional = true }
 # AppKit also owns a window and initializes a surface independently of winit.
 [target.'cfg(target_os = "macos")'.dependencies]
 mikui-native = { path = "../native" }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CATransaction"], optional = true }
 pollster = { workspace = true }
 mikui-a11y = { path = "../a11y", optional = true }
 

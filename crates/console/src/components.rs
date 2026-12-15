@@ -1323,6 +1323,7 @@ pub(crate) fn materialize_windowed_areas(
 
 pub(crate) mod combobox;
 pub use combobox::ConsoleCombobox;
+mod conversation;
 mod item;
 mod progress;
 pub(crate) mod resizable;
@@ -1713,6 +1714,12 @@ fn walk_children(
                     layout,
                 );
             }
+            NodeKind::Text(t) if node.class.conversation().is_some() => {
+                conversation::lines(tree, node, &t.content, stats.term_width, row_style, layout);
+            }
+            NodeKind::Image(_) if node.class.conversation().is_some() => {
+                conversation::lines(tree, node, "image", stats.term_width, row_style, layout);
+            }
             NodeKind::Text(t) if row_style.in_item => {
                 let kind = if node.class.raw().starts_with("mikui-item-title ") {
                     Line::Heading
@@ -1749,10 +1756,42 @@ fn walk_children(
                 );
             }
             NodeKind::Button(b) => {
+                let label = if node.class.conversation().is_some() {
+                    if stats.term_width <= 6 {
+                        // Below the width of the ordinary button chrome, keep
+                        // the label readable without an invisible selection.
+                        conversation::lines(
+                            tree,
+                            node,
+                            &b.label,
+                            stats.term_width,
+                            row_style,
+                            layout,
+                        );
+                        continue;
+                    }
+                    if b.disabled {
+                        conversation::lines(
+                            tree,
+                            node,
+                            &format!("[{}] (disabled)", b.label),
+                            stats.term_width,
+                            RowStyle {
+                                opacity: 0.5,
+                                ..row_style
+                            },
+                            layout,
+                        );
+                        continue;
+                    }
+                    conversation::label(&b.label, stats.term_width)
+                } else {
+                    b.label.clone()
+                };
                 let index = selectables.len();
                 selectables.push(Selectable::Button(ConsoleButton {
                     node: *child_id,
-                    label: b.label.clone(),
+                    label,
                     variant: b.variant,
                     on_press: b.on_press,
                     style: node.resolved.clone(),

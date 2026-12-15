@@ -47,6 +47,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
+mod conversation;
 mod item;
 mod menubar;
 mod progress;
@@ -887,6 +888,9 @@ fn render_node(
     }
     if let Some(slot) = tree.field_slot(node.id) {
         apply_field_part(&element, slot)?;
+    }
+    if let Some(slot) = node.class.conversation() {
+        conversation::attributes(&element, slot)?;
     }
     // Review (#672 round 4): an `AlertDialog`'s content `View` had no
     // dialog semantics at all — a screen reader could announce "Cancel"
