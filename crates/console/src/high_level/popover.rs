@@ -1,10 +1,7 @@
 use std::ops::Range;
 
 use super::{Mikui, CONTENT_START_ROW};
-use crate::{
-    components::{popover_rows, Line, Selectable, SelectableId},
-    terminal_text::column_width,
-};
+use crate::components::{popover_rows, Line, Selectable, SelectableId};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use mikui_core::{
     components::popover::{place, Parts, Popovers},
@@ -84,13 +81,10 @@ impl Panels {
                 .or(selected);
             let focus = rows
                 .iter()
-                .position(|row| {
-                    row.control_index()
-                        .is_some_and(|i| Some(controls[i].id()) == selected)
-                })
+                .position(|row| row.any_control(|i| Some(controls[i].id()) == selected))
                 .or_else(|| {
                     rows.iter()
-                        .position(|row| row.control_index().is_some_and(|i| enabled(&controls[i])))
+                        .position(|row| row.any_control(|i| enabled(&controls[i])))
                 });
             let skip = focus.map_or(0, |row| (row + 1).saturating_sub(len));
             bounds = Rect::new(
@@ -219,7 +213,7 @@ impl Mikui {
         let inside = self.popovers.open() && !self.popovers.owner.outside(point, None);
         let Some(index) = line
             .and_then(|i| self.layout.get(i))
-            .and_then(Line::control_index)
+            .and_then(|line| line.control_at(column.into(), &self.selectables))
         else {
             return inside || self.close_popover();
         };
@@ -231,11 +225,6 @@ impl Mikui {
             if trigger(self.core.tree(), item).is_none() || self.editing {
                 return false;
             }
-        }
-        if matches!(item, Selectable::Button(_))
-            && (column < 4 || usize::from(column) >= 8 + column_width(item.label()))
-        {
-            return inside;
         }
         // The Combobox owns only its painted columns and requires a
         // matching release. A press on row padding must not activate it.
@@ -267,6 +256,49 @@ mod tests {
     use mikui_core::components::{Button, Menubar, MenubarMenu, Popover, TextField};
 
     #[test]
+    fn clipped_panel_follows_grouped_actions_across_reflow() {
+        use mikui_core::components::ButtonGroup;
+        use std::{cell::Cell, rc::Rc};
+
+        let calls = Rc::new(Cell::new(0));
+        let clicked = calls.clone();
+        let mut app = Mikui::new().unwrap().child(
+            Popover::new("Show", "History")
+                .child(TextField::new("Name"))
+                .child(
+                    ButtonGroup::new()
+                        .child(Button::new("Undo").on_press(|| {}))
+                        .child(Button::new("Redo").disabled(true))
+                        .separator()
+                        .child(
+                            Button::new("Reset").on_press(move || clicked.set(clicked.get() + 1)),
+                        ),
+                ),
+        );
+        // Only one content row fits. Tab past the field and disabled Redo.
+        let height = CONTENT_START_ROW + 2;
+        app.handle_resize((40, height));
+        app.handle_enter();
+        app.move_popover_cursor(false);
+        app.move_popover_cursor(false);
+        let reset = app.app.selected_index();
+        assert_eq!(app.selectables[reset].label(), "Reset");
+        assert!(matches!(&app.layout[0], Line::ButtonGroup(items) if items.contains(&Some(reset))));
+        app.handle_resize((20, height));
+        assert_eq!(app.layout[0], Line::Button(reset));
+        app.handle_resize((40, height));
+        // Four columns of indent, two eight-column buttons and a separator.
+        for column in [12, 20, 30] {
+            assert!(app.popover_press(column, CONTENT_START_ROW));
+        }
+        assert_eq!(calls.get(), 0);
+        assert!(app.popover_press(21, CONTENT_START_ROW));
+        assert_eq!(calls.get(), 1);
+        assert!(app.close_popover());
+        assert_eq!(app.app.selected_index(), 0);
+    }
+
+    #[test]
     fn nested_menu_owns_escape_and_tab_stays_in_the_panel() {
         let mut app = Mikui::new().unwrap().child(
             Popover::new("Show", "Settings")
@@ -294,7 +326,7 @@ mod tests {
         assert!(app
             .layout
             .iter()
-            .any(|row| row.control_index() == Some(app.app.selected_index())));
+            .any(|row| row.any_control(|i| i == app.app.selected_index())));
         assert!(app.popover_key(key(KeyCode::Esc)));
         assert!(!app.popovers.open());
         assert_eq!(app.app.selected_index(), 0);

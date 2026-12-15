@@ -89,6 +89,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(mikui_core::components::Text::new("Progress"))
                 .child(shadcn_parity::progress(false)),
         )
+        .child(shadcn_parity::button_groups(false))
         .child(showcase_common::popover_section())
 }
 
@@ -390,6 +391,15 @@ mod tests {
             assert_eq!(semantics.name.as_deref(), Some(name));
             assert_eq!(semantics.description.as_deref(), Some(status));
         }
+
+        let groups = app.tree().get(scroll_wrapper.children[4]).unwrap();
+        let labels = groups.children.iter().map(|&id| {
+            let NodeKind::View(props) = &app.tree().get(id).unwrap().kind else {
+                panic!("expected a Button Group")
+            };
+            props.button_group.as_deref().unwrap()
+        });
+        assert!(labels.eq(["History", "Zoom", "Delivery"]));
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(

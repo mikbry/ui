@@ -1057,3 +1057,50 @@
     box-shadow: none;
   }
 }
+
+@layer mikui-defaults {
+  :where([data-slot="button-group"]) {
+    display: flex;
+    width: fit-content;
+    align-items: stretch;
+  }
+
+  :where([data-slot="button-group"][data-orientation="vertical"]) {
+    flex-direction: column;
+  }
+
+  :where([data-slot="button-group"] > button:focus-visible) {
+    position: relative;
+    z-index: 1;
+  }
+
+  :where([data-slot="button-group-separator"]) {
+    align-self: stretch;
+    margin: 0;
+    background-color: var(--input, oklch(0.922 0 0));
+  }
+
+  :where([data-slot="button-group-separator"].separator-vertical) { height: auto; }
+  :where([data-slot="button-group-separator"].separator-horizontal) { width: auto; }
+}
+
+/* Join only the inner edges, including when a host's unlayered .btn
+   variant sets a border and radius on all four sides. */
+:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:first-child) {
+  border-inline-start-width: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+:where([data-slot="button-group"][data-orientation="horizontal"]) > button.btn:not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:first-child) {
+  border-top-width: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+:where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:last-child) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}

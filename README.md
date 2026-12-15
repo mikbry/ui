@@ -366,6 +366,7 @@ Experience Mik/ui across different platforms and languages:
 
 ```bash
 cargo run -p components -- button
+cargo run -p components -- button-group
 cargo run -p components -- menubar
 cargo run -p components -- popover
 cargo run -p components -- progress

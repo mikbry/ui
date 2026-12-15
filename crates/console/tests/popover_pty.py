@@ -16,6 +16,7 @@ def check(binary, direct):
             session.resize(80, 48, "Open popover", "[File]")
         step(session, b"\r" if direct else click(session, "Open popover"),
              "Dimensions", "100%", "More options")
+        session.resize(24, 12 if direct else 48, "100%")
         step(session, b"\r7\r", "100%7")
         step(session, b"\t ", "[x]")
         step(session, b"\t\r", "Height", "auto")
@@ -29,7 +30,7 @@ def check(binary, direct):
         step(session, b"\x1b", "Open popover", absent=("Dimensions",))
         finish(session)
         assert b"unrecognized class" not in session.transcript
-        print("PASS Popover", "direct" if direct else "grouped")
+        print("PASS Popover", "direct" if direct else "grouped", "at 24 columns")
     finally:
         session.close()
 

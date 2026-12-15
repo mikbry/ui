@@ -240,6 +240,10 @@ pub struct ViewProps {
     /// Width-driven frame; descendants do not contribute to its height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<AspectRatioValue>,
+    /// Connected Button children. An empty label denotes an unnamed group.
+    /// The flex direction determines which edges join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_group: Option<String>,
 }
 
 /// Positive width:height parts, valid even when deserialized from a tree.
@@ -1873,6 +1877,31 @@ mod tests {
         assert!(matches!(root.kind, NodeKind::Root));
         assert!(root.parent.is_none());
         assert!(root.children.is_empty());
+    }
+
+    #[test]
+    fn view_wire_format_distinguishes_legacy_views_and_button_groups() {
+        use serde_json::json;
+
+        for (wire, label) in [
+            (json!({"kind": "view"}), None),
+            (
+                json!({"kind": "view", "aspect_ratio": {"width": 16, "height": 9}}),
+                None,
+            ),
+            (json!({"kind": "view", "button_group": ""}), Some("")),
+            (
+                json!({"kind": "view", "button_group": "Edit"}),
+                Some("Edit"),
+            ),
+        ] {
+            let kind: NodeKind = serde_json::from_value(wire.clone()).unwrap();
+            let NodeKind::View(props) = &kind else {
+                panic!("expected a View")
+            };
+            assert_eq!(props.button_group.as_deref(), label);
+            assert_eq!(serde_json::to_value(kind).unwrap(), wire);
+        }
     }
 
     #[test]
