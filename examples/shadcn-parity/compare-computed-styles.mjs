@@ -21,8 +21,8 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
-import { TARGETS, PROPERTIES, NOT_COMPARABLE } from './parity-targets.mjs';
-import { diffReports, buildCases, formatFindings, partitionFindings } from './compare-lib.mjs';
+import { TARGETS, PROPERTIES, NOT_COMPARABLE, BOUNDS_FIELDS, UNVERIFIED } from './parity-targets.mjs';
+import { diffReports, diffBounds, buildCases, buildResult, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS } from './known-gaps.mjs';
 
 // #590: the pinned shadcn/ui reference this whole fixture compares
@@ -43,6 +43,19 @@ const SHADCN_PIN = 'shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4';
 // cover (mikui-web's own DOM values, not mikui-wgpu's).
 const exportPathArg = process.argv.indexOf('--export');
 const exportPath = exportPathArg !== -1 ? process.argv[exportPathArg + 1] : null;
+
+// #276: `--report <path>` writes the `mikui-parity-result/1` summary (see
+// compare-lib.mjs's `buildResult`). `--component <name>` limits the run to
+// one component's targets (e.g. `input-group`, `button`); the full matrix
+// still captures, only comparison and output are filtered.
+const reportPathArg = process.argv.indexOf('--report');
+const reportPath = reportPathArg !== -1 ? process.argv[reportPathArg + 1] : null;
+const componentArg = process.argv.indexOf('--component');
+// `text-field` is the Catalogue slug for the fixture's `input` targets.
+const COMPONENT_ALIASES = { 'text-field': 'input' };
+const componentFilter = componentArg !== -1
+  ? (COMPONENT_ALIASES[process.argv[componentArg + 1]] ?? process.argv[componentArg + 1])
+  : null;
 
 // Same rationale as capture.mjs's own `run()`: `spawnSync` would block this
 // process's event loop for the subprocess's whole lifetime, including the
@@ -109,13 +122,13 @@ const port = server.address().port;
 // "computed-report">...</script>` emitted by captureReport's caller (see
 // mikui.html/shadcn.html) — a regex is the same proportionate tool
 // `capture.mjs` already uses for its own `data-smoke="pass"` check.
-function extractReport(dom, name) {
-  const match = dom.match(/<script type="application\/json" id="computed-report">([\s\S]*?)<\/script>/);
+function extractReport(dom, name, id = 'computed-report') {
+  const match = dom.match(new RegExp(`<script type="application/json" id="${id}">([\\s\\S]*?)</script>`));
   if (!match) {
-    throw new Error(`${name}: no #computed-report element found in the dumped DOM`);
+    throw new Error(`${name}: no #${id} element found in the dumped DOM`);
   }
   if (!match[1].trim()) {
-    throw new Error(`${name}: #computed-report was empty — did the page's self-check throw first?`);
+    throw new Error(`${name}: #${id} was empty — did the page's self-check throw first?`);
   }
   return JSON.parse(match[1]);
 }
@@ -126,15 +139,17 @@ try {
 
   const viewports = [{ name: 'desktop', width: 1280 }, { name: 'narrow', width: 500 }];
   const themes = ['light', 'dark'];
-  const focusModes = ['button', 'input'];
+  const focusModes = ['button', 'input', 'input-group'];
   const pages = ['mikui', 'shadcn'];
 
   const reports = {};
+  const bounds = {};
   for (const { name: widthLabel, width } of viewports) {
     for (const theme of themes) {
       for (const focus of focusModes) {
         const key = `${theme}-${widthLabel}-${focus}`;
         reports[key] = {};
+        bounds[key] = {};
         for (const page of pages) {
           const name = `${page}-${key}`;
           const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}&computed=1`;
@@ -155,13 +170,22 @@ try {
             throw new Error(`${name}: in-page self-check did not report data-smoke="pass"`);
           }
           reports[key][page] = extractReport(result.stdout, name);
+          bounds[key][page] = extractReport(result.stdout, name, 'bounds-report');
           console.log(`captured ${name}`);
         }
       }
     }
   }
 
-  const findings = diffReports(reports, TARGETS, PROPERTIES);
+  // #276: `--component` narrows the compared targets (capture is unchanged).
+  const targets = componentFilter
+    ? TARGETS.filter((t) => (t.component ?? t.name.split(/[-\s]/)[0]) === componentFilter)
+    : TARGETS;
+  if (targets.length === 0) throw new Error(`--component ${componentFilter}: no matching targets`);
+  const findings = [
+    ...diffReports(reports, targets, PROPERTIES),
+    ...diffBounds(bounds, targets, BOUNDS_FIELDS),
+  ];
   console.log('');
   console.log(formatFindings(findings, NOT_COMPARABLE));
 
@@ -198,6 +222,19 @@ try {
     console.log('\nNo mismatches found.');
   } else {
     console.log('\nNo new mismatches found (only known, allowlisted gaps).');
+  }
+
+  if (reportPath) {
+    const chromeVersion = execFileSync(chrome, ['--version']).toString().trim();
+    const result = buildResult({
+      reports, bounds, targets, properties: PROPERTIES, boundsFields: BOUNDS_FIELDS,
+      knownGaps: KNOWN_GAPS,
+      unverified: componentFilter ? UNVERIFIED.filter((u) => u.component.startsWith(componentFilter)) : UNVERIFIED,
+      reference: { pin: SHADCN_PIN, style: 'new-york-v4', browser: chromeVersion },
+      command: `node examples/shadcn-parity/compare-computed-styles.mjs${componentFilter ? ` --component ${componentFilter}` : ''} --report <path>`,
+    });
+    await writeFile(reportPath, JSON.stringify(result, null, 2));
+    console.log(`\nWrote ${result.results.length} measured rows (${result.summary.gap} gap, ${result.summary.unverified} unverified) to ${reportPath}`);
   }
 
   if (exportPath) {

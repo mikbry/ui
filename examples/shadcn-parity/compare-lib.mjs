@@ -87,7 +87,18 @@ const BORDER_COLOR_TO_WIDTH = {
   borderLeftColor: 'borderLeftWidth',
 };
 
+// #276: outline width/color paint nothing while `outline-style` is `none`
+// on both sides (an unset outline still resolves *some* color/width).
+const OUTLINE_PAINT_PROPS = new Set(['outlineWidth', 'outlineColor']);
+
 export function isComparable(prop, mikuiValues, shadcnValues) {
+  if (
+    OUTLINE_PAINT_PROPS.has(prop) &&
+    mikuiValues.outlineStyle === 'none' &&
+    shadcnValues.outlineStyle === 'none'
+  ) {
+    return false;
+  }
   const widthProp = BORDER_COLOR_TO_WIDTH[prop];
   if (!widthProp) return true;
   return !(mikuiValues[widthProp] === '0px' && shadcnValues[widthProp] === '0px');
@@ -217,4 +228,139 @@ export function formatFindings(findings, notComparable = []) {
     lines.push(`  - ${f.target} @ ${f.combo}, ${f.property}: "${f.mikui}" vs "${f.shadcn}"`);
   }
   return lines.join('\n');
+}
+
+/**
+ * #276: bounding-box findings. `bounds`: `{ [comboKey]: { mikui: { [target]:
+ * {x,y,width,height} }, shadcn: { ... } } }`. `width`/`height` are always
+ * compared; `x`/`y` only when both sides captured a non-null offset (the
+ * target named a `boundsRoot`). Same tolerance as lengths (`valuesMatch`).
+ * Findings use `property: "bounds.<field>"` so they key into
+ * `known-gaps.mjs` and `partitionFindings` exactly like style findings.
+ */
+export function diffBounds(bounds, targets, fields) {
+  const findings = [];
+  for (const [combo, { mikui, shadcn }] of Object.entries(bounds)) {
+    for (const target of targets) {
+      const a = mikui[target.name];
+      const b = shadcn[target.name];
+      for (const field of fields) {
+        if (a[field] === null || b[field] === null) continue;
+        const mikuiValue = `${a[field]}px`;
+        const shadcnValue = `${b[field]}px`;
+        if (!valuesMatch(mikuiValue, shadcnValue)) {
+          findings.push({
+            combo,
+            target: target.name,
+            property: `bounds.${field}`,
+            mikui: mikuiValue,
+            shadcn: shadcnValue,
+            mikuiRaw: mikuiValue,
+            shadcnRaw: shadcnValue,
+          });
+        }
+      }
+    }
+  }
+  return findings;
+}
+
+/** All comparable bounds measurements as `{combo,target,property,status}`
+ * rows (pass or gap), same shape as `buildResultRows`'s style rows. */
+function boundsRows(bounds, targets, fields) {
+  const rows = [];
+  for (const [combo, { mikui, shadcn }] of Object.entries(bounds)) {
+    for (const target of targets) {
+      for (const field of fields) {
+        const a = mikui[target.name][field];
+        const b = shadcn[target.name][field];
+        if (a === null || b === null) continue;
+        rows.push({
+          combo, target, property: `bounds.${field}`,
+          mikui: `${a}px`, shadcn: `${b}px`,
+          pass: valuesMatch(`${a}px`, `${b}px`),
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+/** Splits a `${theme}-${viewport}-${focus}` combo key. */
+export function parseCombo(combo) {
+  const [theme, viewport, ...focus] = combo.split('-');
+  return { theme, viewport, focusMode: focus.join('-') };
+}
+
+export function componentOf(target) {
+  return target.component ?? target.name.split(/[-\s]/)[0];
+}
+
+export function stateOf(target, focusMode) {
+  const focused = target.focusMode !== undefined && target.focusMode === focusMode;
+  if (focused) return 'focus-visible';
+  if (target.state) return target.state === 'focus-visible' ? 'idle' : target.state;
+  if (/disabled/.test(target.name)) return 'disabled';
+  if (/invalid/.test(target.name)) return 'invalid';
+  return 'idle';
+}
+
+/**
+ * #276: the parity result contract (`mikui-parity-result/1`), the one
+ * machine-readable output of `compare-computed-styles.mjs --report`. Each
+ * measured row carries reference revision (top level), component, target,
+ * state, theme, viewport, direction, backend and the measured property;
+ * `status` is `pass` or `gap` (a measured mismatch, `known` when it is
+ * allowlisted in known-gaps.mjs). Anything not compared is listed under
+ * `unverified`, never omitted. Raw per-combo captures stay out of this
+ * file; it is a summary meant for CI artifacts and the Catalogue app.
+ */
+export function buildResult({ reports, bounds, targets, properties, boundsFields, knownGaps, unverified, reference, command }) {
+  const rows = [];
+  const push = (combo, target, property, mikui, shadcn, pass) => {
+    const { theme, viewport, focusMode } = parseCombo(combo);
+    const key = `${target.name}/${property}`;
+    rows.push({
+      component: componentOf(target),
+      target: target.name,
+      state: stateOf(target, focusMode),
+      theme,
+      viewport,
+      direction: 'ltr',
+      backend: 'dom',
+      property,
+      mikui,
+      shadcn,
+      status: pass ? 'pass' : 'gap',
+      ...(pass ? {} : { known: Object.hasOwn(knownGaps, key) }),
+    });
+  };
+  for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
+    for (const target of targets) {
+      for (const prop of properties) {
+        if (!isComparable(prop, mikui[target.name], shadcn[target.name])) continue;
+        const a = normalizeForCompare(prop, mikui[target.name][prop]);
+        const b = normalizeForCompare(prop, shadcn[target.name][prop]);
+        push(combo, target, prop, a, b, valuesMatch(a, b));
+      }
+    }
+  }
+  for (const r of boundsRows(bounds, targets, boundsFields)) {
+    push(r.combo, r.target, r.property, r.mikui, r.shadcn, r.pass);
+  }
+  const gaps = rows.filter((r) => r.status === 'gap');
+  return {
+    schema: 'mikui-parity-result/1',
+    reference,
+    command,
+    summary: {
+      measured: rows.length,
+      pass: rows.length - gaps.length,
+      gap: gaps.length,
+      knownGap: gaps.filter((r) => r.known).length,
+      unverified: unverified.length,
+    },
+    results: rows,
+    unverified: unverified.map((u) => ({ ...u, status: 'unverified' })),
+  };
 }

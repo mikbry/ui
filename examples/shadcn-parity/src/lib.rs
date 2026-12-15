@@ -753,6 +753,43 @@ pub fn alert_dialogs(harness: bool) -> View {
         )
 }
 
+/// Input Group (#276): the production `InputGroup` recipe, unmodified, in
+/// the three shapes the pinned `input-group.tsx` documents — inline
+/// add-ons plus an action, a textarea with block add-ons plus an action,
+/// and a disabled group. Used only by the DOM pane (`parity-input-groups`
+/// wrapper, targeted by `parity-targets.mjs`); the canvas pane keeps its
+/// own row list. No fixture-only styling is applied to the group itself:
+/// any difference from `shadcn.html`'s pinned markup is a real finding.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn input_groups(harness: bool) -> View {
+    use mikui_core::components::InputGroupAlign::*;
+    use mikui_core::headless::ButtonVariant;
+    let action = |label: &'static str| Button::new(label).variant(ButtonVariant::Ghost);
+    View::new()
+        .class(harness_class(
+            "parity-input-groups flex flex-col gap-3 mt-6",
+            harness,
+        ))
+        .child(
+            InputGroup::new(TextField::new("").placeholder("Project name"))
+                .addon(InlineStart, "https://")
+                .addon(InlineEnd, ".dev")
+                .action(InlineEnd, action("Check")),
+        )
+        .child(
+            InputGroup::textarea(Textarea::new("").placeholder("Message").rows(3))
+                .addon(BlockStart, "Draft")
+                .addon(BlockEnd, "Plain text")
+                .action(BlockEnd, action("Send")),
+        )
+        .child(
+            InputGroup::new(TextField::new("archive").placeholder("Archived project"))
+                .addon(InlineStart, "@")
+                .action(InlineEnd, action("Edit"))
+                .disabled(true),
+        )
+}
+
 /// Checkbox row (#581): unchecked, checked, indeterminate, and disabled —
 /// the pinned `checkbox.tsx`'s `data-state="unchecked"|"checked"` pair
 /// plus the tri-state `indeterminate` visual (`[~]` on the console
@@ -1169,9 +1206,9 @@ fn canvas_root_with_checkbox_geometry(harness: bool, measured_geometry: bool) ->
 mod web {
     use super::{
         accordions, alert_dialogs, alerts, avatars, badges, breadcrumbs, buttons, card, checkboxes,
-        collapsibles, commands, context_menus, input_otps, inputs, labels, menu_triggers,
-        paginations, radio_groups, scroll_area, selects, separators, skeletons, sliders, table,
-        tabs, textareas, toggle_groups, toggles,
+        collapsibles, commands, context_menus, input_groups, input_otps, inputs, labels,
+        menu_triggers, paginations, radio_groups, scroll_area, selects, separators, skeletons,
+        sliders, table, tabs, textareas, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -1223,6 +1260,8 @@ mod web {
             // #672 round 2: appended last, same order as `canvas_root()`
             // above, so both panes stay in lockstep.
             .child(alert_dialogs(true))
+            // #276: Input Group is DOM-pane-only (canvas rows unchanged).
+            .child(input_groups(true))
             .run()
     }
 }

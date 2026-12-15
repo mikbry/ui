@@ -41,7 +41,25 @@ export const PROPERTIES = [
   'boxShadow',
   'backgroundColor',
   'color',
+  // #276: font identity, opacity and the outline longhands, so a
+  // fixture-only difference in any of them is a finding. Flex gaps are not
+  // listed: `normal` vs `8px` is invisible on single-child elements, and the
+  // gaps that matter show up in the bounding boxes below.
+  'fontFamily',
+  'fontWeight',
+  'opacity',
+  'outlineStyle',
+  'outlineWidth',
+  'outlineColor',
 ];
+
+/** #276: bounding-box fields compared per target (px, `LENGTH_EPSILON_PX`
+ * tolerance in compare-lib.mjs). `x`/`y` are only compared for targets that
+ * name a `boundsRoot` — the two pages' absolute page offsets legitimately
+ * differ (each page lists a different set of rows), so position is only
+ * meaningful relative to a shared ancestor. `width`/`height` are always
+ * compared. */
+export const BOUNDS_FIELDS = ['x', 'y', 'width', 'height'];
 
 /**
  * `focusMode`, when set, names which `?focus=` run this target's
@@ -51,6 +69,44 @@ export const PROPERTIES = [
  * report a false "match" instead of no data at all). Omitted for targets
  * with no focus-visible recipe of their own.
  */
+
+// #276: Input Group — the production `InputGroup` DOM recipe against the
+// pinned input-group.tsx. Selectors share the `.parity-input-groups`
+// wrapper (fixture layout only); every other hook is a `data-slot`/
+// `data-align` attribute both sides really carry. mikui-core's lowering
+// puts a plain add-on straight under the group (block) or the inline row
+// and renders an action as a bare `<button>`; shadcn wraps each action in
+// its own `input-group-addon` div, so the action and "second inline-end
+// addon" selectors differ per side by design.
+const IG = '.parity-input-groups > [data-slot="input-group"]';
+function inputGroupTargets() {
+  const t = (name, state, mikui, shadcn, extra = {}) => ({
+    name, component: 'input-group', state, mikui, shadcn, boundsRoot: null, ...extra,
+  });
+  return [
+    t('input-group-inline', 'idle', `${IG}:nth-child(1)`, `${IG}:nth-child(1)`, { boundsRoot: '.parity-input-groups' }),
+    t('input-group-inline-control', 'idle', `${IG}:nth-child(1) [data-slot="input-group-control"]`, `${IG}:nth-child(1) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-inline-addon-start', 'idle', `${IG}:nth-child(1) [data-slot="input-group-addon"][data-align="inline-start"]`, `${IG}:nth-child(1) [data-slot="input-group-addon"][data-align="inline-start"]`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-inline-addon-end', 'idle', `${IG}:nth-child(1) [data-slot="input-group-addon"][data-align="inline-end"]`, `${IG}:nth-child(1) > [data-align="inline-end"]:nth-of-type(2)`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-inline-action', 'idle', `${IG}:nth-child(1) button`, `${IG}:nth-child(1) button`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-textarea', 'idle', `${IG}:nth-child(2)`, `${IG}:nth-child(2)`, { boundsRoot: '.parity-input-groups' }),
+    t('input-group-textarea-control', 'idle', `${IG}:nth-child(2) [data-slot="input-group-control"]`, `${IG}:nth-child(2) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-addon-block-start', 'idle', `${IG}:nth-child(2) [data-slot="input-group-addon"][data-align="block-start"]`, `${IG}:nth-child(2) [data-slot="input-group-addon"][data-align="block-start"]`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-addon-block-end', 'idle', `${IG}:nth-child(2) [data-slot="input-group-addon"][data-align="block-end"]`, `${IG}:nth-child(2) > [data-align="block-end"]:nth-of-type(2)`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-action', 'idle', `${IG}:nth-child(2) button`, `${IG}:nth-child(2) button`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-disabled', 'disabled', `${IG}:nth-child(3)`, `${IG}:nth-child(3)`, { boundsRoot: '.parity-input-groups' }),
+    t('input-group-disabled-control', 'disabled', `${IG}:nth-child(3) [data-slot="input-group-control"]`, `${IG}:nth-child(3) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(3)` }),
+    t('input-group-disabled-addon', 'disabled', `${IG}:nth-child(3) [data-slot="input-group-addon"][data-align="inline-start"]`, `${IG}:nth-child(3) [data-slot="input-group-addon"][data-align="inline-start"]`, { boundsRoot: `${IG}:nth-child(3)` }),
+    // The ring is on the group, while `:focus-visible` matches the editor
+    // inside it — `focusWithin` makes captureReport assert that instead.
+    t('input-group-focus-ring', 'focus-visible', `${IG}:nth-child(1)`, `${IG}:nth-child(1)`, { focusMode: 'input-group', focusWithin: true, boundsRoot: '.parity-input-groups' }),
+  ];
+}
+
+/** Selector of the element that receives real keyboard focus under
+ * `?focus=input-group` (both pages) — the first group's editor. */
+export const INPUT_GROUP_FOCUS_SELECTOR = `${IG}:nth-child(1) [data-slot="input-group-control"]`;
+
 export const TARGETS = [
   { name: 'card', mikui: '.parity-card', shadcn: '[data-slot="card"]' },
   { name: 'card-header', mikui: '.parity-card-header', shadcn: '[data-slot="card-header"]' },
@@ -177,6 +233,7 @@ export const TARGETS = [
     mikui: '.parity-toggle-group-disabled > button:nth-child(1)',
     shadcn: '.parity-toggle-group-disabled > button:nth-child(1)',
   },
+  ...inputGroupTargets(),
 ];
 
 /** Named, not silently skipped: mikui-web's `ScrollArea` is a single native-
@@ -415,7 +472,8 @@ export function captureReport(side, currentFocusMode) {
       );
     }
     const el = matches[0];
-    if (target.focusMode === currentFocusMode && !el.matches(':focus-visible')) {
+    const focused = target.focusWithin ? el.querySelector(':focus-visible') !== null : el.matches(':focus-visible');
+    if (target.focusMode === currentFocusMode && !focused) {
       throw new Error(
         `target "${target.name}" (${side}): expected to match :focus-visible under focus=${currentFocusMode}, but did not`,
       );
@@ -427,3 +485,53 @@ export function captureReport(side, currentFocusMode) {
   }
   return report;
 }
+
+/**
+ * #276: bounding boxes for every `TARGETS` entry, in a shape separate from
+ * `captureReport`'s style values (so `oracle/web-report.json`'s
+ * `shadcn_raw` consumers are unaffected). `x`/`y` are relative to the
+ * target's `boundsRoot` top-left when it names one, otherwise `null`
+ * (size-only comparison, see `BOUNDS_FIELDS`).
+ */
+export function captureBounds(side) {
+  const report = {};
+  for (const target of TARGETS) {
+    const el = document.querySelector(target[side]);
+    if (!el) throw new Error(`target "${target.name}" (${side}): selector matched nothing`);
+    const rect = el.getBoundingClientRect();
+    let x = null;
+    let y = null;
+    if (target.boundsRoot) {
+      const root = document.querySelector(target.boundsRoot)?.getBoundingClientRect();
+      if (!root) throw new Error(`target "${target.name}" (${side}): boundsRoot "${target.boundsRoot}" matched nothing`);
+      x = rect.left - root.left;
+      y = rect.top - root.top;
+    }
+    report[target.name] = { x, y, width: rect.width, height: rect.height };
+  }
+  return report;
+}
+
+/**
+ * #276: comparisons this runner does not (yet) perform, recorded as
+ * `unverified` in the result contract instead of being silently absent.
+ * Each entry names the component, the missing dimension and why.
+ */
+export const UNVERIFIED = [
+  {
+    component: 'popover-overlay',
+    backend: 'dom',
+    state: 'open',
+    reason:
+      'No shared Popover on main (draft #1132); Dialog/Tooltip/Dropdown need an opened portalled ' +
+      'overlay on both pages, which this fixture does not mount yet.',
+  },
+  { component: 'button', backend: 'native-wgpu', state: 'all', reason: 'Native capture comparison is not part of the browser runner; conformance snapshot (#590) covers resolved tokens only.' },
+  { component: 'text-field', backend: 'native-wgpu', state: 'all', reason: 'Same as button: no rendered-capture comparison yet.' },
+  { component: 'input-group', backend: 'native-wgpu', state: 'all', reason: 'Same as button: no rendered-capture comparison yet.' },
+  { component: 'button', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
+  { component: 'text-field', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
+  { component: 'input-group', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
+  { component: 'input-group', backend: 'dom', state: 'invalid', reason: 'Production recipe has an aria-invalid rule; fixture has no invalid group row yet.' },
+  { component: 'button', backend: 'console', state: 'all', reason: 'Console interaction and semantics are tracked in their own evidence column.' },
+];

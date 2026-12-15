@@ -808,6 +808,39 @@ click into the page, then `Tab`; `.focus()` is this fixture's reproducible
 stand-in for CI/headless use, consistent with how `.click()` stands in for
 a trusted click in `web-recipe-smoke`.
 
+## Parity runner result contract (#276)
+
+```sh
+./examples/shadcn-parity/build.sh   # needs ~/.cargo/bin before Homebrew rust on PATH
+node examples/shadcn-parity/compare-computed-styles.mjs --component input-group --report target/parity/input-group.json
+```
+
+`--component` accepts `button`, `input` (alias `text-field`), `input-group`,
+`card`, `scroll`, `badge` and `toggle`; omit it to compare everything. The
+matrix is fixed: light and dark, desktop (1280) and narrow (500), and the
+`button`, `input` and `input-group` focus modes. Exit 0 means no new gap;
+exit 1 means a new gap or a stale `known-gaps.mjs` entry.
+
+`--report` writes `mikui-parity-result/1`: `reference` (pinned shadcn
+revision, style, browser), `command`, a `summary`, `results` and
+`unverified`. Each result row names `component`, `target`, `state`
+(`idle`, `focus-visible`, `disabled`, `invalid`), `theme`, `viewport`,
+`direction`, `backend`, the `property` (a CSS longhand or
+`bounds.x|y|width|height`), both values and `status` (`pass` or `gap`,
+with `known` for allowlisted gaps). Comparisons that were not made are
+listed under `unverified` with a reason: the popover-style overlay (no
+shared Popover on main), native WGPU, RTL, the invalid Input Group and
+Console. Bounding boxes use the same 0.5 px tolerance as lengths; `x`/`y`
+are relative to the target's `boundsRoot`. Planned and not implemented:
+`--theme`/`--viewport`/`--state`/`--direction` flags, a native WGPU
+backend and capture/diff images.
+
+The first run measured the Input Group recipe against the pinned
+`input-group.tsx`: the inline group is 43 px high against 36 px, the
+add-ons miss the pinned padding and weight, and the editor padding differs.
+Those entries are in `known-gaps.mjs`; the production fix is not part of
+this change.
+
 ## Computed-style diff workflow (#406)
 
 ```sh

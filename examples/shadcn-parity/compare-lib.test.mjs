@@ -202,3 +202,68 @@ test('buildCases skips a non-comparable border-color pair the same way diffRepor
   const cases = buildCases(reports, targets, properties);
   assert.deepEqual(cases.map((c) => c.case_id), ['card/borderTopWidth']);
 });
+
+// #276: bounding boxes and the `mikui-parity-result/1` contract.
+import { diffBounds, buildResult, parseCombo, stateOf, componentOf } from './compare-lib.mjs';
+
+const boxes = (w, h, x = null, y = null) => ({ x, y, width: w, height: h });
+
+test('diffBounds compares size always and position only when both sides have it', () => {
+  const targets = [{ name: 'g' }];
+  const bounds = {
+    'light-desktop-button': {
+      mikui: { g: boxes(100, 43, 0, 0) },
+      shadcn: { g: boxes(100, 36, 0, 3) },
+    },
+  };
+  const f = diffBounds(bounds, targets, ['x', 'y', 'width', 'height']);
+  assert.deepEqual(f.map((x) => x.property), ['bounds.y', 'bounds.height']);
+  const sizeOnly = { 'a-b-c': { mikui: { g: boxes(10, 10) }, shadcn: { g: boxes(10, 12) } } };
+  assert.deepEqual(diffBounds(sizeOnly, targets, ['x', 'y', 'width', 'height']).map((x) => x.property), ['bounds.height']);
+});
+
+test('combo, component and state helpers', () => {
+  assert.deepEqual(parseCombo('dark-narrow-input-group'), { theme: 'dark', viewport: 'narrow', focusMode: 'input-group' });
+  assert.equal(componentOf({ name: 'button-default' }), 'button');
+  assert.equal(componentOf({ name: 'input-group-inline', component: 'input-group' }), 'input-group');
+  assert.equal(stateOf({ name: 'button-focus-target', focusMode: 'button' }, 'button'), 'focus-visible');
+  assert.equal(stateOf({ name: 'button-focus-target', focusMode: 'button' }, 'input'), 'idle');
+  assert.equal(stateOf({ name: 'input-disabled' }, 'button'), 'disabled');
+});
+
+test('buildResult emits pass/gap rows, flags known gaps and lists unverified work', () => {
+  const targets = [{ name: 'input-invalid', component: 'input' }];
+  const reports = {
+    'light-desktop-button': {
+      mikui: { 'input-invalid': { height: '36px', color: 'red' } },
+      shadcn: { 'input-invalid': { height: '36px', color: 'blue' } },
+    },
+  };
+  const bounds = {
+    'light-desktop-button': {
+      mikui: { 'input-invalid': boxes(300, 43) },
+      shadcn: { 'input-invalid': boxes(300, 36) },
+    },
+  };
+  const out = buildResult({
+    reports, bounds, targets, properties: ['height', 'color'], boundsFields: ['width', 'height'],
+    knownGaps: { 'input-invalid/color': 'why' },
+    unverified: [{ component: 'popover-overlay', backend: 'dom', state: 'open', reason: 'r' }],
+    reference: { pin: 'p' }, command: 'c',
+  });
+  assert.equal(out.schema, 'mikui-parity-result/1');
+  assert.deepEqual(out.summary, { measured: 4, pass: 2, gap: 2, knownGap: 1, unverified: 1 });
+  const color = out.results.find((r) => r.property === 'color');
+  assert.deepEqual(
+    { c: color.component, s: color.state, t: color.theme, v: color.viewport, d: color.direction, b: color.backend, k: color.known },
+    { c: 'input', s: 'invalid', t: 'light', v: 'desktop', d: 'ltr', b: 'dom', k: true },
+  );
+  assert.equal(out.results.find((r) => r.property === 'bounds.height').known, false);
+  assert.equal(out.unverified[0].status, 'unverified');
+});
+
+test('outline paint properties are not compared while outline-style is none on both sides', () => {
+  const none = { outlineStyle: 'none' };
+  assert.equal(isComparable('outlineColor', none, none), false);
+  assert.equal(isComparable('outlineColor', none, { outlineStyle: 'solid' }), true);
+});

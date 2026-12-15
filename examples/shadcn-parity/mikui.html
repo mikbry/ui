@@ -12,6 +12,7 @@
   <div id="app"></div>
   <pre id="result">RUNNING</pre>
   <script type="application/json" id="computed-report"></script>
+<script type="application/json" id="bounds-report"></script>
   <script type="module">
     // #406: compare-computed-styles.mjs's own query param, never set by
     // capture.mjs/index.html — computing + serializing the report below is
@@ -58,8 +59,8 @@
       const inputFocusTarget = document.querySelector('.parity-input-focus-target');
       const invalidFocusTarget = document.querySelector('.parity-input-invalid');
       const focusParam = params.get('focus');
-      const focusMode = focusParam === 'input' || focusParam === 'invalid' ? focusParam : 'button';
-      const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget }[focusMode];
+      const focusMode = focusParam === 'input' || focusParam === 'invalid' || focusParam === 'input-group' ? focusParam : 'button';
+      const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget, 'input-group': document.querySelector('.parity-input-groups > [data-slot="input-group"]:nth-child(1) [data-slot="input-group-control"]') }[focusMode];
       // #406 review round 5: disable all transitions/animations before
       // focusing, so the value read immediately after `.focus()` below
       // already is the final one under any clock behavior — no settle-
@@ -73,7 +74,9 @@
       // apples-to-apples, rather than comparing two differently-shaped
       // strings that could never be equal regardless of whether the ring
       // changed at all (review round 4).
-      const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(focusTarget) : null;
+      // #276: the Input Group ring is painted on the group, not the editor.
+      const ringElement = (el) => (focusMode === 'input-group' ? el.closest('[data-slot="input-group"]') : el);
+      const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(ringElement(focusTarget)) : null;
       focusTarget.focus();
       const disabled = [...document.querySelectorAll('.btn-primary')].find((b) => b.disabled);
       const card = document.querySelector('.card');
@@ -108,7 +111,7 @@
         // parity-targets.mjs's `disableTransitionsForCapture` doc for the
         // round 3-4 settle-poll this replaces, and why.
         const { captureReport, focusRingSignature, captureExpectedFocusRingSignature } = parityTargets;
-        const actualSignature = focusRingSignature(focusTarget);
+        const actualSignature = focusRingSignature(ringElement(focusTarget));
         assert(
           document.getAnimations().length === 0,
           'no animation/transition is in flight on focus (transitions are disabled for this capture)',
@@ -120,6 +123,7 @@
 
         const report = captureReport('mikui', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
+        document.getElementById('bounds-report').textContent = JSON.stringify(parityTargets.captureBounds('mikui'));
 
         // Assert against the actual expected recipe value, not just
         // "changed from baseline" (round 1-4's weaker check, which is
