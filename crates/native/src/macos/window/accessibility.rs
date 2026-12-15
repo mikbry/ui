@@ -25,6 +25,7 @@ extern "C" {
     static NSAccessibilityMenuItemRole: Id;
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityTextFieldRole: Id;
+    static NSAccessibilityProgressIndicatorRole: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -63,7 +64,7 @@ impl AccessibilityRole {
 
 /// Typed values for [AccessibilityAttachment::publish_with_values]. Keep
 /// [AccessibilityRole] exhaustively matchable by existing host applications.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum AccessibilityValue {
     /// Specializes a [AccessibilityRole::Button]. `None` means mixed.
@@ -75,18 +76,62 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
+    /// A named, read-only static text leaf with a zero minimum.
+    Progress { value: f64, max: f64 },
+    /// A progress indicator with no numeric attributes.
+    IndeterminateProgress,
     /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
     /// editor reports its expanded state and result feedback through the node.
     Combobox,
 }
 
+// Keep the public Eq contract even for invalid candidates containing NaN.
+// Publication still rejects every non-finite range.
+impl Eq for AccessibilityValue {}
+
+impl PartialEq for AccessibilityValue {
+    fn eq(&self, other: &Self) -> bool {
+        let equal = |a: f64, b: f64| a == b || (a.is_nan() && b.is_nan());
+        match (self, other) {
+            (Self::Checkbox(a), Self::Checkbox(b)) => a == b,
+            (Self::ToggleButton(a), Self::ToggleButton(b)) | (Self::Radio(a), Self::Radio(b)) => {
+                a == b
+            }
+            (Self::TextField(a), Self::TextField(b)) => a == b,
+            (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
+                equal(*a, *b) && equal(*m, *n)
+            }
+            (Self::IndeterminateProgress, Self::IndeterminateProgress)
+            | (Self::Combobox, Self::Combobox) => true,
+            _ => false,
+        }
+    }
+}
+
 impl AccessibilityValue {
-    fn compatible_with(&self, node: &AccessibilityNode, bars: &[u64]) -> bool {
+    fn is_progress(&self) -> bool {
+        matches!(self, Self::Progress { .. } | Self::IndeterminateProgress)
+    }
+
+    fn compatible_with(&self, node: &AccessibilityNode, bars: &[u64], popup: Option<u64>) -> bool {
         match self {
             Self::Checkbox(_) | Self::ToggleButton(_) | Self::Radio(_) => {
                 node.role == AccessibilityRole::Button
             }
             Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
+            Self::Progress { value, max }
+                if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
+            {
+                false
+            }
+            Self::Progress { .. } | Self::IndeterminateProgress => {
+                node.role == AccessibilityRole::StaticText
+                    && !node.focusable
+                    && !node.pressable
+                    && node.name.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    && !bars.contains(&node.id)
+                    && popup != Some(node.id)
+            }
             Self::Combobox => {
                 matches!(node.role, AccessibilityRole::Disclosure { .. })
                     && !node.pressable
@@ -96,7 +141,9 @@ impl AccessibilityValue {
     }
 
     fn changed_from(&self, previous: &Self) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(previous) && self != previous
+        self != previous
+            && (std::mem::discriminant(self) == std::mem::discriminant(previous)
+                || (self.is_progress() && previous.is_progress()))
     }
 }
 
@@ -383,7 +430,10 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
         AccessibilityAction::Focus
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
-    } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr()) {
+    } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr())
+        || selector == sel_registerName(c"setAccessibilityMinValue:".as_ptr())
+        || selector == sel_registerName(c"setAccessibilityMaxValue:".as_ptr())
+    {
         // Only publication may change a cached control value.
         return to_objc_bool(with_element(object, |_, state, id| {
             !state.values.contains_key(&id)
@@ -462,6 +512,8 @@ unsafe fn clear(object: Id) {
         "setAccessibilityParent:",
         "setAccessibilityLabel:",
         "setAccessibilityValue:",
+        "setAccessibilityMinValue:",
+        "setAccessibilityMaxValue:",
         "setAccessibilityHelp:",
         "setAccessibilityRole:",
         "setAccessibilitySubrole:",
@@ -749,7 +801,8 @@ impl<'window> AccessibilityAttachment<'window> {
                 || width <= 0.0
                 || height <= 0.0
                 || values.get(&node.id).is_some_and(|value| {
-                    (popup.is_some() && node.parent == popup) || !value.compatible_with(node, bars)
+                    (popup.is_some() && node.parent == popup)
+                        || !value.compatible_with(node, bars, popup)
                 })
                 || node.parent.is_some_and(|id| {
                     !roles
@@ -804,7 +857,14 @@ impl<'window> AccessibilityAttachment<'window> {
                     AccessibilityRole::Group | AccessibilityRole::Navigation => {
                         NSAccessibilityGroupRole
                     }
-                    AccessibilityRole::StaticText if value.is_some() => {
+                    AccessibilityRole::StaticText
+                        if value.is_some_and(AccessibilityValue::is_progress) =>
+                    {
+                        NSAccessibilityProgressIndicatorRole
+                    }
+                    AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::TextField(_))) =>
+                    {
                         NSAccessibilityTextFieldRole
                     }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
@@ -846,6 +906,16 @@ impl<'window> AccessibilityAttachment<'window> {
                         checked.map_or(2, i32::from),
                     );
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
+                }
+                if let Some(AccessibilityValue::Progress { value, max }) = value {
+                    for (setter, number) in [
+                        ("setAccessibilityMinValue:", 0.0),
+                        ("setAccessibilityMaxValue:", *max),
+                        ("setAccessibilityValue:", *value),
+                    ] {
+                        let number: Id = send1(class("NSNumber"), sel("numberWithDouble:"), number);
+                        send1::<_, ()>(object, sel(setter), number);
+                    }
                 }
                 if node.role == AccessibilityRole::Navigation {
                     send1::<_, ()>(
@@ -1005,7 +1075,9 @@ mod tests {
 
     #[test]
     fn value_changes_require_the_same_control_kind() {
-        use AccessibilityValue::{Checkbox, TextField};
+        use AccessibilityValue::{
+            Checkbox, IndeterminateProgress, Progress, Radio, TextField, ToggleButton,
+        };
         let empty = TextField(String::new());
         let filled = TextField("é".into());
         assert!(filled.changed_from(&empty));
@@ -1013,6 +1085,27 @@ mod tests {
         assert!(!filled.changed_from(&filled));
         assert!(!filled.changed_from(&Checkbox(None)));
         assert!(!Checkbox(Some(true)).changed_from(&filled));
+        for control in [ToggleButton, Radio] {
+            assert_eq!(control(true), control(true));
+            assert!(!control(false).changed_from(&control(false)));
+            assert!(control(true).changed_from(&control(false)));
+        }
+        assert_ne!(ToggleButton(true), Radio(true));
+        assert!(!ToggleButton(true).changed_from(&Radio(false)));
+        let progress = Progress {
+            value: 0.0,
+            max: 1.0,
+        };
+        assert!(!progress.changed_from(&filled));
+        assert!(!filled.changed_from(&IndeterminateProgress));
+        assert!(!IndeterminateProgress.changed_from(&Checkbox(None)));
+        assert!(progress.changed_from(&IndeterminateProgress));
+        assert!(IndeterminateProgress.changed_from(&progress));
+        let invalid = Progress {
+            value: f64::NAN,
+            max: 1.0,
+        };
+        assert_eq!(invalid, invalid.clone());
     }
 
     #[test]

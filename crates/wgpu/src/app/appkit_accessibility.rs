@@ -436,11 +436,8 @@ fn plan(app: &WgpuApp, previous: Option<&Published>, walk: WalkSnapshot) -> Opti
     if previous.is_some_and(|p| !p.version.identity.ptr_eq(&version.identity)) {
         projection.retire();
     }
-    let access = compute_accessibility_subtree(
-        tree,
-        &walk.layout,
-        app.sidebar_modal().unwrap_or(tree.root()),
-    );
+    let access =
+        super::native_accessibility_tree(tree, &walk, app.sidebar_modal().unwrap_or(tree.root()));
     let focus_routes: HashSet<_> = app.focus_order().into_iter().collect();
     let press_routes: HashMap<_, _> = app
         .hit_test_entries()
@@ -574,9 +571,8 @@ fn native_nodes(
                     AccessibilityRole::StaticText
                 }
             }
-            (NodeKind::View(_), AccessRole::Generic) | (NodeKind::Card(_), AccessRole::Group) => {
-                AccessibilityRole::Group
-            }
+            (NodeKind::View(_), AccessRole::Generic | AccessRole::Group)
+            | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, _) if menu_bar => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
                 AccessibilityRole::Group
@@ -590,6 +586,19 @@ fn native_nodes(
             (_, AccessRole::Status)
                 if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
             {
+                AccessibilityRole::StaticText
+            }
+            (_, AccessRole::ProgressBar) => {
+                let Some(range) = snapshot.range(node.id) else {
+                    continue;
+                };
+                value = Some(match range.value {
+                    Some(value) => AccessibilityValue::Progress {
+                        value: value.into(),
+                        max: range.max.into(),
+                    },
+                    None => AccessibilityValue::IndeterminateProgress,
+                });
                 AccessibilityRole::StaticText
             }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
@@ -627,7 +636,7 @@ fn native_nodes(
             _ => continue,
         };
         // ScrollArea and its nested layout groups may have no AppKit node.
-        // Lift controls, status labels and toggle groups to the nearest published group.
+        // Lift menu bars, landmarks, toggle groups and controls to their nearest published group.
         // Navigation controls still require their published landmark.
         let mut parent = node.parent;
         if menu_bar
@@ -637,6 +646,7 @@ fn native_nodes(
                 AccessRole::Navigation
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
+                    | AccessRole::ProgressBar
                     | AccessRole::Status
                     | AccessRole::ToggleButton(_)
                     | AccessRole::Radio(_)
@@ -1050,6 +1060,7 @@ mod tests {
         assert_eq!(status.name.as_deref(), Some("Saving changes"));
         assert!(!status.focusable && !status.pressable);
         assert!(!first.values.contains_key(&status.id));
+        assert_eq!(group.role, AccessibilityRole::Group);
         assert_eq!(group.name.as_deref(), Some("Alignment"));
         assert_eq!(right.parent, Some(group.id));
         assert_eq!(right.name.as_deref(), Some("Right"));
@@ -1073,11 +1084,12 @@ mod tests {
 
     #[test]
     fn spinner_publishes_a_passive_name_beside_a_scroll_area_editor() {
-        use mikui_core::components::{ScrollArea, Spinner, TextField};
+        use mikui_core::components::{Progress, ScrollArea, Spinner, TextField};
         let core = Mikui::new().child(
             ScrollArea::new()
                 .class("w-48 h-24")
                 .child(Spinner::new().label("Saving changes"))
+                .child(Progress::new("Upload").max(4.).value(1.))
                 .child(TextField::new("Jo").placeholder("Name")),
         );
         let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
@@ -1086,18 +1098,136 @@ mod tests {
         )));
         let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
         let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
-        let [status, editor] = frame.nodes.as_slice() else {
+        let [status, upload, editor] = frame.nodes.as_slice() else {
             panic!("{:?}", frame.nodes)
         };
         assert_eq!(status.name.as_deref(), Some("Saving changes"));
         assert_eq!(status.role, AccessibilityRole::StaticText);
         assert!(!status.focusable && !status.pressable);
         assert!(!frame.values.contains_key(&status.id));
+        assert_eq!(upload.name.as_deref(), Some("Upload"));
+        assert!(!upload.focusable && !upload.pressable);
+        assert_eq!(
+            frame.values[&upload.id],
+            AccessibilityValue::Progress { value: 1., max: 4. }
+        );
         assert!(editor.focusable && !editor.pressable);
         assert_eq!(
             frame.values[&editor.id],
             AccessibilityValue::TextField("Jo".into())
         );
+    }
+
+    #[test]
+    fn button_group_publishes_its_label_and_independent_button_actions() {
+        use mikui_core::components::{Button, ButtonGroup};
+        use std::cell::Cell;
+
+        let calls = Rc::new(Cell::new(0));
+        let button = |label, amount| {
+            let calls = calls.clone();
+            Button::new(label).on_press(move || calls.set(calls.get() + amount))
+        };
+        let core = Mikui::new().child(
+            ButtonGroup::new()
+                .label("Edit")
+                .child(button("Cut", 1))
+                .child(button("Copy", 2).disabled(true))
+                .child(button("Paste", 4)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [group, cut, copy, paste] = initial.nodes.as_slice() else {
+            panic!("expected the group and three buttons: {:?}", initial.nodes);
+        };
+        assert_eq!(group.role, AccessibilityRole::Group);
+        assert_eq!(group.name.as_deref(), Some("Edit"));
+        assert!(!group.focusable && !group.pressable);
+        for (node, label) in [(cut, "Cut"), (copy, "Copy"), (paste, "Paste")] {
+            assert_eq!(node.parent, Some(group.id));
+            assert_eq!(node.role, AccessibilityRole::Button);
+            assert_eq!(node.name.as_deref(), Some(label));
+            assert!(node.bounds[2] > 0. && node.bounds[3] > 0.);
+        }
+        assert!(!copy.enabled && !copy.focusable && !copy.pressable);
+        assert!(cut.focusable && cut.pressable && paste.focusable && paste.pressable);
+        let buttons = [(cut.id, 1), (paste.id, 5)];
+        let mut published = initial.publish(&app, true, |_, _, _| true).unwrap();
+        for (id, total) in buttons {
+            for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+                let dispatch = published.resolve_action(&app.borrow(), id, action);
+                let (applied, walk) =
+                    WgpuApp::update_owner_frame(&app, || {}, || dispatch_action(&app, dispatch));
+                assert!(applied);
+                let next = plan(&app.borrow(), Some(&published), walk.unwrap()).unwrap();
+                assert_eq!(next.focus, Some(id));
+                published = next.publish(&app, true, |_, _, _| true).unwrap();
+            }
+            assert_eq!(calls.get(), total);
+        }
+    }
+
+    #[test]
+    fn progress_uses_clipped_bounds_and_cannot_take_checkbox_focus() {
+        use mikui_core::components::{Checkbox, Progress, ScrollArea, View};
+        let core = Mikui::new().child(
+            View::new()
+                .class("w-64 h-48")
+                .child(
+                    ScrollArea::new()
+                        .class("w-48 h-10")
+                        .child(
+                            Progress::new("Upload")
+                                .value(1.125)
+                                .max(7.5)
+                                .class("w-16 h-16 shrink-0"),
+                        )
+                        .child(Progress::new("Clipped").class("w-16 h-16 shrink-0")),
+                )
+                .child(Progress::new("Sync").disabled(true))
+                .child(Checkbox::new().checked(true)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let plan = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [group, upload, sync, checkbox] = plan.nodes.as_slice() else {
+            panic!("unexpected tree: {:?}", plan.nodes);
+        };
+        assert_eq!(plan.values.len(), 3);
+        assert_eq!(
+            plan.values[&upload.id],
+            AccessibilityValue::Progress {
+                value: 1.125,
+                max: 7.5
+            }
+        );
+        assert_eq!(
+            plan.values[&sync.id],
+            AccessibilityValue::IndeterminateProgress
+        );
+        assert_eq!(
+            plan.values[&checkbox.id],
+            AccessibilityValue::Checkbox(Some(true))
+        );
+        assert_eq!(upload.name.as_deref(), Some("Upload"));
+        assert_eq!(upload.help.as_deref(), Some("15%"));
+        assert_eq!(sync.help.as_deref(), Some("In progress"));
+        assert!(!sync.enabled);
+        for node in [upload, sync] {
+            assert_eq!(node.parent, Some(group.id));
+            assert!(!node.focusable && !node.pressable);
+        }
+        assert_eq!(upload.bounds[2], 64.0);
+        assert!(upload.bounds[3] > 0.0 && upload.bounds[3] < 64.0);
+        assert!(checkbox.focusable && checkbox.pressable);
+        assert_eq!(app.borrow().focus_order().len(), 2);
     }
 
     #[test]

@@ -300,6 +300,7 @@ pub struct WgpuRendererRegistry {
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
     pub(crate) toggle_geometry: [bool; 2],
+    pub(crate) progress_geometry: bool,
     pub(crate) spinner_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
@@ -319,6 +320,7 @@ impl WgpuRendererRegistry {
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
             toggle_geometry: [false; 2],
+            progress_geometry: false,
             spinner_geometry: false,
             #[cfg(test)]
             probe_builtin_separator: false,
@@ -386,6 +388,10 @@ impl WgpuRendererRegistry {
             "toggle_group" | "toggle_button" => {
                 self.toggle_geometry[usize::from(type_name == "toggle_button")] = TypeId::of::<T>()
                     == TypeId::of::<crate::components::toggle_group::ToggleRenderer>();
+            }
+            "progress" => {
+                self.progress_geometry = TypeId::of::<T>()
+                    == TypeId::of::<crate::components::progress_bar::ProgressRenderer>()
             }
             mikui_core::components::Spinner::TYPE_NAME => {
                 self.spinner_geometry =

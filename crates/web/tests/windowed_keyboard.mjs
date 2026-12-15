@@ -240,6 +240,10 @@ try {
     await tab(true);
     assert.equal(await focus(), 'canvas');
     await activateRow('76');
+    for (const index of [0, 10, 11, 20, 50, 76]) {
+      assert.equal(await run(`return document.querySelector('canvas').getAttribute('data-retired-${index}')`),
+        'yes', `Row ${index} did not re-enter the canvas on drop`);
+    }
     console.log(`PASS rendered WebGPU trusted Tab skips ChildrenHandled rows in both directions and exits only at the boundary (Chromium ${sessionInfo.capabilities.browserVersion})`);
   }
 } catch (error) {

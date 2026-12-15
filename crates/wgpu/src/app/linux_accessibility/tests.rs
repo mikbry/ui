@@ -42,6 +42,52 @@ fn presented_nodes_match_zoomed_bounds_routes_and_window_focus() {
 }
 
 #[test]
+fn progress_exports_the_live_status_without_button_actions() {
+    use crate::WgpuRendererRegistry;
+    use mikui_core::components::{Mikui, Progress};
+
+    let core = Mikui::new().child(Progress::new("Upload").max(4.).value(1.));
+    let source = core.tree().get(core.tree().root()).unwrap().children[0];
+    let mut owner = Owner::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    ))
+    .unwrap();
+    let project = |owner: &mut Owner| {
+        owner
+            .turn(
+                SIZE,
+                || {},
+                |_| {},
+                |_| true,
+                |snapshot, walk, _, providers| {
+                    nodes(snapshot, walk, providers, SIZE, "", true, Some(source))
+                        .into_iter()
+                        .find(|node| node.name == "Upload")
+                        .unwrap()
+                },
+            )
+            .unwrap()
+    };
+    let upload = project(&mut owner);
+    assert_eq!(upload.role, Role::ProgressBar);
+    assert_eq!(upload.description, "25%");
+    assert!(!upload.focusable && !upload.focused && !upload.press && !upload.live);
+
+    owner.change(|app| {
+        app.core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_custom_props(source, &serde_json::json!({"a11y": {"name": "Upload"}}));
+    });
+    let pending = project(&mut owner);
+    assert_eq!(pending.id, upload.id);
+    assert_eq!(pending.role, Role::ProgressBar);
+    assert_eq!(pending.description, "In progress");
+}
+
+#[test]
 fn rebinding_and_successful_omission_retire_exported_paths() {
     let (mut owner, source, _) = fixture();
     let mut frame = |change: fn(&mut WgpuApp, NodeId), presented| {

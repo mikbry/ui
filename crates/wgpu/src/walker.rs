@@ -1959,6 +1959,9 @@ pub(crate) fn walk_app_tree_cached_with_preedit(
 }
 
 /// Walk and reconcile lazy collections against the current scroll viewports.
+/// When the tree is retained in a `RefCell`, use
+/// [`mikui_runtime::tree::Retired::with_borrow`] and pass the scoped tree
+/// so discarded row handlers can re-enter the owner after the walk.
 pub fn walk_app_tree_windowed(
     tree: &mut AppTree,
     registry: &WgpuRendererRegistry,
@@ -2113,7 +2116,12 @@ fn stops(
     }
 }
 
-fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
+fn row_has_stop(
+    tree: &AppTree,
+    id: NodeId,
+    width: f32,
+    pending_stop: &impl Fn(&mikui_runtime::Node) -> bool,
+) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
     };
@@ -2123,11 +2131,12 @@ fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
         return false;
     }
     is_keyboard_focusable(node)
+        || pending_stop(node)
         || tree.windowed_rows(id).is_some_and(|spec| spec.count > 0)
         || node
             .children
             .iter()
-            .any(|&child| row_has_stop(tree, child, width))
+            .any(|&child| row_has_stop(tree, child, width, pending_stop))
 }
 
 /// A collection row that precedes the next mounted focus stop.
@@ -2141,6 +2150,9 @@ pub struct WindowedTabTarget {
 impl WindowedTabTarget {
     /// Resolve the directional focus stop inside the row after layout.
     pub fn focus(&self, tree: &AppTree, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+        if self.index >= tree.windowed_rows(self.area)?.count {
+            return None;
+        }
         let row = tree
             .mounted_windowed_rows(self.area)
             .iter()
@@ -2172,26 +2184,52 @@ pub struct WindowedTabGap {
 }
 
 impl WindowedTabGap {
-    /// Find a candidate and advance beyond it. The caller verifies the
-    /// candidate against the focus order of the rebuilt scene.
+    /// Owned hosts can search directly. Retained hosts release the owner
+    /// after every temporary row, including a failed construction.
     pub fn next(&mut self, tree: &mut AppTree, width: f32) -> Option<WindowedTabTarget> {
-        let index = tree.find_windowed_focus_row(
-            self.area,
-            self.range.clone(),
-            self.reverse,
-            |tree, row| row_has_stop(tree, row, width),
-        )?;
-        if self.reverse {
-            self.range.end = index;
-        } else {
-            self.range.start = index + 1;
+        loop {
+            if let std::ops::ControlFlow::Break(target) = self.probe(tree, width, |_| false) {
+                return target;
+            }
         }
-        let spec = tree.windowed_rows(self.area)?;
-        let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
-        Some(WindowedTabTarget {
-            area: self.area,
-            index,
-            offset: spec.row_top(index) as f32 + padding,
+    }
+
+    /// Release each temporary row after the enclosing renderer borrow.
+    #[doc(hidden)]
+    pub fn next_retained<T>(
+        &mut self,
+        owner: &std::cell::RefCell<T>,
+        width: f32,
+        tree: impl Fn(&mut T) -> &mut AppTree,
+    ) -> Option<WindowedTabTarget> {
+        loop {
+            let step = mikui_runtime::tree::Retired::with_borrow(owner, |core, retired| {
+                self.probe(&mut retired.scope(tree(core)), width, |_| false)
+            });
+            if let std::ops::ControlFlow::Break(target) = step {
+                return target;
+            }
+        }
+    }
+
+    pub(crate) fn probe(
+        &mut self,
+        tree: &mut AppTree,
+        width: f32,
+        pending_stop: impl Fn(&mikui_runtime::Node) -> bool,
+    ) -> std::ops::ControlFlow<Option<WindowedTabTarget>> {
+        tree.probe_windowed_focus_row(self.area, &mut self.range, self.reverse, |tree, row| {
+            row_has_stop(tree, row, width, &pending_stop)
+        })
+        .map_break(|index| {
+            let index = index?;
+            let spec = tree.windowed_rows(self.area)?;
+            let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
+            Some(WindowedTabTarget {
+                area: self.area,
+                index,
+                offset: spec.row_top(index) as f32 + padding,
+            })
         })
     }
 }
@@ -5801,6 +5839,9 @@ fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
 }
 
 #[cfg(test)]
+pub(crate) use tests::walk as test_walk;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::bridge::WgpuRendererRegistry;
@@ -5820,7 +5861,7 @@ mod tests {
     /// `WgpuTheme::default()` constructed at every call site.
     const BUTTON_HEIGHT_PX: f32 = 36.0;
 
-    fn walk(core: &CoreMikui) -> WalkOutput {
+    pub(crate) fn walk(core: &CoreMikui) -> WalkOutput {
         walk_with_viewport(core, Size::new(800.0, 600.0))
     }
 
