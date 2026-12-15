@@ -8,6 +8,10 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
+- **Conversation display (#276).** Compose `Message`, `Bubble`, `Marker` and
+  `Attachment` inside a `ScrollArea` on DOM, native WGPU and Console.
+  Attachments display caller-supplied state and expose optional Button actions.
+  Run `cargo run -p components -- conversation` to try the grouped preview.
 - **Headless Drawer policy (#583).** `Drawer` composes Dialog lifecycle and Sheet geometry with the pinned Vaul default no-snap drag-settle thresholds. Shared ownership, topmost dismissal and live anchor restoration are retained. Public regressions cover normalized keyboard activation, disabled/stale controls, covered stacks and release boundaries; DOM, native and Console projections remain open. See `docs/drawer.md`.
 - **Owned DOM Sheet responsive recipe (#276).** `WebSheet::set_extent` refreshes bounded panel and outside-press geometry without changing modal policy. The standalone Sheet fixture offers an optional responsive left/right presentation with measured shadcn widths, icon Close geometry and themed keyboard focus styling. Fixed public defaults, focus order/restoration and host body scrolling remain intact; paired full Chrome evidence records the remaining scroll and visual differences.
 - **Owned DOM keyed removal (#296).** `DomMount::remove_child` and
