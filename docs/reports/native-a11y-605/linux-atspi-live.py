@@ -14,8 +14,8 @@ change its retained status label ("Count N") and the bridge emit an
      the status text (what Orca handed to its speech layer).
 
 None of these is audible output. Exit status follows --expect: `speech`
-(default) needs 1 and 3; `silence` needs 1 and no 3, which is what Orca 43 is
-expected to do (its default script has no handler for the event).
+(default) needs 1 and 3; `silence` needs 1 and no 3, which records the known Orca 43 gap (its default
+script has no handler for the event); it is not an acceptance result.
 """
 
 import sys

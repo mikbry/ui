@@ -203,14 +203,24 @@ payload = the new name) from the label's path. Orca 43.1 as packaged on Debian
 the web script's live-region branch, which needs `container-live` attributes
 that the bridge does not (and, for a native label, should not) invent. The
 default script has no `object:announcement` handler, and its name-change path
-speaks only for the focused object. The expected Orca 43 result for a status
-label that is not focused is therefore silence, and a silent result there is not
-a bridge defect: the bridge emits the event the toolkit convention defines, and
-an independent libatspi listener receives it. `linux-atspi-live.py` records the
-three observations separately (system AT-SPI event, Orca's debug log, Orca's
-speech log) and takes `--expect silence` for Orca 43 or `--expect speech` for an
-Orca that handles `Announcement`. Audible output stays unexamined. No claim
-beyond that is made until it is run on an allocated exact head.
+speaks only for the focused object. Measured on Orca 43.1 with the production example: an independent libatspi
+listener received `object:announcement` for "Count 0" to "Count 1", Orca's debug
+log never mentions it, and Orca submitted nothing for "Count 1". This is a
+runtime gap for Orca 43, not an acceptance result. Every other path in the
+packaged default script that could present the change needs a cause the label
+cannot honestly have: `onNameChanged` and `isPresentableTextChangedEventForLocusOfFocus`
+require the object (or its parent) to be the locus of focus, and text-changed
+events from a `label` role are ignored outright; `onShowingChanged` speaks only
+`notification` roles, which would change the control's role and duplicate the
+`Announcement` in a newer Orca. Moving focus to the label would steal it. So no
+event or role projection that is both standard and free of duplicates exists for
+Orca 43, and the bridge keeps emitting the single `Announcement` after the name
+change. `linux-atspi-live.py` records three observations separately (system
+AT-SPI event, Orca's debug log, Orca's `SPEECH OUTPUT:` lines). Use
+`--expect silence` to document the Orca 43 gap and `--expect speech` as the
+acceptance check on an Orca that handles `Announcement`. Audible output stays
+unexamined. Live-region speech remains open until that check passes on an
+allocated exact head with a newer Orca.
 
 Screen coordinates stay `INT32_MIN`. Wayland offers a client no global
 origin, and moving the window in Sway changed the compositor's rectangle
