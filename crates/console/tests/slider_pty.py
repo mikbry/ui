@@ -25,10 +25,17 @@ def direct_slider(session):
 def grouped_slider(session):
     session.expect("GitHub")
     session.resize(40, 12, "GitHub")
-    for section in ("Menubar", "Data display", "Inputs"):
+    pages = int(session.text.split(" [1/")[1].split("]")[0])
+    visited = []
+    for page in range(2, pages + 1):
         os.write(session.master, b"\x1b[6~")
-        session.expect(section)
-    session.expect("Slider", "[######----] 60")
+        session.expect(f"[{page}/{pages}]")
+        visited.append(session.text)
+        if "Slider" in session.text:
+            break
+    catalogue = "\n".join(visited)
+    assert catalogue.index("Menubar") < catalogue.index("Data display") < catalogue.index("Inputs")
+    session.expect("Slider", "[######----] 60", "[###-------] 30")
     exercise(session)
 
 

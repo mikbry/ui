@@ -1,11 +1,15 @@
 #[cfg(target_arch = "wasm32")]
 mod data_table;
+#[cfg(target_arch = "wasm32")]
+mod item;
 mod navigation_menu;
 #[cfg(target_arch = "wasm32")]
 mod resizable;
 mod sidebar;
 #[cfg(target_arch = "wasm32")]
 mod toast;
+#[cfg(target_arch = "wasm32")]
+mod typography;
 
 use showcase_common::create_showcase_ui;
 use wasm_bindgen::prelude::*;
@@ -32,11 +36,13 @@ pub fn run_showcase() -> Result<(), JsValue> {
     #[cfg(target_arch = "wasm32")]
     {
         data_table::mount()?;
+        item::mount()?;
         if let Some(host) = mikui_web::document().get_element_by_id("kbd-example") {
             let core = showcase_common::CoreMikui::new().child(showcase_common::kbd::recipe());
             let preview = render(core)?;
             host.append_child(&preview)?;
         }
+        typography::mount()?;
         if let Some(host) = mikui_web::document().get_element_by_id("slider-example") {
             let core = showcase_common::CoreMikui::new().child(showcase_common::slider::recipe());
             let preview = render(core)?;

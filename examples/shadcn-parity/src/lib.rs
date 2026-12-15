@@ -28,6 +28,13 @@ pub fn progress(_harness: bool) -> View {
     progress_recipe::rows(false)
 }
 
+mod button_group;
+
+/// Native catalogue preview, kept outside the measured parity fixture.
+pub fn button_groups(_harness: bool) -> mikui_core::components::View {
+    button_group::preview(|name| println!("Button Group: {name}"))
+}
+
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
@@ -562,6 +569,20 @@ pub fn alerts(harness: bool) -> View {
                 .variant(AlertVariant::Destructive)
                 .class(harness_class("parity-alert-destructive", harness)),
         )
+}
+
+/// Standalone Feedback preview for the native catalogue.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn spinners(_harness: bool) -> View {
+    View::new()
+        .class("flex items-center gap-4")
+        .child(Spinner::new())
+        .child(
+            Spinner::new()
+                .label("Saving changes")
+                .class("w-6 h-6 text-muted-foreground"),
+        )
+        .child(Text::new("Saving changes"))
 }
 
 /// Skeleton row (#582): a couple of placeholder bars of different widths.

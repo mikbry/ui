@@ -1,10 +1,12 @@
 mod combobox;
 mod data_table;
+mod item;
 mod kbd;
 mod navigation_menu;
 mod resizable;
 mod sidebar;
 mod toast;
+mod typography;
 
 use mikui::{Button, Card, Text, TextVariant};
 use showcase_common::create_showcase_ui_with_section;
@@ -23,6 +25,8 @@ fn data_display() -> Card {
         .child(Text::new("Data display").variant(TextVariant::Heading2))
         .child(launcher("Data Table", data_table::preview))
         .child(launcher("Kbd", kbd::preview))
+        .child(launcher("Item", item::preview))
+        .child(launcher("Typography", typography::preview))
 }
 
 fn main() -> std::io::Result<()> {
@@ -31,6 +35,7 @@ fn main() -> std::io::Result<()> {
         match arg.as_str() {
             "--combobox" => return combobox::run(&args),
             "--data-table" => return data_table::run(),
+            "--item" => return item::run(),
             "--kbd" => return kbd::run(),
             "--navigation-menu" => return navigation_menu::run(),
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
@@ -41,7 +46,14 @@ fn main() -> std::io::Result<()> {
                     .child(showcase_common::slider::recipe())
                     .run_retained();
             }
+            "--spinner" => {
+                let preview = mikui::ScrollArea::new().child(showcase_common::spinner_preview());
+                return mikui::Mikui::new()
+                    .and_then(|app| app.child(preview).run_retained())
+                    .map_err(std::io::Error::other);
+            }
             "--toast" => return toast::run(args.iter().any(|arg| arg == "--bottom-right")),
+            "--typography" => return typography::run(),
             _ => {}
         }
     }

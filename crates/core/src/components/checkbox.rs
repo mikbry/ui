@@ -136,7 +136,9 @@ impl LowerToTree for Checkbox {
             "on_check_action": on_check_action,
             "on_uncheck_action": on_uncheck_action,
         });
-        tree.push_custom(parent, "checkbox", props, class)
+        let id = tree.push_custom(parent, "checkbox", props, class)?;
+        tree.own_actions(id, on_check_action.into_iter().chain(on_uncheck_action));
+        Ok(id)
     }
 }
 

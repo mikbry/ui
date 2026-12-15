@@ -1628,6 +1628,22 @@ impl Mikui {
                     }
                 }
                 Line::Spacer => {}
+                Line::ButtonGroup(items) => {
+                    let spans: Vec<_> = items
+                        .iter()
+                        .map(|item| {
+                            if let Some(Selectable::Button(button)) =
+                                item.and_then(|i| self.selectables.get(i))
+                            {
+                                let selected = *item == Some(self.app.selected_index());
+                                dim_if(button_styled_content(button, selected), button.dimmed)
+                            } else {
+                                "│".to_string().dark_grey()
+                            }
+                        })
+                        .collect();
+                    output.print_spans(4, current_row, &spans)?;
+                }
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index
@@ -2084,7 +2100,9 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
-    if let Err(error) = materialize_windowed_areas(tree, &scroll, &probe_stats) {
+    let mut retired = mikui_runtime::tree::Retired::default();
+    if let Err(error) = materialize_windowed_areas(&mut retired.scope(tree), &scroll, &probe_stats)
+    {
         eprintln!("mikui-console: could not build collection rows: {error}");
     }
     let stats = walk_tree_with_size(
@@ -2175,6 +2193,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::TableRule(rule) => Some(rule.clone().dark_grey()),
         Line::Spacer
         | Line::Button(_)
+        | Line::ButtonGroup(_)
         | Line::MenuListItem(_)
         | Line::Menubar { .. }
         | Line::TextField(_)

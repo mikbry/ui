@@ -22,6 +22,7 @@ pub struct Pagination {
     total_pages: usize,
     sibling_count: usize,
     class: String,
+    retired: mikui_runtime::tree::Retired,
     on_select: Option<std::rc::Rc<dyn Fn(usize)>>,
 }
 
@@ -32,6 +33,7 @@ impl Pagination {
             total_pages,
             sibling_count: 1,
             class: String::new(),
+            retired: Default::default(),
             on_select: None,
         }
     }
@@ -66,8 +68,9 @@ impl LowerToTree for Pagination {
         parent: NodeId,
         registry: &LoweringRegistry,
     ) -> Result<NodeId, ClassParseError> {
+        let tree = &mut *self.retired.scope(tree);
         let class = std::mem::take(&mut self.class);
-        let on_select = self.on_select.take();
+        let on_select = super::take_handler(tree, &mut self.on_select);
         let style = StyleClass::from_str(format!("flex items-center gap-2 {class}"));
         let _ = style.parse()?;
         let wrapper_id = tree.push_view_unchecked(parent, style);

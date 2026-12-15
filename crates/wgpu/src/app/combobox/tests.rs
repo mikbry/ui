@@ -205,6 +205,35 @@ fn popup_owns_disabled_and_cancelled_presses_and_reveals_keyboard_target() {
 }
 
 #[test]
+fn spinner_frame_preserves_a_pressed_combobox_result() {
+    use mikui_core::components::{LowerToTree, Spinner};
+
+    let mut f = Fixture::new();
+    {
+        let mut core = f.app.core().unwrap().borrow_mut();
+        let registry = core.registry().clone();
+        let tree = core.tree_mut();
+        Spinner::new()
+            .lower_to_tree(tree, tree.root(), &registry)
+            .unwrap();
+    }
+    f.tab();
+    f.key(KeyCode::ArrowDown);
+    let row = f.row(2);
+    f.app.handle_mouse_press(row, Instant::now());
+    f.app.rebuild_scene_from_tree();
+    let next = f.app.spinners.deadline().unwrap();
+    assert!(f.app.spinners.tick(&mut f.app.scene, next));
+    f.app.handle_mouse_release(row);
+    f.app.rebuild_scene_from_tree();
+    assert_eq!(*f.hits.borrow(), [2]);
+    assert_eq!(f.field().value, "Avocado");
+    assert_eq!(f.app.focused_node, Some(f.editor));
+    assert!(!f.state().model.is_open());
+    assert!(f.app.spinners.deadline().is_some());
+}
+
+#[test]
 fn preedit_is_transient_and_escape_cancels_composition_before_popup() {
     let mut f = Fixture::new();
     f.tab();
@@ -385,7 +414,7 @@ fn hiding_disabling_and_window_blur_retire_the_open_editor() {
     f.input("a");
     let row = f.row(0);
     f.app.handle_mouse_press(row, Instant::now());
-    assert!(f.app.blur_combobox());
+    assert!(f.app.cancel_window_input());
     f.app.update_frame();
     f.app.handle_mouse_release(row);
     assert!(!f.state().model.is_open());

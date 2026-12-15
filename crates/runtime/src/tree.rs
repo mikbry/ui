@@ -240,6 +240,10 @@ pub struct ViewProps {
     /// Width-driven frame; descendants do not contribute to its height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<AspectRatioValue>,
+    /// Connected Button children. An empty label denotes an unnamed group.
+    /// The flex direction determines which edges join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_group: Option<String>,
 }
 
 /// Positive width:height parts, valid even when deserialized from a tree.
@@ -467,7 +471,7 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    pub(crate) owned_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
+    node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -511,7 +515,116 @@ struct Slot {
     subtree_revision: u64,
 }
 
+/// Application payloads whose destructors can re-enter a retained tree.
+/// Keep this owner outside the mutable borrow. Nested operations use the
+/// outer scope, so consuming a temporary builder cannot end it early.
+///
+/// For a retained tree, acquire the owner through [`Self::with_borrow`].
+/// A temporary retirement owner created inside an existing mutable borrow
+/// would release captures too early.
+///
+/// ```
+/// use mikui_runtime::{AppTree, WindowedRows, tree::Retired};
+/// use std::{cell::RefCell, num::NonZeroU32};
+///
+/// let mut tree = AppTree::new();
+/// let area = tree.push_scroll_area(tree.root(), "").unwrap();
+/// let rows = WindowedRows { count: 100, row_height: NonZeroU32::MIN };
+/// tree.install_windowed_rows(area, rows, |_, _, _| Ok(()));
+/// let owner = RefCell::new(tree);
+/// Retired::with_borrow(&owner, |tree, retired| {
+///     retired.scope(tree).sync_windowed_rows(area, 0..5)
+/// }).unwrap();
+/// assert_eq!(owner.borrow().mounted_windowed_rows(area).len(), 5);
+/// ```
+#[derive(Default)]
+pub struct Retired(Vec<Box<dyn std::any::Any>>);
+
+/// A tree whose discarded callbacks have an explicit retirement owner.
+/// Created by [`Retired::scope`].
+pub struct TreeScope<'a> {
+    tree: &'a mut AppTree,
+    owner: Option<&'a mut Retired>,
+}
+
+impl std::ops::Deref for TreeScope<'_> {
+    type Target = AppTree;
+    fn deref(&self) -> &AppTree {
+        self.tree
+    }
+}
+
+impl std::ops::DerefMut for TreeScope<'_> {
+    fn deref_mut(&mut self) -> &mut AppTree {
+        self.tree
+    }
+}
+
+impl Drop for TreeScope<'_> {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.take() {
+            *owner = self.tree.actions.retired.take().unwrap();
+        }
+    }
+}
+
+impl Retired {
+    /// Acquire the outer guard inside the operation. This also covers errors
+    /// and temporary guards in tail expressions, which drop before return.
+    pub fn with_borrow<T, R>(
+        owner: &std::cell::RefCell<T>,
+        operation: impl FnOnce(&mut T, &mut Self) -> R,
+    ) -> R {
+        let mut retired = Self::default();
+        let mut guard = owner.borrow_mut();
+        operation(&mut guard, &mut retired)
+    }
+
+    pub(crate) fn keep(&mut self, payload: impl std::any::Any) {
+        self.0.push(Box::new(payload));
+    }
+
+    /// Scope in-place work (including lazy row reconciliation) without
+    /// cloning the tree. Restore ownership even on an early return or unwind.
+    pub fn scope<'a>(&'a mut self, tree: &'a mut AppTree) -> TreeScope<'a> {
+        let owner = if tree.actions.retired.is_none() {
+            tree.actions.retired = Some(std::mem::take(self));
+            Some(self)
+        } else {
+            None
+        };
+        TreeScope { tree, owner }
+    }
+
+    /// A failed edit owns newly registered actions in the discarded draft.
+    /// On success keep just the payloads consumed or removed during the edit,
+    /// releasing the redundant snapshot of the old arena immediately.
+    pub fn edit<T, E>(
+        &mut self,
+        tree: &mut AppTree,
+        edit: impl FnOnce(&mut AppTree) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let (result, mut draft) = tree.edit_nodes(edit);
+        let owner = tree.actions.retired.as_mut().unwrap_or(self);
+        if result.is_err() {
+            owner.keep(draft);
+        } else if let Some(mut retired) = draft.actions.retired.take() {
+            owner.0.append(&mut retired.0);
+        }
+        result
+    }
+}
+
 impl AppTree {
+    /// Transfer a consumed builder or capture to the active edit/borrow.
+    /// Ordinary owned construction still drops the value immediately.
+    #[doc(hidden)]
+    pub fn retire(&mut self, payload: impl std::any::Any) {
+        if let Some(retired) = &mut self.actions.retired {
+            retired.keep(payload);
+        }
+    }
+
     /// Renderer support for fallible, synchronous node construction.
     ///
     /// Edits an allocation-state draft, committing only on success. Existing
@@ -539,7 +652,7 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
-            owned_actions: self.owned_actions.clone(),
+            node_actions: self.node_actions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -550,7 +663,7 @@ impl AppTree {
             std::mem::swap(&mut self.epoch, &mut draft.epoch);
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
-            std::mem::swap(&mut self.owned_actions, &mut draft.owned_actions);
+            std::mem::swap(&mut self.node_actions, &mut draft.node_actions);
             self.actions.swap_allocations(&mut draft.actions);
         }
         (result, draft)
@@ -561,7 +674,7 @@ impl AppTree {
         let mut tree = Self {
             identity: std::sync::Arc::new(()),
             collections: Default::default(),
-            owned_actions: Default::default(),
+            node_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -682,7 +795,7 @@ impl AppTree {
         if self.get(node).is_none() || !self.actions.contains(action) {
             return false;
         }
-        self.owned_actions.entry(node).or_default().push(action);
+        self.own_actions(node, [action]);
         true
     }
 
@@ -1172,6 +1285,18 @@ impl AppTree {
             height,
         });
         self.alloc_and_attach(parent, kind, class)
+    }
+
+    /// Associate registrations created by a control with its node. Custom
+    /// props may also reference actions owned by other nodes or the host.
+    /// Only the builder knows which registrations it owns.
+    #[doc(hidden)]
+    pub fn own_actions(&mut self, node: NodeId, actions: impl IntoIterator<Item = ActionId>) {
+        debug_assert!(self.get(node).is_some());
+        let mut actions = actions.into_iter().peekable();
+        if actions.peek().is_some() {
+            self.node_actions.entry(node).or_default().extend(actions);
+        }
     }
 
     /// Append a custom (registry-style) node under `parent`. Used by the
@@ -1668,7 +1793,7 @@ impl AppTree {
         for row in self.take_parked_windowed_rows(id) {
             self.free_subtree(row);
         }
-        if let Some(actions) = self.owned_actions.remove(&id) {
+        if let Some(actions) = self.node_actions.remove(&id) {
             for action in actions {
                 self.actions.remove(action);
             }
@@ -1787,6 +1912,45 @@ impl std::fmt::Debug for AppTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_payloads_follow_the_outer_scope_and_never_the_live_tree() {
+        use std::rc::Rc;
+        let mut tree = AppTree::new();
+        let other = AppTree::new();
+        let mut outer = Retired::default();
+        let payload = Rc::new(());
+        let handler = Rc::new(());
+        let weak_payload = Rc::downgrade(&payload);
+        let weak_handler = Rc::downgrade(&handler);
+        {
+            let tree = &mut *outer.scope(&mut tree);
+            let mut inner = Retired::default();
+            inner.scope(tree).retire(payload);
+            inner
+                .edit(tree, |draft| {
+                    let action = draft.actions_mut().register_local(move |_| {
+                        let _keep = &handler;
+                    });
+                    let original = draft.actions().get(action).unwrap().clone();
+                    let removed = draft.actions_mut().remove(action).unwrap();
+                    assert!(Rc::ptr_eq(&original, &removed));
+                    let next = draft.actions_mut().register_remote();
+                    assert_eq!(action.index(), next.index());
+                    assert_ne!(action.generation(), next.generation());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            drop(inner);
+            assert!(other.actions.retired.is_none());
+        }
+        assert!(tree.actions.retired.is_none());
+        assert_eq!(weak_payload.strong_count(), 1);
+        assert_eq!(weak_handler.strong_count(), 1);
+        drop(outer);
+        assert_eq!(weak_payload.strong_count(), 0);
+        assert_eq!(weak_handler.strong_count(), 0);
+    }
 
     #[test]
     fn staged_node_edit_rolls_back_allocations_revisions_focus_and_dirty_state() {
@@ -2849,6 +3013,37 @@ mod tests {
             tree.actions().get(action).is_none(),
             "the button's action must be unregistered on node removal"
         );
+    }
+
+    #[test]
+    fn single_and_bulk_action_ownership_survive_rollback_and_reject_stale_ids() {
+        let mut tree = AppTree::new();
+        let node = tree.push_view(tree.root(), "").unwrap();
+        let single = tree.actions_mut().register_remote();
+        let other = tree.actions_mut().register_remote();
+        assert!(tree.own_action(node, single));
+        tree.own_actions(node, [other]);
+
+        let mut retired = Retired::default();
+        let result = retired.edit(&mut tree, |draft| {
+            draft.remove_node(node).unwrap();
+            Err::<(), _>(())
+        });
+        assert!(result.is_err());
+        assert!(tree.actions().contains(single));
+        assert!(tree.actions().contains(other));
+        tree.remove_node(node).unwrap();
+        assert!(!tree.actions().contains(single));
+        assert!(!tree.actions().contains(other));
+
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        let live = tree.actions_mut().register_remote();
+        assert_eq!(node.index(), replacement.index());
+        assert_eq!(other.index(), live.index());
+        assert!(!tree.own_action(node, live));
+        assert!(!tree.own_action(replacement, other));
+        tree.remove_node(replacement).unwrap();
+        assert!(tree.actions().contains(live));
     }
 
     #[test]

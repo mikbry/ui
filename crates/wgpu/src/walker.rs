@@ -142,6 +142,7 @@ use crate::types::{
     NodeTransform, Point, Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+mod button_group;
 pub mod frames;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) mod menubar;
@@ -1113,6 +1114,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 padding.top + padding.bottom + menu.len() as f32 * (body.line_height_px + 8.0),
             );
         }
+        if type_name == mikui_core::components::Spinner::TYPE_NAME {
+            let size = mikui_core::components::Spinner::SIZE;
+            return Measured::new(
+                mikui_layout::explicit_width_px(style).unwrap_or(size),
+                mikui_layout::explicit_height_px(style).unwrap_or(size),
+            );
+        }
         if type_name == "slider" {
             // #580/#598 review follow-up: every built-in container honors
             // an explicit `w-*`/`h-*` class by having `layout_container`
@@ -1934,6 +1942,9 @@ pub(crate) fn walk_app_tree_cached_with_preedit(
 }
 
 /// Walk and reconcile lazy collections against the current scroll viewports.
+/// When the tree is retained in a `RefCell`, use
+/// [`mikui_runtime::tree::Retired::with_borrow`] and pass the scoped tree
+/// so discarded row handlers can re-enter the owner after the walk.
 pub fn walk_app_tree_windowed(
     tree: &mut AppTree,
     registry: &WgpuRendererRegistry,
@@ -2090,7 +2101,12 @@ fn stops(
     }
 }
 
-fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
+fn row_has_stop(
+    tree: &AppTree,
+    id: NodeId,
+    width: f32,
+    pending_stop: &impl Fn(&mikui_runtime::Node) -> bool,
+) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
     };
@@ -2100,11 +2116,12 @@ fn row_has_stop(tree: &AppTree, id: NodeId, width: f32) -> bool {
         return false;
     }
     is_keyboard_focusable(node)
+        || pending_stop(node)
         || tree.windowed_rows(id).is_some_and(|spec| spec.count > 0)
         || node
             .children
             .iter()
-            .any(|&child| row_has_stop(tree, child, width))
+            .any(|&child| row_has_stop(tree, child, width, pending_stop))
 }
 
 /// A collection row that precedes the next mounted focus stop.
@@ -2118,6 +2135,9 @@ pub struct WindowedTabTarget {
 impl WindowedTabTarget {
     /// Resolve the directional focus stop inside the row after layout.
     pub fn focus(&self, tree: &AppTree, order: &[NodeId], reverse: bool) -> Option<NodeId> {
+        if self.index >= tree.windowed_rows(self.area)?.count {
+            return None;
+        }
         let row = tree
             .mounted_windowed_rows(self.area)
             .iter()
@@ -2149,26 +2169,52 @@ pub struct WindowedTabGap {
 }
 
 impl WindowedTabGap {
-    /// Find a candidate and advance beyond it. The caller verifies the
-    /// candidate against the focus order of the rebuilt scene.
+    /// Owned hosts can search directly. Retained hosts release the owner
+    /// after every temporary row, including a failed construction.
     pub fn next(&mut self, tree: &mut AppTree, width: f32) -> Option<WindowedTabTarget> {
-        let index = tree.find_windowed_focus_row(
-            self.area,
-            self.range.clone(),
-            self.reverse,
-            |tree, row| row_has_stop(tree, row, width),
-        )?;
-        if self.reverse {
-            self.range.end = index;
-        } else {
-            self.range.start = index + 1;
+        loop {
+            if let std::ops::ControlFlow::Break(target) = self.probe(tree, width, |_| false) {
+                return target;
+            }
         }
-        let spec = tree.windowed_rows(self.area)?;
-        let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
-        Some(WindowedTabTarget {
-            area: self.area,
-            index,
-            offset: spec.row_top(index) as f32 + padding,
+    }
+
+    /// Release each temporary row after the enclosing renderer borrow.
+    #[doc(hidden)]
+    pub fn next_retained<T>(
+        &mut self,
+        owner: &std::cell::RefCell<T>,
+        width: f32,
+        tree: impl Fn(&mut T) -> &mut AppTree,
+    ) -> Option<WindowedTabTarget> {
+        loop {
+            let step = mikui_runtime::tree::Retired::with_borrow(owner, |core, retired| {
+                self.probe(&mut retired.scope(tree(core)), width, |_| false)
+            });
+            if let std::ops::ControlFlow::Break(target) = step {
+                return target;
+            }
+        }
+    }
+
+    pub(crate) fn probe(
+        &mut self,
+        tree: &mut AppTree,
+        width: f32,
+        pending_stop: impl Fn(&mikui_runtime::Node) -> bool,
+    ) -> std::ops::ControlFlow<Option<WindowedTabTarget>> {
+        tree.probe_windowed_focus_row(self.area, &mut self.range, self.reverse, |tree, row| {
+            row_has_stop(tree, row, width, &pending_stop)
+        })
+        .map_break(|index| {
+            let index = index?;
+            let spec = tree.windowed_rows(self.area)?;
+            let (_, padding) = mikui_layout::leaf_padding_px(&tree.get(self.area)?.resolved);
+            Some(WindowedTabTarget {
+                area: self.area,
+                index,
+                offset: spec.row_top(index) as f32 + padding,
+            })
         })
     }
 }
@@ -3153,9 +3199,14 @@ fn walk_node_dispatch(
             layout,
             layouts,
         ),
-        NodeKind::Button(b) => {
-            render_button(node, b, ctx, rect.unwrap_or_else(fallback_rect), layouts)
-        }
+        NodeKind::Button(b) => render_button(
+            node,
+            b,
+            ctx,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            button_group::Edges::for_button(tree, node, layout.geometry),
+        ),
         NodeKind::TextField(f) => {
             // #351: a focused field's caret visibility is the host's own
             // blink-timer phase (`ctx.caret_visible`), which never touches
@@ -3396,14 +3447,30 @@ fn render_view(
     ctx.current_background =
         view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space);
 
+    // Paint the focused segment last so adjacent fills cannot cover its
+    // ring. Focus traversal still follows the tree. Cache the whole group,
+    // since sibling changes affect a child's chrome without revising it.
+    let grouped = matches!(&node.kind, NodeKind::View(p) if p.button_group.is_some());
+    let mut paint_order;
+    let mut children = node.children.as_slice();
+    if grouped {
+        if let Some(index) = ctx
+            .focused_node
+            .and_then(|id| children.iter().position(|&child| child == id))
+        {
+            paint_order = children.to_vec();
+            paint_order[index..].rotate_left(1);
+            children = &paint_order;
+        }
+    }
     walk_children(
         tree,
-        &node.children,
+        children,
         ctx,
         layout,
         rect.origin.x,
         layouts,
-        cache,
+        if grouped { None } else { cache },
         stats,
     )?;
 
@@ -4844,6 +4911,7 @@ fn render_button(
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
+    edges: button_group::Edges,
 ) {
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
@@ -5011,9 +5079,20 @@ fn render_button(
         });
     }
 
-    let corner_radii = CornerRadii::all(style.corner_radius);
-    ctx.scene.quad(Quad {
+    let corner_radii = edges.radii(style.corner_radius);
+    let chrome = edges.chrome(
         rect,
+        if quad_stroke.a > 0.0 {
+            effective_stroke_width
+        } else {
+            0.0
+        },
+    );
+    if chrome != rect {
+        ctx.scene.push_clip(rect);
+    }
+    ctx.scene.quad(Quad {
+        rect: chrome,
         fill: quad_fill,
         corner_radii,
         stroke: Some(Stroke {
@@ -5021,6 +5100,9 @@ fn render_button(
             width: effective_stroke_width,
         }),
     });
+    if chrome != rect {
+        ctx.scene.pop_clip();
+    }
     if use_shader_group_opacity {
         ctx.scene.pop_transform();
     }
@@ -5037,10 +5119,10 @@ fn render_button(
     // the check is kept here too so this paint path can never show a ring a
     // disabled button structurally cannot have focused in the first place.
     if !button.disabled && ctx.focused_node == Some(node.id) {
-        emit_focus_ring(
+        crate::components::emit_focus_ring_with_radii(
             ctx.scene,
             rect,
-            style.corner_radius,
+            corner_radii,
             style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
         );
     }
@@ -5090,6 +5172,7 @@ fn render_button(
     });
     if !button.disabled {
         let hit_rect = rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
+        let hit_rect = edges.constrain(rect, hit_rect);
         for padding in touch_target_padding_strips(rect, hit_rect)
             .into_iter()
             .flatten()
@@ -5584,6 +5667,9 @@ pub(crate) fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
 fn color_role_fill(role: ColorRole, theme: &WgpuTheme) -> Color {
     match role {
         ColorRole::Card => theme.tokens.card_fill,
+        ColorRole::Muted => theme.tokens.muted,
+        ColorRole::MutedHalf => theme.tokens.muted.with_alpha(0.5),
+        ColorRole::Transparent => theme.tokens.surface.with_alpha(0.0),
         // #352: `hover:bg-accent` (showcase-common's Ghost/Link button
         // feedback) — reuse the Ghost variant's own hover fill rather than
         // a new dedicated token, since that's exactly what shadcn's
@@ -5684,6 +5770,8 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
     if let Some(size) = style.text_size {
         return match size {
             mikui_runtime::style::TextSize::Sm => 14.0,
+            mikui_runtime::style::TextSize::Lg => 18.0,
+            mikui_runtime::style::TextSize::Xl3 => 30.0,
             mikui_runtime::style::TextSize::Xl => 20.0,
             mikui_runtime::style::TextSize::Xl2 => 24.0,
             mikui_runtime::style::TextSize::Xl4 => 36.0,
@@ -5695,6 +5783,7 @@ pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> 
         TextVariant::Heading1 => 32.0,
         TextVariant::Heading2 => 24.0,
         TextVariant::Heading3 => 20.0,
+        TextVariant::Heading4 => 18.0,
         TextVariant::Body | TextVariant::Code => 16.0,
         TextVariant::Caption | TextVariant::Label => 14.0,
         _ => 16.0,
@@ -5728,14 +5817,15 @@ pub(crate) fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle)
 #[allow(dead_code)]
 fn map_text_variant(v: TextVariant) -> ThemeTextVariant {
     match v {
-        TextVariant::Heading1 | TextVariant::Heading2 | TextVariant::Heading3 => {
-            ThemeTextVariant::Heading
-        }
+        variant if variant.heading_level().is_some() => ThemeTextVariant::Heading,
         TextVariant::Caption | TextVariant::Label => ThemeTextVariant::Muted,
         TextVariant::Body | TextVariant::Code => ThemeTextVariant::Body,
         _ => ThemeTextVariant::Body,
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::walk as test_walk;
 
 #[cfg(test)]
 mod tests {
@@ -5757,7 +5847,7 @@ mod tests {
     /// `WgpuTheme::default()` constructed at every call site.
     const BUTTON_HEIGHT_PX: f32 = 36.0;
 
-    fn walk(core: &CoreMikui) -> WalkOutput {
+    pub(crate) fn walk(core: &CoreMikui) -> WalkOutput {
         walk_with_viewport(core, Size::new(800.0, 600.0))
     }
 
@@ -5785,6 +5875,29 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
+    }
+
+    #[test]
+    fn spinner_paints_a_static_arc_without_an_app_clock() {
+        use mikui_core::components::Spinner;
+
+        let core = CoreMikui::new().child(Spinner::new());
+        let tree = core.tree();
+        let id = tree.get(tree.root()).unwrap().children[0];
+        let out = walk(&core);
+        let rect = out.layouts.iter().find(|l| l.node == id).unwrap().rect;
+        assert_eq!(rect.size, Size::new(Spinner::SIZE, Spinner::SIZE));
+        assert!(out.hit_tests.is_empty());
+        assert!(out.scene.primitives.windows(2).any(|pair| {
+            let Primitive::PushTransform(t) = &pair[0] else {
+                return false;
+            };
+            #[cfg(feature = "slug")]
+            let arc = matches!(pair[1], Primitive::VectorPath(_));
+            #[cfg(not(feature = "slug"))]
+            let arc = matches!(pair[1], Primitive::Quad(_));
+            t.pivot == rect.center() && t.rotation == 0.0 && arc
+        }));
     }
 
     #[cfg(not(feature = "winit"))]
