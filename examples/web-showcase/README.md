@@ -29,6 +29,53 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Hover Card
+
+Choose **Components → Hover Card** or open `#hover-card-preview`. Hover
+over either profile or Tab to it. Move into the preview to keep it open.
+Escape dismisses the preview while leaving keyboard focus in place.
+
+After building the showcase, run the browser check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --hover-card
+```
+
+## Avatar
+
+Choose **Components → Avatar**. The checkerboard image has the accessible
+name **CN** and the second Avatar displays **JD**. After building, run
+the Chrome check at 360 and 1024 pixels from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --avatar
+```
+
+## Slider
+
+Choose **Components → Slider** or open `/#slider-preview` and press Tab to focus the enabled range.
+Drag the thumb or use arrows, Page Up, Page Down, Home and End. After building
+the showcase, run the 360 × 240 Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --slider
+```
+
+## Native Select
+
+Choose **Components → Native Select** or open `/#native-select-preview` directly.
+Tab from the section heading to focus **Fruit**.
+
+The [shared Native Select recipe](../shadcn-parity/README.md#native-select)
+shows a required **Fruit** picker with two groups, a small **Delivery** picker
+and a disabled **Region** picker. The prompt has an empty value. Type
+`p` on the focused Fruit control to skip disabled Pear and select Plum.
+After building the showcase, run the trusted Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --native-select
+```
+
 ## Toggle and Toggle Group
 
 Choose **Components → Toggle** or **Components → Toggle Group**. The direct
@@ -278,3 +325,19 @@ node examples/dialog-dom/check.mjs --navigation-menu
 ```
 
 See the [Navigation Menu contract](../../docs/navigation-menu.md) for the public API.
+
+## Input Group
+
+Choose **Components → Input Group** or open `/#project-name` to focus the
+project name field. The examples follow the Text Field section and show
+inline add-ons, a multiline draft with stacked add-ons, and a disabled
+editor and action.
+After building the showcase, run the Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --input-group
+```
+
+The check uses trusted pointer and keyboard input, IME composition and the
+browser accessibility tree. It checks placement at desktop and narrow widths,
+independent action delivery, disabled controls and selection preservation.

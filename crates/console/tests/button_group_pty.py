@@ -11,17 +11,16 @@ from retained_toast_pty import check_modes
 def button_group(session):
     session.expect("GitHub")
     # Fit Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
-    rows = 88
-    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Typography ]",
-                   "[ Toggle ]", "[ Toggle Group ]",
+    rows = 101
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]", "[ Toggle ]", "[ Toggle Group ]", "Choose a fruit",
                    "Loading...", "Saving changes...", "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # From Data Table, pass Kbd, Item, Typography, both Toggle previews, both Empty actions and six individual buttons.
-    os.write(session.master, down + b"\t" + down * 14)
+    # From Data Table, pass Kbd, Item, Hover Card, Typography, Avatar, both Toggle previews, both Empty actions and six individual buttons.
+    os.write(session.master, down + b"\t" + down * 18)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):
@@ -41,8 +40,10 @@ def button_group(session):
     activate(down + b"\r", [b"Send"])
     activate(down + b" ", [b"Schedule"])
 
-    session.resize(24, rows, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", absent=("[ Schedule ]",))
-    # Schedule shares the next page with the Combobox, which enables focus reporting.
+    # Split the action row across pages. Schedule must be the first selectable
+    # on the next page, which also enables focus reporting for the Combobox.
+    session.resize(24, 102, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Send ]",
+                   absent=("[ Schedule ]",))
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")
     session.expect("[ Schedule ]", "Project framework")

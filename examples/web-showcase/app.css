@@ -6,6 +6,12 @@ body {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
+#avatar-example .avatar {
+  border-radius: 50%;
+  background-color: var(--muted);
+  overflow: hidden;
+}
+
 #sidebar-showcase {
   max-width: 70rem;
   margin: 2rem auto;

@@ -250,3 +250,32 @@ No `gpu-tests` feature, GPU presentation or browser execution was added to this
 validation. Wasm results are compilation checks. Existing unused-dependency
 manifest and host linker-cache permission warnings persist; no warning allowance
 was added. No acceptance item in #302 is marked complete by these fixtures.
+
+## Owned OpenType shaper (#276)
+
+`shaping::owned::shape_span` is a dependency-free CPU shaper for one
+independent, unwrapped Latin or Arabic directional span. It normalizes against
+the face's cmap (decomposing a base only when marks follow, recomposing marks
+the font maps, Arabic mark ordering), assigns Arabic joining forms, mirrors RTL
+brackets, then runs GSUB (types 1, 2, 4, 5, 6) and GPOS (types 1, 2, 3, 4, 6,
+7, 8) lookups under GDEF classes and lookup flags, and returns the same
+`ClusterLine` as the opt-in HarfRust adapter. Any other reachable lookup kind,
+variable font, glyph 0 or missing outline fails the whole candidate face.
+
+No `TextSystem`, bidi planner or renderer calls it; HarfRust stays the active
+provider until exact fixture evidence and normal-entry RTL verification permit
+a cutover.
+
+Evidence, all on the real pinned Lato (four faces) and Amiri fonts:
+
+- `cargo test -p mikui-text --test owned_shaping`: glyph IDs, original byte
+  clusters, advances and offsets equal the checked-in HarfBuzz 11.2.1 oracles.
+- `cargo test -p mikui-text --lib shaping::owned::coverage`: every lookup the
+  plan can reach in those fonts has an implemented kind.
+- `cargo test -p mikui-text --features opentype-shaping --test owned_vs_harfrust`:
+  identical output to HarfRust over Latin pairs/triples/random strings with
+  ligatures and marks, Arabic letter pairs, triples, marks and random runs,
+  and identical whole-span fallback decisions.
+
+`generate_normalize_data.py` regenerates the Unicode canonical data from the
+standard library `unicodedata`.

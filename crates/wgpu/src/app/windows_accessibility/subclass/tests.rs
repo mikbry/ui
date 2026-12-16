@@ -58,6 +58,8 @@ fn button_tree(id: u64) -> (TreeUpdate, Providers) {
 
 #[test]
 fn heading_reports_text_control_type_and_outline_level() {
+    use windows::Win32::System::Variant::VT_BSTR;
+
     let hwnd = hidden_window();
     let subclass = Subclass::install(hwnd, Weak::new(), Arc::default()).unwrap();
     let mut tree = mapping::empty();
@@ -66,10 +68,14 @@ fn heading_reports_text_control_type_and_outline_level() {
     heading.set_level(4);
     tree.nodes[0].1.push_child(NodeId(1));
     tree.nodes.push((NodeId(1), heading));
+    let mut image = Node::new(Role::Image);
+    image.set_label("CN");
+    tree.nodes[0].1.push_child(NodeId(2));
+    tree.nodes.push((NodeId(2), image));
     let providers = Providers::default();
     subclass.publish(Some((tree.clone(), &providers)));
     let root: IRawElementProviderFragment = subclass.0.context.root().unwrap().cast().unwrap();
-    // SAFETY: the window and both providers stay live throughout the queries.
+    // SAFETY: the window and providers stay live throughout the queries.
     unsafe {
         let heading: IRawElementProviderSimple = root
             .Navigate(NavigateDirection_FirstChild)
@@ -79,6 +85,22 @@ fn heading_reports_text_control_type_and_outline_level() {
         let property = |id| i32::try_from(&heading.GetPropertyValue(id).unwrap()).unwrap();
         assert_eq!(property(UIA_ControlTypePropertyId), UIA_TextControlTypeId.0);
         assert_eq!(property(UIA_HeadingLevelPropertyId), HeadingLevel4.0);
+        let image = root.Navigate(NavigateDirection_LastChild).unwrap();
+        let simple: IRawElementProviderSimple = image.cast().unwrap();
+        let prop = |id| simple.GetPropertyValue(id).unwrap();
+        assert_eq!(
+            i32::try_from(&prop(UIA_ControlTypePropertyId)).unwrap(),
+            UIA_ImageControlTypeId.0
+        );
+        let name = prop(UIA_NamePropertyId);
+        assert_eq!(name.vt(), VT_BSTR);
+        // VT_BSTR selects the string member while the variant owns it.
+        assert_eq!(name.Anonymous.Anonymous.Anonymous.bstrVal.to_string(), "CN");
+        assert!(!bool::try_from(&prop(UIA_IsKeyboardFocusablePropertyId)).unwrap());
+        assert!(image.SetFocus().is_err());
+        assert_null(|out| {
+            (simple.vtable().GetPatternProvider)(simple.as_raw(), UIA_InvokePatternId, out)
+        });
         tree.nodes[1].1.set_level(2);
         subclass.publish(Some((tree, &providers)));
         assert_eq!(property(UIA_HeadingLevelPropertyId), HeadingLevel2.0);

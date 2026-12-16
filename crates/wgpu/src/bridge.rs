@@ -289,10 +289,10 @@ pub struct WgpuRenderCtx<'a> {
 /// return value is ignored when invoked as a fallback (the registry
 /// dispatches the lookup-missed `type_name` to it directly).
 pub struct WgpuRendererRegistry {
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     // Scene transform index and pixels per Spinner path unit, in paint order.
     pub(crate) spinner_slots: std::cell::RefCell<Option<Vec<(usize, f32)>>>,
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     pub(crate) resizable: crate::components::resizable::retained::MountedResizables,
     custom: HashMap<String, Box<dyn WgpuRenderable>>,
     fallback: Option<Box<dyn WgpuRenderable>>,
@@ -300,6 +300,7 @@ pub struct WgpuRendererRegistry {
     navigation_geometry: [bool; 2],
     pub(crate) checkbox_geometry: bool,
     pub(crate) toggle_geometry: [bool; 2],
+    pub(crate) slider_geometry: bool,
     pub(crate) progress_geometry: bool,
     pub(crate) spinner_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
@@ -310,9 +311,9 @@ pub struct WgpuRendererRegistry {
 impl WgpuRendererRegistry {
     pub fn new() -> Self {
         Self {
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             spinner_slots: Default::default(),
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             resizable: Default::default(),
             custom: HashMap::new(),
             fallback: None,
@@ -320,6 +321,7 @@ impl WgpuRendererRegistry {
             navigation_geometry: [false; 2],
             checkbox_geometry: false,
             toggle_geometry: [false; 2],
+            slider_geometry: false,
             progress_geometry: false,
             spinner_geometry: false,
             #[cfg(test)]
@@ -354,7 +356,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
         registry.register(builtins::SelectRenderer);
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         registry.register(crate::app::combobox::Renderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
@@ -389,6 +391,9 @@ impl WgpuRendererRegistry {
                 self.toggle_geometry[usize::from(type_name == "toggle_button")] = TypeId::of::<T>()
                     == TypeId::of::<crate::components::toggle_group::ToggleRenderer>();
             }
+            "slider" => {
+                self.slider_geometry = TypeId::of::<T>() == TypeId::of::<builtins::SliderRenderer>()
+            }
             "progress" => {
                 self.progress_geometry = TypeId::of::<T>()
                     == TypeId::of::<crate::components::progress_bar::ProgressRenderer>()
@@ -401,7 +406,7 @@ impl WgpuRendererRegistry {
                 self.checkbox_geometry =
                     TypeId::of::<T>() == TypeId::of::<builtins::CheckboxRenderer>()
             }
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             mikui_core::components::combobox::TYPE_NAME => {
                 self.combobox_geometry =
                     TypeId::of::<T>() == TypeId::of::<crate::app::combobox::Renderer>()
@@ -514,8 +519,7 @@ pub mod builtins {
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
         TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, SEGMENTED_SELECT_HEIGHT_PX,
-        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_TRACK_HEIGHT_PX, SLIDER_WIDTH_PX,
-        TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
+        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
         BadgeSize, BadgeVariant, ButtonSize, CheckboxStyle, DotSize, DotVariant, InputStyle,
@@ -1020,19 +1024,8 @@ pub mod builtins {
     }
 
     /// Built-in `HoverCard`'s trigger renderer (#582, `type_name =
-    /// "hover_card_trigger"`). Painted exactly like a `Ghost`-variant
-    /// `Button`, same reasoning (and the same pre-existing `ctx.
-    /// hovered_node == Some(node.id)` check, which — like
-    /// `ContextMenuTriggerRenderer`'s own copy of it — currently never
-    /// actually paints a hover color here, since `WgpuApp::
-    /// update_hovered_node`'s own filter only ever admits an enabled
-    /// `Button` node; left in for forward-compatibility rather than
-    /// deleted as dead code, consistent with that pre-existing gap) as
-    /// [`ContextMenuTriggerRenderer`] above — see that renderer's own
-    /// doc for why a label-only `Custom` leaf, not arbitrary wrapped
-    /// content. `WgpuApp`'s own hover-card tick (not this renderer) is
-    /// what actually decides open/closed, from a *separate*, unfiltered
-    /// hit-test read — see `WgpuApp::update_hover_cards`'s own doc.
+    /// "hover_card_trigger"`). The walker projects the preview after
+    /// scrolling and clipping have resolved the actual trigger hit.
     /// Props:
     ///
     /// - `label` (string)
@@ -2458,17 +2451,19 @@ pub mod builtins {
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
-            let options: Vec<String> = props
-                .get("options")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-            let highlighted = props
-                .get("highlighted")
-                .and_then(|v| v.as_u64())
+            use mikui_core::components::select;
+            let selected = select::selected_index(props);
+            let open = props["open"] == true;
+            let rows: Vec<_> = if open {
+                select::rows(props).collect()
+            } else {
+                Vec::new()
+            };
+            let highlighted = props["highlighted"]
+                .as_u64()
                 .map(|v| v as usize)
-                .unwrap_or(selected);
+                .or(selected)
+                .unwrap_or_default();
             let disabled = props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
@@ -2492,12 +2487,8 @@ pub mod builtins {
                         .map(|v| v as f32)
                 })
                 .unwrap_or(crate::components::SELECT_WIDTH_PX);
-            let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
-            let list_height = if open {
-                options.len() as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
-            } else {
-                0.0
-            };
+            let trigger_height = crate::components::select::trigger_height(props);
+            let list_height = rows.len() as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
             let x = props
                 .get("x")
                 .and_then(|v| v.as_f64())
@@ -2524,18 +2515,17 @@ pub mod builtins {
             };
             let list_style = ctx.theme.select_list();
 
-            let trigger_label = options.get(selected).map(String::as_str).unwrap_or("");
-            let option_refs: Vec<&str> = options.iter().map(String::as_str).collect();
-            crate::components::select(
+            crate::components::select::paint(
                 ctx.scene,
                 trigger_rect,
-                trigger_label,
+                select::trigger_label(props),
                 open,
-                &option_refs,
+                &rows,
                 highlighted,
-                (!options.is_empty()).then_some(selected),
+                selected,
                 &trigger_style,
                 &list_style,
+                props["option_meta"].is_array(),
             );
 
             // #581 review round 3: same keyboard-focus ring
@@ -2621,6 +2611,13 @@ pub mod builtins {
             let base_style =
                 ctx.theme
                     .input_and_blend_space(focused, ctx.blend_space, ctx.current_background);
+            let base_style = crate::walker::input_group::area_style(
+                ctx.tree,
+                node,
+                ctx.theme,
+                ctx.viewport_width,
+                base_style,
+            );
             let line_height = base_style
                 .text_style
                 .line_height_px
@@ -2732,18 +2729,9 @@ pub mod builtins {
         }
     }
 
-    /// Built-in `Slider` renderer (#580/#598). Like [`ToggleRenderer`]/
-    /// [`SegmentedSelectRenderer`], this is interactive: it registers one
-    /// [`HitTestEntry`] (widened to the thumb's full visual extent at
-    /// either end — see its own `value_rect` doc) with `action:
-    /// None` — a `Slider` has no action to fire at all (see
-    /// `mikui_core::components::Slider`'s own doc), so unlike
-    /// `SegmentedSelect` there is no later-resolved action to leave `None`
-    /// *for*, only ever a value write-back through `WgpuApp::
-    /// begin_slider_drag`/`update_slider_drag` (press-and-hold drag) or
-    /// `pointer::dispatch_custom_click`'s `"slider"` arm (click-to-
-    /// position, also what `mikui-web`'s canvas mode gets, since it has
-    /// no drag-tracking of its own yet). Props:
+    /// Single-thumb slider. One hit target covers the allocated box.
+    /// The thumb center travels inside it and defines the inverse mapping
+    /// for pointer input. Its value lives in the tree, with no press action.
     ///
     /// - `min`, `max`, `step`, `value` (number) — see
     ///   `mikui_core::components::Slider`'s own doc
@@ -2771,18 +2759,12 @@ pub mod builtins {
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
-            let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-            let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            let disabled = props
-                .get("disabled")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let fraction = if max > min {
-                ((value - min) / (max - min)).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
+            if !props.is_object() {
+                return Ok(WgpuRenderOutcome::ChildrenHandled);
+            }
+            let slider = mikui_core::components::slider::model(props);
+            let disabled = slider.is_disabled();
+            let fraction = slider.fraction();
             // #580/#598 review follow-up: `ctx.resolved_size` — this
             // node's own `mikui_layout`-computed size, which already
             // reflects whatever `WgpuLeafMeasure::measure_custom`'s own
@@ -2827,81 +2809,78 @@ pub mod builtins {
                 .map(|v| v as f32)
                 .unwrap_or(ctx.cursor_y);
 
-            let style = ctx.theme.slider();
-            let style = if disabled {
-                dim_slider_style(style, DISABLED_ALPHA_FACTOR)
-            } else {
-                style
-            };
+            if width <= 0.0
+                || height <= 0.0
+                || ![x, y, x + width, y + height, fraction]
+                    .into_iter()
+                    .all(f32::is_finite)
+            {
+                return Ok(WgpuRenderOutcome::ChildrenHandled);
+            }
 
-            // `components::slider` paints its `track_rect` argument at
-            // full height (a thin track with a larger thumb overlapping
-            // it, not a track as tall as the whole hit box) — center a
-            // thin `SLIDER_TRACK_HEIGHT_PX`-tall track inside the
-            // `height`-tall box `measure_custom` reserved, the same
-            // "track rect is a sub-rect of the measured box" shape
-            // `ToggleRenderer`'s own box-vs-track split already uses.
-            let track_rect = Rect::new(
-                Point::new(x, y + (height - SLIDER_TRACK_HEIGHT_PX) * 0.5),
-                Size::new(width, SLIDER_TRACK_HEIGHT_PX),
-            );
-
-            let regions = crate::components::slider(ctx.scene, track_rect, fraction, &style);
-
-            // The thumb's own paint position (`components::slider`'s
-            // `thumb_center_x = track_rect.origin.x + track_rect.size.width
-            // * fraction`) puts its center exactly on the track's edge at
-            // fraction 0.0/1.0, so half its diameter overhangs the track
-            // on either side — `regions.hit_rect` is track-width, not
-            // thumb-width, so a press on the *visible* far half of an
-            // at-the-end thumb used to land outside it entirely and
-            // register no hit (#580/#598 review follow-up). Widen `rect` by that same
-            // half-diameter on both sides so the full visible thumb is
-            // always reachable, at every fraction. `value_rect` keeps
-            // `track_rect`'s own, unwidened geometry — see its own doc on
-            // `HitTestEntry` for why: `rect` is also what
-            // `pointer::dispatch_custom_click` would otherwise measure the
-            // resulting *value* against, and widening that too would shift
-            // every click's fraction, not just ones landing in the
-            // overhang.
-            let thumb_overhang = style.thumb_diameter * 0.5;
-            let touch_rect = Rect::new(
-                Point::new(
-                    regions.hit_rect.origin.x - thumb_overhang,
-                    regions.hit_rect.origin.y,
-                ),
-                Size::new(
-                    regions.hit_rect.size.width + style.thumb_diameter,
-                    regions.hit_rect.size.height,
-                ),
-            );
-
+            let bounds = Rect::new(Point::new(x, y), Size::new(width, height));
+            let mut style = ctx.theme.retained_slider();
+            // Dim the control as a group. Multiplying each paint's alpha
+            // independently lets the range show through the thumb.
+            let use_layer =
+                disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
+            if use_layer {
+                ctx.scene
+                    .push_layer_with_opacity(bounds, crate::components::DISABLED_CSS_ALPHA_FACTOR);
+            } else if disabled {
+                style = dim_slider_style(style, ctx);
+            }
+            let (track, travel, diameter) =
+                crate::components::slider_geometry(bounds, style.thumb_diameter);
+            style.thumb_diameter = diameter;
+            let regions =
+                crate::components::paint_slider(ctx.scene, track, travel, fraction, &style);
+            if use_layer {
+                ctx.scene.pop_layer();
+            }
+            if !disabled && (ctx.focused_node == Some(node.id) || ctx.hovered_node == Some(node.id))
+            {
+                // Only a deliberately undersized box can have less than
+                // the standard halo available around the thumb.
+                let clip = width.min(height) < 4.0 * crate::components::FOCUS_RING_HALO_WIDTH_PX;
+                if clip {
+                    ctx.scene.push_clip(bounds);
+                }
+                emit_focus_ring(
+                    ctx.scene,
+                    regions.thumb_rect,
+                    diameter * 0.5,
+                    ctx.theme.tokens.primary_ring,
+                );
+                if clip {
+                    ctx.scene.pop_clip();
+                }
+            }
             ctx.hits.push(HitTestEntry {
-                rect: touch_rect,
+                rect: bounds,
                 node: node.id,
                 action: None,
                 disabled,
-                corner_radii: CornerRadii::all(style.track_corner_radius),
+                corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
                 rounded_clip: None,
-                value_rect: Some(track_rect),
+                value_rect: Some(travel),
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
 
-    /// Dim every color in a [`SliderStyle`] by `factor`, mirroring
-    /// [`dim_toggle_style`]'s own disabled treatment — geometry fields
-    /// (`track_stroke_width`, `track_corner_radius`, `thumb_diameter`,
-    /// `hit_padding`) are untouched.
-    fn dim_slider_style(style: SliderStyle, factor: f32) -> SliderStyle {
+    fn dim_slider_style(style: SliderStyle, ctx: &WgpuRenderCtx<'_>) -> SliderStyle {
+        let backdrop = ctx.current_background;
+        let dim =
+            |color, over| crate::components::disabled_dim(color, over, backdrop, ctx.blend_space);
         SliderStyle {
-            track_fill: style.track_fill.multiply_alpha(factor),
-            track_stroke: style.track_stroke.multiply_alpha(factor),
-            filled_fill: style.filled_fill.multiply_alpha(factor),
-            thumb_fill: style.thumb_fill.multiply_alpha(factor),
-            thumb_stroke: style.thumb_stroke.multiply_alpha(factor),
+            track_fill: dim(style.track_fill, backdrop),
+            track_stroke: dim(style.track_stroke, style.track_fill),
+            filled_fill: dim(style.filled_fill, style.track_fill),
+            thumb_fill: dim(style.thumb_fill, backdrop),
+            thumb_stroke: dim(style.thumb_stroke, style.thumb_fill),
             ..style
         }
     }
@@ -3005,7 +2984,7 @@ mod tests {
         assert!(registry.has_renderer_for("checkbox"));
         assert!(registry.has_renderer_for("kbd"));
         assert!(registry.has_renderer_for("kbd_group"));
-        let has_editor = cfg!(all(feature = "winit", not(target_arch = "wasm32")));
+        let has_editor = cfg!(native_shell);
         assert_eq!(
             registry.has_renderer_for(mikui_core::components::combobox::TYPE_NAME),
             has_editor
@@ -4486,20 +4465,6 @@ mod tests {
 
     #[test]
     fn slider_renderer_registers_one_whole_track_hit_entry_matching_the_measured_box() {
-        // #580/#598 review: `components::slider`'s `track_rect` argument
-        // is painted at *full* height (a thin track with a larger thumb
-        // overlapping it, not a track as tall as the whole hit box) —
-        // the renderer must center a thin `SLIDER_TRACK_HEIGHT_PX` track
-        // inside the `height`-tall box, so the resulting hit entry's
-        // vertical extent (`track_rect` height + `SliderStyle::hit_padding`
-        // on both sides) lands exactly on the box `measure_custom`
-        // reserved, neither overflowing into neighbouring rows nor
-        // leaving dead space a click can't land in. #580/#598 review follow-up: the
-        // *horizontal* extent is wider than that box by the thumb's own
-        // overhang at each end (see `HitTestEntry::value_rect`'s doc) —
-        // `value_rect` carries the box's own unwidened track geometry so
-        // `dispatch_custom_click`'s value math is unaffected by that
-        // widening.
         let registry = WgpuRendererRegistry::with_defaults();
         let mut tree = AppTree::new();
         let node_id = dummy_custom_node(&mut tree, "slider");
@@ -4532,29 +4497,16 @@ mod tests {
         assert_eq!(hits[0].node, node_id);
         assert_eq!(hits[0].action, None, "a slider never has an action to fire");
         assert!(!hits[0].disabled);
-        let thumb_overhang = theme.slider().thumb_diameter * 0.5;
         assert_eq!(
             hits[0].rect,
-            crate::types::Rect::new(
-                crate::types::Point::new(5.0 - thumb_overhang, 10.0),
-                Size::new(
-                    crate::components::SLIDER_WIDTH_PX + thumb_overhang * 2.0,
-                    crate::components::SLIDER_HEIGHT_PX
-                )
-            ),
-            "the hit rect must match the box measure_custom reserved, widened to the \
-             thumb's own overhang on each side"
+            crate::types::Rect::new(crate::types::Point::new(5.0, 10.0), Size::new(200.0, 24.0))
         );
         assert_eq!(
             hits[0].value_rect,
             Some(crate::types::Rect::new(
-                crate::types::Point::new(5.0, 18.0),
-                Size::new(
-                    crate::components::SLIDER_WIDTH_PX,
-                    crate::components::SLIDER_TRACK_HEIGHT_PX
-                )
-            )),
-            "value_rect must carry the unwidened track geometry, not the widened hit rect"
+                crate::types::Point::new(16.0, 19.0),
+                Size::new(178.0, 6.0)
+            ))
         );
         assert!(
             scene.primitives.iter().any(|p| {
@@ -4567,9 +4519,9 @@ mod tests {
                     }
                     _ => return false,
                 };
-                (height - crate::components::SLIDER_TRACK_HEIGHT_PX).abs() < 0.01
+                (height - 6.0).abs() < 0.01
             }),
-            "the painted slider track must use SLIDER_TRACK_HEIGHT_PX"
+            "the retained slider track uses the pinned 6px height"
         );
         assert_eq!(
             cursor_y,
@@ -4579,22 +4531,7 @@ mod tests {
     }
 
     #[test]
-    fn slider_at_max_hit_tests_the_thumbs_overhanging_half_and_still_resolves_the_real_value() {
-        // #580/#598 review follow-up repro: pressing inside the visible right half of a
-        // max-position thumb used to produce no hit at all, since the old
-        // `hit_rect` was exactly track-width (never wider, to include the
-        // thumb's own overhang) — making the far half of an at-the-end
-        // thumb permanently undraggable. Drives the actual
-        // `hit_test`/`dispatch_custom_click` pair a real press/drag uses
-        // (not just inspecting the pushed `HitTestEntry` fields in
-        // isolation, like the test just above), at a cursor position past
-        // the *old*, unwidened right edge but still within the thumb's
-        // real painted circle.
-        // Built through the real `mikui_core::components::Slider` (not
-        // `dummy_custom_node`'s empty props), since `dispatch_custom_click`
-        // writes the resolved value back through the *tree* node's own
-        // min/max/step/value — this test needs those to actually be
-        // 0..=10, not whatever `dummy_custom_node` leaves them as.
+    fn slider_at_max_accepts_the_outer_thumb_half_without_stealing_sibling_hits() {
         let mut core = mikui_core::components::Mikui::new().child(
             mikui_core::components::Slider::new()
                 .min(0.0)
@@ -4618,17 +4555,13 @@ mod tests {
             .render_custom_node("slider", &node, &props, &mut ctx)
             .expect("slider dispatch ok");
 
-        // The track's own right edge sits at x = 5.0 + SLIDER_WIDTH_PX =
-        // 205.0; a thumb at fraction 1.0 is centered exactly there, so its
-        // visible right edge reaches 205.0 + thumb_diameter * 0.5. Press a
-        // few pixels inside that, comfortably past the old track-only
-        // bound but still on the painted thumb.
-        let press_x = 205.0 + theme.slider().thumb_diameter * 0.25;
+        assert!(crate::pointer::hit_test(&hits, crate::types::Point::new(206.0, 22.0)).is_none());
+        let press_x = 200.0;
         let press =
             crate::types::Point::new(press_x, 10.0 + crate::components::SLIDER_HEIGHT_PX * 0.5);
 
         let click = crate::pointer::hit_test(&hits, press)
-            .expect("a press on the thumb's own visible overhang must register a hit");
+            .expect("a press on the outer half of the thumb must register a hit");
         assert_eq!(click.node, node_id);
 
         let value_rect = click.value_rect.unwrap_or(click.rect);
@@ -4640,8 +4573,7 @@ mod tests {
         assert_eq!(
             props["value"],
             serde_json::json!(10.0),
-            "a press past the track's own right edge must still clamp to the real max, \
-             not drift past it just because the hit rect was widened to reach the thumb"
+            "a press beyond the thumb center must clamp to the real max"
         );
     }
 
@@ -4674,6 +4606,26 @@ mod tests {
             "a disabled slider's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
+
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        ctx.supports_disabled_layers = true;
+        ctx.current_background = Color::TRANSPARENT;
+        ctx.focused_node = Some(node_id);
+        registry
+            .render_custom_node("slider", &node, &props, &mut ctx)
+            .unwrap();
+        assert!(matches!(
+            scene.primitives.as_slice(),
+            [Primitive::PushLayer(_), _, _, _, Primitive::PopLayer]
+        ));
     }
 
     // ---- #192: Tooltip renders only when visible, floats over layout ----

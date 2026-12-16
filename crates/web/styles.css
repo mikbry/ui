@@ -772,6 +772,115 @@
     pointer-events: auto;
   }
 
+  /* Input Group owns the editor chrome. Only explicit block slots stack. */
+  :where(.input-group) {
+    --group-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+    --group-ring: color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--input, oklch(0.922 0 0));
+    border-radius: var(--radius-md, 8px);
+    box-shadow: var(--group-shadow);
+    transition: color 150ms, box-shadow 150ms;
+  }
+  :where(.dark .input-group) {
+    background: color-mix(in oklab, var(--input) 30%, transparent);
+  }
+  :where(.input-group > div) {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+  }
+  :where(.input-group-row:only-child:has(input)) { height: calc(2.25rem - 2px); }
+  :where(.input-group-start, .input-group-end) {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.375rem 0.75rem;
+  }
+  :where(.input-group-start) { padding-top: 0.75rem; }
+  :where(.input-group-end) { padding-bottom: 0.75rem; }
+  :where(.input-group:has(input) > .input-group-start) { padding-top: 0.625rem; }
+  :where(.input-group:has(input) > .input-group-end) { padding-bottom: 0.625rem; }
+  :where(.input-group-row > :is(p,button) + :is(p,button)) { margin-inline-start: 0.5rem; }
+  /* A text add-on runs straight into its action: its own padding is the gap. */
+  :where(.input-group-row > p:has(+ button)) { padding-inline-end: 0.75rem; }
+  :where(.input-group-row > p + button) { margin-inline-start: 0; }
+  :where(.input-group-row > p:first-child) { padding-inline-start: 0.75rem; }
+  :where(.input-group-row > p:last-child) { padding-inline-end: 0.75rem; }
+  :where(.input-group-row > :first-child:has(~ button ~ [data-slot="input-group-control"]),
+         .input-group-row > button:first-child) { margin-inline-start: 0.3rem; }
+  :where(.input-group-row > :is(input,textarea) ~ button:last-child) { margin-inline-end: 0.3rem; }
+  :where([data-slot="input-group-addon"]) {
+    margin-block: 0;
+    white-space: nowrap;
+    user-select: none;
+    cursor: text;
+  }
+  :where(.input-group-row > p) { padding-block: 0.375rem; }
+  :where([data-slot="input-group-control"]) {
+    box-sizing: border-box;
+    min-width: 0;
+    flex: 1;
+    resize: none;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    outline: 2px solid transparent;
+    color: var(--foreground, oklch(0.145 0 0));
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.5rem;
+  }
+  :where([data-slot="input-group-control"])::placeholder {
+    color: var(--muted-foreground, oklch(0.556 0 0));
+  }
+  @media (min-width: 48rem) {
+    :where([data-slot="input-group-control"]) { font-size: 0.875rem; line-height: 1.25rem; }
+  }
+  :where(.input-group-row > input) { height: 2.25rem; padding: 0.25rem 0.75rem; }
+  :where(.input-group-row > input:not(:first-child)) { padding-inline-start: 0.5rem; }
+  :where(.input-group-row > input:not(:last-child)) { padding-inline-end: 0.5rem; }
+  :where(.input-group-row > textarea) {
+    field-sizing: content;
+    padding: 0.75rem;
+  }
+  /* Rows keep an intrinsic floor only when no explicit height is set. */
+  :where(.input-group-row > textarea:not([data-explicit-height])) { min-height: 4rem; }
+  :where(.input-group-row > textarea[data-rows]) {
+    min-height: max(4rem, calc(var(--rows) * 1.5rem + 1.5rem));
+  }
+  /* A short explicit height gives the line its room before the padding. */
+  :where(.input-group-row > textarea[data-explicit-height]) {
+    padding-block: clamp(0px, calc((var(--textarea-height) - 1.5rem) / 2), 0.75rem);
+  }
+  @media (min-width: 48rem) {
+    :where(.input-group-row > textarea[data-rows]) {
+      min-height: max(4rem, calc(var(--rows) * 1.25rem + 1.5rem));
+    }
+    :where(.input-group-row > textarea[data-explicit-height]) {
+      padding-block: clamp(0px, calc((var(--textarea-height) - 1.25rem) / 2), 0.75rem);
+    }
+  }
+  :where(.input-group:has([data-slot="input-group-control"]:focus-visible)) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    box-shadow: 0 0 0 3px var(--group-ring), var(--group-shadow);
+  }
+  :where(.input-group:has([aria-invalid="true"])) {
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
+  }
+  :where(.dark .input-group:has([aria-invalid="true"])) {
+    --group-ring: color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
+  }
+  :where(.input-group-disabled [data-slot="input-group-addon"]) { opacity: 0.5; }
+
   /* `Separator` (#581): a single hairline divider, themed with the same
      `--border` token `.card`/`.scroll-area` already use above. */
   :where(.separator) {
@@ -878,6 +987,65 @@
   :where(.select:disabled) {
     --mikui-disabled-opacity: 0.5;
     pointer-events: auto;
+  }
+
+  :where([data-slot="native-select-wrapper"]) {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+  }
+
+  :where([data-slot="native-select"]) {
+    appearance: none;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: 2.25rem;
+    padding: .5rem 2.25rem .5rem .75rem;
+    background-color: transparent;
+    font-size: .875rem;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  }
+
+  :where([data-slot="native-select"][data-size="sm"]) {
+    height: 2rem;
+    padding-block: .25rem;
+  }
+
+  :where([data-slot="native-select"]:focus-visible) {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+
+  :where([data-slot="native-select-icon"]) {
+    position: absolute;
+    top: 50%;
+    right: .875rem;
+    width: 1rem;
+    height: 1rem;
+    transform: translateY(-50%);
+    pointer-events: none;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    opacity: .5;
+  }
+
+  :where([data-slot="native-select-icon"])::after {
+    content: "";
+    display: block;
+    width: .45rem;
+    height: .45rem;
+    margin: .2rem auto;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+
+  :where([data-slot="native-select"]:disabled + [data-slot="native-select-icon"]) {
+    opacity: .25;
+  }
+
+  :where([data-slot="native-select-option"], [data-slot="native-select-optgroup"]) {
+    background-color: Canvas;
+    color: CanvasText;
   }
 
   :where(.combobox) {
@@ -1428,4 +1596,45 @@
 :where([data-slot="button-group"][data-orientation="vertical"]) > button.btn:not(:last-child) {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
+}
+
+/* Keep the compact action and its own keyboard halo even in hosts that
+   supply unlayered .btn recipes. */
+.input-group > div > button.btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  border-radius: calc(var(--radius, 10px) - 5px);
+  font: inherit;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background-color 150ms, color 150ms, box-shadow 150ms;
+}
+
+/* A block-row action longer than its line is held inside the group. */
+.input-group > :is(.input-group-start, .input-group-end) > button.btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.input-group > div > button.btn-ghost {
+  background: transparent;
+  color: inherit;
+  border: 0;
+}
+.input-group > div > button.btn-ghost:enabled:hover {
+  background: var(--accent, oklch(0.97 0 0));
+  color: var(--accent-foreground, oklch(0.205 0 0));
+}
+.dark .input-group > div > button.btn-ghost:enabled:hover {
+  background: color-mix(in oklab, var(--accent) 50%, transparent);
+}
+.input-group > div > button.btn:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
 }

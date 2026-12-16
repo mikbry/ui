@@ -1,15 +1,20 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkAvatar } from '../web-showcase/check-avatar.mjs';
 import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
+import { checkNativeSelect } from '../web-showcase/check-native-select.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkHoverCard } from '../web-showcase/check-hover-card.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkToggles } from '../web-showcase/check-toggles.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
+import { checkSlider } from '../web-showcase/check-slider.mjs';
 import { checkDirection } from '../web-showcase/check-direction.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
+import { checkInputGroup } from '../web-showcase/check-input-group.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
@@ -20,15 +25,20 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
+  { name: 'avatar', label: 'Avatar', check: checkAvatar },
+  { name: 'native-select', label: 'Native Select', check: checkNativeSelect },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'hover-card', label: 'Hover Card', check: checkHoverCard },
   { name: 'kbd', label: 'Kbd', check: checkKbd, samples: [['#kbd-preview', 'kbd']] },
   { name: 'item', label: 'Item', check: checkItem },
   { name: 'typography', label: 'Typography', check: checkTypography, samples: [['#typography-preview', 'h1']] },
+  { name: 'slider', label: 'Slider', check: checkSlider, samples: [['#slider-preview', 'input[type=range]']] },
   {
     name: 'toggles', label: 'Toggle and Toggle Group', check: checkToggles,
     samples: [['#toggle-preview', 'button.mikui-toggle'], ['#toggle-group-preview', 'button.mikui-toggle']],
   },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
+  { name: 'input-group', label: 'Input Group', check: checkInputGroup },
   { name: 'empty', label: 'Empty', check: checkEmpty },
   { name: 'direction', label: 'Direction', check: checkDirection },
   { name: 'menubar', label: 'Menubar', check: checkMenubar },

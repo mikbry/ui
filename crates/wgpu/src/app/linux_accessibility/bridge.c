@@ -2,6 +2,13 @@
 // The owner dispatches the private GMainContext during poll and final close.
 // Resolve paths against the current frame on every call, never cache a Node
 // in GIO. The owner swaps frames and tears down outside context dispatch.
+// fcntl(F_DUPFD_CLOEXEC) is POSIX.1-2008; the build compiles this as strict C11.
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <gio/gio.h>
 #include <atspi/atspi-constants.h>
 #include <stdint.h>
@@ -72,7 +79,7 @@ typedef struct Node {
     GPtrArray *children;
     int index, bounds[4];
     guint role;
-    gboolean disabled, focusable, press, focused, live;
+    gboolean disabled, focusable, press, focused, live, active;
 } Node;
 
 typedef struct {
@@ -87,8 +94,31 @@ typedef struct {
     GHashTable *frame, *next;
     GPtrArray *order, *next_order;
     gboolean accept, closing, closed;
+    // Window activation last announced to clients. Tree withdrawal and retry
+    // never change it; only a frame with a different state or close does.
+    gboolean announced_active;
+    // Path of the frame that announced it, kept while the tree is withdrawn so
+    // close can still deactivate it.
+    char *active_path;
     int request;
     uint64_t target;
+    // Asynchronous teardown operations whose callbacks have not run yet.
+    int pending;
+    // Teardown owner, acquired before the attachment is exposed (see below).
+    GMutex td_lock;
+    GCond td_cond;
+    int td_cmd;
+    int td_fd;
+    gint64 td_end;
+    GThread *td_thread;
+    gboolean td_ready;
+#ifdef MIKUI_ATSPI_TESTING
+    // Per-bridge test seams and observations, compiled out of production.
+    int (*dup_fd)(int);
+    GThread *(*spawn)(GThreadFunc, gpointer);
+    gint64 hard_us, close_delay_us;
+    int *unembeds; // test-owned counter, valid after the bridge is freed
+#endif
 } Bus;
 
 static void free_node(gpointer data) {
@@ -120,7 +150,7 @@ static char *path_for(uint64_t id) {
 
 void mikui_atspi_add(Bus *bus, uint64_t id, uint64_t parent, const char *name,
                      const char *description, uint32_t role, const int32_t *bounds,
-                     int disabled, int focusable, int press, int focused, int live) {
+                     int disabled, int focusable, int press, int focused, int live, int active) {
     g_autofree char *parent_path = id ? path_for(parent) : g_strdup(ROOT);
     Node *ancestor = g_hash_table_lookup(bus->next, parent_path);
     g_assert(ancestor && role < G_N_ELEMENTS(roles));
@@ -140,12 +170,15 @@ void mikui_atspi_add(Bus *bus, uint64_t id, uint64_t parent, const char *name,
     node->press = press;
     node->focused = focused;
     node->live = live;
+    node->active = active;
     g_ptr_array_add(bus->next_order, node);
     g_hash_table_insert(bus->next, node->path, node);
 }
 
 static const char *unique(Bus *bus) {
-    return g_dbus_connection_get_unique_name(bus->connection);
+    // A message-bus connection always has a name; a bare peer link does not.
+    const char *name = g_dbus_connection_get_unique_name(bus->connection);
+    return name ? name : "";
 }
 
 static GVariant *reference(Bus *bus, Node *node) {
@@ -157,6 +190,28 @@ static void event(Bus *bus, Node *node, const char *signal, const char *detail,
     g_dbus_connection_emit_signal(bus->connection, NULL, node->path,
         ATSPI_DBUS_INTERFACE_EVENT_OBJECT, signal,
         g_variant_new("(siiva{sv})", detail, index, 0, value, NULL), NULL);
+}
+
+// libatspi refreshes its cached state from the state-changed signal, so the
+// `active` change precedes the window event for a client holding the frame.
+static void set_active(Bus *bus, const char *path, gboolean active) {
+    g_dbus_connection_emit_signal(bus->connection, NULL, path,
+        ATSPI_DBUS_INTERFACE_EVENT_OBJECT, "StateChanged",
+        g_variant_new("(siiva{sv})", "active", active, 0, g_variant_new_int32(0), NULL), NULL);
+    g_dbus_connection_emit_signal(bus->connection, NULL, path,
+        "org.a11y.atspi.Event.Window", active ? "Activate" : "Deactivate",
+        g_variant_new("(siiva{sv})", "", 0, 0, g_variant_new_int32(0), NULL), NULL);
+    bus->announced_active = active;
+    g_free(bus->active_path);
+    bus->active_path = active ? g_strdup(path) : NULL;
+}
+
+static Node *frame_of(GPtrArray *order) {
+    for (guint i = 0; order && i < order->len; i++) {
+        Node *node = g_ptr_array_index(order, i);
+        if (node->role == ATSPI_ROLE_FRAME) return node;
+    }
+    return NULL;
 }
 
 static GVariant *state(Node *node);
@@ -190,8 +245,10 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
                 event(bus, node->parent, "ChildrenChanged", adding ? "add" : "remove",
                       node->index, reference(bus, node));
         }
-        if (node->focused && (!other || !other->focused))
-            event(bus, node, "StateChanged", "focused", adding, g_variant_new_int32(0));
+        // Focus loss goes out with the removals. Gains wait until the new tree
+        // and the window activation have been announced (see focus_gains).
+        if (!adding && node->focused && (!other || !other->focused))
+            event(bus, node, "StateChanged", "focused", 0, g_variant_new_int32(0));
         if (!adding || !other)
             continue;
         if (node->disabled != other->disabled) {
@@ -212,14 +269,37 @@ static void changes(Bus *bus, GPtrArray *order, GHashTable *to, gboolean adding)
     }
 }
 
+// Announce focus last: a client must know the tree and the active window
+// before it hears which control gained focus.
+static void focus_gains(Bus *bus, GPtrArray *order, GHashTable *old) {
+    for (guint i = 0; i < order->len; i++) {
+        Node *node = g_ptr_array_index(order, i);
+        Node *other = g_hash_table_lookup(old, node->path);
+        if (node->focused && (!other || !other->focused))
+            event(bus, node, "StateChanged", "focused", 1, g_variant_new_int32(0));
+    }
+}
+
 void mikui_atspi_commit(Bus *bus) {
     GHashTable *old = bus->frame;
     GPtrArray *old_order = bus->order;
     bus->order = g_steal_pointer(&bus->next_order);
     bus->frame = g_steal_pointer(&bus->next);
-    if (old) {
+    Node *frame = frame_of(bus->order);
+    if (!old) {
+        // Initial state travels in the cache; there is no earlier state to change.
+        if (frame && frame->active) {
+            bus->announced_active = TRUE;
+            bus->active_path = g_strdup(frame->path);
+        }
+    } else {
+        // A withdrawn tree has no frame and leaves the announced state alone, so
+        // a presentation retry never re-activates a window that kept focus.
         changes(bus, old_order, bus->frame, FALSE);
         changes(bus, bus->order, old, TRUE);
+        if (frame && frame->active != bus->announced_active)
+            set_active(bus, frame->path, frame->active);
+        focus_gains(bus, bus->order, old);
         g_ptr_array_unref(old_order);
         g_hash_table_unref(old);
     }
@@ -282,6 +362,7 @@ static GVariant *state(Node *node) {
         bits |= (1u << ATSPI_STATE_ENABLED) | (1u << ATSPI_STATE_SENSITIVE);
     if (node->focusable) bits |= 1u << ATSPI_STATE_FOCUSABLE;
     if (node->focused) bits |= 1u << ATSPI_STATE_FOCUSED;
+    if (node->active) bits |= 1u << ATSPI_STATE_ACTIVE;
     guint32 words[] = { (guint32)bits, (guint32)(bits >> 32) };
     return g_variant_new_fixed_array(G_VARIANT_TYPE_UINT32, words, 2, 4);
 }
@@ -425,12 +506,8 @@ static void own_connection(Bus *bus, GDBusConnection *connection) {
 static void dispatch_pending(Bus *bus) {
     // One iteration can dispatch every ready source of the highest priority.
     // request() enforces the single action slot even within that iteration.
-    for (int i = 0; i < POLL_ITERATIONS && !bus->request; i++) {
-        // Only teardown waits, and only for GIO's one-shot closed signal.
-        // An empty context can race the worker posting that signal.
-        gboolean wait = bus->closing && !bus->closed;
-        if (!g_main_context_iteration(bus->context, wait) && !wait) break;
-    }
+    for (int i = 0; i < POLL_ITERATIONS && !bus->request; i++)
+        if (!g_main_context_iteration(bus->context, FALSE)) break;
 }
 
 int mikui_atspi_poll(Bus *bus, int accept, uint64_t *id) {
@@ -448,25 +525,169 @@ static GVariant *socket_call(Bus *bus, const char *method, const GVariantType *r
         reply, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
 }
 
-void mikui_atspi_close(Bus *bus) {
-    bus->closing = TRUE;
-    bus->accept = FALSE;
-    bus->request = 0;
-    if (bus->cache_registration)
-        g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
-    if (bus->registration)
-        g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
-    if (bus->desktop) {
-        g_autoptr(GVariant) result = socket_call(bus, "Unembed", G_VARIANT_TYPE_UNIT);
+// Teardown runs on the bridge's private context and makes no synchronous GIO
+// call: those create a fresh main context (an eventfd or pipe) per call, and
+// GLib aborts when that cannot be allocated, which is exactly when descriptors
+// are scarce. Delivery, Unembed and close are asynchronous operations whose
+// callbacks run on the private context and only decrement `pending`.
+//
+// Everything teardown needs is acquired before the attachment is exposed, while
+// resources exist: a duplicate of the socket descriptor and one parked thread.
+// If either cannot be acquired, attaching fails cleanly. Close therefore never
+// has to create a descriptor or a thread. The thread bounds the transport waits
+// (500 ms after close begins it shuts the socket down through its own
+// descriptor, so GIO closing its descriptor cannot race it, and pending
+// operations complete with an error) and, if the owner's hard deadline passes
+// with completions outstanding, takes the whole bridge over, drives the private
+// context until every completion and the closed signal have arrived, and then
+// releases it. Nothing is freed while a callback can still run.
+#define CLOSE_BUDGET_US (500 * 1000)
+#define CLOSE_HARD_US (3 * 1000 * 1000)
+
+enum { TD_PARKED, TD_ARMED, TD_DISARMED, TD_HANDOFF };
+
+static void finish_teardown(Bus *bus);
+
+static gboolean closed_and_idle(Bus *bus) { return bus->pending == 0 && bus->closed; }
+static gboolean idle(Bus *bus) { return bus->pending == 0; }
+
+static void td_release(Bus *bus) {
+    if (!bus->td_ready) return;
+    close(bus->td_fd);
+    g_mutex_clear(&bus->td_lock);
+    g_cond_clear(&bus->td_cond);
+    bus->td_ready = FALSE;
+}
+
+static gpointer teardown_main(gpointer data) {
+    Bus *bus = data;
+    g_mutex_lock(&bus->td_lock);
+    while (bus->td_cmd == TD_PARKED) g_cond_wait(&bus->td_cond, &bus->td_lock);
+    if (bus->td_cmd == TD_ARMED) {
+        while (bus->td_cmd == TD_ARMED &&
+               g_cond_wait_until(&bus->td_cond, &bus->td_lock, bus->td_end)) {}
+        if (bus->td_cmd == TD_ARMED) { // Budget spent: cut the transport.
+            shutdown(bus->td_fd, SHUT_RDWR);
+            while (bus->td_cmd == TD_ARMED) g_cond_wait(&bus->td_cond, &bus->td_lock);
+        }
     }
+    gboolean take_over = bus->td_cmd == TD_HANDOFF;
+    g_mutex_unlock(&bus->td_lock);
+    if (take_over) {
+        // The transport is cut, so completion does not depend on the peer.
+        while (!closed_and_idle(bus))
+            if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+        td_release(bus);
+        finish_teardown(bus);
+    }
+    return NULL;
+}
+
+static int duplicate_fd(Bus *bus, int fd) {
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->dup_fd) return bus->dup_fd(fd);
+#endif
+    (void)bus;
+    return fcntl(fd, F_DUPFD_CLOEXEC, 3);
+}
+
+static GThread *spawn_thread(Bus *bus, GThreadFunc function, gpointer data) {
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->spawn) return bus->spawn(function, data);
+#endif
+    (void)bus;
+    return g_thread_try_new("mikui-atspi-teardown", function, data, NULL);
+}
+
+// Acquire the descriptor and thread close will need. False leaves nothing held.
+static gboolean teardown_acquire(Bus *bus) {
+    GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
+    if (!G_IS_SOCKET_CONNECTION(stream)) return FALSE;
+    int fd = g_socket_get_fd(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)));
+    int own = fd >= 0 ? duplicate_fd(bus, fd) : -1;
+    if (own < 0) return FALSE;
+    g_mutex_init(&bus->td_lock);
+    g_cond_init(&bus->td_cond);
+    bus->td_cmd = TD_PARKED;
+    bus->td_fd = own;
+    bus->td_ready = TRUE;
+    bus->td_thread = spawn_thread(bus, teardown_main, bus);
+    if (!bus->td_thread) {
+        td_release(bus);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void td_command(Bus *bus, int cmd) {
+    g_mutex_lock(&bus->td_lock);
+    bus->td_cmd = cmd;
+    if (cmd == TD_ARMED) bus->td_end = g_get_monotonic_time() + CLOSE_BUDGET_US;
+    g_cond_signal(&bus->td_cond);
+    g_mutex_unlock(&bus->td_lock);
+}
+
+// Cut the transport from the owner thread, which is also the only one that
+// closes it. Only used for an attachment that failed before it was exposed, and
+// for the owner's hard deadline.
+static void abandon_transport(Bus *bus) {
+    GIOStream *stream = bus->connection ? g_dbus_connection_get_stream(bus->connection) : NULL;
+    if (G_IS_SOCKET_CONNECTION(stream))
+        g_socket_shutdown(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)),
+                          TRUE, TRUE, NULL);
+}
+
+static void flush_done(GObject *source, GAsyncResult *result, gpointer data) {
+    Bus *bus = data;
+    g_dbus_connection_flush_finish(G_DBUS_CONNECTION(source), result, NULL);
+    bus->pending--;
+}
+
+static void unembed_done(GObject *source, GAsyncResult *result, gpointer data) {
+    Bus *bus = data;
+    g_autoptr(GVariant) reply =
+        g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+    bus->pending--;
+}
+
+#ifdef MIKUI_ATSPI_TESTING
+static gboolean delayed_close_done(gpointer data) {
+    Bus *bus = data;
+    bus->pending--;
+    return G_SOURCE_REMOVE;
+}
+#endif
+
+static void close_done(GObject *source, GAsyncResult *result, gpointer data) {
+    Bus *bus = data;
+    g_dbus_connection_close_finish(G_DBUS_CONNECTION(source), result, NULL);
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->close_delay_us) { // Complete late, as a loaded GIO worker might.
+        GSource *late = g_timeout_source_new(bus->close_delay_us / 1000);
+        g_source_set_callback(late, delayed_close_done, bus, NULL);
+        g_source_attach(late, bus->context);
+        g_source_unref(late);
+        return;
+    }
+#endif
+    bus->pending--;
+}
+
+static gboolean wait_for(Bus *bus, gboolean (*done)(Bus *), gint64 deadline) {
+    while (!done(bus)) {
+        if (g_get_monotonic_time() >= deadline) return FALSE;
+        if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+    }
+    return TRUE;
+}
+
+// Release everything. Only called once no callback can run any more.
+static void finish_teardown(Bus *bus) {
     if (bus->connection) {
-        g_dbus_connection_close_sync(bus->connection, NULL, NULL);
         g_clear_object(&bus->registry);
-        // close_sync finishes transport shutdown on a different context.
-        // The queued closed signal still owns the connection, which in turn
-        // owns our context. With ingress cut off, dispatch the remaining
-        // subtree lookups and their deferred calls, then release backing data.
-        // Cap the drain even if a source keeps returning G_SOURCE_CONTINUE.
+        // The queued closed signal still owns the connection, which in turn owns
+        // our context. With ingress cut off, dispatch the remaining subtree
+        // lookups and their deferred calls, then release backing data.
         dispatch_pending(bus);
         g_signal_handlers_disconnect_by_data(bus->connection, bus);
         g_object_unref(bus->connection);
@@ -476,8 +697,83 @@ void mikui_atspi_close(Bus *bus) {
     g_clear_pointer(&bus->info, g_dbus_node_info_unref);
     g_clear_pointer(&bus->order, g_ptr_array_unref);
     g_clear_pointer(&bus->frame, g_hash_table_unref);
+    g_free(bus->active_path);
     g_free(bus->title);
     g_free(bus);
+}
+
+// Close a connection that was never exposed (attach failed): the transport is
+// cut first, so the close completes locally and the owner can drain it.
+static void abort_attach(Bus *bus) {
+    bus->closing = TRUE;
+    bus->accept = FALSE;
+    bus->request = 0;
+    if (bus->connection) {
+        abandon_transport(bus);
+        g_main_context_push_thread_default(bus->context);
+        bus->pending++;
+        g_dbus_connection_close(bus->connection, NULL, close_done, bus);
+        while (!closed_and_idle(bus))
+            if (!g_main_context_iteration(bus->context, FALSE)) g_usleep(1000);
+        g_main_context_pop_thread_default(bus->context);
+    }
+    finish_teardown(bus);
+}
+
+void mikui_atspi_close(Bus *bus) {
+    if (!bus->td_ready) { // Never fully attached.
+        abort_attach(bus);
+        return;
+    }
+    gint64 hard = g_get_monotonic_time() + CLOSE_HARD_US;
+#ifdef MIKUI_ATSPI_TESTING
+    if (bus->hard_us) hard = g_get_monotonic_time() + bus->hard_us;
+#endif
+    td_command(bus, TD_ARMED);
+    g_main_context_push_thread_default(bus->context);
+    gboolean live = TRUE;
+    // Use the retained path: a withdrawn tree has no frame left to look up.
+    if (bus->announced_active && bus->active_path) {
+        set_active(bus, bus->active_path, FALSE);
+        // GIO queues signals and drops them on close, so try to deliver them first.
+        bus->pending++;
+        g_dbus_connection_flush(bus->connection, NULL, flush_done, bus);
+        live = wait_for(bus, idle, hard);
+    }
+    bus->closing = TRUE;
+    bus->accept = FALSE;
+    bus->request = 0;
+    if (bus->cache_registration)
+        g_dbus_connection_unregister_object(bus->connection, bus->cache_registration);
+    if (bus->registration)
+        g_dbus_connection_unregister_subtree(bus->connection, bus->registration);
+    if (live && bus->desktop) {
+#ifdef MIKUI_ATSPI_TESTING
+        if (bus->unembeds) ++*bus->unembeds;
+#endif
+        bus->pending++;
+        g_dbus_connection_call(bus->connection, REGISTRY, ROOT, ATSPI_DBUS_INTERFACE_SOCKET,
+            "Unembed", g_variant_new("((so))", unique(bus), ROOT), G_VARIANT_TYPE_UNIT,
+            G_DBUS_CALL_FLAGS_NONE, 2000, NULL, unembed_done, bus);
+        live = wait_for(bus, idle, hard);
+    }
+    if (!live) shutdown(bus->td_fd, SHUT_RDWR); // let the takeover's wait end
+    bus->pending++;
+    g_dbus_connection_close(bus->connection, NULL, close_done, bus);
+    if (live) live = wait_for(bus, closed_and_idle, hard);
+    g_main_context_pop_thread_default(bus->context);
+    if (live) {
+        td_command(bus, TD_DISARMED);
+        g_thread_join(bus->td_thread);
+        td_release(bus);
+        finish_teardown(bus);
+        return;
+    }
+    // Completions are still outstanding past the hard deadline: the parked
+    // thread takes the whole bridge over and releases it when they arrive.
+    GThread *owner = bus->td_thread;
+    td_command(bus, TD_HANDOFF);
+    g_thread_unref(owner);
 }
 
 static GDBusConnection *connect_bus(GMainContext *context) {
@@ -508,11 +804,11 @@ static GDBusProxy *registry_proxy(GDBusConnection *connection) {
         ATSPI_DBUS_INTERFACE_SOCKET, NULL, NULL);
 }
 
-Bus *mikui_atspi_connect(const char *title) {
+// Attach a freshly zeroed bridge. Tests pass one carrying per-bridge seams.
+static Bus *attach(Bus *bus, const char *title) {
     static const GDBusSubtreeVTable subtree = {
         .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
     };
-    Bus *bus = g_new0(Bus, 1);
     bus->context = g_main_context_new();
     bus->title = g_strdup(title);
     bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
@@ -520,6 +816,11 @@ Bus *mikui_atspi_connect(const char *title) {
     mikui_atspi_commit(bus);
     GDBusConnection *connection = connect_bus(bus->context);
     if (connection) own_connection(bus, connection);
+    // Acquire what teardown needs before anything is exposed or registered.
+    if (bus->connection && !teardown_acquire(bus)) {
+        abort_attach(bus);
+        return NULL;
+    }
     g_main_context_push_thread_default(bus->context);
     if (bus->connection && bus->info)
         bus->registry = registry_proxy(bus->connection);
@@ -541,4 +842,8 @@ Bus *mikui_atspi_connect(const char *title) {
     }
     mikui_atspi_close(bus);
     return NULL;
+}
+
+Bus *mikui_atspi_connect(const char *title) {
+    return attach(g_new0(Bus, 1), title);
 }

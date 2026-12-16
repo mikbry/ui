@@ -35,6 +35,7 @@
 //! to select a font in between; `main` below is `run!`'s own `wgpu` arm,
 //! expanded by hand with the Slug step inserted.
 
+#[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
 mod navigation_menu;
 
 use mikui_core::components::{Button, View};
@@ -228,14 +229,23 @@ fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args()
-        .skip(1)
-        .any(|arg| arg == "--component=dropdown")
+    #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
     {
-        return dropdown_native::run(dropdown_native::Recipe::nested());
+        if std::env::args()
+            .skip(1)
+            .any(|arg| arg == "--component=dropdown")
+        {
+            return dropdown_native::run(dropdown_native::Recipe::nested());
+        }
+        if std::env::args().any(|arg| arg == "--navigation-menu") {
+            return navigation_menu::run();
+        }
     }
-    if std::env::args().any(|arg| arg == "--navigation-menu") {
-        return navigation_menu::run();
+    #[cfg(not(any(not(target_os = "macos"), feature = "macos-winit")))]
+    {
+        if std::env::args().any(|arg| arg == "--navigation-menu" || arg == "--component=dropdown") {
+            return Err("this preview runs on winit; rebuild with `--features macos-winit`".into());
+        }
     }
 
     let app = mikui::Mikui::new()?;

@@ -86,7 +86,11 @@ pub mod appkit {
         AppKitApplication, AppKitContentView, AppKitEvent, AppKitEventRef, AppKitTextCaret,
         AppKitTextEdit, AppKitTextEditKind, AppKitTextFocus, AppKitTextGeneration,
         AppKitTextInputError, AppKitTextInputSession, AppKitTextState, AppKitTextVersion,
-        AppKitWake, AppKitWindow, WindowMetrics,
+        AppKitWake, AppKitWindow, AppKitWindowChrome, WindowMetrics,
+    };
+    pub use crate::macos::{
+        __debug_private_pasteboard_round_trip, pasteboard_text, set_cursor, set_pasteboard_text,
+        AppKitCursor,
     };
 }
 

@@ -48,6 +48,7 @@ use web_sys::{Document, Element, HtmlInputElement, Node};
 
 mod combobox;
 mod conversation;
+mod hover_card;
 mod item;
 mod menubar;
 mod progress;
@@ -330,6 +331,46 @@ pub(crate) fn render_ordinary_child(
             &mut Vec::new(),
         )
     })
+}
+
+/// Keep the native editor and buttons (including their listeners and tab
+/// order). Only plain add-ons forward clicks. Suppress the default mouse
+/// down blur so an already focused editor keeps its selection/composition.
+fn wire_input_group(group: &Element) -> Result<(), JsValue> {
+    group.set_attribute("role", "group")?;
+    group.set_attribute("data-slot", "input-group")?;
+    let Some(editor) = group.query_selector(":scope > div > :is(input, textarea)")? else {
+        return Ok(());
+    };
+    editor.set_attribute("data-slot", "input-group-control")?;
+    let editor = editor.dyn_into::<web_sys::HtmlElement>()?;
+    let addons = group.query_selector_all(":scope > p, :scope > div > p")?;
+    for i in 0..addons.length() {
+        let Some(addon) = addons.get(i) else { continue };
+        let addon = addon.dyn_into::<Element>()?;
+        let inline = addon.closest(".input-group-row")?.is_some();
+        let before = addon.compare_document_position(&editor)
+            & web_sys::Node::DOCUMENT_POSITION_FOLLOWING
+            != 0;
+        let align = match (inline, before) {
+            (true, true) => "inline-start",
+            (true, false) => "inline-end",
+            (false, true) => "block-start",
+            (false, false) => "block-end",
+        };
+        addon.set_attribute("data-slot", "input-group-addon")?;
+        addon.set_attribute("data-align", align)?;
+        let down = Closure::wrap(
+            Box::new(|event: web_sys::Event| event.prevent_default()) as Box<dyn Fn(_)>
+        );
+        windowed::listen_for_element(&addon, &addon, "mousedown", false, down)?;
+        let target = editor.clone();
+        let click = Closure::wrap(Box::new(move |_: web_sys::Event| {
+            let _ = target.focus();
+        }) as Box<dyn Fn(_)>);
+        windowed::listen_for_element(&addon, &addon, "click", false, click)?;
+    }
+    Ok(())
 }
 
 fn render_node(
@@ -751,7 +792,7 @@ fn render_node(
             bubble
         }
         NodeKind::Custom { type_name, props } if type_name == "hover_card_trigger" => {
-            render_hover_card_trigger(node, id, props, document, owner)?
+            hover_card::render(node, props, document, owner)?
         }
         // `"alert_dialog_trigger"` (#672 round 2) is special-cased for
         // the same `id`/`owner` reason `"hover_card_trigger"` above is.
@@ -872,6 +913,9 @@ fn render_node(
     };
     if !item::project(tree, node, &element)? && apply_generic_aria {
         apply_aria_attributes(&element, node)?;
+    }
+    if mikui_core::components::input_group::is_group(node) {
+        wire_input_group(&element)?;
     }
     if let Some(slot) = node.class.conversation() {
         conversation::attributes(&element, slot)?;
@@ -1476,12 +1520,20 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
+    // Passive Avatar content should not gain programmatic focus via tabindex=-1.
+    let passive_avatar = match &node.kind {
+        NodeKind::View(_) => class_has_token(node.class.raw(), "avatar"),
+        NodeKind::Text(_) => node.class.raw() == "avatar-fallback",
+        NodeKind::Image(image) => image.alt.is_some(),
+        _ => false,
+    };
     let pairs: Vec<(&str, String)> = aria
         .attribute_pairs_for_role(semantics.role)
         .into_iter()
         // tabindex=-1 would still allow programmatic focus on a status SVG.
         .filter(|(name, _)| {
-            *name != "tabindex" || semantics.role != mikui_runtime::AccessRole::Status
+            *name != "tabindex"
+                || (!passive_avatar && semantics.role != mikui_runtime::AccessRole::Status)
         })
         .filter(|(name, _)| *name != "aria-label" || !is_text_field)
         .collect();
@@ -3682,15 +3734,16 @@ fn render_select(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let options: Vec<String> = props
-        .get("options")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
-    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let disabled = props
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    use mikui_core::components::select::{self, Row};
+    let native = props["option_meta"].is_array();
+    let selected = select::selected_index(props);
+    let default = if native {
+        props["default_selected"].as_u64().map(|i| i as usize)
+    } else {
+        selected
+    };
+    let disabled = props["disabled"] == true;
+    let placeholder = props["placeholder"].as_str();
 
     let select = document
         .create_element("select")?
@@ -3703,54 +3756,169 @@ fn render_select(
     select.set_class_name(&class);
     select.set_disabled(disabled);
 
-    for (index, option) in options.iter().enumerate() {
-        let option_el = document
+    select.set_required(props["required"] == true);
+    if let Some(name) = props["name"].as_str() {
+        select.set_name(name);
+    }
+    if let Some(label) = props["label"].as_str() {
+        select.set_attribute("aria-label", label)?;
+    }
+    if let Some(prompt) = placeholder {
+        let option = document
             .create_element("option")?
             .dyn_into::<web_sys::HtmlOptionElement>()?;
-        option_el.set_value(&index.to_string());
-        option_el.set_text(option);
-        option_el.set_selected(index == selected);
-        select.append_child(&option_el)?;
+        option.set_attribute("data-slot", "native-select-option")?;
+        option.set_value("");
+        option.set_text(prompt);
+        option.set_disabled(true);
+        option.set_default_selected(default.is_none());
+        option.set_selected(selected.is_none());
+        select.append_child(&option)?;
+    }
+
+    let mut group = None;
+    for row in select::rows(props) {
+        match row {
+            Row::Group(label) => {
+                let element = document.create_element("optgroup")?;
+                element.set_attribute("label", label)?;
+                element.set_attribute("data-slot", "native-select-optgroup")?;
+                select.append_child(&element)?;
+                group = Some(element);
+            }
+            Row::Option {
+                index,
+                label,
+                disabled,
+            } => {
+                let option = document
+                    .create_element("option")?
+                    .dyn_into::<web_sys::HtmlOptionElement>()?;
+                let meta = &props["option_meta"][index];
+                if native {
+                    option.set_attribute("data-slot", "native-select-option")?;
+                }
+                if meta["group"].is_null() {
+                    group = None;
+                }
+                if let Some(value) = meta["value"].as_str() {
+                    option.set_value(value);
+                } else {
+                    option.set_value(&index.to_string());
+                }
+                option.set_text(label);
+                option.set_disabled(disabled);
+                option.set_default_selected(default == Some(index));
+                option.set_selected(selected == Some(index));
+                group
+                    .as_ref()
+                    .unwrap_or(select.as_ref())
+                    .append_child(&option)?;
+            }
+        }
     }
 
     if !disabled {
         let owner = Rc::clone(owner);
-        let node_index = id.index();
-        let node_generation = id.generation();
+        let offset = i32::from(placeholder.is_some());
+        if native {
+            listen_for_select_reset(&owner, id, document, &select)?;
+        }
         let onchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
-            let Some(target) = event.target() else {
+            let Some(target) = event
+                .target()
+                .and_then(|el| el.dyn_into::<web_sys::HtmlSelectElement>().ok())
+            else {
                 return;
             };
-            let Ok(target) = target.dyn_into::<web_sys::HtmlSelectElement>() else {
+            if target.disabled() {
                 return;
+            }
+            // selectedIndex counts options (including the prompt), never
+            // optgroups. Form values are opaque, even when they look numeric.
+            let action = {
+                let Ok(mut tree) = owner.try_borrow_mut() else {
+                    return;
+                };
+                let Some(NodeKind::Custom { props, .. }) = tree.get(id).map(|node| &node.kind)
+                else {
+                    return;
+                };
+                let index = usize::try_from(target.selected_index() - offset).ok();
+                let Some(index) = index.filter(|&i| {
+                    props["options"].get(i).is_some() && props["option_meta"][i]["disabled"] != true
+                }) else {
+                    target.set_selected_index(
+                        select::selected_index(props).map_or(offset - 1, |i| i as i32 + offset),
+                    );
+                    return;
+                };
+                select::select(&mut tree, id, index)
             };
-            let Ok(index) = target.value().parse::<usize>() else {
-                return;
-            };
-            sync_select(&owner, node_index, node_generation, index);
+            if let Some(action) = action {
+                fire_action(&owner, action.index(), action.generation());
+            }
         }) as Box<dyn FnMut(_)>);
-        select.set_onchange(Some(onchange.as_ref().unchecked_ref()));
-        windowed::keep_listener(onchange);
+        windowed::listen_for_element(&select, &select, "change", false, onchange)?;
     }
 
-    Ok(select.into())
+    if !native {
+        return Ok(select.into());
+    }
+    select.set_attribute("data-slot", "native-select")?;
+    select.set_attribute(
+        "data-size",
+        if props["small"] == true {
+            "sm"
+        } else {
+            "default"
+        },
+    )?;
+    let wrapper = document.create_element("div")?;
+    wrapper.set_attribute("data-slot", "native-select-wrapper")?;
+    wrapper.append_child(&select)?;
+    let icon = document.create_element("span")?;
+    icon.set_attribute("data-slot", "native-select-icon")?;
+    icon.set_attribute("aria-hidden", "true")?;
+    wrapper.append_child(&icon)?;
+    Ok(wrapper)
 }
 
-/// Drive `mikui_core::components::select::select` for the `"select"`
-/// node at `(index, generation)` in `owner`, then fire whichever action
-/// it returns — the `onchange` half of [`render_select`]'s write-back,
-/// mirroring [`sync_radio_group`].
-fn sync_select(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32, option_index: usize) {
-    let id = NodeId::from_raw(index, generation);
-    let action = mikui_core::components::select::select(&mut owner.borrow_mut(), id, option_index);
-    let Some(action_id) = action else {
-        return;
-    };
-    let mut ctx = owner.borrow().actions().fire(action_id);
-    if ctx.is_dirty() {
-        owner.borrow_mut().mark_dirty();
-    }
-    ctx.drain_emitted();
+// A form can acquire or lose this control without a change event, even
+// outside its subtree via the form attribute. Resolve ownership at reset.
+fn listen_for_select_reset(
+    owner: &Rc<RefCell<AppTree>>,
+    id: NodeId,
+    document: &Document,
+    select: &web_sys::HtmlSelectElement,
+) -> Result<(), JsValue> {
+    let owner = Rc::downgrade(owner);
+    let control = Rc::new(select.clone());
+    let reset = Closure::wrap(Box::new(move |event: web_sys::Event| {
+        let Some(form) = control.form() else {
+            return;
+        };
+        if event.target().as_ref() != Some(form.as_ref()) {
+            return;
+        }
+        let owner = owner.clone();
+        let control = Rc::downgrade(&control);
+        // Defer with a task, not a microtask: for a browser-dispatched reset
+        // (a real reset button) the microtask checkpoint runs right after this
+        // capture listener, before the form's own listeners can cancel it.
+        // Also ignore a disposed or reassociated control.
+        let restore = Closure::once_into_js(move || {
+            let (Some(control), Some(tree)) = (control.upgrade(), owner.upgrade()) else {
+                return;
+            };
+            if !event.default_prevented() && control.form().as_ref() == Some(&form) {
+                mikui_core::components::select::reset(&mut tree.borrow_mut(), id);
+            }
+        });
+        let _ = crate::utils::window()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(restore.unchecked_ref(), 0);
+    }) as Box<dyn FnMut(_)>);
+    windowed::listen_for_element(select, document, "reset", true, reset)
 }
 
 /// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real
@@ -3827,6 +3995,19 @@ fn render_textarea(
         format!("textarea {}", node.class.raw())
     };
     textarea.set_class_name(&class);
+    // An `h-*` class is an explicit height; the grouped recipe's intrinsic
+    // minimum must not floor it (see `.input-group-row > textarea`).
+    if let Some(height) = mikui_layout::explicit_height_px(&node.resolved) {
+        textarea.set_attribute("data-explicit-height", "")?;
+        textarea
+            .style()
+            .set_property("--textarea-height", &format!("{height}px"))?;
+    } else {
+        // The configured rows set an intrinsic minimum that always shows
+        // every row, under the same 4rem floor.
+        textarea.set_attribute("data-rows", "")?;
+        textarea.style().set_property("--rows", &rows.to_string())?;
+    }
 
     if !disabled {
         let node_idx = id.index();
@@ -4961,7 +5142,7 @@ fn next_alert_dialog_aria_id() -> u64 {
 /// Toggles `trigger_element`'s next sibling (the content `View`
 /// `AlertDialog::lower_to_tree` always pushes right after the trigger)
 /// between `display: none` and shown — same mechanism
-/// [`sync_context_menu_visibility`]/[`sync_hover_card_visibility`] use.
+/// [`sync_context_menu_visibility`] uses.
 /// Also keeps the trigger's own `aria-expanded` in sync (review, #672
 /// round 4, same "dialog semantics" finding — cheap alongside the
 /// content's own `role`/`aria-modal`, since this function already reads
@@ -5368,217 +5549,6 @@ fn render_alert_dialog_trigger(
     Ok(button.into())
 }
 
-/// Toggles `trigger_element`'s next sibling (the content `View`
-/// `HoverCard::lower_to_tree` always pushes right after the trigger)
-/// between `display: none` and shown — the Hover Card equivalent of
-/// [`sync_context_menu_visibility`], minus the item-highlight sync that
-/// doesn't apply here (a Hover Card's content is a plain text block,
-/// not a menu list — see `HoverCard`'s own doc).
-fn sync_hover_card_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
-    let is_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
-    if let Some(content_element) = trigger_element.next_element_sibling() {
-        set_content_display(&content_element, is_open);
-    }
-}
-
-/// A pending `setTimeout` handle paired with the `Closure` it was
-/// armed with — see `HoverCardInteraction::open_timer`'s own doc for
-/// why both halves travel together.
-type HoverCardTimer = Option<(i32, Closure<dyn FnMut()>)>;
-
-/// Per-trigger state backing [`render_hover_card_trigger`]'s delayed
-/// open/close — the DOM backend's own equivalent of `WgpuApp`'s
-/// `hover_card_anchors` map (mirrors its "treat focus the same as
-/// hovering, and Escape must suppress a pending reopen until both are
-/// gone" design), but driven by real browser timers (`window.
-/// setTimeout`) rather than a frame-polled clock: only `mikui-wgpu`'s
-/// pure `should_be_open`/`pending_deadline` functions need a wasm-safe
-/// `Duration`-math clock abstraction at all, because only they get
-/// *polled* every frame — a browser timer callback already *is* the
-/// "deadline reached" event, with no polling loop in between (see
-/// `HoverCard`'s own doc for the full wasm32-`Instant` story this
-/// backend sidesteps entirely by never touching a clock of its own).
-struct HoverCardInteraction {
-    hovering_trigger: bool,
-    hovering_content: bool,
-    focused: bool,
-    /// Set when Escape closes the card; cleared once hovering/focus all
-    /// drop to `false`. Until then, a pointer still parked on the
-    /// trigger (or focus still sitting on it) must not reopen the card
-    /// on its own — the user has to move away and back first, same
-    /// reason `WgpuApp::close_all_open_hover_cards` resets each
-    /// trigger's own hover anchor rather than leaving it untouched.
-    suppressed: bool,
-    /// The pending `setTimeout` handle *and* the `Closure` it's armed
-    /// with, together — review (#672 round 2): an earlier version only
-    /// stored the handle and `.forget()`'d the `Closure`, which froze
-    /// its own captured `Rc<RefCell<AppTree>>` alive forever the moment
-    /// a timer was *canceled* before firing (hover then leave before
-    /// `open_delay` elapses, say) — `.forget()` is only safe for a
-    /// closure guaranteed to run at some point; `clear_timeout_with_
-    /// handle` means it may never run at all. Storing the `Closure`
-    /// itself here instead means canceling (`Option::take` + drop) is
-    /// what actually frees it, exactly the same leak class the review's
-    /// Context Menu finding was about.
-    open_timer: HoverCardTimer,
-    close_timer: HoverCardTimer,
-    /// `render_hover_card_trigger` can't reach the content element at
-    /// render time — it's a separate sibling node the generic `View`
-    /// recursion appends immediately *after* this fn returns, so it
-    /// doesn't exist as a DOM node yet. These two listeners are instead
-    /// attached lazily, the first time any trigger event fires; by then
-    /// mounting has long finished and `next_element_sibling()` resolves.
-    content_listeners_attached: bool,
-}
-
-impl HoverCardInteraction {
-    fn new() -> Self {
-        Self {
-            hovering_trigger: false,
-            hovering_content: false,
-            focused: false,
-            suppressed: false,
-            open_timer: None,
-            close_timer: None,
-            content_listeners_attached: false,
-        }
-    }
-
-    fn any_active(&self) -> bool {
-        self.hovering_trigger || self.hovering_content || self.focused
-    }
-}
-
-/// Clears a pending `HoverCardInteraction` timer, if any: cancels the
-/// real `setTimeout` *and* drops the `Closure` it was armed with —
-/// dropping is what actually frees the `Rc<RefCell<AppTree>>` (and
-/// everything else) that closure captured. See `HoverCardInteraction::
-/// open_timer`'s own doc for why both halves matter.
-fn cancel_hover_card_timer(timer: &mut HoverCardTimer, window: &web_sys::Window) {
-    if let Some((handle, _closure)) = timer.take() {
-        window.clear_timeout_with_handle(handle);
-    }
-}
-
-/// Arms a `HoverCardInteraction` timer with `closure`, storing both the
-/// returned handle and the `Closure` itself together (see
-/// `HoverCardInteraction::open_timer`'s own doc) so a later cancel can
-/// free it. On the rare case `set_timeout` itself fails, `closure` is
-/// simply dropped here — nothing was ever scheduled to run it.
-fn arm_hover_card_timer(
-    timer: &mut HoverCardTimer,
-    window: &web_sys::Window,
-    closure: Closure<dyn FnMut()>,
-    delay_ms: i32,
-) {
-    let handle = window
-        .set_timeout_with_callback_and_timeout_and_arguments_0(
-            closure.as_ref().unchecked_ref(),
-            delay_ms,
-        )
-        .ok();
-    if let Some(handle) = handle {
-        *timer = Some((handle, closure));
-    }
-}
-
-/// Re-evaluates whether `trigger_id`'s card should be opening, staying
-/// open, or closing, given `state`'s current hover/focus flags — called
-/// after every mouseenter/mouseleave/focusin/focusout/Escape on either
-/// the trigger or its content. Mirrors `WgpuApp::update_hover_cards`'
-/// own per-tick decision, but event-driven instead of polled: each
-/// transition schedules or cancels a `window.setTimeout` directly,
-/// rather than comparing against a `pending_deadline`.
-#[allow(clippy::too_many_arguments)]
-fn update_hover_card_interaction(
-    state: &Rc<RefCell<HoverCardInteraction>>,
-    window: &web_sys::Window,
-    owner: &Rc<RefCell<AppTree>>,
-    trigger_id: NodeId,
-    button: &web_sys::HtmlButtonElement,
-    open_delay_ms: i32,
-    close_delay_ms: i32,
-) {
-    let active = state.borrow().any_active();
-    if active {
-        cancel_hover_card_timer(&mut state.borrow_mut().close_timer, window);
-        let (suppressed, already_open, pending_open) = {
-            let s = state.borrow();
-            (
-                s.suppressed,
-                mikui_core::components::is_hover_card_open(&owner.borrow(), trigger_id),
-                s.open_timer.is_some(),
-            )
-        };
-        if !suppressed && !already_open && !pending_open {
-            let state_for_timer = Rc::clone(state);
-            let owner_for_timer = Rc::clone(owner);
-            let button_for_timer = button.clone();
-            let closure = Closure::wrap(Box::new(move || {
-                // Drops this very `Closure` (see `open_timer`'s own
-                // doc) — safe once it's already running: the captured
-                // environment lives on the stack for this call
-                // regardless, same pattern `add_self_detaching_
-                // document_listener`'s own `.take()` already relies on.
-                state_for_timer.borrow_mut().open_timer = None;
-                mikui_core::components::open_hover_card(
-                    &mut owner_for_timer.borrow_mut(),
-                    trigger_id,
-                );
-                sync_hover_card_visibility(
-                    &owner_for_timer.borrow(),
-                    trigger_id,
-                    &button_for_timer,
-                );
-            }) as Box<dyn FnMut()>);
-            arm_hover_card_timer(
-                &mut state.borrow_mut().open_timer,
-                window,
-                closure,
-                open_delay_ms,
-            );
-        }
-    } else {
-        cancel_hover_card_timer(&mut state.borrow_mut().open_timer, window);
-        state.borrow_mut().suppressed = false;
-        let (already_closed, pending_close) = {
-            let s = state.borrow();
-            (
-                !mikui_core::components::is_hover_card_open(&owner.borrow(), trigger_id),
-                s.close_timer.is_some(),
-            )
-        };
-        if !already_closed && !pending_close {
-            let state_for_timer = Rc::clone(state);
-            let owner_for_timer = Rc::clone(owner);
-            let button_for_timer = button.clone();
-            let closure = Closure::wrap(Box::new(move || {
-                state_for_timer.borrow_mut().close_timer = None;
-                // Re-check: hovering/focus may have resumed between
-                // this timer being scheduled and it actually firing.
-                if state_for_timer.borrow().any_active() {
-                    return;
-                }
-                mikui_core::components::close_hover_card(
-                    &mut owner_for_timer.borrow_mut(),
-                    trigger_id,
-                );
-                sync_hover_card_visibility(
-                    &owner_for_timer.borrow(),
-                    trigger_id,
-                    &button_for_timer,
-                );
-            }) as Box<dyn FnMut()>);
-            arm_hover_card_timer(
-                &mut state.borrow_mut().close_timer,
-                window,
-                closure,
-                close_delay_ms,
-            );
-        }
-    }
-}
-
 /// Globally unique `id` for a disclosure content `View`'s own DOM
 /// element — review (#672 round 4): deriving it from `content_id` alone
 /// (its tree-local index + generation) isn't actually globally unique,
@@ -5728,301 +5698,6 @@ fn render_disclosure_trigger(
         }) as Box<dyn FnMut(_)>);
         button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
         windowed::keep_listener(onclick);
-    }
-
-    Ok(button.into())
-}
-
-/// Renders a `HoverCard`'s trigger — the `"hover_card_trigger"`
-/// `NodeKind::Custom` node (#582) — as a plain `<button>`, the same
-/// Ghost-button look [`render_context_menu_trigger`] uses (see that
-/// fn's own doc for why a label-only trigger).
-///
-/// Review (#672): this type had no DOM renderer at all — the generic
-/// `NodeKind::Custom` fallback in [`render_tree`] rejects any
-/// `type_name` the registry doesn't recognize, so a `HoverCard` failed
-/// to render on the default web backend entirely. Opening/closing is
-/// driven by real `window.setTimeout` timers through
-/// [`update_hover_card_interaction`] (not `mikui_core::components::
-/// hover_card`'s pure `should_be_open`/`pending_deadline` — those exist
-/// for `mikui-wgpu`'s own frame-polled model specifically; a timer
-/// callback already *is* the "deadline reached" event here): hovering
-/// *or* focusing the trigger schedules an open after `open_delay_ms`,
-/// leaving *and* blurring it schedules a close after `close_delay_ms`,
-/// and hovering the content (attached lazily — see
-/// [`HoverCardInteraction::content_listeners_attached`]'s own doc)
-/// counts as still-active the same way `WgpuApp::update_hover_cards`'
-/// own raw pointer-hover check does, so moving from the trigger onto
-/// the content it just revealed doesn't close it out from under the
-/// pointer. Escape closes immediately and suppresses a reopen until
-/// the pointer and focus have both left — see
-/// [`HoverCardInteraction::suppressed`]'s own doc.
-fn render_hover_card_trigger(
-    node: &mikui_runtime::Node,
-    id: NodeId,
-    props: &serde_json::Value,
-    document: &Document,
-    owner: &Rc<RefCell<AppTree>>,
-) -> Result<Element, JsValue> {
-    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-    let disabled = props
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let open_delay_ms = props
-        .get("open_delay_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(700) as i32;
-    let close_delay_ms = props
-        .get("close_delay_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(300) as i32;
-
-    let button = document
-        .create_element("button")?
-        .dyn_into::<web_sys::HtmlButtonElement>()?;
-    button.set_type("button");
-    button.set_text_content(Some(label));
-    button.set_disabled(disabled);
-    let class = if node.class.raw().is_empty() {
-        "btn btn-ghost hover-card-trigger".to_string()
-    } else {
-        format!("btn btn-ghost hover-card-trigger {}", node.class.raw())
-    };
-    button.set_class_name(&class);
-
-    if !disabled {
-        if let Some(window) = web_sys::window() {
-            let node_index = id.index();
-            let node_generation = id.generation();
-            let state = Rc::new(RefCell::new(HoverCardInteraction::new()));
-            let state_for_dispose = Rc::clone(&state);
-            let window_for_dispose = window.clone();
-            windowed::on_row_dispose(move || {
-                let mut state = state_for_dispose.borrow_mut();
-                cancel_hover_card_timer(&mut state.open_timer, &window_for_dispose);
-                cancel_hover_card_timer(&mut state.close_timer, &window_for_dispose);
-            });
-
-            // Lazily attaches the content sibling's own mouseenter/
-            // mouseleave the first time any trigger event fires — see
-            // `HoverCardInteraction::content_listeners_attached`'s own
-            // doc for why this can't happen eagerly, at render time.
-            let attach_content_listeners = {
-                // Kept by the trigger's row/scope-owned closures, independently
-                // of the render-time listener capture stack.
-                let listeners = windowed::DeferredListeners::default();
-                let state = Rc::clone(&state);
-                let window = window.clone();
-                let owner = Rc::clone(owner);
-                let button = button.clone();
-                move || {
-                    if state.borrow().content_listeners_attached {
-                        return;
-                    }
-                    state.borrow_mut().content_listeners_attached = true;
-                    let Some(content) = button.next_element_sibling() else {
-                        return;
-                    };
-
-                    let state_for_enter = Rc::clone(&state);
-                    let window_for_enter = window.clone();
-                    let owner_for_enter = Rc::clone(&owner);
-                    let button_for_enter = button.clone();
-                    let onenter = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
-                        let id = NodeId::from_raw(node_index, node_generation);
-                        state_for_enter.borrow_mut().hovering_content = true;
-                        update_hover_card_interaction(
-                            &state_for_enter,
-                            &window_for_enter,
-                            &owner_for_enter,
-                            id,
-                            &button_for_enter,
-                            open_delay_ms,
-                            close_delay_ms,
-                        );
-                    }) as Box<dyn FnMut(_)>);
-                    let _ = content.add_event_listener_with_callback(
-                        "mouseenter",
-                        onenter.as_ref().unchecked_ref(),
-                    );
-                    listeners.keep(&content, "mouseenter", onenter);
-
-                    let state_for_leave = Rc::clone(&state);
-                    let window_for_leave = window.clone();
-                    let owner_for_leave = Rc::clone(&owner);
-                    let button_for_leave = button.clone();
-                    let onleave = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
-                        let id = NodeId::from_raw(node_index, node_generation);
-                        state_for_leave.borrow_mut().hovering_content = false;
-                        update_hover_card_interaction(
-                            &state_for_leave,
-                            &window_for_leave,
-                            &owner_for_leave,
-                            id,
-                            &button_for_leave,
-                            open_delay_ms,
-                            close_delay_ms,
-                        );
-                    }) as Box<dyn FnMut(_)>);
-                    let _ = content.add_event_listener_with_callback(
-                        "mouseleave",
-                        onleave.as_ref().unchecked_ref(),
-                    );
-                    listeners.keep(&content, "mouseleave", onleave);
-                }
-            };
-
-            let state_for_trigger_enter = Rc::clone(&state);
-            let window_for_trigger_enter = window.clone();
-            let owner_for_trigger_enter = Rc::clone(owner);
-            let button_for_trigger_enter = button.clone();
-            let attach_for_trigger_enter = attach_content_listeners.clone();
-            let ontriggerenter = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
-                attach_for_trigger_enter();
-                let id = NodeId::from_raw(node_index, node_generation);
-                state_for_trigger_enter.borrow_mut().hovering_trigger = true;
-                update_hover_card_interaction(
-                    &state_for_trigger_enter,
-                    &window_for_trigger_enter,
-                    &owner_for_trigger_enter,
-                    id,
-                    &button_for_trigger_enter,
-                    open_delay_ms,
-                    close_delay_ms,
-                );
-            }) as Box<dyn FnMut(_)>);
-            button.add_event_listener_with_callback(
-                "mouseenter",
-                ontriggerenter.as_ref().unchecked_ref(),
-            )?;
-            windowed::keep_event_listener(&button, "mouseenter", ontriggerenter);
-
-            let state_for_trigger_leave = Rc::clone(&state);
-            let window_for_trigger_leave = window.clone();
-            let owner_for_trigger_leave = Rc::clone(owner);
-            let button_for_trigger_leave = button.clone();
-            let ontriggerleave = Closure::wrap(Box::new(move |_event: web_sys::MouseEvent| {
-                let id = NodeId::from_raw(node_index, node_generation);
-                state_for_trigger_leave.borrow_mut().hovering_trigger = false;
-                update_hover_card_interaction(
-                    &state_for_trigger_leave,
-                    &window_for_trigger_leave,
-                    &owner_for_trigger_leave,
-                    id,
-                    &button_for_trigger_leave,
-                    open_delay_ms,
-                    close_delay_ms,
-                );
-            }) as Box<dyn FnMut(_)>);
-            button.add_event_listener_with_callback(
-                "mouseleave",
-                ontriggerleave.as_ref().unchecked_ref(),
-            )?;
-            windowed::keep_event_listener(&button, "mouseleave", ontriggerleave);
-
-            let state_for_focusin = Rc::clone(&state);
-            let window_for_focusin = window.clone();
-            let owner_for_focusin = Rc::clone(owner);
-            let button_for_focusin = button.clone();
-            let attach_for_focusin = attach_content_listeners.clone();
-            let onfocusin = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
-                attach_for_focusin();
-                let id = NodeId::from_raw(node_index, node_generation);
-                state_for_focusin.borrow_mut().focused = true;
-                update_hover_card_interaction(
-                    &state_for_focusin,
-                    &window_for_focusin,
-                    &owner_for_focusin,
-                    id,
-                    &button_for_focusin,
-                    open_delay_ms,
-                    close_delay_ms,
-                );
-            }) as Box<dyn FnMut(_)>);
-            button
-                .add_event_listener_with_callback("focusin", onfocusin.as_ref().unchecked_ref())?;
-            windowed::keep_event_listener(&button, "focusin", onfocusin);
-
-            let state_for_focusout = Rc::clone(&state);
-            let window_for_focusout = window.clone();
-            let owner_for_focusout = Rc::clone(owner);
-            let button_for_focusout = button.clone();
-            let onfocusout = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
-                let id = NodeId::from_raw(node_index, node_generation);
-                state_for_focusout.borrow_mut().focused = false;
-                update_hover_card_interaction(
-                    &state_for_focusout,
-                    &window_for_focusout,
-                    &owner_for_focusout,
-                    id,
-                    &button_for_focusout,
-                    open_delay_ms,
-                    close_delay_ms,
-                );
-            }) as Box<dyn FnMut(_)>);
-            button.add_event_listener_with_callback(
-                "focusout",
-                onfocusout.as_ref().unchecked_ref(),
-            )?;
-            windowed::keep_event_listener(&button, "focusout", onfocusout);
-
-            // Review (#672 round 2): Escape must close the card even
-            // while focus sits elsewhere entirely (`document.body`,
-            // say) — a real Hover Card dismisses on Escape the moment
-            // the pointer is merely *hovering* it, the same way `mikui-
-            // wgpu`'s own `apply_escape_press` (a global key handler,
-            // not scoped to whichever node happens to be focused)
-            // already does. A trigger-local `onkeydown` only ever fires
-            // while the trigger itself has DOM focus — too narrow.
-            //
-            // Review round 4: the original `!is_hover_card_open` early
-            // return missed the *opening delay* itself — hovering,
-            // `open_timer` armed, but not yet open. `is_hover_card_open`
-            // is correctly `false` in that window, so Escape pressed
-            // during it returned immediately without ever canceling the
-            // pending timer; once it later fired, the card opened
-            // anyway, as if Escape had never happened. Now also acts
-            // whenever an open timer is still pending, not just once
-            // the card is already open — same "was this trigger even in
-            // play at all" signal `mikui-wgpu`'s own round-4 fix for the
-            // identical gap reads from its `HoverCardAnchor::hovering`.
-            let state_for_escape = Rc::clone(&state);
-            let window_for_escape = window.clone();
-            let owner_for_escape = Rc::clone(owner);
-            let button_for_escape = button.clone();
-            add_self_detaching_document_listener::<web_sys::KeyboardEvent, _>(
-                document,
-                "keydown",
-                button.clone().into(),
-                move |event| {
-                    if event.key() != "Escape" {
-                        return;
-                    }
-                    let id = NodeId::from_raw(node_index, node_generation);
-                    let is_open =
-                        mikui_core::components::is_hover_card_open(&owner_for_escape.borrow(), id);
-                    let pending_open = state_for_escape.borrow().open_timer.is_some();
-                    if !is_open && !pending_open {
-                        return;
-                    }
-                    cancel_hover_card_timer(
-                        &mut state_for_escape.borrow_mut().open_timer,
-                        &window_for_escape,
-                    );
-                    cancel_hover_card_timer(
-                        &mut state_for_escape.borrow_mut().close_timer,
-                        &window_for_escape,
-                    );
-                    state_for_escape.borrow_mut().suppressed = true;
-                    mikui_core::components::close_hover_card(
-                        &mut owner_for_escape.borrow_mut(),
-                        id,
-                    );
-                    sync_hover_card_visibility(&owner_for_escape.borrow(), id, &button_for_escape);
-                },
-            )?;
-        }
     }
 
     Ok(button.into())
@@ -6910,6 +6585,9 @@ fn render_image(
     match &img.source {
         ImageSource::Encoded { format, bytes } => {
             let el = document.create_element("img")?;
+            if let Some(alt) = &img.alt {
+                el.set_attribute("alt", alt)?;
+            }
             let class = if node.class.raw().is_empty() {
                 format!("image {fit_class}")
             } else {

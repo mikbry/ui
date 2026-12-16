@@ -485,6 +485,7 @@ fn resolve_aria_attributes(
         AccessRole::ToggleButton(_) => Some("button"),
         AccessRole::Radio(_) => Some("radio"),
         AccessRole::ProgressBar => Some("progressbar"),
+        AccessRole::Slider => Some("slider"),
         AccessRole::Navigation => Some("navigation"),
         AccessRole::Link => Some("link"),
         AccessRole::TextField => Some("textbox"),
@@ -1347,6 +1348,28 @@ mod tests {
         assert_eq!(from_semantics.label, Some("Delete".to_string()));
         assert_eq!(from_semantics.disabled, Some(true));
         assert_eq!(from_semantics.tabindex, Some(-1));
+    }
+
+    #[test]
+    fn slider_uses_live_disabled_state_and_preserves_its_accessible_name() {
+        let mut tree = AppTree::new();
+        let id = tree
+            .push_custom(tree.root(), "slider", serde_json::json!({}), "")
+            .unwrap();
+        for disabled in [false, true] {
+            tree.set_custom_props(id, &serde_json::json!({
+                "disabled": disabled, "a11y": {"name": "Volume", "actions": ["press"], "disabled": !disabled}
+            }));
+            let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+            let access = compute_accessibility_tree(&tree, &layout);
+            let slider = access.get(id).unwrap();
+            assert_eq!(slider.role, AccessRole::Slider);
+            assert_eq!(slider.name.as_deref(), Some("Volume"));
+            assert_eq!(slider.focus_order, (!disabled).then_some(0));
+            assert_eq!(slider.disabled, disabled);
+            assert!(slider.actions.is_empty());
+            assert_eq!(aria_attributes(slider).role, Some("slider"));
+        }
     }
 
     #[test]

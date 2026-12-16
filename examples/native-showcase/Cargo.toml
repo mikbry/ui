@@ -15,10 +15,18 @@ license.workspace = true
 # bitmap-fallback opt-out path.
 default = ["wgpu", "slug"]
 wgpu = ["mikui/wgpu"]
-slug = ["mikui/slug", "dropdown-native/slug"]
+slug = ["mikui/slug", "dropdown-native?/slug"]
+# macOS runs the owned AppKit host with no winit. This restores the winit
+# preview routes (`--component=dropdown`, `--navigation-menu`) and the
+# `MIKUI_APPKIT=winit` fallback on macOS; Linux and Windows always have them.
+macos-winit = [
+    "mikui/macos-winit",
+    "dep:dropdown-native",
+    "dep:winit",
+    "mikui-wgpu/winit",
+]
 
 [dependencies]
-dropdown-native = { path = "../dropdown-native", default-features = false }
 # `default-features = false`: mikui defaults to `slug`-on (#311). Pinning it
 # here is what makes this crate's own `default`/`slug` features above the
 # actual source of truth, so `--no-default-features --features wgpu` really
@@ -48,8 +56,6 @@ shadcn-parity = { path = "../shadcn-parity", default-features = false, features 
 # directly, same as `mikui-wgpu`/`mikui-web` already do.
 mikui-core = { path = "../../crates/core" }
 showcase-common = { path = "../showcase-common", default-features = false }
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
-winit = { workspace = true }
 # Real OS clipboard for the `TextField`s in this showcase's Ctrl/Cmd+C/X/V
 # (#447) — evaluated against the same maintenance/transitive-footprint bar
 # #201's SVG work applied before banning svgtypes/usvg in deny.toml:
@@ -60,6 +66,18 @@ winit = { workspace = true }
 # example, not `mikui-wgpu` itself — a real clipboard is a host/app
 # decision (see `mikui_core::platform::PlatformHost`'s own module doc).
 arboard = { version = "3.7", default-features = false }
+
+# winit is the windowing host on every native target except macOS, where the
+# owned AppKit host is the default and winit is the `macos-winit` opt-in.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+dropdown-native = { path = "../dropdown-native", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["winit"] }
+winit = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dropdown-native = { path = "../dropdown-native", default-features = false, optional = true }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false, features = ["appkit-host"] }
+winit = { workspace = true, optional = true }
 
 [dev-dependencies]
 # #570: the structural regression test (`src/main.rs`'s own `mod tests`)

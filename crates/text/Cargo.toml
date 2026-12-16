@@ -15,8 +15,6 @@ opentype-shaping = ["dep:harfrust", "dep:unicode-bidi"]
 
 [dependencies]
 thiserror = { workspace = true }
-# Static CFF outline decoding. Keep ttf-parser independent as the test oracle.
-skrifa = { version = "~0.42.1", default-features = false, features = ["std"] }
 # Reviewed in docs/reports/302-opentype-shaping.md. No ICU, font-embedded
 # Wasm interpreter, native library, or GPU dependency.
 harfrust = { version = "=0.16.2", optional = true, default-features = false, features = ["std"] }
