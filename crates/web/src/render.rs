@@ -52,6 +52,7 @@ mod hover_card;
 mod item;
 mod menubar;
 mod progress;
+mod toggle_group;
 mod windowed;
 pub use windowed::{dispose_windowed_collections, refresh_windowed_collections};
 
@@ -740,6 +741,11 @@ fn render_node(
         // leaf shape as Badge), so it never recurses.
         NodeKind::Custom { type_name, props } if type_name == "separator" => {
             render_separator(node, props, document)?
+        }
+        NodeKind::Custom { type_name, .. }
+            if matches!(type_name.as_str(), "toggle_button" | "toggle_group") =>
+        {
+            toggle_group::render(tree, node, document, owner)?
         }
         // `"toggle"` (#580) is special-cased for the same reason `"badge"`
         // above is, plus one more: unlike `Badge`, it needs `id` and

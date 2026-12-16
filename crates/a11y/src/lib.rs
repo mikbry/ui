@@ -482,6 +482,8 @@ fn resolve_aria_attributes(
         AccessRole::Status => Some("status"),
         AccessRole::Button => Some("button"),
         AccessRole::Checkbox(_) => Some("checkbox"),
+        AccessRole::ToggleButton(_) => Some("button"),
+        AccessRole::Radio(_) => Some("radio"),
         AccessRole::ProgressBar => Some("progressbar"),
         AccessRole::Slider => Some("slider"),
         AccessRole::Navigation => Some("navigation"),

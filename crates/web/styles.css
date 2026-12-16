@@ -591,6 +591,37 @@
     cursor: not-allowed;
   }
 
+  :where(.mikui-toggle-group) { display: flex; width: fit-content; align-items: center; }
+  :where(.mikui-toggle) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: fit-content;
+    height: 2.25rem;
+    min-width: 2.25rem;
+    padding: 0 .5rem;
+    font-size: .875rem;
+    font-weight: 500;
+    border-radius: .375rem;
+    border: 0;
+    color: inherit;
+    background: transparent;
+  }
+  :where(.mikui-toggle-group > .mikui-toggle) { min-width: 0; padding: 0 .75rem; }
+  :where(.mikui-toggle-group > .mikui-toggle:not(:first-child)) { border-start-start-radius: 0; border-end-start-radius: 0; }
+  :where(.mikui-toggle-group > .mikui-toggle:not(:last-child)) { border-start-end-radius: 0; border-end-end-radius: 0; }
+  :where(.mikui-toggle:hover:enabled) { background: var(--muted, oklch(0.97 0 0)); }
+  :where(.mikui-toggle[data-state="on"]) {
+    background: var(--accent, oklch(0.97 0 0));
+    color: var(--accent-foreground, oklch(0.205 0 0));
+  }
+  :where(.mikui-toggle:focus-visible) { z-index: 1; outline: 2px solid var(--ring, oklch(0.708 0 0)); }
+  :where(.mikui-toggle:disabled) { opacity: .5; }
+  @media (forced-colors: active) {
+    :where(.mikui-toggle[data-state="on"]) { outline: 2px solid Highlight; outline-offset: -4px; }
+    :where(.mikui-toggle:focus-visible) { border: 2px solid ButtonText; }
+  }
+
   /* `SegmentedSelect` ("Toggle Group", #580/#598 review follow-up): a
      `role="radiogroup"` of plain `<button>`s, unlike `.toggle`'s native
      `<input type="checkbox">` above — a button has no native "checked"

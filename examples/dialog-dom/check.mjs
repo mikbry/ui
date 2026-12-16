@@ -7,6 +7,7 @@ import { checkNativeSelect } from '../web-showcase/check-native-select.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkHoverCard } from '../web-showcase/check-hover-card.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
+import { checkToggles } from '../web-showcase/check-toggles.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
 import { checkSlider } from '../web-showcase/check-slider.mjs';
@@ -28,10 +29,14 @@ const showcase = [
   { name: 'native-select', label: 'Native Select', check: checkNativeSelect },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
   { name: 'hover-card', label: 'Hover Card', check: checkHoverCard },
-  { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
+  { name: 'kbd', label: 'Kbd', check: checkKbd, samples: [['#kbd-preview', 'kbd']] },
   { name: 'item', label: 'Item', check: checkItem },
-  { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
-  { name: 'slider', label: 'Slider', check: checkSlider, sample: 'input[type=range]' },
+  { name: 'typography', label: 'Typography', check: checkTypography, samples: [['#typography-preview', 'h1']] },
+  { name: 'slider', label: 'Slider', check: checkSlider, samples: [['#slider-preview', 'input[type=range]']] },
+  {
+    name: 'toggles', label: 'Toggle and Toggle Group', check: checkToggles,
+    samples: [['#toggle-preview', 'button.mikui-toggle'], ['#toggle-group-preview', 'button.mikui-toggle']],
+  },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'input-group', label: 'Input Group', check: checkInputGroup },
   { name: 'empty', label: 'Empty', check: checkEmpty },
@@ -120,9 +125,8 @@ async function run() {
     await send('Runtime.enable');
     if (showcase) {
       await showcase.check({ evaluate, send, origin });
-      if (showcase.sample) {
+      for (const [hash, sample] of showcase.samples ?? []) {
         // Change the query to force a fresh document before each fragment scroll.
-        const hash = `#${showcase.name}-preview`;
         for (const [width, height, search] of [[1024, 400, '?direct'], [360, 469, '']]) {
           await send('Emulation.setDeviceMetricsOverride', {
             width, height, deviceScaleFactor: 1, mobile: false,
@@ -131,13 +135,13 @@ async function run() {
           assert(!navigation.errorText);
           const deadline = Date.now() + 10000;
           while (!await evaluate(`location.search === '${search}' &&
-            !!document.querySelector('${hash}:target ${showcase.sample}')`)) {
+            !!document.querySelector('${hash}:target ${sample}')`)) {
             assert(Date.now() < deadline, `direct ${hash} mounted`);
             await delay(50);
           }
           await evaluate('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
           assert(await evaluate(`(() => {
-            const rect = document.querySelector('${hash} ${showcase.sample}').getBoundingClientRect();
+            const rect = document.querySelector('${hash} ${sample}').getBoundingClientRect();
             return rect.top >= 0 && rect.height > 0 && rect.bottom <= innerHeight;
           })()`), `direct ${hash} shows its first sample at ${width}×${height}`);
         }
@@ -714,7 +718,7 @@ async function run() {
     }
     ws?.close();
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
     } else {
       child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
       console.error('Chrome did not exit; its temporary profile was retained.');

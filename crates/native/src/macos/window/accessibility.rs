@@ -16,6 +16,7 @@ extern "C" {
     static NSAccessibilityButtonRole: Id;
     static NSAccessibilityCheckBoxRole: Id;
     static NSAccessibilityComboBoxRole: Id;
+    static NSAccessibilityRadioButtonRole: Id;
     static NSAccessibilityGroupRole: Id;
     static NSAccessibilityLinkRole: Id;
     static NSAccessibilityMenuBarRole: Id;
@@ -70,6 +71,10 @@ impl AccessibilityRole {
 pub enum AccessibilityValue {
     /// Specializes a [AccessibilityRole::Button]. `None` means mixed.
     Checkbox(Option<bool>),
+    /// A button with a persistent pressed value.
+    ToggleButton(bool),
+    /// A single-selection toggle group item.
+    Radio(bool),
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
@@ -96,6 +101,9 @@ impl PartialEq for AccessibilityValue {
         let equal = |a: f64, b: f64| a == b || (a.is_nan() && b.is_nan());
         match (self, other) {
             (Self::Checkbox(a), Self::Checkbox(b)) => a == b,
+            (Self::ToggleButton(a), Self::ToggleButton(b)) | (Self::Radio(a), Self::Radio(b)) => {
+                a == b
+            }
             (Self::TextField(a), Self::TextField(b)) => a == b,
             (Self::Heading(a), Self::Heading(b)) => a == b,
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
@@ -127,7 +135,9 @@ impl AccessibilityValue {
 
     fn compatible_with(&self, node: &AccessibilityNode, bars: &[u64], popup: Option<u64>) -> bool {
         match self {
-            Self::Checkbox(_) => node.role == AccessibilityRole::Button,
+            Self::Checkbox(_) | Self::ToggleButton(_) | Self::Radio(_) => {
+                node.role == AccessibilityRole::Button
+            }
             Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
             Self::Heading(level) => {
                 node.role == AccessibilityRole::StaticText
@@ -918,7 +928,16 @@ impl<'window> AccessibilityAttachment<'window> {
                         NSAccessibilitySliderRole
                     }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
-                    AccessibilityRole::Button if value.is_some() => NSAccessibilityCheckBoxRole,
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::Radio(_))) =>
+                    {
+                        NSAccessibilityRadioButtonRole
+                    }
+                    AccessibilityRole::Button
+                        if matches!(value, Some(AccessibilityValue::Checkbox(_))) =>
+                    {
+                        NSAccessibilityCheckBoxRole
+                    }
                     AccessibilityRole::Disclosure { .. } if value.is_some() => {
                         NSAccessibilityComboBoxRole
                     }
@@ -935,6 +954,14 @@ impl<'window> AccessibilityAttachment<'window> {
                         class("NSNumber"),
                         sel("numberWithInt:"),
                         checked.map_or(2, i32::from),
+                    )),
+                    Some(
+                        AccessibilityValue::ToggleButton(pressed)
+                        | AccessibilityValue::Radio(pressed),
+                    ) => Some(send1(
+                        class("NSNumber"),
+                        sel("numberWithInt:"),
+                        i32::from(*pressed),
                     )),
                     Some(AccessibilityValue::Heading(level)) => Some(send1(
                         class("NSNumber"),
@@ -1127,7 +1154,9 @@ mod tests {
 
     #[test]
     fn value_changes_require_the_same_control_kind() {
-        use AccessibilityValue::{Checkbox, Heading, IndeterminateProgress, Progress, TextField};
+        use AccessibilityValue::{
+            Checkbox, Heading, IndeterminateProgress, Progress, Radio, TextField, ToggleButton,
+        };
         assert_eq!(Heading(2), Heading(2));
         assert!(Heading(3).changed_from(&Heading(2)));
         assert!(!Heading(2).changed_from(&IndeterminateProgress));
@@ -1138,6 +1167,13 @@ mod tests {
         assert!(!filled.changed_from(&filled));
         assert!(!filled.changed_from(&Checkbox(None)));
         assert!(!Checkbox(Some(true)).changed_from(&filled));
+        for control in [ToggleButton, Radio] {
+            assert_eq!(control(true), control(true));
+            assert!(!control(false).changed_from(&control(false)));
+            assert!(control(true).changed_from(&control(false)));
+        }
+        assert_ne!(ToggleButton(true), Radio(true));
+        assert!(!ToggleButton(true).changed_from(&Radio(false)));
         let progress = Progress {
             value: 0.0,
             max: 1.0,

@@ -41,6 +41,8 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "empty",
         "kbd",
         "item",
+        "toggle",
+        "toggle-group",
         "hover-card",
         "menubar",
         "native-select",
@@ -71,6 +73,8 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         list.contains("Feedback\n  alert\n  empty\n  progress\n  skeleton\n  spinner\n  toast\n")
     );
     for (group, id) in [
+        ("Actions", "toggle"),
+        ("Actions", "toggle-group"),
         ("Actions", "menubar"),
         ("Inputs", "input-group"),
         ("Inputs", "native-select"),

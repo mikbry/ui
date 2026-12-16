@@ -160,6 +160,7 @@ pub(super) fn exercise(
     // A Sidebar replaces the application tree. Give it its own window so
     // both scenarios exercise teardown of a live publication on close.
     sidebar(application);
+    toggles(application);
     println!("AppKit accessibility smoke passed on a presented Metal surface");
 }
 
@@ -190,6 +191,73 @@ fn close_window(
     assert!(window.is_closed());
     assert!(unsafe { children(view) }.is_empty());
     assert!(!owner.set_enabled(true));
+}
+
+fn toggles(application: &Application) {
+    use mikui_core::components::{
+        Mikui, Progress, ScrollArea, Spinner, Toggle, ToggleGroup, ToggleGroupItem,
+    };
+    use mikui_wgpu::{WgpuApp, WgpuRendererRegistry};
+
+    let window = AppKitWindow::new("Toggle accessibility", [120.0, 120.0], [480.0, 300.0]);
+    let mut surface = Surface::new(&window);
+    let core = Mikui::new().child(
+        ScrollArea::new()
+            .class("w-80 h-60")
+            .child(Toggle::new().label("Bold").pressed(false))
+            .child(
+                ToggleGroup::single("Alignment")
+                    .item(ToggleGroupItem::new("Left").pressed(true))
+                    .item(ToggleGroupItem::new("Center").disabled(true))
+                    .item(ToggleGroupItem::new("Right")),
+            )
+            .child(Progress::new("Upload").max(4.).value(1.))
+            .child(Spinner::new().label("Saving changes")),
+    );
+    let app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    let mut owner = surface.owner(app);
+    window.show();
+    application.activate();
+    wait_for_foreground(application, &window);
+    let view = window.content_view().as_raw().as_ptr();
+    assert!(owner.set_enabled(true));
+    let mut redraw = |applied| {
+        let result = owner.redraw(|app| surface.present(app));
+        assert!(result.presented && result.published);
+        assert_eq!(result.action_applied, applied);
+    };
+    redraw(false);
+    let bold = menubar::find(view, "AXButton", "Bold");
+    let group = menubar::find(view, "AXGroup", "Alignment");
+    let radio = |name| menubar::find(group.0, "AXRadioButton", name);
+    let left = radio("Left");
+    let center = radio("Center");
+    let right = radio("Right");
+    let upload = menubar::find(view, "AXProgressIndicator", "Upload");
+    let status = unsafe {
+        let node = children(view)
+            .into_iter()
+            .find(|&node| text(node, c"accessibilityRole") == "AXStaticText")
+            .unwrap();
+        assert_eq!(text(node, c"accessibilityValue"), "Saving changes");
+        Retained::new(node)
+    };
+    assert!(!press(status.0) && !press(upload.0) && !press(center.0));
+    assert_eq!(checked_value(bold.0), 0);
+    assert!(press(bold.0));
+    redraw(true);
+    assert_eq!(checked_value(bold.0), 1);
+    assert_eq!(checked_value(left.0), 1);
+    assert_eq!(checked_value(right.0), 0);
+    assert!(press(right.0));
+    redraw(true);
+    assert_eq!(checked_value(left.0), 0);
+    assert_eq!(checked_value(right.0), 1);
+    assert_eq!(checked_value(bold.0), 1);
+    close_window(application, &window, &mut owner);
+    for node in [bold, group, left, center, right, upload, status] {
+        node.assert_detached();
+    }
 }
 
 fn sidebar(application: &Application) {
@@ -336,11 +404,11 @@ fn sidebar(application: &Application) {
         clipped.height > 0.0 && clipped.height <= 40.0,
         "{clipped:?}"
     );
-    assert_eq!(checkbox_value(pinned.0), 2);
+    assert_eq!(checked_value(pinned.0), 2);
     assert!(press(pinned.0));
     redraw();
     assert!(focused(pinned.0));
-    assert_eq!(checkbox_value(pinned.0), 1);
+    assert_eq!(checked_value(pinned.0), 1);
     assert!(unsafe { frame(close.0) }.width > 0.0);
     let projects = button(view, "Projects");
     unsafe { send1::<_, ()>(projects.0, c"setAccessibilityFocused:", Bool::from(true)) };
@@ -356,7 +424,7 @@ fn sidebar(application: &Application) {
     assert_ne!(progress("Sync").0, sync.0);
     let alerts = only_checkbox(view, "Alerts");
     assert_ne!(alerts.0, background.0);
-    assert_eq!(checkbox_value(alerts.0), 0);
+    assert_eq!(checked_value(alerts.0), 0);
     background.assert_detached();
     export.assert_detached();
     let restored = button(view, "Show sidebar");
@@ -368,7 +436,7 @@ fn sidebar(application: &Application) {
     alerts.assert_detached();
     let returned = only_checkbox(view, "Pinned");
     assert_ne!(returned.0, pinned.0);
-    assert_eq!(checkbox_value(returned.0), 1);
+    assert_eq!(checked_value(returned.0), 1);
     let reopened = button(view, "Close sidebar");
     assert_ne!(reopened.0, close.0);
     assert!(focused(reopened.0));
@@ -379,7 +447,7 @@ fn sidebar(application: &Application) {
     returned.assert_detached();
 }
 
-fn checkbox_value(element: Id) -> i32 {
+fn checked_value(element: Id) -> i32 {
     unsafe {
         let value: Id = send0(element, c"accessibilityValue");
         assert!(!value.is_null());
@@ -456,7 +524,7 @@ fn checkboxes(
             send0::<Bool>(checkbox.0, c"isAccessibilityEnabled"),
             Bool::from(true)
         );
-        assert_eq!(checkbox_value(checkbox.0), 2);
+        assert_eq!(checked_value(checkbox.0), 2);
         for (element, selector, allowed) in [
             (checkbox.0, c"accessibilityPerformPress", true),
             (checkbox.0, c"setAccessibilityFocused:", true),
@@ -474,7 +542,7 @@ fn checkboxes(
             );
         }
         assert_eq!(text(disabled, c"accessibilityLabel"), "Locked");
-        assert_eq!(checkbox_value(disabled), 1);
+        assert_eq!(checked_value(disabled), 1);
         assert_eq!(
             send0::<Bool>(disabled, c"isAccessibilityEnabled"),
             Bool::from(false)
@@ -489,7 +557,7 @@ fn checkboxes(
         unsafe { send0::<Bool>(checkbox.0, c"isAccessibilityFocused") },
         Bool::from(true)
     );
-    assert_eq!(checkbox_value(checkbox.0), 2);
+    assert_eq!(checked_value(checkbox.0), 2);
     assert!(changes.take().is_empty());
 
     window.set_content_size([800.0, 600.0]);
@@ -528,11 +596,11 @@ fn checkboxes(
     for (before, after) in [(2, 1), (1, 0)] {
         assert!(press(checkbox.0));
         assert!(!press(checkbox.0));
-        assert_eq!(checkbox_value(checkbox.0), before);
+        assert_eq!(checked_value(checkbox.0), before);
         let result = owner.redraw(|app| surface.present(app));
         assert!(result.action_applied && result.presented && result.published);
         assert_eq!(unsafe { children(group.0)[0] }, checkbox.0);
-        assert_eq!(checkbox_value(checkbox.0), after);
+        assert_eq!(checked_value(checkbox.0), after);
         assert_eq!(
             unsafe { send0::<Bool>(recipient.0, c"isAccessibilityFocused") },
             Bool::from(false)
@@ -544,7 +612,7 @@ fn checkboxes(
     if let Some(directory) = std::env::var_os("MIKUI_AX_OBSERVER_DIR") {
         observe_changes(application, window, owner, surface, directory.as_ref());
         assert_eq!(changes.take(), [true, false]);
-        assert_eq!(checkbox_value(checkbox.0), 0);
+        assert_eq!(checked_value(checkbox.0), 0);
     }
 
     // Fence a queued Press and retire the actual object on a published omission.
@@ -576,7 +644,7 @@ fn checkboxes(
     recipient.assert_detached();
     let returned = unsafe { Retained::new(children(children(view)[2])[0]) };
     assert_ne!(returned.0, checkbox.0);
-    assert_eq!(checkbox_value(returned.0), 0);
+    assert_eq!(checked_value(returned.0), 0);
     checkbox.assert_detached();
     assert!(changes.take().is_empty());
     returned

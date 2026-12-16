@@ -50,6 +50,7 @@ pub struct FrameSnapshot {
     combobox_geometry: bool,
     navigation_geometry: bool,
     checkbox_geometry: bool,
+    toggle_geometry: [bool; 2],
     slider_geometry: bool,
     progress_geometry: bool,
     menubar_geometry: bool,
@@ -85,6 +86,7 @@ impl FrameSnapshot {
             combobox_geometry: registry.combobox_geometry,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
+            toggle_geometry: registry.toggle_geometry,
             slider_geometry: registry.slider_geometry,
             progress_geometry: registry.progress_geometry,
             menubar_geometry,
@@ -157,6 +159,9 @@ impl FrameSnapshot {
                         && props.is_object() && !props["x"].is_number() && !props["y"].is_number());
             let menubar = self.menubar_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == mikui_core::components::menubar::TYPE_NAME);
+            let supported_toggle = matches!(&node.kind, NodeKind::Custom {type_name,..}
+                if (type_name=="toggle_group" && self.toggle_geometry[0])
+                || (type_name=="toggle_button" && self.toggle_geometry[1] && node.children.is_empty()));
             // The arc rotates inside a fixed square. Only the leaf box
             // contributes a frame, independent of the current phase.
             let supported_spinner = self.spinner_geometry
@@ -171,6 +176,7 @@ impl FrameSnapshot {
             if !panel
                 && !named_image
                 && !supported_spinner
+                && !supported_toggle
                 && !menubar
                 && !supported_navigation
                 && !supported_leaf

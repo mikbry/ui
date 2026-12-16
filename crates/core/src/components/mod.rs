@@ -83,6 +83,7 @@ pub mod text_field;
 pub mod textarea;
 pub mod toast;
 pub mod toggle;
+pub mod toggle_group;
 pub mod tooltip;
 pub mod view;
 
@@ -173,6 +174,7 @@ pub use text_field::*;
 pub use textarea::*;
 pub use toast::{ToastPlacement, ToastViewport};
 pub use toggle::Toggle;
+pub use toggle_group::{ToggleGroup, ToggleGroupItem};
 pub use tooltip::Tooltip;
 pub use view::*;
 
@@ -282,6 +284,7 @@ impl LoweringRegistry {
         reg.register::<Kbd>();
         reg.register::<KbdGroup>();
         reg.register::<Toggle>();
+        reg.register::<ToggleGroup>();
         reg.register::<Tooltip>();
         reg.register::<ToastViewport>();
         reg.register::<Checkbox>();

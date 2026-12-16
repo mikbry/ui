@@ -173,9 +173,10 @@ impl WgpuApp {
                 if self.apply_slider_key(key) {
                     return self.focused_node;
                 }
-                if self
-                    .route_activation_key(key, true, repeat, false)
-                    .is_none()
+                if !self.navigate_toggle_group(key)
+                    && self
+                        .route_activation_key(key, true, repeat, false)
+                        .is_none()
                 {
                     // The same focused-control order as the winit shell, minus
                     // the text-field and combobox paths handled above.
@@ -423,6 +424,38 @@ mod tests {
     use mikui_core::components::{Combobox, Mikui, TextField};
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn toggle_navigation_skips_disabled_items_and_cancels_the_held_press() {
+        use mikui_core::components::{ToggleGroup, ToggleGroupItem};
+
+        let hits = Rc::new(RefCell::new(Vec::new()));
+        let log = hits.clone();
+        let core = Mikui::new().child(
+            ToggleGroup::multiple("Formatting")
+                .item(ToggleGroupItem::new("Bold").pressed(true))
+                .item(ToggleGroupItem::new("Italic").disabled(true))
+                .item(ToggleGroupItem::new("Underline"))
+                .on_change(move |i, pressed| log.borrow_mut().push((i, pressed))),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let [first, last] = app.focus_order()[..] else {
+            panic!()
+        };
+        app.appkit_key(KeyCode::Tab.into(), true, false, false);
+        assert_eq!(app.focused_node(), Some(first));
+        app.appkit_key(KeyCode::Space.into(), true, false, false);
+        app.appkit_key(KeyCode::ArrowRight.into(), true, false, false);
+        app.appkit_key(KeyCode::Space.into(), false, false, false);
+        assert_eq!(app.focused_node(), Some(last));
+        assert!(hits.borrow().is_empty());
+        for key in [KeyCode::Home, KeyCode::End, KeyCode::Enter] {
+            app.appkit_key(key.into(), true, false, false);
+            app.appkit_key(key.into(), false, false, false);
+        }
+        assert_eq!(*hits.borrow(), [(2, true)]);
+    }
 
     fn fixture() -> (WgpuApp, Editor, Rc<RefCell<Vec<usize>>>) {
         let hits = Rc::new(RefCell::new(Vec::new()));

@@ -4282,6 +4282,33 @@ impl WgpuApp {
         }
     }
 
+    // Keep every enabled item independently addressable to native
+    // accessibility while Tab visits only one button per group.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tab_order(&self) -> Vec<NodeId> {
+        use mikui_core::components::toggle_group;
+        let mut order = self.focus_order();
+        if let Some(core) = &self.core {
+            let core = core.borrow();
+            let tree = core.tree();
+            let mut stops = std::collections::HashMap::new();
+            order.retain(|&id| {
+                toggle_group::group(tree, id).is_none_or(|parent| {
+                    let stop = stops.entry(parent).or_insert_with(|| {
+                        self.focused_node
+                            .filter(|&focused| {
+                                toggle_group::group(tree, focused) == Some(parent)
+                                    && toggle_group::enabled(tree, focused)
+                            })
+                            .or_else(|| toggle_group::tab_stop(tree, parent))
+                    });
+                    *stop == Some(id)
+                })
+            });
+        }
+        order
+    }
+
     /// Current keyboard location. A retained host can capture it before
     /// replacing a subtree and restore focus to the corresponding new stop.
     #[cfg(not(target_arch = "wasm32"))]
@@ -5066,6 +5093,32 @@ impl WgpuApp {
         self.scroll_area_at(cursor)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn navigate_toggle_group(&mut self, physical_key: PhysicalKey) -> bool {
+        use mikui_core::input::Key;
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowRight) => Key::Right,
+            PhysicalKey::Code(KeyCode::ArrowLeft) => Key::Left,
+            PhysicalKey::Code(KeyCode::ArrowDown) => Key::Down,
+            PhysicalKey::Code(KeyCode::ArrowUp) => Key::Up,
+            PhysicalKey::Code(KeyCode::Home) => Key::Home,
+            PhysicalKey::Code(KeyCode::End) => Key::End,
+            _ => return false,
+        };
+        let (Some(focused), Some(core)) = (self.focused_activation_target(), &self.core) else {
+            return false;
+        };
+        let target = mikui_core::components::toggle_group::navigate(
+            core.borrow_mut().tree_mut(),
+            focused,
+            key,
+        );
+        let Some(target) = target else { return false };
+        self.cancel_pending_activation_key();
+        self.focus_tab_stop(target);
+        true
+    }
+
     /// Routes a real keyboard key to the Tab-focused `checkbox`/
     /// `radio_group`/`select`/`tabs` `Custom` node's own tree-level
     /// write-back (#581 review round 3) — the same functions a mouse
@@ -5124,7 +5177,12 @@ impl WgpuApp {
                 Some(NodeKind::Custom { type_name, props })
                     if matches!(
                         type_name.as_str(),
-                        "menu_list" | "checkbox" | "radio_group" | "select" | "tabs"
+                        "menu_list"
+                            | "toggle_button"
+                            | "checkbox"
+                            | "radio_group"
+                            | "select"
+                            | "tabs"
                     ) =>
                 {
                     let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -5134,6 +5192,7 @@ impl WgpuApp {
             }
         };
         let action_id = match type_name.as_str() {
+            "toggle_button" => return self.navigate_toggle_group(physical_key),
             "menu_list" => {
                 use mikui_core::input::NavigationIntent;
                 if self.focused_activation_target() != Some(focused) {
@@ -14278,6 +14337,58 @@ mod tests {
             WgpuTheme::default(),
             "an unarmed toggle must not swap the theme even if the flag was set"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn toggle_group_roves_without_selection_and_commits_on_release() {
+        use mikui_core::components::{Mikui as CoreMikui, Toggle, ToggleGroup, ToggleGroupItem};
+        let seen = Rc::new(Cell::new(None));
+        let log = Rc::clone(&seen);
+        let core = CoreMikui::new()
+            .child(
+                ToggleGroup::single("Text")
+                    .item(ToggleGroupItem::new("A").pressed(true))
+                    .item(ToggleGroupItem::new("B").disabled(true))
+                    .item(ToggleGroupItem::new("C"))
+                    .on_change(move |i, v| log.set(Some((i, v)))),
+            )
+            .child(Toggle::new().label("Other").pressed(false));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let [a, c, other] = app.focus_order()[..] else {
+            panic!()
+        };
+        assert_eq!(app.tab_order(), [a, other]);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(a));
+        let space = PhysicalKey::Code(KeyCode::Space);
+        assert!(app.handle_activation_key(space, " ", true, false));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowRight), false));
+        app.handle_activation_key(space, " ", false, false);
+        assert_eq!(app.focused_node, Some(c));
+        assert_eq!(seen.get(), None);
+        assert!(app.handle_activation_key(space, " ", true, false));
+        app.handle_activation_key(space, " ", true, true);
+        assert_eq!(seen.get(), None);
+        assert!(app.handle_activation_key(space, " ", false, false));
+        assert_eq!(seen.take(), Some((2, true)));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(other));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(c));
+        let point = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == a)
+            .unwrap()
+            .rect
+            .center();
+        app.handle_mouse_press(point, std::time::Instant::now());
+        app.handle_mouse_release(point);
+        assert_eq!(seen.take(), Some((0, true)));
+        assert_eq!(app.focused_node, Some(a));
+        assert_eq!(app.tab_order(), [a, other]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
