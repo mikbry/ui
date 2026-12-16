@@ -87,7 +87,7 @@ fn assert_geometry(expected: &[Segment], actual: &[OutlineCommand], tolerance: f
                 current = point;
             }
             Segment::Line(point) => {
-                // Skrifa can represent the final straight edge by Close.
+                // The final straight edge back to the start is the Close.
                 if point != start || actual.peek() != Some(&OutlineCommand::Close) {
                     let Some(OutlineCommand::LineTo { x, y }) = actual.next() else {
                         panic!("expected LineTo for {segment:?}");
@@ -280,5 +280,99 @@ fn cff_registration_resolves_bold_italic_and_applies_gpos() {
     assert_eq!(
         run.glyphs[1].x_px - run.glyphs[0].x_px,
         f32::from(face.advance_width(a)) + f32::from(kerning)
+    );
+}
+
+/// Decode every glyph of a possibly corrupt font. Any outcome except a panic,
+/// a hang or a non-finite coordinate is acceptable.
+fn exercise(bytes: &[u8]) {
+    let Ok(face) = SfntFace::parse(Arc::from(bytes), 0) else {
+        return;
+    };
+    for ch in " AVOgQé日本字𠀋".chars() {
+        let _ = face.glyph_index(ch);
+    }
+    for id in 0..face.num_glyphs().min(64) {
+        let _ = face.advance_width(id);
+        let Ok(outline) = face.glyph_outline(id) else {
+            continue;
+        };
+        for command in &outline.commands {
+            let coordinates: &[f32] = match command {
+                OutlineCommand::MoveTo { x, y } | OutlineCommand::LineTo { x, y } => &[*x, *y],
+                OutlineCommand::QuadTo { cx, cy, x, y } => &[*cx, *cy, *x, *y],
+                _ => &[],
+            };
+            assert!(coordinates.iter().all(|c| c.is_finite()), "{command:?}");
+        }
+    }
+}
+
+#[test]
+fn truncated_cff_fonts_fail_cleanly() {
+    for bytes in [SERIF, CID] {
+        for len in 0..bytes.len() {
+            exercise(&bytes[..len]);
+        }
+    }
+}
+
+#[test]
+fn corrupted_cff_fonts_fail_cleanly() {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for bytes in [
+        SERIF,
+        CID,
+        include_bytes!("fixtures/cff/MikuiFractional-1000.otf"),
+    ] {
+        for round in 0..2500 {
+            let mut corrupt = bytes.to_vec();
+            for _ in 0..1 + round % 3 {
+                let at = next() as usize % corrupt.len();
+                corrupt[at] = next() as u8;
+            }
+            exercise(&corrupt);
+        }
+    }
+}
+
+#[test]
+fn collection_members_keep_their_own_cff_outlines() {
+    // A `ttcf` header pointing at two copies of the same font: each face
+    // index resolves its own table directory.
+    let one = SERIF;
+    let header = 12 + 2 * 4;
+    let mut collection = b"ttcf\0\x01\0\0\0\0\0\x02".to_vec();
+    collection.extend((header as u32).to_be_bytes());
+    collection.extend(((header + one.len()) as u32).to_be_bytes());
+    for _ in 0..2 {
+        // Table offsets inside each copy are relative to the file start, so
+        // shift them to the copy's position.
+        let base = collection.len() as u32;
+        let mut copy = one.to_vec();
+        let tables = u16::from_be_bytes([copy[4], copy[5]]) as usize;
+        for table in 0..tables {
+            let offset = 12 + table * 16 + 8;
+            let shifted = u32::from_be_bytes(copy[offset..offset + 4].try_into().unwrap()) + base;
+            copy[offset..offset + 4].copy_from_slice(&shifted.to_be_bytes());
+        }
+        collection.extend(copy);
+    }
+    let reference = SfntFace::parse(Arc::from(one), 0).unwrap();
+    let a = reference.glyph_index('A').unwrap();
+    for index in 0..2 {
+        let face = SfntFace::parse(Arc::from(&collection[..]), index).unwrap();
+        assert_eq!(face.glyph_index('A'), Some(a));
+        assert_eq!(face.glyph_outline(a), reference.glyph_outline(a));
+    }
+    assert_eq!(
+        SfntFace::parse(Arc::from(&collection[..]), 2).map(|_| ()),
+        Err(SfntError::FaceIndexOutOfRange(2))
     );
 }
