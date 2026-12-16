@@ -626,5 +626,13 @@ mod tests {
             overlay.origin.y >= painted.height_end() - 0.6
                 || overlay.bottom() <= painted.origin.y + 0.6
         );
+        // The pointer moving onto the painted preview (under the transformed ancestor) keeps the card open.
+        over(&mut app, crate::input_router::from_core_rect(overlay));
+        app.update_hover_cards(now);
+        assert!(hover_card::is_hover_card_open(
+            app.core.as_ref().unwrap().borrow().tree(),
+            id
+        ));
+        assert_eq!(app.hover_cards.owner.as_ref().map(|(o, _)| *o), Some(id));
     }
 }

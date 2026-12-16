@@ -137,7 +137,9 @@ fn admits(
     viewport: Size,
     cursor: Point,
 ) -> bool {
-    if !is_transformed(tree, entry.node) {
+    // A preview's hit is pushed in viewport space after every transform scope is popped, so it takes the ordinary path.
+    let is_preview = hover_card::trigger_for(tree, entry.node).is_some_and(|t| t != entry.node);
+    if is_preview || !is_transformed(tree, entry.node) {
         return crate::pointer::hit_entry(std::slice::from_ref(entry), cursor).is_some();
     }
     let path = transform_path(tree, layouts, entry.node, viewport);
