@@ -43,6 +43,11 @@ export function buildBlockProblems(build) {
   else if (build.productionTree !== build.candidateProductionTree) why.push('production tree does not equal the stated candidate');
   if (!HEX40.test(build.candidate ?? '')) why.push('no stated candidate');
   if (build.dirtyPaths !== '0') why.push(`dirty source (${build.dirtyPaths})`);
+  // Workspace build inputs outside `crates` (manifest, lockfile, cargo config,
+  // toolchain, atoms-on-wgpu) must equal the candidate's. A manifest from a
+  // binary that does not report them cannot qualify (fail closed).
+  if (build.inputsMatchCandidate !== true) why.push('workspace build inputs are not shown to equal the stated candidate');
+  else if (!build.buildInputs || build.buildInputs !== build.candidateBuildInputs) why.push('workspace build inputs differ from the stated candidate');
   if (!['slug', 'bitmap'].includes(build.lane)) why.push('unknown lane');
   return why;
 }

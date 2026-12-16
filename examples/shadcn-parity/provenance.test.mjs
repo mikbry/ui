@@ -73,7 +73,7 @@ import { buildNativeCandidate, stampNativeManifest } from './native-provenance.m
 
 const h40 = (c) => c.repeat(40);
 const goodBuild = {
-  schema: 'mikui-parity-native-build/1', verified: true, dirtyPaths: '0', productionMatchesCandidate: true, binarySha256: 'a'.repeat(64),
+  schema: 'mikui-parity-native-build/1', verified: true, dirtyPaths: '0', productionMatchesCandidate: true, inputsMatchCandidate: true, buildInputs: 'Cargo.lock=' + 'a'.repeat(40), candidateBuildInputs: 'Cargo.lock=' + 'a'.repeat(40), binarySha256: 'a'.repeat(64),
   productionTree: h40('1'), candidateProductionTree: h40('1'), head: h40('2'), candidate: h40('3'),
   parityFixtureTree: h40('4'), screenshotTree: h40('5'), profile: 'dev', lane: 'slug',
 };
@@ -93,6 +93,23 @@ test('native evidence is a baseline only with a hashed executable, tree ids that
   assert.equal(buildNativeCandidate({ build: { ...goodBuild, schema: 'x' }, stampedAt: 'x' }).evidence, 'unverified');
 });
 
+test('negative control: a changed Cargo.lock or atoms-on-wgpu input is not a baseline even with equal production crates and zero dirty paths', () => {
+  // The producer reports equal crates, dirtyPaths "0" and a hashed binary, but its
+  // workspace build inputs differ from the candidate's (a committed lock or direct
+  // dependency change that the old classifier could not see).
+  const drift = { ...goodBuild, inputsMatchCandidate: false, buildInputs: 'Cargo.lock=' + 'b'.repeat(40), candidateBuildInputs: 'Cargo.lock=' + 'a'.repeat(40) };
+  const out = buildNativeCandidate({ build: drift, stampedAt: 'x' });
+  assert.equal(out.evidence, 'unverified');
+  assert.match(out.reason, /build inputs/);
+  // A manifest from a binary that predates the input report fails closed too.
+  const { inputsMatchCandidate, buildInputs, candidateBuildInputs, ...legacy } = goodBuild;
+  assert.equal(buildNativeCandidate({ build: legacy, stampedAt: 'x' }).evidence, 'unverified');
+  // A forged boolean without equal reported inputs is not enough either.
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, candidateBuildInputs: 'Cargo.lock=' + 'c'.repeat(40) }, stampedAt: 'x' }).evidence, 'unverified');
+  // Control: the parity/screenshot fixture trees may differ from the candidate's overlay and stay a baseline.
+  assert.equal(buildNativeCandidate({ build: { ...goodBuild, parityFixtureTree: h40('7'), screenshotTree: h40('8') }, stampedAt: 'x' }).evidence, 'baseline');
+});
+
 test('a manifest without a valid build block, or contradicted by the operator, is never a baseline', () => {
   const legacy = buildNativeCandidate({ build: null, stampedAt: 'x' });
   assert.equal(legacy.evidence, 'unverified');
@@ -105,12 +122,12 @@ test('a manifest without a valid build block, or contradicted by the operator, i
 
 test('the native writer actually emits every build key the stamper reads (contract with the Rust producer)', () => {
   const rust = readFileSync(new URL('../wgpu-screenshot/src/bin/shadcn-parity-screenshot.rs', import.meta.url), 'utf8');
-  for (const key of ['schema', 'lane', 'profile', 'head', 'productionTree', 'parityFixtureTree', 'screenshotTree', 'dirtyPaths', 'candidate', 'candidateProductionTree', 'productionMatchesCandidate', 'binarySha256', 'verified']) {
+  for (const key of ['schema', 'lane', 'profile', 'head', 'productionTree', 'parityFixtureTree', 'screenshotTree', 'dirtyPaths', 'candidate', 'candidateProductionTree', 'productionMatchesCandidate', 'buildInputs', 'candidateBuildInputs', 'inputsMatchCandidate', 'binarySha256', 'verified']) {
     assert.ok(rust.includes(`\\"${key}\\"`), `producer must write build.${key}`);
   }
   assert.ok(rust.includes('mikui-parity-native-build/1'));
   assert.ok(existsSync(new URL('../wgpu-screenshot/build.rs', import.meta.url)), 'build.rs bakes the identity');
-  for (const env of ['MIKUI_BUILD_HEAD', 'MIKUI_BUILD_PRODUCTION_TREE', 'MIKUI_BUILD_DIRTY_PATHS', 'MIKUI_BUILD_CANDIDATE_TREE']) {
+  for (const env of ['MIKUI_BUILD_HEAD', 'MIKUI_BUILD_PRODUCTION_TREE', 'MIKUI_BUILD_DIRTY_PATHS', 'MIKUI_BUILD_CANDIDATE_TREE', 'MIKUI_BUILD_INPUTS', 'MIKUI_BUILD_CANDIDATE_INPUTS', 'MIKUI_BUILD_INPUTS_MATCH_CANDIDATE']) {
     assert.ok(rust.includes(env) && readFileSync(new URL('../wgpu-screenshot/build.rs', import.meta.url), 'utf8').includes(env), env);
   }
 });

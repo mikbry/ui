@@ -201,7 +201,7 @@ mod component {
                 "--group-width" => {
                     let v = value()?;
                     let px: u32 = v.parse().map_err(|_| format!("bad group width {v:?}"))?;
-                    if px == 0 || px % 4 != 0 {
+                    if px == 0 || !px.is_multiple_of(4) {
                         return Err(format!("group width {px} must be a positive multiple of 4"));
                     }
                     out.group_widths.push(px);
@@ -359,9 +359,13 @@ mod component {
         let dirty = env!("MIKUI_BUILD_DIRTY_PATHS");
         let digest = identity::self_digest();
         let matches = env!("MIKUI_BUILD_PRODUCTION_MATCHES_CANDIDATE") == "true";
-        let verified = dirty == "0" && matches && digest.is_some();
+        // Workspace build inputs outside `crates` (manifest, lockfile, cargo
+        // config, toolchain, the direct `atoms-on-wgpu` dependency) must equal
+        // the candidate's; only the parity/screenshot fixture trees may differ.
+        let inputs_match = env!("MIKUI_BUILD_INPUTS_MATCH_CANDIDATE") == "true";
+        let verified = dirty == "0" && matches && inputs_match && digest.is_some();
         format!(
-            "{{\"schema\":\"mikui-parity-native-build/1\",\"lane\":{},\"profile\":{},\"head\":{},\"productionTree\":{},\"parityFixtureTree\":{},\"screenshotTree\":{},\"dirtyPaths\":{},\"candidate\":{},\"candidateProductionTree\":{},\"productionMatchesCandidate\":{},\"binarySha256\":{},\"verified\":{}}}",
+            "{{\"schema\":\"mikui-parity-native-build/1\",\"lane\":{},\"profile\":{},\"head\":{},\"productionTree\":{},\"parityFixtureTree\":{},\"screenshotTree\":{},\"dirtyPaths\":{},\"candidate\":{},\"candidateProductionTree\":{},\"productionMatchesCandidate\":{},\"buildInputs\":{},\"candidateBuildInputs\":{},\"inputsMatchCandidate\":{},\"binarySha256\":{},\"verified\":{}}}",
             json_str(lane),
             json_str(profile),
             json_str(env!("MIKUI_BUILD_HEAD")),
@@ -372,6 +376,9 @@ mod component {
             json_str(env!("MIKUI_BUILD_CANDIDATE")),
             json_str(env!("MIKUI_BUILD_CANDIDATE_TREE")),
             matches,
+            json_str(env!("MIKUI_BUILD_INPUTS")),
+            json_str(env!("MIKUI_BUILD_CANDIDATE_INPUTS")),
+            inputs_match,
             digest.map_or("null".to_string(), |d| json_str(&d)),
             verified
         )
