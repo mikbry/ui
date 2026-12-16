@@ -114,7 +114,7 @@ test('a manifest without a valid build block, or contradicted by the operator, i
   const legacy = buildNativeCandidate({ build: null, stampedAt: 'x' });
   assert.equal(legacy.evidence, 'unverified');
   assert.equal(legacy.binary.sha256, null);
-  const trees = (rev) => ({ revProduction: rev, candidateProduction: h40('1'), revInputs: goodBuild.buildInputs, candidateInputs: goodBuild.candidateBuildInputs, fixture: {} });
+  const trees = (rev) => ({ revProduction: rev, candidateProduction: h40('1'), revInputs: goodBuild.buildInputs, candidateInputs: goodBuild.candidateBuildInputs, fixture: { 'examples/shadcn-parity': goodBuild.parityFixtureTree, 'examples/wgpu-screenshot': goodBuild.screenshotTree } });
   assert.equal(buildNativeCandidate({ rev: 'r', candidate: 'c', trees: trees(h40('8')), build: goodBuild, stampedAt: 'x' }).evidence, 'mismatch');
   const agreed = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: trees(h40('1')), build: goodBuild, stampedAt: 'x' });
   assert.deepEqual([agreed.evidence, agreed.crossChecked], ['baseline', true]);
@@ -260,6 +260,38 @@ test('positive overlay: a clean fixture-only successor with equal crates and equ
     const out = stampWith(repo, build, overlay, original);
     assert.deepEqual([out.evidence, out.crossChecked], ['baseline', true]);
     assert.notEqual(out.fixtureTrees['examples/shadcn-parity'], repo.git('rev-parse', `${original}:examples/shadcn-parity`));
+  } finally {
+    rmSync(repo.dir, { recursive: true, force: true });
+  }
+});
+
+test('negative control: identical crates and lock inputs but a changed screenshot or parity source supplied as --rev is a mismatch; the true fixture overlay stays a baseline', () => {
+  const repo = tempRepo();
+  try {
+    const original = repo.base;
+    // Same crates, same build inputs; only the screenshot source differs.
+    const screenshotChanged = repo.commit('screenshot source', { 'examples/wgpu-screenshot/main.rs': 'shot-changed\n' });
+    const parityChanged = repo.commit('parity source', { 'examples/shadcn-parity/fixture.txt': 'fx-changed\n' });
+    const x = (a, b) => crossCheckTrees(a, b, repo.git);
+    assert.equal(x(original, original).revProduction, x(screenshotChanged, original).revProduction);
+    assert.equal(x(original, original).revInputs, x(screenshotChanged, original).revInputs);
+    // The executable was really built at `original` and records its own fixture trees.
+    const build = blockFor(repo, original, original);
+    assert.equal(stampWith(repo, build, original, original).evidence, 'baseline');
+    for (const wrongRev of [screenshotChanged, parityChanged]) {
+      const out = stampWith(repo, build, wrongRev, original);
+      assert.equal(out.evidence, 'mismatch', wrongRev);
+      assert.equal(out.crossChecked, false);
+      assert.match(out.reason, /fixture trees/);
+    }
+    // Missing fixture trees fail closed.
+    assert.equal(buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { ...x(original, original), fixture: undefined }, build, stampedAt: 'x' }).evidence, 'mismatch');
+    // True overlay: built at the screenshot-changed revision against the original candidate, rev supplied correctly.
+    const overlayBuild = blockFor(repo, screenshotChanged, original);
+    const ok = stampWith(repo, overlayBuild, screenshotChanged, original);
+    assert.deepEqual([ok.evidence, ok.crossChecked], ['baseline', true]);
+    // ...and naming the wrong build revision for that executable is caught.
+    assert.equal(stampWith(repo, overlayBuild, original, original).evidence, 'mismatch');
   } finally {
     rmSync(repo.dir, { recursive: true, force: true });
   }

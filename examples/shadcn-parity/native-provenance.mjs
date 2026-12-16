@@ -117,6 +117,13 @@ export function buildNativeCandidate({ rev, candidate, trees, build, stampedAt }
     // revisions must equal what the binary reports for its own head/candidate.
     evidence = 'mismatch';
     reason = 'the workspace build inputs at the operator-supplied revision or candidate disagree with what the binary reports it was built from';
+  } else if (trees && (!trees.fixture || trees.fixture['examples/shadcn-parity'] !== build.parityFixtureTree || trees.fixture['examples/wgpu-screenshot'] !== build.screenshotTree)) {
+    // --rev asserts the precise build source: the fixture trees (the parity and screenshot
+    // sources, the intended overlay) at the supplied build revision must equal what the
+    // executable recorded for itself. The overlay between that revision and the candidate
+    // stays allowed; a different screenshot or parity source named as the build is not.
+    evidence = 'mismatch';
+    reason = 'the fixture trees at the operator-supplied build revision disagree with the trees the binary recorded for its own source';
   } else {
     evidence = 'baseline';
     reason = 'built from a clean tree whose production crates equal the stated candidate, with a hashed executable; a baseline for that candidate only, not a visual or typography verdict';

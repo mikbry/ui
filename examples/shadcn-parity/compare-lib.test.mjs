@@ -427,12 +427,12 @@ const okReport = (over = {}) => ({
   ...over,
 });
 const goodPair = (over = {}) => ({
-  theme: 'light', viewport: { name: 'desktop', width: 1280, height: 420, scale: 1 }, state: 'idle', direction: 'ltr', groupWidth: null,
+  theme: 'light', viewport: { name: 'desktop', width: 1280, height: 420, scale: 1 }, state: 'idle', direction: 'ltr', groupWidth: null, backend: 'dom',
   shadcn: 'a.png', mikui: 'b.png', sha256: { shadcn: H('a'), mikui: H('b') },
   observed: { shadcn: okReport(), mikui: okReport() }, ...over,
 });
 const INV = '0b2f6c1e-5d3a-4c8e-9a1f-7e6d5c4b3a29';
-const mkManifest = (candidate, pairs = [goodPair()]) => ({ schema: 'mikui-parity-captures/1', invocationId: INV, component: 'input-group', candidate, pairs });
+const mkManifest = (candidate, pairs = [goodPair()]) => ({ schema: 'mikui-parity-captures/1', invocationId: INV, component: 'input-group', compared: false, candidate, pairs });
 const disk = (over = {}) => {
   const m = { 'a.png': H('a'), 'b.png': H('b'), ...over };
   return (f) => (f in m ? m[f] : null);
@@ -1273,4 +1273,104 @@ test('the recipes still differ the way the gutter explanation says (guard: chang
   assert.match(web, /:where\(\.scroll-area\)::-webkit-scrollbar \{\s*width: 10px;/);
   // 20rem container, 1px border each side: both panes share the 318px content box before any gutter.
   assert.match(read('mikui.css'), /\.scroll-area\.parity-scroll \{[^}]*width: 20rem;[^}]*border: 1px solid/);
+});
+
+// --- Astra round 8: unmeasured applicable rows never pass; font audit sees a target missing everywhere; capture schema is strict ---
+import { fontBlock as fontBlockR8, diffBounds as diffBoundsR8, diffReports as diffReportsR8, buildCases as buildCasesR8, buildResult as buildResultR8, partitionFindings as partitionR8, validateCaptureManifest as validateR8, verifyCaptureManifest as verifyR8, buildCaptureManifest as buildCaptureR8 } from './compare-lib.mjs';
+
+test('an applicable row missing either or both values never passes and no allowlist can excuse it', () => {
+  const targets = [{ name: 't1' }];
+  const mk = (mikui, shadcn) => ({ 'light-desktop-button': { mikui: { t1: mikui }, shadcn: { t1: shadcn } } });
+  for (const [label, reports] of [
+    ['mikui missing', mk({ height: '36px' }, { height: '36px', color: 'red' })],
+    ['shadcn missing', mk({ height: '36px', color: 'red' }, { height: '36px' })],
+    ['both missing', mk({ height: '36px' }, { height: '36px' })],
+    ['null both', mk({ height: '36px', color: null }, { height: '36px', color: null })],
+  ]) {
+    const findings = diffReportsR8(reports, targets, ['height', 'color']);
+    assert.equal(findings.length, 1, label);
+    assert.equal(findings[0].property, 'color');
+    assert.equal(findings[0].missing, true, label);
+    // Even a known-gap key for that property cannot make an unmeasured value known.
+    const part = partitionR8(findings, { 't1/color': 'why' }, new Set(), {}, {});
+    assert.equal(part.known.length, 0, label);
+    assert.equal(part.unknown.length, 1, label);
+    const cases = buildCasesR8(reports, targets, ['height', 'color']);
+    assert.equal(cases.find((c) => c.case_id === 't1/color').outcome, 'fail', label);
+    const out = buildResultR8({ reports, bounds: {}, targets, properties: ['height', 'color'], boundsFields: [], knownGaps: { 't1/color': 'why' }, unverified: [], reference: {}, command: 'c' });
+    const row = out.results.find((r) => r.property === 'color');
+    assert.deepEqual([row.status, row.known, row.missing], ['gap', false, true], label);
+    assert.deepEqual([out.summary.pass, out.summary.gap, out.summary.knownGap], [1, 1, 0], label);
+  }
+  // A whole target absent from one pane is the same: every applicable property is a missing gap, not a crash or a pass.
+  const absent = { 'light-desktop-button': { mikui: {}, shadcn: { t1: { height: '36px' } } } };
+  assert.deepEqual(diffReportsR8(absent, targets, ['height']).map((f) => f.missing), [true]);
+  // Measured, equal values still pass and inapplicable outline rows are still skipped.
+  const fine = mk({ height: '36px', outlineStyle: 'none', outlineColor: 'x' }, { height: '36px', outlineStyle: 'none' });
+  assert.deepEqual(diffReportsR8(fine, targets, ['height', 'outlineColor']), []);
+  assert.equal(valuesMatch(undefined, undefined), false);
+  assert.equal(valuesMatch('4px', '4px'), true);
+});
+
+test('bounds rows: a missing width/height, one-sided offset or absent target never passes; null offsets without a boundsRoot stay inapplicable', () => {
+  const targets = [{ name: 't1' }];
+  const run = (a, b) => diffBoundsR8({ c: { mikui: { t1: a }, shadcn: { t1: b } } }, targets, ['width', 'height', 'x', 'y']);
+  assert.deepEqual(run({ x: null, y: null, width: 10, height: 5 }, { x: null, y: null, width: 10, height: 5 }), []);
+  const missingWidth = run({ x: null, y: null, height: 5 }, { x: null, y: null, width: 10, height: 5 });
+  assert.deepEqual(missingWidth.map((f) => [f.property, f.missing]), [['bounds.width', true]]);
+  const oneSidedOffset = run({ x: 1, y: 2, width: 10, height: 5 }, { x: null, y: null, width: 10, height: 5 });
+  assert.deepEqual(oneSidedOffset.map((f) => f.property).sort(), ['bounds.x', 'bounds.y']);
+  assert.ok(oneSidedOffset.every((f) => f.missing));
+  assert.ok(run(undefined, { x: null, y: null, width: 10, height: 5 }).some((f) => f.property === 'bounds.width' && f.missing));
+  const both = run({ x: null, y: null, width: NaN, height: 5 }, { x: null, y: null, width: NaN, height: 5 });
+  assert.deepEqual(both.map((f) => f.property), ['bounds.width']);
+});
+
+test('font audit: an applicable target with no computed fontFamily on either pane in every combo is detected even when other targets measure normally', () => {
+  const face = (family) => ({ override: family, faces: [{ family, weight: '400', status: 'loaded' }] });
+  const both = (mikui, shadcn) => ({ mikui, shadcn });
+  const fonts = { a: both(face('Lato'), face('Lato')), b: both(face('Lato'), face('Lato')) };
+  const sel = [{ name: 'ok' }, { name: 'bare' }];
+  const reports = {
+    a: both({ ok: { fontFamily: 'Lato' }, bare: { height: '1px' } }, { ok: { fontFamily: 'Lato' }, bare: { height: '1px' } }),
+    b: both({ ok: { fontFamily: 'Lato' }, bare: { height: '1px' } }, { ok: { fontFamily: 'Lato' }, bare: { height: '1px' } }),
+  };
+  const fb = fontBlockR8(reports, fonts, sel);
+  for (const side of ['mikui', 'shadcn']) {
+    assert.deepEqual(fb[side].incompleteFamilies, ['a: bare', 'b: bare'], side);
+    assert.equal(fb[side].normalized, false, side);
+  }
+  // Control: when every applicable target carries it, the block is complete.
+  const full = { a: both({ ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }, { ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }), b: both({ ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }, { ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }) };
+  assert.deepEqual(fontBlockR8(full, fonts, sel).mikui.incompleteFamilies, []);
+  // A selected target that is never present at all (not applicable to this capture) does not regress the audit.
+  assert.deepEqual(fontBlockR8(full, fonts, [...sel, { name: 'not-in-this-run' }]).shadcn.incompleteFamilies, []);
+  // And a non-selected target missing its family is ignored.
+  const extra = { a: both({ ...full.a.mikui, other: { x: 1 } }, full.a.shadcn), b: full.b };
+  assert.deepEqual(fontBlockR8(extra, fonts, sel).mikui.incompleteFamilies, []);
+});
+
+test('capture-only manifests: compared:false stays valid; compared:true, missing compared and any unsupported assertion are rejected', () => {
+  const c = cand('s1', 'b1');
+  assert.deepEqual(validateR8(mkManifest(c)), []);
+  const codes = (m) => validateR8(m).map((p) => p.code);
+  assert.ok(codes({ ...mkManifest(c), compared: true }).includes('unsupported-assertion'));
+  assert.ok(validateR8({ ...mkManifest(c), compared: true }).some((p) => /compared is true/.test(p.detail)));
+  assert.ok(codes({ ...mkManifest(c), compared: 'false' }).includes('unsupported-assertion'));
+  const { compared, ...noCompared } = mkManifest(c);
+  assert.ok(codes(noCompared).includes('unsupported-assertion'));
+  // Other claims the schema does not define (a verdict, a pixel diff) are unsupported too, top level and per pair.
+  assert.ok(validateR8({ ...mkManifest(c), verified: true }).some((p) => /manifest\.verified/.test(p.detail)));
+  assert.ok(validateR8({ ...mkManifest(c), pixelMatch: 1 }).some((p) => /manifest\.pixelMatch/.test(p.detail)));
+  assert.ok(validateR8(mkManifest(c, [goodPair({ identical: true })])).some((p) => /pairs\[0\]\.identical/.test(p.detail)));
+  assert.ok(validateR8(mkManifest(c, [goodPair({ backend: 'native-wgpu' })])).some((p) => /backend/.test(p.detail)));
+  // The consumer gate refuses a compared:true manifest even when every digest and the provenance agree.
+  const m = { ...mkManifest(c), compared: true };
+  const verdict = verifyR8(m, { digestOf: (f) => ({ 'a.png': H('a'), 'b.png': H('b') })[f] ?? null, current: null });
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.problems.some((p) => /unsupported-assertion/.test(p)));
+  // A manifest the real builder writes passes the structural schema check (compared false).
+  const built = buildCaptureR8({ component: 'input-group', jobs: [], reference: { pin: 'p' }, command: 'c' });
+  assert.equal(built.compared, false);
+  assert.ok(!validateR8(built).some((p) => p.code === 'unsupported-assertion'));
 });

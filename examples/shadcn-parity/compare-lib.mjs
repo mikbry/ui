@@ -69,7 +69,12 @@ export function normalizeBoxShadow(raw) {
  * hardcoded fallback, or (oklch/oklab vs rgb) a different color space
  * entirely, all real findings, not serialization artifacts.
  */
+/** A measurement that is absent (never captured, or the page returned nothing). */
+export const isMissingValue = (v) => v === undefined || v === null;
+
 export function valuesMatch(a, b) {
+  // Two absent values are not "equal": an unmeasured pair must never pass.
+  if (isMissingValue(a) || isMissingValue(b)) return false;
   if (a === b) return true;
   const pxA = parsePx(a);
   const pxB = parsePx(b);
@@ -97,14 +102,14 @@ const OUTLINE_PAINT_PROPS = new Set(['outlineWidth', 'outlineColor']);
 export function isComparable(prop, mikuiValues, shadcnValues) {
   if (
     OUTLINE_PAINT_PROPS.has(prop) &&
-    mikuiValues.outlineStyle === 'none' &&
-    shadcnValues.outlineStyle === 'none'
+    mikuiValues?.outlineStyle === 'none' &&
+    shadcnValues?.outlineStyle === 'none'
   ) {
     return false;
   }
   const widthProp = BORDER_COLOR_TO_WIDTH[prop];
   if (!widthProp) return true;
-  return !(mikuiValues[widthProp] === '0px' && shadcnValues[widthProp] === '0px');
+  return !(mikuiValues?.[widthProp] === '0px' && shadcnValues?.[widthProp] === '0px');
 }
 
 export function normalizeForCompare(prop, value) {
@@ -120,15 +125,16 @@ export function diffReports(reports, targets, properties) {
   const findings = [];
   for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
     for (const target of targets) {
-      const mikuiValues = mikui[target.name];
-      const shadcnValues = shadcn[target.name];
+      const mikuiValues = mikui?.[target.name];
+      const shadcnValues = shadcn?.[target.name];
       for (const prop of properties) {
         if (!isComparable(prop, mikuiValues, shadcnValues)) continue;
-        const mikuiRaw = mikuiValues[prop];
-        const shadcnRaw = shadcnValues[prop];
-        const mikuiValue = normalizeForCompare(prop, mikuiRaw);
-        const shadcnValue = normalizeForCompare(prop, shadcnRaw);
-        if (!valuesMatch(mikuiValue, shadcnValue)) {
+        const mikuiRaw = mikuiValues?.[prop];
+        const shadcnRaw = shadcnValues?.[prop];
+        const missing = isMissingValue(mikuiRaw) || isMissingValue(shadcnRaw);
+        const mikuiValue = missing ? mikuiRaw : normalizeForCompare(prop, mikuiRaw);
+        const shadcnValue = missing ? shadcnRaw : normalizeForCompare(prop, shadcnRaw);
+        if (missing || !valuesMatch(mikuiValue, shadcnValue)) {
           findings.push({
             combo,
             target: target.name,
@@ -137,6 +143,8 @@ export function diffReports(reports, targets, properties) {
             shadcn: shadcnValue,
             mikuiRaw,
             shadcnRaw,
+            // An unmeasured applicable value is a finding that no allowlist can excuse.
+            ...(missing ? { missing: true } : {}),
           });
         }
       }
@@ -160,14 +168,17 @@ export function buildCases(reports, targets, properties) {
   const cases = [];
   for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
     for (const target of targets) {
-      const mikuiValues = mikui[target.name];
-      const shadcnValues = shadcn[target.name];
+      const mikuiValues = mikui?.[target.name];
+      const shadcnValues = shadcn?.[target.name];
       for (const prop of properties) {
         if (!isComparable(prop, mikuiValues, shadcnValues)) continue;
-        const mikuiValue = normalizeForCompare(prop, mikuiValues[prop]);
-        const shadcnValue = normalizeForCompare(prop, shadcnValues[prop]);
+        const mikuiRaw = mikuiValues?.[prop];
+        const shadcnRaw = shadcnValues?.[prop];
+        const missing = isMissingValue(mikuiRaw) || isMissingValue(shadcnRaw);
+        const mikuiValue = missing ? mikuiRaw : normalizeForCompare(prop, mikuiRaw);
+        const shadcnValue = missing ? shadcnRaw : normalizeForCompare(prop, shadcnRaw);
         const caseId = `${target.name}/${prop}`;
-        if (valuesMatch(mikuiValue, shadcnValue)) {
+        if (!missing && valuesMatch(mikuiValue, shadcnValue)) {
           cases.push({ case_id: caseId, outcome: 'pass', detail: null });
         } else {
           cases.push({
@@ -235,7 +246,7 @@ export function partitionFindings(findings, knownGaps, optionalKeys = new Set(),
   for (const finding of findings) {
     const key = `${finding.target}/${finding.property}`;
     const theme = finding.theme ?? (finding.combo ? parseCombo(finding.combo).theme : undefined);
-    if (Object.hasOwn(knownGaps, key) && inValueScope(key, { ...finding, theme }, valueScopes, ctx)) {
+    if (!finding.missing && Object.hasOwn(knownGaps, key) && inValueScope(key, { ...finding, theme }, valueScopes, ctx)) {
       seenKeys.add(key);
       known.push(finding);
     } else {
@@ -278,25 +289,48 @@ export function formatFindings(findings, notComparable = []) {
  * Findings use `property: "bounds.<field>"` so they key into
  * `known-gaps.mjs` and `partitionFindings` exactly like style findings.
  */
+/**
+ * The applicable bounds measurements for one target in one combo. `width` and
+ * `height` always apply; `x`/`y` are `null` on both sides when the target has
+ * no `boundsRoot` (not applicable, skipped). Anything else that is not a
+ * finite number on either side (an absent target, a missing field, one side
+ * null) is an applicable measurement that is missing: it never passes.
+ */
+function boundsMeasurements(a, b, fields) {
+  const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+  const out = [];
+  for (const field of fields) {
+    const av = a?.[field];
+    const bv = b?.[field];
+    const offset = field === 'x' || field === 'y';
+    if (offset && av === null && bv === null) continue; // no boundsRoot on this target: inapplicable
+    if (offset && a && b && av === undefined && bv === undefined) continue; // fixture never reported offsets
+    const missing = !isNum(av) || !isNum(bv);
+    out.push({
+      field,
+      missing,
+      mikui: isNum(av) ? `${av}px` : (av ?? null),
+      shadcn: isNum(bv) ? `${bv}px` : (bv ?? null),
+    });
+  }
+  return out;
+}
+
 export function diffBounds(bounds, targets, fields) {
   const findings = [];
   for (const [combo, { mikui, shadcn }] of Object.entries(bounds)) {
     for (const target of targets) {
-      const a = mikui[target.name];
-      const b = shadcn[target.name];
-      for (const field of fields) {
-        if (a[field] === null || b[field] === null) continue;
-        const mikuiValue = `${a[field]}px`;
-        const shadcnValue = `${b[field]}px`;
-        if (!valuesMatch(mikuiValue, shadcnValue)) {
+      for (const m of boundsMeasurements(mikui?.[target.name], shadcn?.[target.name], fields)) {
+        if (m.missing || !valuesMatch(m.mikui, m.shadcn)) {
           findings.push({
             combo,
             target: target.name,
-            property: `bounds.${field}`,
-            mikui: mikuiValue,
-            shadcn: shadcnValue,
-            mikuiRaw: mikuiValue,
-            shadcnRaw: shadcnValue,
+            property: `bounds.${m.field}`,
+            mikui: m.mikui,
+            shadcn: m.shadcn,
+            mikuiRaw: m.mikui,
+            shadcnRaw: m.shadcn,
+            ...(m.missing ? { missing: true } : {}),
           });
         }
       }
@@ -311,14 +345,12 @@ function boundsRows(bounds, targets, fields) {
   const rows = [];
   for (const [combo, { mikui, shadcn }] of Object.entries(bounds)) {
     for (const target of targets) {
-      for (const field of fields) {
-        const a = mikui[target.name][field];
-        const b = shadcn[target.name][field];
-        if (a === null || b === null) continue;
+      for (const m of boundsMeasurements(mikui?.[target.name], shadcn?.[target.name], fields)) {
         rows.push({
-          combo, target, property: `bounds.${field}`,
-          mikui: `${a}px`, shadcn: `${b}px`,
-          pass: valuesMatch(`${a}px`, `${b}px`),
+          combo, target, property: `bounds.${m.field}`,
+          mikui: m.mikui, shadcn: m.shadcn,
+          pass: !m.missing && valuesMatch(m.mikui, m.shadcn),
+          ...(m.missing ? { missing: true } : {}),
         });
       }
     }
@@ -431,7 +463,7 @@ export function buildResult({ referenceFont = 'lato', run = null, scopeContext =
   // under every focus mode; keep it only for its own focus mode.
   const duplicateIdle = (target, focusMode) => target.focusMode !== undefined && target.focusMode !== focusMode &&
     targets.some((o) => o !== target && o.mikui === target.mikui && o.shadcn === target.shadcn && o.focusMode === undefined);
-  const push = (combo, target, property, mikui, shadcn, pass) => {
+  const push = (combo, target, property, mikui, shadcn, pass, missing = false) => {
     const { theme, viewport, focusMode, scenario } = parseCombo(combo);
     if (duplicateIdle(target, focusMode)) return;
     const gaps = knownGapsFor(scenario, knownGaps, scenarioKnownGaps);
@@ -451,21 +483,26 @@ export function buildResult({ referenceFont = 'lato', run = null, scopeContext =
       mikui,
       shadcn,
       status: pass ? 'pass' : 'gap',
-      ...(pass ? {} : { known: Object.hasOwn(gaps, key) && inValueScope(key, { mikui, shadcn, theme }, valueScopes, scopeContext) }),
+      // A missing (unmeasured) value is never a known gap, whatever the allowlist says.
+      ...(missing ? { missing: true } : {}),
+      ...(pass ? {} : { known: !missing && Object.hasOwn(gaps, key) && inValueScope(key, { mikui, shadcn, theme }, valueScopes, scopeContext) }),
     });
   };
   for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
     for (const target of targets) {
       for (const prop of properties) {
-        if (!isComparable(prop, mikui[target.name], shadcn[target.name])) continue;
-        const a = normalizeForCompare(prop, mikui[target.name][prop]);
-        const b = normalizeForCompare(prop, shadcn[target.name][prop]);
-        push(combo, target, prop, a, b, valuesMatch(a, b));
+        if (!isComparable(prop, mikui?.[target.name], shadcn?.[target.name])) continue;
+        const rawA = mikui?.[target.name]?.[prop];
+        const rawB = shadcn?.[target.name]?.[prop];
+        const missing = isMissingValue(rawA) || isMissingValue(rawB);
+        const a = missing ? rawA ?? null : normalizeForCompare(prop, rawA);
+        const b = missing ? rawB ?? null : normalizeForCompare(prop, rawB);
+        push(combo, target, prop, a, b, !missing && valuesMatch(a, b), missing);
       }
     }
   }
   for (const r of boundsRows(bounds, targets, boundsFields)) {
-    push(r.combo, r.target, r.property, r.mikui, r.shadcn, r.pass);
+    push(r.combo, r.target, r.property, r.mikui, r.shadcn, r.pass, r.missing === true);
   }
   const gaps = rows.filter((r) => r.status === 'gap');
   return {
@@ -932,20 +969,25 @@ export function fontBlock(reports, fontReports = {}, targets = null, referenceFo
     }
     return [...found];
   };
-  // Every selected target measured in any combo must carry a computed fontFamily in every combo,
-  // and every combo must contribute at least one.
+  // Every applicable target (a selected target present in any combo on either
+  // pane) must carry a computed fontFamily on this pane in every combo, and
+  // every combo must contribute at least one. A target that lacks it on both
+  // panes in every combo is still applicable and still reported, however
+  // normally the other targets measure.
   const incompleteFamilies = (side) => {
     const missing = [];
-    const everMeasured = new Set();
+    const applicable = new Set();
     for (const perSide of Object.values(reports)) {
-      for (const [name, props] of Object.entries(perSide?.[side] ?? {})) {
-        if ((!names || names.has(name)) && typeof props?.fontFamily === 'string') everMeasured.add(name);
+      for (const s of ['mikui', 'shadcn']) {
+        for (const name of Object.keys(perSide?.[s] ?? {})) {
+          if (!names || names.has(name)) applicable.add(name);
+        }
       }
     }
     for (const [combo, perSide] of Object.entries(reports)) {
       const here = perSide?.[side] ?? {};
-      if (!everMeasured.size || [...everMeasured].every((n) => typeof here[n]?.fontFamily !== 'string')) missing.push(`${combo}: no selected target font-family`);
-      else for (const n of everMeasured) if (typeof here[n]?.fontFamily !== 'string') missing.push(`${combo}: ${n}`);
+      if (!applicable.size || [...applicable].every((n) => typeof here[n]?.fontFamily !== 'string')) missing.push(`${combo}: no selected target font-family`);
+      else for (const n of applicable) if (typeof here[n]?.fontFamily !== 'string') missing.push(`${combo}: ${n}`);
     }
     return missing;
   };
@@ -992,6 +1034,10 @@ const FILE_NAME = /^[A-Za-z0-9._-]+\.png$/;
 const INVOCATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const isInvocationId = (value) => typeof value === 'string' && INVOCATION_ID.test(value);
 
+/** The keys `buildCaptureManifest` writes; anything else is an assertion the schema does not define. */
+const CAPTURE_MANIFEST_KEYS = new Set(['schema', 'invocationId', 'component', 'reference', 'command', 'candidate', 'compared', 'pairs', 'font']);
+const CAPTURE_PAIR_KEYS = new Set(['theme', 'viewport', 'state', 'focusMode', 'direction', 'groupWidth', 'observed', 'backend', 'shadcn', 'mikui', 'sha256', 'font']);
+
 export function validateCaptureManifest(manifest) {
   const problems = [];
   const bad = (code, detail) => problems.push({ code, detail });
@@ -1013,6 +1059,10 @@ export function validateCaptureManifest(manifest) {
     manifest.pairs.forEach((pair, i) => {
       const at = `pairs[${i}]`;
       if (!pair || typeof pair !== 'object') return bad('invalid-manifest', `${at} is not an object`);
+      for (const key of Object.keys(pair)) {
+        if (!CAPTURE_PAIR_KEYS.has(key)) bad('unsupported-assertion', `${at}.${key} is not part of mikui-parity-captures/1`);
+      }
+      if (pair.backend !== 'dom') bad('unsupported-assertion', `${at}.backend is ${JSON.stringify(pair.backend)}, the capture schema only supports "dom"`);
       for (const side of ['shadcn', 'mikui']) {
         if (typeof pair[side] !== 'string' || !FILE_NAME.test(pair[side])) bad('invalid-manifest', `${at}.${side} is not a plain .png file name`);
         else if (seen.has(pair[side])) bad('invalid-manifest', `${at}.${side} repeats ${pair[side]}`);
@@ -1033,6 +1083,12 @@ export function validateCaptureManifest(manifest) {
         }
       }
     });
+  }
+  // A capture manifest is images for viewing: it asserts nothing was compared, and nothing else the
+  // schema does not define. `compared: true` (or any unsupported claim such as a verdict) is rejected.
+  if (manifest.compared !== false) bad('unsupported-assertion', `compared is ${JSON.stringify(manifest.compared)}, the capture schema only supports false`);
+  for (const key of Object.keys(manifest)) {
+    if (!CAPTURE_MANIFEST_KEYS.has(key)) bad('unsupported-assertion', `manifest.${key} is not part of mikui-parity-captures/1`);
   }
   return problems;
 }
