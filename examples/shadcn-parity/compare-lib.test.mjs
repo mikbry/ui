@@ -1343,8 +1343,11 @@ test('font audit: an applicable target with no computed fontFamily on either pan
   // Control: when every applicable target carries it, the block is complete.
   const full = { a: both({ ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }, { ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }), b: both({ ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }, { ok: { fontFamily: 'Lato' }, bare: { fontFamily: 'Lato' } }) };
   assert.deepEqual(fontBlockR8(full, fonts, sel).mikui.incompleteFamilies, []);
-  // A selected target that is never present at all (not applicable to this capture) does not regress the audit.
-  assert.deepEqual(fontBlockR8(full, fonts, [...sel, { name: 'not-in-this-run' }]).shadcn.incompleteFamilies, []);
+  // A selected target absent from both panes in every combo is still required (never inferred from keys observed).
+  for (const side of ['mikui', 'shadcn']) assert.deepEqual(fontBlockR8(full, fonts, [...sel, { name: 'absent' }])[side].incompleteFamilies, ['a: absent', 'b: absent'], side);
+  assert.equal(fontBlockR8(full, fonts, [...sel, { name: 'absent' }]).mikui.normalized, false);
+  // The only exemption is explicit, from the target's own scenario applicability.
+  assert.deepEqual(fontBlockR8(full, fonts, [...sel, { name: 'absent', notInScenarios: ['a', 'b'] }]).mikui.incompleteFamilies, []);
   // And a non-selected target missing its family is ignored.
   const extra = { a: both({ ...full.a.mikui, other: { x: 1 } }, full.a.shadcn), b: full.b };
   assert.deepEqual(fontBlockR8(extra, fonts, sel).mikui.incompleteFamilies, []);
@@ -1373,4 +1376,53 @@ test('capture-only manifests: compared:false stays valid; compared:true, missing
   const built = buildCaptureR8({ component: 'input-group', jobs: [], reference: { pin: 'p' }, command: 'c' });
   assert.equal(built.compared, false);
   assert.ok(!validateR8(built).some((p) => p.code === 'unsupported-assertion'));
+});
+
+// --- Astra round 9: bounds offsets derive from boundsRoot; the font audit requires every selected target ---
+import { TARGETS as R9_TARGETS } from './parity-targets.mjs';
+import { diffBounds as diffBoundsR9, buildResult as buildResultR9, fontBlock as fontBlockR9 } from './compare-lib.mjs';
+
+test('rooted targets need numeric x/y on both panes: undefined or null offsets are unwaivable gaps even when width/height match; rootless targets keep the skip', () => {
+  const inline = R9_TARGETS.find((t) => t.name === 'input-group-inline');
+  assert.ok(inline.boundsRoot, 'the real input-group-inline target names a boundsRoot');
+  const rootless = { name: 'plain', boundsRoot: null };
+  const run = (target, a, b) => diffBoundsR9({ c: { mikui: { [target.name]: a }, shadcn: { [target.name]: b } } }, [target], ['width', 'height', 'x', 'y']);
+  const wh = { width: 320, height: 36 };
+  for (const [label, a, b] of [
+    ['both undefined', wh, wh],
+    ['both null', { ...wh, x: null, y: null }, { ...wh, x: null, y: null }],
+    ['one side only', { ...wh, x: 4, y: 4 }, { ...wh, x: null, y: null }],
+  ]) {
+    const f = run(inline, a, b);
+    assert.deepEqual(f.map((x) => [x.property, x.missing]), [['bounds.x', true], ['bounds.y', true]], label);
+    const part = partitionR8(f, { [`${inline.name}/bounds.x`]: 'r', [`${inline.name}/bounds.y`]: 'r' }, new Set(), {}, {});
+    assert.equal(part.known.length, 0, label);
+    const out = buildResultR9({ reports: {}, bounds: { c: { mikui: { [inline.name]: a }, shadcn: { [inline.name]: b } } }, targets: [inline], properties: [], boundsFields: ['width', 'height', 'x', 'y'], knownGaps: { [`${inline.name}/bounds.x`]: 'r' }, unverified: [], reference: {}, command: 'c' });
+    assert.deepEqual(out.results.filter((r) => r.status === 'gap').map((r) => [r.property, r.known, r.missing]), [['bounds.x', false, true], ['bounds.y', false, true]], label);
+  }
+  // Present, equal offsets pass; a real geometry mismatch is still a (non-missing) gap.
+  assert.deepEqual(run(inline, { ...wh, x: 4, y: 4 }, { ...wh, x: 4, y: 4 }), []);
+  assert.deepEqual(run(inline, { ...wh, x: 4, y: 4 }, { ...wh, x: 9, y: 4 }).map((x) => [x.property, Boolean(x.missing)]), [['bounds.x', false]]);
+  // Genuinely rootless: no offsets on either pane is skipped; width/height still compared.
+  assert.deepEqual(run(rootless, { ...wh, x: null, y: null }, { ...wh, x: null, y: null }), []);
+  assert.deepEqual(run(rootless, wh, wh), []);
+  assert.deepEqual(run(rootless, { width: 1, height: 36 }, wh).map((x) => x.property), ['bounds.width']);
+});
+
+test('the font audit requires all selected input-group targets, including one absent on both panes in every combination, and keeps the focus-ring target', () => {
+  const groups = R9_TARGETS.filter((t) => t.component === 'input-group');
+  assert.equal(groups.length, 14);
+  assert.ok(groups.some((t) => t.focusMode === 'input-group'));
+  const face = (family) => ({ override: family, faces: [{ family, weight: '400', status: 'loaded' }] });
+  const side = (omit = []) => Object.fromEntries(groups.filter((t) => !omit.includes(t.name)).map((t) => [t.name, { fontFamily: 'Lato' }]));
+  const mk = (omit) => ({ 'light-desktop-idle': { mikui: side(omit), shadcn: side(omit) }, 'dark-desktop-focus': { mikui: side(omit), shadcn: side(omit) } });
+  const fonts = { 'light-desktop-idle': { mikui: face('Lato'), shadcn: face('Lato') }, 'dark-desktop-focus': { mikui: face('Lato'), shadcn: face('Lato') } };
+  assert.deepEqual(fontBlockR9(mk([]), fonts, groups).mikui.incompleteFamilies, []);
+  for (const missing of ['input-group-textarea-action', 'input-group-focus-ring']) {
+    const fb = fontBlockR9(mk([missing]), fonts, groups);
+    for (const s of ['mikui', 'shadcn']) {
+      assert.deepEqual(fb[s].incompleteFamilies, [`light-desktop-idle: ${missing}`, `dark-desktop-focus: ${missing}`], `${s} ${missing}`);
+      assert.equal(fb[s].normalized, false);
+    }
+  }
 });

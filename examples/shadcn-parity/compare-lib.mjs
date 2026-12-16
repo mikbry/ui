@@ -296,15 +296,19 @@ export function formatFindings(findings, notComparable = []) {
  * finite number on either side (an absent target, a missing field, one side
  * null) is an applicable measurement that is missing: it never passes.
  */
-function boundsMeasurements(a, b, fields) {
+function boundsMeasurements(a, b, fields, target = {}) {
   const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+  // x/y are applicable exactly when the target names a `boundsRoot`; that is derived from the
+  // target definition, never from what a report happens to contain.
+  const rooted = Boolean(target?.boundsRoot);
   const out = [];
   for (const field of fields) {
     const av = a?.[field];
     const bv = b?.[field];
     const offset = field === 'x' || field === 'y';
-    if (offset && av === null && bv === null) continue; // no boundsRoot on this target: inapplicable
-    if (offset && a && b && av === undefined && bv === undefined) continue; // fixture never reported offsets
+    const absent = (v) => v === null || v === undefined;
+    // A genuinely rootless target has no offsets to compare (null on both panes).
+    if (offset && !rooted && absent(av) && absent(bv)) continue;
     const missing = !isNum(av) || !isNum(bv);
     out.push({
       field,
@@ -320,7 +324,7 @@ export function diffBounds(bounds, targets, fields) {
   const findings = [];
   for (const [combo, { mikui, shadcn }] of Object.entries(bounds)) {
     for (const target of targets) {
-      for (const m of boundsMeasurements(mikui?.[target.name], shadcn?.[target.name], fields)) {
+      for (const m of boundsMeasurements(mikui?.[target.name], shadcn?.[target.name], fields, target)) {
         if (m.missing || !valuesMatch(m.mikui, m.shadcn)) {
           findings.push({
             combo,
@@ -345,7 +349,7 @@ function boundsRows(bounds, targets, fields) {
   const rows = [];
   for (const [combo, { mikui, shadcn }] of Object.entries(bounds)) {
     for (const target of targets) {
-      for (const m of boundsMeasurements(mikui?.[target.name], shadcn?.[target.name], fields)) {
+      for (const m of boundsMeasurements(mikui?.[target.name], shadcn?.[target.name], fields, target)) {
         rows.push({
           combo, target, property: `bounds.${m.field}`,
           mikui: m.mikui, shadcn: m.shadcn,
@@ -969,25 +973,23 @@ export function fontBlock(reports, fontReports = {}, targets = null, referenceFo
     }
     return [...found];
   };
-  // Every applicable target (a selected target present in any combo on either
-  // pane) must carry a computed fontFamily on this pane in every combo, and
-  // every combo must contribute at least one. A target that lacks it on both
-  // panes in every combo is still applicable and still reported, however
-  // normally the other targets measure.
+  // Every selected target is required: the producer captures all of them on both panes in every
+  // combination, so a target absent from a pane (even from both panes in every combination) is
+  // reported, never inferred away from the keys observed. A selected target is exempt only where
+  // its definition says so explicitly: `target.notInScenarios` lists combo-key prefixes (none today).
+  // Without a selection (legacy callers) the observed keys stand in for it.
   const incompleteFamilies = (side) => {
     const missing = [];
-    const applicable = new Set();
+    const observed = new Set();
     for (const perSide of Object.values(reports)) {
-      for (const s of ['mikui', 'shadcn']) {
-        for (const name of Object.keys(perSide?.[s] ?? {})) {
-          if (!names || names.has(name)) applicable.add(name);
-        }
-      }
+      for (const s of ['mikui', 'shadcn']) for (const name of Object.keys(perSide?.[s] ?? {})) observed.add(name);
     }
+    const selected = targets ? targets : [...observed].map((name) => ({ name }));
     for (const [combo, perSide] of Object.entries(reports)) {
       const here = perSide?.[side] ?? {};
-      if (!applicable.size || [...applicable].every((n) => typeof here[n]?.fontFamily !== 'string')) missing.push(`${combo}: no selected target font-family`);
-      else for (const n of applicable) if (typeof here[n]?.fontFamily !== 'string') missing.push(`${combo}: ${n}`);
+      const required = selected.filter((t) => !(t.notInScenarios ?? []).some((p) => combo.startsWith(p))).map((t) => t.name);
+      if (!required.length || required.every((n) => typeof here[n]?.fontFamily !== 'string')) missing.push(`${combo}: no selected target font-family`);
+      else for (const n of required) if (typeof here[n]?.fontFamily !== 'string') missing.push(`${combo}: ${n}`);
     }
     return missing;
   };
