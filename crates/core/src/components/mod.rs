@@ -59,6 +59,7 @@ pub mod disclosure;
 pub mod empty;
 pub mod hover_card;
 pub mod image;
+pub mod input_group;
 pub mod input_otp;
 pub mod item;
 pub mod kbd;
@@ -145,6 +146,7 @@ pub use hover_card::{
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use empty::Empty;
 pub use image::*;
+pub use input_group::{InputGroup, InputGroupAlign};
 pub use input_otp::*;
 pub use item::*;
 pub use kbd::{Kbd, KbdGroup};
@@ -159,7 +161,10 @@ pub use segmented_select::*;
 pub use select::Select;
 pub use separator::*;
 pub use skeleton::*;
-pub use slider::*;
+pub use slider::{
+    decrement, increment, jump_to_max, jump_to_min, page_decrement, page_increment, set_fraction,
+    set_value, Slider,
+};
 pub use spinner::Spinner;
 pub use table::*;
 pub use tabs::Tabs;
@@ -269,6 +274,7 @@ impl LoweringRegistry {
         reg.register::<Card>();
         reg.register::<ScrollArea>();
         reg.register::<TextField>();
+        reg.register::<InputGroup>();
         reg.register::<Image>();
         reg.register::<MenuList>();
         reg.register::<Menubar>();

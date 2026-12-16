@@ -25,6 +25,8 @@ extern "C" {
     static NSAccessibilityStaticTextRole: Id;
     static NSAccessibilityTextFieldRole: Id;
     static NSAccessibilityProgressIndicatorRole: Id;
+    static NSAccessibilitySliderRole: Id;
+    static NSAccessibilityFocusedAttribute: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
@@ -75,6 +77,9 @@ pub enum AccessibilityValue {
     Heading(u8),
     /// A named, read-only static text leaf with a zero minimum.
     Progress { value: f64, max: f64 },
+    /// A non-pressable static text leaf published as an AXSlider. The
+    /// retained owner supplies the range and handles keyboard adjustments.
+    Slider { min: f64, value: f64, max: f64 },
     /// A progress indicator with no numeric attributes.
     IndeterminateProgress,
     /// Specializes a non-pressable [AccessibilityRole::Disclosure]. The
@@ -96,6 +101,18 @@ impl PartialEq for AccessibilityValue {
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
                 equal(*a, *b) && equal(*m, *n)
             }
+            (
+                Self::Slider {
+                    min: l,
+                    value: a,
+                    max: m,
+                },
+                Self::Slider {
+                    min: r,
+                    value: b,
+                    max: n,
+                },
+            ) => equal(*l, *r) && equal(*a, *b) && equal(*m, *n),
             (Self::IndeterminateProgress, Self::IndeterminateProgress)
             | (Self::Combobox, Self::Combobox) => true,
             _ => false,
@@ -117,6 +134,16 @@ impl AccessibilityValue {
                     && !node.focusable
                     && !node.pressable
                     && (1..=6).contains(level)
+            }
+            Self::Slider { min, value, max } => {
+                node.role == AccessibilityRole::StaticText
+                    && !node.pressable
+                    && !bars.contains(&node.id)
+                    && popup != Some(node.id)
+                    && min.is_finite()
+                    && max.is_finite()
+                    && min < max
+                    && (*min..=*max).contains(value)
             }
             Self::Progress { value, max }
                 if !max.is_finite() || *max <= 0.0 || !(0.0..=*max).contains(value) =>
@@ -424,20 +451,29 @@ unsafe extern "C" fn set_focused(object: Id, _: Sel, focused: ObjcBool) {
 unsafe extern "C" fn is_focused(object: Id, _: Sel) -> ObjcBool {
     to_objc_bool(with_element(object, |_, state, id| state.focus == Some(id)))
 }
+// AppKit can report AXFocused as writable on a press-only element even
+// when isAccessibilitySelectorAllowed: rejects setAccessibilityFocused:.
+// The only attribute write handled by the owner is a focus request.
+unsafe extern "C" fn settable(object: Id, _: Sel, attribute: Id) -> ObjcBool {
+    to_objc_bool(
+        from_objc_bool(send1(
+            attribute,
+            sel("isEqualToString:"),
+            NSAccessibilityFocusedAttribute,
+        )) && with_element(object, |_, state, id| {
+            supports(state, id, AccessibilityAction::Focus)
+        }),
+    )
+}
 unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     let action = if selector == sel_registerName(c"setAccessibilityFocused:".as_ptr()) {
         AccessibilityAction::Focus
     } else if selector == sel_registerName(c"accessibilityPerformPress".as_ptr()) {
         AccessibilityAction::Press
-    } else if selector == sel_registerName(c"setAccessibilityValue:".as_ptr())
-        || selector == sel_registerName(c"setAccessibilityMinValue:".as_ptr())
-        || selector == sel_registerName(c"setAccessibilityMaxValue:".as_ptr())
-    {
-        // Only publication may change a cached control value.
-        return to_objc_bool(with_element(object, |_, state, id| {
-            !state.values.contains_key(&id)
-        }));
     } else if [
+        c"setAccessibilityValue:",
+        c"setAccessibilityMinValue:",
+        c"setAccessibilityMaxValue:",
         c"setAccessibilitySelectedText:",
         c"setAccessibilitySelectedTextRange:",
         c"setAccessibilitySelectedTextRanges:",
@@ -446,13 +482,9 @@ unsafe extern "C" fn allowed(object: Id, _: Sel, selector: Sel) -> ObjcBool {
     .iter()
     .any(|name| selector == sel_registerName(name.as_ptr()))
     {
-        // The editor only routes focus. Leave other controls unchanged.
-        return to_objc_bool(with_element(object, |_, state, id| {
-            !matches!(
-                state.values.get(&id),
-                Some(AccessibilityValue::TextField(_) | AccessibilityValue::Combobox)
-            )
-        }));
+        // Only publication writes cached values. Even an ordinary button or
+        // static label inherits these setters from NSAccessibilityElement.
+        return to_objc_bool(false);
     } else {
         return to_objc_bool(true);
     };
@@ -477,10 +509,19 @@ fn element_class() -> Id {
         let (get, set, allow) = (c"B16@0:8", c"v20@0:8B16", c"B24@0:8:16");
         #[cfg(target_arch = "x86_64")]
         let (get, set, allow) = (c"c16@0:8", c"v20@0:8c16", c"c24@0:8:16");
+        #[cfg(target_arch = "aarch64")]
+        let attribute = c"B24@0:8@16";
+        #[cfg(target_arch = "x86_64")]
+        let attribute = c"c24@0:8@16";
         for (selector, imp, encoding) in [
             ("accessibilityPerformPress", press as *const _, get),
             ("setAccessibilityFocused:", set_focused as *const _, set),
             ("isAccessibilityFocused", is_focused as *const _, get),
+            (
+                "accessibilityIsAttributeSettable:",
+                settable as *const _,
+                attribute,
+            ),
             (
                 "isAccessibilitySelectorAllowed:",
                 allowed as *const _,
@@ -871,6 +912,11 @@ impl<'window> AccessibilityAttachment<'window> {
                     {
                         NSAccessibilityTextFieldRole
                     }
+                    AccessibilityRole::StaticText
+                        if matches!(value, Some(AccessibilityValue::Slider { .. })) =>
+                    {
+                        NSAccessibilitySliderRole
+                    }
                     AccessibilityRole::StaticText => NSAccessibilityStaticTextRole,
                     AccessibilityRole::Button if value.is_some() => NSAccessibilityCheckBoxRole,
                     AccessibilityRole::Disclosure { .. } if value.is_some() => {
@@ -897,6 +943,7 @@ impl<'window> AccessibilityAttachment<'window> {
                     )),
                     Some(
                         AccessibilityValue::Combobox
+                        | AccessibilityValue::Slider { .. }
                         | AccessibilityValue::Progress { .. }
                         | AccessibilityValue::IndeterminateProgress,
                     )
@@ -905,11 +952,18 @@ impl<'window> AccessibilityAttachment<'window> {
                 if let Some(value) = ax_value {
                     send1::<_, ()>(object, sel("setAccessibilityValue:"), value);
                 }
-                if let Some(AccessibilityValue::Progress { value, max }) = value {
+                let range = match value {
+                    Some(AccessibilityValue::Progress { value, max }) => Some((0., *value, *max)),
+                    Some(AccessibilityValue::Slider { min, value, max }) => {
+                        Some((*min, *value, *max))
+                    }
+                    _ => None,
+                };
+                if let Some((min, value, max)) = range {
                     for (setter, number) in [
-                        ("setAccessibilityMinValue:", 0.0),
-                        ("setAccessibilityMaxValue:", *max),
-                        ("setAccessibilityValue:", *value),
+                        ("setAccessibilityMinValue:", min),
+                        ("setAccessibilityMaxValue:", max),
+                        ("setAccessibilityValue:", value),
                     ] {
                         let number: Id = send1(class("NSNumber"), sel("numberWithDouble:"), number);
                         send1::<_, ()>(object, sel(setter), number);

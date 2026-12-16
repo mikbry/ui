@@ -601,7 +601,15 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
     // Tier 2 — documented no-op tokens. Recognised so the parser does not
     // drop them as unknown; renderers (notably web) may still emit them as
     // raw CSS classes via `StyleClass::raw`.
-    if token == "transition-colors" {
+    if matches!(
+        token,
+        "transition-colors"
+            | "input-group"
+            | "input-group-row"
+            | "input-group-start"
+            | "input-group-end"
+            | "input-group-disabled"
+    ) {
         out.tier2_count += 1;
         return;
     }
@@ -1082,7 +1090,7 @@ mod tests {
         // `hover_state_variant_resolves_to_a_color_override` and
         // `sm_hidden_block_resolves_to_a_responsive_override` below) rather
         // than being tolerated as inert.
-        let cases = ["transition-colors"];
+        let cases = ["transition-colors", "input-group"];
         for token in cases {
             let style = StyleClass::from_str(token);
             let resolved = style.parse().expect("T2 token must parse");

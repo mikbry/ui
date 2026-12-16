@@ -91,6 +91,22 @@ impl CallSign {
         self.pending.as_ref().map(|session| session.id)
     }
 
+    pub fn live_target(&self) -> Option<NodeId> {
+        self.target.filter(|_| self.enabled)
+    }
+
+    // Only the owner accepting a request advances the serial. AX can check
+    // availability without consuming a token or looking inside the service.
+    pub fn next_request(&self) -> Option<RequestId> {
+        if self.pending.is_some() {
+            return None;
+        }
+        Some(RequestId {
+            serial: self.serial.checked_add(1)?,
+            target: self.live_target()?,
+        })
+    }
+
     pub fn display(&self) -> &TextEditState {
         self.pending
             .as_ref()
@@ -98,18 +114,14 @@ impl CallSign {
     }
 
     pub fn request(&mut self, now: Instant) -> Routed {
-        let Some(target) = self.target.filter(|_| self.enabled) else {
-            return Routed::Ignored;
+        let Some(id) = self.next_request() else {
+            return if self.pending.is_some() && self.live_target().is_some() {
+                Routed::Consumed
+            } else {
+                Routed::Ignored
+            };
         };
-        if self.pending.is_some() {
-            return Routed::Consumed;
-        }
-        // Never reuse a token, including after cancellation or node replacement.
-        let Some(serial) = self.serial.checked_add(1) else {
-            return Routed::Ignored;
-        };
-        self.serial = serial;
-        let id = RequestId { serial, target };
+        self.serial = id.serial;
         let request = Request {
             id,
             initial: self.value.clone(),
@@ -130,7 +142,7 @@ impl CallSign {
         if self.pending_id() != Some(id) {
             return Routed::Ignored;
         }
-        if !active || !self.enabled || self.target != Some(id.target) {
+        if !active || self.live_target() != Some(id.target) {
             self.cancel();
             return Routed::Ignored;
         }
@@ -169,7 +181,7 @@ impl HostApp {
         let routed = self.hud.call_sign.receive(id, reply, active);
         // If a target disappeared or became disabled, the enclosing pause
         // control is the visible fallback. Never transfer text to a replacement.
-        if active && (!self.hud.call_sign.enabled || self.hud.call_sign.target.is_none()) {
+        if active && self.hud.call_sign.live_target().is_none() {
             self.leave_call_sign();
         }
         routed
@@ -182,7 +194,7 @@ impl HostApp {
     }
 
     pub(super) fn navigate_call_sign(&mut self, intent: NavigationIntent, now: Instant) {
-        if !self.hud.call_sign.enabled || self.hud.call_sign.target.is_none() {
+        if self.hud.call_sign.live_target().is_none() {
             self.leave_call_sign();
             return;
         }
@@ -201,26 +213,24 @@ impl HostApp {
         }
     }
 
-    /// Called by the normal redraw loop; tests advance the same clock explicitly.
-    pub(super) fn poll_keyboard(&mut self, now: Instant) {
-        if self.keyboard_scope_active()
-            && (!self.hud.call_sign.enabled || self.hud.call_sign.target.is_none())
-        {
+    /// Return whether this redraw tick changed the visible keyboard state.
+    pub(super) fn poll_keyboard(&mut self, now: Instant) -> bool {
+        if self.keyboard_scope_active() && self.hud.call_sign.live_target().is_none() {
             self.leave_call_sign();
-            return;
+            return true;
         }
         if let Some(id) = self.hud.call_sign.pending_id() {
-            if !self.keyboard_scope_active()
-                || !self.hud.call_sign.enabled
-                || self.hud.call_sign.target != Some(id.target)
+            if !self.keyboard_scope_active() || self.hud.call_sign.live_target() != Some(id.target)
             {
                 self.receive_keyboard(id, Reply::Cancel);
-                return;
+                return true;
             }
         }
         if let Some((id, reply)) = self.hud.call_sign.service.poll(now) {
             self.receive_keyboard(id, reply);
+            return true;
         }
+        false
     }
 }
 
@@ -231,10 +241,22 @@ pub(super) fn focus_rect(content: Rect) -> Rect {
     )
 }
 
+pub(super) fn hint_rect(content: Rect, theme: &WgpuTheme, line: usize) -> Rect {
+    let field = focus_rect(content);
+    let height = theme.text_style(TextVariant::Muted).line_height_px;
+    Rect::new(
+        Point::new(
+            field.origin.x,
+            field.height_end() + 16.0 + line as f32 * height,
+        ),
+        Size::new(field.size.width, height),
+    )
+}
+
 pub(super) fn render(scene: &mut Scene, content: Rect, hud: &HudState, theme: &WgpuTheme) {
     let rect = focus_rect(content);
     let active = !hud.composed.is_open();
-    if active && hud.call_sign.enabled && hud.call_sign.target.is_some() {
+    if active && hud.call_sign.live_target().is_some() {
         scene.quad(Quad {
             rect,
             fill: field_guide::FOCUS_FILL,
@@ -250,17 +272,21 @@ pub(super) fn render(scene: &mut Scene, content: Rect, hud: &HudState, theme: &W
         hud.call_sign.display().text(),
         theme.input(active),
     );
-    label(
-        scene,
-        Rect::new(
-            Point::new(rect.origin.x, rect.height_end() + 16.0),
-            Size::new(rect.size.width, 104.0),
-        ),
-        if hud.call_sign.pending_id().is_some() {
-            "Demo keyboard pending…\nEsc/East: cancel."
-        } else {
-            "Enter/South: request demo keyboard.\nEsc/East: back.\nHost demo replies Rover/Scout; no OS keyboard."
-        },
-        theme.text_style(TextVariant::Muted),
-    );
+    let hints: &[&str] = if hud.call_sign.pending_id().is_some() {
+        &["Demo keyboard pending…", "Esc/East: cancel."]
+    } else {
+        &[
+            "Enter/South: request demo keyboard.",
+            "Esc/East: back.",
+            "Host demo replies Rover/Scout; no OS keyboard.",
+        ]
+    };
+    for (line, hint) in hints.iter().enumerate() {
+        label(
+            scene,
+            hint_rect(content, theme, line),
+            *hint,
+            theme.text_style(TextVariant::Muted),
+        );
+    }
 }

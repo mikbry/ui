@@ -133,6 +133,14 @@
    pinned shadcn/ui classes below diverge. Height is the remaining
    exception — overridden below (#399) since the library recipe's
    padding-derived height lands short of shadcn's fixed `h-9`. */
+.parity-input-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+  max-width: 20rem;
+}
+
 .parity-input-row {
   display: flex;
   flex-direction: column;

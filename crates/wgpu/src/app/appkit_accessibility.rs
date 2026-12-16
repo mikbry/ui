@@ -122,12 +122,18 @@ pub struct AppKitAccessibility<'window> {
     // Keep the last successful projection across empty turns. The attachment
     // fences native actions while its publication is invalidated.
     published: Option<Published>,
+    idle: super::appkit_idle::IdleSchedule,
 }
 
 impl<'window> AppKitAccessibility<'window> {
     /// Take ownership of a host-rendered WGPU app. A declarative app tree is
     /// required to enable accessibility.
-    pub fn new(window: &'window AppKitWindow, app: WgpuApp) -> Self {
+    pub fn new(window: &'window AppKitWindow, mut app: WgpuApp) -> Self {
+        // Every owned-AppKit launcher shares this owner, so each gets the
+        // system pasteboard unless the embedder already supplied a host.
+        app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+        // This owner's host drives caret, Toast and spinner timers.
+        app.owner_loop = true;
         let tree_identity = app.core().map(|core| core.borrow().tree().identity());
         Self {
             window,
@@ -135,6 +141,31 @@ impl<'window> AppKitAccessibility<'window> {
             attachment: None,
             tree_identity,
             published: None,
+            idle: Default::default(),
+        }
+    }
+
+    /// Whether the app has a declarative tree to project. A scene-only app
+    /// (`Mikui::with_scene`) draws without native accessibility.
+    pub fn has_tree(&self) -> bool {
+        self.app.borrow().core().is_some()
+    }
+
+    /// After a frame, advance retained timers and arrange the next wake. The
+    /// loop sleeps between events, so a deadline that appears only after this
+    /// frame still gets its wake, and a due one gets another turn.
+    fn schedule_idle(&mut self) {
+        if self.window.is_closed() {
+            return;
+        }
+        let (due, deadline) = self.app.borrow_mut().owner_tick();
+        let plan = self.idle.plan(std::time::Instant::now(), due, deadline);
+        if plan.redraw {
+            self.window.request_redraw();
+            self.window.wake_for_retry();
+        }
+        if let Some(delay) = plan.wake_in {
+            self.window.wake_after(delay);
         }
     }
 
@@ -233,6 +264,7 @@ impl<'window> AppKitAccessibility<'window> {
             attachment,
             tree_identity,
             published,
+            ..
         } = self;
         let attachment = attachment.as_ref();
         let change = || {
@@ -273,7 +305,7 @@ impl<'window> AppKitAccessibility<'window> {
             plan(&app.borrow(), published.as_ref(), walk).map(|plan| (generation, plan))
         });
         if !window.is_closed() && !window.is_occluded() {
-            result.presented = present(&app.borrow());
+            result.presented = WgpuApp::present_owner_frame(app, present);
         }
         if let Some((generation, plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
@@ -290,6 +322,17 @@ impl<'window> AppKitAccessibility<'window> {
         if let Some(attachment) = attachment.filter(|_| !result.published) {
             attachment.note_unpublished_frame();
         }
+        // Both launchers share this owner, so both show the shell's cursor.
+        {
+            use crate::pointer::PointerCursor;
+            use mikui_native::appkit::{set_cursor, AppKitCursor};
+            set_cursor(match self.app.borrow().current_cursor {
+                PointerCursor::Default => AppKitCursor::Arrow,
+                PointerCursor::Pointer => AppKitCursor::PointingHand,
+                PointerCursor::Text => AppKitCursor::IBeam,
+            });
+        }
+        self.schedule_idle();
         result
     }
 
@@ -504,6 +547,9 @@ fn is_focus_control(tree: &AppTree, walk: &WalkSnapshot, id: NodeId) -> bool {
         matches!(node.kind, NodeKind::Button(_))
             || text_field::focusable(node, walk)
             || enabled_checkbox(node)
+            || (props(node, "slider").is_some()
+                && crate::walker::is_keyboard_focusable(node)
+                && walk.frames.get(id).is_ok())
             || crate::components::navigation_menu::retained::enabled(node)
     })
 }
@@ -603,6 +649,28 @@ fn native_nodes(
             {
                 AccessibilityRole::StaticText
             }
+            (_, AccessRole::Slider) => {
+                use mikui_core::headless::HeadlessComponent;
+                let Some(props) = props(runtime, "slider") else {
+                    continue;
+                };
+                // Read the same snapped value as the thumb, including raw props.
+                let slider = mikui_core::components::slider::model(props);
+                let state = slider.state();
+                if !state.min.is_finite()
+                    || !state.max.is_finite()
+                    || state.min >= state.max
+                    || !(state.min..=state.max).contains(&state.value)
+                {
+                    continue;
+                }
+                value = Some(AccessibilityValue::Slider {
+                    min: state.min.into(),
+                    value: state.value.into(),
+                    max: state.max.into(),
+                });
+                AccessibilityRole::StaticText
+            }
             (_, AccessRole::ProgressBar) => {
                 let Some(range) = snapshot.range(node.id) else {
                     continue;
@@ -658,6 +726,7 @@ fn native_nodes(
                 AccessRole::Navigation
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
+                    | AccessRole::Slider
                     | AccessRole::ProgressBar
                     | AccessRole::Status
             )
@@ -825,8 +894,8 @@ mod tests {
 
     #[test]
     fn ax_button_focus_ends_text_field_focus_before_paint_and_publication() {
+        use crate::platform::Ime;
         use crate::types::{Color, Primitive};
-        use winit::event::Ime;
 
         let mut tree = AppTree::new();
         let field = tree
@@ -1535,6 +1604,84 @@ mod tests {
             }
             assert_eq!(calls.get(), total);
         }
+    }
+
+    #[test]
+    fn slider_requests_follow_the_visible_range_and_retire_on_disable() {
+        use mikui_core::components::{ScrollArea, Slider};
+        let core = Mikui::new()
+            .child(
+                ScrollArea::new().class("w-48 h-10").child(
+                    Slider::new()
+                        .class("w-16 h-16 shrink-0")
+                        .min(-2.)
+                        .max(8.)
+                        .step(3.)
+                        .value(8.),
+                ),
+            )
+            .child(Slider::new().disabled(true))
+            .child(Slider::new().class("w-0"));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [slider, disabled] = initial.nodes.as_slice() else {
+            panic!("{:?}", initial.nodes)
+        };
+        let request = |plan: &Plan, target, action| {
+            plan.published.resolve_action(&app.borrow(), target, action)
+        };
+        let id = slider.id;
+        assert!(slider.focusable && !slider.pressable);
+        assert_eq!(slider.bounds[2], 64.);
+        assert!(slider.bounds[3] > 0. && slider.bounds[3] <= 40.);
+        assert_eq!(
+            initial.values[&id],
+            AccessibilityValue::Slider {
+                min: -2.,
+                value: 8.,
+                max: 8.
+            }
+        );
+        assert!(!disabled.enabled && !disabled.focusable && !disabled.pressable);
+        assert!(request(&initial, disabled.id, AccessibilityAction::Focus).is_none());
+        assert!(request(&initial, id, AccessibilityAction::Press).is_none());
+        let focus = request(&initial, id, AccessibilityAction::Focus);
+        assert!(dispatch_action(&app, focus));
+        let target = app.borrow().focused_node().unwrap();
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(app
+                    .borrow_mut()
+                    .apply_slider_key(winit::keyboard::KeyCode::ArrowLeft.into()));
+            },
+        );
+        let adjusted = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();
+        assert_eq!(adjusted.focus, Some(id));
+        assert_eq!(
+            adjusted.values[&id],
+            AccessibilityValue::Slider {
+                min: -2.,
+                value: 7.,
+                max: 8.
+            }
+        );
+        app.borrow()
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_custom_props(target, &serde_json::json!({"disabled": true}));
+        assert!(request(&adjusted, id, AccessibilityAction::Focus).is_none());
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let inactive = plan(&app.borrow(), Some(&adjusted.published), walk.unwrap()).unwrap();
+        assert_eq!(inactive.focus, None);
+        assert!(request(&inactive, id, AccessibilityAction::Focus).is_none());
     }
 
     #[test]

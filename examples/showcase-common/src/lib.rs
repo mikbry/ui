@@ -9,11 +9,14 @@ pub mod data_table;
 mod direction;
 pub use direction::{direction_preview, direction_section};
 pub mod empty;
+mod input_group;
+pub use input_group::input_groups;
 pub mod item;
 pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod progress;
+pub mod slider;
 pub use menubar::{document_menubar, menubar_section};
 pub mod typography;
 
@@ -68,6 +71,7 @@ fn button_group_preview() -> Card {
 
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_slider(self) -> Self;
     fn with_direction(self) -> Self;
     fn with_conversation(self) -> Self;
 }
@@ -86,6 +90,20 @@ impl ShowcasePreviews for View {
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
         previews
+    }
+
+    fn with_slider(self) -> Self {
+        #[cfg(feature = "console")]
+        let preview = self.child(
+            Card::new()
+                .class("p-6")
+                .child(Text::new("Inputs").variant(TextVariant::Heading2))
+                .child(Text::new("Slider").variant(TextVariant::Label))
+                .child(slider::recipe()),
+        );
+        #[cfg(not(feature = "console"))]
+        let preview = self;
+        preview
     }
 
     fn with_direction(self) -> Self {
@@ -352,6 +370,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .child(button_group_preview())
+                                .with_slider()
                                 .child(
                                     // Text field showcase section (#312) — promoted from
                                     // mikui-wgpu's wgpu-local chrome into the shared contract,
@@ -376,6 +395,17 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                                 )
                                         )
                                         .child(text_field_examples())
+                                )
+                                .child(
+                                    Card::new()
+                                        .class("p-6")
+                                        .child(Text::new("Input Group").variant(TextVariant::Heading2))
+                                        .child(input_groups(|name| {
+                                            #[cfg(feature = "web")]
+                                            web_sys::console::log_1(&format!("Input Group: {name}").into());
+                                            #[cfg(not(feature = "web"))]
+                                            println!("Input Group: {name}");
+                                        }))
                                 )
                                 .child(
                                     // Image showcase section (#196) — the second
@@ -813,9 +843,21 @@ mod tests {
             return;
         }
 
-        let [menubar, _spinner, direction, conversation] = group.children[..] else {
+        let [menubar, spinner, direction, conversation] = group.children[..] else {
             panic!("expected Menubar, Spinner, Direction and Conversation");
         };
+        let feedback = tree.get(spinner).unwrap();
+        let statuses = tree.get(feedback.children[0]).unwrap();
+        let names: Vec<_> = statuses
+            .children
+            .iter()
+            .filter_map(|id| {
+                let node = tree.get(*id).unwrap();
+                let semantics = mikui_runtime::access_semantics(node);
+                (semantics.role == mikui_runtime::AccessRole::Status).then_some(semantics.name?)
+            })
+            .collect();
+        assert_eq!(names, ["Loading", "Saving changes"]);
         let card = tree.get(menubar).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(

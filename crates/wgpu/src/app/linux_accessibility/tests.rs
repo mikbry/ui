@@ -78,8 +78,11 @@ fn presented_nodes_match_zoomed_bounds_routes_and_window_focus() {
     assert_eq!(button.bounds, [0, 50, 160, 90]);
     assert!(button.focused && button.focusable && button.press && !button.disabled);
     assert!(disabled.disabled && !disabled.press && !disabled.focusable);
+    // The window stays active while a button inside it holds focus.
+    assert!(root.active && !root.focused);
+    assert!(frame.iter().skip(1).all(|node| !node.active));
     let inactive = project(false);
-    assert!(inactive.iter().all(|node| !node.focused));
+    assert!(inactive.iter().all(|node| !node.focused && !node.active));
     assert_eq!(button.id, inactive[3].id);
 }
 

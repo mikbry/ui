@@ -1,5 +1,6 @@
 mod combobox;
 mod data_table;
+mod input_group;
 mod item;
 mod navigation_menu;
 mod passive;
@@ -52,12 +53,19 @@ fn main() -> std::io::Result<()> {
                     console
                 );
             }
+            "--input-group" => return input_group::run(),
             "--item" => return item::run(),
             "--avatar" => return passive::AVATAR.run(),
             "--kbd" => return passive::KBD.run(),
             "--navigation-menu" => return navigation_menu::run(),
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
             "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),
+            "--slider" => {
+                return mikui_console::Mikui::new()?
+                    .child(Text::new("Slider"))
+                    .child(showcase_common::slider::recipe())
+                    .run_retained();
+            }
             "--spinner" => {
                 let preview = mikui::ScrollArea::new().child(showcase_common::spinner_preview());
                 return mikui::Mikui::new()

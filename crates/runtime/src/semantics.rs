@@ -116,6 +116,8 @@ pub enum AccessRole {
     Status,
     /// Non-interactive heading with its one-based document outline level.
     Heading(u8),
+    /// An adjustable single-value numeric range.
+    Slider,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -313,6 +315,17 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
                 } else {
                     vec![AccessAction::Press]
                 },
+                ..custom_access_semantics(props)
+            }
+        }
+        NodeKind::Custom { type_name, props } if type_name == "slider" && props.is_object() => {
+            let disabled = props["disabled"] == true;
+            AccessSemantics {
+                role: AccessRole::Slider,
+                disabled,
+                focusable: !disabled,
+                // Adjusting a value is never a Press action.
+                actions: Vec::new(),
                 ..custom_access_semantics(props)
             }
         }
@@ -548,8 +561,12 @@ mod tests {
                 Checkbox(state)
             );
         }
-        // Checkbox occupies index 16 with a payload. New unit roles follow it.
-        for (index, role, name) in [(17, ProgressBar, "progress_bar"), (18, Status, "status")] {
+        // Checkbox (16) and Heading (19) carry payloads.
+        for (index, role, name) in [
+            (17, ProgressBar, "progress_bar"),
+            (18, Status, "status"),
+            (20, Slider, "slider"),
+        ] {
             let variant = U32Deserializer::<Error>::new(index);
             assert_eq!(AccessRole::deserialize(variant).unwrap(), role);
             assert_eq!(serde_json::to_value(role).unwrap(), name);

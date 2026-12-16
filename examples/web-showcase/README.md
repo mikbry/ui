@@ -39,6 +39,16 @@ the Chrome check at 360 and 1024 pixels from the repository root.
 node examples/dialog-dom/check.mjs --avatar
 ```
 
+## Slider
+
+Choose **Components → Slider** or open `/#slider-preview` and press Tab to focus the enabled range.
+Drag the thumb or use arrows, Page Up, Page Down, Home and End. After building
+the showcase, run the 360 × 240 Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --slider
+```
+
 ## Spinner
 
 The **Feedback** card on the main showcase page shows the default loading
@@ -274,3 +284,19 @@ node examples/dialog-dom/check.mjs --navigation-menu
 ```
 
 See the [Navigation Menu contract](../../docs/navigation-menu.md) for the public API.
+
+## Input Group
+
+Choose **Components → Input Group** or open `/#project-name` to focus the
+project name field. The examples follow the Text Field section and show
+inline add-ons, a multiline draft with stacked add-ons, and a disabled
+editor and action.
+After building the showcase, run the Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --input-group
+```
+
+The check uses trusted pointer and keyboard input, IME composition and the
+browser accessibility tree. It checks placement at desktop and narrow widths,
+independent action delivery, disabled controls and selection preservation.

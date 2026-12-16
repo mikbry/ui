@@ -1,5 +1,6 @@
 use super::{
-    assert_main_thread, from_objc_bool, objc_msgSend, sel, send0, send0_rect, Id, ObjcBool, Sel,
+    assert_main_thread, from_objc_bool, objc_msgSend, sel, send0, send0_rect,
+    string_from_ns_string, Id, ObjcBool, Sel,
 };
 use crate::appkit::AppKitWindow;
 use std::cell::Cell;
@@ -53,6 +54,16 @@ impl AppKitModifiers {
         self.0 & (1 << 17) != 0
     }
 
+    /// Whether either Control key was held.
+    pub fn control(self) -> bool {
+        self.0 & (1 << 18) != 0
+    }
+
+    /// Whether either Option key was held.
+    pub fn option(self) -> bool {
+        self.0 & (1 << 19) != 0
+    }
+
     /// Whether either Command key was held.
     pub fn command(self) -> bool {
         self.0 & (1 << 20) != 0
@@ -103,6 +114,8 @@ pub enum AppKitInput {
         position: AppKitPointerPosition,
         delta: AppKitScrollDelta,
     },
+    /// The pointer left the content view without the window losing key.
+    PointerLeft,
     Key {
         /// Hardware virtual key code independent of keyboard layout.
         code: u16,
@@ -120,6 +133,8 @@ pub struct AppKitInputSnapshot {
     modifiers: AppKitModifiers,
     input: AppKitInput,
     text_key_continuation: bool,
+    text: [u8; 8],
+    text_len: u8,
 }
 
 impl AppKitInputSnapshot {
@@ -137,6 +152,15 @@ impl AppKitInputSnapshot {
 
     pub fn input(&self) -> AppKitInput {
         self.input
+    }
+
+    /// The printable characters a key press produced, for retained editors that
+    /// do not run an `NSTextInputClient` session. Empty for commands, control
+    /// and function keys, releases and other event kinds.
+    pub fn text(&self) -> Option<&str> {
+        std::str::from_utf8(&self.text[..usize::from(self.text_len)])
+            .ok()
+            .filter(|text| !text.is_empty())
     }
 
     /// A repeat or release of a physical press claimed by a native editor.
@@ -267,6 +291,8 @@ impl AppKitInputSession<'_> {
                 pressed: kind == 10,
                 repeat: kind == 10 && unsafe { from_objc_bool(send0(event, sel("isARepeat"))) },
             },
+            // NSEventTypeMouseExited.
+            9 => AppKitInput::PointerLeft,
             12 => AppKitInput::ModifiersChanged,
             _ => return None,
         };
@@ -276,12 +302,31 @@ impl AppKitInputSession<'_> {
             AppKitInput::Key { code, pressed, repeat }
                 if (!pressed || repeat) && self.window.text_owns_key(code)
         );
+        let mut text = [0; 8];
+        let mut text_len = 0;
+        // Command and Control chords are shortcuts, never typed text.
+        if matches!(input, AppKitInput::Key { pressed: true, .. })
+            && modifiers.bits() & ((1 << 20) | (1 << 18)) == 0
+        {
+            let characters = string_from_ns_string(unsafe { send0(event, sel("characters")) });
+            let printable = !characters.is_empty()
+                && characters.len() <= text.len()
+                && characters
+                    .chars()
+                    .all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c));
+            if printable {
+                text[..characters.len()].copy_from_slice(characters.as_bytes());
+                text_len = characters.len() as u8;
+            }
+        }
         Some(AppKitInputSnapshot {
             window,
             session,
             modifiers,
             input,
             text_key_continuation,
+            text,
+            text_len,
         })
     }
 

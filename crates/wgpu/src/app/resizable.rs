@@ -1,13 +1,14 @@
 use mikui_core::error::MikuiError;
 use std::collections::HashMap;
 
+use crate::platform::{
+    DeviceId, ElementState, Key, ModifiersState, MouseButton, NamedKey, PhysicalKey,
+    PhysicalPosition, TouchPhase,
+};
 use mikui_core::headless::Resizable;
 use mikui_runtime::NodeId;
-use winit::{
-    dpi::PhysicalPosition,
-    event::{DeviceId, ElementState, MouseButton, TouchPhase, WindowEvent},
-    keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
-};
+#[cfg(winit_shell)]
+use winit::event::WindowEvent;
 
 use super::WgpuApp;
 use crate::{
@@ -86,13 +87,14 @@ impl WgpuApp {
             .is_some_and(|registry| registry.resizable.with_split(node, f))
     }
 
-    fn begin_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
+    pub(super) fn begin_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
         if self.resizable_input.press.is_some() {
             return true;
         }
         if self.pointer.armed().is_some()
             || self.slider_drag.is_some()
             || self.scroll_drag.is_some()
+            || self.over_combobox_popup(cursor)
         {
             return false;
         }
@@ -115,7 +117,7 @@ impl WgpuApp {
         true
     }
 
-    fn move_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
+    pub(super) fn move_resizable_drag(&mut self, pointer: ResizePointer, cursor: Point) -> bool {
         let Some((node, owner)) = self.resizable_input.press else {
             return false;
         };
@@ -127,7 +129,7 @@ impl WgpuApp {
         true
     }
 
-    fn end_resizable_drag(&mut self, pointer: ResizePointer, cancelled: bool) -> bool {
+    pub(super) fn end_resizable_drag(&mut self, pointer: ResizePointer, cancelled: bool) -> bool {
         let Some((node, owner)) = self.resizable_input.press else {
             return false;
         };
@@ -159,7 +161,7 @@ impl WgpuApp {
         self.resizable_input = ResizableInput::default();
     }
 
-    fn resizable_key(
+    pub(super) fn resizable_key(
         &mut self,
         physical: PhysicalKey,
         logical: &Key,
@@ -207,6 +209,7 @@ impl WgpuApp {
         self.request_redraw();
     }
 
+    #[cfg(winit_shell)]
     pub(super) fn route_resizable(&mut self, event: &WindowEvent) -> bool {
         match event {
             WindowEvent::CursorMoved {
@@ -292,4 +295,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
+#[cfg(winit_shell)]
 mod tests;
