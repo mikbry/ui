@@ -1,10 +1,15 @@
 //! Paint after the normal walk, using the final, scrolled trigger hit.
-use super::{HitTestEntry, WgpuLeafMeasure};
+use super::{HitTestEntry, NodeLayout, WgpuLeafMeasure};
 use crate::bridge::WgpuRenderCtx;
+use crate::components::ScrollAreaViewport;
 use crate::input_router::{from_core_rect, to_core_rect};
-use crate::types::{CornerRadii, Insets, Point, Rect, Size, Text, TextStyle};
+use crate::types::{
+    rect_contains, ActiveTransform, CornerRadii, Insets, NodeTransform, Point, Rect, Size, Text,
+    TextStyle,
+};
 use mikui_core::{components::hover_card, geometry};
 use mikui_runtime::{AppTree, NodeId};
+use std::collections::HashMap;
 
 pub(crate) fn anchor(hits: &[HitTestEntry], trigger: NodeId, viewport: Size) -> Option<Rect> {
     let hit = hits.iter().find(|h| h.node == trigger && !h.disabled)?;
@@ -15,7 +20,101 @@ pub(crate) fn anchor(hits: &[HitTestEntry], trigger: NodeId, viewport: Size) -> 
     super::trigger_visible(hit, visible).then_some(visible)
 }
 
-pub(super) fn paint(tree: &AppTree, ctx: &mut WgpuRenderCtx<'_>, measure: &WgpuLeafMeasure<'_>) {
+/// A node's own transform scopes bracket its whole dispatch, so a trigger inside a transformed ancestor is painted somewhere its
+/// layout hit does not describe. `true` when the trigger or any ancestor carries a non-identity transform.
+pub(crate) fn is_transformed(tree: &AppTree, trigger: NodeId) -> bool {
+    let mut current = Some(trigger);
+    while let Some(id) = current {
+        let Some(node) = tree.get(id) else { break };
+        if !node.transform.is_identity() {
+            return true;
+        }
+        current = node.parent;
+    }
+    false
+}
+
+/// The trigger's visible rectangle in viewport space. Untransformed triggers keep the existing hit and clip geometry. Under a
+/// transformed ancestor, the trigger rect and each enclosing `ScrollArea` viewport are carried through the same composed
+/// transforms the scene paints with (pivot: the node's own laid-out center; the root's: the viewport center), then intersected with
+/// the viewport. A rotation is bounded by its axis-aligned box, as for scene clips. Other clips recorded on the hit (such as a
+/// sidebar panel) are in layout space and are not applied to a transformed trigger.
+pub(crate) fn anchor_in_viewport(
+    tree: &AppTree,
+    hits: &[HitTestEntry],
+    layouts: &[NodeLayout],
+    scroll_viewports: &HashMap<NodeId, ScrollAreaViewport>,
+    trigger: NodeId,
+    viewport: Size,
+) -> Option<Rect> {
+    if !is_transformed(tree, trigger) {
+        return anchor(hits, trigger, viewport);
+    }
+    let hit = hits.iter().find(|h| h.node == trigger && !h.disabled)?;
+    let mut chain = Vec::new();
+    let mut current = Some(trigger);
+    while let Some(id) = current {
+        chain.push(id);
+        current = tree.get(id).and_then(|node| node.parent);
+    }
+    let screen = Rect::new(Point::new(0., 0.), viewport);
+    let mut active = ActiveTransform::IDENTITY;
+    let mut visible_clip = screen;
+    for id in chain.into_iter().rev() {
+        let Some(node) = tree.get(id) else { continue };
+        if !node.transform.is_identity() {
+            let pivot = if id == tree.root() {
+                Some(screen.center())
+            } else {
+                layouts
+                    .iter()
+                    .find(|l| l.node == id)
+                    .map(|l| l.rect.center())
+            };
+            if let Some(pivot) = pivot {
+                active = active.compose_local(NodeTransform {
+                    pivot,
+                    rotation: node.transform.rotation,
+                    scale: node.transform.scale,
+                    opacity: node.transform.opacity,
+                });
+            }
+        }
+        if let Some(area) = scroll_viewports.get(&id) {
+            visible_clip = visible_clip.intersect(active.affine.transform_rect_bounds(area.rect));
+        }
+    }
+    let visible = active
+        .affine
+        .transform_rect_bounds(hit.rect)
+        .intersect(visible_clip);
+    (visible.size.width > 0. && visible.size.height > 0.).then_some(visible)
+}
+
+/// The transformed trigger the cursor is over, by its viewport-space rectangle. Untransformed triggers are found by the ordinary
+/// hit test; a transformed one is hit where it is painted, never where its layout rectangle is.
+pub(crate) fn transformed_trigger_at(
+    tree: &AppTree,
+    hits: &[HitTestEntry],
+    layouts: &[NodeLayout],
+    scroll_viewports: &HashMap<NodeId, ScrollAreaViewport>,
+    viewport: Size,
+    cursor: Point,
+) -> Option<NodeId> {
+    hover_card::all_trigger_ids(tree).into_iter().find(|&id| {
+        is_transformed(tree, id)
+            && anchor_in_viewport(tree, hits, layouts, scroll_viewports, id, viewport)
+                .is_some_and(|rect| rect_contains(rect, cursor))
+    })
+}
+
+pub(super) fn paint(
+    tree: &AppTree,
+    ctx: &mut WgpuRenderCtx<'_>,
+    measure: &WgpuLeafMeasure<'_>,
+    layouts: &[NodeLayout],
+    scroll_viewports: &HashMap<NodeId, ScrollAreaViewport>,
+) {
     let viewport = ctx.scene.viewport;
     let ordinary_hits = ctx.hits.len();
     for index in 0..ordinary_hits {
@@ -24,7 +123,7 @@ pub(super) fn paint(tree: &AppTree, ctx: &mut WgpuRenderCtx<'_>, measure: &WgpuL
             continue;
         }
         let (Some(anchor), Some(node), Some(content)) = (
-            anchor(ctx.hits, trigger, viewport),
+            anchor_in_viewport(tree, ctx.hits, layouts, scroll_viewports, trigger, viewport),
             hover_card::content_id_of(tree, trigger),
             hover_card::content(tree, trigger),
         ) else {

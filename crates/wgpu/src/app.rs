@@ -3737,6 +3737,8 @@ impl WgpuApp {
         if opened {
             self.cancel_pending_gestures();
             self.blur_focused_text_field();
+            // The modal owns input: a pending or visible background preview must not stay above Cancel or Action.
+            self.retire_hover_cards_for_modal();
             let cancel_id = {
                 let core_ref = core.borrow();
                 mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)

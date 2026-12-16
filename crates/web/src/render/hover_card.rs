@@ -10,6 +10,9 @@ use std::time::Duration;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event, HtmlButtonElement, HtmlElement, Window};
 
+/// Targets whose Escape belongs to them: menus, menu bars, listboxes and every modal surface.
+const OWNS_ESCAPE: &str = "[role=menu],[role=menubar],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=listbox],[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]";
+
 thread_local! {
     static CURRENT: RefCell<Weak<RefCell<Preview>>> = RefCell::default();
 }
@@ -37,6 +40,8 @@ fn now(window: &Window) -> Duration {
 impl Preview {
     // Overflow clips at the client box (inside borders and scrollbars).
     // Only the visible part anchors the portal, which escapes those clips.
+    // Every box is in viewport space: an ancestor's client box is projected through the scale its bounding rect shows over its
+    // layout (offset) size, so a transformed ancestor clips where it is painted. A rotation is bounded by its axis-aligned box.
     fn anchor(&self) -> Option<(Rect, Size)> {
         if !crate::modal_focus::focusable(&self.button) {
             return None;
@@ -52,15 +57,28 @@ impl Preview {
         while let Some(el) = parent {
             let style = self.window.get_computed_style(&el).ok()??;
             let bounds = el.get_bounding_client_rect();
+            let (scale_x, scale_y) = el.dyn_ref::<HtmlElement>().map_or((1., 1.), |html| {
+                let ratio = |shown: f64, layout: i32| {
+                    if layout > 0 {
+                        shown / f64::from(layout)
+                    } else {
+                        1.
+                    }
+                };
+                (
+                    ratio(bounds.width(), html.offset_width()),
+                    ratio(bounds.height(), html.offset_height()),
+                )
+            });
             if style.get_property_value("overflow-x").ok()? != "visible" {
-                let left = bounds.left() + f64::from(el.client_left());
+                let left = bounds.left() + f64::from(el.client_left()) * scale_x;
                 x = x.max(left);
-                right = right.min(left + f64::from(el.client_width()));
+                right = right.min(left + f64::from(el.client_width()) * scale_x);
             }
             if style.get_property_value("overflow-y").ok()? != "visible" {
-                let top = bounds.top() + f64::from(el.client_top());
+                let top = bounds.top() + f64::from(el.client_top()) * scale_y;
                 y = y.max(top);
-                bottom = bottom.min(top + f64::from(el.client_height()));
+                bottom = bottom.min(top + f64::from(el.client_height()) * scale_y);
             }
             parent = el.parent_element();
         }
@@ -106,6 +124,16 @@ impl Preview {
             &format!("{}px", hover_card::WIDTH.min(viewport.width)),
         )?;
         style.set_property("height", "auto")?;
+        // The portal lives under `body`, so carry the trigger's own computed direction (including a nested override).
+        let direction = self
+            .window
+            .get_computed_style(&self.button)
+            .ok()
+            .flatten()
+            .and_then(|computed| computed.get_property_value("direction").ok())
+            .filter(|value| value == "rtl" || value == "ltr")
+            .unwrap_or_else(|| "ltr".to_owned());
+        self.panel.set_dir(&direction);
         if !self.panel.is_connected() {
             let tree = self.owner.borrow();
             self.panel
@@ -285,6 +313,23 @@ pub(super) fn render(
                         {
                             return;
                         }
+                        // An active menu or modal gets first refusal: Escape from inside one belongs to it, and the card
+                        // stays until a later Escape.
+                        // The card's own trigger and surface are the topmost layer for their own Escape.
+                        let on_trigger = event.target().is_some_and(|t| {
+                            t == web_sys::EventTarget::from(preview.button.clone())
+                        });
+                        if !on_panel
+                            && !on_trigger
+                            && event
+                                .target()
+                                .and_then(|target| target.dyn_into::<Element>().ok())
+                                .is_some_and(|target| {
+                                    target.closest(OWNS_ESCAPE).ok().flatten().is_some()
+                                })
+                        {
+                            return;
+                        }
                         if preview.frame.is_none() {
                             return;
                         }
@@ -318,7 +363,8 @@ pub(super) fn render(
             &button,
             target,
             name,
-            matches!(name, "keydown" | "pointerdown"),
+            // Escape runs in the bubble phase, after the focused menu or modal; an outside press is still seen first.
+            name == "pointerdown",
             handler,
         )?;
     }

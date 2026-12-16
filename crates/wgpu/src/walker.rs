@@ -2859,7 +2859,7 @@ fn walk_app_tree_inner_with_snapshot(
                 });
             }
         }
-        hover_card::paint(tree, &mut ctx, &measure);
+        hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
     }
 
     if let Some(snapshot) = snapshot {

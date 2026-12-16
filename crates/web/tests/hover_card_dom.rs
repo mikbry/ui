@@ -284,3 +284,177 @@ async fn disposal_retires_the_body_portal_and_its_listeners() {
     ));
     wrapper.remove();
 }
+
+fn escape_event() -> web_sys::KeyboardEvent {
+    let init = web_sys::KeyboardEventInit::new();
+    init.set_key("Escape");
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
+        .expect("KeyboardEvent::new_with_keyboard_event_init_dict")
+}
+
+fn element(html: &str) -> web_sys::HtmlElement {
+    let host = document().create_element("div").expect("div");
+    host.set_inner_html(html);
+    let child = host
+        .first_element_child()
+        .expect("one child")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("HtmlElement");
+    document()
+        .body()
+        .expect("body")
+        .append_child(&child)
+        .expect("append");
+    child
+}
+
+fn portal() -> Option<web_sys::HtmlElement> {
+    document()
+        .query_selector("[data-slot=hover-card-content]")
+        .expect("query")
+        .and_then(|e| e.dyn_into().ok())
+}
+
+async fn hover(trigger: &web_sys::HtmlButtonElement) {
+    let enter = web_sys::MouseEvent::new("mouseenter").expect("MouseEvent::new");
+    trigger.dispatch_event(&enter).expect("dispatch_event");
+    sleep_ms(60).await;
+}
+
+async fn retire(trigger: &web_sys::HtmlButtonElement) {
+    let leave = web_sys::MouseEvent::new("mouseleave").expect("MouseEvent::new");
+    trigger.dispatch_event(&leave).expect("dispatch_event");
+    trigger.remove();
+    sleep_ms(60).await;
+}
+
+#[wasm_bindgen_test]
+async fn escape_from_a_focused_menu_item_is_left_to_the_menu_while_a_preview_is_pending() {
+    // Review finding: the card consumed Escape in the capture phase, so a focused Menubar item never saw it.
+    let (trigger, tree) = mount_hover_card(
+        HoverCard::new("Hover me")
+            .content("Details")
+            .open_delay(Duration::from_millis(40)),
+    );
+    let trigger_id = trigger_node_id(&tree);
+    let bar = element(
+        r#"<div role="menubar"><button role="menuitem" id="menu-item">File</button></div>"#,
+    );
+    let seen = Rc::new(RefCell::new(0));
+    let counter = Rc::clone(&seen);
+    let handler = wasm_bindgen::closure::Closure::wrap(Box::new(move |event: web_sys::Event| {
+        // Deliberately not prevented: the card must leave the key alone because the target is inside a menu.
+        let _ = &event;
+        *counter.borrow_mut() += 1;
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    bar.add_event_listener_with_callback("keydown", handler.as_ref().unchecked_ref())
+        .expect("listener");
+    hover(&trigger).await;
+    let item = bar.query_selector("#menu-item").unwrap().unwrap();
+    item.dispatch_event(&escape_event())
+        .expect("dispatch_event");
+    assert_eq!(*seen.borrow(), 1, "the menu receives the first Escape");
+    // The pending preview was not cancelled by it and still opens.
+    sleep_ms(80).await;
+    assert!(mikui_core::components::is_hover_card_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+    // A second Escape, from outside any menu, now dismisses the card.
+    document()
+        .body()
+        .unwrap()
+        .dispatch_event(&escape_event())
+        .expect("dispatch_event");
+    assert!(!mikui_core::components::is_hover_card_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+    bar.remove();
+    drop(handler);
+    retire(&trigger).await;
+}
+
+#[wasm_bindgen_test]
+async fn clipping_uses_viewport_space_under_a_transformed_ancestor() {
+    // Review finding: a client box was added unscaled to a transformed bounding rect. Under scale(.5) a 40px-tall clip is
+    // 20px in the viewport; a trigger laid out at 60px (viewport 30px) is below its edge but used to count as visible.
+    let style = "position:relative;width:200px;height:40px;overflow:hidden;transform:scale(.5);transform-origin:0 0";
+    let (clipped, _tree) = mount_hover_card(
+        HoverCard::new("Clipped")
+            .content("Details")
+            .open_delay(Duration::from_millis(10)),
+    );
+    let box_ = element(&format!(
+        r#"<div style="{style}"><div style="height:60px"></div></div>"#
+    ));
+    box_.append_child(&clipped)
+        .expect("move the trigger into the clip");
+    hover(&clipped).await;
+    assert!(
+        portal().is_none(),
+        "a fully clipped trigger must not open a body portal"
+    );
+    retire(&clipped).await;
+    box_.remove();
+
+    // Partly visible: laid out at 30px (viewport 15px), 36px tall, so it still crosses the 20px viewport edge.
+    let (partial, tree) = mount_hover_card(
+        HoverCard::new("Partial")
+            .content("Details")
+            .open_delay(Duration::from_millis(10)),
+    );
+    let box_ = element(&format!(
+        r#"<div style="{style}"><div style="height:30px"></div></div>"#
+    ));
+    box_.append_child(&partial)
+        .expect("move the trigger into the clip");
+    hover(&partial).await;
+    assert!(
+        portal().is_some(),
+        "a partly visible trigger anchors the portal"
+    );
+    assert!(mikui_core::components::is_hover_card_open(
+        &tree.borrow(),
+        trigger_node_id(&tree)
+    ));
+    retire(&partial).await;
+    box_.remove();
+}
+
+#[wasm_bindgen_test]
+async fn the_portal_carries_the_triggers_computed_direction_including_a_nested_override() {
+    // Review finding: the body portal inherited the page direction. The page here is LTR.
+    let (rtl, _tree) = mount_hover_card(
+        HoverCard::new("Rtl")
+            .content("Details")
+            .open_delay(Duration::from_millis(10)),
+    );
+    let scope = element(r#"<div dir="rtl"></div>"#);
+    scope
+        .append_child(&rtl)
+        .expect("move the trigger into the RTL scope");
+    hover(&rtl).await;
+    assert_eq!(portal().expect("portal").dir(), "rtl");
+    retire(&rtl).await;
+    scope.remove();
+
+    let (nested, _tree) = mount_hover_card(
+        HoverCard::new("Ltr")
+            .content("Details")
+            .open_delay(Duration::from_millis(10)),
+    );
+    let scope = element(r#"<div dir="rtl"><div dir="ltr" id="inner"></div></div>"#);
+    scope
+        .query_selector("#inner")
+        .unwrap()
+        .unwrap()
+        .append_child(&nested)
+        .expect("move the trigger into the LTR override");
+    hover(&nested).await;
+    assert_eq!(portal().expect("portal").dir(), "ltr");
+    retire(&nested).await;
+    scope.remove();
+}
