@@ -1253,6 +1253,9 @@ test('scroll-item bounds.width is known only at the measured 308px vs 318px gutt
   // The explanation names the real cause, not a text advance.
   assert.match(KNOWN_GAPS[key], /scrollbar gutter/);
   assert.doesNotMatch(KNOWN_GAPS[key], /Label text advance/);
+  // The only Chrome version the explanation may name is the one the archived hosted Linux job actually ran.
+  assert.match(KNOWN_GAPS[key], /Chrome 158\.0\.8127\.88/);
+  assert.doesNotMatch(KNOWN_GAPS[key], /Chrome 159/);
   // Nothing else gained a platform or value allowance.
   assert.deepEqual(Object.keys(PLATFORM_ABSENT_GAPS).sort(), ['input-group-textarea-control/bounds.height', 'input-group-textarea-control/height', key]);
   assert.ok(Object.hasOwn(KNOWN_GAP_VALUE_SCOPES, key));
