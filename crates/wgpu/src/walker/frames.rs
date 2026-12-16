@@ -8,7 +8,7 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Spinner
+//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Chart/Spinner
 //! plus named images and the retained Sidebar, Menubar and Navigation Menu
 //! with zero rotation.
 //! Other renderers may introduce scopes. They and all rotations fail closed,
@@ -53,6 +53,7 @@ pub struct FrameSnapshot {
     toggle_geometry: [bool; 2],
     slider_geometry: bool,
     progress_geometry: bool,
+    chart_geometry: bool,
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
     spinner_geometry: bool,
@@ -89,6 +90,7 @@ impl FrameSnapshot {
             toggle_geometry: registry.toggle_geometry,
             slider_geometry: registry.slider_geometry,
             progress_geometry: registry.progress_geometry,
+            chart_geometry: registry.chart_geometry,
             menubar_geometry,
             menubar_transforms: HashMap::new(),
             spinner_geometry: registry.spinner_geometry,
@@ -155,7 +157,8 @@ impl FrameSnapshot {
                 && matches!(&node.kind, NodeKind::Custom { type_name, props }
                     if ((type_name == "checkbox" && self.checkbox_geometry)
                         || (type_name == "slider" && self.slider_geometry)
-                        || (type_name == "progress" && self.progress_geometry))
+                        || (type_name == "progress" && self.progress_geometry)
+                        || (type_name == "chart" && self.chart_geometry))
                         && props.is_object() && !props["x"].is_number() && !props["y"].is_number());
             let menubar = self.menubar_geometry
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == mikui_core::components::menubar::TYPE_NAME);

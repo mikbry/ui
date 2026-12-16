@@ -7,6 +7,7 @@ To open a single example, append one of these selectors after `--` in the same c
 
 | Selector | Example |
 | --- | --- |
+| `--chart` | Select a chart with Up or Down and inspect monthly values with Left or Right |
 | `--avatar` | Show initials with and without an image, also available under **Data display → Avatar** |
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
@@ -81,7 +82,7 @@ prints the activated actions after restoring the terminal.
 
 ## Conversation
 
-The grouped Conversation card follows Direction.
+The grouped Conversation card follows Direction and comes before Chart.
 Use Page Down to reach Route.pdf, then the arrow keys and Enter to activate
 Open or Save. Each action logs its own event. Neither accesses a file.
 Retry is disabled. At widths too small for button borders the controls
@@ -95,6 +96,7 @@ To check the grouped catalogue and all selectors on a Unix host, run
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/avatar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/chart_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase

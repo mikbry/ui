@@ -177,6 +177,11 @@ static GROUPS: &[Group] = &[
                 label: "Avatar",
                 preview: Preview::Recipe(showcase_common::avatar::recipe),
             },
+            Entry {
+                id: "chart",
+                label: "Chart",
+                preview: Preview::Recipe(showcase_common::chart::preview),
+            },
         ],
     },
     Group {
@@ -320,6 +325,7 @@ impl Catalogue {
             let class = match entry.id {
                 // In a 240px stacked window the menu leaves 112px for both tracks and the title.
                 "slider" => "flex flex-col px-4 py-1",
+                "chart" => "flex flex-col gap-3 p-2",
                 "kbd" | "input-group" => "flex flex-col gap-6 px-2 py-8",
                 _ => "flex flex-col gap-6 p-8",
             };
@@ -465,6 +471,11 @@ mod tests {
         for id in ["table", "data-table", "empty"] {
             check_scrolled_selection(id, "toast");
         }
+    }
+
+    #[test]
+    fn short_window_reaches_chart_from_the_grouped_sidebar() {
+        check_scrolled_selection("table", "chart");
     }
 
     #[test]
@@ -2088,6 +2099,82 @@ mod tests {
             app.toast_stack(new_mount).unwrap().stack().active().len(),
             2
         );
+    }
+
+    #[test]
+    fn chart_navigation_and_resize_preserve_focus_and_plot_bounds() {
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1000, 900, 1.);
+        app.update_frame();
+        let button = catalogue
+            .navigation
+            .iter()
+            .find(|(entry, _)| entry.id == "chart")
+            .unwrap()
+            .1;
+        let core = Rc::clone(app.core().unwrap());
+        {
+            let core = core.borrow();
+            let NodeKind::Button(props) = &core.tree().get(button).unwrap().kind else {
+                panic!()
+            };
+            core.tree().actions().fire(props.on_press.unwrap());
+        }
+        let Event::Select(next) = selection.take().unwrap() else {
+            panic!()
+        };
+        catalogue.select(&mut app, next).unwrap();
+        assert!(app.update_frame());
+        let chart = app
+            .hit_test_entries()
+            .iter()
+            .find(|hit| {
+                matches!(&core.borrow().tree().get(hit.node).unwrap().kind,
+                NodeKind::Custom { type_name, .. } if type_name == "chart")
+            })
+            .unwrap()
+            .node;
+        assert!(app.focus_node(chart));
+        for (width, height) in [(1000, 900), (360, 240), (320, 480), (800, 600)] {
+            app.set_surface_size(width, height, 1.);
+            app.update_frame();
+            crate::desktop::reveal_focus_after_resize(&mut app);
+            assert_eq!(app.focused_node(), Some(chart));
+            let hit = app
+                .hit_test_entries()
+                .iter()
+                .find(|hit| hit.node == chart)
+                .unwrap();
+            let plot = hit.rect;
+            assert!(
+                plot.size.width > 200. && plot.width_end() <= width as f32,
+                "{width} {plot:?}"
+            );
+            if let Some(clip) = hit.clip_rect {
+                let visible = clip.intersect(plot);
+                assert!(
+                    visible.size.height > 0.,
+                    "{width}: {plot:?} outside {clip:?}"
+                );
+                assert_eq!(
+                    hit_test(app.hit_test_entries(), visible.center())
+                        .unwrap()
+                        .node,
+                    chart
+                );
+                assert!(hit_test(
+                    app.hit_test_entries(),
+                    Point::new(plot.center().x, clip.origin.y - 1.)
+                )
+                .is_none_or(|h| h.node != chart));
+            }
+        }
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        app.update_frame();
+        assert!(!app.hit_test_entries().iter().any(|hit| hit.node == chart));
     }
 
     #[test]

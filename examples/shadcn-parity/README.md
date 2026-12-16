@@ -119,8 +119,9 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | input-group (updated 2026-12-14) | [`InputGroup`](../../crates/core/src/components/input_group.rs) with `TextField` or `Textarea` and `Button` slots | Yes | Yes | Unverified | Yes |
 | attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
+| chart | [Chart](#chart) with grouped and signed bars, lines and area | Partial | Partial | Partial | Partial |
 | direction | [DirectionProvider](#direction) and scoped View | Yes | Yes | Partial | Yes |
-| chart, field, form, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
+| field, form, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
 | native-select (updated after the snapshot) | [Native Select](#native-select) via `Select::native` | Yes | Yes | Partial | Yes |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
@@ -2179,3 +2180,62 @@ entry that stops matching anything — does. #411 itself found 34 such
 pre-existing gaps; #647 fixed every one of them, so the allowlist is empty
 again as of that PR. See "Computed-style diff workflow" above for the exact
 exit-code rule.
+
+## Chart
+
+The [pinned container, legend and tooltip API](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/chart.tsx)
+informs the [shared builder](../../crates/core/src/components/chart.rs).
+[ChartData](../../crates/core/src/headless/chart.rs) pairs ordered categories
+with named series. Each series has a unique key, a label, an sRGB color
+and one finite value per category. Construction rejects missing values and
+duplicate keys. The shared scale includes zero and both signed extrema.
+
+The registry entry wraps Recharts and depends on Card. Mikui uses its
+own renderers and shared Card. The [previews](../showcase-common/src/chart.rs)
+preserve the six ordered January–June samples in each of these
+[pinned recipes](https://github.com/shadcn-ui/ui/tree/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/charts).
+
+| Recipe | DOM and native WGPU |
+|---|---|
+| `chart-bar-multiple` | Desktop and Mobile share a domain and occupy separate slots per month. |
+| `chart-bar-negative` | Visitors uses the first swatch above zero and the second otherwise. March (−207) and May (−209) extend below zero. |
+| `chart-line-multiple` | Two monotone curves with markers at the selected month. |
+| `chart-area-default` | A natural cubic curve for Desktop with a 40% fill to zero. |
+
+Hover or click a category band or use arrow keys while focused. Home and
+End reach the first and last months. The readout stays in the card and
+retains the selection. The adjacent `Chart::table` provides the values in
+reading order. Curves use sampled segments clipped to the plot. Only the
+original data points drive selection, readouts and table rows. In an RTL
+scope the horizontal axis keeps the same source order as the plot.
+
+On macOS, set `MIKUI_APPKIT=1` for the owned window. Each visible chart
+exposes a named, focusable group with the selected category and series
+values. Set accessibility focus or Tab to the group, then use the same
+navigation keys. Hover updates the readout without moving focus.
+
+Console shows the same four datasets as sparklines with one exact readout
+per series. The selected Visitors value determines its row color. Page
+Down through the grouped showcase to reach Chart after Conversation.
+Up and Down choose a chart. Left and Right choose a category. Home and
+End jump to the endpoints. Console uses these text rows in place of
+geometric plots and separate data tables.
+
+Run the grouped [Chrome check](../web-showcase/README.md#chart), or use
+the following checks for native and Console.
+
+```sh
+cargo run -p components -- chart
+cargo run -p components --no-default-features -- chart
+cargo build --locked -p console-showcase
+python3 crates/console/tests/chart_pty.py target/debug/console-showcase
+```
+
+Coverage is partial. Pie and donut, radar, radial, horizontal and stacked
+variants, range filtering and custom formatters are outside these recipes.
+The fixed sRGB palette, card content, sizing, grid, abbreviated axis labels
+(including signed bars), selection band and docked readout differ from the
+reference. Theme overrides, icons, floating tooltip indicator variants,
+per-bar label placement and animation are unsupported. The opt-in WebGPU
+canvas shares the WGPU painter. Its interaction and accessibility paths
+and pixel comparisons against Recharts remain unverified.

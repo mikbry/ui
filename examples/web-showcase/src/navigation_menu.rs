@@ -38,6 +38,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
                 NavigationLink::new("Slider", "#slider-preview"),
                 NavigationLink::new("Toggle", "#toggle-preview"),
                 NavigationLink::new("Toggle Group", "#toggle-group-preview"),
+                NavigationLink::new("Chart", "#chart-preview"),
             ],
         },
         NavigationItem::Link(NavigationLink::new("Showcase", "#app")),

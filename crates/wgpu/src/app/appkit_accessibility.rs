@@ -569,6 +569,10 @@ fn is_focus_control(tree: &AppTree, walk: &WalkSnapshot, id: NodeId) -> bool {
             || text_field::focusable(node, walk)
             || enabled_checkbox(node)
             || mikui_core::components::toggle_group::enabled(tree, id)
+            || (walk.frames.get(id).is_ok()
+                && props(node, "chart")
+                    .and_then(mikui_core::components::chart::model)
+                    .is_some())
             || (props(node, "slider").is_some()
                 && crate::walker::is_keyboard_focusable(node)
                 && walk.frames.get(id).is_ok())
@@ -651,6 +655,21 @@ fn native_nodes(
             }
             (NodeKind::View(_), AccessRole::Generic | AccessRole::Group)
             | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
+            (_, AccessRole::Group) if props(runtime, "chart").is_some() => {
+                if !node.actions.contains(&NativeAction::Focus)
+                    || name.as_deref().is_none_or(|s| s.trim().is_empty())
+                {
+                    continue;
+                }
+                let Some(readout) = help.take().filter(|s| !s.trim().is_empty()) else {
+                    continue;
+                };
+                value = Some(AccessibilityValue::Chart(readout));
+                help = Some(
+                    "Use arrow keys to change category, Home for first and End for last.".into(),
+                );
+                AccessibilityRole::Group
+            }
             (NodeKind::Custom { .. }, _) if menu_bar => AccessibilityRole::Group,
             (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
                 AccessibilityRole::Group
@@ -756,6 +775,7 @@ fn native_nodes(
             && node.actions.contains(&NativeAction::Press);
         if table_leaf
             || routed_button
+            || matches!(value, Some(AccessibilityValue::Chart(_)))
             || menu_bar
             || props(runtime, "toggle_group").is_some()
             || matches!(
@@ -1083,6 +1103,81 @@ mod tests {
         let (returned, _) = stage("w-40 h-12 mt-4", true, true);
         assert!(returned.is_some());
         assert_ne!(returned, id);
+    }
+
+    #[test]
+    fn chart_focus_navigates_the_source_and_publishes_values_inside_scroll() {
+        use mikui_core::components::{Chart, ScrollArea, View};
+        use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
+        use winit::keyboard::KeyCode;
+
+        let data = ChartData::new(
+            ["Jan", "Feb", "Mar"],
+            vec![ChartSeries::new("x", "Visitors", [1; 3], [3., 0., -2.5])],
+        )
+        .unwrap();
+        let chart = Chart::new("Monthly", ChartKind::Bar, data);
+        let table = chart.table("Month");
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("h-96")
+                .child(View::new().class("flex flex-col").child(chart).child(table)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || app.borrow_mut().set_surface_size(600, 500, 1.0),
+        );
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let group = initial
+            .nodes
+            .iter()
+            .find(|n| n.name.as_deref() == Some("Monthly"))
+            .unwrap();
+        assert_eq!(group.role, AccessibilityRole::Group);
+        assert!(group.focusable && !group.pressable);
+        let id = group.id;
+        assert_eq!(
+            initial.values[&id],
+            AccessibilityValue::Chart("Jan  Visitors 3".into())
+        );
+        let mut published = initial.publish(&app, true, |_, _, _| true).unwrap();
+        assert!(published
+            .resolve_action(&app.borrow(), id, AccessibilityAction::Press)
+            .is_none());
+        let focus = published.resolve_action(&app.borrow(), id, AccessibilityAction::Focus);
+        assert!(dispatch_action(&app, focus));
+        assert!(!app.borrow_mut().apply_chart_key(KeyCode::Space.into()));
+        assert!(!app.borrow_mut().apply_chart_key(KeyCode::Tab.into()));
+        for (key, expected) in [
+            (KeyCode::ArrowRight, "Feb  Visitors 0"),
+            (KeyCode::ArrowDown, "Mar  Visitors -2.5"),
+            (KeyCode::Home, "Jan  Visitors 3"),
+            (KeyCode::End, "Mar  Visitors -2.5"),
+            (KeyCode::ArrowLeft, "Feb  Visitors 0"),
+            (KeyCode::ArrowUp, "Jan  Visitors 3"),
+        ] {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    let mut app = app.borrow_mut();
+                    app.appkit_key(key.into(), true, false, false);
+                    app.appkit_key(key.into(), false, false, false);
+                },
+            );
+            let next = plan(&app.borrow(), Some(&published), walk.unwrap()).unwrap();
+            assert_eq!(next.focus, Some(id));
+            assert_eq!(next.values[&id], AccessibilityValue::Chart(expected.into()));
+            published = next.publish(&app, true, |_, _, _| true).unwrap();
+        }
+        app.borrow_mut()
+            .appkit_key(KeyCode::Tab.into(), true, false, false);
+        assert!(!app.borrow_mut().apply_chart_key(KeyCode::ArrowRight.into()));
     }
 
     #[test]

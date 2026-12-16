@@ -123,7 +123,7 @@ mod desktop {
                 reveal_focus_after_resize(&mut self.app);
             }
             if let Err(error) = self.catalogue.sync(&mut self.app) {
-                eprintln!("Could not update Data Table: {error}");
+                eprintln!("Could not update preview: {error}");
             }
             if !redraw {
                 return;

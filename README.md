@@ -379,6 +379,7 @@ cargo run -p components -- slider
 cargo run -p components -- conversation
 cargo run -p components -- resizable
 cargo run -p components -- data-table
+cargo run -p components -- chart
 cargo run -p components -- kbd
 cargo run -p components -- item
 cargo run -p components -- hover-card
@@ -421,6 +422,11 @@ current value and focus. The enabled Slider accepts AX focus requests.
 See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
 for the foreground macOS tests.
 
+Open **Data display → Chart** for grouped bars, signed bars, lines and an
+area chart. Hover over the plot or focus it with Tab and use the arrow keys
+to inspect a month. Home and End select the first and last months. Each
+[chart preview](examples/shadcn-parity/README.md#chart) includes a data table.
+
 **Native Showcase** — run `cargo run -p native-showcase --locked` to try
 the responsive WGPU Sidebar.
 At 768 logical pixels and wider, the sidebar expands and collapses in the page
@@ -441,11 +447,16 @@ labels. Use `--spinner` to view them on their own.
 Page down to **Inputs → Slider** or open `--slider` directly.
 Use Left and Right to adjust the enabled slider.
 
+Chart follows Conversation in the grouped view. Use Page Down to reach it
+on short terminals. Up and Down move between charts. Left and Right
+move the brackets along the sparkline and update the exact values.
+
 ```bash
 cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --data-table
 cargo run -p console-showcase --bin console-showcase -- --input-group
 cargo run -p console-showcase --bin console-showcase -- --conversation
+cargo run -p console-showcase --bin console-showcase -- --chart
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --hover-card

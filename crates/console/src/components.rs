@@ -550,6 +550,11 @@ pub enum Selectable {
     TextField(ConsoleTextField),
     Toggle(ConsoleToggle),
     Checkbox(ConsoleCheckbox),
+    Chart {
+        node: NodeId,
+        scroll_area: Option<NodeId>,
+        title: String,
+    },
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
     InputOtp(ConsoleInputOtp),
@@ -587,7 +592,7 @@ impl Selectable {
             Selectable::TextField(_) => None,
             Selectable::Toggle(_) => None,
             Selectable::Checkbox(_) => None,
-            Selectable::Slider(_) => None,
+            Selectable::Chart { .. } | Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
             Selectable::InputOtp(_) => None,
             Selectable::CommandQuery(_) => None,
@@ -622,6 +627,7 @@ impl Selectable {
             Selectable::TextField(field) => &field.value,
             Selectable::Toggle(toggle) => &toggle.label,
             Selectable::Checkbox(_) => "",
+            Selectable::Chart { title, .. } => title,
             Selectable::Slider(_) => "",
             Selectable::SegmentedSelect(select) => select
                 .options
@@ -659,22 +665,27 @@ impl Selectable {
     /// moving the selection cursor — see [`ConsoleSlider`]'s own doc for
     /// why this split exists only on the console backend.
     pub fn is_adjustable(&self) -> bool {
-        matches!(
-            self,
-            Selectable::Slider(slider) if !slider.disabled
-        ) || matches!(
-            self,
-            Selectable::SegmentedSelect(select) if !select.disabled
-        ) || matches!(
-            self,
-            Selectable::RadioGroup(group) if !group.disabled
-        ) || matches!(
-            self,
-            Selectable::Tabs(tabs) if !tabs.disabled
-        ) || matches!(
-            self,
-            Selectable::Select(select) if !select.disabled
-        )
+        matches!(self, Selectable::Chart { .. })
+            || matches!(
+                self,
+                Selectable::Slider(slider) if !slider.disabled
+            )
+            || matches!(
+                self,
+                Selectable::SegmentedSelect(select) if !select.disabled
+            )
+            || matches!(
+                self,
+                Selectable::RadioGroup(group) if !group.disabled
+            )
+            || matches!(
+                self,
+                Selectable::Tabs(tabs) if !tabs.disabled
+            )
+            || matches!(
+                self,
+                Selectable::Select(select) if !select.disabled
+            )
     }
 
     /// The top-level `ScrollArea` this control lives inside, if any
@@ -689,6 +700,7 @@ impl Selectable {
             Selectable::TextField(field) => field.scroll_area,
             Selectable::Toggle(toggle) => toggle.scroll_area,
             Selectable::Checkbox(checkbox) => checkbox.scroll_area,
+            Selectable::Chart { scroll_area, .. } => *scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
             Selectable::InputOtp(otp) => otp.scroll_area,
@@ -716,6 +728,7 @@ impl Selectable {
             Selectable::TextField(field) => SelectableId::Node(field.node),
             Selectable::Toggle(toggle) => SelectableId::Node(toggle.node),
             Selectable::Checkbox(checkbox) => SelectableId::Node(checkbox.node),
+            Selectable::Chart { node, .. } => SelectableId::Node(*node),
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
             Selectable::InputOtp(otp) => SelectableId::Node(otp.node),
@@ -786,6 +799,12 @@ pub enum Line {
     /// in the same unified cursor space — see that variant's own doc for
     /// why Left/Right (not Up/Down/Space/Enter) adjust it.
     Slider(usize),
+    Chart {
+        index: usize,
+        text: String,
+        color: Option<[u8; 3]>,
+        dimmed: bool,
+    },
     /// A `SegmentedSelect` row (#580/#598), referencing its
     /// [`Selectable::SegmentedSelect`] in the same unified cursor space —
     /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
@@ -1316,6 +1335,7 @@ pub(crate) fn materialize_windowed_areas(
     Ok(())
 }
 
+mod chart;
 pub(crate) mod combobox;
 pub use combobox::ConsoleCombobox;
 mod conversation;
@@ -1885,6 +1905,32 @@ fn walk_children(
                 }));
                 layout.push(Line::Checkbox(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "chart" => {
+                if let Some(model) = mikui_core::components::chart::model(props) {
+                    let index = selectables.len();
+                    let width = stats.term_width.saturating_sub(2);
+                    let dimmed = opacity < 1.;
+                    selectables.push(Selectable::Chart {
+                        node: *child_id,
+                        scroll_area: area_id,
+                        title: model.title.clone(),
+                    });
+                    layout.push(Line::Chart {
+                        index,
+                        text: fit_to_width(&model.title, width.min(display_width(&model.title))),
+                        color: None,
+                        dimmed,
+                    });
+                    for i in 0..model.data.series().len() {
+                        layout.push(Line::Chart {
+                            index,
+                            text: chart::series_row(&model, i, width),
+                            color: Some(model.mark_color(model.selected, i)),
+                            dimmed,
+                        });
+                    }
+                }
+            }
             NodeKind::Custom { type_name, props } if type_name == "slider" => {
                 let index = selectables.len();
                 selectables.push(Selectable::Slider(ConsoleSlider {
@@ -2317,14 +2363,20 @@ fn push_scroll_area_lines(
 
     let mut page = scroll.page_for(area_id).min(total_pages - 1);
     if let Some(index) = stats.resize_focus.and_then(|focus| {
-        scoped_selectables.iter().position(
-            |control| matches!(control, Selectable::ResizeHandle(handle) if handle.node == focus),
-        )
+        scoped_selectables.iter().position(|control| match control {
+            Selectable::ResizeHandle(handle) => handle.node == focus,
+            Selectable::Chart { node, .. } => *node == focus,
+            _ => false,
+        })
     }) {
         let focused_page = content
             .iter()
             .enumerate()
-            .filter_map(|(row, line)| line.has_divider(index).then_some(row / page_lines))
+            .filter_map(|(row, line)| {
+                let readout =
+                    matches!(line, Line::Chart { index: chart, color: Some(_), .. } if *chart == index);
+                (readout || line.has_divider(index)).then_some(row / page_lines)
+            })
             .min_by_key(|candidate| candidate.abs_diff(page));
         if let Some(focused_page) = focused_page {
             page = focused_page;
@@ -2408,6 +2460,7 @@ impl Line {
             | Self::TextField(i)
             | Self::Toggle(i)
             | Self::Checkbox(i)
+            | Self::Chart { index: i, .. }
             | Self::Slider(i)
             | Self::SegmentedSelect(i)
             | Self::InputOtp(i)
@@ -3167,6 +3220,7 @@ pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value)
                 .and_then(|v| v.as_str())
                 .unwrap_or_default(),
         )),
+        "chart" => mikui_core::components::chart::model(props).map(|m| m.data.tooltip(m.selected)),
         "progress" => Some(progress::plain_text(props, usize::MAX)),
         "slider" => Some(crate::high_level::slider_plain_text(
             props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,

@@ -57,6 +57,7 @@ pub fn run_showcase() -> Result<(), JsValue> {
             ("avatar-example", showcase_common::avatar::recipe),
             ("toggle-example", showcase_common::toggles::toggle),
             ("toggle-group-example", showcase_common::toggles::group),
+            ("chart-example", showcase_common::chart::preview),
             (
                 "native-select-example",
                 showcase_common::native_select_examples,
