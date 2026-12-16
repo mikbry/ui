@@ -123,4 +123,22 @@ export async function checkItem({ evaluate, send, origin }) {
   await click('buttons[0]');
   assert.equal(await evaluate('report()'), 'Open (3)');
   assert.deepEqual(await evaluate('trusted'), [true, true, true]);
+
+  // A fresh fragment load must reach Item even as the other previews mount.
+  await send('Page.navigate', { url: 'about:blank' });
+  await send('Page.navigate', { url: origin + '/#item-preview' });
+  const directDeadline = Date.now() + 10000;
+  while (!await evaluate(`(() => {
+    const host = document.querySelector('#item-preview');
+    if (!host?.querySelector('button') || document.activeElement !== host) return false;
+    const title = host.querySelector('h2').getBoundingClientRect();
+    return title.top >= 0 && title.bottom <= innerHeight;
+  })()`)) {
+    assert(Date.now() < directDeadline, 'direct Item link focuses the visible preview');
+    await delay(50);
+  }
+  await key('Tab');
+  assert(await evaluate("document.activeElement === document.querySelector('#item-preview button')"));
+  await key('Enter');
+  assert.equal(await evaluate("document.querySelector('#item-status').textContent"), 'Open (1)');
 }

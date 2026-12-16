@@ -10,8 +10,9 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
-| `--direction` | Compare left-to-right and right-to-left layouts with nested overrides |
+| `--direction` | Compare LTR and RTL order actions with a nested LTR invoice number |
 | `--hover-card` | Switch profiles with Tab or the arrow keys, also available under **Data display → Hover Card** |
+| `--input-group` | Edit a project name or message and activate Check or Send |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
@@ -19,7 +20,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
-| `--typography` | Read the Typography samples from **Data display → Typography** |
+| `--typography` | Read the type samples, also available under **Data display → Typography** |
 
 ## Combobox
 
@@ -52,6 +53,15 @@ page walker. The focused example also exercises keyed leaf reuse and retained
 output. Inside a Resizable pane the field and its popup follow the divider.
 The popup temporarily covers adjacent rows and leaves the focus order intact.
 
+## Input Group
+
+In the grouped showcase, press Tab in the open **Project framework**
+Combobox to move to the project name field. Press Enter to edit it.
+In the direct `--input-group` example, Tab and Shift-Tab move between
+the editors and their actions, skipping the disabled archive group.
+Press Enter in the message editor to insert a line break. The example
+prints the activated actions after restoring the terminal.
+
 ## Conversation
 
 The grouped Conversation card follows the Image examples.
@@ -73,6 +83,7 @@ python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/direction_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/empty_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/hover_card_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase

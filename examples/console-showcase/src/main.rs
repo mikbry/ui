@@ -1,6 +1,7 @@
 mod combobox;
 mod data_table;
 mod hover_card;
+mod input_group;
 mod item;
 mod kbd;
 mod navigation_menu;
@@ -54,6 +55,7 @@ fn main() -> std::io::Result<()> {
                 );
             }
             "--hover-card" => return hover_card::run(),
+            "--input-group" => return input_group::run(),
             "--item" => return item::run(),
             "--kbd" => return kbd::run(),
             "--navigation-menu" => return navigation_menu::run(),
