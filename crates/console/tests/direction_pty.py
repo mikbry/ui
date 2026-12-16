@@ -20,7 +20,7 @@ def check_rows(session):
 
 def grouped_direction(session):
     session.expect("GitHub")
-    session.resize(40, 54, "Spinner", "Data Table")
+    session.resize(40, 58, "Spinner", "Data Table")
     step(session, b"\x1b[6~", "Project framework")
     step(session, b"\x1b[6~", "Direction", "INV-2048", "[ Confirm ]")
     check_rows(session)

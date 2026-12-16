@@ -13,6 +13,33 @@ use std::collections::HashSet;
 use std::sync::Weak;
 
 impl WgpuApp {
+    // Return the Slider that consumed this adjustment, even at an endpoint.
+    pub(super) fn appkit_key_event(
+        &mut self,
+        snapshot: &AppKitInputSnapshot,
+        code: u16,
+        pressed: bool,
+        repeat: bool,
+    ) -> Option<NodeId> {
+        let modifiers = snapshot.modifiers();
+        if pressed && modifiers.command() {
+            return None;
+        }
+        // Control and Option combinations belong to the native input context.
+        const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
+        // Option can type characters (international layouts); keep those.
+        if pressed && modifiers.bits() & CONTROL_OR_OPTION != 0 && snapshot.text().is_none() {
+            return None;
+        }
+        self.appkit_key_text(
+            crate::platform::physical_key_from_mac_code(code),
+            pressed,
+            repeat,
+            modifiers.shift(),
+            snapshot.text(),
+        )
+    }
+
     /// Retire the held-key bookkeeping of every owner for a release that
     /// never reached [`Self::appkit_key`] (an editor took it).
     pub(super) fn release_held_key(&mut self, key: PhysicalKey) {
@@ -35,7 +62,7 @@ impl WgpuApp {
         repeat: bool,
         shift: bool,
     ) {
-        self.appkit_key_text(key, pressed, repeat, shift, None);
+        let _ = self.appkit_key_text(key, pressed, repeat, shift, None);
     }
 
     /// A key edge with the characters it produced. Printable text reaches the
@@ -48,7 +75,7 @@ impl WgpuApp {
         repeat: bool,
         shift: bool,
         text: Option<&str>,
-    ) {
+    ) -> Option<NodeId> {
         // A focused divider takes arrows, Home and End, and Escape cancels a
         // drag in flight, ahead of the overlay router as in the winit shell.
         {
@@ -73,12 +100,12 @@ impl WgpuApp {
             if let Some(named) = logical.filter(|_| !shift && !(pressed && self.preedit.is_some()))
             {
                 if self.resizable_key(key, &Key::Named(named), state, repeat) {
-                    return;
+                    return None;
                 }
             } else if !pressed
                 && self.resizable_key(key, &Key::Named(NamedKey::Escape), state, false)
             {
-                return;
+                return None;
             }
         }
         if !pressed {
@@ -87,12 +114,12 @@ impl WgpuApp {
             if self.route_overlay_key(key, false, false, false).is_none() {
                 self.route_activation_key(key, false, false, false);
             }
-            return;
+            return None;
         }
         // AppKit interprets keys against a marked range before the host
         // drains the resulting edits. A commit must not also select a row.
         if self.preedit.is_some() {
-            return;
+            return None;
         }
         // A held key belongs to the control it started on. Moving focus while
         // it is down must not let the repeat edit the new control.
@@ -104,7 +131,7 @@ impl WgpuApp {
             // A repeat needs the press that started it, on the same control
             // (or on no control, for page-level keys such as scrolling).
             if self.appkit_key_owner.get(&key) != Some(&owner) {
-                return;
+                return None;
             }
         } else {
             self.appkit_key_owner.insert(key, owner);
@@ -112,7 +139,7 @@ impl WgpuApp {
         // Popups, Toasts and the drawer take Escape and menubar keys before
         // ordinary focus handling, as in the winit shell.
         if self.route_overlay_key(key, true, repeat, false).is_some() {
-            return;
+            return None;
         }
         // The enabled F6 theme toggle, ahead of control keys as in winit.
         if self.theme_toggle_enabled && key == PhysicalKey::Code(KeyCode::F6) {
@@ -120,7 +147,7 @@ impl WgpuApp {
                 self.toggle_theme();
                 self.request_redraw();
             }
-            return;
+            return None;
         }
         match key {
             PhysicalKey::Code(KeyCode::Tab) => {
@@ -143,6 +170,9 @@ impl WgpuApp {
                 self.shift_held = previous;
             }
             _ => {
+                if self.apply_slider_key(key) {
+                    return self.focused_node;
+                }
                 if self
                     .route_activation_key(key, true, repeat, false)
                     .is_none()
@@ -163,6 +193,7 @@ impl WgpuApp {
                 }
             }
         }
+        None
     }
 }
 

@@ -372,6 +372,7 @@ cargo run -p components -- input-group
 cargo run -p components -- empty
 cargo run -p components -- direction
 cargo run -p components -- progress
+cargo run -p components -- slider
 cargo run -p components -- conversation
 cargo run -p components -- resizable
 cargo run -p components -- data-table
@@ -401,6 +402,7 @@ window with the native accessibility bridge. Set `MIKUI_APPKIT=0` (or
 cargo run --locked -p components
 cargo run --locked -p components -- typography
 cargo run --locked -p components -- combobox
+cargo run --locked -p components -- slider
 MIKUI_APPKIT=winit cargo run --locked -p components   # compatibility loop
 MIKUI_APPKIT=smoke cargo run --locked -p components -- button   # foreground AX proof
 ```
@@ -408,7 +410,10 @@ MIKUI_APPKIT=smoke cargo run --locked -p components -- button   # foreground AX 
 The AppKit host supports sidebar clicks, Tab and Enter or Space, scrolling
 and native accessibility actions. In Combobox, type to filter, move with
 Up or Down, confirm with Enter, or dismiss with Escape. Marked text stays
-in the editor until committed. `--window-smoke` and `HEADLESS` stay on winit.
+in the editor until committed. Tab to the enabled Slider and hold an arrow
+key to change its value. AppKit exposes each visible Slider’s bounds, range,
+current value and focus. The enabled Slider accepts AX focus requests.
+`--window-smoke` and `HEADLESS` stay on winit.
 See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
 for the foreground macOS tests.
 
@@ -427,6 +432,8 @@ Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/
 Press Esc to return to the showcase. Each preview also has a shortcut.
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
 labels. Use `--spinner` to view them on their own.
+Page down to **Inputs → Slider** or open `--slider` directly.
+Use Left and Right to adjust the enabled slider.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase

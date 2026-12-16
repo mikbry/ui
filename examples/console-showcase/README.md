@@ -17,6 +17,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
+| `--slider` | Use Left and Right to adjust the enabled slider, also available under **Inputs → Slider** |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
 | `--typography` | Read the type samples, also available under **Data display → Typography** |
@@ -71,7 +72,7 @@ become read-only labels.
 
 ## Terminal checks
 
-To check the grouped catalogue and all thirteen selectors on a Unix host, run
+To check the grouped catalogue and all selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
@@ -80,9 +81,11 @@ python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-sh
 python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/direction_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/empty_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/slider_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-showcase

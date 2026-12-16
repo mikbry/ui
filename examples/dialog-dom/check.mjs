@@ -6,6 +6,7 @@ import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
+import { checkSlider } from '../web-showcase/check-slider.mjs';
 import { checkDirection } from '../web-showcase/check-direction.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
@@ -24,6 +25,7 @@ const showcase = [
   { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
   { name: 'item', label: 'Item', check: checkItem },
   { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
+  { name: 'slider', label: 'Slider', check: checkSlider, sample: 'input[type=range]' },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'input-group', label: 'Input Group', check: checkInputGroup },
   { name: 'empty', label: 'Empty', check: checkEmpty },

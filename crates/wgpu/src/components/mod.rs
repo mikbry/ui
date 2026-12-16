@@ -131,7 +131,7 @@ pub use input_otp::{input_otp, SLOT_GAP_PX as INPUT_OTP_SLOT_GAP_PX};
 pub use navigation_menu::WgpuNavigationMenu;
 // Crate-private: `walker::render_text_field` dims its own disabled chrome
 // by this same nominal factor (#245/#270) — unaffected by #506's
-// sRGB-correct `disabled_dim` fix below, which only `Button` uses.
+// sRGB-correct `disabled_dim` used by buttons and retained sliders.
 pub(crate) use button::DISABLED_ALPHA_FACTOR;
 // Crate-private: `walker::render_button` reuses the exact same disabled-dim
 // helper `components::button::button_with` applies (#506), instead of a
@@ -162,8 +162,8 @@ pub use button::BlendSpace;
 // Crate-private: `walker::render_text_field` paints its own additive
 // focus-ring halo with the exact same shape/alpha convention
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
-pub(crate) use button::FOCUS_RING_HALO_ALPHA;
 pub(crate) use button::{emit_focus_ring, emit_focus_ring_with_radii, emit_inset_focus_ring};
+pub(crate) use button::{FOCUS_RING_HALO_ALPHA, FOCUS_RING_HALO_WIDTH_PX};
 pub use card::card;
 pub use checkbox::{checkbox, CheckboxRegions};
 pub use chip_group::chip_group;
@@ -205,6 +205,7 @@ pub use slider::{
     DEFAULT_HEIGHT_PX as SLIDER_HEIGHT_PX, DEFAULT_TRACK_HEIGHT_PX as SLIDER_TRACK_HEIGHT_PX,
     DEFAULT_WIDTH_PX as SLIDER_WIDTH_PX,
 };
+pub(crate) use slider::{paint_slider, retained_geometry as slider_geometry};
 pub use swatch::swatch;
 pub use text::{heading, label, text};
 pub(crate) use text_field::glyph_offsets;

@@ -58,6 +58,12 @@ fn main() -> std::io::Result<()> {
             "--navigation-menu" => return navigation_menu::run(),
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
             "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),
+            "--slider" => {
+                return mikui_console::Mikui::new()?
+                    .child(Text::new("Slider"))
+                    .child(showcase_common::slider::recipe())
+                    .run_retained();
+            }
             "--spinner" => {
                 let preview = mikui::ScrollArea::new().child(showcase_common::spinner_preview());
                 return mikui::Mikui::new()

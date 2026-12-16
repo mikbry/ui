@@ -85,6 +85,8 @@ export async function checkNavigationMenu({ evaluate, send, origin }) {
   await key('Tab');
   assert(await active(`${nav} a[href="#typography-preview"]`));
   await key('Tab');
+  assert(await active(`${nav} a[href="#slider-preview"]`));
+  await key('Tab');
   assert(await active(direct));
   assert(!await expanded(components));
   await key('Tab', 8);
@@ -163,6 +165,8 @@ export async function checkNavigationMenu({ evaluate, send, origin }) {
   assert(await active(`${nav} a[href="#project-name"]`));
   await key('Tab');
   assert(await active(`${nav} a[href="#typography-preview"]`));
+  await key('Tab');
+  assert(await active(`${nav} a[href="#slider-preview"]`));
   await key('Tab');
   assert(await active(direct));
   assert(!await expanded(components), 'ordinary compact focus changes still dismiss');
