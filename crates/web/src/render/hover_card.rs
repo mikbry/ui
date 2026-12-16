@@ -41,7 +41,9 @@ impl Preview {
     // Overflow clips at the client box (inside borders and scrollbars).
     // Only the visible part anchors the portal, which escapes those clips.
     // Every box is in viewport space: an ancestor's client box is projected through the scale its bounding rect shows over its
-    // layout (offset) size, so a transformed ancestor clips where it is painted. A rotation is bounded by its axis-aligned box.
+    // layout (offset) size, so a transformed ancestor clips where it is painted. Scope: translation and per-axis scale only. A rotated
+    // or skewed ancestor is NOT projected exactly: its bounding rect is an axis-aligned box, so the ratio overstates the scale and the
+    // client box can over-admit. That case needs a matrix-based projection and live evidence.
     fn anchor(&self) -> Option<(Rect, Size)> {
         if !crate::modal_focus::focusable(&self.button) {
             return None;

@@ -3,7 +3,7 @@
 use super::WgpuApp;
 use crate::types::Point;
 use crate::walker::{
-    hover_card::{anchor_in_viewport, is_transformed, transformed_trigger_at},
+    hover_card::{anchor_in_viewport, viewport_hit_entry},
     HitTestEntry,
 };
 use mikui_core::components::hover_card::{self, Interaction};
@@ -82,20 +82,17 @@ impl WgpuApp {
             return (false, None);
         };
         let scale = self.cursor_scale_factor();
-        let pointer = self.page_hover(scale);
         let viewport = self.scene.viewport;
         let mut core = core.borrow_mut();
         let tree = core.tree_mut();
-        // A transformed trigger is hovered where it is painted, not where its layout rectangle sits.
-        let pointer_trigger = pointer
-            .and_then(|id| hover_card::trigger_for(tree, id))
-            .filter(|&id| !is_transformed(tree, id))
-            .or_else(|| {
-                let cursor = self
-                    .pointer
-                    .present_cursor(scale)
-                    .filter(|_| !self.over_toast())?;
-                transformed_trigger_at(
+        // Pointer ingress follows painted priority in viewport space: the topmost admitting entry decides, so a front normal or
+        // inert entry hides a trigger beneath it, and a transformed trigger is hovered only where it is painted.
+        let pointer_trigger = self
+            .pointer
+            .present_cursor(scale)
+            .filter(|_| !self.over_toast())
+            .and_then(|cursor| {
+                viewport_hit_entry(
                     tree,
                     &self.hit_tests,
                     &self.layouts,
@@ -103,7 +100,9 @@ impl WgpuApp {
                     viewport,
                     cursor,
                 )
-            });
+            })
+            .filter(|entry| !entry.disabled)
+            .and_then(|entry| hover_card::trigger_for(tree, entry.node));
         let cards = &mut self.hover_cards;
         let sources = [
             pointer_trigger,
