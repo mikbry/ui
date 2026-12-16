@@ -144,6 +144,7 @@ use crate::types::{
 
 mod button_group;
 pub mod frames;
+pub(crate) mod hover_card;
 pub(crate) mod input_group;
 #[cfg(native_shell)]
 pub(crate) mod menubar;
@@ -250,6 +251,28 @@ pub struct HitTestEntry {
     /// across its whole box and maps positions along the inset path
     /// travelled by the thumb's center.
     pub value_rect: Option<Rect>,
+}
+
+pub(crate) fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
+    if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+        return false;
+    }
+    // A rectangular intersection can still be entirely outside a
+    // rounded scroll mask. Test its nearest point to each clip center.
+    if let Some(clips) = &hit.rounded_clip {
+        for &(clip, radii) in clips.iter() {
+            let nearest = Point::new(
+                clip.center().x.clamp(visible.origin.x, visible.width_end()),
+                clip.center()
+                    .y
+                    .clamp(visible.origin.y, visible.height_end()),
+            );
+            if !crate::types::rect_contains_rounded(clip, radii, nearest) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Per-node layout snapshot captured during the walk. The bridge
@@ -2831,6 +2854,7 @@ fn walk_app_tree_inner_with_snapshot(
                 });
             }
         }
+        hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
     }
 
     if let Some(snapshot) = snapshot {

@@ -283,6 +283,12 @@ impl PointerState {
     /// `cursor_present` check, this would otherwise keep reporting the
     /// last node the (now-stale) latched position happened to sit over,
     /// showing a tooltip for a control the mouse has actually left.
+    pub fn present_cursor(&self, scale_factor: f64) -> Option<Point> {
+        self.cursor_present
+            .then(|| self.cursor_logical(scale_factor))
+            .flatten()
+    }
+
     pub fn hovered(&self, hit_entries: &[HitTestEntry], scale_factor: f64) -> Option<NodeId> {
         if !self.cursor_present {
             return None;

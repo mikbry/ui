@@ -1,5 +1,6 @@
 mod combobox;
 mod data_table;
+mod hover_card;
 mod input_group;
 mod item;
 mod navigation_menu;
@@ -27,6 +28,7 @@ fn data_display() -> Card {
         .child(launcher("Data Table", data_table::preview))
         .child(launcher("Kbd", || passive::KBD.preview()))
         .child(launcher("Item", item::preview))
+        .child(launcher("Hover Card", hover_card::preview))
         .child(launcher("Typography", typography::preview))
         .child(launcher("Avatar", || passive::AVATAR.preview()))
 }
@@ -53,6 +55,7 @@ fn main() -> std::io::Result<()> {
                     console
                 );
             }
+            "--hover-card" => return hover_card::run(),
             "--input-group" => return input_group::run(),
             "--item" => return item::run(),
             "--avatar" => return passive::AVATAR.run(),

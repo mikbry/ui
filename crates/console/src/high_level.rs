@@ -728,6 +728,16 @@ impl Mikui {
     /// way to reach an area the cursor can't, e.g. one with no interactive
     /// controls of its own.
     fn sync_focused_scroll_area(&mut self) {
+        // Cursor moves normally skip layout. An entering or departing
+        // preview changes the retained rows under that cursor.
+        if self
+            .selectables
+            .iter()
+            .any(|row| matches!(row, Selectable::HoverCardTrigger(_)))
+            && self.sync_hover_cards()
+        {
+            self.build_layout();
+        }
         if let Some(area) = self
             .selectables
             .get(self.app.selected_index())
@@ -1442,16 +1452,7 @@ impl Mikui {
             Some(Selectable::HoverCardTrigger(trigger)) => Some(trigger.node),
             _ => None,
         };
-        let tree = self.core.tree_mut();
-        let mut changed = false;
-        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
-            changed |= if Some(trigger_id) == selected_trigger {
-                mikui_core::components::open_hover_card(tree, trigger_id)
-            } else {
-                mikui_core::components::close_hover_card(tree, trigger_id)
-            };
-        }
-        changed
+        crate::components::select_hover_card(self.core.tree_mut(), selected_trigger)
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -4414,6 +4415,34 @@ mod tests {
                 Line::Spacer
             ]
         ));
+    }
+
+    #[test]
+    fn retained_cursor_moves_switch_previews_without_a_resize() {
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(mikui_core::components::HoverCard::new("One").content("First"))
+            .child(mikui_core::components::HoverCard::new("Two").content("Second"))
+            .child(
+                mikui_core::components::HoverCard::new("Three")
+                    .content("Hidden")
+                    .disabled(true),
+            );
+        app.retained_layout = Some(RetainedLayout::default());
+        app.build_layout();
+        for expected in [Some("Second"), None, Some("First")] {
+            app.app.select_next(app.selectables.len());
+            app.sync_focused_scroll_area();
+            let bodies: Vec<_> = app
+                .layout
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Body(body) => Some(body.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bodies, expected.as_slice());
+        }
     }
 
     #[test]

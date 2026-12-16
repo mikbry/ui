@@ -62,6 +62,31 @@ fn screen(app: &Mikui) -> String {
 }
 
 #[test]
+fn tab_to_hover_card_replaces_results_without_committing() {
+    let mut app = retained_app()
+        .unwrap()
+        .child(fruit().value(3).on_select(|_| panic!("unexpected commit")))
+        .child(mikui_core::components::HoverCard::new("Details").content("Preview text"));
+    app.handle_resize((80, 14));
+    app.handle_enter();
+    key(&mut app, KeyCode::Down);
+    assert!(screen(&app).contains("Avocado"));
+    key(&mut app, KeyCode::Tab);
+    let preview = screen(&app);
+    assert!(preview.contains("Fruit [Banana]"));
+    assert!(preview.contains("Preview text"));
+    assert!(!preview.contains("Avocado"));
+    uncached_matches(&mut app);
+
+    app.app.select_prev(app.selectables.len());
+    app.sync_focused_scroll_area();
+    assert!(!screen(&app).contains("Preview text"));
+    app.handle_enter();
+    assert!(field(&app).open);
+    uncached_matches(&mut app);
+}
+
+#[test]
 fn filtered_confirmation_uses_live_original_index_and_retains_siblings() {
     let hits = Rc::new(RefCell::new(Vec::new()));
     let output = hits.clone();

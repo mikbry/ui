@@ -378,6 +378,7 @@ cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
 cargo run -p components -- item
+cargo run -p components -- hover-card
 cargo run -p components -- typography
 cargo run -p components -- spinner
 cargo run -p components -- toast
@@ -427,8 +428,8 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 **Console Showcase** - Terminal UI with crossterm
 
 Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe),
-[**Item**](examples/shadcn-parity/README.md#item-recipe) or
-[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter.
+[**Item**](examples/shadcn-parity/README.md#item-recipe), [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe) or
+[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter. In Hover Card, Up, Down and Tab switch profiles.
 Press Esc to return to the showcase. Each preview also has a shortcut.
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
 labels. Use `--spinner` to view them on their own.
@@ -442,6 +443,7 @@ cargo run -p console-showcase --bin console-showcase -- --input-group
 cargo run -p console-showcase --bin console-showcase -- --conversation
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
+cargo run -p console-showcase --bin console-showcase -- --hover-card
 cargo run -p console-showcase --bin console-showcase -- --typography
 cargo run -p console-showcase --bin console-showcase -- --spinner
 cargo run -p console-showcase --bin console-showcase -- --direction
@@ -450,7 +452,9 @@ cargo run -p console-showcase --bin console-showcase -- --direction
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Data Table**, **Kbd**, **Item**, **Input Group** or **Typography** under **Components** in the [web showcase](examples/web-showcase/README.md).
+The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item,
+[Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group and Typography
+under **Components**.
 
 ```bash
 cd examples/web-showcase

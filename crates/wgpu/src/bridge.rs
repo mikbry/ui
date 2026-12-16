@@ -1015,19 +1015,8 @@ pub mod builtins {
     }
 
     /// Built-in `HoverCard`'s trigger renderer (#582, `type_name =
-    /// "hover_card_trigger"`). Painted exactly like a `Ghost`-variant
-    /// `Button`, same reasoning (and the same pre-existing `ctx.
-    /// hovered_node == Some(node.id)` check, which — like
-    /// `ContextMenuTriggerRenderer`'s own copy of it — currently never
-    /// actually paints a hover color here, since `WgpuApp::
-    /// update_hovered_node`'s own filter only ever admits an enabled
-    /// `Button` node; left in for forward-compatibility rather than
-    /// deleted as dead code, consistent with that pre-existing gap) as
-    /// [`ContextMenuTriggerRenderer`] above — see that renderer's own
-    /// doc for why a label-only `Custom` leaf, not arbitrary wrapped
-    /// content. `WgpuApp`'s own hover-card tick (not this renderer) is
-    /// what actually decides open/closed, from a *separate*, unfiltered
-    /// hit-test read — see `WgpuApp::update_hover_cards`'s own doc.
+    /// "hover_card_trigger"`). The walker projects the preview after
+    /// scrolling and clipping have resolved the actual trigger hit.
     /// Props:
     ///
     /// - `label` (string)

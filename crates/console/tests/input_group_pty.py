@@ -39,7 +39,7 @@ def paged_showcase(session):
         os.write(session.master, keys)
         session.expect(*wanted, absent=absent)
 
-    send(page_down, "[ Item ]", "[ Typography ]", "Loading...", "Saving changes...")
+    send(page_down, "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]")
     send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
     send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
     send(b"\r" + down + b" ", "Personal workspace")
@@ -47,8 +47,8 @@ def paged_showcase(session):
     # Slider shares a page with the split actions. Input Group spans
     # the next two pages, so its Send must remain distinct from theirs.
     send(page_down, "[ Send ][ Schedule ]", "Slider", absent=("[Project name]",))
-    # Zoom out shares this page and takes the first focus stop.
-    send(down + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    # Zoom in shares this page and takes the first focus stop.
+    send(down * 2 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
     send(page_down, "Project framework", "Input Group", "https://[Project name].dev", "[ Check ]")
     send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
     send(down + b"\r", "[ Check ]")
