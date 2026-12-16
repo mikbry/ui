@@ -81,6 +81,13 @@ static GROUPS: &[Group] = &[
                 preview: Preview::Recipe(showcase_common::toggles::group),
             },
             Entry {
+                id: "popover",
+                label: "Popover",
+                preview: Preview::Recipe(|| {
+                    View::new().child(showcase_common::dimensions_popover())
+                }),
+            },
+            Entry {
                 id: "menubar",
                 label: "Menubar",
                 preview: Preview::Recipe(|| View::new().child(showcase_common::document_menubar())),
@@ -554,6 +561,8 @@ mod tests {
             .unwrap();
         assert!(app.update_frame());
         for id in [
+            "item",
+            "popover",
             "item",
             "hover-card",
             "item",
@@ -1546,6 +1555,58 @@ mod tests {
     }
 
     #[test]
+    fn narrow_preview_switch_reveals_focus_and_retires_actions() {
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(360, 240, 1.0);
+        catalogue.select(&mut app, find("button").unwrap()).unwrap();
+        assert!(app.update_frame());
+        let core = Rc::clone(app.core().unwrap());
+        let mut previous = None;
+        for (id, first) in [
+            ("popover", "Open popover"),
+            ("empty", "New project"),
+            ("popover", "Open popover"),
+            ("item", "Open"),
+            ("popover", "Open popover"),
+            ("button-group", "Undo"),
+            ("popover", "Open popover"),
+        ] {
+            let &(entry, button) = catalogue
+                .navigation
+                .iter()
+                .find(|(entry, _)| entry.id == id)
+                .unwrap();
+            assert!(app.focus_node(button));
+            assert!(app.update_frame());
+            assert!(catalogue.select(&mut app, entry).unwrap());
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(button));
+            if let Some((old, action)) = previous {
+                assert!(!app.focus_node(old));
+                assert!(!core.borrow().tree().actions().contains(action));
+            }
+
+            // Tab from the last sidebar entry through the preview scroll area.
+            assert!(app.focus_node(catalogue.navigation.last().unwrap().1));
+            assert!(app.update_frame());
+            for _ in 0..2 {
+                assert!(app.apply_tab_press(false));
+                assert!(app.update_frame());
+            }
+            let focused = app.focused_node().unwrap();
+            assert!(matches!(&core.borrow().tree().get(focused).unwrap().kind,
+                NodeKind::Button(props) if props.label == first));
+            let hits = app.hit_test_entries();
+            let hit = hits.iter().find(|hit| hit.node == focused).unwrap();
+            let rect = hit.rect;
+            assert!(rect.origin.y >= 128.0 && rect.height_end() <= 240.0);
+            assert_eq!(hit_test(hits, rect.center()).unwrap().node, focused);
+            previous = Some((focused, hit.action.unwrap()));
+        }
+    }
+
+    #[test]
     fn grouped_slider_keeps_both_tracks_inside_the_narrow_preview() {
         use mikui_runtime::interact::{press, Selector};
         let selection = Rc::new(Cell::new(None));
@@ -1866,7 +1927,7 @@ mod tests {
     #[test]
     fn button_group_focus_and_hits_follow_the_active_preview() {
         use mikui_runtime::NodeKind;
-        use mikui_wgpu::Rect;
+        use mikui_wgpu::{Point, Rect};
 
         let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();

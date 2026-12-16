@@ -5,22 +5,23 @@ import re
 import sys
 
 from carousel_pty import run
+from menubar_pty import step
 from retained_toast_pty import check_modes
 
 
 def button_group(session):
     session.expect("GitHub")
-    # Fit Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
-    rows = 101
-    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]", "[ Toggle ]", "[ Toggle Group ]", "Choose a fruit",
+    # Fit Popover, Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
+    rows = 106
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]", "[ Toggle ]", "[ Toggle Group ]", "Choose a fruit", "[ Open popover ]",
                    "Loading...", "Saving changes...", "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
     assert "│".encode() in session.transcript
 
     down = b"\x1b[B"
-    # From Data Table, pass Kbd, Item, Hover Card, Typography, Avatar, both Toggle previews, both Empty actions and six individual buttons.
-    os.write(session.master, down + b"\t" + down * 18)
+    # From Data Table, pass Kbd, Item, Hover Card, Typography, Avatar, both Toggle previews, Native Select, Popover, both Empty actions and six individual buttons.
+    os.write(session.master, down + b"\t" + down * 19)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):
@@ -42,7 +43,7 @@ def button_group(session):
 
     # Split the action row across pages. Schedule must be the first selectable
     # on the next page, which also enables focus reporting for the Combobox.
-    session.resize(24, 102, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Send ]",
+    session.resize(24, 107, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Send ]",
                    absent=("[ Schedule ]",))
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

@@ -32,6 +32,17 @@ fn render(core: showcase_common::CoreMikui) -> Result<web_sys::Element, JsValue>
 
 pub fn run_showcase() -> Result<(), JsValue> {
     web_sys::console::log_1(&"mikui: Creating web app...".into());
+    if web_sys::window()
+        .is_some_and(|window| window.location().search().as_deref() == Ok("?popover"))
+    {
+        mikui::run!(
+            || Ok::<_, mikui::MikuiError>(
+                mikui::Mikui::new()?.child(showcase_common::popover_section())
+            ),
+            web
+        )?;
+        return Ok(());
+    }
     #[cfg(target_arch = "wasm32")]
     if mikui_web::document()
         .get_element_by_id("direction-example")

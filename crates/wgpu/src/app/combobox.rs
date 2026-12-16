@@ -379,16 +379,11 @@ impl WgpuApp {
         };
         // Preserve the keyboard dismissal scope even when a scroll ancestor
         // clips away the anchor. An invisible editor has no popup hit region.
-        let viewport = crate::Rect::new(Point::new(0., 0.), self.scene.viewport);
         let anchor = self
             .hit_tests
             .iter()
             .find(|hit| hit.node == editor)
-            .map(|hit| {
-                hit.rect
-                    .intersect(hit.clip_rect.unwrap_or(viewport))
-                    .intersect(viewport)
-            });
+            .and_then(|hit| hit.visible_anchor(self.scene.viewport));
         let reveal = std::mem::take(&mut self.comboboxes.reveal)
             || previous.is_none_or(|entry| entry.node != id);
         let popup =

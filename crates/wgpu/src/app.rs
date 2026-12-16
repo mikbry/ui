@@ -125,6 +125,8 @@ pub use windows_accessibility::WindowsAccessibility;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod menubar;
+#[cfg(not(target_arch = "wasm32"))]
+mod popover;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_button_group_tests.rs"]
@@ -327,6 +329,8 @@ pub struct WgpuApp {
     hit_tests: Vec<HitTestEntry>,
     #[cfg(not(target_arch = "wasm32"))]
     menubars: menubar::Menubars,
+    #[cfg(not(target_arch = "wasm32"))]
+    popovers: mikui_core::components::popover::Popovers,
     /// Most recent per-frame layout list (#388 review follow-up). Unlike
     /// `hit_tests`, `WalkOutput::layouts` is never scissor-filtered against
     /// an ancestor `ScrollArea`'s clip rect (see `render_scroll_area` in
@@ -1035,6 +1039,8 @@ impl WgpuApp {
             hit_tests: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             menubars: menubar::Menubars::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            popovers: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             layouts: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1873,6 +1879,9 @@ impl WgpuApp {
             return false;
         }
         self.sync_sidebar();
+        if let Some(core) = &self.core {
+            self.popovers.reconcile(core.borrow().tree());
+        }
         // #473 review follow-up: a resize (or any other rebuild) can cross
         // an `sm:`/`md:` breakpoint and hide the currently-focused
         // `TextField` — directly, or via a `hidden sm:block` ancestor —
@@ -1898,6 +1907,7 @@ impl WgpuApp {
                 match tree.focused_text_field() {
                     Some(id) => {
                         tree.is_hidden_at_viewport(id, self.scene.viewport.width)
+                            || self.popovers.hidden_by_panel(tree, id)
                             || matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::TextField(field)) if field.disabled)
                     }
                     None => false,
@@ -1932,6 +1942,7 @@ impl WgpuApp {
                 let core = core.borrow();
                 core.tree()
                     .is_hidden_at_viewport(id, self.scene.viewport.width)
+                    || self.popovers.hidden_by_panel(core.tree(), id)
                     || core.tree().get(id).is_some_and(|node| {
                         matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "slider")
                             && !crate::walker::is_keyboard_focusable(node)
@@ -2151,7 +2162,11 @@ impl WgpuApp {
                                 false
                             }
                         },
-                        WalkPaint { preedit, menubars },
+                        WalkPaint {
+                            preedit,
+                            menubars,
+                            popovers: Some(&self.popovers),
+                        },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     );
                     match walk {
@@ -2245,6 +2260,7 @@ impl WgpuApp {
             self.hover_cards
                 .reconcile(core.borrow_mut().tree_mut(), &self.hit_tests);
             self.layouts = output.layouts;
+            self.sync_popover_bounds();
             self.scroll_areas = scroll_areas;
             // #328: write back the *clamped* offsets this walk actually
             // used, not the raw ones `options.scroll_offsets` fed in —
@@ -3454,6 +3470,13 @@ impl WgpuApp {
             if !crate::types::rect_contains(regions.thumb_rect, cursor) {
                 continue;
             }
+            // The outside-press path has already handled dismissal. Only
+            // scrollbars in the receiving panel can preempt its controls.
+            if let (Some(panel), Some(core)) = (self.popovers.top(), &self.core) {
+                if !panel.contains(core.borrow().tree(), scroll_id) {
+                    continue;
+                }
+            }
             let track_origin_y = regions.track_rect.origin.y;
             let thumb_pos = regions.thumb_rect.origin.y - track_origin_y;
             state.begin_drag(
@@ -3833,6 +3856,12 @@ impl WgpuApp {
         if self.comboboxes.overlay.escape_target().is_some() && self.dismiss_combobox() {
             self.cancel_pending_gestures();
             return true;
+        }
+        if self.popovers.top().is_some() && !self.has_open_alert_dialog() {
+            if self.close_focused_open_select() || self.close_all_open_context_menus() {
+                return true;
+            }
+            return self.close_popover();
         }
         if self.sidebar_modal().is_some() && !self.has_open_alert_dialog() {
             // Only a focused disclosure inside this drawer can consume its
@@ -4378,6 +4407,7 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn focus_tab_stop(&mut self, new_focus: NodeId) -> bool {
+        self.dismiss_popovers_for_focus(new_focus);
         if Some(new_focus) == self.focused_node {
             // #388 review follow-up: this is the single-focusable-entry
             // wrap-around case (Tab lands back on the node that's already
@@ -4509,6 +4539,7 @@ impl WgpuApp {
             self.close_context_menu_for_item(id);
             self.close_alert_dialog_if_button_is_its_own(id);
             self.activate_sidebar(id);
+            self.activate_popover(id);
             // A Toggle can mutate even without a handler or a visual arm
             // change (for example while the pointer holds the same target).
             true
@@ -4616,6 +4647,10 @@ impl WgpuApp {
         let mut areas = Vec::new();
         let mut id = id;
         while let Some(node) = tree.get(id) {
+            if matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == mikui_core::components::popover::TYPE_NAME)
+            {
+                break;
+            }
             if matches!(node.kind, NodeKind::ScrollArea(_)) {
                 if let Some(&entry) = self.scroll_areas.iter().find(|&&(sid, _)| sid == id) {
                     areas.push(entry);
@@ -4811,40 +4846,11 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let (trigger_height, highlighted) = {
-            use mikui_core::components::select::{rows, Row};
-            let core_ref = core.borrow();
-            let Some(NodeKind::Custom { type_name, props }) =
-                core_ref.tree().get(select_id).map(|node| &node.kind)
-            else {
-                return false;
-            };
-            if type_name != "select" || props["open"] != true {
-                return false;
-            }
-            let highlight = props["highlighted"]
-                .as_u64()
-                .or_else(|| props["selected"].as_u64())
-                .unwrap_or_default() as usize;
-            let Some(row) = rows(props)
-                .position(|row| matches!(row, Row::Option { index, .. } if index == highlight))
-            else {
-                return false;
-            };
-            (crate::components::select::trigger_height(props), row)
+        let Some(option_rect) =
+            crate::walker::select_highlight_rect(core.borrow().tree(), select_id, select_rect)
+        else {
+            return false;
         };
-        let option_rect = crate::types::Rect::new(
-            crate::types::Point::new(
-                select_rect.origin.x,
-                select_rect.origin.y
-                    + trigger_height
-                    + highlighted as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            ),
-            Size::new(
-                select_rect.size.width,
-                crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            ),
-        );
         self.scroll_rect_into_view(&areas, option_rect)
     }
 
@@ -5887,6 +5893,14 @@ impl WgpuApp {
             self.close_all_open_hover_cards();
             return true;
         }
+        if self.popover_outside(cursor) {
+            // An outside gesture dismisses only the innermost popup.
+            if self.combobox_outside_press(cursor) {
+                self.cancel_pending_gestures();
+                return true;
+            }
+            return self.close_popover();
+        }
         let combobox_closed = self.combobox_outside_press(cursor);
         if self.hover_card_surface_at(cursor) {
             self.left_press = LeftPress::Cancelled;
@@ -5905,7 +5919,7 @@ impl WgpuApp {
         if let Some(changed) = self.route_menubar_press(cursor) {
             return changed || needs_redraw;
         }
-        if self.sidebar_outside(cursor) {
+        if self.sidebar_outside(cursor) && self.popovers.top().is_none() {
             return self.close_sidebar_modal() || needs_redraw;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
@@ -6222,6 +6236,7 @@ impl WgpuApp {
         // open/close calls just above.
         let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
         let sidebar_toggled = self.activate_sidebar(click.node);
+        let popover_toggled = self.activate_popover(click.node);
         fired
             || focus_changed
             || keyboard_focus_changed
@@ -6231,6 +6246,7 @@ impl WgpuApp {
             || alert_dialog_closed
             || disclosure_toggled
             || sidebar_toggled
+            || popover_toggled
     }
 
     /// Closes every open `ContextMenu` whose trigger `clicked` isn't —

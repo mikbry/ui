@@ -19,10 +19,12 @@ pub mod toggles;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod native_select;
+mod popover;
 mod progress;
 pub mod slider;
 pub use menubar::{document_menubar, menubar_section};
 pub use native_select::native_select_examples;
+pub use popover::{dimensions_popover, popover_section};
 pub mod typography;
 
 use mikui::prelude::*;
@@ -105,7 +107,9 @@ impl ShowcasePreviews for View {
             ),
         );
         #[cfg(any(feature = "web", feature = "console"))]
-        let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
+        let previews = previews
+            .child(popover_section())
+            .child(Card::new().class("p-6").child(spinner_preview()));
         previews
     }
 
@@ -872,10 +876,17 @@ mod tests {
 
         let [menubar, ref between @ .., spinner, direction, conversation] = group.children[..]
         else {
-            panic!("expected Menubar, Spinner, Direction and Conversation");
+            panic!("expected Menubar, Popover, Spinner, Direction and Conversation");
         };
+        let (&popover, between) = between.split_last().expect("expected Popover");
         // Web mounts Native Select separately in its own form.
         assert_eq!(between.len(), usize::from(cfg!(feature = "console")));
+        let popup_card = tree.get(popover).unwrap();
+        let content = tree.get(popup_card.children[0]).unwrap();
+        let popup = tree.get(content.children[1]).unwrap();
+        assert!(
+            mikui_core::components::popover::Parts::for_trigger(tree, popup.children[0]).is_some()
+        );
         if let [native_select] = between[..] {
             let card = tree.get(native_select).unwrap();
             let column = tree.get(card.children[0]).unwrap();

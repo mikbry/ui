@@ -110,7 +110,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
 | hover-card | [`HoverCard`](#hover-card-recipe) (#276), labelled trigger and text preview | Yes | Yes | Partial | Yes |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
-| dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
+| dropdown-menu | Headless `Dropdown` and overlay bindings | None | None | None | None |
+| popover | [`Popover`](../../docs/popover.md) with an anchored, labelled panel and ordinary controls | Yes | Yes | None | Yes |
 | combobox | `components::Combobox` using headless `Combobox` (#276) | Yes | Yes | None | Yes |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
@@ -208,6 +209,11 @@ Qualifications and evidence:
   and embedded WGPU, with DOM inline tests and WGPU layout/paint tests.
   The [Typography recipes](#typography-recipes) below build on that inline
   subset and update the historical coverage row.
+- **Popover (#276)** supports direct and grouped previews in the
+  [web showcase](../web-showcase/README.md#popover), [native catalogue](../../docs/popover.md)
+  and [Console showcase](../console-showcase/README.md). The [Chrome fixture](../dialog-dom/check.mjs)
+  exercises a Combobox inside a Popover inside a Dialog. The [terminal checks](../../crates/console/tests/popover_pty.py)
+  cover edits, nested focus restoration and outside dismissal.
 - **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
@@ -224,9 +230,7 @@ Qualifications and evidence:
   covers keyboard and pointer navigation, disabled items, activation and
   dismissal, including focus changes between Menubar and Combobox.
 - **Building blocks excluded from component coverage:** shared headless
-  [Dropdown](../../crates/core/src/headless/dropdown.rs) and
-  [PopoverState / overlay bindings](../../crates/core/src/overlay.rs)
-  require host composition on all four backend paths. The shared
+  [Dropdown](../../crates/core/src/headless/dropdown.rs) requires host composition. The shared
   [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
   a flat selection list; its backend renderers do not make it a Menubar.
   WGPU has [dialog](../../crates/wgpu/src/components/dialog.rs),

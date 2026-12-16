@@ -10,7 +10,7 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 136, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
+    session.resize(100, 141, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
                    "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
                    "Download [", "] 40%", "Project framework", "Input Group",
@@ -43,26 +43,27 @@ def paged_showcase(session):
     send(page_down, "Express", "Europe (disabled)")
     send(page_down, "Loading...", "Saving changes...", "No results",
          absent=("[ New project ]", "[ Import ]"))
-    send(page_down, "No projects", "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
+    send(page_down, "No projects", "[ New project ]", "[ Import ]")
     send(b"\r" + down + b" ", "Personal workspace")
-    send(page_down, "[ Primary ]", "Button Group", absent=("[ Undo ]", "[ Schedule ]"))
+    send(page_down, "Progress", "Processing", "In progress", "[ Primary ]",
+         absent=("[ Undo ]", "[ Schedule ]"))
     # Slider shares a page with the actions. Input Group spans the next two
     # pages, so its Send must remain distinct from theirs.
     send(page_down, "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]", "Slider", absent=("[Project name]",))
-    # Undo takes the first focus stop. Five Down keys reach Send.
-    send(down * 5 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
-    send(page_down, "Project framework", "Input Group", "https://[Project name].dev")
-    send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
-    send(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
-    # Check is the first focus stop on this page, followed by Message.
-    send(b"\r", "[ Send ]")
+    # Ghost takes the first focus stop. Seven Down keys reach Send.
+    send(down * 7 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    send(page_down, "Project framework")
+    send(page_down, "Input Group", "https://[Project name].dev")
+    send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
+    # Input Group now fits one page. Check is the next focus stop, then Message.
+    send(down + b"\r", "[ Send ]")
     send(down * 2 + b" ", "[ Send ]")
-    send(page_up, "https://[test].dev", absent=("[ Send ]",))
+    send(page_up, "Project framework", absent=("[ Send ]",))
     send(page_up, "[ Send ][ Schedule ]", "Slider", absent=("[ Check ]",))
-    send(page_up, "[ Primary ]", "Button Group", absent=("[ Schedule ]",))
+    send(page_up, "[ Primary ]", "Progress", absent=("[ Schedule ]",))
     send(page_down, "[ Send ][ Schedule ]", "Slider")
-    send(page_down, "Project framework", "https://[test].dev", absent=("[ Schedule ]",))
-    send(page_down, "Plain text", "[ Send ]", absent=("[ Schedule ]",))
+    send(page_down, "Project framework", absent=("[ Schedule ]",))
+    send(page_down, "Plain text", "[ Send ]", "https://[test].dev", absent=("[ Schedule ]",))
     # Paging must not transfer activation to a retired action or the other Send.
     assert re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript) == [
         b"Empty: New project", b"Empty: Import",

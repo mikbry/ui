@@ -34,6 +34,7 @@ use crate::terminal_text::{clip_to_columns, cluster_width, column_width, graphem
 
 mod combobox;
 mod menubar;
+mod popover;
 #[cfg(test)]
 mod retained_tests;
 mod toast;
@@ -92,6 +93,7 @@ pub struct Mikui {
     retained_layout: Option<RetainedLayout>,
     combobox: combobox::Input,
     menubars: menubar::Menubars,
+    popovers: popover::Panels,
     toast: toast::ToastOverlay,
 }
 
@@ -110,6 +112,7 @@ impl Mikui {
             retained_layout: None,
             combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
+            popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
     }
@@ -132,6 +135,7 @@ impl Mikui {
             retained_layout: None,
             combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
+            popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
     }
@@ -238,7 +242,10 @@ impl Mikui {
             // before sampling size so a resize cannot race the blocking read.
             #[cfg(windows)]
             if !terminal.input.watches_resize()
-                && (self.has_menubar() || self.toast.mounted() || self.has_combobox())
+                && (self.has_menubar()
+                    || self.has_popover()
+                    || self.toast.mounted()
+                    || self.has_combobox())
             {
                 terminal.input.watch_resize()?;
             }
@@ -259,7 +266,10 @@ impl Mikui {
             let field_visible = self.combobox_visible(current_size);
             terminal.set_reporting(
                 field_visible || self.toast.needs_focus_events(),
-                field_visible || self.menubars.needs_mouse() || self.toast.has_controls(),
+                field_visible
+                    || self.menubars.needs_mouse()
+                    || self.has_popover()
+                    || self.toast.has_controls(),
             )?;
 
             let Some(input) = menubar::read_input(
@@ -424,6 +434,7 @@ impl Mikui {
                 }
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
+                Event::Key(key) if self.popover_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
                 Event::Key(key) if self.handle_toggle_key(key) => {}
                 Event::Key(key) if self.handle_native_select_key(key) => {}
@@ -578,6 +589,7 @@ impl Mikui {
             self.combobox.cancel_press();
         } else if !self.combobox_mouse(mouse)
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && !self.popover_press(mouse.column, mouse.row)
         {
             self.handle_menubar_click(mouse.column, mouse.row);
         }
@@ -649,6 +661,9 @@ impl Mikui {
     /// precompute (it always returns `None` for a `Toggle`, see that
     /// method's doc).
     fn activate_selected(&mut self) {
+        if self.activate_popover() {
+            return;
+        }
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
             return;
         };
@@ -777,6 +792,9 @@ impl Mikui {
     }
 
     fn step_cursor(&mut self, backwards: bool) {
+        if self.popovers.open() {
+            return self.move_popover_cursor(backwards);
+        }
         let previous = self.selected_select();
         if backwards {
             self.app.select_prev(self.selectables.len());
@@ -1508,7 +1526,7 @@ impl Mikui {
             .as_mut()
             .and_then(|cache| cache.build(self.core.tree(), (width, height)));
         let retained_rows = cached.is_some();
-        let (layout, selectables, stats) = cached.unwrap_or_else(|| {
+        let (mut layout, mut selectables, stats) = cached.unwrap_or_else(|| {
             build_layout_for_height(
                 self.core.tree_mut(),
                 self.app.scroll_pages(),
@@ -1517,6 +1535,13 @@ impl Mikui {
                 resize_focus,
             )
         });
+        self.popovers.project(
+            self.core.tree(),
+            &mut layout,
+            &mut selectables,
+            (width, height),
+            selected_identity,
+        );
         let area_ids: Vec<mikui_runtime::NodeId> = stats
             .total_pages_per_area
             .iter()
@@ -1632,10 +1657,13 @@ impl Mikui {
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
-        if interactive && self.toast.mounted() {
+        if interactive && (self.toast.mounted() || self.popovers.open()) {
             let frame = self.interactive_frame(size)?;
             for (row, spans) in frame.rows.iter().enumerate() {
-                let visible = crate::renderer::visible_spans(spans, size.0.saturating_sub(1));
+                let visible = crate::renderer::visible_spans(
+                    spans,
+                    size.0.saturating_sub(crate::renderer::RESERVED_COLUMNS),
+                );
                 ConsoleRenderer.print_spans(0, row as u16, &visible)?;
             }
         } else {
@@ -1727,6 +1755,9 @@ impl Mikui {
                         "↑↓ Row  Space/Enter Toggle  q Quit"
                     };
                     hint.chars().take(width.saturating_sub(1)).collect()
+                }
+                _ if self.popovers.open() && !self.editing => {
+                    "↑↓ Move | Enter Edit | Space Activate | Esc Close".to_owned()
                 }
                 _ => footer_instructions(
                     self.editing,
@@ -1868,18 +1899,7 @@ impl Mikui {
                 }
                 Line::Spacer => {}
                 Line::ButtonGroup(items) => {
-                    // All buttons share the same enclosing View. Mirror only
-                    // the painted spans, leaving selectable indices logical.
-                    let rtl = items
-                        .iter()
-                        .flatten()
-                        .find_map(|&i| match self.selectables.get(i) {
-                            Some(Selectable::Button(button)) => {
-                                Some(self.core.tree().direction(button.node))
-                            }
-                            _ => None,
-                        })
-                        == Some(mikui_runtime::Direction::Rtl);
+                    let rtl = line.buttons_rtl(self.core.tree(), &self.selectables);
                     let mut spans: Vec<_> = items
                         .iter()
                         .map(|item| {
@@ -1907,9 +1927,7 @@ impl Mikui {
                         let is_selected = self.app.selected_index() == *index
                             || self.is_item_highlighted(button.node);
                         let styled = button_styled_content(button, is_selected);
-                        let x = if self.core.tree().direction(button.node)
-                            == mikui_runtime::Direction::Rtl
-                        {
+                        let x = if line.buttons_rtl(self.core.tree(), &self.selectables) {
                             let cells = column_width(styled.content());
                             usize::from(button_end).saturating_sub(cells) as u16
                         } else {

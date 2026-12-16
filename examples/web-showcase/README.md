@@ -102,6 +102,12 @@ After building the showcase, run the Chrome check from the repository root.
 ```sh
 node examples/dialog-dom/check.mjs --chart
 ```
+## Popover
+
+Open the Popover card or visit [the direct preview](http://localhost:8000/?popover).
+From the repository root, run `node examples/dialog-dom/check.mjs --popover`
+after building the showcase. The check uses Chrome and Node 22+ to exercise
+both routes, keyboard focus, edits, nested dismissal and narrow placement.
 
 ## Spinner
 

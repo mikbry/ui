@@ -253,6 +253,18 @@ pub struct HitTestEntry {
     pub value_rect: Option<Rect>,
 }
 
+impl HitTestEntry {
+    /// Anchor floating content to the visible part of a scrolled control.
+    pub(crate) fn visible_anchor(&self, viewport: Size) -> Option<Rect> {
+        let viewport = Rect::new(Point::new(0.0, 0.0), viewport);
+        let visible = self
+            .rect
+            .intersect(self.clip_rect.unwrap_or(viewport))
+            .intersect(viewport);
+        (visible.size.width > 0.0 && visible.size.height > 0.0).then_some(visible)
+    }
+}
+
 pub(crate) fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
     if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
         return false;
@@ -561,6 +573,7 @@ pub(crate) struct PreeditPaint<'a> {
 
 #[derive(Default)]
 pub(crate) struct WalkPaint<'a> {
+    pub popovers: Option<&'a mikui_core::components::popover::Popovers>,
     pub preedit: Option<PreeditPaint<'a>>,
     // Only WgpuApp owns the trigger strip and its popup.
     #[cfg(native_shell)]
@@ -1828,7 +1841,9 @@ impl LeafMeasure for RegisteredLayoutMeasure<'_> {
 fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
     match type_name {
         crate::sidebar::PANEL => crate::sidebar::is_mobile(type_name, props),
-        "tooltip" | mikui_core::components::ToastViewport::TYPE_NAME => true,
+        "tooltip"
+        | mikui_core::components::popover::TYPE_NAME
+        | mikui_core::components::ToastViewport::TYPE_NAME => true,
         "badge" => props
             .get("overlay")
             .and_then(|v| v.as_bool())
@@ -1853,6 +1868,31 @@ fn layout_rect_to_wgpu(r: mikui_layout::Rect) -> Rect {
 /// [`mikui_layout::LayoutResult::get`].
 fn node_rect(layout: &mikui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
     layout.get(id).map(layout_rect_to_wgpu)
+}
+
+/// An expanded Select paints its options inside a single layout box. Both
+/// panel translation and scroll ancestors must reveal the same active row.
+pub(crate) fn select_highlight_rect(tree: &AppTree, id: NodeId, mut rect: Rect) -> Option<Rect> {
+    let NodeKind::Custom { type_name, props } = &tree.get(id)?.kind else {
+        return None;
+    };
+    if type_name != "select" || !props.get("open")?.as_bool()? {
+        return None;
+    }
+    let highlight = props
+        .get("highlighted")
+        .and_then(|v| v.as_u64())
+        .or_else(|| props.get("selected")?.as_u64())
+        .unwrap_or_default() as usize;
+    // Group headings occupy a full row each, so locate the painted row
+    // rather than using the option index directly.
+    let row = mikui_core::components::select::rows(props).position(|row| {
+        matches!(row, mikui_core::components::select::Row::Option { index, .. } if index == highlight)
+    })?;
+    rect.size.height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+    rect.origin.y += crate::components::select::trigger_height(props)
+        + row as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+    Some(rect)
 }
 
 /// Walk `tree` from the root and return a fresh [`WalkOutput`] (scene,
@@ -2022,6 +2062,7 @@ pub(crate) fn walk_app_tree_windowed_with_preedit(
         cache,
         supports_disabled_layers,
         WalkPaint {
+            popovers: None,
             preedit,
             #[cfg(native_shell)]
             menubars: None,
@@ -2611,6 +2652,7 @@ fn walk_app_tree_inner(
         cache,
         supports_disabled_layers,
         WalkPaint {
+            popovers: None,
             preedit,
             #[cfg(native_shell)]
             menubars: None,
@@ -2638,6 +2680,7 @@ fn walk_app_tree_inner_with_snapshot(
     cache: Option<&mut WalkCache>,
     supports_disabled_layers: bool,
     WalkPaint {
+        popovers,
         preedit,
         #[cfg(native_shell)]
         menubars,
@@ -2862,6 +2905,104 @@ fn walk_app_tree_inner_with_snapshot(
             }
         }
         hover_card::paint(tree, &mut ctx, &measure, &layouts, &scroll_viewports);
+
+        // The trigger has already been translated and clipped by its scroll
+        // ancestors. Paint each panel *after* those clips, in opening order.
+        let mut panels = popovers
+            .into_iter()
+            .flat_map(|owner| owner.panels())
+            .peekable();
+        while let Some(parts) = panels.next() {
+            use mikui_core::{components::popover, geometry as geo};
+            let Some(anchor) = ctx
+                .hits
+                .iter()
+                .find(|hit| hit.node == parts.trigger)
+                .and_then(|hit| hit.visible_anchor(options.viewport))
+            else {
+                break;
+            };
+            let Some(body) = tree.get(parts.body) else {
+                break;
+            };
+            let width = viewport.width.min(288.0);
+            layout_result.insert_overlay(
+                tree,
+                &registered_measure,
+                viewport.width,
+                (parts.trigger, parts.panel),
+                width,
+                |size| {
+                    let placed = popover::place(
+                        geo::Rect::new(
+                            geo::Point::new(anchor.origin.x, anchor.origin.y),
+                            geo::Size::new(anchor.size.width, anchor.size.height),
+                        ),
+                        geo::Size::new(size.width, size.height),
+                        geo::Size::new(viewport.width, viewport.height),
+                        4.0,
+                    );
+                    mikui_layout::Rect::new(
+                        mikui_layout::Point::new(placed.origin.x, placed.origin.y),
+                        mikui_layout::Size::new(placed.size.width, placed.size.height),
+                    )
+                },
+            );
+            let Some(rect) = node_rect(&layout_result, parts.body) else {
+                break;
+            };
+            // Keep the focused control visible on short windows.
+            let target = panels
+                .peek()
+                .map(|next| next.trigger)
+                .or(options.focused_node);
+            if let Some(focus) = target
+                .filter(|&id| parts.contains(tree, id))
+                .and_then(|id| {
+                    let bounds = node_rect(&layout_result, id)?;
+                    Some(select_highlight_rect(tree, id, bounds).unwrap_or(bounds))
+                })
+            {
+                let margin = (rect.size.height - focus.size.height).clamp(0.0, 4.0);
+                let offset = (focus.height_end() - rect.height_end() + margin).max(0.0);
+                if offset > 0.0 {
+                    let ids: Vec<_> = layout_result
+                        .iter()
+                        .map(|(id, _)| id)
+                        .filter(|&id| {
+                            id != parts.panel && id != parts.body && parts.contains(tree, id)
+                        })
+                        .collect();
+                    for id in ids {
+                        layout_result.translate(id, mikui_layout::Point::new(0.0, -offset));
+                    }
+                }
+            }
+            let start = ctx.hits.len();
+            ctx.scene.push_clip(rect);
+            let result = render_card(
+                tree,
+                body,
+                &mut ctx,
+                &WalkLayout {
+                    geometry: &layout_result,
+                    text_measure: &measure,
+                    labels,
+                },
+                rect,
+                &mut layouts,
+                None,
+                &mut stats,
+            );
+            ctx.scene.pop_clip();
+            result?;
+            for hit in &mut ctx.hits[start..] {
+                hit.clip_rect = Some(
+                    hit.clip_rect
+                        .map_or(rect, |existing| rect.intersect(existing)),
+                );
+            }
+        }
     }
 
     if let Some(snapshot) = snapshot {
@@ -2931,7 +3072,7 @@ fn walk_children(
         // discipline #437 established for `Input`'s font size.
         if node.resolved.at_viewport(ctx.viewport_width).hidden
             || matches!(&node.kind, NodeKind::Custom { type_name, props }
-                if crate::sidebar::is_mobile(type_name, props))
+                if type_name == mikui_core::components::popover::TYPE_NAME || crate::sidebar::is_mobile(type_name, props))
         {
             continue;
         }
@@ -6533,6 +6674,46 @@ mod tests {
                 .any(|t| t.content == "System"),
             "the list must be closed again after committing"
         );
+    }
+
+    #[test]
+    fn select_highlight_rect_accounts_for_group_headings_and_small_trigger() {
+        use mikui_core::components::select::{open, SelectOption};
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let row_h = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+        let bounds = Rect::new(Point::new(10.0, 100.0), Size::new(200.0, 300.0));
+
+        // Grouped: rows are [heading, A, B]; option 1 ("B") paints at row 2.
+        let mut core = CoreMikui::new().child(
+            Select::new()
+                .group(
+                    "Fruits",
+                    [SelectOption::new("a", "A"), SelectOption::new("b", "B")],
+                )
+                .selected(1),
+        );
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        open(core.tree_mut(), id);
+        let r = select_highlight_rect(core.tree(), id, bounds).unwrap();
+        assert_eq!(
+            r.origin.y,
+            100.0 + crate::components::SELECT_TRIGGER_HEIGHT_PX + 2.0 * row_h
+        );
+        assert_eq!(r.size.height, row_h);
+
+        // Small: trigger is 32px, not the default constant.
+        let mut core = CoreMikui::new().child(
+            Select::new()
+                .option("A")
+                .option("B")
+                .small(true)
+                .selected(1),
+        );
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        open(core.tree_mut(), id);
+        let r = select_highlight_rect(core.tree(), id, bounds).unwrap();
+        assert_eq!(r.origin.y, 100.0 + 32.0 + row_h);
     }
 
     #[test]
@@ -11266,6 +11447,10 @@ mod tests {
             "the ScrollArea's own border-inset viewport must be recorded \
              as this entry's separate clip bound"
         );
+
+        let anchor = hit.visible_anchor(Size::new(800.0, 600.0)).unwrap();
+        assert_eq!(anchor, hit.rect.intersect(viewport_rect));
+        assert!(hit.visible_anchor(Size::new(800.0, 16.0)).is_none());
 
         // A click just inside the clip boundary, but still within the
         // real corner's own chamfered sliver, must miss — the clip is a

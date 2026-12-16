@@ -52,6 +52,8 @@ mod conversation;
 mod hover_card;
 mod item;
 mod menubar;
+mod popover;
+mod popup;
 mod progress;
 mod toggle_group;
 mod windowed;
@@ -456,6 +458,13 @@ fn render_node(
             // here, as a separate pass over the now-fully-built `el`,
             // rather than inside `render_tabs` itself.
             wire_tabs_panel_aria(&el);
+            if let Some(parts) = node
+                .children
+                .first()
+                .and_then(|&id| mikui_core::components::popover::Parts::for_trigger(tree, id))
+            {
+                popover::wire(document, &el, parts)?;
+            }
             if let Some(ratio) = props.aspect_ratio {
                 el.set_attribute("data-radix-aspect-ratio-wrapper", "")?;
                 el.set_attribute(
@@ -822,6 +831,17 @@ fn render_node(
             if type_name == mikui_core::components::combobox::TYPE_NAME =>
         {
             combobox::render(document, id, props, node.class.raw(), owner)?
+        }
+        NodeKind::Custom { type_name, props }
+            if type_name == mikui_core::components::popover::TYPE_NAME =>
+        {
+            let panel = document.create_element("div")?;
+            panel.set_attribute("aria-label", props["label"].as_str().unwrap_or_default())?;
+            for &child in &node.children {
+                let body = render_node(tree, child, document, registry, owner, tables)?;
+                panel.append_child(&body)?;
+            }
+            panel
         }
         NodeKind::Custom { type_name, props }
             if type_name == mikui_core::components::menubar::TYPE_NAME =>

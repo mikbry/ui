@@ -105,6 +105,11 @@ fn main() -> std::io::Result<()> {
                     .run_retained();
             }
             "--navigation-menu" => return navigation_menu::run(),
+            "--popover" => {
+                return mikui_console::Mikui::new()?
+                    .child(showcase_common::popover_section())
+                    .run_retained()
+            }
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
             "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),
             "--slider" => {

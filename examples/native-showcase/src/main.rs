@@ -92,6 +92,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(shadcn_parity::progress(false)),
         )
         .child(shadcn_parity::button_groups(false))
+        .child(showcase_common::popover_section())
         .child(
             View::new()
                 .class("flex flex-col gap-3 px-6 py-2")
@@ -196,7 +197,20 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
     }
 }
 
-fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mikui::WgpuSidebar {
+fn showcase_page(mut args: impl Iterator<Item = String>) -> mikui_core::components::ScrollArea {
+    if args.any(|arg| arg == "--popover") {
+        mikui_core::components::ScrollArea::new()
+            .class("flex-1")
+            .child(showcase_common::popover_section())
+    } else {
+        showcase_root()
+    }
+}
+
+fn showcase_sidebar(
+    theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>,
+    page: mikui_core::components::ScrollArea,
+) -> mikui::WgpuSidebar {
     let navigation = mikui_core::components::MenuList::new()
         .class("w-full")
         .item("Overview")
@@ -207,7 +221,7 @@ fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mi
     // height. The ScrollArea gets the space left above the theme button.
     let content = View::new()
         .class("flex flex-col flex-1 h-0")
-        .child(showcase_root())
+        .child(page)
         .child(
             View::new().class("border-t px-4 py-2").child(
                 Button::new("Toggle theme")
@@ -249,7 +263,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = mikui::Mikui::new()?;
-    let sidebar = showcase_sidebar(app.theme_toggle_flag());
+    let sidebar = showcase_sidebar(
+        app.theme_toggle_flag(),
+        showcase_page(std::env::args().skip(1)),
+    );
     let app = app.with_sidebar(sidebar);
 
     #[cfg(feature = "slug")]
@@ -310,9 +327,28 @@ mod tests {
     use mikui_core::components::Mikui as CoreMikui;
     use mikui_runtime::NodeKind;
 
+    #[test]
+    fn direct_popover_route_only_mounts_the_dimensions_recipe() {
+        let page = super::showcase_page(std::iter::once("--popover".to_owned()));
+        let app = CoreMikui::new().child(page);
+        let tree = app.tree();
+        let scroll = tree
+            .get(tree.get(tree.root()).unwrap().children[0])
+            .unwrap();
+        assert_eq!(scroll.children.len(), 1);
+        let triggers = tree.nodes().filter_map(|node| {
+            mikui_core::components::popover::Parts::for_trigger(tree, node.id)?;
+            let NodeKind::Button(button) = &node.kind else {
+                return None;
+            };
+            Some(button.label.as_str())
+        });
+        assert!(triggers.eq(["Open popover", "More options"]));
+    }
+
     fn sidebar_app() -> mikui_wgpu::WgpuApp {
         let showcase = mikui_wgpu::Mikui::new().unwrap();
-        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
+        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag(), showcase_root());
         let showcase = showcase.with_sidebar(sidebar);
         #[cfg(feature = "slug")]
         let showcase = {
@@ -403,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_showcase_reaches_the_shared_menubar_and_conversation() {
+    fn retained_showcase_reaches_menubar_popover_and_conversation() {
         let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
@@ -428,6 +464,13 @@ mod tests {
             })
             .unwrap()
             .id;
+        let trigger = tree
+            .nodes()
+            .find(|node| {
+                mikui_core::components::popover::Parts::for_trigger(tree, node.id).is_some()
+            })
+            .unwrap()
+            .id;
         let [open, save]: [_; 2] = tree
             .nodes()
             .filter_map(|node| {
@@ -443,7 +486,7 @@ mod tests {
 
         // Visit overlapping viewports. The menubar precedes Progress and
         // Conversation, so scrolling straight to the end can skip it.
-        for id in [bar, open, save] {
+        for id in [bar, trigger, open, save] {
             while !app.hit_test_entries().iter().any(|entry| {
                 entry.node == id && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0
             }) {

@@ -9,7 +9,7 @@
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
 //! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Chart/Spinner
-//! plus named images and the retained Sidebar, Menubar and Navigation Menu
+//! plus named images and the retained Sidebar, Popover, Menubar and Navigation Menu
 //! with zero rotation.
 //! Other renderers may introduce scopes. They and all rotations fail closed,
 //! including quarter turns.
@@ -128,9 +128,12 @@ impl FrameSnapshot {
         };
         let state = (|| {
             use crate::components::navigation_menu::retained::{CONTROL, MENU};
-            // Mobile is painted after popping the root transform, with a
-            // fresh clip at the panel's window bounds.
-            if self.sidebar_overlay == Some(id) {
+            // Both overlay passes paint after popping the root transform,
+            // with a fresh clip at the panel's window bounds.
+            if self.sidebar_overlay == Some(id)
+                || matches!(&node.kind, NodeKind::Custom { type_name, .. }
+                    if type_name == mikui_core::components::popover::TYPE_NAME)
+            {
                 let viewport = Rect::new(Point::new(0.0, 0.0), self.viewport);
                 return visible(rect.intersect(viewport))
                     .map(|clip| (ActiveTransform::IDENTITY, clip));

@@ -17,6 +17,7 @@ import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkInputGroup } from '../web-showcase/check-input-group.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
+import { checkPopover, checkPopupOwners } from '../web-showcase/check-popover.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -40,6 +41,7 @@ const showcase = [
     samples: [['#toggle-preview', 'button.mikui-toggle'], ['#toggle-group-preview', 'button.mikui-toggle']],
   },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
+  { name: 'popover', label: 'Popover', check: checkPopover },
   { name: 'input-group', label: 'Input Group', check: checkInputGroup },
   { name: 'empty', label: 'Empty', check: checkEmpty },
   { name: 'direction', label: 'Direction', check: checkDirection },
@@ -47,7 +49,8 @@ const showcase = [
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },
 ].find(({ name }) => process.argv.includes(`--${name}`));
-const target = resolve(root, `target/${showcase?.name ?? 'dialog'}-dom-browser`);
+const build = resolve(root, process.env.MIKUI_BROWSER_TARGET || 'target');
+const target = resolve(build, `${showcase?.name ?? 'dialog'}-dom-browser`);
 await mkdir(target, { recursive: true });
 const files = showcase ? {
   '/': ['examples/web-showcase/index.html', 'text/html'],
@@ -57,8 +60,8 @@ const files = showcase ? {
   '/pkg/web_showcase_bg.wasm': ['examples/web-showcase/pkg/web_showcase_bg.wasm', 'application/wasm'],
 } : {
   '/': ['examples/dialog-dom/index.html', 'text/html'],
-  '/pkg/dialog_dom.js': ['target/dialog-dom-pkg/dialog_dom.js', 'text/javascript'],
-  '/pkg/dialog_dom_bg.wasm': ['target/dialog-dom-pkg/dialog_dom_bg.wasm', 'application/wasm'],
+  '/pkg/dialog_dom.js': [resolve(build, 'dialog-dom-pkg/dialog_dom.js'), 'text/javascript'],
+  '/pkg/dialog_dom_bg.wasm': [resolve(build, 'dialog-dom-pkg/dialog_dom_bg.wasm'), 'application/wasm'],
 };
 for (const [file] of Object.values(files)) await readFile(resolve(root, file));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -291,6 +294,43 @@ async function run() {
     await until(() => evaluate(`gestures.some(e=>e.type==='pointerup'&&e.trusted&&e.prevented)`),'dismissal release consumed at capture');
     await escape();
     checks.push('trusted secondary/interior/outside pointer geometry, gesture swallowing through reentry, no click-through');
+
+    await evaluate(`window.popoverRoot = recipe.mount_popover(document.querySelector('#content-0'));
+      window.settings = popoverRoot.querySelector('[data-slot=popover-content]');
+      window.showSettings = popoverRoot.querySelector('[data-slot=popover-trigger]');
+      recipe.open(0)`);
+    const showSettings = '#content-0 [data-slot=popover-trigger]';
+    await click(showSettings);
+    assert(await evaluate('!settings.hidden && settings.contains(document.activeElement)'));
+    const nestedField = '#content-0 [data-slot=popover-content] [role=combobox]';
+    await click(nestedField);
+    assert(await evaluate('!settings.querySelector(".combobox-popup").hidden'));
+    await escape();
+    assert(await active(nestedField));
+    assert(await evaluate('!settings.hidden && settings.querySelector(".combobox-popup").hidden'));
+    await escape();
+    assert(await opened(0));
+    assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
+    await click(showSettings);
+    await click(nestedField);
+    assert(await evaluate('!settings.querySelector(".combobox-popup").hidden'));
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(await opened(0) && await active(nestedField));
+    assert(await evaluate('!settings.hidden && settings.querySelector(".combobox-popup").hidden'),
+      'the innermost editor alone owns the first backdrop gesture');
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(await opened(0), 'the Popover owns the second backdrop gesture');
+    assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(!await opened(0), 'the third gesture closes the Dialog');
+    await evaluate('recipe.unmount_popup(popoverRoot)');
+    checks.push('Trusted backdrop gestures close Combobox, Popover and Dialog in order');
+
+    await checkPopupOwners({ evaluate, click, press });
+    checks.push('Popup open order, dynamic nesting and disposal during trusted presses');
 
     await evaluate(`window.modalBar=recipe.mount_menubar(document.querySelector('#content-0'));
       window.modalMenu=modalBar.querySelector('[role=menu]');

@@ -372,6 +372,7 @@ cargo run -p components -- toggle-group
 cargo run -p components -- menubar
 cargo run -p components -- native-select
 cargo run -p components -- input-group
+cargo run -p components -- popover
 cargo run -p components -- empty
 cargo run -p components -- direction
 cargo run -p components -- progress
@@ -397,6 +398,9 @@ scroll independently. Use `--check` to validate a selection without a window or
 GPU. The catalogue uses the shared shadcn parity recipes.
 [Layout → Direction](examples/shadcn-parity/README.md#direction) compares
 LTR and RTL orders with a nested LTR invoice and focusable actions.
+
+The [Popover example](docs/popover.md) includes an editable width, a checkbox,
+and a nested height panel in the native, DOM, and Console catalogues.
 
 On macOS the grouped catalogue and direct previews open in the owned AppKit
 window with the native accessibility bridge. Set `MIKUI_APPKIT=0` (or

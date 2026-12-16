@@ -1272,6 +1272,35 @@ pub(crate) fn walk_tree_with_size(
     stats
 }
 
+/// Project an open panel separately from the page's scroll window.
+pub(crate) fn popover_rows(
+    tree: &AppTree,
+    body: NodeId,
+    width: usize,
+    controls: &mut Vec<Selectable>,
+) -> Vec<Line> {
+    let mut rows = Vec::new();
+    let mut stats = ScrollStats {
+        term_width: width,
+        ..Default::default()
+    };
+    walk_children(
+        tree,
+        &[body],
+        &mut rows,
+        controls,
+        None,
+        None,
+        &mut stats,
+        RowStyle {
+            direction: tree.direction(body),
+            ..Default::default()
+        },
+    );
+    rows.retain(|line| !matches!(line, Line::Spacer));
+    rows
+}
+
 /// Materialize the requested page of each visible top-level lazy collection
 /// before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
 /// [`ScrollWindow`] for both calls. A row factory error leaves that
@@ -1763,6 +1792,8 @@ fn walk_children(
                 layout.push(line);
                 layout.push(Line::Spacer);
             }
+            NodeKind::Custom { type_name, .. }
+                if type_name == mikui_core::components::popover::TYPE_NAME => {}
             NodeKind::Custom { type_name, props }
                 if type_name == mikui_core::components::menubar::TYPE_NAME =>
             {
@@ -2452,6 +2483,72 @@ impl Line {
         matches!(self, Self::ResizeRow(row) if row.has_divider(index))
     }
 
+    pub(crate) fn any_control(&self, matches: impl Fn(usize) -> bool) -> bool {
+        match self {
+            Self::ButtonGroup(items) => items.iter().flatten().copied().any(matches),
+            _ => self.control_index().is_some_and(matches),
+        }
+    }
+
+    /// Buttons in a group share one direction. Keep their logical order for
+    /// focus and mirror both painting and panel presses around the same axis.
+    pub(crate) fn buttons_rtl(&self, tree: &AppTree, controls: &[Selectable]) -> bool {
+        let index = match self {
+            Self::Button(i) => Some(i),
+            Self::ButtonGroup(items) => items.iter().flatten().next(),
+            _ => None,
+        };
+        matches!(index.and_then(|i| controls.get(*i)), Some(Selectable::Button(button))
+            if tree.direction(button.node) == mikui_runtime::Direction::Rtl)
+    }
+
+    /// Resolve a panel press within the same spans used to join button rows.
+    pub(crate) fn control_at(&self, column: usize, controls: &[Selectable]) -> Option<usize> {
+        let Self::ButtonGroup(items) = self else {
+            let index = self.control_index()?;
+            if matches!(self, Self::Button(_))
+                && !(4..4 + button_width(&controls[index])).contains(&column)
+            {
+                return None;
+            }
+            return Some(index);
+        };
+        let mut offset = column.checked_sub(4)?;
+        for &item in items {
+            let width = item.map_or(1, |i| button_width(&controls[i]));
+            if offset < width {
+                return item;
+            }
+            offset -= width;
+        }
+        None
+    }
+
+    fn control_index(&self) -> Option<usize> {
+        match self {
+            Self::Button(i)
+            | Self::Combobox(i)
+            | Self::TextField(i)
+            | Self::Checkbox(i)
+            | Self::Toggle(i)
+            | Self::Textarea(i, _)
+            | Self::InputOtp(i)
+            | Self::Select(i)
+            | Self::RadioGroup(i)
+            | Self::SegmentedSelect(i)
+            | Self::Slider(i)
+            | Self::Tabs(i)
+            | Self::DisclosureTrigger(i)
+            | Self::AlertDialogTrigger(i)
+            | Self::ContextMenuTrigger(i)
+            | Self::CommandQuery(i)
+            | Self::MenuListItem(i)
+            | Self::HoverCardTrigger(i) => Some(*i),
+            Self::Menubar { index, .. } => *index,
+            _ => None,
+        }
+    }
+
     fn remap_indices(&mut self, remap: &mut impl FnMut(usize) -> usize) {
         let index = match self {
             Self::Button(i)
@@ -2490,6 +2587,10 @@ impl Line {
     }
 }
 
+fn button_width(button: &Selectable) -> usize {
+    crate::terminal_text::column_width(button.label()) + 4 // "[ label ]"
+}
+
 /// Keep the usual stacked Button lines when a narrow terminal would
 /// otherwise clip a focusable control. Preserve the ordinary selectables.
 fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable], width: usize) {
@@ -2502,7 +2603,7 @@ fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable]
         };
         match line {
             Line::Button(i) => {
-                columns += crate::terminal_text::column_width(selectables[*i].label()) + 4;
+                columns += button_width(&selectables[*i]);
                 items.push(Some(*i));
             }
             Line::Separator => {
@@ -2512,7 +2613,9 @@ fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable]
             _ => return,
         }
     }
-    if columns <= width && items.len() > 1 {
+    if columns <= width.saturating_sub(usize::from(crate::renderer::RESERVED_COLUMNS))
+        && items.len() > 1
+    {
         layout.truncate(start);
         layout.push(Line::ButtonGroup(items));
     }

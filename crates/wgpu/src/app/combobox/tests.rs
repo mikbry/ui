@@ -612,3 +612,51 @@ fn toast_paints_above_the_popup_without_taking_editor_focus() {
     assert_eq!(f.app.focused_node, Some(f.editor));
     assert!(f.state().model.is_open());
 }
+
+#[test]
+fn popover_child_owns_results_outside_the_panel_and_dismisses_first() {
+    use mikui_core::components::Popover;
+    let core = Mikui::new().child(
+        Popover::new("Show", "Settings").child(Combobox::new("Fruit").item("Apple").item("Pear")),
+    );
+    let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+    app.resize_scene_viewport(Size::new(480., 420.));
+    let trigger = app.focus_order()[0];
+    assert!(app.activate_popover(trigger));
+    app.rebuild_scene_from_tree();
+    let editor = app.focused_node().unwrap();
+    let open = |app: &mut WgpuApp| {
+        assert!(app.open_combobox(editor));
+        app.rebuild_scene_from_tree();
+    };
+    open(&mut app);
+    let popup = app.comboboxes.popup.as_ref().unwrap();
+    let rect = popup.rect.inset(app.theme.panel_compact().padding);
+    let result = Point::new(rect.center().x, rect.origin.y + popup.row_height * 1.5);
+    assert!(app.popover_outside(result));
+    assert!(app.handle_mouse_press(result, Instant::now()));
+    assert!(app.handle_mouse_release(result));
+    app.rebuild_scene_from_tree();
+    let core = app.core().unwrap().borrow();
+    let (_, state) = owner(core.tree(), editor).unwrap();
+    assert_eq!(state.model.value(), Some(1));
+    drop(core);
+
+    open(&mut app);
+    let outside = Point::new(479., 419.);
+    assert!(app.handle_mouse_press(outside, Instant::now()));
+    app.handle_mouse_release(outside);
+    app.rebuild_scene_from_tree();
+    assert!(app.comboboxes.popup.is_none());
+    assert_eq!(app.focused_node(), Some(editor));
+    open(&mut app);
+    assert!(app.apply_escape_press());
+    app.rebuild_scene_from_tree();
+    assert!(app.comboboxes.popup.is_none());
+    assert_eq!(app.focused_node(), Some(editor));
+    assert!(app.apply_escape_press());
+    app.rebuild_scene_from_tree();
+    assert!(app.popovers.top().is_none());
+    assert_eq!(app.focused_node(), Some(trigger));
+    assert_eq!(app.focus_order(), [trigger]);
+}

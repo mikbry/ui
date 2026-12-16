@@ -595,6 +595,50 @@ fn a_toast_over_the_release_cancels_the_field_press_without_retargeting() {
 }
 
 #[test]
+fn popover_scopes_combobox_focus_and_outside_presses() {
+    use mikui_core::components::Popover;
+    let mut app = retained_app()
+        .unwrap()
+        .child(Combobox::new("Outside").item("Page"))
+        .child(
+            Popover::new("Show", "Settings")
+                .child(Combobox::new("Locked").disabled(true))
+                .child(fruit()),
+        );
+    app.handle_resize((80, 16));
+    app.app.set_selected_index(1);
+    app.handle_enter();
+    assert_eq!(field(&app).label, "Fruit");
+    app.handle_enter();
+    key(&mut app, KeyCode::Esc);
+    assert!(!field(&app).open);
+    assert!(app.popovers.open());
+    app.handle_enter();
+    key(&mut app, KeyCode::Tab);
+    assert!(!app.popovers.open());
+    assert_eq!(app.app.selected_index(), 1);
+
+    app.handle_enter();
+    app.handle_enter();
+    let outside = |app: &mut Mikui| {
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            app.handle_mouse(pointer(kind, 6, CONTENT_START_ROW));
+        }
+    };
+    outside(&mut app);
+    assert!(app.popovers.open());
+    assert!(!field(&app).open);
+    outside(&mut app);
+    assert!(!app.popovers.open());
+    assert_eq!(app.app.selected_index(), 1);
+    outside(&mut app);
+    assert_eq!(app.open_combobox().unwrap().label, "Outside");
+}
+
+#[test]
 fn combobox_click_cancels_the_outgoing_native_select() {
     let mut app = retained_app()
         .unwrap()

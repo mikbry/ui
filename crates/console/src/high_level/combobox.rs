@@ -299,7 +299,7 @@ impl Mikui {
         let Selectable::Combobox(field) = self.selectables.get(i)? else {
             return None;
         };
-        if field.disabled {
+        if field.disabled || !self.popovers.allows_control(i) {
             return None;
         }
         hit(field.node, Target::Field(i))
