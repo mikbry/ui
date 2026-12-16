@@ -7,9 +7,10 @@
 //!
 //! 1. **Press** at `(x, y)` — hit-test the per-frame `Vec<HitTestEntry>`
 //!    in reverse paint order. If the cursor lands on an entry, **arm**
-//!    that `NodeId`. No action fires yet.
+//!    that `NodeId`. Tree-backed Selects arm only their trigger or the
+//!    enabled option under the pointer. No action fires yet.
 //! 2. **Release** at `(x, y)` — hit-test again. The action fires only if
-//!    the release lands on the *same* armed node. If the release lands
+//!    the release lands on the same armed target. If the release lands
 //!    elsewhere (or on no node), the armed state clears without firing.
 //! 3. **`CursorLeft`** — cursor exited the window: clear armed state
 //!    without firing (the user moved off and the press is cancelled).
@@ -191,16 +192,51 @@ impl KeyboardActivation {
     }
 }
 use crate::theme::WgpuTheme;
-use crate::types::{rect_contains, rect_contains_rounded, Point, Rect, Size};
+use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
 use crate::walker::HitTestEntry;
 
-/// Pointer-state machine. One instance owned by `WgpuApp`; updated each
-/// frame from the winit event stream.
-///
-/// The state machine is intentionally tiny: a latched cursor (for DPI
-/// conversion + first-frame guard) and an `armed: Option<NodeId>` slot.
-/// Everything else — fire/no-fire/cancel — is derived from those two
-/// fields plus the hit-test outcome at each event.
+// A Select has one hit rect and focus stop, but multiple activation targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PressTarget {
+    Node,
+    Trigger,
+    Option(usize),
+    Inert,
+}
+
+fn select_target(props: &serde_json::Value, rect: Rect, cursor: Point) -> PressTarget {
+    use mikui_core::components::select::{self, Row};
+    if props["disabled"] == true {
+        return PressTarget::Inert;
+    }
+    let top = rect.origin.y + crate::components::select::trigger_height(props);
+    if cursor.y < top {
+        return PressTarget::Trigger;
+    }
+    let row = ((cursor.y - top) / crate::components::SELECT_OPTION_ROW_HEIGHT_PX) as usize;
+    match select::rows(props).nth(row) {
+        Some(Row::Option {
+            index,
+            disabled: false,
+            ..
+        }) if props["open"] == true => PressTarget::Option(index),
+        _ => PressTarget::Inert,
+    }
+}
+
+fn press_target(tree: Option<&AppTree>, hit: ClickHit, cursor: Point) -> PressTarget {
+    match tree
+        .and_then(|tree| tree.get(hit.node))
+        .map(|node| &node.kind)
+    {
+        Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
+            select_target(props, hit.rect, cursor)
+        }
+        _ => PressTarget::Node,
+    }
+}
+
+/// Latched cursor and press state, shared by native and canvas input.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PointerState {
     /// Most recent cursor position in *physical* pixels. `None` until the
@@ -214,11 +250,8 @@ pub struct PointerState {
     /// P2#1) — see [`PointerState::cursor_present`] for the flag that
     /// *does* track whether the cursor is actually inside the window.
     physical_pos: Option<(f64, f64)>,
-    /// Node armed by the most recent press, awaiting release. `None`
-    /// between releases, after a cancellation, and at startup. Cleared
-    /// on release (regardless of fire/no-fire), on `CursorLeft`, and on
-    /// `Escape` press.
-    armed: Option<NodeId>,
+    /// Remember inert presses for focus only. They never arm a click.
+    pressed: Option<(NodeId, PressTarget)>,
     /// Whether the cursor is currently known to be inside the window
     /// (#192, tooltip hover trigger). Set on `update_cursor`/
     /// `update_cursor_raw`; cleared by [`PointerState::on_cursor_left`].
@@ -268,7 +301,8 @@ impl PointerState {
     /// production callers should route through [`PointerState::on_press`]
     /// / [`PointerState::on_release`] / [`PointerState::cancel`].
     pub fn armed(&self) -> Option<NodeId> {
-        self.armed
+        let (node, target) = self.pressed?;
+        (target != PressTarget::Inert).then_some(node)
     }
 
     /// Node currently under the latched cursor, if any — a read-only
@@ -307,9 +341,19 @@ impl PointerState {
     /// Never fires an action: per Codex round-10 Q4, activation happens
     /// on release-inside-same-node, not on press.
     pub fn on_press(&mut self, hit_entries: &[HitTestEntry], cursor: Point) -> Option<NodeId> {
-        let hit = hit_test(hit_entries, cursor);
-        self.armed = hit.map(|h| h.node);
-        self.armed
+        self.on_press_with_tree(hit_entries, cursor, None)
+    }
+
+    /// Resolve the pressed part of a composite control in the current tree.
+    pub fn on_press_with_tree(
+        &mut self,
+        hit_entries: &[HitTestEntry],
+        cursor: Point,
+        tree: Option<&AppTree>,
+    ) -> Option<NodeId> {
+        self.pressed =
+            hit_test(hit_entries, cursor).map(|hit| (hit.node, press_target(tree, hit, cursor)));
+        self.armed()
     }
 
     /// Release handler. Hit-tests `hit_entries` at `cursor` and returns
@@ -321,13 +365,26 @@ impl PointerState {
     /// The armed slot clears unconditionally on release, win or lose,
     /// so the next event starts fresh.
     pub fn on_release(&mut self, hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit> {
-        let armed = self.armed.take();
-        let hit = hit_test(hit_entries, cursor)?;
-        if armed == Some(hit.node) {
-            Some(hit)
-        } else {
-            None
-        }
+        self.on_release_with_tree(hit_entries, cursor, None).1
+    }
+
+    /// Return the focus target and the independently eligible click. A drag
+    /// between rows stays within the Select without activating either row.
+    pub fn on_release_with_tree(
+        &mut self,
+        hit_entries: &[HitTestEntry],
+        cursor: Point,
+        tree: Option<&AppTree>,
+    ) -> (Option<NodeId>, Option<ClickHit>) {
+        let pressed = self.pressed.take();
+        let Some(hit) = hit_test(hit_entries, cursor) else {
+            return (None, None);
+        };
+        let Some((node, target)) = pressed.filter(|(node, _)| *node == hit.node) else {
+            return (None, None);
+        };
+        let matches = target != PressTarget::Inert && target == press_target(tree, hit, cursor);
+        (Some(node), matches.then_some(hit))
     }
 
     /// Clear the armed slot without firing. Call from `Escape` press
@@ -336,7 +393,7 @@ impl PointerState {
     /// does not move the mouse out of the window, so a hover query must
     /// keep reporting whatever is actually under the cursor.
     pub fn cancel(&mut self) {
-        self.armed = None;
+        self.pressed = None;
     }
 
     /// Mouse left the window entirely. Clears the armed slot (no fire —
@@ -348,7 +405,7 @@ impl PointerState {
     /// (review P2#1, gesture ownership is a separate, unaffected
     /// concern from hover).
     pub fn on_cursor_left(&mut self) {
-        self.armed = None;
+        self.pressed = None;
         self.cursor_present = false;
     }
 
@@ -573,36 +630,15 @@ pub fn dispatch_custom_click(
             let index = segment_index_at(hit_rect, cursor.x, tab_count);
             mikui_core::components::tabs::select(tree, node, index)
         }
-        // #581: `Select`'s whole-control `hit_rect` covers the trigger
-        // plus, only while open, the option list stacked below it (see
-        // `crate::components::select`'s own in-flow-not-popover module
-        // doc). A click in the trigger's own band toggles open/closed;
-        // a click below it resolves to an option row via
-        // `row_index_at` on just the list's own sub-rect, exactly
-        // `"radio_group"`'s own vertical-stack resolution above, just
-        // offset past the trigger.
         "select" => {
-            let trigger_bottom = hit_rect.origin.y + crate::components::SELECT_TRIGGER_HEIGHT_PX;
-            if cursor.y < trigger_bottom {
-                mikui_core::components::select::toggle(tree, node)
-            } else {
-                let option_count = match tree.get(node).map(|n| &n.kind) {
-                    Some(NodeKind::Custom { props, .. }) => props
-                        .get("options")
-                        .and_then(|v| v.as_array())
-                        .map(|a| a.len())
-                        .unwrap_or(0),
-                    _ => 0,
-                };
-                let list_rect = Rect::new(
-                    Point::new(hit_rect.origin.x, trigger_bottom),
-                    Size::new(
-                        hit_rect.size.width,
-                        (hit_rect.origin.y + hit_rect.size.height - trigger_bottom).max(0.0),
-                    ),
-                );
-                let index = row_index_at(list_rect, cursor.y, option_count);
-                mikui_core::components::select::select(tree, node, index)
+            use mikui_core::components::select;
+            let NodeKind::Custom { props, .. } = &tree.get(node)?.kind else {
+                return None;
+            };
+            match select_target(props, hit_rect, cursor) {
+                PressTarget::Trigger => select::toggle(tree, node),
+                PressTarget::Option(index) => select::select(tree, node, index),
+                _ => None,
             }
         }
         // #580/#598: click-to-position for a `Slider` — the only

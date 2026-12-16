@@ -811,6 +811,20 @@ impl AppTree {
         &mut self.actions
     }
 
+    /// Register a fresh local callback for the lifetime of a node. Removing
+    /// the node or an ancestor retires the callback, even if its ID was
+    /// replaced in custom props. A stale owner allocates nothing.
+    pub fn register_node_action(
+        &mut self,
+        owner: NodeId,
+        handler: impl FnMut(&mut RuntimeCtx) + 'static,
+    ) -> Option<ActionId> {
+        self.get(owner)?;
+        let action = self.actions.register_local(handler);
+        self.own_action(owner, action);
+        Some(action)
+    }
+
     /// Tie a component's private action to its node. Removing the node
     /// unregisters the action, even when the ID lives in custom JSON props.
     /// Use a separate registration for each owner.
@@ -1831,7 +1845,7 @@ impl AppTree {
 
     /// Remove `id` and every descendant, releasing each freed slot's
     /// `NodeId` index back to `alloc_node`'s `free` pool and
-    /// unregistering any [`ActionId`] a removed `Button` held. Returns the
+    /// unregistering node-owned callbacks and removed buttons’ actions. Returns the
     /// removed node (the subtree root only, not its descendants), or `None`
     /// if `id` is stale/missing **or names the root** — the root has no
     /// parent to detach from and the tree always carries exactly one, so
@@ -3078,6 +3092,37 @@ mod tests {
         );
         // root itself and its direct children list survive.
         assert!(tree.get(root).unwrap().children.is_empty());
+    }
+
+    #[test]
+    fn node_actions_follow_committed_removals_and_reject_stale_owners() {
+        let mut tree = AppTree::new();
+        let owner = tree.push_view(tree.root(), "").unwrap();
+        let action = tree
+            .register_node_action(owner, |ctx| ctx.mark_dirty())
+            .unwrap();
+
+        let (result, retired) = tree.edit_nodes(|draft| {
+            draft.remove_node(owner).unwrap();
+            Err::<(), _>("rollback")
+        });
+        assert!(result.is_err());
+        drop(retired);
+        assert!(tree.fire_action(action).is_dirty());
+
+        let (result, retired) = tree.edit_nodes(|draft| {
+            draft.remove_node(owner).unwrap();
+            Ok::<_, ()>(())
+        });
+        result.unwrap();
+        drop(retired);
+        assert!(!tree.actions().contains(action));
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(owner.index(), replacement.index());
+        assert!(tree.register_node_action(owner, |_| {}).is_none());
+        let fresh = tree.register_node_action(replacement, |_| {}).unwrap();
+        assert_eq!(fresh.index(), action.index());
+        assert!(!tree.actions().contains(action));
     }
 
     #[test]

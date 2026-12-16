@@ -16,6 +16,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--input-group` | Edit a project name or message and activate Check or Send |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
+| `--native-select` | Choose fruit and delivery options in a retained preview |
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
@@ -23,6 +24,20 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
 | `--typography` | Read the type samples, also available under **Data display → Typography** |
+
+## Native Select
+
+In the grouped catalogue, move down past **Data display → Typography** to **Fruit**.
+For the same controls in a separate preview, run
+
+```sh
+cargo run --locked -p console-showcase --bin console-showcase -- --native-select
+```
+
+Press Enter or Space to open the list. Up and Down skip group headings and
+disabled choices. Press Escape to cancel or Enter to commit. Left and Right
+cycle through enabled choices immediately. The disabled Region control is
+skipped during navigation.
 
 ## Combobox
 
@@ -66,7 +81,7 @@ prints the activated actions after restoring the terminal.
 
 ## Conversation
 
-The grouped Conversation card follows the Image examples.
+The grouped Conversation card follows Direction.
 Use Page Down to reach Route.pdf, then the arrow keys and Enter to activate
 Open or Save. Each action logs its own event. Neither accesses a file.
 Retry is disabled. At widths too small for button borders the controls
@@ -89,6 +104,7 @@ python3 -B crates/console/tests/hover_card_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/native_select_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/slider_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase

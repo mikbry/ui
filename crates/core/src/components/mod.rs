@@ -158,7 +158,7 @@ pub use progress::Progress;
 pub use radio_group::RadioGroup;
 pub use scroll_area::*;
 pub use segmented_select::*;
-pub use select::Select;
+pub use select::{Select, SelectOption};
 pub use separator::*;
 pub use skeleton::*;
 pub use slider::{

@@ -425,6 +425,7 @@ impl Mikui {
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
+                Event::Key(key) if self.handle_native_select_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -439,18 +440,8 @@ impl Mikui {
                     KeyCode::Right if self.selected_is_adjustable() => {
                         self.adjust_selected(true);
                     }
-                    KeyCode::Left | KeyCode::Up => {
-                        self.app.select_prev(self.selectables.len());
-                        // #345: arrow-key navigation moves scroll focus
-                        // along with the cursor once it lands inside a
-                        // different top-level `ScrollArea` — see this
-                        // method's own doc.
-                        self.sync_focused_scroll_area();
-                    }
-                    KeyCode::Right | KeyCode::Down => {
-                        self.app.select_next(self.selectables.len());
-                        self.sync_focused_scroll_area();
-                    }
+                    KeyCode::Left | KeyCode::Up => self.step_cursor(true),
+                    KeyCode::Right | KeyCode::Down => self.step_cursor(false),
                     KeyCode::Enter => self.handle_enter(),
                     KeyCode::Char(' ') => self.activate_selected(),
                     KeyCode::PageDown => {
@@ -713,6 +704,50 @@ impl Mikui {
         }
     }
 
+    fn selected_select(&self) -> Option<NodeId> {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::Select(select)) => Some(select.node),
+            _ => None,
+        }
+    }
+
+    // Only the cursor owner can confirm a highlight. Compare identities
+    // because a layout pass can also move a control to a different index.
+    fn close_departed_select(&mut self, previous: Option<NodeId>) -> bool {
+        let Some(node) = previous.filter(|&id| self.selected_select() != Some(id)) else {
+            return false;
+        };
+        if !matches!(self.core.tree().get(node).map(|n| &n.kind),
+            Some(NodeKind::Custom { props, .. }) if props["open"] == true)
+        {
+            return false;
+        }
+        mikui_core::components::select::close(self.core.tree_mut(), node);
+        true
+    }
+
+    fn step_cursor(&mut self, backwards: bool) {
+        let previous = self.selected_select();
+        if backwards {
+            self.app.select_prev(self.selectables.len());
+        } else {
+            self.app.select_next(self.selectables.len());
+        }
+        self.sync_focused_scroll_area();
+        if self.close_departed_select(previous) {
+            self.build_layout();
+        }
+    }
+
+    // Pointer targets are resolved against the painted layout. Move first,
+    // then collapse the old rows before projecting the new popup.
+    fn focus_control(&mut self, index: usize) {
+        let previous = self.selected_select();
+        self.app.set_selected_index(index);
+        self.sync_focused_scroll_area();
+        self.close_departed_select(previous);
+    }
+
     /// Move the console's per-area scroll focus (#345) onto whichever
     /// top-level `ScrollArea` the currently-selected control lives inside,
     /// extending the existing unified selection cursor to double as the
@@ -859,8 +894,7 @@ impl Mikui {
             Selectable::Select(select) => {
                 // Same write-back shape as `RadioGroup`/`SegmentedSelect`
                 // above — `select_next`/`select_previous` wrap and
-                // commit directly, never opening a list on this backend
-                // at all (see `ConsoleSelect`'s own doc).
+                // commit directly.
                 let node = select.node;
                 let action_id = if forward {
                     mikui_core::components::select::select_next(self.core.tree_mut(), node)
@@ -879,6 +913,47 @@ impl Mikui {
         }
 
         self.build_layout();
+    }
+
+    fn handle_native_select_key(&mut self, key: KeyEvent) -> bool {
+        let Some(Selectable::Select(select)) = self.selectables.get(self.app.selected_index())
+        else {
+            return false;
+        };
+        let node = select.node;
+        let Some(NodeKind::Custom { props, .. }) =
+            self.core.tree().get(node).map(|node| &node.kind)
+        else {
+            return false;
+        };
+        if !props["option_meta"].is_array() || select.disabled {
+            return false;
+        }
+        let open = props["open"] == true;
+        let leaving = matches!(
+            key.code,
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::PageUp | KeyCode::PageDown
+        );
+        let name = match key.code {
+            KeyCode::Enter | KeyCode::Char(' ') if key.kind == KeyEventKind::Repeat => return true,
+            KeyCode::Enter | KeyCode::Char(' ') => "Enter",
+            KeyCode::Up if open => "ArrowUp",
+            KeyCode::Down if open => "ArrowDown",
+            KeyCode::Home if open => "Home",
+            KeyCode::End if open => "End",
+            KeyCode::Esc if open => "Escape",
+            _ if open && leaving => "Escape",
+            _ => return false,
+        };
+        if let Some(action) =
+            mikui_core::components::select::key_down(self.core.tree_mut(), node, name)
+        {
+            self.core.tree_mut().fire_action(action).drain_emitted();
+        }
+        self.core.tree_mut().mark_dirty();
+        self.build_layout();
+        // Let the normal page/focus handler run after cancellation.
+        !leaving
     }
 
     fn apply_text_field_editing_key(&mut self, key: KeyEvent) {
@@ -1321,7 +1396,9 @@ impl Mikui {
     }
 
     fn build_layout_following(&mut self, resize_focus: Option<NodeId>) {
+        let previous = self.selected_select();
         self.build_layout_pass(resize_focus);
+        let select_closed = self.close_departed_select(previous);
         // #582: every `HoverCard` trigger's own `open` is derived purely
         // from selection, so it must be re-synced after *every*
         // `build_layout` call, not just a specific key handler — see
@@ -1332,7 +1409,7 @@ impl Mikui {
         // trigger in document order, so toggling it can't shift which
         // selectable index the trigger itself (or anything above it)
         // occupies.
-        if self.sync_hover_cards() {
+        if self.sync_hover_cards() || select_closed {
             self.build_layout_pass(resize_focus);
         }
         let focused = self.selected_menubar();
@@ -2785,16 +2862,8 @@ fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> StyledContent<S
     }
 }
 
-/// Decide the styled text for a `Select` row (#581) — unlike
-/// `tabs_styled_content`/`segmented_select_styled_content`'s space-
-/// joined-with-brackets convention, this shows **only** the committed
-/// option, flanked by cycle chevrons (`‹ Dark ›`), not every option on
-/// the row: a real `Select` exists precisely because its option list is
-/// often long (timezones, countries, …), where space-joining every
-/// option — fine for `Tabs`'/`SegmentedSelect`'s own handful of short
-/// labels — would overrun the terminal width. See [`ConsoleSelect`]'s
-/// own doc for why there's still no disclosure list to reveal here;
-/// Left/Right (the chevrons hint at) just cycles the shown value.
+/// Keep the trigger on one line. The chevrons indicate Left/Right cycling.
+/// An expanded Native Select paints its grouped rows below this trigger.
 fn select_styled_content(select: &ConsoleSelect, is_selected: bool) -> StyledContent<String> {
     let value = select
         .options
@@ -5043,6 +5112,57 @@ mod tests {
                 .any(|l| *l == Line::Body("password panel content".to_string())),
             "tab 1's panel must render now that it's selected"
         );
+    }
+
+    #[test]
+    fn native_select_keeps_one_cursor_and_confirms_only_enabled_options() {
+        use mikui_core::components::{Select, SelectOption};
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = Rc::clone(&seen);
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(
+                Select::native("Fruit")
+                    .placeholder("Choose")
+                    .group(
+                        "Fruit",
+                        [
+                            SelectOption::new("a", "Apple"),
+                            SelectOption::new("b", "Banana").disabled(true),
+                            SelectOption::new("c", "Cherry"),
+                        ],
+                    )
+                    .on_change(move |index| record.borrow_mut().push(index)),
+            )
+            .child(Select::native("Disabled").option("None").disabled(true));
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 1);
+        assert_eq!(app.selectables[0].label(), "Choose");
+        let press = |app: &mut Mikui, code| {
+            assert!(app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)))
+        };
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        assert!(app.layout.contains(&Line::Heading("  Fruit".into())));
+        assert!(app
+            .layout
+            .contains(&Line::Muted("    Banana (disabled)".into())));
+        assert!(app.layout.contains(&Line::Body("  > Cherry".into())));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.selectables[0].label(), "Choose");
+        assert!(seen.borrow().is_empty());
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.selectables[0].label(), "Cherry");
+        for code in [KeyCode::Tab, KeyCode::PageDown] {
+            press(&mut app, KeyCode::Enter);
+            press(&mut app, KeyCode::Home);
+            assert!(!app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)));
+            assert!(!app.layout.contains(&Line::Heading("  Fruit".into())));
+            assert_eq!(app.selectables[0].label(), "Cherry");
+        }
+        assert_eq!(*seen.borrow(), [2]);
     }
 
     #[test]

@@ -24,7 +24,7 @@ export async function checkAvatar({ evaluate, send, origin }) {
       entry.closest('.mikui-navigation-item').querySelector('button').focus();
     `);
     await key('Enter', 13);
-    for (let i = 0; i < 6; i++) await key('Tab', 9);
+    for (let i = 0; i < 9; i++) await key('Tab', 9);
     assert(await evaluate('document.activeElement === entry'));
     await key('Enter', 13);
     assert(await evaluate('location.hash === entry.hash && document.activeElement.id === "avatar-preview"'));

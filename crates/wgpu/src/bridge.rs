@@ -2442,17 +2442,19 @@ pub mod builtins {
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
-            let options: Vec<String> = props
-                .get("options")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-            let highlighted = props
-                .get("highlighted")
-                .and_then(|v| v.as_u64())
+            use mikui_core::components::select;
+            let selected = select::selected_index(props);
+            let open = props["open"] == true;
+            let rows: Vec<_> = if open {
+                select::rows(props).collect()
+            } else {
+                Vec::new()
+            };
+            let highlighted = props["highlighted"]
+                .as_u64()
                 .map(|v| v as usize)
-                .unwrap_or(selected);
+                .or(selected)
+                .unwrap_or_default();
             let disabled = props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
@@ -2476,12 +2478,8 @@ pub mod builtins {
                         .map(|v| v as f32)
                 })
                 .unwrap_or(crate::components::SELECT_WIDTH_PX);
-            let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
-            let list_height = if open {
-                options.len() as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
-            } else {
-                0.0
-            };
+            let trigger_height = crate::components::select::trigger_height(props);
+            let list_height = rows.len() as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
             let x = props
                 .get("x")
                 .and_then(|v| v.as_f64())
@@ -2508,18 +2506,17 @@ pub mod builtins {
             };
             let list_style = ctx.theme.select_list();
 
-            let trigger_label = options.get(selected).map(String::as_str).unwrap_or("");
-            let option_refs: Vec<&str> = options.iter().map(String::as_str).collect();
-            crate::components::select(
+            crate::components::select::paint(
                 ctx.scene,
                 trigger_rect,
-                trigger_label,
+                select::trigger_label(props),
                 open,
-                &option_refs,
+                &rows,
                 highlighted,
-                (!options.is_empty()).then_some(selected),
+                selected,
                 &trigger_style,
                 &list_style,
+                props["option_meta"].is_array(),
             );
 
             // #581 review round 3: same keyboard-focus ring

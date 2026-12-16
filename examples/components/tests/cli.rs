@@ -43,6 +43,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "item",
         "hover-card",
         "menubar",
+        "native-select",
         "progress",
         "typography",
         "toast",
@@ -72,6 +73,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     for (group, id) in [
         ("Actions", "menubar"),
         ("Inputs", "input-group"),
+        ("Inputs", "native-select"),
         ("Inputs", "combobox"),
         ("Inputs", "slider"),
         ("Layout", "resizable"),

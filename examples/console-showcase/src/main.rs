@@ -60,6 +60,12 @@ fn main() -> std::io::Result<()> {
             "--item" => return item::run(),
             "--avatar" => return passive::AVATAR.run(),
             "--kbd" => return passive::KBD.run(),
+            "--native-select" => {
+                return mikui_console::Mikui::new()?
+                    .child(Text::new("Native Select").variant(TextVariant::Heading2))
+                    .child(showcase_common::native_select_examples())
+                    .run_retained();
+            }
             "--navigation-menu" => return navigation_menu::run(),
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
             "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),

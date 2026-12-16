@@ -1501,18 +1501,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             // to its trigger/open-row-count, never a caller-supplied
             // explicit size), so it stays `props`-then-default only,
             // unlike `width`.
-            let option_count = props
-                .get("options")
-                .and_then(|v| v.as_array())
-                .map(|a| a.len())
-                .unwrap_or(0);
-            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-            let list_height = if open {
-                option_count as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
+            let list_height = if props["open"] == true {
+                mikui_core::components::select::rows(props).count() as f32
+                    * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
             } else {
                 0.0
             };
-            let default_height = crate::components::SELECT_TRIGGER_HEIGHT_PX + list_height;
+            let default_height = crate::components::select::trigger_height(props) + list_height;
             let width = mikui_layout::explicit_width_px(style)
                 .or_else(|| {
                     props

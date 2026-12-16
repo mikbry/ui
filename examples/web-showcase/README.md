@@ -61,6 +61,21 @@ the showcase, run the 360 × 240 Chrome check from the repository root.
 node examples/dialog-dom/check.mjs --slider
 ```
 
+## Native Select
+
+Choose **Components → Native Select** or open `/#native-select-preview` directly.
+Tab from the section heading to focus **Fruit**.
+
+The [shared Native Select recipe](../shadcn-parity/README.md#native-select)
+shows a required **Fruit** picker with two groups, a small **Delivery** picker
+and a disabled **Region** picker. The prompt has an empty value. Type
+`p` on the focused Fruit control to skip disabled Pear and select Plum.
+After building the showcase, run the trusted Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --native-select
+```
+
 ## Spinner
 
 The **Feedback** card on the main showcase page shows the default loading

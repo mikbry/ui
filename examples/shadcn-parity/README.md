@@ -120,7 +120,8 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | input-group (updated 2026-12-14) | [`InputGroup`](../../crates/core/src/components/input_group.rs) with `TextField` or `Textarea` and `Button` slots | Yes | Yes | Unverified | Yes |
 | attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
 | direction | [DirectionProvider](#direction) and scoped View | Yes | Yes | Partial | Yes |
-| chart, field, form, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
+| chart, field, form, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
+| native-select (updated after the snapshot) | [Native Select](#native-select) via `Select::native` | Yes | Yes | Partial | Yes |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
@@ -361,6 +362,39 @@ cargo test --locked -p mikui-wgpu --no-default-features --features winit,gpu-tes
 cargo build --locked -p console-showcase
 python3 crates/console/tests/slider_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --slider
+```
+
+### Native Select
+
+The [pinned recipe](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/native-select.tsx)
+uses the browser's single-selection control. The [shared example](../showcase-common/src/native_select.rs)
+uses `Select::native("Fruit")`, with `SelectOption::new(value, label)` and
+`group`. Option indices count real choices, including disabled ones.
+A prompt has no committed index. Group headings never receive focus.
+`on_change` receives the original index and `on_value_change` receives the
+form value when a different choice is committed. Existing `Select::new().option(...)`
+controls keep their index values and appearance.
+
+- In the [web showcase](../web-showcase/README.md#native-select), the browser owns
+  the popup, typeahead, validation and form submission.
+- Choose **Inputs → Native Select** in the native catalogue. Slug and bitmap
+  both draw the trigger and expand the list in the layout flow. Enter or
+  Space opens and confirms, arrows and Home/End browse, and Escape or
+  moving focus away cancels. The shared canvas painter also renders the rows.
+  Canvas keyboard scrolling and browser parity remain unverified.
+- In the Console showcase, use Up/Down to reach the trigger. Enter or Space
+  expands the terminal rows. `>` marks the highlight and `*` the committed
+  option. Escape cancels. Left/Right cycle enabled values immediately.
+  The terminal and WGPU presentations use their own rendering instead of
+  host popup chrome.
+
+```sh
+cargo run -p components -- native-select
+cargo run -p components --no-default-features -- native-select
+cargo run -p console-showcase --bin console-showcase
+cargo run -p console-showcase --bin console-showcase -- --native-select
+python3 crates/console/tests/native_select_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --native-select
 ```
 
 ### Spinner
@@ -659,11 +693,11 @@ Open **Feedback → Empty** in the native catalogue, or use
 `cargo run -p components -- empty`. The catalogue tests check both buttons
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
-Console, Tab leaves the Menubar on **Data Table**. Press Down six times
-through **Kbd**, **Item**, **Hover Card**, **Typography** and **Avatar** to reach **New project**.
-At 80×24, press Page Down
-twice from the first page to reach both actions. The Console test also checks
-both buttons at 30 columns and paging between them at 80×15.
+Console, Tab leaves the Menubar on **Data Table**. Press Down through **Kbd**,
+**Item**, **Hover Card**, **Typography**, **Avatar**, **Fruit** and **Delivery**
+to reach **New project**. The disabled **Region** and the static statuses are skipped.
+At 80×24, press Page Down twice from the first page to reach both actions.
+The Console test also checks both buttons at 30 columns and paging between them at 80×15.
 The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
 Canvas shares the underlying primitives but has no dedicated Empty input
 or visual comparison here.

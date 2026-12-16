@@ -210,12 +210,9 @@ impl Mikui {
             KeyCode::Esc => self.cancel_combobox(),
             KeyCode::Tab | KeyCode::BackTab => {
                 self.cancel_combobox();
-                if key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT) {
-                    self.app.select_prev(self.selectables.len());
-                } else {
-                    self.app.select_next(self.selectables.len());
-                }
-                self.sync_focused_scroll_area();
+                self.step_cursor(
+                    key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
+                );
             }
             KeyCode::Up => self.apply_combobox(node, Interaction::Previous),
             KeyCode::Down => self.apply_combobox(node, Interaction::Next),
@@ -334,8 +331,7 @@ impl Mikui {
                     Target::Field(_) if self.open_combobox().is_some() => self.cancel_combobox(),
                     Target::Field(index) => {
                         self.stop_editing();
-                        self.app.set_selected_index(index);
-                        self.sync_focused_scroll_area();
+                        self.focus_control(index);
                         self.activate_combobox(hit.node);
                     }
                     Target::Inert => {}

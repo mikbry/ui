@@ -55,6 +55,10 @@ pub fn run_showcase() -> Result<(), JsValue> {
         for (id, recipe) in [
             ("kbd-example", showcase_common::kbd::recipe as fn() -> _),
             ("avatar-example", showcase_common::avatar::recipe),
+            (
+                "native-select-example",
+                showcase_common::native_select_examples,
+            ),
         ] {
             if let Some(host) = mikui_web::document().get_element_by_id(id) {
                 let core = showcase_common::CoreMikui::new().child(recipe());
