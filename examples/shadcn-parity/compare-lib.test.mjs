@@ -707,14 +707,20 @@ test('checkServed compares served digests with the hashed bundle and flags files
   assert.deepEqual(r.notServed, ['c.wasm']);
 });
 
-import { KNOWN_GAPS as KG, CANDIDATE_DEPENDENT_GAPS as CDG } from './known-gaps.mjs';
+import { KNOWN_GAPS as KG, CANDIDATE_DEPENDENT_GAPS as CDG, OUTLINE_GAP_KEYS as OGK, KNOWN_GAP_VALUE_SCOPES as KGVS } from './known-gaps.mjs';
 
-test('candidate-dependent outline gaps are known, forced-colors, and tolerated when absent', () => {
-  assert.equal(CDG.length, 6);
-  for (const key of CDG) {
+test('the #1150 outline gaps are plain, value-scoped, stale-checked known gaps (not candidate-dependent)', () => {
+  assert.equal(OGK.length, 6);
+  assert.deepEqual(CDG, []);
+  for (const key of OGK) {
     assert.match(KG[key], /forced-colors/);
-    assert.deepEqual(partitionFindings([], { [key]: KG[key] }, new Set([key])).staleKeys, []);
-    assert.deepEqual(partitionFindings([], { [key]: KG[key] }, new Set()).staleKeys, [key]);
+    assert.equal(Object.hasOwn(KGVS[key], 'requiresCandidate'), false, key);
+    // Absent is stale even without a stamped candidate; the scoped value is known without one.
+    assert.deepEqual(partitionFindings([], { [key]: KG[key] }, new Set(), KGVS, {}).staleKeys, [key]);
+    const [target, property] = key.split('/');
+    const known = { target, property, combo: 'light-desktop-input', theme: 'light', mikui: KGVS[key].mikui[0], shadcn: Array.isArray(KGVS[key].shadcn) ? KGVS[key].shadcn[0] : KGVS[key].shadcn.light[0] };
+    assert.equal(partitionFindings([known], { [key]: KG[key] }, new Set(), KGVS, {}).known.length, 1, key);
+    assert.equal(partitionFindings([{ ...known, mikui: 'dashed' }], { [key]: KG[key] }, new Set(), KGVS, {}).unknown.length, 1, key);
   }
 });
 
@@ -723,7 +729,7 @@ import { CANDIDATE_PRODUCTION_TREES as CPT } from './known-gaps.mjs';
 
 test('candidate-dependent gaps are required only on a finished, checked, current stamped candidate', () => {
   const listed = Object.keys(CPT)[0];
-  const keys = [...CDG];
+  const keys = [...OGK];
   const full = (over = {}) => ({
     evidence: 'current',
     build: { sourceDigest: 's', bundleDigest: 'b' },
@@ -820,16 +826,17 @@ test('malformed font observations give a structured problem, never a throw', () 
   assert.match(checkShotReport({ viewport: 5, group: 'x', direction: null, placement: [], focus: 3, fonts: 7 }, pair).join(), /./);
 });
 
-test('the six forced-colors gaps are known only at their measured values, theme and stamped candidate', () => {
+test('the six forced-colors gaps are known only at their measured values and theme, whatever the candidate context', () => {
   const key = 'input-group-textarea-control/outlineStyle';
   const colorKey = 'input-group-textarea-control/outlineColor';
   const f = (property, mikui, shadcn, theme = 'light') => ({ target: 'input-group-textarea-control', property, mikui, shadcn, theme });
   const yes = { candidate: true };
   assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS, yes), true);
   assert.equal(inValueScope(key, f('outlineStyle', 'dashed', 'none'), VS, yes), false);
-  // Same values on an unidentified tree (no ctx or candidate false) are not blessed.
-  assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS), false);
-  assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS, { candidate: false }), false);
+  // The scope no longer depends on a stamped candidate (#1150 is the code under test): the measured values are known on any tree.
+  assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS), true);
+  assert.equal(inValueScope(key, f('outlineStyle', 'solid', 'none'), VS, { candidate: false }), true);
+  assert.equal(inValueScope(key, f('outlineStyle', 'dashed', 'none'), VS, { candidate: false }), false);
   // Theme: the light row may not accept the dark reference colour, and vice versa.
   const light = 'oklab(0.708 0 0 / 0.5)';
   const dark = 'oklab(0.556 0 0 / 0.5)';
@@ -845,13 +852,15 @@ test('the six forced-colors gaps are known only at their measured values, theme 
   const part = (findings, ctx) => partitionFindings(findings, known, new Set(), VS, ctx);
   assert.equal(part([row('light-desktop-input-group', light)], yes).known.length, 1);
   assert.equal(part([row('light-desktop-input-group', dark)], yes).unknown.length, 1);
-  assert.equal(part([row('light-desktop-input-group', light)], { candidate: false }).unknown.length, 1);
+  assert.equal(part([row('light-desktop-input-group', light)], { candidate: false }).known.length, 1);
+  assert.equal(part([row('light-desktop-input-group', dark)], { candidate: false }).unknown.length, 1);
   // Result rows agree with the CLI classification.
   const t = [{ name: 'input-group-textarea-control', component: 'input-group', mikui: '.x', shadcn: '.y' }];
   const res = (combo, a, b, scopeContext) => buildResult({ scopeContext, valueScopes: VS, knownGaps: known, reports: { [combo]: { mikui: { 'input-group-textarea-control': { outlineColor: a } }, shadcn: { 'input-group-textarea-control': { outlineColor: b } } } }, bounds: {}, targets: t, properties: ['outlineColor'], boundsFields: [], unverified: [], reference: {}, command: 'c' }).results[0];
   assert.equal(res('light-desktop-button', clear, light, yes).known, true);
   assert.equal(res('light-desktop-button', clear, dark, yes).known, false);
-  assert.equal(res('light-desktop-button', clear, light, { candidate: false }).known, false);
+  assert.equal(res('light-desktop-button', clear, light, { candidate: false }).known, true);
+  assert.equal(res('light-desktop-button', clear, dark, { candidate: false }).known, false);
   assert.equal(partitionFindings([], known, new Set(), VS, yes).staleKeys.length, 1);
 });
 

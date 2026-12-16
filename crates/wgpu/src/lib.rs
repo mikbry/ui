@@ -160,7 +160,8 @@ pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererR
 pub use high_level::Mikui;
 pub use pointer::{
     cursor_for_hit, dispatch_custom_click, hit_test, text_field_caret_hit,
-    text_field_word_click_hit, textarea_caret_hit, ClickHit, PointerCursor, PointerState,
+    text_field_word_click_hit, textarea_caret_hit, textarea_caret_hit_for_viewport, ClickHit,
+    PointerCursor, PointerState,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::capture::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};

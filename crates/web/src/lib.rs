@@ -284,6 +284,27 @@ mod tests {
     // entirely. Separate from the lockstep test above so a regression here
     // fails with an accessibility-specific message, not a generic "shape
     // changed" one.
+    // A `.dark` host that defines no `--destructive` must still get a
+    // visible keyboard ring on an invalid Input Group: an undefined token in
+    // `--group-ring` would otherwise invalidate the focused `box-shadow`.
+    #[test]
+    fn dark_invalid_input_group_ring_survives_an_undefined_destructive_token() {
+        let selector = ":where(.dark .input-group:has([aria-invalid=\"true\"]))";
+        let start = DEFAULT_COMPONENT_CSS
+            .find(selector)
+            .expect("dark invalid Input Group rule");
+        let rule = &DEFAULT_COMPONENT_CSS[start..];
+        let rule = &rule[..rule.find('}').expect("rule end")];
+        assert!(
+            rule.contains("var(--destructive, oklch("),
+            "dark invalid ring needs a destructive fallback: {rule}"
+        );
+        let focus = DEFAULT_COMPONENT_CSS
+            .find(":where(.input-group:has([data-slot=\"input-group-control\"]:focus-visible))")
+            .expect("focus rule");
+        assert!(DEFAULT_COMPONENT_CSS[focus..].contains("box-shadow: 0 0 0 3px var(--group-ring)"));
+    }
+
     #[test]
     fn focus_visible_rules_keep_a_real_outline_for_forced_colors_mode() {
         assert!(

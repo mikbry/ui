@@ -107,6 +107,8 @@
 //!   flow entirely, along with everything under it — this crate has no
 //!   registry to recurse into an opaque extension node's children safely.
 
+mod input_group;
+
 use std::collections::{HashMap, HashSet};
 
 use mikui_runtime::conversation::{
@@ -1097,7 +1099,7 @@ fn min_content_width(
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
-    if node.class.conversation().is_some() {
+    if input_group::row(node) || node.class.conversation().is_some() {
         return 0.0;
     }
     if matches!(&node.kind, NodeKind::View(p) if p.aspect_ratio.is_some()) {
@@ -1525,6 +1527,9 @@ fn layout_container(
     }
     let inner_width = (box_width - horizontal_padding).max(0.0);
 
+    if input_group::row(node) {
+        return input_group::layout(tree, measure, viewport_width, node, box_width);
+    }
     // Ratio frames reserve space from their final, constrained width, never
     // their children's natural height or a parent's cross-axis stretch.
     let ratio_height = match &node.kind {

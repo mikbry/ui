@@ -2908,4 +2908,258 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn input_group_row_gives_the_editor_the_remaining_width_and_keeps_actions_inside() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let prefix = tree
+            .push_text(row, "https://", TextVariant::Body, "text-sm")
+            .unwrap();
+        let field = tree
+            .push_text_field(row, "", "domain", "", false, false, None)
+            .unwrap();
+        let action = tree
+            .push_button(row, "Go", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        for width in [300.0_f32, 120.0] {
+            let result = compute_layout(&tree, Size::new(width, 200.0), &FakeMeasure::new());
+            let (prefix, field, action) = (
+                result.get(prefix).unwrap(),
+                result.get(field).unwrap(),
+                result.get(action).unwrap(),
+            );
+            // Add-on text edge 13px (12px pad + 1px border), action edge 5.8px.
+            let used = prefix.size.width + action.size.width;
+            assert!((field.size.width - (width - used - 13.0 - 5.8)).abs() < 0.01);
+            assert!(action.origin.x + action.size.width <= width - 5.8 + 0.01);
+            assert!(prefix.origin.x + prefix.size.width <= field.origin.x + 0.01);
+            assert!(field.origin.x + field.size.width <= action.origin.x + 0.01);
+            assert_eq!(field.size.height, 36.0);
+            assert_eq!(action.size.height, 24.0);
+            assert!((action.origin.y + 12.0 - (field.origin.y + 18.0)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn input_group_block_rows_pad_toward_the_editor() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let start = tree
+            .push_view(group, "input-group-start flex items-center gap-2")
+            .unwrap();
+        tree.push_text(start, "Title", TextVariant::Body, "text-sm")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        tree.push_text_field(row, "", "Name", "", false, false, None)
+            .unwrap();
+        let end = tree
+            .push_view(group, "input-group-end flex items-center gap-2")
+            .unwrap();
+        tree.push_text(end, "Footer", TextVariant::Body, "text-sm")
+            .unwrap();
+        let result = compute_layout(&tree, Size::new(240.0, 300.0), &FakeMeasure::new());
+        // 20px line plus 13px outer and 6px inner padding on each block row.
+        assert_eq!(result.get(start).unwrap().size.height, 39.0);
+        assert_eq!(result.get(end).unwrap().size.height, 39.0);
+        assert_eq!(result.get(row).unwrap().size.height, 36.0);
+        assert_eq!(result.get(group).unwrap().size.height, 39.0 + 36.0 + 39.0);
+    }
+
+    #[test]
+    fn input_group_text_addon_runs_into_its_action_with_twelve_pixels() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        tree.push_text_field(row, "", "domain", "", false, false, None)
+            .unwrap();
+        let text = tree
+            .push_text(row, ".dev", TextVariant::Body, "text-sm")
+            .unwrap();
+        let action = tree
+            .push_button(row, "Check", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        let result = compute_layout(&tree, Size::new(300.0, 200.0), &FakeMeasure::new());
+        let (text, action) = (result.get(text).unwrap(), result.get(action).unwrap());
+        assert!((action.origin.x - (text.origin.x + text.size.width + 12.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn input_group_block_row_wraps_a_wide_label_and_action_inside_the_group() {
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let end = tree
+            .push_view(group, "input-group-end flex items-center gap-2")
+            .unwrap();
+        let label = tree
+            .push_text(
+                end,
+                "A footer label that is far too long",
+                TextVariant::Body,
+                "text-sm",
+            )
+            .unwrap();
+        let send = tree
+            .push_button(end, "Send", ButtonVariant::Ghost, "", None)
+            .unwrap();
+        // Wide: label and action share one line.
+        let wide = compute_layout(&tree, Size::new(600.0, 300.0), &FakeMeasure::new());
+        let (l, a) = (wide.get(label).unwrap(), wide.get(send).unwrap());
+        assert!(
+            a.origin.x >= l.origin.x + l.size.width,
+            "side by side when it fits"
+        );
+        assert!((a.origin.y + a.size.height / 2.0 - l.origin.y - l.size.height / 2.0).abs() < 0.01);
+        // Narrow: the action drops under the label and stays inside the group.
+        let narrow = compute_layout(&tree, Size::new(240.0, 300.0), &FakeMeasure::new());
+        let (label, send) = (narrow.get(label).unwrap(), narrow.get(send).unwrap());
+        assert!(
+            send.origin.y >= label.bottom(),
+            "action wrapped below the label"
+        );
+        assert!(
+            send.origin.x + send.size.width <= 240.0 - 13.0 + 0.01,
+            "action inside the right padding"
+        );
+        assert!(
+            send.origin.x >= 13.0 - 0.01,
+            "action inside the left padding"
+        );
+        assert!(
+            narrow.get(end).unwrap().size.height > 39.0,
+            "row grew to hold both lines"
+        );
+    }
+
+    #[test]
+    fn input_group_block_action_longer_than_the_line_stays_inside_in_both_directions() {
+        for rtl in [false, true] {
+            let mut tree = AppTree::new();
+            let group = tree
+                .push_view(tree.root(), "input-group flex flex-col")
+                .unwrap();
+            if rtl {
+                tree.set_direction(group, Some(mikui_runtime::Direction::Rtl));
+            }
+            let end = tree
+                .push_view(group, "input-group-end flex items-center gap-2")
+                .unwrap();
+            let send = tree
+                .push_button(
+                    end,
+                    "An action label that is much longer than the whole group is wide",
+                    ButtonVariant::Ghost,
+                    "",
+                    None,
+                )
+                .unwrap();
+            let result = compute_layout(&tree, Size::new(160.0, 300.0), &FakeMeasure::new());
+            let (row, action) = (result.get(end).unwrap(), result.get(send).unwrap());
+            assert_eq!(result.is_rtl(end), rtl);
+            assert!(
+                action.origin.x >= row.origin.x + 13.0 - 0.01,
+                "rtl={rtl}: action starts inside the left padding"
+            );
+            assert!(
+                action.origin.x + action.size.width <= row.origin.x + row.size.width - 13.0 + 0.01,
+                "rtl={rtl}: action ends inside the right padding ({action:?} in {row:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn input_group_textarea_keeps_its_configured_rows_and_explicit_height() {
+        use mikui_runtime::NodeKind;
+        let mut tree = AppTree::new();
+        let group = tree
+            .push_view(tree.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = tree
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        // Same node shape the Textarea lowering produces: a custom leaf.
+        let area = tree
+            .push_custom(
+                row,
+                "textarea",
+                serde_json::json!({"value": "", "rows": 8}),
+                "",
+            )
+            .unwrap();
+        let measure = FakeMeasure::new();
+        let tall = compute_layout(&tree, Size::new(1024.0, 600.0), &measure);
+        assert_eq!(tall.get(area).unwrap().size.height, 8.0 * 20.0 + 24.0);
+        // Growing the value must not grow the group.
+        if let Some(node) = tree.get_mut(area) {
+            if let NodeKind::Custom { props, .. } = &mut node.kind {
+                props["value"] = serde_json::json!("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12");
+            }
+        }
+        let grown = compute_layout(&tree, Size::new(1024.0, 600.0), &measure);
+        assert_eq!(grown.get(area).unwrap().size.height, 8.0 * 20.0 + 24.0);
+        // Below md the 24px lines apply.
+        let phone = compute_layout(&tree, Size::new(390.0, 600.0), &measure);
+        assert_eq!(phone.get(area).unwrap().size.height, 8.0 * 24.0 + 24.0);
+
+        // A `height` prop beats `rows`; a class height beats the prop.
+        if let Some(node) = tree.get_mut(area) {
+            if let NodeKind::Custom { props, .. } = &mut node.kind {
+                props["height"] = serde_json::json!(100.0);
+            }
+        }
+        let prop = compute_layout(&tree, Size::new(1024.0, 600.0), &measure);
+        assert_eq!(prop.get(area).unwrap().size.height, 100.0);
+        let mut classed = AppTree::new();
+        let group = classed
+            .push_view(classed.root(), "input-group flex flex-col")
+            .unwrap();
+        let row = classed
+            .push_view(group, "input-group-row flex items-center")
+            .unwrap();
+        let tall = classed
+            .push_custom(
+                row,
+                "textarea",
+                serde_json::json!({"value": "", "rows": 8, "height": 100.0}),
+                "h-32",
+            )
+            .unwrap();
+        let explicit = compute_layout(&classed, Size::new(1024.0, 600.0), &measure);
+        assert_eq!(explicit.get(tall).unwrap().size.height, 128.0);
+
+        // Configured rows are always fully visible after the 12px paddings,
+        // at both line heights, with the recipe's 64px floor underneath.
+        for (rows, desktop, phone) in [(3, 84.0, 96.0), (2, 64.0, 72.0), (4, 104.0, 120.0)] {
+            let mut t = AppTree::new();
+            let g = t.push_view(t.root(), "input-group flex flex-col").unwrap();
+            let r = t.push_view(g, "input-group-row flex items-center").unwrap();
+            let a = t
+                .push_custom(
+                    r,
+                    "textarea",
+                    serde_json::json!({"value": "", "rows": rows}),
+                    "",
+                )
+                .unwrap();
+            let d = compute_layout(&t, Size::new(1024.0, 600.0), &measure);
+            let p = compute_layout(&t, Size::new(390.0, 600.0), &measure);
+            assert_eq!(d.get(a).unwrap().size.height, desktop, "rows={rows}");
+            assert_eq!(p.get(a).unwrap().size.height, phone, "rows={rows} phone");
+        }
+    }
 }

@@ -47,6 +47,9 @@ use super::label;
 pub const DEFAULT_WIDTH_PX: f32 = 240.0;
 
 fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
+    if style.stroke_width == 0.0 && style.fill.a == 0.0 {
+        return;
+    }
     scene.quad(Quad {
         rect,
         fill: style.fill,
