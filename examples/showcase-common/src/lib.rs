@@ -14,6 +14,7 @@ mod input_group;
 pub use input_group::input_groups;
 pub mod item;
 pub mod kbd;
+pub mod toggles;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod native_select;

@@ -98,7 +98,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | badge | `Badge` | Yes | Yes | Yes | Yes |
 | [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
 | switch | `Toggle` | Partial | Yes | Partial | Yes |
-| toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
+| toggle, toggle-group | [`Toggle::pressed`, `ToggleGroup`](#toggle-and-toggle-group) | Yes | Yes | Partial | Yes |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
 | spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
@@ -250,11 +250,11 @@ Qualifications and evidence:
   [#662](https://github.com/mikbry/ui/pull/662) and
   [#672](https://github.com/mikbry/ui/pull/672) are merged and present here;
   the old tracker rows saying these components are absent are obsolete.
-- **Form controls:** `Toggle` supplies checked/disabled switch behavior;
-  `SegmentedSelect` supplies single selection, not the full Toggle Group
-  multiple-selection API. Native Slider supports pointer and keyboard input.
-  Canvas Slider still has pointer handling only. Toggle and SegmentedSelect
-  coverage is tracked separately.
+- **Form controls:** `Toggle::checked` supplies checked/disabled switch behavior.
+  The historical comparison fixture still uses that switch and the required
+  single selection in `SegmentedSelect`. The interactive catalogue exercises
+  the separate pressed button and group recipes below. Native Slider supports
+  pointer and keyboard input. Canvas Slider still has pointer handling only.
   DOM Select uses a native `<select>`, rather
   than reproducing a Radix popup. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
@@ -395,6 +395,43 @@ cargo run -p console-showcase --bin console-showcase
 cargo run -p console-showcase --bin console-showcase -- --native-select
 python3 crates/console/tests/native_select_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --native-select
+```
+
+### Toggle and Toggle Group
+
+The pinned [Toggle](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle.tsx)
+and [Toggle Group](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle-group.tsx)
+share a pressed button recipe. The [single](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-single.tsx)
+and [multiple](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-demo.tsx)
+examples use accessible names for short legends. The [shared Mikui previews](../showcase-common/src/toggles.rs)
+use text legends for both font paths and full names in the terminal.
+
+- `Toggle::new().label("Bold").pressed(false)` creates a named button.
+  The default and `.checked(...)` retain the existing switch schema.
+- `ToggleGroup::single("Alignment")` allows zero or one checked item.
+  `ToggleGroup::multiple("Formatting")` allows independent pressed items.
+  Append `ToggleGroupItem::new("B").aria_label("Bold")` with `.item(...)`.
+  A group's `.on_change(...)` receives the activated index and new boolean
+  once. A disabled item or group rejects activation.
+- DOM uses a named group with radio buttons and `aria-checked` in single
+  mode. Standalone and multiple buttons expose `aria-pressed`. DOM and
+  native WGPU have one Tab stop per group. Arrows wrap past disabled
+  items, Home and End focus the first and last enabled items, and Enter
+  or Space commits. Console keeps Up and Down for row navigation and
+  uses Left, Right, Home and End within the group.
+- Open **Actions** in the native catalogue and Console, or **Components**
+  on the web. The native showcase also includes both previews below
+  Progress. The opt-in canvas has no dedicated interaction coverage here.
+  This entry tracks functionality, with no pixel comparison for these previews.
+
+```sh
+cargo run --locked -p components -- toggle
+cargo run --locked -p components --no-default-features -- toggle-group
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle-group
+python3 crates/console/tests/toggles_pty.py target/debug/console-showcase
+# After building examples/web-showcase
+node examples/dialog-dom/check.mjs --toggles
 ```
 
 ### Spinner
@@ -694,8 +731,9 @@ Open **Feedback → Empty** in the native catalogue, or use
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
 Console, Tab leaves the Menubar on **Data Table**. Press Down through **Kbd**,
-**Item**, **Hover Card**, **Typography**, **Avatar**, **Fruit** and **Delivery**
-to reach **New project**. The disabled **Region** and the static statuses are skipped.
+**Item**, **Hover Card**, **Typography**, **Avatar**, **Fruit**, **Delivery**,
+**Toggle** and **Toggle Group** to reach **New project**. The disabled **Region**
+and the static statuses are skipped.
 At 80×24, press Page Down twice from the first page to reach both actions.
 The Console test also checks both buttons at 30 columns and paging between them at 80×15.
 The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.

@@ -8,11 +8,11 @@ from menubar_pty import click, step
 
 def grouped_native_select(session):
     session.expect("GitHub")
-    session.resize(100, 45, "[File]", "Native Select", "Choose a fruit", "Europe (disabled)")
+    session.resize(100, 49, "[File]", "Native Select", "Choose a fruit", "Europe (disabled)")
 
     step(session, b"\x1b[B", "[> File]")
-    # Tab leaves the Menubar on Data Table. Move past Kbd, Item, Hover Card, Typography and Avatar to Fruit.
-    open_fruit = b"\t" + b"\x1b[B" * 6 + b"\r"
+    # Tab leaves the Menubar on Data Table. Move past Kbd, Item, Hover Card, Typography, Avatar and both Toggle previews to Fruit.
+    open_fruit = b"\t" + b"\x1b[B" * 8 + b"\r"
     step(session, open_fruit, "Orchard", "Pear (disabled)", "> Apple", "Citrus")
     step(session, b"\x1b[B", "> Plum", "Choose a fruit")
     step(session, click(session, "File"), "[v File]", "> New", "Choose a fruit", absent=("Orchard", "Plum"))
@@ -24,10 +24,10 @@ def grouped_native_select(session):
 def narrow_grouped_native_select(session):
     session.expect("GitHub")
     session.resize(40, 24, "[ Data Table ]", "[ Kbd ]")
-    step(session, b"\x1b[6~", "[ Item ]", "[ Typography ]", "Native Select", "Choose a fruit", "Europe (disabled)")
+    step(session, b"\x1b[6~", "[ Item ]", "[ Typography ]", "Native Select", "Choose a fruit", "Region")
     step(session, b"\r", "Project files", "> [Open]", "No actions yet")
     step(session, b"\x1b", "[ Item ]", "Choose a fruit", absent=("Project files",))
-    step(session, b"\x1b[B" * 4 + b"\r", "Orchard", "Pear (disabled)", "> Apple", "Citrus")
+    step(session, b"\x1b[B" * 6 + b"\r", "Orchard", "Pear (disabled)", "> Apple")  # Citrus is below this 24-row page.
     exercise(session)
 
 

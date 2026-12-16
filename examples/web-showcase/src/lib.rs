@@ -55,6 +55,8 @@ pub fn run_showcase() -> Result<(), JsValue> {
         for (id, recipe) in [
             ("kbd-example", showcase_common::kbd::recipe as fn() -> _),
             ("avatar-example", showcase_common::avatar::recipe),
+            ("toggle-example", showcase_common::toggles::toggle),
+            ("toggle-group-example", showcase_common::toggles::group),
             (
                 "native-select-example",
                 showcase_common::native_select_examples,

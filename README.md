@@ -367,6 +367,8 @@ Experience Mik/ui across different platforms and languages:
 ```bash
 cargo run -p components -- button
 cargo run -p components -- button-group
+cargo run -p components -- toggle
+cargo run -p components -- toggle-group
 cargo run -p components -- menubar
 cargo run -p components -- native-select
 cargo run -p components -- input-group
@@ -432,8 +434,8 @@ Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/
 [**Item**](examples/shadcn-parity/README.md#item-recipe), [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe) or
 [**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter. In Hover Card, Up, Down and Tab switch profiles.
 Press Esc to return to the showcase. Each preview also has a shortcut.
-Move down past Typography to try
-[**Native Select**](examples/console-showcase/README.md#native-select).
+Under **Actions**, choose **Toggle** or **Toggle Group**. Move down past
+Typography to try [**Native Select**](examples/console-showcase/README.md#native-select).
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
 labels. Use `--spinner` to view them on their own.
 Page down to **Inputs → Slider** or open `--slider` directly.
@@ -449,6 +451,8 @@ cargo run -p console-showcase --bin console-showcase -- --item
 cargo run -p console-showcase --bin console-showcase -- --hover-card
 cargo run -p console-showcase --bin console-showcase -- --native-select
 cargo run -p console-showcase --bin console-showcase -- --typography
+cargo run -p console-showcase --bin console-showcase -- --toggle
+cargo run -p console-showcase --bin console-showcase -- --toggle-group
 cargo run -p console-showcase --bin console-showcase -- --spinner
 cargo run -p console-showcase --bin console-showcase -- --direction
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
@@ -456,9 +460,9 @@ cargo run -p console-showcase --bin console-showcase -- --direction
 
 **Web Showcase** - WebAssembly in browser
 
-The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item, Native Select,
-[Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group and Typography
-under **Components**.
+The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item, Toggle, Toggle Group,
+Native Select, [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group and
+Typography under **Components**.
 
 ```bash
 cd examples/web-showcase

@@ -80,6 +80,7 @@ mod collection;
 mod counter_chip;
 mod dialog;
 pub(crate) mod kbd;
+pub(crate) mod toggle_group;
 pub(crate) use dialog::backdrop as dialog_backdrop;
 mod dot;
 mod image;

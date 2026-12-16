@@ -70,8 +70,16 @@ static GROUPS: &[Group] = &[
         entries: &[
             recipe!("button", "Button", buttons),
             recipe!("button-group", "Button Group", button_groups),
-            recipe!("toggle", "Toggle", toggles),
-            recipe!("toggle-group", "Toggle Group", toggle_groups),
+            Entry {
+                id: "toggle",
+                label: "Toggle",
+                preview: Preview::Recipe(showcase_common::toggles::toggle),
+            },
+            Entry {
+                id: "toggle-group",
+                label: "Toggle Group",
+                preview: Preview::Recipe(showcase_common::toggles::group),
+            },
             Entry {
                 id: "menubar",
                 label: "Menubar",
@@ -789,6 +797,47 @@ mod tests {
         assert!(core.borrow().tree().get(editor).is_none());
         assert_ne!(app.focused_node(), Some(editor));
         assert!(!app.hit_test_entries().iter().any(|hit| hit.node == editor));
+    }
+
+    #[test]
+    fn toggle_previews_fit_below_and_beside_the_menu() {
+        use mikui_runtime::{access_semantics, AccessRole};
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        for (route, count) in [("toggle", 2), ("toggle-group", 6)] {
+            catalogue.select(&mut app, find(route).unwrap()).unwrap();
+            for (width, left, top) in [(360, 0.0, 128.0), (1024, 224.0, 0.0)] {
+                app.set_surface_size(width, 480, 1.0);
+                assert!(app.update_frame());
+                let core = app.core().unwrap().borrow();
+                let hits = app
+                    .hit_test_entries()
+                    .iter()
+                    .filter(|hit| {
+                        let info = access_semantics(core.tree().get(hit.node).unwrap());
+                        if !matches!(
+                            info.role,
+                            AccessRole::ToggleButton(_) | AccessRole::Radio(_)
+                        ) {
+                            return false;
+                        }
+                        assert!(info.name.is_some());
+                        assert_eq!(hit.disabled, info.disabled);
+                        assert!(
+                            hit.rect.origin.x >= left
+                                && hit.rect.origin.y >= top
+                                && hit.rect.width_end() <= width as f32
+                                && hit.rect.height_end() <= 480.0,
+                            "{:?}",
+                            hit.rect
+                        );
+                        true
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(hits.len(), count);
+                assert_eq!(hits.iter().filter(|hit| hit.disabled).count(), 1);
+            }
+        }
     }
 
     #[test]

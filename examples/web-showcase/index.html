@@ -8,7 +8,7 @@
     <link href="./themes.css" rel="stylesheet">
     <style>
         /* An in-flight smooth fragment scroll can overshoot the post-mount alignment. */
-        html:has(#kbd-preview:target, #typography-preview:target, #slider-preview:target) { scroll-behavior: auto; }
+        html:has(#kbd-preview:target, #typography-preview:target, #slider-preview:target, #toggle-preview:target, #toggle-group-preview:target) { scroll-behavior: auto; }
         #toast-preview, #resizable-preview { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }
         #toast-preview summary, #resizable-preview summary { cursor: pointer; font-size: 1.25rem; font-weight: 600; }
         #toast-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
@@ -104,6 +104,14 @@
         <div id="slider-example" class="my-4"></div>
     </section>
     <div id="app"></div>
+    <section id="toggle-preview" class="mx-auto my-8 max-w-5xl scroll-mt-4 px-4" aria-labelledby="toggle-title" tabindex="-1">
+        <h2 id="toggle-title" class="text-xl font-semibold">Toggle</h2>
+        <div id="toggle-example" class="my-4"></div>
+    </section>
+    <section id="toggle-group-preview" class="mx-auto my-8 max-w-5xl scroll-mt-4 px-4" aria-labelledby="toggle-group-title" tabindex="-1">
+        <h2 id="toggle-group-title" class="text-xl font-semibold">Toggle Group</h2>
+        <div id="toggle-group-example" class="my-4"></div>
+    </section>
     <details id="toast-preview" open>
         <summary>Toast notifications</summary>
         <p>Show up to three notifications at once. Changing corners or closing this group clears the stack.</p>
@@ -140,7 +148,7 @@
                 document.getElementById('project-name')?.focus();
             }
             // WASM adds content above these recipes after the initial fragment scroll.
-            document.querySelector('#kbd-preview:target, #typography-preview:target, #slider-preview:target')
+            document.querySelector('#kbd-preview:target, #typography-preview:target, #slider-preview:target, #toggle-preview:target, #toggle-group-preview:target')
                 ?.scrollIntoView({ behavior: 'instant' });
             const preview = document.getElementById('resizable-preview');
             const update = () => set_resizable_preview_visible(preview.open);

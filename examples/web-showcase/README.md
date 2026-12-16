@@ -76,6 +76,20 @@ After building the showcase, run the trusted Chrome check from the repository ro
 node examples/dialog-dom/check.mjs --native-select
 ```
 
+## Toggle and Toggle Group
+
+Choose **Components → Toggle** or **Components → Toggle Group**. The direct
+links are `#toggle-preview` and `#toggle-group-preview`. Use Tab to move
+between groups and arrow keys or Home/End to move within a group.
+Space or Enter changes the focused button. Pressing the selected alignment
+again clears it. Formatting buttons can be combined.
+
+After building the showcase, run the trusted Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --toggles
+```
+
 ## Spinner
 
 The **Feedback** card on the main showcase page shows the default loading

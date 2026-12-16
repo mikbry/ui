@@ -55,6 +55,7 @@ pub struct KeyboardActivation {
 enum ActivationKind {
     Button,
     Toggle,
+    ToggleButton,
     MenuList,
     NavigationControl,
 }
@@ -81,6 +82,9 @@ impl KeyboardActivation {
                 let node = tree.get(id)?;
                 if crate::components::navigation_menu::retained::enabled(node) {
                     return Some(ActivationKind::NavigationControl);
+                }
+                if mikui_core::components::toggle_group::enabled(tree, id) {
+                    return Some(ActivationKind::ToggleButton);
                 }
                 return match &node.kind {
                     NodeKind::Button(b) if !b.disabled && b.on_press.is_some() => {
@@ -176,6 +180,9 @@ impl KeyboardActivation {
         }
         Some(match self.kind {
             ActivationKind::NavigationControl => None,
+            ActivationKind::ToggleButton => {
+                return mikui_core::components::toggle_group::activate(tree, id)
+            }
             ActivationKind::Toggle => mikui_core::components::toggle::activate(tree, id),
             ActivationKind::MenuList => {
                 return mikui_core::components::menu_list::activate(
@@ -508,6 +515,7 @@ fn is_dynamically_activated_custom(type_name: &str) -> bool {
     matches!(
         type_name,
         "toggle"
+            | "toggle_button"
             | "menu_list"
             | "checkbox"
             | "segmented_select"
@@ -588,6 +596,7 @@ pub fn dispatch_custom_click(
             let index = row_index_at(hit_rect, cursor.y, count);
             return Some(mikui_core::components::menu_list::activate(tree, node, index).flatten());
         }
+        "toggle_button" => return mikui_core::components::toggle_group::activate(tree, node),
         "toggle" => mikui_core::components::toggle::activate(tree, node),
         "checkbox" => mikui_core::components::checkbox::activate(tree, node),
         "segmented_select" => {
