@@ -497,6 +497,11 @@ jobs:
       - name: Run retained accessibility tests without a display
         if: runner.os == 'Linux' && matrix.leg.name == 'mikui-wgpu-compile'
         run: |
+          # The production translation unit alone, with build.rs flags: the tests
+          # define _GNU_SOURCE and would mask a missing feature macro.
+          cc -std=c11 -Wall -Wextra -Wno-unused-parameter -Werror -fPIC \
+            -fvisibility=hidden -c crates/wgpu/src/app/linux_accessibility/bridge.c \
+            $(pkg-config --cflags gio-2.0 atspi-2) -o "$RUNNER_TEMP/bridge.o"
           cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter \
             crates/wgpu/src/app/linux_accessibility/bridge_tests.c \
             $(pkg-config --cflags gio-2.0 atspi-2) $(pkg-config --libs gio-2.0) \

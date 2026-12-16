@@ -24,6 +24,7 @@ unsafe extern "C" {
         press: c_int,
         focused: c_int,
         live: c_int,
+        active: c_int,
     );
     fn mikui_atspi_commit(bus: *mut c_void);
 }
@@ -70,6 +71,7 @@ impl Bus {
                     node.press.into(),
                     node.focused.into(),
                     node.live.into(),
+                    node.active.into(),
                 );
             }
             mikui_atspi_commit(bus);
