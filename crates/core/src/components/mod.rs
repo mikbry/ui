@@ -48,6 +48,7 @@ pub mod breadcrumb;
 pub mod button;
 pub mod button_group;
 pub mod card;
+pub mod chart;
 pub mod checkbox;
 pub mod collapsible;
 pub mod combobox;
@@ -68,6 +69,7 @@ pub mod label;
 pub mod menu_list;
 pub mod menubar;
 pub mod pagination;
+pub mod popover;
 pub mod progress;
 pub mod radio_group;
 pub mod scroll_area;
@@ -84,6 +86,7 @@ pub mod text_field;
 pub mod textarea;
 pub mod toast;
 pub mod toggle;
+pub mod toggle_group;
 pub mod tooltip;
 pub mod view;
 
@@ -114,6 +117,7 @@ pub use direction::DirectionProvider;
 // `components::tabs::select`, `components::select::open`, …), never the
 // flat `components::` glob, so only each builder type itself needs
 // re-exporting here.
+pub use chart::Chart;
 pub use checkbox::Checkbox;
 pub use collapsible::*;
 pub use combobox::Combobox;
@@ -156,14 +160,18 @@ pub use label::*;
 pub use menu_list::*;
 pub use menubar::{Menubar, MenubarMenu, MenubarSelection};
 pub use pagination::*;
+pub use popover::Popover;
 pub use progress::Progress;
 pub use radio_group::RadioGroup;
 pub use scroll_area::*;
 pub use segmented_select::*;
-pub use select::Select;
+pub use select::{Select, SelectOption};
 pub use separator::*;
 pub use skeleton::*;
-pub use slider::*;
+pub use slider::{
+    decrement, increment, jump_to_max, jump_to_min, page_decrement, page_increment, set_fraction,
+    set_value, Slider,
+};
 pub use spinner::Spinner;
 pub use table::*;
 pub use tabs::Tabs;
@@ -172,6 +180,7 @@ pub use text_field::*;
 pub use textarea::*;
 pub use toast::{ToastPlacement, ToastViewport};
 pub use toggle::Toggle;
+pub use toggle_group::{ToggleGroup, ToggleGroupItem};
 pub use tooltip::Tooltip;
 pub use view::*;
 
@@ -280,12 +289,15 @@ impl LoweringRegistry {
         reg.register::<Image>();
         reg.register::<MenuList>();
         reg.register::<Menubar>();
+        reg.register::<Popover>();
         reg.register::<Badge>();
         reg.register::<Kbd>();
         reg.register::<KbdGroup>();
         reg.register::<Toggle>();
+        reg.register::<ToggleGroup>();
         reg.register::<Tooltip>();
         reg.register::<ToastViewport>();
+        reg.register::<Chart>();
         reg.register::<Checkbox>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();

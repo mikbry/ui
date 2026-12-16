@@ -72,7 +72,12 @@ def check(binary, *args):
 def overlays(binary, *args):
     s = Session(binary, "--combobox", "--overlays", *args)
     try:
-        s.expect("Framework [Search frameworks]", "[File]")
+        s.expect("Framework [Search frameworks]", "[File]", "Open popover")
+        s.resize(80, 24, "Open popover")
+        step(s, click(s, "Open popover"), "Dimensions", "100%", "Framework")
+        # An exposed field cannot steal the panel's dismissal gesture.
+        step(s, click(s, "Framework"), "Open popover", absent=("Dimensions", "Esc: Cancel"))
+        s.resize(80, 12, "Framework", "[File]")
         # An exposed field takes focus from an open bar. Its third result
         # covers the trigger, so the press must never fall through to File.
         step(s, click(s, "File"), "[v File]", "> Notify")

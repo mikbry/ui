@@ -35,17 +35,24 @@ def edit_profile(session, *, grouped):
     step(session, RIGHT + DOWN + RIGHT + DOWN + b" ", "French", "[Private]", "[x]")
     step(session, PAGE_UP, "Display name", "[Sam]")
     if grouped:
-        step(session, PAGE_UP, "Data display", "[ Kbd ]")
-    session.resize(90, 60, "[Sam]", "| hi", "| x", "French", "[Private]", "[x]")
+        step(session, PAGE_UP, "Native Select", "Region")
+    # The grouped page keeps the earlier cards above Display name.
+    session.resize(90, 60, *(() if grouped else ("[Sam]",)), "| hi", "| x", "French", "[Private]", "[x]")
     session.finish(focus_reporting=False)
 
 
 def grouped_field(session):
     session.expect("GitHub")
     session.resize(40, 24, "Data display", "[ Data Table ]", "[ Kbd ]")
-    step(session, PAGE_DOWN, "[ Item ]", "[ Typography ]", "Field", "Profile", absent=("Bio", "About you"))
-    # Item is the first action on this page. Pass Typography to reach Display name.
-    step(session, DOWN * 2, "[Ada]")
+    # The Data display launchers and Native Select come first. Page down to
+    # the Profile card; its first visible control takes focus.
+    for _ in range(8):
+        if "Profile" in session.text and "[Ada]" in session.text:
+            break
+        previous = session.text
+        step(session, PAGE_DOWN)
+        assert session.text != previous, session.text
+    assert "Bio" not in session.text and "About you" not in session.text, session.text
     edit_profile(session, grouped=True)
 
 
@@ -89,12 +96,22 @@ def short_profile(session, *, grouped):
         # the Combobox should enable terminal focus reporting.
         session.expect("End of conversation")
         assert b"\x1b[?1004h" not in session.transcript[before:]
-        step(session, PAGE_UP, "Project framework")
+        def page_up_until(*wanted, absent=()):
+            for _ in range(12):
+                if all(text in session.text for text in wanted) and not any(
+                        text in session.text for text in absent):
+                    return
+                previous = session.text
+                step(session, PAGE_UP)
+                assert session.text != previous, session.text
+            raise AssertionError((wanted, session.text))
+
+        page_up_until("Project framework")
         assert b"\x1b[?1004h" in session.transcript[before:]
         exposed = len(session.transcript)
-        step(session, PAGE_UP, "[ Undo ][ Redo ][ Reset ]", absent=("Project framework",))
+        step(session, PAGE_UP, absent=("Project framework",))
         assert b"\x1b[?1004l" in session.transcript[exposed:]
-        step(session, PAGE_UP, "[ Kbd ]")
+        page_up_until("Bio", "| caf")
     session.expect("Bio", "| caf", "| next!")
     assert "café".encode() in session.transcript[before:]
     session.finish(focus_reporting=grouped)

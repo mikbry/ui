@@ -90,15 +90,19 @@ impl Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PressRoute {
     Button(ActionId),
+    Popover(ActionId),
     Checkbox,
+    ToggleButton,
     Sidebar(ActionId),
     Navigation,
 }
 
 enum Dispatch {
     Focus(NodeId),
+    PopoverPress(NodeId),
     Press(LocalAction),
     CheckboxPress(NodeId),
+    TogglePress(NodeId),
     SidebarPress(NodeId),
     NavigationPress(NodeId),
     Menubar(menus::Request),
@@ -122,12 +126,18 @@ pub struct AppKitAccessibility<'window> {
     // Keep the last successful projection across empty turns. The attachment
     // fences native actions while its publication is invalidated.
     published: Option<Published>,
+    idle: super::appkit_idle::IdleSchedule,
 }
 
 impl<'window> AppKitAccessibility<'window> {
     /// Take ownership of a host-rendered WGPU app. A declarative app tree is
     /// required to enable accessibility.
-    pub fn new(window: &'window AppKitWindow, app: WgpuApp) -> Self {
+    pub fn new(window: &'window AppKitWindow, mut app: WgpuApp) -> Self {
+        // Every owned-AppKit launcher shares this owner, so each gets the
+        // system pasteboard unless the embedder already supplied a host.
+        app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+        // This owner's host drives caret, Toast and spinner timers.
+        app.owner_loop = true;
         let tree_identity = app.core().map(|core| core.borrow().tree().identity());
         Self {
             window,
@@ -135,6 +145,31 @@ impl<'window> AppKitAccessibility<'window> {
             attachment: None,
             tree_identity,
             published: None,
+            idle: Default::default(),
+        }
+    }
+
+    /// Whether the app has a declarative tree to project. A scene-only app
+    /// (`Mikui::with_scene`) draws without native accessibility.
+    pub fn has_tree(&self) -> bool {
+        self.app.borrow().core().is_some()
+    }
+
+    /// After a frame, advance retained timers and arrange the next wake. The
+    /// loop sleeps between events, so a deadline that appears only after this
+    /// frame still gets its wake, and a due one gets another turn.
+    fn schedule_idle(&mut self) {
+        if self.window.is_closed() {
+            return;
+        }
+        let (due, deadline) = self.app.borrow_mut().owner_tick();
+        let plan = self.idle.plan(std::time::Instant::now(), due, deadline);
+        if plan.redraw {
+            self.window.request_redraw();
+            self.window.wake_for_retry();
+        }
+        if let Some(delay) = plan.wake_in {
+            self.window.wake_after(delay);
         }
     }
 
@@ -233,6 +268,7 @@ impl<'window> AppKitAccessibility<'window> {
             attachment,
             tree_identity,
             published,
+            ..
         } = self;
         let attachment = attachment.as_ref();
         let change = || {
@@ -273,7 +309,7 @@ impl<'window> AppKitAccessibility<'window> {
             plan(&app.borrow(), published.as_ref(), walk).map(|plan| (generation, plan))
         });
         if !window.is_closed() && !window.is_occluded() {
-            result.presented = present(&app.borrow());
+            result.presented = WgpuApp::present_owner_frame(app, present);
         }
         if let Some((generation, plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
@@ -290,6 +326,17 @@ impl<'window> AppKitAccessibility<'window> {
         if let Some(attachment) = attachment.filter(|_| !result.published) {
             attachment.note_unpublished_frame();
         }
+        // Both launchers share this owner, so both show the shell's cursor.
+        {
+            use crate::pointer::PointerCursor;
+            use mikui_native::appkit::{set_cursor, AppKitCursor};
+            set_cursor(match self.app.borrow().current_cursor {
+                PointerCursor::Default => AppKitCursor::Arrow,
+                PointerCursor::Pointer => AppKitCursor::PointingHand,
+                PointerCursor::Text => AppKitCursor::IBeam,
+            });
+        }
+        self.schedule_idle();
         result
     }
 
@@ -358,7 +405,9 @@ impl Published {
                 PressRoute::Button(action) => {
                     tree.actions().get(action).cloned().map(Dispatch::Press)
                 }
+                PressRoute::ToggleButton => Some(Dispatch::TogglePress(source)),
                 PressRoute::Checkbox => Some(Dispatch::CheckboxPress(source)),
+                PressRoute::Popover(_) => Some(Dispatch::PopoverPress(source)),
                 PressRoute::Sidebar(_) => Some(Dispatch::SidebarPress(source)),
                 PressRoute::Navigation => Some(Dispatch::NavigationPress(source)),
             },
@@ -378,6 +427,24 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             } else {
                 app.focus_tab_stop(node);
             }
+        }
+        Some(Dispatch::TogglePress(node)) => {
+            let handler = {
+                let mut app = app.borrow_mut();
+                let Some(core) = app.core().cloned() else {
+                    return false;
+                };
+                let Some(action) = mikui_core::components::toggle_group::activate(
+                    core.borrow_mut().tree_mut(),
+                    node,
+                ) else {
+                    return false;
+                };
+                app.blur_focused_text_field();
+                app.sync_focused_node_on_click(Some(node));
+                action.and_then(|id| core.borrow().tree().actions().get(id).cloned())
+            };
+            return handler.is_none_or(|handler| invoke_handler(app, handler));
         }
         Some(Dispatch::CheckboxPress(node)) => {
             let handler = {
@@ -399,6 +466,7 @@ fn dispatch_action(app: &RefCell<WgpuApp>, action: Option<Dispatch>) -> bool {
             };
             return handler.is_none_or(|handler| invoke_handler(app, handler));
         }
+        Some(Dispatch::PopoverPress(node)) => return app.borrow_mut().activate_popover(node),
         Some(Dispatch::SidebarPress(node)) => return app.borrow_mut().activate_sidebar(node),
         Some(Dispatch::NavigationPress(node)) => {
             let mut app = app.borrow_mut();
@@ -504,6 +572,14 @@ fn is_focus_control(tree: &AppTree, walk: &WalkSnapshot, id: NodeId) -> bool {
         matches!(node.kind, NodeKind::Button(_))
             || text_field::focusable(node, walk)
             || enabled_checkbox(node)
+            || mikui_core::components::toggle_group::enabled(tree, id)
+            || (walk.frames.get(id).is_ok()
+                && props(node, "chart")
+                    .and_then(mikui_core::components::chart::model)
+                    .is_some())
+            || (props(node, "slider").is_some()
+                && crate::walker::is_keyboard_focusable(node)
+                && walk.frames.get(id).is_ok())
             || crate::components::navigation_menu::retained::enabled(node)
     })
 }
@@ -517,6 +593,9 @@ fn press_route(
         return None;
     }
     let node = tree.get(hit.node)?;
+    if mikui_core::components::toggle_group::enabled(tree, hit.node) && hit.action.is_none() {
+        return Some(PressRoute::ToggleButton);
+    }
     if enabled_checkbox(node) && hit.action.is_none() {
         return Some(PressRoute::Checkbox);
     }
@@ -530,8 +609,11 @@ fn press_route(
     if hit.action != Some(action) || tree.actions().get(action).is_none() {
         return None;
     }
-    // Keep validating the button's action identity, but the mounted Sidebar
-    // owns the state change, just as it does for keyboard and pointer input.
+    // Keep validating the action identity for retained triggers. Their
+    // owners handle the state change just as for keyboard and pointer input.
+    if mikui_core::components::popover::Parts::for_trigger(tree, hit.node).is_some() {
+        return Some(PressRoute::Popover(action));
+    }
     if app
         .sidebar
         .as_ref()
@@ -580,8 +662,26 @@ fn native_nodes(
             }
             (NodeKind::View(_), AccessRole::Generic | AccessRole::Group)
             | (NodeKind::Card(_), AccessRole::Group) => AccessibilityRole::Group,
+            (_, AccessRole::Group) if props(runtime, "chart").is_some() => {
+                if !node.actions.contains(&NativeAction::Focus)
+                    || name.as_deref().is_none_or(|s| s.trim().is_empty())
+                {
+                    continue;
+                }
+                let Some(readout) = help.take().filter(|s| !s.trim().is_empty()) else {
+                    continue;
+                };
+                value = Some(AccessibilityValue::Chart(readout));
+                help = Some(
+                    "Use arrow keys to change category, Home for first and End for last.".into(),
+                );
+                AccessibilityRole::Group
+            }
             (NodeKind::Custom { .. }, _) if menu_bar => AccessibilityRole::Group,
-            (NodeKind::Custom { .. }, AccessRole::Generic) if panel == Some(source) => {
+            (NodeKind::Custom { type_name, .. }, AccessRole::Generic)
+                if panel == Some(source)
+                    || type_name == mikui_core::components::popover::TYPE_NAME =>
+            {
                 AccessibilityRole::Group
             }
             (NodeKind::ScrollArea(_), AccessRole::ScrollView)
@@ -590,6 +690,10 @@ fn native_nodes(
                 AccessibilityRole::Group
             }
             (NodeKind::Text(_), AccessRole::StaticText) => AccessibilityRole::StaticText,
+            // AppKit's bounded role set exposes the alternative as passive text.
+            (NodeKind::Image(_), AccessRole::Image) if name.is_some() => {
+                AccessibilityRole::StaticText
+            }
             (NodeKind::Text(_), AccessRole::Heading(level)) => {
                 value = Some(AccessibilityValue::Heading(level));
                 AccessibilityRole::StaticText
@@ -597,6 +701,28 @@ fn native_nodes(
             (_, AccessRole::Status)
                 if props(runtime, mikui_core::components::Spinner::TYPE_NAME).is_some() =>
             {
+                AccessibilityRole::StaticText
+            }
+            (_, AccessRole::Slider) => {
+                use mikui_core::headless::HeadlessComponent;
+                let Some(props) = props(runtime, "slider") else {
+                    continue;
+                };
+                // Read the same snapped value as the thumb, including raw props.
+                let slider = mikui_core::components::slider::model(props);
+                let state = slider.state();
+                if !state.min.is_finite()
+                    || !state.max.is_finite()
+                    || state.min >= state.max
+                    || !(state.min..=state.max).contains(&state.value)
+                {
+                    continue;
+                }
+                value = Some(AccessibilityValue::Slider {
+                    min: state.min.into(),
+                    value: state.value.into(),
+                    max: state.max.into(),
+                });
                 AccessibilityRole::StaticText
             }
             (_, AccessRole::ProgressBar) => {
@@ -613,6 +739,17 @@ fn native_nodes(
                 AccessibilityRole::StaticText
             }
             (NodeKind::Button(_), AccessRole::Button) => AccessibilityRole::Button,
+            (_, AccessRole::Group) if props(runtime, "toggle_group").is_some() => {
+                AccessibilityRole::Group
+            }
+            (_, AccessRole::ToggleButton(pressed)) if props(runtime, "toggle_button").is_some() => {
+                value = Some(AccessibilityValue::ToggleButton(pressed));
+                AccessibilityRole::Button
+            }
+            (_, AccessRole::Radio(checked)) if props(runtime, "toggle_button").is_some() => {
+                value = Some(AccessibilityValue::Radio(checked));
+                AccessibilityRole::Button
+            }
             (_, AccessRole::Checkbox(state)) if props(runtime, "checkbox").is_some() => {
                 value = Some(AccessibilityValue::Checkbox(match state {
                     AccessChecked::Unchecked => Some(false),
@@ -637,24 +774,35 @@ fn native_nodes(
         };
         // A scroll viewport has no AX element of its own. Preserve source
         // preorder by attaching visible leaves to the nearest published group.
-        // Only text may cross table structure. Navigation controls still
-        // require their landmark and custom role hints cannot open a subtree.
+        // Only text and the named image alternatives accepted above may
+        // cross table structure. Images still require valid ancestor frames.
         let text = matches!(runtime.kind, NodeKind::Text(_));
+        let table_leaf = text || matches!(runtime.kind, NodeKind::Image(_));
         let mut parent = node.parent;
         // A scrolled catalogue button must have a live, hit-tested route.
         // Never promote a custom Button hint or a hidden focus-only target.
         let routed_button = matches!(runtime.kind, NodeKind::Button(_))
             && node.actions.contains(&NativeAction::Press);
-        if text
+        // The panel is a group, but its trigger may have crossed unpublished
+        // scroll wrappers. Attach both to the same visible ancestor so the
+        // panel and its actions survive the catalogue's preview ScrollArea.
+        let open_panel = app.popovers.panels().any(|parts| parts.panel == source);
+        if table_leaf
+            || open_panel
             || routed_button
+            || matches!(value, Some(AccessibilityValue::Chart(_)))
             || menu_bar
+            || props(runtime, "toggle_group").is_some()
             || matches!(
                 node.role,
                 AccessRole::Navigation
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
+                    | AccessRole::Slider
                     | AccessRole::ProgressBar
                     | AccessRole::Status
+                    | AccessRole::ToggleButton(_)
+                    | AccessRole::Radio(_)
             )
         {
             while let Some(id) = parent.filter(|id| !groups.contains(id)) {
@@ -675,7 +823,7 @@ fn native_nodes(
                     NodeKind::Table(_)
                     | NodeKind::TableSection(_)
                     | NodeKind::TableRow(_)
-                    | NodeKind::TableCell(_) => text,
+                    | NodeKind::TableCell(_) => table_leaf,
                     _ => false,
                 };
                 // FrameSnapshot already intersects the leaf with the root and
@@ -819,9 +967,74 @@ mod tests {
     }
 
     #[test]
-    fn ax_button_focus_ends_text_field_focus_before_paint_and_publication() {
-        use crate::types::{Color, Primitive};
+    fn popover_press_publishes_only_the_open_editors_committed_value_and_focus() {
+        use mikui_core::components::{Popover, ScrollArea, TextField, View};
         use winit::event::Ime;
+
+        // Like the grouped catalogue, the preview scrolls inside a published
+        // group. Its intermediate wrappers have no native AX elements.
+        let core = Mikui::new().child(View::new().child(ScrollArea::new().class("h-64").child(
+            View::new().child(Popover::new("Show", "Settings").child(TextField::new("abc"))),
+        )));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let frame = |previous: Option<&Published>, action: Option<Dispatch>| {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    if action.is_some() {
+                        assert!(dispatch_action(&app, action));
+                    }
+                },
+            );
+            plan(&app.borrow(), previous, walk.unwrap()).unwrap()
+        };
+        let initial = frame(None, None);
+        assert!(initial.values.is_empty());
+        let trigger = initial.nodes.iter().find(|node| node.pressable).unwrap().id;
+        let press = |published: &Published| {
+            published
+                .resolve_action(&app.borrow(), trigger, AccessibilityAction::Press)
+                .unwrap()
+        };
+        let open = frame(Some(&initial.published), Some(press(&initial.published)));
+        let editor = open.focus.unwrap();
+        assert_eq!(
+            open.values[&editor],
+            AccessibilityValue::TextField("abc".into())
+        );
+        {
+            let mut app = app.borrow_mut();
+            let field = app.text_field_ime_target().unwrap().0;
+            assert_eq!(app.focused_node(), Some(field));
+            app.ime_target = Some(field);
+            app.apply_text_field_ime(Ime::Enabled);
+            assert!(app.apply_text_field_ime(Ime::Preedit("X".into(), Some((1, 1)))));
+        }
+        let composing = frame(Some(&open.published), None);
+        assert_eq!(composing.values, open.values);
+        assert_eq!(composing.focus, Some(editor));
+        let closed = frame(
+            Some(&composing.published),
+            Some(press(&composing.published)),
+        );
+        assert_eq!(closed.focus, Some(trigger));
+        assert!(closed.values.is_empty());
+        assert!(app.borrow().preedit.is_none());
+        assert!(app.borrow().text_field_ime_target().is_none());
+        assert!(closed
+            .published
+            .resolve_action(&app.borrow(), editor, AccessibilityAction::Focus)
+            .is_none());
+    }
+
+    #[test]
+    fn ax_button_focus_ends_text_field_focus_before_paint_and_publication() {
+        use crate::platform::Ime;
+        use crate::types::{Color, Primitive};
 
         let mut tree = AppTree::new();
         let field = tree
@@ -970,6 +1183,81 @@ mod tests {
         let (returned, _) = stage("w-40 h-12 mt-4", true, true);
         assert!(returned.is_some());
         assert_ne!(returned, id);
+    }
+
+    #[test]
+    fn chart_focus_navigates_the_source_and_publishes_values_inside_scroll() {
+        use mikui_core::components::{Chart, ScrollArea, View};
+        use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
+        use winit::keyboard::KeyCode;
+
+        let data = ChartData::new(
+            ["Jan", "Feb", "Mar"],
+            vec![ChartSeries::new("x", "Visitors", [1; 3], [3., 0., -2.5])],
+        )
+        .unwrap();
+        let chart = Chart::new("Monthly", ChartKind::Bar, data);
+        let table = chart.table("Month");
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("h-96")
+                .child(View::new().class("flex flex-col").child(chart).child(table)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || app.borrow_mut().set_surface_size(600, 500, 1.0),
+        );
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let group = initial
+            .nodes
+            .iter()
+            .find(|n| n.name.as_deref() == Some("Monthly"))
+            .unwrap();
+        assert_eq!(group.role, AccessibilityRole::Group);
+        assert!(group.focusable && !group.pressable);
+        let id = group.id;
+        assert_eq!(
+            initial.values[&id],
+            AccessibilityValue::Chart("Jan  Visitors 3".into())
+        );
+        let mut published = initial.publish(&app, true, |_, _, _| true).unwrap();
+        assert!(published
+            .resolve_action(&app.borrow(), id, AccessibilityAction::Press)
+            .is_none());
+        let focus = published.resolve_action(&app.borrow(), id, AccessibilityAction::Focus);
+        assert!(dispatch_action(&app, focus));
+        assert!(!app.borrow_mut().apply_chart_key(KeyCode::Space.into()));
+        assert!(!app.borrow_mut().apply_chart_key(KeyCode::Tab.into()));
+        for (key, expected) in [
+            (KeyCode::ArrowRight, "Feb  Visitors 0"),
+            (KeyCode::ArrowDown, "Mar  Visitors -2.5"),
+            (KeyCode::Home, "Jan  Visitors 3"),
+            (KeyCode::End, "Mar  Visitors -2.5"),
+            (KeyCode::ArrowLeft, "Feb  Visitors 0"),
+            (KeyCode::ArrowUp, "Jan  Visitors 3"),
+        ] {
+            let (_, walk) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    let mut app = app.borrow_mut();
+                    app.appkit_key(key.into(), true, false, false);
+                    app.appkit_key(key.into(), false, false, false);
+                },
+            );
+            let next = plan(&app.borrow(), Some(&published), walk.unwrap()).unwrap();
+            assert_eq!(next.focus, Some(id));
+            assert_eq!(next.values[&id], AccessibilityValue::Chart(expected.into()));
+            published = next.publish(&app, true, |_, _, _| true).unwrap();
+        }
+        app.borrow_mut()
+            .appkit_key(KeyCode::Tab.into(), true, false, false);
+        assert!(!app.borrow_mut().apply_chart_key(KeyCode::ArrowRight.into()));
     }
 
     #[test]
@@ -1371,6 +1659,132 @@ mod tests {
     }
 
     #[test]
+    fn toggle_group_publishes_all_items_and_dispatches_a_non_tab_stop() {
+        use mikui_core::components::{ScrollArea, Spinner, Toggle, ToggleGroup, ToggleGroupItem};
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-64 h-48")
+                .child(Toggle::new().label("Bold").pressed(true))
+                .child(Spinner::new().label("Saving changes"))
+                .child(
+                    ToggleGroup::single("Alignment")
+                        .item(ToggleGroupItem::new("L").pressed(true))
+                        .item(ToggleGroupItem::new("C").disabled(true))
+                        .item(ToggleGroupItem::new("R").aria_label("Right")),
+                ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let first = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [bold, status, group, left, center, right] = first.nodes.as_slice() else {
+            panic!("{:?}", first.nodes)
+        };
+        assert_eq!(
+            first.values[&bold.id],
+            AccessibilityValue::ToggleButton(true)
+        );
+        assert_eq!(status.name.as_deref(), Some("Saving changes"));
+        assert!(!status.focusable && !status.pressable);
+        assert!(!first.values.contains_key(&status.id));
+        assert_eq!(group.role, AccessibilityRole::Group);
+        assert_eq!(group.name.as_deref(), Some("Alignment"));
+        assert_eq!(right.parent, Some(group.id));
+        assert_eq!(right.name.as_deref(), Some("Right"));
+        assert!(!center.enabled && !center.focusable && !center.pressable);
+        assert!(right.focusable && right.pressable);
+        let id = *app.borrow().focus_order().last().unwrap();
+        assert_eq!(first.published.press_routes[&id], PressRoute::ToggleButton);
+        let press = |target| {
+            first
+                .published
+                .resolve_action(&app.borrow(), target, AccessibilityAction::Press)
+        };
+        assert!(press(status.id).is_none());
+        assert!(press(center.id).is_none());
+        assert!(dispatch_action(&app, press(right.id)));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let after = plan(&app.borrow(), Some(&first.published), walk.unwrap()).unwrap();
+        assert_eq!(after.values[&left.id], AccessibilityValue::Radio(false));
+        assert_eq!(after.values[&right.id], AccessibilityValue::Radio(true));
+    }
+
+    #[test]
+    fn avatar_alternatives_survive_unpublished_scroll_groups_without_focus() {
+        use mikui_core::components::{Avatar, Image, ScrollArea};
+        use mikui_runtime::TextureHandle;
+        let core = Mikui::new().child(
+            ScrollArea::new()
+                .class("w-48 h-24")
+                .child(Avatar::new("CN").image(Image::from_texture(TextureHandle(1), 32, 32)))
+                .child(Avatar::new("JD"))
+                .child(Image::from_texture(TextureHandle(2), 32, 32)),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(frame.nodes.len(), 2);
+        for (leaf, name) in frame.nodes.iter().zip(["CN", "JD"]) {
+            assert_eq!(leaf.role, AccessibilityRole::StaticText);
+            assert_eq!(leaf.name.as_deref(), Some(name));
+            assert!(!leaf.focusable && !leaf.pressable);
+        }
+    }
+
+    #[test]
+    fn avatar_table_publishes_only_visible_named_passive_leaves() {
+        use mikui_core::components::{Avatar, Image, ScrollArea, Table, TableCell, TableRow};
+        use mikui_runtime::TextureHandle;
+
+        let image = || Image::from_texture(TextureHandle(1), 32, 32);
+        let core = Mikui::new().child(
+            ScrollArea::new().class("w-80 h-6").child(
+                Table::new()
+                    .row(
+                        TableRow::new()
+                            .cell(
+                                TableCell::new()
+                                    .child(Avatar::new("CN").image(image().class("w-1"))),
+                            )
+                            .cell(TableCell::new().child(Avatar::new("JD")))
+                            .cell(TableCell::new().child(image())),
+                    )
+                    .row(
+                        TableRow::new()
+                            .cell(TableCell::new().child(Avatar::new("Clipped").image(image()))),
+                    ),
+            ),
+        );
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let frame = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        assert_eq!(frame.nodes.len(), 2, "{:?}", frame.nodes);
+        assert_eq!(frame.focus, None);
+        assert_eq!(frame.nodes[0].bounds[2], 4.); // Native image keeps its crop width.
+        for (leaf, name) in frame.nodes.iter().zip(["CN", "JD"]) {
+            assert_eq!(leaf.role, AccessibilityRole::StaticText);
+            assert_eq!(leaf.name.as_deref(), Some(name));
+            assert_eq!(leaf.parent, None);
+            assert!(leaf.bounds[3] > 0. && leaf.bounds[3] <= 24.);
+            assert!(!leaf.focusable && !leaf.pressable);
+            for action in [AccessibilityAction::Focus, AccessibilityAction::Press] {
+                assert!(frame
+                    .published
+                    .resolve_action(&app.borrow(), leaf.id, action)
+                    .is_none());
+            }
+        }
+    }
+
+    #[test]
     fn spinner_publishes_a_passive_name_beside_a_scroll_area_editor() {
         use mikui_core::components::{Progress, ScrollArea, Spinner, TextField};
         let core = Mikui::new().child(
@@ -1457,6 +1871,84 @@ mod tests {
             }
             assert_eq!(calls.get(), total);
         }
+    }
+
+    #[test]
+    fn slider_requests_follow_the_visible_range_and_retire_on_disable() {
+        use mikui_core::components::{ScrollArea, Slider};
+        let core = Mikui::new()
+            .child(
+                ScrollArea::new().class("w-48 h-10").child(
+                    Slider::new()
+                        .class("w-16 h-16 shrink-0")
+                        .min(-2.)
+                        .max(8.)
+                        .step(3.)
+                        .value(8.),
+                ),
+            )
+            .child(Slider::new().disabled(true))
+            .child(Slider::new().class("w-0"));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [slider, disabled] = initial.nodes.as_slice() else {
+            panic!("{:?}", initial.nodes)
+        };
+        let request = |plan: &Plan, target, action| {
+            plan.published.resolve_action(&app.borrow(), target, action)
+        };
+        let id = slider.id;
+        assert!(slider.focusable && !slider.pressable);
+        assert_eq!(slider.bounds[2], 64.);
+        assert!(slider.bounds[3] > 0. && slider.bounds[3] <= 40.);
+        assert_eq!(
+            initial.values[&id],
+            AccessibilityValue::Slider {
+                min: -2.,
+                value: 8.,
+                max: 8.
+            }
+        );
+        assert!(!disabled.enabled && !disabled.focusable && !disabled.pressable);
+        assert!(request(&initial, disabled.id, AccessibilityAction::Focus).is_none());
+        assert!(request(&initial, id, AccessibilityAction::Press).is_none());
+        let focus = request(&initial, id, AccessibilityAction::Focus);
+        assert!(dispatch_action(&app, focus));
+        let target = app.borrow().focused_node().unwrap();
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(app
+                    .borrow_mut()
+                    .apply_slider_key(winit::keyboard::KeyCode::ArrowLeft.into()));
+            },
+        );
+        let adjusted = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();
+        assert_eq!(adjusted.focus, Some(id));
+        assert_eq!(
+            adjusted.values[&id],
+            AccessibilityValue::Slider {
+                min: -2.,
+                value: 7.,
+                max: 8.
+            }
+        );
+        app.borrow()
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_custom_props(target, &serde_json::json!({"disabled": true}));
+        assert!(request(&adjusted, id, AccessibilityAction::Focus).is_none());
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let inactive = plan(&app.borrow(), Some(&adjusted.published), walk.unwrap()).unwrap();
+        assert_eq!(inactive.focus, None);
+        assert!(request(&inactive, id, AccessibilityAction::Focus).is_none());
     }
 
     #[test]

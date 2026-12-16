@@ -258,7 +258,7 @@ fn field_group_retires_unused_handlers_after_the_tree_borrow() {
 fn controls_without_actionable_items_retire_their_handlers() {
     use mikui_core::components::{
         Breadcrumb, Command, ContextMenu, MenuList, Menubar, Pagination, RadioGroup,
-        SegmentedSelect, Select,
+        SegmentedSelect, Select, SelectOption,
     };
     fn unused<T>(capture: OnDrop) -> impl Fn(T) {
         move |_| {
@@ -278,6 +278,13 @@ fn controls_without_actionable_items_retire_their_handlers() {
     check_unused(|c| ContextMenu::new("Menu").on_select(unused(c)));
     check_unused(|c| RadioGroup::new().on_change(unused(c)));
     check_unused(|c| Select::new().on_change(unused(c)));
+    check_unused(|capture| {
+        Select::native("Language")
+            .item(SelectOption::new("rs", "Rust").disabled(true))
+            .on_value_change(move |_| {
+                let _keep = &capture;
+            })
+    });
     check_unused(|c| SegmentedSelect::new().on_change(unused(c)));
 }
 

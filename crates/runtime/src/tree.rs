@@ -478,14 +478,17 @@ pub enum ImageSource {
 /// `mikui-layout` measures it by. `width`/`height` are always known at
 /// construction time — [`ImageSource::Encoded`]'s are read from the decoded
 /// header, [`ImageSource::Texture`]'s are supplied by the host alongside the
-/// handle — so, unlike `Text`/`Button`, an `Image` needs no
-/// `LeafMeasure` callback to size itself.
+/// handle. Text-only backends may measure the alternative instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageProps {
     pub source: ImageSource,
     pub fit: ImageFit,
     pub width: u32,
     pub height: u32,
+    /// Text alternative supplied by a composition such as Avatar.
+    /// Older trees and standalone images carry no alternative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
 }
 
 /// Payload for a `Text` node: the string to render plus the semantic
@@ -848,6 +851,20 @@ impl AppTree {
 
     pub fn actions_mut(&mut self) -> &mut ActionRegistry {
         &mut self.actions
+    }
+
+    /// Register a fresh local callback for the lifetime of a node. Removing
+    /// the node or an ancestor retires the callback, even if its ID was
+    /// replaced in custom props. A stale owner allocates nothing.
+    pub fn register_node_action(
+        &mut self,
+        owner: NodeId,
+        handler: impl FnMut(&mut RuntimeCtx) + 'static,
+    ) -> Option<ActionId> {
+        self.get(owner)?;
+        let action = self.actions.register_local(handler);
+        self.own_action(owner, action);
+        Some(action)
     }
 
     /// Tie a component's private action to its node. Removing the node
@@ -1413,13 +1430,27 @@ impl AppTree {
         height: u32,
         class: StyleClass,
     ) -> NodeId {
-        let kind = NodeKind::Image(ImageProps {
-            source,
-            fit,
-            width,
-            height,
-        });
-        self.alloc_and_attach(parent, kind, class)
+        self.push_image_props_unchecked(
+            parent,
+            ImageProps {
+                source,
+                fit,
+                width,
+                height,
+                alt: None,
+            },
+            class,
+        )
+    }
+
+    /// Append an image with its text alternative and a validated class.
+    pub fn push_image_props_unchecked(
+        &mut self,
+        parent: NodeId,
+        props: ImageProps,
+        class: StyleClass,
+    ) -> NodeId {
+        self.alloc_and_attach(parent, NodeKind::Image(props), class)
     }
 
     /// Associate registrations created by a control with its node. Custom
@@ -1939,7 +1970,7 @@ impl AppTree {
 
     /// Remove `id` and every descendant, releasing each freed slot's
     /// `NodeId` index back to `alloc_node`'s `free` pool and
-    /// unregistering any [`ActionId`] a removed `Button` held. Returns the
+    /// unregistering node-owned callbacks and removed buttons’ actions. Returns the
     /// removed node (the subtree root only, not its descendants), or `None`
     /// if `id` is stale/missing **or names the root** — the root has no
     /// parent to detach from and the tree always carries exactly one, so
@@ -1970,18 +2001,24 @@ impl AppTree {
         removed
     }
 
-    // Nested scopes (for example a checkbox in a windowed row) assign
-    // each new action to its innermost owner. Borrowed ids are untouched.
-    pub(crate) fn with_owned_actions<T>(
-        &mut self,
-        node: NodeId,
-        build: impl FnOnce(&mut Self) -> T,
-    ) -> T {
+    /// Retire callbacks allocated during construction with their owning
+    /// subtree. Nested scopes (for example a checkbox in a windowed row)
+    /// assign each new action to its innermost owner; borrowed ids are
+    /// untouched. This also covers Custom controls whose action IDs are
+    /// opaque to the runtime.
+    pub fn with_owned_actions<T>(&mut self, node: NodeId, build: impl FnOnce(&mut Self) -> T) -> T {
         let previous = self.actions.allocation_owner.replace(node);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(self)));
         self.actions.allocation_owner = previous;
         match result {
-            Ok(value) => value,
+            Ok(value) => {
+                if self.get(node).is_none() {
+                    // A builder can roll back its own subtree before returning.
+                    // No future removal will drain actions for that generation.
+                    self.actions.remove_owned(node);
+                }
+                value
+            }
             Err(payload) => {
                 // Restore the outer allocation scope before dropping user callbacks.
                 self.remove_node(node);
@@ -2245,6 +2282,31 @@ mod tests {
         assert!(matches!(root.kind, NodeKind::Root));
         assert!(root.parent.is_none());
         assert!(root.children.is_empty());
+    }
+
+    #[test]
+    fn view_wire_format_distinguishes_legacy_views_and_button_groups() {
+        use serde_json::json;
+
+        for (wire, label) in [
+            (json!({"kind": "view"}), None),
+            (
+                json!({"kind": "view", "aspect_ratio": {"width": 16, "height": 9}}),
+                None,
+            ),
+            (json!({"kind": "view", "button_group": ""}), Some("")),
+            (
+                json!({"kind": "view", "button_group": "Edit"}),
+                Some("Edit"),
+            ),
+        ] {
+            let kind: NodeKind = serde_json::from_value(wire.clone()).unwrap();
+            let NodeKind::View(props) = &kind else {
+                panic!("expected a View")
+            };
+            assert_eq!(props.button_group.as_deref(), label);
+            assert_eq!(serde_json::to_value(kind).unwrap(), wire);
+        }
     }
 
     #[test]
@@ -3204,6 +3266,37 @@ mod tests {
         );
         // root itself and its direct children list survive.
         assert!(tree.get(root).unwrap().children.is_empty());
+    }
+
+    #[test]
+    fn node_actions_follow_committed_removals_and_reject_stale_owners() {
+        let mut tree = AppTree::new();
+        let owner = tree.push_view(tree.root(), "").unwrap();
+        let action = tree
+            .register_node_action(owner, |ctx| ctx.mark_dirty())
+            .unwrap();
+
+        let (result, retired) = tree.edit_nodes(|draft| {
+            draft.remove_node(owner).unwrap();
+            Err::<(), _>("rollback")
+        });
+        assert!(result.is_err());
+        drop(retired);
+        assert!(tree.fire_action(action).is_dirty());
+
+        let (result, retired) = tree.edit_nodes(|draft| {
+            draft.remove_node(owner).unwrap();
+            Ok::<_, ()>(())
+        });
+        result.unwrap();
+        drop(retired);
+        assert!(!tree.actions().contains(action));
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(owner.index(), replacement.index());
+        assert!(tree.register_node_action(owner, |_| {}).is_none());
+        let fresh = tree.register_node_action(replacement, |_| {}).unwrap();
+        assert_eq!(fresh.index(), action.index());
+        assert!(!tree.actions().contains(action));
     }
 
     #[test]

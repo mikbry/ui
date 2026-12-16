@@ -1,7 +1,10 @@
+pub mod avatar;
 #[path = "../../shadcn-parity/src/button_group.rs"]
 mod button_group;
+pub mod chart;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
+pub mod context_menu;
 mod conversation;
 pub use conversation::conversation;
 pub mod data_table;
@@ -10,14 +13,21 @@ pub use direction::{direction_preview, direction_section};
 pub mod empty;
 mod field;
 pub use field::field_example;
+pub mod hover_card;
 mod input_group;
 pub use input_group::input_groups;
 pub mod item;
 pub mod kbd;
+pub mod toggles;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
+mod native_select;
+mod popover;
 mod progress;
+pub mod slider;
 pub use menubar::{document_menubar, menubar_section};
+pub use native_select::native_select_examples;
+pub use popover::{dimensions_popover, popover_section};
 pub mod typography;
 
 use mikui::prelude::*;
@@ -71,8 +81,10 @@ fn button_group_preview() -> Card {
 
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_slider(self) -> Self;
     fn with_direction(self) -> Self;
     fn with_conversation(self) -> Self;
+    fn with_charts(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
@@ -86,6 +98,17 @@ impl ShowcasePreviews for View {
             Some(card) => previews.child(card),
             None => previews,
         };
+        // Keep the Menubar and Data display launchers ahead of the Console inputs.
+        // Web mounts the same recipe in its own form.
+        #[cfg(feature = "console")]
+        let previews = previews.child(
+            Card::new().class("p-6").child(
+                View::new()
+                    .class("flex flex-col gap-4")
+                    .child(Text::new("Native Select").variant(TextVariant::Heading2))
+                    .child(native_select_examples()),
+            ),
+        );
         #[cfg(feature = "console")]
         let previews = previews.child(
             Card::new()
@@ -94,8 +117,25 @@ impl ShowcasePreviews for View {
                 .child(field_example()),
         );
         #[cfg(any(feature = "web", feature = "console"))]
-        let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
+        let previews = previews
+            .child(popover_section())
+            .child(context_menu::section())
+            .child(Card::new().class("p-6").child(spinner_preview()));
         previews
+    }
+
+    fn with_slider(self) -> Self {
+        #[cfg(feature = "console")]
+        let preview = self.child(
+            Card::new()
+                .class("p-6")
+                .child(Text::new("Inputs").variant(TextVariant::Heading2))
+                .child(Text::new("Slider").variant(TextVariant::Label))
+                .child(slider::recipe()),
+        );
+        #[cfg(not(feature = "console"))]
+        let preview = self;
+        preview
     }
 
     fn with_direction(self) -> Self {
@@ -128,6 +168,15 @@ impl ShowcasePreviews for View {
                 .child(conversation()),
         );
         #[cfg(not(any(feature = "web", feature = "console")))]
+        let view = self;
+        view
+    }
+
+    fn with_charts(self) -> Self {
+        // Keep earlier terminal page breaks and action order intact.
+        #[cfg(feature = "console")]
+        let view = self.child(chart::console());
+        #[cfg(not(feature = "console"))]
         let view = self;
         view
     }
@@ -362,6 +411,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .child(button_group_preview())
+                                .with_slider()
                                 .child(
                                     // Text field showcase section (#312) — promoted from
                                     // mikui-wgpu's wgpu-local chrome into the shared contract,
@@ -471,6 +521,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                 )
                                 .with_direction()
                                 .with_conversation()
+                                .with_charts()
                         )
                 )
                 .child(
@@ -816,7 +867,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_keeps_direction_scoped_before_conversation() {
+    fn grouped_showcase_preserves_preview_order_and_direction_scopes() {
         use mikui_runtime::Direction::{Ltr, Rtl};
 
         let app = CoreMikui::new().child(
@@ -834,21 +885,44 @@ mod tests {
             return;
         }
 
-        let [menubar, ref extra @ .., _spinner, direction, conversation] = group.children[..]
+        let [menubar, ref between @ .., context_menu, spinner, direction, conversation] =
+            group.children[..]
         else {
-            panic!("expected Menubar, optional Field, Spinner, Direction and Conversation");
+            panic!("expected Menubar, Popover, Context Menu, optional Native Select and Field, Spinner, Direction and Conversation");
         };
-        if cfg!(feature = "console") {
-            let [field] = extra else {
-                panic!("expected the Field card")
-            };
-            let heading = tree.get(*field).unwrap().children[0];
+        let (&popover, between) = between.split_last().expect("expected Popover");
+        // Web mounts Native Select and Field separately in their own forms.
+        assert_eq!(between.len(), 2 * usize::from(cfg!(feature = "console")));
+        let popup_card = tree.get(popover).unwrap();
+        let content = tree.get(popup_card.children[0]).unwrap();
+        let popup = tree.get(content.children[1]).unwrap();
+        assert!(
+            mikui_core::components::popover::Parts::for_trigger(tree, popup.children[0]).is_some()
+        );
+        if let [native_select, field] = between[..] {
+            let heading = tree.get(field).unwrap().children[0];
             assert!(
                 matches!(&tree.get(heading).unwrap().kind, NodeKind::Text(t) if t.content == "Field")
             );
-        } else {
-            assert!(extra.is_empty());
+            let card = tree.get(native_select).unwrap();
+            let column = tree.get(card.children[0]).unwrap();
+            let NodeKind::Text(heading) = &tree.get(column.children[0]).unwrap().kind else {
+                panic!("expected a preview heading");
+            };
+            assert_eq!(heading.content.as_str(), "Native Select");
         }
+        let feedback = tree.get(spinner).unwrap();
+        let statuses = tree.get(feedback.children[0]).unwrap();
+        let names: Vec<_> = statuses
+            .children
+            .iter()
+            .filter_map(|id| {
+                let node = tree.get(*id).unwrap();
+                let semantics = mikui_runtime::access_semantics(node);
+                (semantics.role == mikui_runtime::AccessRole::Status).then_some(semantics.name?)
+            })
+            .collect();
+        assert_eq!(names, ["Loading", "Saving changes"]);
         let card = tree.get(menubar).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(
@@ -869,6 +943,28 @@ mod tests {
         assert!(props["actions"][0][1].is_object());
         assert!(props["actions"][0][2].is_null());
         assert!(props["actions"][2][0].is_null());
+
+        let menu_card = tree.get(context_menu).unwrap();
+        let recipe = tree.get(menu_card.children[1]).unwrap();
+        let wrapper = tree.get(recipe.children[0]).unwrap();
+        assert!(matches!(
+            &tree.get(wrapper.children[0]).unwrap().kind,
+            NodeKind::Custom { type_name, props }
+                if type_name == "context_menu_trigger" && props["label"] == "Document"
+        ));
+
+        let spinner_card = tree.get(spinner).unwrap();
+        let preview = tree.get(spinner_card.children[0]).unwrap();
+        let statuses = preview
+            .children
+            .iter()
+            .filter_map(|&id| match &tree.get(id)?.kind {
+                NodeKind::Custom { type_name, props } if type_name == Spinner::TYPE_NAME => {
+                    props["a11y"]["name"].as_str()
+                }
+                _ => None,
+            });
+        assert!(statuses.eq(["Loading", "Saving changes"]));
 
         let section = tree.get(direction).unwrap();
         let preview = tree.get(section.children[1]).unwrap();

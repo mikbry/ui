@@ -316,7 +316,7 @@ pub struct FieldGroup {
 }
 
 enum GroupItem {
-    Field(Field),
+    Field(Box<Field>),
     Set(FieldSet),
     Title(String),
     Separator,
@@ -328,7 +328,7 @@ impl FieldGroup {
     }
 
     pub fn child(mut self, field: Field) -> Self {
-        self.items.push(GroupItem::Field(field));
+        self.items.push(GroupItem::Field(Box::new(field)));
         self
     }
 

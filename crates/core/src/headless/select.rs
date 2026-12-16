@@ -76,6 +76,8 @@ impl Select {
         }
         if let Some(value) = self.value() {
             self.menu.select_index(value);
+        } else if self.trigger_keys {
+            self.menu.select_first_enabled();
         }
         self.state.popover.open();
     }
@@ -328,6 +330,7 @@ pub struct SelectBuilder {
     menu: MenuListBuilder,
     initial_value: Option<usize>,
     option_count: Option<usize>,
+    trigger: bool,
     selected: Option<usize>,
     open: bool,
     highlighted: Option<usize>,
@@ -341,6 +344,7 @@ impl SelectBuilder {
             menu: MenuList::builder(),
             initial_value: None,
             option_count: None,
+            trigger: false,
             selected: None,
             open: false,
             highlighted: None,
@@ -390,6 +394,13 @@ impl SelectBuilder {
         self
     }
 
+    /// Use trigger keys with named, possibly disabled items. Unlike
+    /// `option_count`, this permits an initially uncommitted placeholder.
+    pub(crate) fn trigger(mut self) -> Self {
+        self.trigger = true;
+        self
+    }
+
     /// Sets the component's initial selection, clamped to the available range.
     pub fn selected(mut self, index: usize) -> Self {
         self.selected = Some(index);
@@ -420,13 +431,13 @@ impl SelectBuilder {
     }
 
     pub fn build(self) -> Select {
-        let trigger_keys = self.option_count.is_some();
+        let trigger_keys = self.trigger || self.option_count.is_some();
         let mut menu = self
             .menu
             .items(std::iter::repeat_n("", self.option_count.unwrap_or(0)))
             .build();
         let clamp = |index: usize| index.min(menu.len().saturating_sub(1));
-        let component_value = self.selected.or(trigger_keys.then_some(0));
+        let component_value = self.selected.or(self.option_count.map(|_| 0));
         let value = self
             .initial_value
             .or_else(|| component_value.map(clamp))

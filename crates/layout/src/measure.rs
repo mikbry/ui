@@ -169,6 +169,12 @@ pub trait LeafMeasure {
         width as f32
     }
 
+    /// Intrinsic width when the backend displays alternative text in place
+    /// of an image. Returning `None` keeps the image's own sizing rules.
+    fn measure_image_alt(&self, _alt: &str) -> Option<f32> {
+        None
+    }
+
     /// Extra padding (px) a [`mikui_runtime::NodeKind::ScrollArea`] box
     /// gets on every side, on top of whatever `padding`/`padding_x`/
     /// `padding_y` class it was given — this crate has no border/padding-

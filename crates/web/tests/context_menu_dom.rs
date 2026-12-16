@@ -1,61 +1,6 @@
 #![cfg(target_arch = "wasm32")]
-//! Browser regression tests for PR #672's own review findings against
-//! `render_context_menu_trigger`:
-//!
-//! 1. Escape only ever closed the menu through the trigger's own local
-//!    `onkeydown` — once Tab moved focus onto one of the menu's own
-//!    item `<button>`s (a sibling element, outside the trigger's own
-//!    bubble path), Escape pressed there left the menu stuck open.
-//!    Fixed by installing a document-level `keydown` listener instead
-//!    (see that fn's own doc).
-//! 2. Document-level click listeners leaked the `Closure` and its
-//!    `AppTree` when hosts repeatedly mounted a fresh app. Listeners now
-//!    detach on the first event after the trigger leaves the document.
-//! 3. ArrowUp/ArrowDown/Enter had the exact same gap Escape's own fix
-//!    (finding 1) already covered: wired only to the trigger's own
-//!    `onkeydown`, they stopped moving between items the moment a real
-//!    keyboard user Tabbed off the trigger onto one of the menu's own
-//!    item `<button>`s. Fixed by moving them into the same
-//!    document-level listener Escape already uses, and by moving real
-//!    DOM focus onto the highlighted item on open and after every move
-//!    so focus and the highlight never drift apart.
-//! 4. Opening via `ArrowDown`/`Enter` on the trigger immediately
-//!    re-triggered finding 3's own document-level listener on the very
-//!    same keydown, since the trigger's local `onkeydown` never
-//!    stopped the event from bubbling further — for `Enter`, this
-//!    confirmed (and fired the action of) the just-opened menu's first
-//!    item in the same keypress that opened it, before the user ever
-//!    chose anything. Fixed with `event.stop_propagation()` once the
-//!    trigger's own handler has finished opening.
-//! 5. The document-level listener's `ArrowUp`/`ArrowDown`/`Enter` arms
-//!    acted on every keydown document-wide once the menu was open, with
-//!    no check on where the keypress actually came from — pressing
-//!    Enter on a *different*, unrelated focused button while this
-//!    menu happened to still be open ran this menu's own highlighted
-//!    action too. Fixed by scoping those three keys (not `Escape`,
-//!    which is deliberately still document-wide) to keydowns actually
-//!    originating within the trigger or its content.
-//! 6. Tabbing from one open item directly to another (bypassing
-//!    `ArrowUp`/`ArrowDown` entirely — Tab is native browser behavior,
-//!    not something this component's own code runs on) left the
-//!    tree's own `highlighted` index pointing at whichever item it last
-//!    was, not wherever real focus actually moved to. Pressing Enter
-//!    then confirmed the stale highlighted item instead of the one the
-//!    user actually Tabbed to and pressed Enter on. Fixed by
-//!    reconciling the highlight to match `event`'s own target first,
-//!    whenever it names a specific item, before `ArrowUp`/`ArrowDown`/
-//!    `Enter` act on it.
-//! 7. Holding Enter down on a closed trigger opened the menu on the
-//!    initial keydown, then the first OS auto-repeat keydown (still
-//!    the same physical key-hold, before any release) immediately
-//!    confirmed the highlighted first item too — collapsing "open" and
-//!    "confirm the default item" into a single continuous hold, with
-//!    no chance for the user to look at the menu before it closed.
-//!    Repeated Enter keydowns must also cancel the browser's default
-//!    button activation. The trigger and menu require a fresh press.
-//!
-//! Runs against the DOM, so it needs a real browser:
-//! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
+//! Browser regressions for trigger invocation, command dispatch, focus and
+//! render-scope disposal. The showcase also exercises trusted Chrome input.
 
 use mikui_core::components::{ContextMenu, Mikui as CoreMikui};
 use mikui_runtime::{AppTree, NodeId};
@@ -233,6 +178,7 @@ fn dispatch_keydown_with_repeat(target: &web_sys::EventTarget, key: &str, repeat
     let init = web_sys::KeyboardEventInit::new();
     init.set_key(key);
     init.set_bubbles(true);
+    init.set_composed(true);
     init.set_cancelable(true);
     init.set_repeat(repeat);
     let event = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
@@ -270,15 +216,264 @@ fn escape_closes_the_menu_even_while_focus_is_on_one_of_its_items() {
         .expect("item is an HtmlButtonElement");
     item.focus().expect("focus the item");
 
-    // Escape, dispatched from the ITEM, not the trigger — bubbles up to
-    // `document`, which is where the fix's listener lives, not down
-    // into the trigger's own now-irrelevant local `onkeydown`.
+    // Escape also works when dispatched from an item.
     dispatch_keydown(&item, "Escape");
 
     assert!(!mikui_core::components::is_context_menu_open(
         &tree.borrow(),
         trigger_id
     ));
+}
+
+#[wasm_bindgen_test]
+fn closed_shadow_menu_tracks_focus_and_dispatches_once() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let record = calls.clone();
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Commands")
+            .item("Copy")
+            .item_disabled("Paste")
+            .item("Duplicate")
+            .on_select(move |i| record.borrow_mut().push(i)),
+    );
+    let wrapper = trigger.parent_element().unwrap();
+    let host = wrapper.parent_element().unwrap();
+    let shadow = host
+        .attach_shadow(&web_sys::ShadowRootInit::new(
+            web_sys::ShadowRootMode::Closed,
+        ))
+        .unwrap();
+    shadow.append_child(&wrapper).unwrap();
+    let rows = trigger.next_element_sibling().unwrap().children();
+    let copy = rows.item(0).unwrap();
+    let duplicate = rows.item(2).unwrap();
+    dispatch_keydown(&trigger, "ContextMenu");
+    assert_eq!(shadow.active_element(), Some(copy.clone()));
+    dispatch_keydown(&copy, "ArrowDown");
+    assert_eq!(shadow.active_element(), Some(duplicate.clone()));
+    dispatch_keydown(&duplicate, "Escape");
+    assert_eq!(shadow.active_element().as_ref(), Some(trigger.as_ref()));
+    dispatch_keydown(&trigger, "Enter");
+    copy.unchecked_ref::<web_sys::HtmlElement>().click();
+    assert_eq!(shadow.active_element().as_ref(), Some(trigger.as_ref()));
+    assert_eq!(*calls.borrow(), [0]);
+
+    dispatch_keydown(&trigger, "Enter");
+    let owner = Rc::downgrade(&tree);
+    drop(tree);
+    mikui_web::render::dispose_windowed_collections(&host);
+    assert!(owner.upgrade().is_none());
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    assert!(trigger
+        .next_element_sibling()
+        .unwrap()
+        .has_attribute("hidden"));
+    dispatch_keydown(&copy, "Enter");
+    copy.unchecked_ref::<web_sys::HtmlElement>().click();
+    assert_eq!(*calls.borrow(), [0]);
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+async fn removing_the_popover_reconciles_the_tree_and_releases_open_handlers() {
+    let (trigger, tree) = mount_context_menu(ContextMenu::new("Commands").item("Copy"));
+    let id = trigger_node_id(&tree);
+    let wrapper = trigger.parent_element().unwrap();
+    let panel = trigger.next_element_sibling().unwrap();
+    dispatch_keydown(&trigger, "Enter");
+    trigger.focus().unwrap();
+    assert!(panel.matches(":popover-open").unwrap());
+    panel.remove();
+    wrapper.append_child(&panel).unwrap();
+    assert!(!panel.matches(":popover-open").unwrap());
+    wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&wasm_bindgen::JsValue::NULL))
+        .await
+        .unwrap();
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        id
+    ));
+    assert!(panel.has_attribute("hidden"));
+    assert_eq!(
+        trigger.get_attribute("aria-expanded").as_deref(),
+        Some("false")
+    );
+    assert!(!dispatch_keydown_with_repeat(&trigger, "Escape", false));
+    dispatch_keydown(&trigger, "ContextMenu");
+    assert!(panel.matches(":popover-open").unwrap());
+    assert_eq!(document().active_element(), panel.first_element_child());
+    dispatch_keydown(&trigger, "Escape");
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+async fn detaching_an_ancestor_closes_the_retained_menu_before_another_event() {
+    let (trigger, tree) = mount_context_menu(ContextMenu::new("Commands").item("Copy"));
+    let id = trigger_node_id(&tree);
+    let wrapper = trigger.parent_element().unwrap();
+    let host = wrapper.parent_element().unwrap();
+    let parent = host.parent_node().unwrap();
+    let panel = trigger.next_element_sibling().unwrap();
+    // Keep an incidental focusout from closing the menu during removal.
+    let stop =
+        wasm_bindgen::closure::Closure::<dyn Fn(web_sys::Event)>::new(|event: web_sys::Event| {
+            event.stop_propagation()
+        });
+    host.add_event_listener_with_callback_and_bool("focusout", stop.as_ref().unchecked_ref(), true)
+        .unwrap();
+    dispatch_keydown(&trigger, "Enter");
+    assert!(panel.matches(":popover-open").unwrap());
+    host.remove();
+    parent.append_child(&host).unwrap();
+    assert!(!panel.matches(":popover-open").unwrap());
+    wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&wasm_bindgen::JsValue::NULL))
+        .await
+        .unwrap();
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        id
+    ));
+    assert!(panel.has_attribute("hidden"));
+    host.remove_event_listener_with_callback_and_bool(
+        "focusout",
+        stop.as_ref().unchecked_ref(),
+        true,
+    )
+    .unwrap();
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn keyboard_anchor_escapes_a_transformed_clipping_parent() {
+    let (trigger, _tree) = mount_context_menu(ContextMenu::new("Commands").item("Copy"));
+    let wrapper = trigger.parent_element().unwrap();
+    wrapper
+        .set_attribute(
+            "style",
+            "position:fixed;left:30px;top:24px;transform:scale(.8);\
+         transform-origin:top left;overflow:hidden;height:32px",
+        )
+        .unwrap();
+    dispatch_keydown(&trigger, "ContextMenu");
+    let anchor = trigger.get_bounding_client_rect();
+    let panel = trigger.next_element_sibling().unwrap();
+    let rect = panel.get_bounding_client_rect();
+    assert!(
+        (rect.left() - anchor.left() - 2.).abs() < 1.,
+        "left {}",
+        rect.left()
+    );
+    assert!(
+        (rect.top() - anchor.bottom()).abs() < 1.,
+        "top {}",
+        rect.top()
+    );
+    let hit = document()
+        .element_from_point(rect.left() as f32 + 12., rect.bottom() as f32 - 8.)
+        .unwrap();
+    assert!(panel.contains(Some(&hit)));
+    dispatch_keydown(&trigger, "Escape");
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn command_callback_can_move_focus_outside_without_restoration() {
+    let outside = document()
+        .create_element("button")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    document().body().unwrap().append_child(&outside).unwrap();
+    let destination = outside.clone();
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Commands")
+            .item("Go")
+            .on_select(move |_| destination.focus().unwrap()),
+    );
+    dispatch_keydown(&trigger, "Enter");
+    let item = trigger
+        .next_element_sibling()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
+    dispatch_keydown(&item, "Enter");
+    assert_eq!(document().active_element().as_ref(), Some(outside.as_ref()));
+    assert!(!mikui_core::components::is_context_menu_open(
+        &tree.borrow(),
+        trigger_node_id(&tree)
+    ));
+    outside.remove();
+    trigger.parent_element().unwrap().remove();
+}
+
+#[wasm_bindgen_test]
+fn reopening_from_a_command_keeps_one_keyboard_handler() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let record = calls.clone();
+    let (trigger, _tree) = mount_context_menu(
+        ContextMenu::new("Commands")
+            .item("Again")
+            .item("Done")
+            .on_select(move |i| {
+                record.borrow_mut().push(i);
+                if i == 0 {
+                    let trigger = document()
+                        .active_element()
+                        .unwrap()
+                        .parent_element()
+                        .unwrap()
+                        .previous_element_sibling()
+                        .unwrap();
+                    dispatch_keydown(&trigger, "ContextMenu");
+                }
+            }),
+    );
+    let rows = trigger.next_element_sibling().unwrap().children();
+    let again = rows.item(0).unwrap();
+    let done = rows.item(1).unwrap();
+    dispatch_keydown(&trigger, "Enter");
+    dispatch_keydown(&again, "Enter");
+    assert_eq!(document().active_element(), Some(again.clone()));
+    dispatch_keydown(&again, "ArrowDown");
+    assert_eq!(document().active_element(), Some(done.clone()));
+    dispatch_keydown(&done, "Enter");
+    assert_eq!(*calls.borrow(), [0, 1]);
+    assert_eq!(document().active_element().as_ref(), Some(trigger.as_ref()));
+    let wrapper = trigger.parent_element().unwrap();
+    mikui_web::render::dispose_windowed_collections(&wrapper);
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn disposing_the_open_menu_subtree_releases_its_callbacks_immediately() {
+    let calls = Rc::new(Cell::new(0));
+    let record = Rc::clone(&calls);
+    let (trigger, tree) = mount_context_menu(
+        ContextMenu::new("Commands")
+            .item("Copy")
+            .on_select(move |_| record.set(record.get() + 1)),
+    );
+    let menu = trigger.parent_element().unwrap();
+    let wrapper = menu.parent_element().unwrap();
+    let item = trigger
+        .next_element_sibling()
+        .unwrap()
+        .first_element_child()
+        .unwrap();
+    dispatch_keydown(&trigger, "Enter");
+    assert_eq!(document().active_element(), Some(item.clone()));
+    let owner = Rc::downgrade(&tree);
+    drop(tree);
+    mikui_web::render::dispose_windowed_collections(&menu);
+    assert!(owner.upgrade().is_none());
+    dispatch_keydown(&item, "Enter");
+    item.unchecked_ref::<web_sys::HtmlElement>().click();
+    assert_eq!(calls.get(), 0);
+    mikui_web::render::dispose_windowed_collections(&wrapper);
+    wrapper.remove();
 }
 
 #[wasm_bindgen_test]
@@ -299,10 +494,7 @@ fn a_detached_triggers_document_click_listener_stops_touching_tree_state() {
     // unmounting this whole app/page would leave it in.
     trigger.remove();
 
-    // A document click would normally close any open menu (see
-    // `render_context_menu_trigger`'s own doc) — but this trigger's
-    // listener must have already detected it's no longer connected and
-    // removed itself instead of running that logic.
+    // Outside clicks must ignore a trigger that has left the document.
     let click = web_sys::Event::new("click").expect("Event::new");
     document()
         .dispatch_event(&click)
@@ -311,7 +503,7 @@ fn a_detached_triggers_document_click_listener_stops_touching_tree_state() {
     assert!(
         mikui_core::components::is_context_menu_open(&tree.borrow(), trigger_id),
         "a disconnected trigger's document listener must not keep acting \
-         on tree state — it should have detached itself instead"
+         on tree state"
     );
 }
 
@@ -584,6 +776,14 @@ fn an_unrelated_focused_buttons_enter_does_not_confirm_this_menus_highlighted_it
         .expect("append unrelated button");
     unrelated.focus().expect("focus the unrelated button");
 
+    assert!(
+        !mikui_core::components::is_context_menu_open(&tree.borrow(), trigger_id),
+        "focus leaving the menu should dismiss it before any unrelated input"
+    );
+    assert_eq!(
+        document().active_element().as_ref(),
+        Some(unrelated.as_ref())
+    );
     dispatch_keydown(&unrelated, "Enter");
 
     assert_eq!(
@@ -592,12 +792,6 @@ fn an_unrelated_focused_buttons_enter_does_not_confirm_this_menus_highlighted_it
         "an unrelated button's own Enter must not confirm this menu's \
          highlighted item"
     );
-    assert!(
-        mikui_core::components::is_context_menu_open(&tree.borrow(), trigger_id),
-        "the menu must still be open — an unrelated Enter must not \
-         close it either"
-    );
-
     unrelated.remove();
 }
 

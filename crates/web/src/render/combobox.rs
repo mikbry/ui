@@ -7,11 +7,12 @@ use serde_json::Value;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, KeyboardEvent,
-    ShadowRoot, ShadowRootMode, Window,
+    ShadowRoot, Window,
 };
 
 use super::{
-    ancestor_tree_roots, fire_action,
+    closed_shadow_at, fire_action,
+    popup::PopupOwner,
     windowed::{listen_for_element, AttachedListener},
 };
 use crate::dialog::claim_popup_backdrop;
@@ -50,6 +51,7 @@ struct Projection {
     options: Vec<HtmlElement>,
     was_connected: Cell<bool>,
     keep_query_until_blur: Cell<bool>,
+    dismissal: PopupOwner,
     outside_listener: Cell<Option<AttachedListener>>,
     pending_presses: RefCell<Vec<PendingPress>>,
 }
@@ -67,8 +69,10 @@ impl Projection {
         let model = &snapshot.model;
         let open = model.is_open();
         if open {
+            self.dismissal.open(&self.popup);
             self.keep_query_until_blur.set(false);
         } else {
+            self.dismissal.close();
             self.pending_presses.borrow_mut().clear();
         }
         let value = if open || self.keep_query_until_blur.get() {
@@ -214,13 +218,14 @@ impl Projection {
             // after a live interaction or document press retires the listener.
             if !this.root.is_connected() {
                 if this.was_connected.get() {
+                    this.dismissal.close();
                     this.pending_presses.borrow_mut().clear();
                     this.outside_listener.take();
                 }
                 return;
             }
             this.was_connected.set(true);
-            if this.is_open() {
+            if this.is_open() && this.dismissal.owns(&event) {
                 // A stopped synthetic event can be dispatched again before its timer runs.
                 this.finish_press(&event);
                 if let Err(error) = this.capture_press(&event, None) {
@@ -247,11 +252,7 @@ impl Projection {
         }
         // Resolve boundaries at dispatch, since an open control may move.
         let origin = path.get(0);
-        let hidden = ancestor_tree_roots(&self.root)
-            .filter_map(|root| root.dyn_into::<ShadowRoot>().ok())
-            .find(|root| {
-                root.mode() == ShadowRootMode::Closed && root.host().is_same_node(origin.dyn_ref())
-            });
+        let hidden = closed_shadow_at(&self.root, origin.dyn_ref());
         let Some(shadow) = hidden else {
             // Dialog owns the rest of a claimed gesture, so the editor
             // keeps focus and its uncommitted query until it actually blurs.
@@ -443,6 +444,7 @@ pub(super) fn render(
         options,
         was_connected: Cell::new(false),
         keep_query_until_blur: Cell::new(false),
+        dismissal: PopupOwner::new(document)?,
         outside_listener: Cell::new(None),
         pending_presses: RefCell::new(Vec::new()),
     });

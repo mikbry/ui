@@ -34,6 +34,9 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 use super::label;
 
 fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
+    if style.stroke_width == 0.0 && style.fill.a == 0.0 {
+        return;
+    }
     super::rounded_chrome::emit_input_toast_chrome(
         scene,
         Quad {

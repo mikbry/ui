@@ -19,11 +19,13 @@ use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+/// Owned AppKit is the ordinary macOS window. `MIKUI_APPKIT=smoke` adds
+/// the foreground proof; `0` or `winit` selects the compatibility loop.
 pub(super) fn selection(value: Option<&str>) -> Option<bool> {
     match value {
-        Some("1") => Some(false),
+        Some("0" | "winit") => None,
         Some("smoke") => Some(true),
-        _ => None,
+        _ => Some(false),
     }
 }
 
@@ -42,6 +44,7 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
     })?;
     let mut app = crate::desktop::renderer(core)?;
     catalogue.select(&mut app, entry)?;
+    let proof = smoke.then(|| smoke::Proof::new(entry, &app));
     let mut owner = AppKitAccessibility::new(&window, app);
     if !owner.set_enabled(true) {
         return Err("could not attach Components accessibility".into());
@@ -55,7 +58,7 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
         keyboard: AppKitRetainedInput::new(&window),
         input: Vec::new(),
         retry: false,
-        proof: smoke.then(|| smoke::Proof::new(entry)),
+        proof,
     };
     let mut result = Ok(());
     application.run(&window, |event| {
@@ -243,11 +246,13 @@ impl Host<'_> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_explicit_values_select_the_owned_host() {
-        for value in [None, Some("0"), Some("other")] {
+    fn owned_host_is_default_and_compat_is_explicit() {
+        for value in [Some("0"), Some("winit")] {
             assert_eq!(super::selection(value), None);
         }
-        assert_eq!(super::selection(Some("1")), Some(false));
+        for value in [None, Some("1"), Some("other")] {
+            assert_eq!(super::selection(value), Some(false));
+        }
         assert_eq!(super::selection(Some("smoke")), Some(true));
     }
 }

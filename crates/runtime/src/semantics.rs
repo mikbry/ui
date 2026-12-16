@@ -116,6 +116,12 @@ pub enum AccessRole {
     Status,
     /// Non-interactive heading with its one-based document outline level.
     Heading(u8),
+    /// An adjustable single-value numeric range.
+    Slider,
+    /// Pressed state of a standalone or multiple-selection toggle.
+    ToggleButton(bool),
+    /// Checked state of a single-selection toggle group item.
+    Radio(bool),
     /// A select trigger with a single choice.
     ComboBox,
     /// One keyboard stop for mutually exclusive choices.
@@ -289,11 +295,9 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             focusable: !field.disabled,
             ..Default::default()
         },
-        NodeKind::Image(_) => AccessSemantics {
-            // `ImageProps` carries no alt-text field yet (#196 never added
-            // one) — a nameless `Image` is a known gap tracked as a
-            // follow-up, not an oversight here; see ADR 0016.
+        NodeKind::Image(img) => AccessSemantics {
             role: AccessRole::Image,
+            name: img.alt.as_deref().and_then(non_empty),
             ..Default::default()
         },
         NodeKind::Table(_) => AccessSemantics {
@@ -316,6 +320,37 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             },
             ..Default::default()
         },
+        NodeKind::Custom { type_name, props } if type_name == "toggle_group" => AccessSemantics {
+            role: AccessRole::Group,
+            name: props["label"].as_str().and_then(non_empty),
+            disabled: props["disabled"] == true,
+            ..Default::default()
+        },
+        NodeKind::Custom { type_name, props }
+            if type_name == "toggle_button" && props.is_object() =>
+        {
+            let disabled = props["disabled"] == true;
+            let pressed = props["pressed"] == true;
+            AccessSemantics {
+                role: if props["radio"] == true {
+                    AccessRole::Radio(pressed)
+                } else {
+                    AccessRole::ToggleButton(pressed)
+                },
+                name: props["aria_label"]
+                    .as_str()
+                    .and_then(non_empty)
+                    .or_else(|| props["label"].as_str().and_then(non_empty)),
+                disabled,
+                focusable: !disabled,
+                actions: if disabled {
+                    Vec::new()
+                } else {
+                    vec![AccessAction::Press]
+                },
+                ..Default::default()
+            }
+        }
         NodeKind::Custom { type_name, props } if type_name == "checkbox" && props.is_object() => {
             let disabled = props["disabled"] == true;
             let checked = if props["indeterminate"] == true {
@@ -335,6 +370,17 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
                 } else {
                     vec![AccessAction::Press]
                 },
+                ..custom_access_semantics(props)
+            }
+        }
+        NodeKind::Custom { type_name, props } if type_name == "slider" && props.is_object() => {
+            let disabled = props["disabled"] == true;
+            AccessSemantics {
+                role: AccessRole::Slider,
+                disabled,
+                focusable: !disabled,
+                // Adjusting a value is never a Press action.
+                actions: Vec::new(),
                 ..custom_access_semantics(props)
             }
         }
@@ -592,13 +638,23 @@ mod tests {
                 Checkbox(state)
             );
         }
-        // Checkbox (16) and Heading (19) carry payloads.
+        for state in [false, true] {
+            for (role, wire) in [
+                (ToggleButton(state), json!({"toggle_button": state})),
+                (Radio(state), json!({"radio": state})),
+            ] {
+                assert_eq!(serde_json::to_value(role).unwrap(), wire);
+                assert_eq!(serde_json::from_value::<AccessRole>(wire).unwrap(), role);
+            }
+        }
+        // Checkbox (16), Heading (19), ToggleButton (21), Radio (22) carry payloads.
         for (index, role, name) in [
             (17, ProgressBar, "progress_bar"),
             (18, Status, "status"),
-            (20, ComboBox, "combo_box"),
-            (21, RadioGroup, "radio_group"),
-            (22, Textarea, "textarea"),
+            (20, Slider, "slider"),
+            (23, ComboBox, "combo_box"),
+            (24, RadioGroup, "radio_group"),
+            (25, Textarea, "textarea"),
         ] {
             let variant = U32Deserializer::<Error>::new(index);
             assert_eq!(AccessRole::deserialize(variant).unwrap(), role);
