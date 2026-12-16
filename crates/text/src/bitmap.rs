@@ -734,6 +734,7 @@ pub fn bitmap_glyph(character: char) -> [u8; 7] {
         '=' => [0b00000, 0b11111, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000],
         '?' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100],
         '¿' => [0b00100, 0b00000, 0b00100, 0b01000, 0b10000, 0b10001, 0b01110],
+        '@' => [0b01110, 0b10001, 0b10111, 0b10101, 0b10111, 0b10000, 0b01110],
         '#' => [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010],
         '·' => [0b00000, 0b00000, 0b00000, 0b00100, 0b00000, 0b00000, 0b00000],
         // Guillemets sit at mid-x-height, like a hyphen, rather than the
@@ -774,6 +775,13 @@ pub fn cache_key_for(ch: char, font_size_px: f32) -> GlyphCacheKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_card_handles_have_a_visible_at_sign() {
+        let bits = bitmap_glyph(normalize_bitmap_char('@'));
+        assert!(!is_fallback_glyph(&bits));
+        assert_ne!(bits, [0; 7]);
+    }
 
     #[test]
     fn keyboard_symbols_have_distinct_visible_glyphs() {

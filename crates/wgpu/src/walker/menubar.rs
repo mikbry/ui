@@ -210,7 +210,7 @@ impl Popup {
         rect_contains_rounded(self.rect, self.radii, point)
     }
 
-    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub(crate) fn row_rect(&self, row: usize) -> Rect {
         let mut rect = self.rows;
         rect.origin.y += row as f32 * self.row_height;
@@ -239,7 +239,49 @@ pub(crate) fn render_popup(
     previous: Option<&Popup>,
 ) -> Option<Popup> {
     let menu = model.open_menu()?;
-    let items = model.menus()[menu].items();
+    render_commands(
+        scene,
+        metrics,
+        node,
+        Commands::Bar(model, menu, anchor),
+        previous,
+    )
+}
+
+pub(crate) enum Commands<'a> {
+    Bar(&'a Menubar, usize, Rect),
+    Context(&'a mikui_core::headless::MenuList, Point),
+}
+
+/// Shared panel, clipping, row geometry and scroll window for both menu hosts.
+pub(crate) fn render_commands(
+    scene: &mut Scene,
+    metrics: &Metrics<'_>,
+    node: NodeId,
+    commands: Commands<'_>,
+    previous: Option<&Popup>,
+) -> Option<Popup> {
+    let (items, menu, focus, anchor) = match commands {
+        Commands::Bar(model, menu, anchor) => (
+            model.menus()[menu].items(),
+            menu,
+            model.focus_target(),
+            anchor,
+        ),
+        Commands::Context(list, point) => {
+            let focus = list
+                .selected_index()
+                .map_or(MenubarFocus::Popup(0), |item| {
+                    MenubarFocus::Item(MenubarSelection { menu: 0, item })
+                });
+            (
+                list.items(),
+                0,
+                Some(focus),
+                Rect::new(point, Size::new(0., 0.)),
+            )
+        }
+    };
     let panel = metrics.theme.panel_compact();
     let row_height = metrics.theme.body_style().line_height_px + 8.0;
     let padding = panel.padding;
@@ -259,7 +301,12 @@ pub(crate) fn render_popup(
         + padding.right;
     // Keep at least one row when there is very little room. Keyboard movement
     // adjusts the visible range as needed when a menu is taller than the window.
-    let available = (viewport.height - anchor.height_end()).max(anchor.origin.y) - POPUP_GAP;
+    let available = match commands {
+        Commands::Bar(..) => {
+            (viewport.height - anchor.height_end()).max(anchor.origin.y) - POPUP_GAP
+        }
+        Commands::Context(..) => viewport.height,
+    };
     let capacity = ((available - vertical_padding) / row_height)
         .floor()
         .max(1.0) as usize;
@@ -267,7 +314,7 @@ pub(crate) fn render_popup(
     let previous = previous.filter(|popup| popup.node == node && popup.menu == menu);
     let mut scroll = previous.map_or_else(ScrollState::default, |popup| popup.scroll);
     scroll.set_extent(items.len() as f32 * row_height, count as f32 * row_height);
-    let focus = model.focus_target();
+
     // Reveal on open or resize. Repeating this on every repaint would undo
     // wheel movement through a range containing only disabled commands.
     if previous.is_none_or(|popup| popup.count != count || popup.row_height != row_height) {
@@ -280,13 +327,24 @@ pub(crate) fn render_popup(
         width.min(viewport.width),
         (count.max(1) as f32 * row_height + vertical_padding).min(viewport.height),
     );
-    let rect = popover_rect(
-        Rect::new(anchor.origin, Size::new(size.width, anchor.size.height)),
-        size,
-        Side::Bottom,
-        POPUP_GAP,
-        viewport,
-    );
+    let rect = match commands {
+        Commands::Context(_, point) => {
+            use mikui_core::geometry as geo;
+            crate::input_router::from_core_rect(mikui_core::components::context_menu::popup_rect(
+                geo::Point::new(point.x, point.y),
+                geo::Size::new(size.width, size.height),
+                geo::Size::new(viewport.width, viewport.height),
+                2.,
+            ))
+        }
+        Commands::Bar(..) => popover_rect(
+            Rect::new(anchor.origin, Size::new(size.width, anchor.size.height)),
+            size,
+            Side::Bottom,
+            POPUP_GAP,
+            viewport,
+        ),
+    };
     let radii = CornerRadii::all(panel.corner_radius);
     let rows: Vec<_> = items[first..first + count]
         .iter()

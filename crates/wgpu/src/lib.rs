@@ -2,6 +2,11 @@
 // bridges, Linux GIO bridge and Windows UIA subclass allow unsafe code locally and document
 // their safety requirements at the call sites.
 #![deny(unsafe_code)]
+// The owned AppKit shell (no winit) does not drive the winit event routers
+// (toast, resizable drag, menubar and sidebar keys, caret and spinner
+// deadlines). They stay compiled for the compatibility shell, so the owned
+// build leaves them unreferenced until they are wired to AppKit input (#605).
+#![cfg_attr(all(native_shell, not(winit_shell)), allow(dead_code, unused_imports))]
 //! WGPU backend for mikui.
 //! Renders `mikui-runtime::AppTree` data and low-level `Scene` primitive streams
 //! through a WGPU surface.
@@ -74,10 +79,12 @@
 //! [`mikui_web`]: https://docs.rs/mikui-web
 //! [`mikui_console`]: https://docs.rs/mikui-console
 
-#[cfg(any(feature = "winit", target_arch = "wasm32"))]
+#[cfg(any(native_shell, target_arch = "wasm32"))]
 pub mod app;
 #[cfg(target_os = "macos")]
 pub mod appkit;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+pub mod appkit_host;
 pub mod bridge;
 pub mod builder;
 pub mod components;
@@ -93,7 +100,7 @@ pub mod confirm_dialog;
 // layout boxes + idle-state theme values to a `mikui_runtime` tree
 // snapshot. See this module's own doc comment for the exact scope.
 pub mod conformance;
-#[cfg(any(feature = "winit", target_arch = "wasm32"))]
+#[cfg(any(native_shell, target_arch = "wasm32"))]
 pub mod high_level;
 // Backend-neutral on every target as of #385 (the winit-specific half of
 // its own contract — `WindowEvent`, `PhysicalKey`, … — is gated inside the
@@ -102,6 +109,8 @@ pub mod high_level;
 // `InputRouter` directly rather than re-deriving its modal-stack/Tab-trap
 // contract from scratch.
 pub mod input_router;
+#[cfg(native_shell)]
+pub(crate) mod platform;
 pub mod pointer;
 pub mod prelude;
 // `render::embedded::EmbeddedRenderer` (and the free pipeline helpers it
@@ -118,7 +127,7 @@ pub mod sheet;
 pub mod sidebar;
 pub mod text_edit;
 pub mod theme;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub mod toast;
 pub mod toast_stack;
 pub mod tooltip;
@@ -147,20 +156,21 @@ pub mod retained_label;
 mod rich_text;
 mod tessellation;
 
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 pub use app::__debug_apply_vibrancy;
-#[cfg(all(feature = "winit", target_os = "macos"))]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 pub use app::__debug_embedded_titlebar_window_attributes;
-#[cfg(any(feature = "winit", target_arch = "wasm32"))]
+#[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
-#[cfg(any(feature = "winit", target_arch = "wasm32"))]
+#[cfg(any(native_shell, target_arch = "wasm32"))]
 pub use high_level::Mikui;
 pub use pointer::{
     cursor_for_hit, dispatch_custom_click, hit_test, text_field_caret_hit,
-    text_field_word_click_hit, textarea_caret_hit, ClickHit, PointerCursor, PointerState,
+    text_field_word_click_hit, textarea_caret_hit, textarea_caret_hit_for_viewport, ClickHit,
+    PointerCursor, PointerState,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::capture::{capture_scene_rgba, capture_scene_rgba_with_slug_weights};
@@ -172,7 +182,7 @@ pub use render::embedded::{
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};
 #[cfg(not(target_arch = "wasm32"))]
 pub use render::RenderOutcome;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub use render::Renderer;
 pub use render_command::{build_render_commands, classify_primitive, RenderCommand, RenderLane};
 pub use renderer::WgpuRenderer;

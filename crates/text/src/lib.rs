@@ -1,9 +1,9 @@
 //! # mikui-text — domain-neutral text system trait + from-scratch bitmap prototype.
 //!
 //! `mikui-text` owns the contract every mikui backend uses to lay out and
-//! rasterize text. The crate owns TrueType decoding, font registration, layout,
-//! and the outline contract. Static OpenType CFF decoding and its character
-//! mapping use Skrifa behind the same [`SfntFace`] API.
+//! rasterize text. The crate owns TrueType and static OpenType CFF decoding,
+//! character mapping, font registration, layout, and the outline contract
+//! behind the same [`SfntFace`] API.
 //! Optional `opentype-shaping` exposes an isolated CPU Latin adapter under
 //! `shaping::opentype`, using HarfRust. It does not change `TextSystem` defaults.
 //!

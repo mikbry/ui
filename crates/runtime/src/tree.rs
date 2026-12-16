@@ -127,6 +127,51 @@ pub struct Node {
     pub transform: Transform,
 }
 
+/// Layout of the label and control within a Field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldOrientation {
+    #[default]
+    Vertical,
+    Horizontal,
+    /// Stack below the medium container breakpoint (28rem).
+    Responsive,
+}
+
+/// Semantic parts of the shared Field composition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldSlot {
+    Set {
+        disabled: bool,
+    },
+    Legend {
+        compact: bool,
+    },
+    Group,
+    Field {
+        orientation: FieldOrientation,
+        automatic_id: bool,
+        disabled: bool,
+        /// Effective state: declared invalidity or any validation message.
+        invalid: bool,
+        /// Invalidity the caller declared on the Field or its control, kept
+        /// so clearing validation messages restores it.
+        declared_invalid: bool,
+        /// The control must be filled in. Independent of invalidity.
+        required: bool,
+    },
+    Content,
+    Control,
+    Label,
+    Title,
+    Description,
+    Error,
+    ErrorList,
+    Message,
+    Separator,
+}
+
 /// The variant payload stored on a [`Node`].
 ///
 /// `Root` is a synthetic top-level container the tree always carries —
@@ -433,14 +478,17 @@ pub enum ImageSource {
 /// `mikui-layout` measures it by. `width`/`height` are always known at
 /// construction time — [`ImageSource::Encoded`]'s are read from the decoded
 /// header, [`ImageSource::Texture`]'s are supplied by the host alongside the
-/// handle — so, unlike `Text`/`Button`, an `Image` needs no
-/// `LeafMeasure` callback to size itself.
+/// handle. Text-only backends may measure the alternative instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageProps {
     pub source: ImageSource,
     pub fit: ImageFit,
     pub width: u32,
     pub height: u32,
+    /// Text alternative supplied by a composition such as Avatar.
+    /// Older trees and standalone images carry no alternative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
 }
 
 /// Payload for a `Text` node: the string to render plus the semantic
@@ -489,7 +537,6 @@ pub struct ButtonProps {
 pub struct AppTree {
     identity: std::sync::Arc<()>,
     pub(crate) collections: std::collections::HashMap<NodeId, crate::windowed::Collection>,
-    node_actions: std::collections::HashMap<NodeId, Vec<ActionId>>,
     nodes: Vec<Slot>,
     free: Vec<u32>,
     root: NodeId,
@@ -524,6 +571,7 @@ pub struct AppTree {
 struct Slot {
     generation: u32,
     node: Option<Node>,
+    field: Option<FieldSlot>,
     // Keep scope metadata out of the exhaustive public ViewProps.
     direction: Option<Direction>,
     rich_text: Option<Box<crate::rich_text::RichText>>,
@@ -672,7 +720,6 @@ impl AppTree {
             actions: self.actions.stage_allocations(),
             focused_text_field: self.focused_text_field,
             collections: self.collections.clone(),
-            node_actions: self.node_actions.clone(),
         };
         let result = edit(&mut draft);
         if result.is_ok() {
@@ -683,7 +730,6 @@ impl AppTree {
             std::mem::swap(&mut self.epoch, &mut draft.epoch);
             std::mem::swap(&mut self.focused_text_field, &mut draft.focused_text_field);
             std::mem::swap(&mut self.collections, &mut draft.collections);
-            std::mem::swap(&mut self.node_actions, &mut draft.node_actions);
             self.actions.swap_allocations(&mut draft.actions);
         }
         (result, draft)
@@ -694,7 +740,6 @@ impl AppTree {
         let mut tree = Self {
             identity: std::sync::Arc::new(()),
             collections: Default::default(),
-            node_actions: Default::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             root: NodeId::from_raw(0, 0),
@@ -808,15 +853,27 @@ impl AppTree {
         &mut self.actions
     }
 
+    /// Register a fresh local callback for the lifetime of a node. Removing
+    /// the node or an ancestor retires the callback, even if its ID was
+    /// replaced in custom props. A stale owner allocates nothing.
+    pub fn register_node_action(
+        &mut self,
+        owner: NodeId,
+        handler: impl FnMut(&mut RuntimeCtx) + 'static,
+    ) -> Option<ActionId> {
+        self.get(owner)?;
+        let action = self.actions.register_local(handler);
+        self.own_action(owner, action);
+        Some(action)
+    }
+
     /// Tie a component's private action to its node. Removing the node
     /// unregisters the action, even when the ID lives in custom JSON props.
+    /// Explicit ownership replaces any previous owner, including a windowed
+    /// row whose builder is still running.
     /// Use a separate registration for each owner.
     pub fn own_action(&mut self, node: NodeId, action: ActionId) -> bool {
-        if self.get(node).is_none() || !self.actions.contains(action) {
-            return false;
-        }
-        self.own_actions(node, [action]);
-        true
+        self.get(node).is_some() && self.actions.set_owner(action, node)
     }
 
     /// Fire `id` the way real interactive dispatch does (console
@@ -867,7 +924,10 @@ impl AppTree {
     /// here would just be a second place that invariant could drift out of
     /// sync with the first.
     pub fn focus_text_field(&mut self, id: NodeId) -> bool {
-        if self.get(id).is_none() || self.focused_text_field == Some(id) {
+        if self.get(id).is_none()
+            || self.inherits_disabled(id)
+            || self.focused_text_field == Some(id)
+        {
             return false;
         }
         let previous = self.focused_text_field.replace(id);
@@ -921,6 +981,35 @@ impl AppTree {
             return None;
         }
         slot.node.as_ref()
+    }
+
+    /// Composition belongs to the allocation, outside the public node and snapshot schemas.
+    pub fn field_slot(&self, id: NodeId) -> Option<FieldSlot> {
+        self.get(id)?;
+        self.nodes[id.index as usize].field
+    }
+
+    /// Annotate a newly lowered part, including parts copied into a staged tree.
+    pub fn set_field_slot(&mut self, id: NodeId, part: FieldSlot) {
+        if self.get(id).is_some() && self.field_slot(id) != Some(part) {
+            self.nodes[id.index as usize].field = Some(part);
+            self.touch(id);
+        }
+    }
+
+    /// A live child update can change local state but cannot unlock its Field or FieldSet.
+    pub fn inherits_disabled(&self, id: NodeId) -> bool {
+        let mut parent = self.get(id).and_then(|node| node.parent);
+        while let Some(id) = parent {
+            if matches!(
+                self.field_slot(id),
+                Some(FieldSlot::Set { disabled: true } | FieldSlot::Field { disabled: true, .. })
+            ) {
+                return true;
+            }
+            parent = self.get(id).and_then(|node| node.parent);
+        }
+        false
     }
 
     /// Mutable lookup. Same staleness guard as [`AppTree::get`].
@@ -1341,13 +1430,27 @@ impl AppTree {
         height: u32,
         class: StyleClass,
     ) -> NodeId {
-        let kind = NodeKind::Image(ImageProps {
-            source,
-            fit,
-            width,
-            height,
-        });
-        self.alloc_and_attach(parent, kind, class)
+        self.push_image_props_unchecked(
+            parent,
+            ImageProps {
+                source,
+                fit,
+                width,
+                height,
+                alt: None,
+            },
+            class,
+        )
+    }
+
+    /// Append an image with its text alternative and a validated class.
+    pub fn push_image_props_unchecked(
+        &mut self,
+        parent: NodeId,
+        props: ImageProps,
+        class: StyleClass,
+    ) -> NodeId {
+        self.alloc_and_attach(parent, NodeKind::Image(props), class)
     }
 
     /// Associate registrations created by a control with its node. Custom
@@ -1356,9 +1459,8 @@ impl AppTree {
     #[doc(hidden)]
     pub fn own_actions(&mut self, node: NodeId, actions: impl IntoIterator<Item = ActionId>) {
         debug_assert!(self.get(node).is_some());
-        let mut actions = actions.into_iter().peekable();
-        if actions.peek().is_some() {
-            self.node_actions.entry(node).or_default().extend(actions);
+        for action in actions {
+            self.own_action(node, action);
         }
     }
 
@@ -1379,6 +1481,24 @@ impl AppTree {
             props,
         };
         Ok(self.alloc_and_attach(parent, kind, style))
+    }
+
+    /// Build a custom leaf whose newly registered callbacks are released
+    /// with the leaf. Validate the class before allocating any callbacks.
+    /// If the builder unwinds, retire the partial leaf and its callbacks.
+    pub fn push_custom_with_actions(
+        &mut self,
+        parent: NodeId,
+        type_name: impl Into<String>,
+        class: impl Into<String>,
+        props: impl FnOnce(&mut ActionRegistry) -> serde_json::Value,
+    ) -> Result<NodeId, ClassParseError> {
+        let id = self.push_custom(parent, type_name, serde_json::Value::Null, class)?;
+        let value = self.with_owned_actions(id, |tree| props(tree.actions_mut()));
+        if let NodeKind::Custom { props, .. } = &mut self.get_mut(id).expect("just inserted").kind {
+            *props = value;
+        }
+        Ok(id)
     }
 
     // ---- in-place mutation for already-built nodes (#177) ----
@@ -1574,8 +1694,26 @@ impl AppTree {
         self.update_text_field(id, value, caret, anchor, None)
     }
 
+    /// Set a TextField's validation flag in place. Keeps identity, value,
+    /// selection, focus and HTML id. Returns `false` when unchanged, stale or
+    /// not a TextField.
+    pub fn set_text_field_invalid(&mut self, id: NodeId, invalid: bool) -> bool {
+        let changed = match self.get_mut(id).map(|node| &mut node.kind) {
+            Some(NodeKind::TextField(props)) if props.invalid != invalid => {
+                props.invalid = invalid;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.touch(id);
+        }
+        changed
+    }
+
     /// Set a TextField's edit state, placeholder and disabled flag in one
     /// tracked mutation. Keeps its identity, HTML id and validation state.
+    /// An enclosing disabled Field or FieldSet keeps the input disabled.
     /// Text and selection use the same normalization as [Self::set_text_field_value].
     pub fn set_text_field_state(
         &mut self,
@@ -1597,6 +1735,8 @@ impl AppTree {
         anchor: Option<usize>,
         presentation: Option<(&str, bool)>,
     ) -> bool {
+        let presentation = presentation
+            .map(|(placeholder, disabled)| (placeholder, disabled || self.inherits_disabled(id)));
         let value = strip_line_breaks(value);
         let caret = clamp_to_char_boundary(&value, caret);
         let anchor = anchor
@@ -1642,8 +1782,24 @@ impl AppTree {
     /// reason [`AppTree::set_text`] takes `content: &str`: a host ticking
     /// this every frame with an unchanged value must not pay for building
     /// (or cloning) a `Value` just to discover it matches. The clone only
-    /// happens on the actually-changed path.
+    /// happens on the actually-changed path for ordinary nodes. A control
+    /// inside a disabled Field or FieldSet must keep an object payload and
+    /// its effective disabled flag, even if the replacement omits the flag.
     pub fn set_custom_props(&mut self, id: NodeId, props: &serde_json::Value) -> bool {
+        let mut effective;
+        let props = if self.field_slot(id) == Some(FieldSlot::Control)
+            && self.inherits_disabled(id)
+            && props["disabled"] != true
+        {
+            if !props.is_object() {
+                return false;
+            }
+            effective = props.clone();
+            effective["disabled"] = true.into();
+            &effective
+        } else {
+            props
+        };
         let changed = {
             let Some(node) = self.get_mut(id) else {
                 return false;
@@ -1814,7 +1970,7 @@ impl AppTree {
 
     /// Remove `id` and every descendant, releasing each freed slot's
     /// `NodeId` index back to `alloc_node`'s `free` pool and
-    /// unregistering any [`ActionId`] a removed `Button` held. Returns the
+    /// unregistering node-owned callbacks and removed buttons’ actions. Returns the
     /// removed node (the subtree root only, not its descendants), or `None`
     /// if `id` is stale/missing **or names the root** — the root has no
     /// parent to detach from and the tree always carries exactly one, so
@@ -1845,6 +2001,32 @@ impl AppTree {
         removed
     }
 
+    /// Retire callbacks allocated during construction with their owning
+    /// subtree. Nested scopes (for example a checkbox in a windowed row)
+    /// assign each new action to its innermost owner; borrowed ids are
+    /// untouched. This also covers Custom controls whose action IDs are
+    /// opaque to the runtime.
+    pub fn with_owned_actions<T>(&mut self, node: NodeId, build: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.actions.allocation_owner.replace(node);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(self)));
+        self.actions.allocation_owner = previous;
+        match result {
+            Ok(value) => {
+                if self.get(node).is_none() {
+                    // A builder can roll back its own subtree before returning.
+                    // No future removal will drain actions for that generation.
+                    self.actions.remove_owned(node);
+                }
+                value
+            }
+            Err(payload) => {
+                // Restore the outer allocation scope before dropping user callbacks.
+                self.remove_node(node);
+                std::panic::resume_unwind(payload)
+            }
+        }
+    }
+
     /// Post-order free of `id` and every descendant: children first, then
     /// `id`'s own slot. Does **not** touch `id`'s entry in its parent's
     /// `children` list — the caller ([`AppTree::remove_node`]) does that
@@ -1856,11 +2038,7 @@ impl AppTree {
         for row in self.take_parked_windowed_rows(id) {
             self.free_subtree(row);
         }
-        if let Some(actions) = self.node_actions.remove(&id) {
-            for action in actions {
-                self.actions.remove(action);
-            }
-        }
+        self.actions.remove_owned(id);
         for child in node.children.clone() {
             self.free_subtree(child);
         }
@@ -1882,6 +2060,7 @@ impl AppTree {
         slot.generation = slot.generation.wrapping_add(1);
         slot.node = None;
         slot.rich_text = None;
+        slot.field = None;
         slot.direction = None;
         slot.own_revision = 0;
         slot.subtree_revision = 0;
@@ -1915,6 +2094,7 @@ impl AppTree {
             let id = NodeId::from_raw(index, 0);
             self.nodes.push(Slot {
                 generation: 0,
+                field: None,
                 rich_text: None,
                 direction: None,
                 node: Some(Node {
@@ -2102,6 +2282,31 @@ mod tests {
         assert!(matches!(root.kind, NodeKind::Root));
         assert!(root.parent.is_none());
         assert!(root.children.is_empty());
+    }
+
+    #[test]
+    fn view_wire_format_distinguishes_legacy_views_and_button_groups() {
+        use serde_json::json;
+
+        for (wire, label) in [
+            (json!({"kind": "view"}), None),
+            (
+                json!({"kind": "view", "aspect_ratio": {"width": 16, "height": 9}}),
+                None,
+            ),
+            (json!({"kind": "view", "button_group": ""}), Some("")),
+            (
+                json!({"kind": "view", "button_group": "Edit"}),
+                Some("Edit"),
+            ),
+        ] {
+            let kind: NodeKind = serde_json::from_value(wire.clone()).unwrap();
+            let NodeKind::View(props) = &kind else {
+                panic!("expected a View")
+            };
+            assert_eq!(props.button_group.as_deref(), label);
+            assert_eq!(serde_json::to_value(kind).unwrap(), wire);
+        }
     }
 
     #[test]
@@ -3064,6 +3269,37 @@ mod tests {
     }
 
     #[test]
+    fn node_actions_follow_committed_removals_and_reject_stale_owners() {
+        let mut tree = AppTree::new();
+        let owner = tree.push_view(tree.root(), "").unwrap();
+        let action = tree
+            .register_node_action(owner, |ctx| ctx.mark_dirty())
+            .unwrap();
+
+        let (result, retired) = tree.edit_nodes(|draft| {
+            draft.remove_node(owner).unwrap();
+            Err::<(), _>("rollback")
+        });
+        assert!(result.is_err());
+        drop(retired);
+        assert!(tree.fire_action(action).is_dirty());
+
+        let (result, retired) = tree.edit_nodes(|draft| {
+            draft.remove_node(owner).unwrap();
+            Ok::<_, ()>(())
+        });
+        result.unwrap();
+        drop(retired);
+        assert!(!tree.actions().contains(action));
+        let replacement = tree.push_view(tree.root(), "").unwrap();
+        assert_eq!(owner.index(), replacement.index());
+        assert!(tree.register_node_action(owner, |_| {}).is_none());
+        let fresh = tree.register_node_action(replacement, |_| {}).unwrap();
+        assert_eq!(fresh.index(), action.index());
+        assert!(!tree.actions().contains(action));
+    }
+
+    #[test]
     fn remove_node_unregisters_a_buttons_on_press_action() {
         let mut tree = AppTree::new();
         let root = tree.root();
@@ -3087,7 +3323,11 @@ mod tests {
         let single = tree.actions_mut().register_remote();
         let other = tree.actions_mut().register_remote();
         assert!(tree.own_action(node, single));
+        let previous = tree.push_view(tree.root(), "").unwrap();
+        assert!(tree.own_action(previous, other));
         tree.own_actions(node, [other]);
+        tree.remove_node(previous).unwrap();
+        assert!(tree.actions().contains(other));
 
         let mut retired = Retired::default();
         let result = retired.edit(&mut tree, |draft| {

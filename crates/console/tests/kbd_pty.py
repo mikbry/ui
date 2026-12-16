@@ -47,10 +47,10 @@ def grouped_kbd(session):
     os.write(session.master, b"\t\x1b[B\r")
     session.expect("[Enter]", "[Ctrl] + [B]")
     exercise(session)
-    session.resize(100, 48, "[Enter]", absent=("Loading...", "Saving changes..."))
+    session.resize(100, 110, "[Enter]", absent=("Loading...", "Saving changes..."))
     os.write(session.master, b"\x1b")
     session.expect(
-        "Data display", "[ Kbd ]", "Feedback", "Spinner", "Loading...", "Saving changes...",
+        "Data display", "[ Kbd ]", "Field", "Feedback", "Spinner", "Loading...", "Saving changes...",
         absent=("q/Esc Close",),
     )
     session.finish(focus_reporting=False)

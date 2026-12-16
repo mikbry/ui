@@ -16,20 +16,30 @@ def page_to(session, label):
         session.expect(f"[{page + 1}/{total}]")
 
 
+def action(session, keys, event, count):
+    os.write(session.master, keys)
+    session.expect()
+    assert session.transcript.count(event) == count, session.text
+
+
 def actions(session, count):
-    for key, event in [(b"\r", b"Opened Route.pdf"), (b"\x1b[B\r", b"Saved Route.pdf")]:
-        os.write(session.master, key)
-        session.expect()
-        assert session.transcript.count(event) == count, session.text
+    action(session, b"\r", b"Opened Route.pdf", count)
+    action(session, b"\x1b[B\r", b"Saved Route.pdf", count)
 
 
 def thread(session):
     page_to(session, "[ Open Route.pdf ]")
+    action(session, b"\r", b"Opened Route.pdf", 1)
+    # When Save starts the next page it receives focus on PageDown.
+    same_page = "[ Save ]" in session.text
+    page_to(session, "[ Save ]")
     session.expect("[ Save ]", "[processing] Swatches.png")
-    actions(session, 1)
+    action(session, b"\x1b[B\r" if same_page else b"\r", b"Saved Route.pdf", 1)
+    # In the grouped showcase the attachment and its action can straddle a page break.
+    page_to(session, "[error] Notes.txt")
     page_to(session, "[Retry] (disabled)")
     os.write(session.master, b"\r")
-    session.expect("[error] Notes.txt")
+    session.expect("[Retry] (disabled)", "The notes could not be shared.")
     assert session.transcript.count(b"Opened Route.pdf") == 1
     assert session.transcript.count(b"Saved Route.pdf") == 1
     page_to(session, "End of conversation")

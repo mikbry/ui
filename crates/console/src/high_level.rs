@@ -33,7 +33,9 @@ use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
 use crate::terminal_text::{clip_to_columns, cluster_width, column_width, grapheme_indices};
 
 mod combobox;
+mod context_menu;
 mod menubar;
+mod popover;
 #[cfg(test)]
 mod retained_tests;
 mod toast;
@@ -92,6 +94,8 @@ pub struct Mikui {
     retained_layout: Option<RetainedLayout>,
     combobox: combobox::Input,
     menubars: menubar::Menubars,
+    popovers: popover::Panels,
+    context: context_menu::ContextMenus,
     toast: toast::ToastOverlay,
 }
 
@@ -110,6 +114,8 @@ impl Mikui {
             retained_layout: None,
             combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
+            context: context_menu::ContextMenus::default(),
+            popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
     }
@@ -132,6 +138,8 @@ impl Mikui {
             retained_layout: None,
             combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
+            context: context_menu::ContextMenus::default(),
+            popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
     }
@@ -149,9 +157,9 @@ impl Mikui {
         self.toast.stack.clone()
     }
 
-    /// Run an interactive Console session. Visible, enabled Menubars and
+    /// Run an interactive Console session. Visible, enabled Menubars, Context Menus and
     /// Comboboxes request mouse reports, as do visible Toast controls.
-    /// Comboboxes also request focus reports to dismiss on terminal blur.
+    /// Comboboxes and open Context Menus request focus reports for dismissal on blur.
     /// On Windows, if the console hides its Quick Edit setting, the session
     /// leaves it untouched and the host may reserve clicks for selection.
     pub fn run(self) -> std::io::Result<()> {
@@ -238,7 +246,11 @@ impl Mikui {
             // before sampling size so a resize cannot race the blocking read.
             #[cfg(windows)]
             if !terminal.input.watches_resize()
-                && (self.has_menubar() || self.toast.mounted() || self.has_combobox())
+                && (self.has_menubar()
+                    || self.has_popover()
+                    || self.toast.mounted()
+                    || self.has_combobox()
+                    || self.context.visible())
             {
                 terminal.input.watch_resize()?;
             }
@@ -258,14 +270,20 @@ impl Mikui {
             }
             let field_visible = self.combobox_visible(current_size);
             terminal.set_reporting(
-                field_visible || self.toast.needs_focus_events(),
-                field_visible || self.menubars.needs_mouse() || self.toast.has_controls(),
+                field_visible || self.context.open() || self.toast.needs_focus_events(),
+                field_visible
+                    || self.context.visible()
+                    || self.menubars.needs_mouse()
+                    || self.has_popover()
+                    || self.toast.has_controls(),
             )?;
 
             let Some(input) = menubar::read_input(
                 &mut navigation,
                 self.toast.next_deadline(),
-                self.toast.held_press() || self.combobox.held_press(),
+                self.toast.held_press()
+                    || self.combobox.held_press()
+                    || self.context.armed.is_some(),
             )?
             else {
                 continue;
@@ -281,7 +299,11 @@ impl Mikui {
                     let browsing = self.toast.browsing();
                     let overlay = matches!(
                         self.selectables.get(self.app.selected_index()),
-                        Some(Selectable::Menubar(_) | Selectable::Combobox(_))
+                        Some(
+                            Selectable::Menubar(_)
+                                | Selectable::Combobox(_)
+                                | Selectable::ContextMenuTrigger(_)
+                        )
                     );
                     (browsing, browsing || overlay)
                 }
@@ -292,6 +314,7 @@ impl Mikui {
             {
                 self.toast.cancel_press();
                 self.combobox.cancel_press();
+                self.context.armed = None;
                 continue;
             }
             let evt = match input {
@@ -305,7 +328,12 @@ impl Mikui {
                 continue;
             }
             match evt {
-                Event::FocusLost => self.toast.set_focused(false),
+                Event::FocusLost => {
+                    self.toast.set_focused(false);
+                    if self.context.open() {
+                        self.close_selected_context_menu();
+                    }
+                }
                 Event::FocusGained => self.toast.set_focused(true),
                 Event::Mouse(mouse) => self.handle_mouse(mouse),
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
@@ -316,6 +344,7 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                Event::Key(event) if self.context_key(event) => {}
                 // #582: a `CommandQuery` row in edit mode takes Up/Down
                 // *and* Enter for its own list-navigation purposes
                 // (move/confirm the highlighted item, not the global
@@ -424,7 +453,10 @@ impl Mikui {
                 }
                 Event::Key(key) if self.editing => self.apply_text_field_editing_key(key),
                 Event::Key(key) if self.handle_menubar_terminal_key(key) => {}
+                Event::Key(key) if self.popover_key(key) => {}
                 Event::Key(key) if self.handle_resize_handle_key(key) => {}
+                Event::Key(key) if self.handle_toggle_key(key) => {}
+                Event::Key(key) if self.handle_native_select_key(key) => {}
                 Event::Key(KeyEvent { code, .. }) => match code {
                     // #580/#598: on a `Slider`/`SegmentedSelect` row,
                     // Left/Right adjust the control's own value instead
@@ -433,24 +465,32 @@ impl Mikui {
                     // Down` navigation arms below, which stay bound to
                     // Up/Down only once a row claims Left/Right for
                     // itself. See `ConsoleSlider`'s own doc for why.
+                    KeyCode::Home | KeyCode::End => {
+                        if let Some(Selectable::Chart { node, .. }) =
+                            self.selectables.get(self.app.selected_index())
+                        {
+                            use mikui_core::headless::ChartSelection;
+                            let step = if code == KeyCode::Home {
+                                ChartSelection::First
+                            } else {
+                                ChartSelection::Last
+                            };
+                            mikui_core::components::chart::select(
+                                self.core.tree_mut(),
+                                *node,
+                                step,
+                            );
+                            self.build_layout();
+                        }
+                    }
                     KeyCode::Left if self.selected_is_adjustable() => {
                         self.adjust_selected(false);
                     }
                     KeyCode::Right if self.selected_is_adjustable() => {
                         self.adjust_selected(true);
                     }
-                    KeyCode::Left | KeyCode::Up => {
-                        self.app.select_prev(self.selectables.len());
-                        // #345: arrow-key navigation moves scroll focus
-                        // along with the cursor once it lands inside a
-                        // different top-level `ScrollArea` — see this
-                        // method's own doc.
-                        self.sync_focused_scroll_area();
-                    }
-                    KeyCode::Right | KeyCode::Down => {
-                        self.app.select_next(self.selectables.len());
-                        self.sync_focused_scroll_area();
-                    }
+                    KeyCode::Left | KeyCode::Up => self.step_cursor(true),
+                    KeyCode::Right | KeyCode::Down => self.step_cursor(false),
                     KeyCode::Enter => self.handle_enter(),
                     KeyCode::Char(' ') => self.activate_selected(),
                     KeyCode::PageDown => {
@@ -489,6 +529,37 @@ impl Mikui {
         }
 
         Ok(())
+    }
+
+    fn handle_toggle_key(&mut self, key: KeyEvent) -> bool {
+        use mikui_core::{components::toggle_group, input::Key};
+        let Some(Selectable::Toggle(toggle)) = self.selectables.get(self.app.selected_index())
+        else {
+            return false;
+        };
+        let id = toggle.node;
+        if !toggle_group::enabled(self.core.tree(), id) {
+            return false;
+        }
+        let navigation = match key.code {
+            KeyCode::Enter | KeyCode::Char(' ') => return key.kind == KeyEventKind::Repeat,
+            KeyCode::Left => Key::Left,
+            KeyCode::Right => Key::Right,
+            KeyCode::Home => Key::Home,
+            KeyCode::End => Key::End,
+            _ => return false,
+        };
+        let Some(target) = toggle_group::navigate(self.core.tree_mut(), id, navigation) else {
+            return false;
+        };
+        if let Some(index) = self
+            .selectables
+            .iter()
+            .position(|row| matches!(row,Selectable::Toggle(item) if item.node == target))
+        {
+            self.app.set_selected_index(index);
+        }
+        true
     }
 
     /// Tab normally belongs to scroll-area switching. In a group outside
@@ -531,12 +602,18 @@ impl Mikui {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
-        // A card owns its painted cells. Elsewhere a field gets both
-        // halves of the gesture before the Menubar handles a press.
-        if self.toast.mouse(mouse) {
+        // Respect paint order and keep both halves of a gesture with its owner.
+        let held = self.toast.held_press();
+        if held && mouse.kind == MouseEventKind::Down(MouseButton::Right) {
+            return;
+        }
+        if self.toast.mouse(mouse) || held {
             self.combobox.cancel_press();
+            self.context.armed = None;
         } else if !self.combobox_mouse(mouse)
+            && !self.context_mouse(mouse)
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && !self.popover_press(mouse.column, mouse.row)
         {
             self.handle_menubar_click(mouse.column, mouse.row);
         }
@@ -608,6 +685,9 @@ impl Mikui {
     /// precompute (it always returns `None` for a `Toggle`, see that
     /// method's doc).
     fn activate_selected(&mut self) {
+        if self.activate_popover() {
+            return;
+        }
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
             return;
         };
@@ -713,6 +793,53 @@ impl Mikui {
         }
     }
 
+    fn selected_select(&self) -> Option<NodeId> {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::Select(select)) => Some(select.node),
+            _ => None,
+        }
+    }
+
+    // Only the cursor owner can confirm a highlight. Compare identities
+    // because a layout pass can also move a control to a different index.
+    fn close_departed_select(&mut self, previous: Option<NodeId>) -> bool {
+        let Some(node) = previous.filter(|&id| self.selected_select() != Some(id)) else {
+            return false;
+        };
+        if !matches!(self.core.tree().get(node).map(|n| &n.kind),
+            Some(NodeKind::Custom { props, .. }) if props["open"] == true)
+        {
+            return false;
+        }
+        mikui_core::components::select::close(self.core.tree_mut(), node);
+        true
+    }
+
+    fn step_cursor(&mut self, backwards: bool) {
+        if self.popovers.open() {
+            return self.move_popover_cursor(backwards);
+        }
+        let previous = self.selected_select();
+        if backwards {
+            self.app.select_prev(self.selectables.len());
+        } else {
+            self.app.select_next(self.selectables.len());
+        }
+        self.sync_focused_scroll_area();
+        if self.close_departed_select(previous) {
+            self.build_layout();
+        }
+    }
+
+    // Pointer targets are resolved against the painted layout. Move first,
+    // then collapse the old rows before projecting the new popup.
+    fn focus_control(&mut self, index: usize) {
+        let previous = self.selected_select();
+        self.app.set_selected_index(index);
+        self.sync_focused_scroll_area();
+        self.close_departed_select(previous);
+    }
+
     /// Move the console's per-area scroll focus (#345) onto whichever
     /// top-level `ScrollArea` the currently-selected control lives inside,
     /// extending the existing unified selection cursor to double as the
@@ -728,6 +855,16 @@ impl Mikui {
     /// way to reach an area the cursor can't, e.g. one with no interactive
     /// controls of its own.
     fn sync_focused_scroll_area(&mut self) {
+        // Cursor moves normally skip layout. An entering or departing
+        // preview changes the retained rows under that cursor.
+        if self
+            .selectables
+            .iter()
+            .any(|row| matches!(row, Selectable::HoverCardTrigger(_)))
+            && self.sync_hover_cards()
+        {
+            self.build_layout();
+        }
         if let Some(area) = self
             .selectables
             .get(self.app.selected_index())
@@ -777,6 +914,15 @@ impl Mikui {
         };
 
         match selectable {
+            Selectable::Chart { node, .. } => {
+                use mikui_core::headless::ChartSelection;
+                let step = if forward {
+                    ChartSelection::Next
+                } else {
+                    ChartSelection::Previous
+                };
+                mikui_core::components::chart::select(self.core.tree_mut(), *node, step);
+            }
             Selectable::Slider(slider) => {
                 let node = slider.node;
                 if forward {
@@ -849,8 +995,7 @@ impl Mikui {
             Selectable::Select(select) => {
                 // Same write-back shape as `RadioGroup`/`SegmentedSelect`
                 // above — `select_next`/`select_previous` wrap and
-                // commit directly, never opening a list on this backend
-                // at all (see `ConsoleSelect`'s own doc).
+                // commit directly.
                 let node = select.node;
                 let action_id = if forward {
                     mikui_core::components::select::select_next(self.core.tree_mut(), node)
@@ -869,6 +1014,47 @@ impl Mikui {
         }
 
         self.build_layout();
+    }
+
+    fn handle_native_select_key(&mut self, key: KeyEvent) -> bool {
+        let Some(Selectable::Select(select)) = self.selectables.get(self.app.selected_index())
+        else {
+            return false;
+        };
+        let node = select.node;
+        let Some(NodeKind::Custom { props, .. }) =
+            self.core.tree().get(node).map(|node| &node.kind)
+        else {
+            return false;
+        };
+        if !props["option_meta"].is_array() || select.disabled {
+            return false;
+        }
+        let open = props["open"] == true;
+        let leaving = matches!(
+            key.code,
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::PageUp | KeyCode::PageDown
+        );
+        let name = match key.code {
+            KeyCode::Enter | KeyCode::Char(' ') if key.kind == KeyEventKind::Repeat => return true,
+            KeyCode::Enter | KeyCode::Char(' ') => "Enter",
+            KeyCode::Up if open => "ArrowUp",
+            KeyCode::Down if open => "ArrowDown",
+            KeyCode::Home if open => "Home",
+            KeyCode::End if open => "End",
+            KeyCode::Esc if open => "Escape",
+            _ if open && leaving => "Escape",
+            _ => return false,
+        };
+        if let Some(action) =
+            mikui_core::components::select::key_down(self.core.tree_mut(), node, name)
+        {
+            self.core.tree_mut().fire_action(action).drain_emitted();
+        }
+        self.core.tree_mut().mark_dirty();
+        self.build_layout();
+        // Let the normal page/focus handler run after cancellation.
+        !leaving
     }
 
     fn apply_text_field_editing_key(&mut self, key: KeyEvent) {
@@ -1311,7 +1497,9 @@ impl Mikui {
     }
 
     fn build_layout_following(&mut self, resize_focus: Option<NodeId>) {
+        let previous = self.selected_select();
         self.build_layout_pass(resize_focus);
+        let select_closed = self.close_departed_select(previous);
         // #582: every `HoverCard` trigger's own `open` is derived purely
         // from selection, so it must be re-synced after *every*
         // `build_layout` call, not just a specific key handler — see
@@ -1322,9 +1510,10 @@ impl Mikui {
         // trigger in document order, so toggling it can't shift which
         // selectable index the trigger itself (or anything above it)
         // occupies.
-        if self.sync_hover_cards() {
+        if self.sync_hover_cards() || select_closed {
             self.build_layout_pass(resize_focus);
         }
+        self.sync_context_menus();
         let focused = self.selected_menubar();
         self.menubars.sync(
             self.core.tree(),
@@ -1362,7 +1551,7 @@ impl Mikui {
             .as_mut()
             .and_then(|cache| cache.build(self.core.tree(), (width, height)));
         let retained_rows = cached.is_some();
-        let (layout, selectables, stats) = cached.unwrap_or_else(|| {
+        let (mut layout, mut selectables, stats) = cached.unwrap_or_else(|| {
             build_layout_for_height(
                 self.core.tree_mut(),
                 self.app.scroll_pages(),
@@ -1371,6 +1560,13 @@ impl Mikui {
                 resize_focus,
             )
         });
+        self.popovers.project(
+            self.core.tree(),
+            &mut layout,
+            &mut selectables,
+            (width, height),
+            selected_identity,
+        );
         let area_ids: Vec<mikui_runtime::NodeId> = stats
             .total_pages_per_area
             .iter()
@@ -1442,16 +1638,7 @@ impl Mikui {
             Some(Selectable::HoverCardTrigger(trigger)) => Some(trigger.node),
             _ => None,
         };
-        let tree = self.core.tree_mut();
-        let mut changed = false;
-        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
-            changed |= if Some(trigger_id) == selected_trigger {
-                mikui_core::components::open_hover_card(tree, trigger_id)
-            } else {
-                mikui_core::components::close_hover_card(tree, trigger_id)
-            };
-        }
-        changed
+        crate::components::select_hover_card(self.core.tree_mut(), selected_trigger)
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -1476,9 +1663,14 @@ impl Mikui {
     /// survived the rebuild at the same index.
     fn handle_resize(&mut self, size: (u16, u16)) {
         self.cancel_combobox();
+        self.context.armed = None;
         self.toast.resized();
         self.app.set_last_terminal_size(size);
-        self.build_layout_following(self.selected_resize_handle());
+        let follow = match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::Chart { node, .. }) => Some(*node),
+            _ => self.selected_resize_handle(),
+        };
+        self.build_layout_following(follow);
         self.editing = false;
     }
 
@@ -1491,10 +1683,13 @@ impl Mikui {
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
-        if interactive && self.toast.mounted() {
+        if interactive && (self.toast.mounted() || self.context.visible() || self.popovers.open()) {
             let frame = self.interactive_frame(size)?;
             for (row, spans) in frame.rows.iter().enumerate() {
-                let visible = crate::renderer::visible_spans(spans, size.0.saturating_sub(1));
+                let visible = crate::renderer::visible_spans(
+                    spans,
+                    size.0.saturating_sub(crate::renderer::RESERVED_COLUMNS),
+                );
                 ConsoleRenderer.print_spans(0, row as u16, &visible)?;
             }
         } else {
@@ -1564,10 +1759,40 @@ impl Mikui {
                 instr_y = height.saturating_sub(1);
                 menubar::render_popup(bar, width, instr_y as u16, output)?;
             }
+            if self.paint_context_menu(output)? {
+                return output.print_footer(
+                    size.1.saturating_sub(1),
+                    &crate::terminal_text::fit_to_columns(
+                        "↑↓ Select | Enter Activate | Esc Close",
+                        width.saturating_sub(1),
+                    ),
+                );
+            }
             let instructions = match (focused, self.selectables.get(self.app.selected_index())) {
                 (Some(bar), _) => menubar::instructions(&bar.model, width),
                 (_, Some(Selectable::ResizeHandle(handle))) => {
                     resize_footer(handle.orientation, width)
+                }
+                (_, Some(Selectable::Toggle(toggle)))
+                    if mikui_core::components::toggle_group::enabled(
+                        self.core.tree(),
+                        toggle.node,
+                    ) =>
+                {
+                    let hint = if mikui_core::components::toggle_group::group(
+                        self.core.tree(),
+                        toggle.node,
+                    )
+                    .is_some()
+                    {
+                        "↑↓ Row  ←→ Item  Space Toggle  q Quit"
+                    } else {
+                        "↑↓ Row  Space/Enter Toggle  q Quit"
+                    };
+                    hint.chars().take(width.saturating_sub(1)).collect()
+                }
+                _ if self.popovers.open() && !self.editing => {
+                    "↑↓ Move | Enter Edit | Space Activate | Esc Close".to_owned()
                 }
                 _ => footer_instructions(
                     self.editing,
@@ -1628,6 +1853,19 @@ impl Mikui {
         output: &mut dyn FrameOutput,
     ) -> std::io::Result<()> {
         let editing = self.editing;
+        // A ScrollArea may show only part of the selected textarea. While
+        // editing, use those rows as the viewport that follows the caret.
+        let editor_rows = if editing && self.selected_is_textarea() {
+            let selected = self.app.selected_index();
+            let mut rows = self.layout.iter().filter_map(|line| match line {
+                Line::Textarea(index, row) if *index == selected => Some(*row),
+                _ => None,
+            });
+            rows.next()
+                .map(|first| first..rows.next_back().unwrap_or(first) + 1)
+        } else {
+            None
+        };
         for (current_row, line) in (start..u16::MAX).zip(lines) {
             match line {
                 Line::ResizeRow(row) if current_row < split_limit => {
@@ -1709,18 +1947,7 @@ impl Mikui {
                 }
                 Line::Spacer => {}
                 Line::ButtonGroup(items) => {
-                    // All buttons share the same enclosing View. Mirror only
-                    // the painted spans, leaving selectable indices logical.
-                    let rtl = items
-                        .iter()
-                        .flatten()
-                        .find_map(|&i| match self.selectables.get(i) {
-                            Some(Selectable::Button(button)) => {
-                                Some(self.core.tree().direction(button.node))
-                            }
-                            _ => None,
-                        })
-                        == Some(mikui_runtime::Direction::Rtl);
+                    let rtl = line.buttons_rtl(self.core.tree(), &self.selectables);
                     let mut spans: Vec<_> = items
                         .iter()
                         .map(|item| {
@@ -1748,9 +1975,7 @@ impl Mikui {
                         let is_selected = self.app.selected_index() == *index
                             || self.is_item_highlighted(button.node);
                         let styled = button_styled_content(button, is_selected);
-                        let x = if self.core.tree().direction(button.node)
-                            == mikui_runtime::Direction::Rtl
-                        {
+                        let x = if line.buttons_rtl(self.core.tree(), &self.selectables) {
                             let cells = column_width(styled.content());
                             usize::from(button_end).saturating_sub(cells) as u16
                         } else {
@@ -1853,6 +2078,29 @@ impl Mikui {
                             ),
                         )?;
                     }
+                }
+                Line::Chart {
+                    index,
+                    text,
+                    color,
+                    dimmed,
+                } => {
+                    let focused = self.app.selected_index() == *index;
+                    let prefix = if focused { "> " } else { "  " };
+                    let label = format!("{prefix}{text}");
+                    let styled = match color {
+                        Some([r, g, b]) => label.with(Color::Rgb {
+                            r: *r,
+                            g: *g,
+                            b: *b,
+                        }),
+                        None => label.bold(),
+                    };
+                    output.print_styled(
+                        2,
+                        current_row,
+                        dim_if(if focused { styled.reverse() } else { styled }, *dimmed),
+                    )?;
                 }
                 Line::Slider(index) => {
                     if let Some(Selectable::Slider(slider)) = self.selectables.get(*index) {
@@ -2004,13 +2252,14 @@ impl Mikui {
                 Line::Textarea(index, row) => {
                     if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        let is_editing = is_selected && editing;
+                        let viewport = (is_selected && editing)
+                            .then(|| editor_rows.clone().unwrap_or(0..field.rows));
                         let line = self.editor_row(field.node, *row, columns, 2);
                         let content = textarea_styled_content(
                             field,
                             *row,
                             is_selected,
-                            is_editing,
+                            viewport,
                             line.columns,
                         );
                         line.print(output, current_row, &[dim_if(content, field.dimmed)])?;
@@ -2104,15 +2353,8 @@ fn resize_footer(orientation: mikui_core::headless::ResizableOrientation, width:
     hint.chars().take(width.saturating_sub(1)).collect()
 }
 
-/// Width (in box-drawing characters, excluding the two corner glyphs) of
-/// the horizontal rule [`Line::CardTop`]/[`Line::CardBottom`] render as the
-/// console's native "card" border primitive (#270). A plain fixed-width
-/// row, not a measurement of the card's actual content — the console
-/// backend has no per-row width tracking today (every other row prints at
-/// a fixed `x` offset too, see `render()`), so this is the same kind of
-/// "good enough to read as boxed" choice `button_styled_content`'s `[ ]`
-/// bracketing already makes for a button.
-const CARD_BORDER_WIDTH: usize = 40;
+/// Maximum width of a card border, including both corners.
+pub(crate) const CARD_BORDER_WIDTH: usize = 40;
 
 const CONTENT_START_ROW: u16 = 2;
 
@@ -2274,8 +2516,8 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
             foreground,
         } => simple_line_styled_content(line)
             .map(|styled| apply_color_roles(styled, *background, *foreground)),
-        Line::CardTop => Some(card_border_row(true).dark_grey()),
-        Line::CardBottom => Some(card_border_row(false).dark_grey()),
+        Line::CardTop => Some(card_border_row(true, CARD_BORDER_WIDTH).dark_grey()),
+        Line::CardBottom => Some(card_border_row(false, CARD_BORDER_WIDTH).dark_grey()),
         // Documented stub (#196): no sixel/kitty-graphics support here, so
         // an `Image` node's terminal-native visual cue is a bracketed
         // placeholder carrying its dimensions, same bracketing idiom
@@ -2315,6 +2557,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::TextField(_)
         | Line::Toggle(_)
         | Line::Checkbox(_)
+        | Line::Chart { .. }
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
         | Line::RadioGroup(_)
@@ -2454,12 +2697,12 @@ fn dim_if(content: StyledContent<String>, dimmed: bool) -> StyledContent<String>
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
 /// `└────┘` for the bottom.
-fn card_border_row(top: bool) -> String {
+pub(crate) fn card_border_row(top: bool, width: usize) -> String {
+    if width < 2 {
+        return "─".repeat(width);
+    }
     let (left, right) = if top { ('┌', '┐') } else { ('└', '┘') };
-    format!(
-        "{left}{}{right}",
-        "─".repeat(CARD_BORDER_WIDTH.saturating_sub(2))
-    )
+    format!("{left}{}{right}", "─".repeat(width - 2))
 }
 
 /// Decide the styled text for one `Button` row.
@@ -2784,16 +3027,8 @@ fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> StyledContent<S
     }
 }
 
-/// Decide the styled text for a `Select` row (#581) — unlike
-/// `tabs_styled_content`/`segmented_select_styled_content`'s space-
-/// joined-with-brackets convention, this shows **only** the committed
-/// option, flanked by cycle chevrons (`‹ Dark ›`), not every option on
-/// the row: a real `Select` exists precisely because its option list is
-/// often long (timezones, countries, …), where space-joining every
-/// option — fine for `Tabs`'/`SegmentedSelect`'s own handful of short
-/// labels — would overrun the terminal width. See [`ConsoleSelect`]'s
-/// own doc for why there's still no disclosure list to reveal here;
-/// Left/Right (the chevrons hint at) just cycles the shown value.
+/// Keep the trigger on one line. The chevrons indicate Left/Right cycling.
+/// An expanded Native Select paints its grouped rows below this trigger.
 fn select_styled_content(select: &ConsoleSelect, is_selected: bool) -> StyledContent<String> {
     let value = select
         .options
@@ -3047,9 +3282,8 @@ fn textarea_visible_line_offset(value: &str, caret: usize, rows: u32, is_editing
 
 /// Decide the styled text for one row of a `Textarea` box (#581) — the
 /// multi-row counterpart of `text_field_styled_content`. A `Textarea`
-/// always reserves exactly `field.rows` rows on screen, even past the
-/// content's own last line — but while editing, [`textarea_visible_line_
-/// offset`] now scrolls which *lines* of `field.value` those rows show,
+/// reserves `field.rows` rows before pagination. While editing,
+/// [`textarea_visible_line_offset`] scrolls within the visible rows,
 /// keeping the caret's own line inside the fixed-height window the same
 /// way `mikui-wgpu`'s own Textarea paint module does (review round 4;
 /// round 3 already fixed that backend's equivalent horizontal/vertical
@@ -3060,11 +3294,16 @@ fn textarea_styled_content(
     field: &crate::components::ConsoleTextarea,
     row: u32,
     is_selected: bool,
-    is_editing: bool,
+    viewport: Option<std::ops::Range<u32>>,
     columns: Option<usize>,
 ) -> StyledContent<String> {
-    let line_index = row as usize
-        + textarea_visible_line_offset(&field.value, field.caret, field.rows, is_editing);
+    let is_editing = viewport.is_some();
+    let (row, rows) = match viewport {
+        Some(visible) => (row - visible.start, visible.end - visible.start),
+        None => (row, field.rows),
+    };
+    let line_index =
+        row as usize + textarea_visible_line_offset(&field.value, field.caret, rows, is_editing);
     let content = if field.value.is_empty() && row == 0 {
         field.placeholder.as_str()
     } else {
@@ -3325,6 +3564,7 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
         // button's label.
         ColorRole::Accent => Color::Blue,
         ColorRole::AccentForeground => Color::White,
+        ColorRole::Destructive => Color::Red,
         // `ColorRole` is `#[non_exhaustive]`.
         _ => Color::White,
     }
@@ -3861,8 +4101,8 @@ mod tests {
     /// top/bottom rule with matching corner glyphs.
     #[test]
     fn card_border_row_renders_matching_corners() {
-        let top = card_border_row(true);
-        let bottom = card_border_row(false);
+        let top = card_border_row(true, CARD_BORDER_WIDTH);
+        let bottom = card_border_row(false, CARD_BORDER_WIDTH);
         assert!(top.starts_with('┌') && top.ends_with('┐'));
         assert!(bottom.starts_with('└') && bottom.ends_with('┘'));
         assert_eq!(top.chars().count(), bottom.chars().count());
@@ -4417,6 +4657,34 @@ mod tests {
     }
 
     #[test]
+    fn retained_cursor_moves_switch_previews_without_a_resize() {
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(mikui_core::components::HoverCard::new("One").content("First"))
+            .child(mikui_core::components::HoverCard::new("Two").content("Second"))
+            .child(
+                mikui_core::components::HoverCard::new("Three")
+                    .content("Hidden")
+                    .disabled(true),
+            );
+        app.retained_layout = Some(RetainedLayout::default());
+        app.build_layout();
+        for expected in [Some("Second"), None, Some("First")] {
+            app.app.select_next(app.selectables.len());
+            app.sync_focused_scroll_area();
+            let bodies: Vec<_> = app
+                .layout
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Body(body) => Some(body.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bodies, expected.as_slice());
+        }
+    }
+
+    #[test]
     fn selecting_a_hover_card_trigger_opens_it_and_reveals_its_content_row() {
         let app = Mikui::new().expect("init mikui-console");
         let mut app = app
@@ -4710,16 +4978,16 @@ mod tests {
             dimmed: false,
             scroll_area: None,
         };
-        let styled = textarea_styled_content(&empty, 0, false, false, None);
+        let styled = textarea_styled_content(&empty, 0, false, None, None);
         assert!(styled.content().contains("Type here"));
-        let styled_row_1 = textarea_styled_content(&empty, 1, false, false, None);
+        let styled_row_1 = textarea_styled_content(&empty, 1, false, None, None);
         assert!(!styled_row_1.content().contains("Type here"));
 
         let filled = crate::components::ConsoleTextarea {
             value: "hi".to_string(),
             ..empty
         };
-        let styled = textarea_styled_content(&filled, 0, false, false, None);
+        let styled = textarea_styled_content(&filled, 0, false, None, None);
         assert!(!styled.content().contains("Type here"));
     }
 
@@ -4745,9 +5013,9 @@ mod tests {
             scroll_area: None,
         };
 
-        let row0 = textarea_styled_content(&field, 0, false, true, None);
-        let row1 = textarea_styled_content(&field, 1, false, true, None);
-        let row2 = textarea_styled_content(&field, 2, false, true, None);
+        let row0 = textarea_styled_content(&field, 0, false, Some(0..field.rows), None);
+        let row1 = textarea_styled_content(&field, 1, false, Some(0..field.rows), None);
+        let row2 = textarea_styled_content(&field, 2, false, Some(0..field.rows), None);
         assert_eq!(
             row0.content(),
             "| b",
@@ -4766,13 +5034,43 @@ mod tests {
         // Not editing: always shows from the top, same contract an
         // unfocused `mikui-wgpu` Textarea already has (`caret: None`
         // never scrolls there).
-        let row0_idle = textarea_styled_content(&field, 0, false, false, None);
+        let row0_idle = textarea_styled_content(&field, 0, false, None, None);
         assert_eq!(
             row0_idle.content(),
             "| a",
             "a non-editing box must always show from line zero, \
              regardless of where the caret happens to sit"
         );
+    }
+
+    #[test]
+    fn toggle_group_arrows_skip_disabled_rows_and_activation_keeps_focus() {
+        use mikui_core::components::{ToggleGroup, ToggleGroupItem};
+        let mut app = Mikui::new().unwrap().child(
+            ToggleGroup::multiple("Tools")
+                .item(ToggleGroupItem::new("A").pressed(true))
+                .item(ToggleGroupItem::new("B").disabled(true))
+                .item(ToggleGroupItem::new("C").aria_label("Copy")),
+        );
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 2);
+        assert!(app
+            .layout
+            .iter()
+            .any(|line| matches!(line,Line::Muted(text) if text.contains("B (disabled)"))));
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(app.handle_toggle_key(key(KeyCode::Right)));
+        assert_eq!(app.app.selected_index(), 1);
+        assert_eq!(app.selectables[1].label(), "Copy");
+        assert!(matches!(&app.selectables[1],Selectable::Toggle(t) if !t.checked));
+        app.handle_enter();
+        assert!(app
+            .selectables
+            .iter()
+            .all(|row| matches!(row,Selectable::Toggle(t) if t.checked)));
+        assert_eq!(app.app.selected_index(), 1);
+        assert!(app.handle_toggle_key(key(KeyCode::Right)));
+        assert_eq!(app.app.selected_index(), 0);
     }
 
     #[test]
@@ -5014,6 +5312,57 @@ mod tests {
                 .any(|l| *l == Line::Body("password panel content".to_string())),
             "tab 1's panel must render now that it's selected"
         );
+    }
+
+    #[test]
+    fn native_select_keeps_one_cursor_and_confirms_only_enabled_options() {
+        use mikui_core::components::{Select, SelectOption};
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = Rc::clone(&seen);
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(
+                Select::native("Fruit")
+                    .placeholder("Choose")
+                    .group(
+                        "Fruit",
+                        [
+                            SelectOption::new("a", "Apple"),
+                            SelectOption::new("b", "Banana").disabled(true),
+                            SelectOption::new("c", "Cherry"),
+                        ],
+                    )
+                    .on_change(move |index| record.borrow_mut().push(index)),
+            )
+            .child(Select::native("Disabled").option("None").disabled(true));
+        app.build_layout();
+        assert_eq!(app.selectables.len(), 1);
+        assert_eq!(app.selectables[0].label(), "Choose");
+        let press = |app: &mut Mikui, code| {
+            assert!(app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)))
+        };
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        assert!(app.layout.contains(&Line::Heading("  Fruit".into())));
+        assert!(app
+            .layout
+            .contains(&Line::Muted("    Banana (disabled)".into())));
+        assert!(app.layout.contains(&Line::Body("  > Cherry".into())));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.selectables[0].label(), "Choose");
+        assert!(seen.borrow().is_empty());
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.selectables[0].label(), "Cherry");
+        for code in [KeyCode::Tab, KeyCode::PageDown] {
+            press(&mut app, KeyCode::Enter);
+            press(&mut app, KeyCode::Home);
+            assert!(!app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)));
+            assert!(!app.layout.contains(&Line::Heading("  Fruit".into())));
+            assert_eq!(app.selectables[0].label(), "Cherry");
+        }
+        assert_eq!(*seen.borrow(), [2]);
     }
 
     #[test]

@@ -23,10 +23,10 @@
 //! row selected" is decided once, at render time, from that one cursor —
 //! never baked into a `Line` at walk time.
 
-use crate::terminal_text::{column_width, display_width, fit_to_width};
+use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_width};
 use mikui_runtime::{
-    ActionId, AppTree, ButtonVariant, ColorRole, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
-    TextVariant,
+    ActionId, AppTree, ButtonVariant, ColorRole, FieldSlot, NodeId, NodeKind, ResolvedStyle,
+    TableSectionKind, TextVariant,
 };
 
 /// Console-side projection of a runtime `Button` node.
@@ -317,6 +317,22 @@ pub struct ConsoleHoverCardTrigger {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Synchronize the one selected preview, including on resize or page change.
+/// A terminal has discrete selection and no hover grace interval.
+pub fn select_hover_card(tree: &mut AppTree, selected: Option<NodeId>) -> bool {
+    use mikui_core::components::{close_hover_card, hover_card_trigger_ids, open_hover_card};
+    let mut changed = false;
+    for id in hover_card_trigger_ids(tree) {
+        changed |= if Some(id) == selected && mikui_core::components::hover_card::enabled(tree, id)
+        {
+            open_hover_card(tree, id)
+        } else {
+            close_hover_card(tree, id)
+        };
+    }
+    changed
+}
+
 /// Console-side projection of an `AlertDialog`'s trigger — the
 /// `"alert_dialog_trigger"` `NodeKind::Custom` node (#672 round 2).
 /// Same shape as [`ConsoleContextMenuTrigger`] — `open`/`highlighted`
@@ -410,17 +426,8 @@ pub struct ConsoleTabs {
     pub scroll_area: Option<NodeId>,
 }
 
-/// Console-side projection of a `"select"` `NodeKind::Custom` node
-/// (#581). Unlike `mikui-wgpu`/`mikui-web`, which give `Select` a real
-/// disclosure list (an in-flow expanding list / a native `<select>`
-/// respectively), this backend has no mouse and no floating popover to
-/// open — so, like [`ConsoleRadioGroup`]/[`ConsoleSegmentedSelect`]
-/// above, it renders as a single cycling row: Left/Right calls
-/// `mikui_core::components::select::select_next`/`select_previous`
-/// directly, which always commits immediately and never opens a list at
-/// all (see that function's own doc). This struct therefore carries no
-/// `open`/`highlighted` field — this backend never sets either to
-/// anything but their already-closed defaults.
+/// Select keeps one cursor position. Left/Right cycle immediately.
+/// Native Select can also expand grouped rows from the shared tree state.
 #[derive(Clone, Debug)]
 pub struct ConsoleSelect {
     pub node: NodeId,
@@ -543,6 +550,11 @@ pub enum Selectable {
     TextField(ConsoleTextField),
     Toggle(ConsoleToggle),
     Checkbox(ConsoleCheckbox),
+    Chart {
+        node: NodeId,
+        scroll_area: Option<NodeId>,
+        title: String,
+    },
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
     InputOtp(ConsoleInputOtp),
@@ -580,7 +592,7 @@ impl Selectable {
             Selectable::TextField(_) => None,
             Selectable::Toggle(_) => None,
             Selectable::Checkbox(_) => None,
-            Selectable::Slider(_) => None,
+            Selectable::Chart { .. } | Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
             Selectable::InputOtp(_) => None,
             Selectable::CommandQuery(_) => None,
@@ -615,6 +627,7 @@ impl Selectable {
             Selectable::TextField(field) => &field.value,
             Selectable::Toggle(toggle) => &toggle.label,
             Selectable::Checkbox(_) => "",
+            Selectable::Chart { title, .. } => title,
             Selectable::Slider(_) => "",
             Selectable::SegmentedSelect(select) => select
                 .options
@@ -652,22 +665,27 @@ impl Selectable {
     /// moving the selection cursor — see [`ConsoleSlider`]'s own doc for
     /// why this split exists only on the console backend.
     pub fn is_adjustable(&self) -> bool {
-        matches!(
-            self,
-            Selectable::Slider(slider) if !slider.disabled
-        ) || matches!(
-            self,
-            Selectable::SegmentedSelect(select) if !select.disabled
-        ) || matches!(
-            self,
-            Selectable::RadioGroup(group) if !group.disabled
-        ) || matches!(
-            self,
-            Selectable::Tabs(tabs) if !tabs.disabled
-        ) || matches!(
-            self,
-            Selectable::Select(select) if !select.disabled
-        )
+        matches!(self, Selectable::Chart { .. })
+            || matches!(
+                self,
+                Selectable::Slider(slider) if !slider.disabled
+            )
+            || matches!(
+                self,
+                Selectable::SegmentedSelect(select) if !select.disabled
+            )
+            || matches!(
+                self,
+                Selectable::RadioGroup(group) if !group.disabled
+            )
+            || matches!(
+                self,
+                Selectable::Tabs(tabs) if !tabs.disabled
+            )
+            || matches!(
+                self,
+                Selectable::Select(select) if !select.disabled
+            )
     }
 
     /// The top-level `ScrollArea` this control lives inside, if any
@@ -682,6 +700,7 @@ impl Selectable {
             Selectable::TextField(field) => field.scroll_area,
             Selectable::Toggle(toggle) => toggle.scroll_area,
             Selectable::Checkbox(checkbox) => checkbox.scroll_area,
+            Selectable::Chart { scroll_area, .. } => *scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
             Selectable::InputOtp(otp) => otp.scroll_area,
@@ -709,6 +728,7 @@ impl Selectable {
             Selectable::TextField(field) => SelectableId::Node(field.node),
             Selectable::Toggle(toggle) => SelectableId::Node(toggle.node),
             Selectable::Checkbox(checkbox) => SelectableId::Node(checkbox.node),
+            Selectable::Chart { node, .. } => SelectableId::Node(*node),
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
             Selectable::InputOtp(otp) => SelectableId::Node(otp.node),
@@ -779,6 +799,12 @@ pub enum Line {
     /// in the same unified cursor space — see that variant's own doc for
     /// why Left/Right (not Up/Down/Space/Enter) adjust it.
     Slider(usize),
+    Chart {
+        index: usize,
+        text: String,
+        color: Option<[u8; 3]>,
+        dimmed: bool,
+    },
     /// A `SegmentedSelect` row (#580/#598), referencing its
     /// [`Selectable::SegmentedSelect`] in the same unified cursor space —
     /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
@@ -806,16 +832,7 @@ pub enum Line {
     /// `hidden` — same "no separate console-side visibility plumbing
     /// needed" mechanism [`Line::CommandQuery`]'s own doc describes.
     ContextMenuTrigger(usize),
-    /// A `HoverCard`'s trigger row (#582), referencing its
-    /// [`Selectable::HoverCardTrigger`] in the same unified cursor
-    /// space. Its own content `Text` row is an ordinary sibling line
-    /// elsewhere in this same flattened layout, pushed by this same
-    /// `walk_children` pass recursing into the content `View` once
-    /// `crate::high_level::Mikui::sync_hover_cards` has cleared its
-    /// `hidden` class — same mechanism [`Line::ContextMenuTrigger`]'s
-    /// own doc describes, minus any key handling of its own: no
-    /// Up/Down/Enter/Esc branch needed, since `open` is derived purely
-    /// from selection, never toggled by a keystroke on this row.
+    /// Selectable trigger followed by a nonselectable preview while open.
     HoverCardTrigger(usize),
     /// An `AlertDialog`'s trigger row (#672 round 2), referencing its
     /// [`Selectable::AlertDialogTrigger`] in the same unified cursor
@@ -882,11 +899,8 @@ pub enum Line {
     /// node existed.
     CardTop,
     CardBottom,
-    /// Documented stub for an `Image` node (#196): the terminal has no
-    /// pixel/texture rendering primitive (no sixel/kitty-graphics support
-    /// here), so this is the backend-native visual cue ADR 0015 asks for —
-    /// a placeholder carrying the image's dimensions, rather than silently
-    /// dropping it from the flow.
+    /// Dimension stub for an image with no text alternative (#196).
+    /// A named Avatar uses [`Line::Body`] for its alternative.
     Image {
         width: u32,
         height: u32,
@@ -1258,6 +1272,35 @@ pub(crate) fn walk_tree_with_size(
     stats
 }
 
+/// Project an open panel separately from the page's scroll window.
+pub(crate) fn popover_rows(
+    tree: &AppTree,
+    body: NodeId,
+    width: usize,
+    controls: &mut Vec<Selectable>,
+) -> Vec<Line> {
+    let mut rows = Vec::new();
+    let mut stats = ScrollStats {
+        term_width: width,
+        ..Default::default()
+    };
+    walk_children(
+        tree,
+        &[body],
+        &mut rows,
+        controls,
+        None,
+        None,
+        &mut stats,
+        RowStyle {
+            direction: tree.direction(body),
+            ..Default::default()
+        },
+    );
+    rows.retain(|line| !matches!(line, Line::Spacer));
+    rows
+}
+
 /// Materialize the requested page of each visible top-level lazy collection
 /// before calling [`walk_tree`] or [`walk_tree_with_width`]. Use the same
 /// [`ScrollWindow`] for both calls. A row factory error leaves that
@@ -1321,6 +1364,7 @@ pub(crate) fn materialize_windowed_areas(
     Ok(())
 }
 
+mod chart;
 pub(crate) mod combobox;
 pub use combobox::ConsoleCombobox;
 mod conversation;
@@ -1427,6 +1471,43 @@ fn dim_if_transparent(line: Line, opacity: f32) -> Line {
     }
 }
 
+// Field copy stays next to its control. Prefer word boundaries and split
+// long tokens only at grapheme boundaries, before scroll pagination.
+fn field_lines(text: &str, width: usize, style: RowStyle, layout: &mut Vec<Line>) {
+    for line in text.lines() {
+        let mut rest = line.trim();
+        while !rest.is_empty() {
+            let fit = crate::terminal_text::clip_to_columns(rest, width);
+            if fit.is_empty() {
+                break;
+            }
+            let end =
+                if fit.len() == rest.len() || rest[fit.len()..].starts_with(char::is_whitespace) {
+                    fit.len()
+                } else {
+                    fit.rfind(char::is_whitespace).unwrap_or(fit.len())
+                };
+            layout.push(style.apply(Line::Body(style.align_start(rest[..end].trim_end(), width))));
+            rest = rest[end..].trim_start();
+        }
+    }
+}
+
+/// Whether `node` is the caption of a required Field.
+fn required_field_label(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    if tree.field_slot(node.id) != Some(FieldSlot::Label) {
+        return false;
+    }
+    let mut parent = node.parent;
+    while let Some(id) = parent {
+        match tree.field_slot(id) {
+            Some(FieldSlot::Field { required, .. }) => return required,
+            _ => parent = tree.get(id).and_then(|node| node.parent),
+        }
+    }
+    false
+}
+
 /// `ancestor_style.opacity` is the product of every ancestor's
 /// own `node.transform.opacity` already walked through on the way here
 /// (`1.0` at the root, same as an untransformed tree always produced
@@ -1444,7 +1525,7 @@ fn walk_children(
     selectables: &mut Vec<Selectable>,
     scroll: Option<ScrollWindow>,
     // The top-level `ScrollArea` these children are already inside, if
-    // any (#345) — its own `NodeId`, `None` outside every `ScrollArea`.
+    // any (#345), with its page height for keeping Field pairs together.
     // Threaded separately from `scroll` because the two answer different
     // questions once inside one: `scroll` becomes `None` (nothing left
     // to window — see this function's own doc above), but every
@@ -1452,10 +1533,13 @@ fn walk_children(
     // rendering transparently, same as a plain `View`) still belongs to
     // the *outer* area for scroll-focus purposes, so `area_id` keeps
     // that outer id rather than also resetting.
-    area_id: Option<NodeId>,
+    area: Option<(NodeId, usize)>,
     stats: &mut ScrollStats,
     ancestor_style: RowStyle,
-) {
+) -> usize {
+    let area_id = area.map(|(id, _)| id);
+    // End of the label/control pair, excluding help and validation copy.
+    let mut pair_end = 0;
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
             continue;
@@ -1471,6 +1555,7 @@ fn walk_children(
         if tree.is_hidden_at_viewport(*child_id, f32::INFINITY) {
             continue;
         }
+        let part = tree.field_slot(node.id);
         let mut row_style = ancestor_style.for_node(tree, node);
         let text_width = row_style.frame_columns.unwrap_or(stats.term_width);
         let opacity = row_style.opacity;
@@ -1489,16 +1574,39 @@ fn walk_children(
                     );
                 }
                 let start = layout.len();
-                walk_children(
+                let end = walk_children(
                     tree,
                     &node.children,
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
+                if part == Some(FieldSlot::Content) {
+                    pair_end = pair_end.max(end);
+                }
+                if matches!(part, Some(FieldSlot::Field { .. })) {
+                    if let Some((_, budget)) = area {
+                        // Prefer the whole pair. If the editor is taller than
+                        // a page with its label, keep at least its first row
+                        // with the label and let the other rows paginate.
+                        let remaining = budget - start % budget;
+                        let mut rows = end.saturating_sub(start);
+                        if rows > budget {
+                            rows = layout[start..end]
+                                .iter()
+                                .position(|line| matches!(line, Line::Textarea(_, 0)))
+                                .map_or(rows, |first| first + 1);
+                        }
+                        if rows > remaining && rows <= budget {
+                            layout
+                                .splice(start..start, std::iter::repeat_n(Line::Spacer, remaining));
+                        }
+                    }
+                    layout.push(Line::Spacer);
+                }
                 if props.button_group.is_some() && !node.resolved.flex_column {
                     join_buttons(layout, start, selectables, stats.term_width);
                 }
@@ -1543,7 +1651,7 @@ fn walk_children(
                             layout,
                             selectables,
                             None,
-                            Some(*child_id),
+                            Some((*child_id, 1)),
                             stats,
                             row_style,
                         );
@@ -1592,7 +1700,7 @@ fn walk_children(
                         layout,
                         selectables,
                         None,
-                        area_id,
+                        area,
                         stats,
                         row_style,
                     );
@@ -1604,18 +1712,79 @@ fn walk_children(
                 // children — a faded `Card` used to keep its border at
                 // full brightness while every child inside it correctly
                 // dimmed.
-                layout.push(row_style.apply(Line::CardTop));
+                // Keep the frame on one row even on narrow pages. A wrapped
+                // corner otherwise overwrites the next label or page indicator.
+                let width = stats.term_width;
+                let border = |top| {
+                    if width < crate::high_level::CARD_BORDER_WIDTH {
+                        Line::Muted(crate::high_level::card_border_row(top, width))
+                    } else if top {
+                        Line::CardTop
+                    } else {
+                        Line::CardBottom
+                    }
+                };
+                layout.push(row_style.apply(border(true)));
                 walk_children(
                     tree,
                     &node.children,
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
-                layout.push(row_style.apply(Line::CardBottom));
+                layout.push(row_style.apply(border(false)));
+            }
+            NodeKind::Text(t) if part.is_some() => {
+                if required_field_label(tree, node) {
+                    field_lines(
+                        &format!("{} (required)", t.content),
+                        text_width,
+                        row_style,
+                        layout,
+                    );
+                } else {
+                    field_lines(&t.content, text_width, row_style, layout);
+                }
+            }
+            // Disabled Field controls are visible, but do not consume a
+            // cursor position or participate in editing.
+            NodeKind::TextField(f) if part == Some(FieldSlot::Control) && f.disabled => {
+                let value = cell_display_text(tree, *child_id, &|_| text_width);
+                let marker = if f.invalid { "*" } else { "" };
+                field_lines(
+                    &format!("[{value}]{marker} (disabled)"),
+                    text_width,
+                    row_style,
+                    layout,
+                );
+            }
+            NodeKind::Custom { type_name, props }
+                if part == Some(FieldSlot::Control) && props["disabled"] == true =>
+            {
+                let value = match type_name.as_str() {
+                    "checkbox" if props["indeterminate"] == true => "~",
+                    "checkbox" if props["checked"] == true => "x",
+                    "checkbox" => " ",
+                    "textarea" => props["value"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .or_else(|| props["placeholder"].as_str())
+                        .unwrap_or(""),
+                    _ => props["selected"]
+                        .as_u64()
+                        .and_then(|i| props["options"][i as usize].as_str())
+                        .unwrap_or(""),
+                };
+                let marker = if props["invalid"] == true { "*" } else { "" };
+                field_lines(
+                    &format!("[{value}]{marker} (disabled)"),
+                    text_width,
+                    row_style,
+                    layout,
+                );
             }
             NodeKind::Text(t) if node.class.conversation().is_some() => {
                 conversation::lines(tree, node, &t.content, stats.term_width, row_style, layout);
@@ -1640,10 +1809,19 @@ fn walk_children(
                 if matches!(slot, Some((_, true))) {
                     continue;
                 }
-                let content = if node.resolved.text_center {
-                    t.content.clone()
+                // The trailing `*` on a control already means invalid, so a
+                // required Field says so in words on its label.
+                let shown = if required_field_label(tree, node) {
+                    std::borrow::Cow::Owned(format!("{} (required)", t.content))
                 } else {
-                    row_style.align_start(&t.content, text_width)
+                    std::borrow::Cow::Borrowed(t.content.as_str())
+                };
+                let content = if node.class.raw() == "avatar-fallback" {
+                    alternative_text(&shown, text_width, row_style)
+                } else if node.resolved.text_center {
+                    shown.to_string()
+                } else {
+                    row_style.align_start(&shown, text_width)
                 };
                 let line = match t.variant {
                     variant if variant.heading_level().is_some() => Line::Heading(content),
@@ -1731,13 +1909,23 @@ fn walk_children(
                 layout.push(Line::TextField(index));
             }
             NodeKind::Image(img) => {
-                let line = Line::Image {
-                    width: img.width,
-                    height: img.height,
+                let line = match &img.alt {
+                    Some(alt) => {
+                        row_style.apply(Line::Body(alternative_text(alt, text_width, row_style)))
+                    }
+                    None => dim_if_transparent(
+                        Line::Image {
+                            width: img.width,
+                            height: img.height,
+                        },
+                        opacity,
+                    ),
                 };
-                layout.push(dim_if_transparent(line, opacity));
+                layout.push(line);
                 layout.push(Line::Spacer);
             }
+            NodeKind::Custom { type_name, .. }
+                if type_name == mikui_core::components::popover::TYPE_NAME => {}
             NodeKind::Custom { type_name, props }
                 if type_name == mikui_core::components::menubar::TYPE_NAME =>
             {
@@ -1800,7 +1988,47 @@ fn walk_children(
                 }
             }
             NodeKind::Custom { type_name, .. } if type_name == "separator" => {
-                layout.push(dim_if_transparent(Line::Separator, opacity));
+                let line = if part == Some(FieldSlot::Separator) {
+                    Line::Muted("─".repeat(text_width.min(crate::high_level::CARD_BORDER_WIDTH)))
+                } else {
+                    Line::Separator
+                };
+                layout.push(dim_if_transparent(line, opacity));
+            }
+            NodeKind::Custom { type_name, .. } if type_name == "toggle_group" => {
+                if let Some(name) = mikui_runtime::access_semantics(node).name {
+                    layout.push(row_style.apply(Line::Body(name)));
+                }
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    area,
+                    stats,
+                    row_style,
+                );
+            }
+            NodeKind::Custom { type_name, props } if type_name == "toggle_button" => {
+                let label = mikui_runtime::access_semantics(node)
+                    .name
+                    .unwrap_or_default();
+                let checked = props["pressed"] == true;
+                if !mikui_core::components::toggle_group::enabled(tree, *child_id) {
+                    let text = crate::high_level::toggle_plain_text(checked, &label);
+                    layout.push(row_style.apply(Line::Muted(format!("{text} (disabled)"))));
+                    continue;
+                }
+                layout.push(Line::Toggle(selectables.len()));
+                selectables.push(Selectable::Toggle(ConsoleToggle {
+                    node: *child_id,
+                    label,
+                    checked,
+                    disabled: false,
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
             }
             NodeKind::Custom { type_name, props } if type_name == "toggle" => {
                 let index = selectables.len();
@@ -1844,6 +2072,32 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::Checkbox(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "chart" => {
+                if let Some(model) = mikui_core::components::chart::model(props) {
+                    let index = selectables.len();
+                    let width = stats.term_width.saturating_sub(2);
+                    let dimmed = opacity < 1.;
+                    selectables.push(Selectable::Chart {
+                        node: *child_id,
+                        scroll_area: area_id,
+                        title: model.title.clone(),
+                    });
+                    layout.push(Line::Chart {
+                        index,
+                        text: fit_to_width(&model.title, width.min(display_width(&model.title))),
+                        color: None,
+                        dimmed,
+                    });
+                    for i in 0..model.data.series().len() {
+                        layout.push(Line::Chart {
+                            index,
+                            text: chart::series_row(&model, i, width),
+                            color: Some(model.mark_color(model.selected, i)),
+                            dimmed,
+                        });
+                    }
+                }
             }
             NodeKind::Custom { type_name, props } if type_name == "slider" => {
                 let index = selectables.len();
@@ -1959,6 +2213,16 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::HoverCardTrigger(index));
+                // Terminal selection is discrete. Project the text immediately
+                // below its owner without exposing a second focus target.
+                if props["open"] == true && props["disabled"] != true {
+                    if let Some(text) = mikui_core::components::hover_card::content(tree, *child_id)
+                    {
+                        let body = clamp_line_width(sanitize_cell_text(text), stats.term_width);
+                        layout.push(dim_if_transparent(Line::Body(body), opacity));
+                        layout.push(Line::Spacer);
+                    }
+                }
             }
             NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
                 let index = selectables.len();
@@ -2083,22 +2347,53 @@ fn walk_children(
                 }
             }
             NodeKind::Custom { type_name, props } if type_name == "select" => {
+                use mikui_core::components::select::{self, Row};
+                let native = props["option_meta"].is_array();
+                if native && props["disabled"] == true {
+                    layout.push(Line::Muted(format!(
+                        "  {} (disabled)",
+                        select::trigger_label(props)
+                    )));
+                    continue;
+                }
                 let index = selectables.len();
+                let mut options: Vec<String> =
+                    serde_json::from_value(props["options"].clone()).unwrap_or_default();
+                let selected = select::selected_index(props).unwrap_or_else(|| {
+                    // The prompt is display-only, outside the real option indices.
+                    options.push(select::trigger_label(props).to_owned());
+                    options.len() - 1
+                });
                 selectables.push(Selectable::Select(ConsoleSelect {
                     node: *child_id,
-                    options: props
-                        .get("options")
-                        .and_then(|v| serde_json::from_value(v.clone()).ok())
-                        .unwrap_or_default(),
-                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
-                    disabled: props
-                        .get("disabled")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
+                    options,
+                    selected,
+                    disabled: props["disabled"] == true,
                     dimmed: opacity < 1.0,
                     scroll_area: area_id,
                 }));
                 layout.push(Line::Select(index));
+                if native && props["open"] == true {
+                    for row in select::rows(props) {
+                        layout.push(match row {
+                            Row::Group(label) => Line::Heading(format!("  {label}")),
+                            Row::Option {
+                                disabled: true,
+                                label,
+                                ..
+                            } => Line::Muted(format!("    {label} (disabled)")),
+                            Row::Option { index, label, .. } => {
+                                let cursor = if props["highlighted"] == index {
+                                    ">"
+                                } else {
+                                    " "
+                                };
+                                let mark = if index == selected { " *" } else { "" };
+                                Line::Body(format!("  {cursor} {label}{mark}"))
+                            }
+                        });
+                    }
+                }
             }
             NodeKind::Custom { type_name, props } if type_name == "textarea" => {
                 let index = selectables.len();
@@ -2163,13 +2458,17 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
             }
         }
+        if matches!(part, Some(FieldSlot::Label | FieldSlot::Control)) {
+            pair_end = layout.len();
+        }
     }
+    pair_end
 }
 
 /// Flatten a `ScrollArea`'s children (#337), then keep only the lines
@@ -2225,7 +2524,7 @@ fn push_scroll_area_lines(
         &mut content,
         &mut scoped_selectables,
         None,
-        Some(area_id),
+        Some((area_id, scroll.page_lines.max(1))),
         stats,
         ancestor_style,
     );
@@ -2236,14 +2535,20 @@ fn push_scroll_area_lines(
 
     let mut page = scroll.page_for(area_id).min(total_pages - 1);
     if let Some(index) = stats.resize_focus.and_then(|focus| {
-        scoped_selectables.iter().position(
-            |control| matches!(control, Selectable::ResizeHandle(handle) if handle.node == focus),
-        )
+        scoped_selectables.iter().position(|control| match control {
+            Selectable::ResizeHandle(handle) => handle.node == focus,
+            Selectable::Chart { node, .. } => *node == focus,
+            _ => false,
+        })
     }) {
         let focused_page = content
             .iter()
             .enumerate()
-            .filter_map(|(row, line)| line.has_divider(index).then_some(row / page_lines))
+            .filter_map(|(row, line)| {
+                let readout =
+                    matches!(line, Line::Chart { index: chart, color: Some(_), .. } if *chart == index);
+                (readout || line.has_divider(index)).then_some(row / page_lines)
+            })
             .min_by_key(|candidate| candidate.abs_diff(page));
         if let Some(focused_page) = focused_page {
             page = focused_page;
@@ -2319,6 +2624,72 @@ impl Line {
         matches!(self, Self::ResizeRow(row) if row.has_divider(index))
     }
 
+    pub(crate) fn any_control(&self, matches: impl Fn(usize) -> bool) -> bool {
+        match self {
+            Self::ButtonGroup(items) => items.iter().flatten().copied().any(matches),
+            _ => self.control_index().is_some_and(matches),
+        }
+    }
+
+    /// Buttons in a group share one direction. Keep their logical order for
+    /// focus and mirror both painting and panel presses around the same axis.
+    pub(crate) fn buttons_rtl(&self, tree: &AppTree, controls: &[Selectable]) -> bool {
+        let index = match self {
+            Self::Button(i) => Some(i),
+            Self::ButtonGroup(items) => items.iter().flatten().next(),
+            _ => None,
+        };
+        matches!(index.and_then(|i| controls.get(*i)), Some(Selectable::Button(button))
+            if tree.direction(button.node) == mikui_runtime::Direction::Rtl)
+    }
+
+    /// Resolve a panel press within the same spans used to join button rows.
+    pub(crate) fn control_at(&self, column: usize, controls: &[Selectable]) -> Option<usize> {
+        let Self::ButtonGroup(items) = self else {
+            let index = self.control_index()?;
+            if matches!(self, Self::Button(_))
+                && !(4..4 + button_width(&controls[index])).contains(&column)
+            {
+                return None;
+            }
+            return Some(index);
+        };
+        let mut offset = column.checked_sub(4)?;
+        for &item in items {
+            let width = item.map_or(1, |i| button_width(&controls[i]));
+            if offset < width {
+                return item;
+            }
+            offset -= width;
+        }
+        None
+    }
+
+    fn control_index(&self) -> Option<usize> {
+        match self {
+            Self::Button(i)
+            | Self::Combobox(i)
+            | Self::TextField(i)
+            | Self::Checkbox(i)
+            | Self::Toggle(i)
+            | Self::Textarea(i, _)
+            | Self::InputOtp(i)
+            | Self::Select(i)
+            | Self::RadioGroup(i)
+            | Self::SegmentedSelect(i)
+            | Self::Slider(i)
+            | Self::Tabs(i)
+            | Self::DisclosureTrigger(i)
+            | Self::AlertDialogTrigger(i)
+            | Self::ContextMenuTrigger(i)
+            | Self::CommandQuery(i)
+            | Self::MenuListItem(i)
+            | Self::HoverCardTrigger(i) => Some(*i),
+            Self::Menubar { index, .. } => *index,
+            _ => None,
+        }
+    }
+
     fn remap_indices(&mut self, remap: &mut impl FnMut(usize) -> usize) {
         let index = match self {
             Self::Button(i)
@@ -2327,6 +2698,7 @@ impl Line {
             | Self::TextField(i)
             | Self::Toggle(i)
             | Self::Checkbox(i)
+            | Self::Chart { index: i, .. }
             | Self::Slider(i)
             | Self::SegmentedSelect(i)
             | Self::InputOtp(i)
@@ -2356,6 +2728,10 @@ impl Line {
     }
 }
 
+fn button_width(button: &Selectable) -> usize {
+    crate::terminal_text::column_width(button.label()) + 4 // "[ label ]"
+}
+
 /// Keep the usual stacked Button lines when a narrow terminal would
 /// otherwise clip a focusable control. Preserve the ordinary selectables.
 fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable], width: usize) {
@@ -2368,7 +2744,7 @@ fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable]
         };
         match line {
             Line::Button(i) => {
-                columns += crate::terminal_text::column_width(selectables[*i].label()) + 4;
+                columns += button_width(&selectables[*i]);
                 items.push(Some(*i));
             }
             Line::Separator => {
@@ -2378,7 +2754,9 @@ fn join_buttons(layout: &mut Vec<Line>, start: usize, selectables: &[Selectable]
             _ => return,
         }
     }
-    if columns <= width && items.len() > 1 {
+    if columns <= width.saturating_sub(usize::from(crate::renderer::RESERVED_COLUMNS))
+        && items.len() > 1
+    {
         layout.truncate(start);
         layout.push(Line::ButtonGroup(items));
     }
@@ -2587,7 +2965,7 @@ fn push_table_lines(
 ) {
     struct Section {
         kind: TableSectionKind,
-        rows: Vec<Vec<String>>,
+        rows: Vec<Vec<NodeId>>,
     }
 
     // #274 review round 9: `walk_tree`'s legacy, width-unaware callers
@@ -2656,11 +3034,11 @@ fn push_table_lines(
             if !matches!(row_node.kind, NodeKind::TableRow(_)) {
                 continue;
             }
-            let cells: Vec<String> = row_node
+            let cells = row_node
                 .children
                 .iter()
-                .filter(|&&cell_id| is_visible(cell_id))
-                .map(|&cell_id| sanitize_cell_text(&cell_display_text(tree, cell_id)))
+                .copied()
+                .filter(|&cell_id| is_visible(cell_id))
                 .collect();
             rows.push(cells);
         }
@@ -2784,7 +3162,12 @@ fn push_table_lines(
 
     for section in &sections {
         for row in &section.rows {
-            let formatted = clamp_line_width(format_table_row(row, &widths), term_width);
+            let cells: Vec<_> = row
+                .iter()
+                .zip(&widths)
+                .map(|(&id, &width)| table_cell_text(tree, id, viewport_width_px, width))
+                .collect();
+            let formatted = clamp_line_width(format_table_row(&cells, &widths), term_width);
             let line = match section.kind {
                 TableSectionKind::Header => Line::TableHeaderRow(formatted),
                 TableSectionKind::Footer => Line::TableFooterRow(formatted),
@@ -2837,6 +3220,12 @@ pub(crate) fn sanitize_cell_text(s: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+// Both Avatar paths occupy a single printable row, even in a narrow terminal.
+fn alternative_text(text: &str, columns: usize, style: RowStyle) -> String {
+    let text = sanitize_cell_text(text);
+    style.align_start(clip_to_columns(&text, columns), columns)
 }
 
 /// Truncate `s` to at most `max_width` display columns, leaving it
@@ -2893,10 +3282,39 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
     }
 }
 
+// A wider row can grow the column past this cell's own bounds. Only
+// materialize the local layout for cells that actually paint alternatives.
+fn table_cell_text(tree: &AppTree, cell: NodeId, viewport: f32, columns: usize) -> String {
+    use crate::measure::{ConsoleMeasure, COLUMN_PX};
+
+    let layout = std::cell::LazyCell::new(|| {
+        mikui_layout::flex::table_cell_layout(
+            tree,
+            &ConsoleMeasure,
+            viewport,
+            cell,
+            columns as f32 * COLUMN_PX,
+        )
+    });
+    let local_width = |id| {
+        // An explicitly sized wrapper can itself overflow a capped cell.
+        // Limit the leaf to every enclosing box up to the cell.
+        let width = std::iter::successors(Some(id), |&id| tree.get(id)?.parent)
+            .map_while(|id| layout.get(id).map(|rect| rect.size.width))
+            .reduce(f32::min)
+            .unwrap_or_default();
+        let width = layout
+            .text_content_width_px(id)
+            .map_or(width, |w| w.min(width));
+        (width / COLUMN_PX).floor() as usize
+    };
+    sanitize_cell_text(&cell_display_text(tree, cell, &local_width))
+}
+
 /// Flatten an arbitrary `TableCell` subtree into one display string (#274)
 /// — a `Table`'s acceptance criterion is "cell content as arbitrary child
-/// nodes, not just strings" (issue #274), but the console's column-width
-/// negotiation above needs a single measurable string per cell. Interactive
+/// nodes, not just strings" (issue #274). Console formats a single string
+/// per cell after negotiating column widths. Interactive
 /// content (a `Button`/`TextField`) degrades to static bracketed/plain text
 /// here — this is a deliberate console-only simplification: the terminal's
 /// flat `Line`/`Selectable` model has no concept of a *nested* interactive
@@ -2919,14 +3337,18 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
 /// an image all rendered as blank cells. Each now reuses the exact plain-
 /// text representation its own standalone `Line` rendering already shows
 /// (`crate::high_level`'s `*_plain_text` helpers for the three `Custom`
-/// kinds; the same `[image WxH]` stub `simple_line_styled_content` uses
-/// for `Image`), so a cell's fallback can't drift from what that same
+/// kinds and the alternative or `[image WxH]` stub for `Image`),
+/// so a cell's fallback can't drift from what that same
 /// component renders as a bare sibling. `Button`/`TextField` above are
 /// still the one deliberate exception: a cell-level `Button` can't become
 /// its own navigable row without breaking "one row per `Line`" (see this
 /// function's own opening paragraph), so those two keep their simpler
 /// bracketed/plain-value degradation instead.
-fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
+fn cell_display_text(
+    tree: &AppTree,
+    node_id: NodeId,
+    local_width: &impl Fn(NodeId) -> usize,
+) -> String {
     let Some(node) = tree.get(node_id) else {
         return String::new();
     };
@@ -2936,12 +3358,14 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     let walk_children_text = || {
         node.children
             .iter()
-            .map(|&child_id| cell_display_text(tree, child_id))
+            .map(|&child_id| cell_display_text(tree, child_id, local_width))
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
     };
+    let alternative = |text: &str| clamp_line_width(sanitize_cell_text(text), local_width(node_id));
     match &node.kind {
+        NodeKind::Text(t) if node.class.raw() == "avatar-fallback" => alternative(&t.content),
         NodeKind::Text(t) => t.content.clone(),
         NodeKind::Button(b) => format!("[{}]", b.label),
         NodeKind::TextField(f) => {
@@ -2954,11 +3378,11 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
         NodeKind::Custom { type_name, props } => {
             custom_node_plain_text(type_name, props).unwrap_or_else(walk_children_text)
         }
-        // Same gap, for the one non-`Custom` leaf with the same shape:
-        // an `Image`'s pixel data isn't text at all. Mirrors the exact
-        // `[image WxH]` stub its own standalone `Line::Image` rendering
-        // already uses (`high_level.rs`'s `simple_line_styled_content`).
-        NodeKind::Image(img) => format!("[image {}x{}]", img.width, img.height),
+        NodeKind::Image(img) => img
+            .alt
+            .as_deref()
+            .map(alternative)
+            .unwrap_or_else(|| format!("[image {}x{}]", img.width, img.height)),
         _ => walk_children_text(),
     }
 }
@@ -3026,6 +3450,10 @@ pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value)
         // rendering already uses (`crate::high_level`'s `*_plain_text`
         // helpers), so this can't drift from what that component
         // renders as a bare sibling.
+        "toggle_button" => Some(crate::high_level::toggle_plain_text(
+            props["pressed"] == true,
+            props["label"].as_str().unwrap_or_default(),
+        )),
         "toggle" => Some(crate::high_level::toggle_plain_text(
             props
                 .get("checked")
@@ -3036,6 +3464,7 @@ pub(crate) fn custom_node_plain_text(type_name: &str, props: &serde_json::Value)
                 .and_then(|v| v.as_str())
                 .unwrap_or_default(),
         )),
+        "chart" => mikui_core::components::chart::model(props).map(|m| m.data.tooltip(m.selected)),
         "progress" => Some(progress::plain_text(props, usize::MAX)),
         "slider" => Some(crate::high_level::slider_plain_text(
             props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
@@ -3077,6 +3506,259 @@ mod tests {
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    fn field_copy(lines: &[Line]) -> Vec<&str> {
+        lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::Colored { line, .. } => match line.as_ref() {
+                    Line::Body(text) => Some(text.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn required_fields_say_so_on_the_label_and_optional_ones_do_not() {
+        use mikui_core::components::Field;
+        let app = Mikui::new()
+            .child(Field::new("Name", TextField::new("")).required(true))
+            .child(
+                Field::new("Email", TextField::new(""))
+                    .required(true)
+                    .invalid(true),
+            )
+            .child(Field::new("Nick", TextField::new("")));
+        let mut lines = Vec::new();
+        let mut controls = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut controls,
+            ScrollWindow::default(),
+            40,
+        );
+        let copy = field_copy(&lines);
+        assert!(copy.contains(&"Name (required)"), "{copy:?}");
+        assert!(copy.contains(&"Email (required)"), "{copy:?}");
+        assert!(copy.contains(&"Nick"), "{copy:?}");
+        assert!(!copy.iter().any(|line| line.contains("Nick (")), "{copy:?}");
+    }
+
+    #[test]
+    fn scoped_field_aligns_each_wrapped_line_without_moving_the_next_label() {
+        use mikui_core::components::{DirectionProvider, Field};
+        use mikui_runtime::Direction;
+        let app = Mikui::new()
+            .child(
+                DirectionProvider::new().dir(Direction::Rtl).child(
+                    Field::new("Name", TextField::new(""))
+                        .description("Check the domain")
+                        .errors(["Required"]),
+                ),
+            )
+            .child(Field::new("Next", TextField::new("")));
+        let mut lines = Vec::new();
+        let mut controls = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut controls,
+            ScrollWindow::default(),
+            12,
+        );
+        assert_eq!(controls.len(), 2);
+        let copy = field_copy(&lines);
+        assert_eq!(
+            copy,
+            [
+                "        Name",
+                "   Check the",
+                "      domain",
+                "    Required",
+                "Next"
+            ]
+        );
+    }
+
+    #[test]
+    fn narrow_field_card_and_separator_fit_the_available_columns() {
+        use mikui_core::components::{Card, Field, FieldGroup};
+        let app = Mikui::new().child(
+            Card::new().child(
+                FieldGroup::new()
+                    .child(Field::new("Name", TextField::new("")))
+                    .separator(),
+            ),
+        );
+        let mut lines = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            8,
+        );
+        assert_eq!(lines.first(), Some(&Line::Muted("┌──────┐".into())));
+        assert!(lines.contains(&Line::Muted("────────".into())));
+        assert_eq!(lines.last(), Some(&Line::Muted("└──────┘".into())));
+    }
+
+    #[test]
+    fn fields_keep_one_stop_per_live_control_and_show_disabled_values() {
+        use mikui_core::components::{Field, FieldGroup, FieldSet, RadioGroup, Select, Textarea};
+        let group = || {
+            FieldGroup::new()
+                .child(Field::new("Bio", Textarea::new("About").rows(2)))
+                .child(Field::new("Language", Select::new().option("French")))
+                .child(Field::new(
+                    "Visibility",
+                    RadioGroup::new().option("Private").selected(0),
+                ))
+        };
+        let app = Mikui::new()
+            .child(FieldSet::new("Read only", group()).disabled(true))
+            .child(group());
+        for width in [24, 80] {
+            let mut rows = Vec::new();
+            let mut stops = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut stops,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(matches!(
+                stops.as_slice(),
+                [
+                    Selectable::Textarea(_),
+                    Selectable::Select(_),
+                    Selectable::RadioGroup(_)
+                ]
+            ));
+            for value in ["About", "French", "Private"] {
+                assert!(rows.contains(&Line::Body(format!("[{value}] (disabled)"))));
+            }
+        }
+    }
+
+    #[test]
+    fn field_pairs_move_together_and_oversized_content_remains_reachable() {
+        use mikui_core::components::{Field, FieldGroup, ScrollArea, Textarea};
+        let app = Mikui::new().child(
+            ScrollArea::new().child(
+                FieldGroup::new()
+                    .title("Account")
+                    .child(
+                        Field::new("Name", TextField::new("Ada"))
+                            .description("one\ntwo\nthree\nfour"),
+                    )
+                    .child(Field::new("Bio", Textarea::default().rows(4))),
+            ),
+        );
+        let mut pages = Vec::new();
+        let mut stops = Vec::new();
+        for page in 0..10 {
+            let mut rows = Vec::new();
+            let mut controls = Vec::new();
+            let stats = walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut controls,
+                ScrollWindow {
+                    page,
+                    page_lines: 2,
+                    ..Default::default()
+                },
+                36,
+            );
+            if page == 0 {
+                assert!(controls.is_empty());
+            }
+            if page == 1 {
+                assert!(matches!(controls.as_slice(), [Selectable::TextField(_)]));
+                assert!(matches!(rows[1], Line::TextField(0)));
+            }
+            // Only one row remains after the description and spacer.
+            if rows.contains(&Line::Textarea(0, 0)) {
+                assert!(matches!(&rows[0], Line::Colored { line, .. }
+                    if matches!(line.as_ref(), Line::Body(label) if label == "Bio")));
+                assert!(matches!(controls.as_slice(), [Selectable::Textarea(_)]));
+                assert!(matches!(rows[1], Line::Textarea(0, 0)));
+            }
+            rows.pop(); // page indicator
+            pages.extend(rows);
+            stops.extend(controls);
+            if page + 1 == stats.max_total_pages {
+                break;
+            }
+        }
+        let mut full = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut full,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            36,
+        );
+        full.pop();
+        assert_eq!(
+            pages
+                .iter()
+                .filter(|l| matches!(l, Line::Textarea(_, _)))
+                .count(),
+            4
+        );
+        assert!(stops.iter().any(|s| matches!(s, Selectable::Textarea(_))));
+        // Ignore pagination padding and page-local selectable indices.
+        for lines in [&mut pages, &mut full] {
+            lines.retain(|l| !matches!(l, Line::Spacer));
+            for line in lines {
+                line.remap_indices(&mut |_| 0);
+            }
+        }
+        assert_eq!(pages, full);
+    }
+
+    #[test]
+    fn fields_wrap_help_before_pagination_and_skip_disabled_controls() {
+        use mikui_core::components::{Checkbox, Field, FieldGroup, FieldSet};
+        let app = Mikui::new().child(FieldSet::new(
+            "Profile",
+            FieldGroup::new()
+                .child(
+                    Field::new("Email", TextField::new("x"))
+                        .description("Check the domain name")
+                        .errors(["Required"]),
+                )
+                .child(Field::new("Locked", Checkbox::new().checked(true)).disabled(true))
+                .child(Field::new("Digest", Checkbox::new())),
+        ));
+        for width in [12, 72] {
+            let mut lines = Vec::new();
+            let mut controls = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut lines,
+                &mut controls,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(
+                matches!(controls.as_slice(), [Selectable::TextField(input), Selectable::Checkbox(_)] if input.invalid)
+            );
+            assert!(
+                lines.contains(&Line::Body("[x]".into()))
+                    || lines.contains(&Line::Body("[x] (disabled)".into()))
+            );
+            let copy = field_copy(&lines);
+            assert!(copy.iter().all(|s| display_width(s) <= width));
+            assert!(copy.join(" ").contains("Check the domain name Required"));
+        }
+    }
 
     #[test]
     fn windowed_pages_inherit_colors_and_opacity_after_eviction() {
@@ -4530,6 +5212,233 @@ mod tests {
         assert!(
             matches!((top, body, bottom), (Some(t), Some(b), Some(bot)) if t < b && b < bot),
             "expected CardTop, then the body line, then CardBottom, got {layout:?}"
+        );
+    }
+
+    #[test]
+    fn avatar_alternatives_are_passive_single_rows_at_every_width() {
+        use mikui_core::components::{Avatar, Image, TextureHandle};
+        let image = || Image::from_texture(TextureHandle(1), 32, 24);
+        let label = "A界e\u{301}\nB\x1b";
+        let app = Mikui::new()
+            .child(Avatar::new(label).image(image()))
+            .child(Avatar::new(label))
+            .child(image().class("avatar"));
+        for (width, expected) in [
+            (0, ""),
+            (2, "A"),
+            (4, "A界e\u{301}"),
+            (40, "A界e\u{301} B "),
+        ] {
+            let mut rows = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut selectables,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(selectables.is_empty());
+            assert_eq!(
+                rows,
+                [
+                    Line::Body(expected.into()),
+                    Line::Spacer,
+                    Line::Body(expected.into()),
+                    Line::Spacer,
+                    Line::Image {
+                        width: 32,
+                        height: 24
+                    },
+                    Line::Spacer,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn avatar_alternatives_clip_before_rtl_alignment() {
+        use mikui_core::components::{Avatar, DirectionProvider, Image, TextureHandle};
+        let image = Image::from_texture(TextureHandle(1), 32, 24);
+        let app = Mikui::new().child(
+            DirectionProvider::new()
+                .direction(mikui_runtime::Direction::Rtl)
+                .child(Avatar::new("A界").image(image))
+                .child(Avatar::new("A界")),
+        );
+        let mut lines = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            2,
+        );
+        assert_eq!(
+            lines,
+            [
+                Line::Body(" A".into()),
+                Line::Spacer,
+                Line::Body(" A".into()),
+                Line::Spacer
+            ]
+        );
+    }
+
+    #[test]
+    fn avatar_table_cells_measure_the_alternative_instead_of_image_dimensions() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+        let app = Mikui::new().child(
+            Table::new().row(
+                TableRow::new()
+                    .cell(TableCell::new().child(
+                        Avatar::new("Long\nname with 界").image(Image::from_texture(
+                            TextureHandle(1),
+                            1,
+                            1,
+                        )),
+                    ))
+                    .cell(TableCell::new().child(Avatar::new("XY"))),
+            ),
+        );
+        let mut rows = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut rows,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            40,
+        );
+        assert!(
+            rows.iter().any(|row| matches!(row, Line::TableRow(text)
+            if text.contains("Long name with 界") && text.contains("XY"))),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn avatar_table_sizes_styled_images_by_the_bounded_alternative() {
+        use crate::measure::{ConsoleMeasure, COLUMN_PX};
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+        use mikui_layout::{compute_layout, Size};
+
+        for (image_class, cell_class, expected) in [
+            ("w-1", "", "CN"),
+            ("w-20", "", "CN"),
+            ("w-1", "max-w-2", "…"),
+            ("w-1 max-w-2", "", "…"),
+        ] {
+            let image = Image::from_texture(TextureHandle(1), 32, 32).class(image_class);
+            let app = Mikui::new().child(
+                Table::new().row(
+                    TableRow::new().cell(
+                        TableCell::new()
+                            .class(cell_class)
+                            .child(Avatar::new("CN").image(image)),
+                    ),
+                ),
+            );
+            let tree = app.tree();
+            let mut rows = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree_with_width(
+                tree,
+                &mut rows,
+                &mut selectables,
+                ScrollWindow::default(),
+                40,
+            );
+            assert!(selectables.is_empty());
+            assert!(rows.contains(&Line::TableRow(expected.into())), "{rows:?}");
+
+            let layout = compute_layout(tree, Size::new(40. * COLUMN_PX, 100.), &ConsoleMeasure);
+            let image = tree
+                .nodes()
+                .find(|node| matches!(node.kind, NodeKind::Image(_)))
+                .unwrap();
+            assert_eq!(
+                layout.get(image.id).unwrap().size.width,
+                display_width(expected) as f32 * COLUMN_PX
+            );
+        }
+    }
+
+    #[test]
+    fn avatar_table_fits_each_alternative_before_padding_to_the_shared_column() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+
+        let row = |image: &str, wrapper: &str, cell: &str| {
+            let image = Image::from_texture(TextureHandle(1), 32, 32).class(image);
+            let avatar = Avatar::new("CN").class(wrapper).image(image);
+            TableRow::new()
+                .cell(TableCell::new().class(cell).child(avatar))
+                .cell(TableCell::text("x"))
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .row(row("w-1 max-w-2", "", ""))
+                .row(row("w-1", "max-w-2", ""))
+                .row(row("w-1", "", "max-w-2"))
+                .row(row("w-1", "w-20", "max-w-2"))
+                .row(row("w-1", "w-4 px-1", ""))
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::new().child(Avatar::new("JD").class("max-w-2")))
+                        .cell(TableCell::text("x")),
+                )
+                .row(row("w-1", "", ""))
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::text("Unbreakable"))
+                        .cell(TableCell::text("x")),
+                ),
+        );
+        let mut lines = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut selectables,
+            ScrollWindow::default(),
+            40,
+        );
+        assert!(selectables.is_empty());
+        let rows: Vec<_> = lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableRow(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 8);
+        assert_eq!(rows[..6], ["…           │ x"; 6]);
+        assert_eq!(rows[6..], ["CN          │ x", "Unbreakable │ x"]);
+    }
+
+    #[test]
+    fn avatar_table_keeps_initials_when_a_neighbor_can_shrink() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+
+        let image = Image::from_texture(TextureHandle(1), 32, 32).class("w-1");
+        let app = Mikui::new().child(
+            Table::new().row(
+                TableRow::new()
+                    .cell(TableCell::new().child(Avatar::new("CN").image(image)))
+                    .cell(TableCell::text("a b c d e")),
+            ),
+        );
+        let mut rows = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut rows,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            8,
+        );
+        assert!(
+            rows.contains(&Line::TableRow("CN │ a …".into())),
+            "{rows:?}"
         );
     }
 

@@ -96,20 +96,22 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
 | button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
-| slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
-| toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
+| [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
+| switch | `Toggle` | Partial | Yes | Partial | Yes |
+| toggle, toggle-group | [`Toggle::pressed`, `ToggleGroup`](#toggle-and-toggle-group) | Yes | Yes | Partial | Yes |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
 | spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
 | empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
-| avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
+| avatar | [Avatar](#avatar-recipe) with image or initials | Yes | Yes | Partial | Yes |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
-| context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
+| context-menu | [ContextMenu](../../crates/core/src/components/context_menu.rs) (#672), labelled trigger and flat actions | Yes | Yes | Partial | Yes |
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
-| hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
+| hover-card | [`HoverCard`](#hover-card-recipe) (#276), labelled trigger and text preview | Yes | Yes | Partial | Yes |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
-| dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
+| dropdown-menu | Headless `Dropdown` and overlay bindings | None | None | None | None |
+| popover | [`Popover`](../../docs/popover.md) with an anchored, labelled panel and ordinary controls | Yes | Yes | None | Yes |
 | combobox | `components::Combobox` using headless `Combobox` (#276) | Yes | Yes | None | Yes |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
@@ -118,10 +120,13 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | input-group (updated 2026-12-14) | [`InputGroup`](../../crates/core/src/components/input_group.rs) with `TextField` or `Textarea` and `Button` slots | Yes | Yes | Unverified | Yes |
 | attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
+| chart | [Chart](#chart) with grouped and signed bars, lines and area | Partial | Partial | Partial | Partial |
 | direction | [DirectionProvider](#direction) and scoped View | Yes | Yes | Partial | Yes |
-| chart, field, form, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
+| form, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
+| native-select (updated after the snapshot) | [Native Select](#native-select) via `Select::native` | Yes | Yes | Partial | Yes |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
+| field | [Profile](#field-recipe) uses `Field`, `FieldSet` and `FieldGroup` with five control types | Yes | Yes | None | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
@@ -205,6 +210,11 @@ Qualifications and evidence:
   and embedded WGPU, with DOM inline tests and WGPU layout/paint tests.
   The [Typography recipes](#typography-recipes) below build on that inline
   subset and update the historical coverage row.
+- **Popover (#276)** supports direct and grouped previews in the
+  [web showcase](../web-showcase/README.md#popover), [native catalogue](../../docs/popover.md)
+  and [Console showcase](../console-showcase/README.md). The [Chrome fixture](../dialog-dom/check.mjs)
+  exercises a Combobox inside a Popover inside a Dialog. The [terminal checks](../../crates/console/tests/popover_pty.py)
+  cover edits, nested focus restoration and outside dismissal.
 - **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
@@ -221,9 +231,7 @@ Qualifications and evidence:
   covers keyboard and pointer navigation, disabled items, activation and
   dismissal, including focus changes between Menubar and Combobox.
 - **Building blocks excluded from component coverage:** shared headless
-  [Dropdown](../../crates/core/src/headless/dropdown.rs) and
-  [PopoverState / overlay bindings](../../crates/core/src/overlay.rs)
-  require host composition on all four backend paths. The shared
+  [Dropdown](../../crates/core/src/headless/dropdown.rs) requires host composition. The shared
   [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
   a flat selection list; its backend renderers do not make it a Menubar.
   WGPU has [dialog](../../crates/wgpu/src/components/dialog.rs),
@@ -248,11 +256,11 @@ Qualifications and evidence:
   [#662](https://github.com/mikbry/ui/pull/662) and
   [#672](https://github.com/mikbry/ui/pull/672) are merged and present here;
   the old tracker rows saying these components are absent are obsolete.
-- **Form controls:** `Toggle` supplies checked/disabled switch behavior;
-  `SegmentedSelect` supplies single selection, not the full Toggle Group
-  multiple-selection API. Native and canvas Toggle/Slider/SegmentedSelect
-  have pointer handling but are absent from their Tab-focus allowlists;
-  do not infer keyboard completeness from their shared state machines.
+- **Form controls:** `Toggle::checked` supplies checked/disabled switch behavior.
+  The historical comparison fixture still uses that switch and the required
+  single selection in `SegmentedSelect`. The interactive catalogue exercises
+  the separate pressed button and group recipes below. Native Slider supports
+  pointer and keyboard input. Canvas Slider still has pointer handling only.
   DOM Select uses a native `<select>`, rather
   than reproducing a Radix popup. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
@@ -262,31 +270,32 @@ Qualifications and evidence:
   `hover_card_trigger` have WGPU renderers, but are absent from canvas's
   focus/keyboard allowlist; it also lacks the native Hover Card timing
   updater. Renderability is not complete interaction coverage. Hover Card
-  is absent from both fixture trees. Avatar supports a construction-time
-  image-or-initials choice, not asynchronous load-failure fallback; canvas's
-  embedded renderer lacks the image lane (#250), and console images are
-  textual projections.
-- **Context Menu:** real DOM `contextmenu` and keyboard handling, native
-  secondary-click/keyboard dispatch, canvas `on_context_menu` and
-  `apply_context_menu_key`, and console Enter/navigation/Escape are present.
-  All use the shared `context_menu_trigger` state and close after selection.
-  The [builder's scope](../../crates/core/src/components/context_menu.rs)
-  is explicitly in-flow, label-triggered and flat: no pointer-anchored
-  popup, arbitrary trigger content, submenus, checkbox/radio items or
-  shortcut column. Tests include
-  [DOM Context Menu](../../crates/web/tests/context_menu_dom.rs), native
-  `enter_on_a_tab_focused_context_menu_item_selects_once_and_closes`, canvas
-  `context_menu_uses_one_tab_stop_and_requires_a_fresh_enter_to_select`,
-  and console `only_a_fresh_enter_confirms_the_open_context_menu`.
+  is absent from both fixture trees. The canvas fixture exercises only
+  [Avatar initials](#avatar-recipe). The embedded renderer handles image
+  commands (#321), but the encoded Avatar has no canvas visual check here.
+- **Context Menu** uses a shared, scoped list of flat commands. In native
+  WGPU, DOM and Console the [Document example](../showcase-common/src/context_menu.rs)
+  opens a floating menu at the secondary click. Like the pinned Radix
+  reference, pointer invocation starts on the menu surface. Shift+F10
+  and Menu anchor at the trigger and highlight the first enabled command.
+  Arrows skip disabled rows. Escape and selection return to the trigger.
+  The explicit tree API still supports in-flow content, including the
+  separate canvas dispatcher. Arbitrary trigger content, nested commands,
+  checkbox/radio rows and shortcut columns remain outside this builder.
+  Run `cargo run -p components -- context-menu` or the
+  [Chrome check](../web-showcase/README.md#context-menu).
+  The [Console PTY test](../../crates/console/tests/context_menu_pty.py)
+  sends SGR mouse reports, Shift+F10 (`CSI 21;2~`) and a distinct CSI-u
+  Menu report (`CSI 57363u`). Terminal support and key forwarding vary.
+  Enter remains available in `console-showcase --context-menu`.
 - **Alert Dialog / Hover Card / overlays:**
   [Alert Dialog](../../crates/core/src/components/alert_dialog.rs) traps
   Cancel/Action focus, blocks outside input and closes/refocuses on Escape;
   console uses highlighted actions rather than per-node focus. It has no
   scrim, floating placement or supported nested dialogs.
-  [Hover Card](../../crates/core/src/components/hover_card.rs) has native
-  hover/focus delays, DOM timers/Escape, and console selection-based
-  opening, with in-flow content. Neither it nor Context Menu/Alert Dialog
-  uses the general [overlay contract](../../crates/core/src/overlay.rs).
+  [Hover Card](../../crates/core/src/components/hover_card.rs) uses
+  [anchored placement](../../crates/core/src/overlay.rs) on DOM and native.
+  The native projection registers a non-modal overlay with its trigger.
   That contract provides placement/stack/dismissal and composed-menu
   conformance, not a complete shared Dialog/Popover/Dropdown/Menubar suite.
   [DOM overlay conformance](../../crates/web/tests/overlay_conformance.rs)
@@ -304,6 +313,135 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Hover Card recipe
+
+The [shared example](../showcase-common/src/hover_card.rs) shows two
+profiles. The existing `HoverCard::new(label).content(text)` builder
+supports a label and a single text block. The
+[pinned registry](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/hover-card.tsx)
+centers the surface 4 px from the anchor. DOM and native use a 256 px
+preferred width, flip above the visible trigger when necessary, and
+constrain the panel to the viewport. The DOM portal and native overlay
+leave surrounding layout and keyboard order unchanged.
+
+- In **Data display → Hover Card** (`cargo run -p components -- hover-card`)
+  and **Components → Hover Card** (web `#hover-card-preview`), hover or Tab
+  to a trigger for 700 ms. Moving onto the preview keeps it open. Leaving
+  both regions with focus elsewhere starts a 300 ms close delay. Escape,
+  outside press, switching profiles or losing the anchor dismisses the
+  preview. Escape keeps focus in place. The delays are configurable.
+- In **Data display → Hover Card** on Console
+  (`cargo run -p console-showcase -- --hover-card`), the selected label
+  has a width-limited detail row. Up, Down and Tab in this preview switch
+  selection immediately. Esc or q exits. The general Console renderer
+  reserves Tab for scroll areas and uses arrow keys for row selection.
+
+The [Chrome check](../web-showcase/check-hover-card.mjs), [native tests](../../crates/wgpu/src/app/hover_cards.rs)
+and [PTY check](../../crates/console/tests/hover_card_pty.py) exercise this
+text recipe. Rich children, touch gestures, pixel comparison and interactive
+WebGPU canvas coverage remain outside this recipe.
+
+### Slider recipe
+
+The [shared example](../showcase-common/src/slider.rs) uses the single-thumb
+values in the [pinned fixture](shadcn.html). Both ranges run from 0 to 100
+in steps of one. The first starts at 60 and the disabled one stays at 30.
+
+- **Native WGPU** — choose **Inputs → Slider** or run `cargo run -p components -- slider`.
+  Tab or click to focus. Arrows adjust by one step, Page Up and Page Down
+  by ten steps, and Home and End reach the endpoints. The 6 px track and
+  16 px thumb share a 24 px target at default spacing. The thumb and focus
+  halo stay inside the control. Slug and bitmap use the same geometry.
+- **DOM** — choose **Components → Slider**. Both controls use native range
+  inputs. The pinned shadcn pane is a static geometry reference. Its thumb
+  shadow and browser-specific range styling are outside this comparison.
+- **Console** — page down to **Inputs → Slider** or use `--slider`.
+  Left and Right adjust the enabled row. Up and Down navigate.
+
+The catalogue and Chrome checks cover a 360 × 240 viewport. The PTY checks
+both launch paths at 40 × 12. Build the [web showcase](../web-showcase/README.md)
+before running the Chrome check.
+
+```sh
+cargo test --locked -p components slider
+cargo test --locked -p components --no-default-features slider
+cargo test --locked -p mikui-wgpu --features slug,gpu-tests --lib slider
+cargo test --locked -p mikui-wgpu --no-default-features --features winit,gpu-tests --lib slider
+cargo build --locked -p console-showcase
+python3 crates/console/tests/slider_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --slider
+```
+
+### Native Select
+
+The [pinned recipe](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/native-select.tsx)
+uses the browser's single-selection control. The [shared example](../showcase-common/src/native_select.rs)
+uses `Select::native("Fruit")`, with `SelectOption::new(value, label)` and
+`group`. Option indices count real choices, including disabled ones.
+A prompt has no committed index. Group headings never receive focus.
+`on_change` receives the original index and `on_value_change` receives the
+form value when a different choice is committed. Existing `Select::new().option(...)`
+controls keep their index values and appearance.
+
+- In the [web showcase](../web-showcase/README.md#native-select), the browser owns
+  the popup, typeahead, validation and form submission.
+- Choose **Inputs → Native Select** in the native catalogue. Slug and bitmap
+  both draw the trigger and expand the list in the layout flow. Enter or
+  Space opens and confirms, arrows and Home/End browse, and Escape or
+  moving focus away cancels. The shared canvas painter also renders the rows.
+  Canvas keyboard scrolling and browser parity remain unverified.
+- In the Console showcase, use Up/Down to reach the trigger. Enter or Space
+  expands the terminal rows. `>` marks the highlight and `*` the committed
+  option. Escape cancels. Left/Right cycle enabled values immediately.
+  The terminal and WGPU presentations use their own rendering instead of
+  host popup chrome.
+
+```sh
+cargo run -p components -- native-select
+cargo run -p components --no-default-features -- native-select
+cargo run -p console-showcase --bin console-showcase
+cargo run -p console-showcase --bin console-showcase -- --native-select
+python3 crates/console/tests/native_select_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --native-select
+```
+
+### Toggle and Toggle Group
+
+The pinned [Toggle](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle.tsx)
+and [Toggle Group](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle-group.tsx)
+share a pressed button recipe. The [single](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-single.tsx)
+and [multiple](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-demo.tsx)
+examples use accessible names for short legends. The [shared Mikui previews](../showcase-common/src/toggles.rs)
+use text legends for both font paths and full names in the terminal.
+
+- `Toggle::new().label("Bold").pressed(false)` creates a named button.
+  The default and `.checked(...)` retain the existing switch schema.
+- `ToggleGroup::single("Alignment")` allows zero or one checked item.
+  `ToggleGroup::multiple("Formatting")` allows independent pressed items.
+  Append `ToggleGroupItem::new("B").aria_label("Bold")` with `.item(...)`.
+  A group's `.on_change(...)` receives the activated index and new boolean
+  once. A disabled item or group rejects activation.
+- DOM uses a named group with radio buttons and `aria-checked` in single
+  mode. Standalone and multiple buttons expose `aria-pressed`. DOM and
+  native WGPU have one Tab stop per group. Arrows wrap past disabled
+  items, Home and End focus the first and last enabled items, and Enter
+  or Space commits. Console keeps Up and Down for row navigation and
+  uses Left, Right, Home and End within the group.
+- Open **Actions** in the native catalogue and Console, or **Components**
+  on the web. The native showcase also includes both previews below
+  Progress. The opt-in canvas has no dedicated interaction coverage here.
+  This entry tracks functionality, with no pixel comparison for these previews.
+
+```sh
+cargo run --locked -p components -- toggle
+cargo run --locked -p components --no-default-features -- toggle-group
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle-group
+python3 crates/console/tests/toggles_pty.py target/debug/console-showcase
+# After building examples/web-showcase
+node examples/dialog-dom/check.mjs --toggles
+```
 
 ### Spinner
 
@@ -329,6 +467,39 @@ cargo run -p components -- --window-smoke spinner
 cargo run -p components --no-default-features -- --window-smoke spinner
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+```
+
+### Avatar recipe
+
+The [shared example](../showcase-common/src/avatar.rs) pairs an encoded
+checkerboard with the initials **CN** and a second Avatar with **JD** and
+no image. Each wrapper has one child. If `Image::from_encoded` fails,
+omit `.image(...)` when building the Avatar. There is no asynchronous
+load or retry step.
+
+- **Native WGPU** and **DOM** show the checkerboard and **JD**. The image
+  has the accessible name **CN**. Neither Avatar takes focus or has actions.
+  The retained accessibility snapshot keeps the image role. AppKit and
+  AT-SPI expose the alternative as passive text, and UIA uses an image.
+- **Console** displays **CN** and **JD** as text, including in table cells.
+  Standalone images keep their `[image WxH]` representation.
+- **WebGPU canvas** uses the embedded renderer. Its separate parity
+  fixture still shows two text fallbacks. The checks below cover the
+  default DOM route, native Slug and bitmap, and Console.
+
+Choose **Data display → Avatar** in the native or Console catalogue,
+or **Components → Avatar** in the [web showcase](../web-showcase/README.md).
+The native and Console catalogues also accept direct launch commands.
+
+```sh
+cargo run --locked -p components -- avatar
+cargo run --locked -p console-showcase --bin console-showcase -- --avatar
+cargo test --locked -p components avatar
+cargo test --locked -p components --no-default-features avatar
+cargo run --locked -p components -- --window-smoke avatar
+cargo run --locked -p components --no-default-features -- --window-smoke avatar
+python3 -B crates/console/tests/avatar_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --avatar
 ```
 
 ### Kbd recipe
@@ -402,6 +573,60 @@ python3 crates/console/tests/item_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --item
 ```
 
+### Field recipe
+
+The [pinned Field source](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/field.tsx)
+defines a set with a legend, a group and individual fields. The
+[shared builders](../../crates/core/src/components/field.rs) compose these
+from ordinary views, labels, text, separators and controls. As in the
+[pinned demo](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/field-demo.tsx),
+each Field wraps a control. Use `TextField`, `Textarea`, `Select`, `RadioGroup`
+or `Checkbox`. The control keeps its own state and callbacks. An explicit
+control ID is preserved. Generated IDs are deterministic within a tree.
+The DOM assigns unique IDs to generated pairs across independent mounts.
+A disabled Field or FieldSet keeps its controls disabled through live state
+updates. Distinct nonblank errors appear in order and mark
+the control invalid. The application supplies the validation messages.
+
+The [Profile example](../showcase-common/src/field.rs) stacks the Display
+name label below 448 logical pixels of available width (28rem in the
+browser). Email uses vertical layout and Weekly digest uses horizontal
+layout. Focus skips the disabled Plan. After Email, focus moves through
+Bio, Language, Visibility and Weekly digest.
+
+- **Native** — Choose **Inputs → Field** or run `cargo run -p components -- field`.
+  Add `--no-default-features` before `--` for bitmap. Tab between controls.
+  Press Enter to open Language, Down to highlight French and Enter to commit.
+  Right changes Visibility and Space toggles Weekly digest.
+- **DOM** — Choose **Components → Field** or open `#field-preview`. Native
+  labels target inputs, the textarea and the select. Visibility names the
+  radio group through `aria-labelledby`. Each option keeps its own label.
+  Help and errors use `aria-describedby`. The [Chrome check](../web-showcase/check-field.mjs)
+  covers names, descriptions, label activation and keyboard interaction.
+  It also checks that long help and validation messages wrap inside a
+  standalone responsive Field in fixed-width, fit-content, inline-flex and
+  inline-grid hosts, including unbroken text.
+- **Console** — Open the Field card or run
+  `cargo run -p console-showcase --bin console-showcase -- --field`.
+  Use Page Up and Page Down on short terminals. Up and Down move between
+  controls. Enter edits Bio, Enter inserts a newline, and Escape ends editing.
+  Left and Right cycle choices. Space toggles Weekly digest. Console stacks
+  the rows and wraps supporting text for every orientation. A label and
+  control move to the next page together if the pair fits on a page.
+  If the whole editor is too tall, the label stays with its first row
+  whenever those rows fit. While editing, the visible rows follow the caret.
+  Escape restores the paged view. After building the Console
+  showcase, run `python3 crates/console/tests/field_pty.py target/debug/console-showcase`
+  to check both routes at 40×7 and 40×24, narrow to 24 columns and verify
+  the edits after resizing to 90 columns.
+
+The [retained accessibility tree](../../crates/a11y/src/lib.rs) and
+[native snapshot](../../crates/a11y/src/native.rs) expose `field_relations`
+for projected controls and sets. Filtering a snapshot drops relations
+owned by removed controls and keeps only references to surviving nodes.
+Coverage here excludes pixel comparison, platform screen-reader verification
+and WebGPU canvas.
+
 ### Typography recipes
 
 The [shared examples](../showcase-common/src/typography.rs) follow the individual
@@ -440,14 +665,16 @@ node examples/dialog-dom/check.mjs --typography
 
 On an unlocked macOS desktop, run both text paths separately. Each test
 launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
-then with `typography` and `combobox`. Keep the window in front. The grouped
+then with `typography`, `combobox` and `slider`. Keep the window in front. The grouped
 run presses Kbd through AppKit, checks its heading, then presses Typography
 in the same sidebar. Both Typography runs read the four heading levels and
 all 22 labels or values through native child arrays,
 check clipped frames and reading order while scrolling, switch back to
 Button and check retained elements after removal and close. The Combobox
 run posts native click and key events and reads the focused editor’s
-filter, highlight, selection and dismissal through AppKit. These checks
+filter, highlight, selection and dismissal through AppKit. The Slider run
+checks Tab focus, a repeated arrow key, the exposed numeric range and
+value, disabled behavior, AX focus requests and route retirement. These checks
 cover in-process AppKit queries and actions. Physical IME input and
 VoiceOver output are unverified.
 
@@ -566,11 +793,12 @@ Open **Feedback → Empty** in the native catalogue, or use
 `cargo run -p components -- empty`. The catalogue tests check both buttons
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
-Console, Tab leaves the Menubar on **Data Table**. Press Down four times
-through **Kbd**, **Item** and **Typography** to reach **New project**.
-At 80×24, press Page Down
-twice from the first page to reach both actions. The Console test also checks
-both buttons at 30 columns and paging between them at 80×12.
+Console, Tab leaves the Menubar on **Data Table**. Press Down through **Kbd**,
+**Item**, **Hover Card**, **Typography**, **Avatar**, **Fruit**, **Delivery**,
+**Toggle**, **Toggle Group** and **Document** to reach **New project**. The disabled **Region**
+and the static statuses are skipped.
+At 80×24, press Page Down twice from the first page to reach both actions.
+The Console test also checks both buttons at 30 columns and paging between them at 80×15.
 The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
 Canvas shares the underlying primitives but has no dedicated Empty input
 or visual comparison here.
@@ -807,6 +1035,261 @@ somewhere. A real, trusted `Tab` keypress is a manual check — open
 click into the page, then `Tab`; `.focus()` is this fixture's reproducible
 stand-in for CI/headless use, consistent with how `.click()` stands in for
 a trusted click in `web-recipe-smoke`.
+
+## Parity runner result contract (#276)
+
+```sh
+./examples/shadcn-parity/build.sh   # needs ~/.cargo/bin before Homebrew rust on PATH
+node examples/shadcn-parity/compare-computed-styles.mjs --component input-group --report target/parity/input-group.json
+```
+
+`--component` accepts `button`, `input` (alias `text-field`), `input-group`,
+`card`, `scroll` (alias `scroll-area`), `badge` and `toggle` (alias
+`toggle-group`); omit it to compare everything. The id is checked before the
+server starts or Chrome opens: an unknown id exits 2 at once and lists the
+supported and planned ids; a known Catalogue page without a fixture (for
+example `popover`) writes an unverified-only result (no rows, one
+`unverified` entry) and exits 0. A Chrome process failure (killed, null or
+non-zero exit) is retried once for that capture only; a failed in-page
+self-check or a second failure is still an error. The
+matrix is fixed: light and dark, desktop (1280) and narrow (500), and the
+`button`, `input` and `input-group` focus modes. Exit 0 means no new gap;
+exit 1 means a new gap or a stale `known-gaps.mjs` entry.
+
+`--report` writes `mikui-parity-result/1`: `reference` (pinned shadcn
+revision, style, browser), `command`, a `summary`, `results` and
+`unverified`. Each result row names `component`, `target`, `state`
+(`idle`, `focus-visible`, `disabled`, `invalid`), `theme`, `viewport`,
+`direction`, `backend`, the `property` (a CSS longhand or
+`bounds.x|y|width|height`), both values and `status` (`pass` or `gap`,
+with `known` for allowlisted gaps). Comparisons that were not made are
+listed under `unverified` with a reason: the popover-style overlay (no
+shared Popover on main), native WGPU, RTL, the invalid Input Group and
+Console. Bounding boxes use the same 0.5 px tolerance as lengths; `x`/`y`
+are relative to the target's `boundsRoot`. Planned and not implemented:
+`--theme`/`--viewport`/`--state`/`--direction` flags, a native WGPU
+backend and capture/diff images.
+
+`--out-dir <dir>` (opt-in, local files only) also writes paired PNGs of the
+pinned reference and the Mikui DOM for the selected component, plus
+`<component>-captures.json` (`mikui-parity-captures/1`). Only `input-group`
+has paired captures so far; any other component prints that nothing was
+written. Each pair uses the same theme, viewport width (1280 and 500) and
+scripted `?focus=` mode as the measured styles: states `idle` and
+`focus-visible`, direction `ltr`, scale 1, DOM backend. Pages load with
+`?shot=<selector>` which hides everything outside the component after the
+self-check passed, so both images show only that component at the same
+position. `pairs[]` give the file names (relative to the manifest) as
+`shadcn` and `mikui`; `compared` is always `false`: the images are for
+viewing, no pixel diff is made. Without `--out-dir` the run is unchanged.
+
+**Candidate provenance.** Every `--report` result and every capture manifest
+carries a `candidate` block so images and numbers cannot be mistaken for
+evidence of a different build:
+
+- `source`: the git head, and the committed tree id plus a `dirty` flag, the
+  dirty paths and a digest of their bytes, separately for the production
+  crates (`production`) and this fixture (`fixture`); `digest` identifies the
+  whole tree state (commit ids are ignored, so a rebase of the same content
+  keeps it). Uncommitted and untracked overlay files are included.
+- `bundle`: sha256 of every file the browser is served (wasm, js, compiled
+  CSS, pages, tokens, targets) and one combined `digest`.
+- `evidence`: `current` only when the build stamp that `build.sh` writes
+  (`pkg/build-stamp.json`) matches the source and the bundle measured now;
+  `stale` when either moved after the build; `unknown` when there is no stamp
+  or no git. Treat anything other than `current` as unverified.
+
+Capture manifests also record a sha256 per PNG. `verifyCaptureManifest` in
+`compare-lib.mjs` is the gate a consumer should run: it fails for a manifest
+with no provenance, a recorded non-`current` evidence, a PNG that is missing
+or changed since capture, or a manifest produced from a different source or
+bundle than the current build. Only `build.sh` can produce `current`
+evidence; a bundle built any other way reports `unknown`.
+
+**Fresh verification (`--verify`).** `node examples/shadcn-parity/compare-computed-styles.mjs --verify <captures.json> [--report <path>]`
+needs no Chrome or build. It hashes the PNGs next to the manifest, recomputes
+the expected source and bundle identity now, and writes
+`mikui-parity-verification/1`: `{ status, verifiedAt, component, problems[{code,detail}], files[{file,state,sha256}], checked{manifestSha256, recorded/expected source+bundle digests, expectedEvidence} }`.
+`status` is `verified` (everything agrees and the build is stamped current),
+`stale` (captured from another source or served bundle), `failed` (a PNG is
+missing or changed) or `unverified` (no provenance, no build stamp, no git, or
+an unreadable manifest; never `verified` by default). Exit 0 only for
+`verified`. A stored result is history: `stillCurrent(stored, fresh)` in
+`compare-lib.mjs` is true only if both are `verified` with identical `checked`
+and file digests, so a changed PNG, bundle or source never keeps showing as
+verified.
+
+**Narrow groups, direction and font.** With `--out-dir`, repeatable
+`--group-width <px>` (160, 240, 320) caps the group wrapper on both pages
+(`?groupWidth=`) and repeatable `--direction ltr|rtl` sets `dir` on the
+wrapper (`?dir=`), the DOM equivalent of the shared Direction provider. Each
+pair records the requested `direction` and the `effectiveDirection` each page
+resolved (read back from computed style), `groupWidth`, and the manifest and
+result carry a `font` block per pane (`family` = computed font-family,
+`normalized` = true when the Lato fixture override is in effect, so only
+`normalized:false` on both panes means the pinned default stack). In the DOM
+the wrapper's own box stays at the start side; native RTL right-aligns it in
+the viewport. `native-provenance.mjs` stamps native manifests with the
+candidate sha, the overlay revision, production/fixture tree ids, the
+binary digest (when known), a `font` block and per-PNG digests; `evidence`
+is `baseline` only when the built production tree equals the candidate's.
+Capture evidence rules (Sol review of 4b34f4dc): each PNG is a CDP
+`Page.captureScreenshot` of the same page instance whose readiness, viewport,
+group bounds, resolved direction (group and editor), start/end placement and
+focus are read back (`pairs[].observed.<pane>`) and checked against the
+requested pair before the file is written; a mismatch aborts the capture.
+`--verify` rejects a manifest that is not `mikui-parity-captures/1`, has no
+pairs, repeats or path-names files, lacks an observation, fails one, or sits
+next to PNGs it does not list; `--out-dir` first removes this component's old
+PNGs and manifest so a reused directory cannot mix runs. The bundle digest
+covers the served Lato fonts and the checkbox reference bundle, and the source
+digest covers `Cargo.toml`, `Cargo.lock`, the toolchain file and the npm
+lockfiles. `--theme light|dark|both` limits the captures (rows always cover
+both). Result rows carry `focusMode` and a unique `scenarioKey`; a target that
+selects the same nodes as an always-present one adds no duplicate idle rows;
+`scenario` states that measured rows exist only for the default-width LTR
+scenario. `font` records, per pane, the computed family, the declared
+`--font-sans` override and the `document.fonts` load status of the Lato faces;
+`normalized` is true only when Lato is declared and every Lato face loaded.
+
+Round 2 (Sol, ac58281d): `--verify` validates the manifest shape before
+traversing it (a wrong shape is a structured `unverified`, never a throw),
+decodes every PNG (signature, chunk CRCs, inflated scanline length) and
+checks its real width and height against the pair's viewport; a zero-byte,
+text or mis-sized payload is `failed` even when its digest matches. Evidence
+is `current` only for a complete bundle (every served file present), served
+bytes equal to the hashed bundle (each server records the digest of what it
+sent; files never requested are flagged), and the same Tailwind install
+(`TAILWIND_NODE_MODULES` or web-showcase: package version, CLI digest and the
+shadcn source CSS are part of the build stamp). Each PNG's own page also
+reports viewport height and DPR, whether the group *editor* (not any
+descendant) holds `:focus-visible`, and its computed editor font and
+`document.fonts` status; `font` is per pair and the manifest summary says
+`mixed` when pages disagree. On-demand Lato faces may stay `unloaded`;
+`normalized` needs one loaded Lato face and none failed. Normalized (Lato
+fixture) typography is never reported as the canonical pinned stack.
+
+Round 3 (Sol, 514482ca): `verified` now requires no problems at all,
+including a completed served-byte check that is clean (`served-not-checked`
+and `served-bytes-unclean` keep it `unverified`); the PNG decoder rejects
+illegal scanline filter types; a page observation needs the computed editor
+font-family and well-formed font faces, and anything malformed is a
+structured problem rather than a throw. The six forced-colors outline rows
+are known only at the values measured on the #1150 candidate (Mikui
+`solid`/`2px`/transparent against the reference `none`/`3px`/ring colour,
+`KNOWN_GAP_VALUE_SCOPES`); a different value is a new mismatch, and on a
+stamped candidate tree the keys are required, so removing them is stale.
+
+Measured scenarios (Input Group only): `--direction ltr|rtl` and
+`--group-width <px>` (both repeatable) now apply to the measured computed-style
+and bounds comparison, not just `--out-dir` captures; `--theme light|dark`
+limits the measured themes too (stale known-gap checking is then skipped, since
+one theme cannot show a fixed gap). Each case loads `?dir=`/`?groupWidth=`, and
+the page's own `scenario-report` (resolved direction, wrapper width) must match
+the request or the run fails. Without flags nothing changes: legacy combo keys
+(`light-desktop-input-group`) and `known-gaps.mjs`. A non-default scenario uses
+`@<id>` combo keys (`@rtl`, `@ltr-gw160`, `@rtl-gw240`), result rows carry
+`direction`/`groupWidth` and a scenario-qualified `scenarioKey`, and
+`scenarios` lists what was measured. Default/LTR known gaps are never reused for
+RTL or a capped width: those findings are NEW until a per-scenario gap map names
+them. Other components or the full matrix with these flags exit 2.
+
+Round 4 (Sol, 8483da17): `servedProblem` is the one typed judge of a served-byte
+record (completed, both lists arrays of strings, both empty); a malformed
+record is a structured problem, never a throw or `verified`. `decodePng` also
+rejects illegal colour type/bit depth, compression, filter and interlace
+methods, a palette image without PLTE, and checks Adam7 scanline lengths. The
+forced-colors gaps need a clean stamped candidate tree and the reference colour
+of the row's own theme, in the CLI and in the JSON rows alike. The font block
+summarizes the selected targets across every measured combo/scenario, needs
+every pane's faces well-typed and loaded, and both pages await
+`document.fonts.ready` before reading styles or bounds. The result records
+`run` (outcome, exit code, new mismatches, stale keys), the actual command
+line, and drops the DOM RTL `unverified` entry only when an RTL scenario was
+measured in every theme. An invocation moves an earlier report aside
+(`<report>.superseded-<mtime>`, captures into `<out-dir>/superseded/`) and
+writes an explicit `incomplete` marker first, so a crash cannot leave an older
+passing report; give each run a fresh `--report`/`--out-dir` id to keep runs
+side by side.
+
+Reference font modes: the default pane is the labelled same-font Lato
+normalization (a diagnostic). `--reference-font geist` loads the pin-faithful
+Latin face (Geist v1.10.0, `fonts/geist/PROVENANCE.md`, OFL) in the shadcn pane
+only, as the pin's `apps/v4/lib/fonts.ts` names it; the product DOM keeps Lato
+and the typography mismatch is reported, not normalized. The staged bytes are
+hash-pinned (`REFERENCE_FONTS`) and checked before the run, all four weights are
+loaded and served, and the result/manifest record the mode
+(`pin-faithful-latin` vs `normalized-lato`). Latin only: the pin switches to Noto
+Sans Arabic by `lang`, which is not staged; direction (`dir`) and language are
+distinct.
+
+Round 5 (Sol, 5c718e39): one report lifecycle for run and verify. Before any
+argument validation or preflight, an invocation moves an older `--report` aside
+and writes an `incomplete` marker carrying a fresh `run.invocationId`; the final
+result is written (same id) only after every requested product finished (paired
+captures, export), classified from the final served-byte provenance of both the
+measured and the capture pages. Any exit before that, thrown or not, leaves a
+`failed` marker with the same id (verify reports likewise, never `verified`).
+The previous captures manifest is moved to `<out-dir>/superseded/` first. The
+forced-colors exceptions apply only to a finished build whose evidence is
+`current`, with a recorded build stamp and a completed clean served-byte check
+on a listed clean production tree; anything else leaves them optional-when-absent
+and never blesses the values. An unchecked served record is never rewritten as
+checked. Indexed PNGs need a well-formed PLTE; face statuses must be one of
+unloaded/loading/loaded/error; a missing pane font observation blocks
+`normalized`. The Node suite needs no generated WASM or bundle.
+
+Round 6 (Sol, 3d564c33): a requested `--out-dir` that cannot be produced (a
+component without paired screenshots, or the full matrix) fails the invocation
+(`failed` report, exit 1) instead of finishing clean. The active capture
+manifest for the requested component is moved to `<out-dir>/superseded/` and
+replaced by an incomplete marker bound to the same `invocationId` as the
+report; the final manifest carries that id and the report lists it under
+`run.outputs`. Other run directories are never touched. A served-byte record
+counts only with an explicit boolean `checked: true`; any other value is
+unchecked and the evidence is not `current`. PNG verification supports only the
+producer contract, non-interlaced 8-bit RGB (browser CDP screenshots) and RGBA
+(native binary): every one of the 232 archived captures is, so indexed,
+grayscale, 16-bit and interlaced files are rejected as unsupported rather than
+decoded. Font resolution is exact: the first family of the computed editor
+font-family must be the expected face and a loaded face must carry exactly that
+name (`system-ui, Geist` and a face named `NotGeist` do not count). A manifest
+that declares `reference.font.mode: geist` must observe a loaded Geist
+reference and a loaded Lato product on every pair, and its `font.mode` label
+must agree; Lato on both sides is the labelled same-font diagnostic.
+
+Round 7 (Sol, daf361c2): the exit hook, the report marker and the active
+capture-manifest marker are all in place before any other filesystem work, so a
+staging error cannot leave an older passing report or manifest looking active.
+A requested `--out-dir` for a planned, unimplemented or full-matrix run exits 2
+with a `failed` report and creates nothing. A capture set is current only with
+a valid UUID `invocationId`; older archives without one verify as `stale`
+(`historical-capture`), never `verified`. In the supported RGB/RGBA streams a
+`PLTE` chunk is accepted only as a well-formed suggested palette (whole RGB
+triples, 3-768 bytes, once, before the image data); the renderer output is not
+changed. Both directions of the font-mode contract are checked offline: the
+default (diagnostic) mode must prove an exactly resolved, loaded Lato on both
+panes and Geist mode an exact Geist reference with a Lato product. The computed
+font summary needs the selected targets' `fontFamily` in every measured
+combination, otherwise it is neither `normalized` nor `pinFaithful`
+(`incompleteFamilies` lists the holes).
+
+Native identity comes from the binary itself: `examples/wgpu-screenshot/build.rs`
+bakes the git head, production and fixture tree ids, dirty-path count and the
+stated candidate's production tree (`MIKUI_PARITY_CANDIDATE=<sha>` at build
+time) into `shadcn-parity-screenshot`, which writes a `build` block with its
+own executable's SHA-256. `native-provenance.mjs` trusts only that block:
+`baseline` needs a clean tree, production crates equal to the candidate's and
+a hashed executable; a manifest from an older binary, a dirty tree or a
+mismatch is `unverified`/`mismatch`. A baseline label never says anything
+about typography or visual parity. Capture integrity (`--verify`) is separate from the visual rows: a verified
+capture set says nothing about whether the measured differences are gone.
+
+The first run measured the Input Group recipe against the pinned
+`input-group.tsx`: the inline group is 43 px high against 36 px, the
+add-ons miss the pinned padding and weight, and the editor padding differs.
+Those entries are in `known-gaps.mjs`; the production fix is not part of
+this change.
 
 ## Computed-style diff workflow (#406)
 
@@ -1759,3 +2242,62 @@ entry that stops matching anything — does. #411 itself found 34 such
 pre-existing gaps; #647 fixed every one of them, so the allowlist is empty
 again as of that PR. See "Computed-style diff workflow" above for the exact
 exit-code rule.
+
+## Chart
+
+The [pinned container, legend and tooltip API](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/chart.tsx)
+informs the [shared builder](../../crates/core/src/components/chart.rs).
+[ChartData](../../crates/core/src/headless/chart.rs) pairs ordered categories
+with named series. Each series has a unique key, a label, an sRGB color
+and one finite value per category. Construction rejects missing values and
+duplicate keys. The shared scale includes zero and both signed extrema.
+
+The registry entry wraps Recharts and depends on Card. Mikui uses its
+own renderers and shared Card. The [previews](../showcase-common/src/chart.rs)
+preserve the six ordered January–June samples in each of these
+[pinned recipes](https://github.com/shadcn-ui/ui/tree/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/charts).
+
+| Recipe | DOM and native WGPU |
+|---|---|
+| `chart-bar-multiple` | Desktop and Mobile share a domain and occupy separate slots per month. |
+| `chart-bar-negative` | Visitors uses the first swatch above zero and the second otherwise. March (−207) and May (−209) extend below zero. |
+| `chart-line-multiple` | Two monotone curves with markers at the selected month. |
+| `chart-area-default` | A natural cubic curve for Desktop with a 40% fill to zero. |
+
+Hover or click a category band or use arrow keys while focused. Home and
+End reach the first and last months. The readout stays in the card and
+retains the selection. The adjacent `Chart::table` provides the values in
+reading order. Curves use sampled segments clipped to the plot. Only the
+original data points drive selection, readouts and table rows. In an RTL
+scope the horizontal axis keeps the same source order as the plot.
+
+On macOS, set `MIKUI_APPKIT=1` for the owned window. Each visible chart
+exposes a named, focusable group with the selected category and series
+values. Set accessibility focus or Tab to the group, then use the same
+navigation keys. Hover updates the readout without moving focus.
+
+Console shows the same four datasets as sparklines with one exact readout
+per series. The selected Visitors value determines its row color. Page
+Down through the grouped showcase to reach Chart after Conversation.
+Up and Down choose a chart. Left and Right choose a category. Home and
+End jump to the endpoints. Console uses these text rows in place of
+geometric plots and separate data tables.
+
+Run the grouped [Chrome check](../web-showcase/README.md#chart), or use
+the following checks for native and Console.
+
+```sh
+cargo run -p components -- chart
+cargo run -p components --no-default-features -- chart
+cargo build --locked -p console-showcase
+python3 crates/console/tests/chart_pty.py target/debug/console-showcase
+```
+
+Coverage is partial. Pie and donut, radar, radial, horizontal and stacked
+variants, range filtering and custom formatters are outside these recipes.
+The fixed sRGB palette, card content, sizing, grid, abbreviated axis labels
+(including signed bars), selection band and docked readout differ from the
+reference. Theme overrides, icons, floating tooltip indicator variants,
+per-bar label placement and animation are unsupported. The opt-in WebGPU
+canvas shares the WGPU painter. Its interaction and accessibility paths
+and pixel comparisons against Recharts remain unverified.

@@ -270,6 +270,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 UIA_ControlTypePropertyId => match node.role() {
                     Role::Window => UIA_WindowControlTypeId,
                     Role::Button => UIA_ButtonControlTypeId,
+                    Role::Image => UIA_ImageControlTypeId,
                     Role::ProgressIndicator => UIA_ProgressBarControlTypeId,
                     Role::Label | Role::Heading => UIA_TextControlTypeId,
                     _ => UIA_GroupControlTypeId,

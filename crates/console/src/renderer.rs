@@ -26,6 +26,9 @@ pub(crate) use retained::visible_spans;
 pub use retained::RetainedPresenter;
 pub(crate) use session::TerminalSession;
 
+/// Leave the last cell empty to avoid terminal autowrap.
+pub(crate) const RESERVED_COLUMNS: u16 = 1;
+
 /// Console output surface.
 ///
 /// Wraps the small slice of `crossterm` the backend needs (raw-mode

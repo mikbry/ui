@@ -35,6 +35,7 @@
 //! to select a font in between; `main` below is `run!`'s own `wgpu` arm,
 //! expanded by hand with the Slug step inserted.
 
+#[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
 mod navigation_menu;
 
 use mikui_core::components::{Button, View};
@@ -91,6 +92,16 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
                 .child(shadcn_parity::progress(false)),
         )
         .child(shadcn_parity::button_groups(false))
+        .child(showcase_common::popover_section())
+        .child(showcase_common::context_menu::section())
+        .child(
+            View::new()
+                .class("flex flex-col gap-3 px-6 py-2")
+                .child(mikui_core::components::Text::new("Toggle"))
+                .child(showcase_common::toggles::toggle())
+                .child(mikui_core::components::Text::new("Toggle Group"))
+                .child(showcase_common::toggles::group()),
+        )
         .child(
             View::new()
                 .class("flex flex-col gap-4 p-6")
@@ -187,7 +198,20 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
     }
 }
 
-fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mikui::WgpuSidebar {
+fn showcase_page(mut args: impl Iterator<Item = String>) -> mikui_core::components::ScrollArea {
+    if args.any(|arg| arg == "--popover") {
+        mikui_core::components::ScrollArea::new()
+            .class("flex-1")
+            .child(showcase_common::popover_section())
+    } else {
+        showcase_root()
+    }
+}
+
+fn showcase_sidebar(
+    theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>,
+    page: mikui_core::components::ScrollArea,
+) -> mikui::WgpuSidebar {
     let navigation = mikui_core::components::MenuList::new()
         .class("w-full")
         .item("Overview")
@@ -198,7 +222,7 @@ fn showcase_sidebar(theme_toggle_flag: std::rc::Rc<std::cell::Cell<bool>>) -> mi
     // height. The ScrollArea gets the space left above the theme button.
     let content = View::new()
         .class("flex flex-col flex-1 h-0")
-        .child(showcase_root())
+        .child(page)
         .child(
             View::new().class("border-t px-4 py-2").child(
                 Button::new("Toggle theme")
@@ -220,18 +244,30 @@ fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args()
-        .skip(1)
-        .any(|arg| arg == "--component=dropdown")
+    #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
     {
-        return dropdown_native::run(dropdown_native::Recipe::nested());
+        if std::env::args()
+            .skip(1)
+            .any(|arg| arg == "--component=dropdown")
+        {
+            return dropdown_native::run(dropdown_native::Recipe::nested());
+        }
+        if std::env::args().any(|arg| arg == "--navigation-menu") {
+            return navigation_menu::run();
+        }
     }
-    if std::env::args().any(|arg| arg == "--navigation-menu") {
-        return navigation_menu::run();
+    #[cfg(not(any(not(target_os = "macos"), feature = "macos-winit")))]
+    {
+        if std::env::args().any(|arg| arg == "--navigation-menu" || arg == "--component=dropdown") {
+            return Err("this preview runs on winit; rebuild with `--features macos-winit`".into());
+        }
     }
 
     let app = mikui::Mikui::new()?;
-    let sidebar = showcase_sidebar(app.theme_toggle_flag());
+    let sidebar = showcase_sidebar(
+        app.theme_toggle_flag(),
+        showcase_page(std::env::args().skip(1)),
+    );
     let app = app.with_sidebar(sidebar);
 
     #[cfg(feature = "slug")]
@@ -293,9 +329,27 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
+    fn direct_popover_route_only_mounts_the_dimensions_recipe() {
+        let page = super::showcase_page(std::iter::once("--popover".to_owned()));
+        let app = CoreMikui::new().child(page);
+        let tree = app.tree();
+        let scroll = tree
+            .get(tree.get(tree.root()).unwrap().children[0])
+            .unwrap();
+        assert_eq!(scroll.children.len(), 1);
+        let triggers = tree.nodes().filter_map(|node| {
+            mikui_core::components::popover::Parts::for_trigger(tree, node.id)?;
+            let NodeKind::Button(button) = &node.kind else {
+                return None;
+            };
+            Some(button.label.as_str())
+        });
+        assert!(triggers.eq(["Open popover", "More options"]));
+    }
+
+    fn sidebar_app() -> mikui_wgpu::WgpuApp {
         let showcase = mikui_wgpu::Mikui::new().unwrap();
-        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag());
+        let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag(), showcase_root());
         let showcase = showcase.with_sidebar(sidebar);
         #[cfg(feature = "slug")]
         let showcase = {
@@ -304,7 +358,50 @@ mod tests {
                 .with_slug_font_weights(text, regular, Some(bold), Some(medium))
                 .unwrap()
         };
-        let mut app = showcase.into_app();
+        showcase.into_app()
+    }
+
+    #[test]
+    fn sidebar_page_scrolls_to_all_toggle_buttons() {
+        for (width, height) in [(360, 512), (1280, 720)] {
+            let mut app = sidebar_app();
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            // The navigation fits. The first scrollable area is the outer page.
+            let page = app
+                .scroll_area_ids()
+                .into_iter()
+                .find(|&id| app.scroll_area_by(id, f32::MAX))
+                .unwrap();
+            // Conversation follows the toggles. Scroll back until both
+            // previews are visible together, including the disabled buttons.
+            loop {
+                let visible = {
+                    let core = app.core().unwrap().borrow();
+                    app.hit_test_entries()
+                        .iter()
+                        .filter(|hit| {
+                            matches!(&core.tree().get(hit.node).unwrap().kind,
+                            NodeKind::Custom { type_name, .. } if type_name == "toggle_button")
+                                && hit.rect.origin.y >= 0.0
+                                && hit.rect.origin.y + hit.rect.size.height <= height as f32
+                        })
+                        .count()
+                };
+                if visible == 8 {
+                    break;
+                }
+                assert!(
+                    app.scroll_area_by(page, -64.0),
+                    "unreachable toggles at {width}×{height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
+        let mut app = sidebar_app();
         app.set_surface_size(780, 520, 1.0);
         assert!(app.update_frame());
         for label in ["Toggle theme", "Save", "Open Route.pdf"] {
@@ -343,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_showcase_reaches_the_shared_menubar_and_conversation() {
+    fn retained_showcase_reaches_the_shared_menus_popover_and_conversation() {
         let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
@@ -368,6 +465,21 @@ mod tests {
             })
             .unwrap()
             .id;
+        let trigger = tree
+            .nodes()
+            .find(|node| {
+                mikui_core::components::popover::Parts::for_trigger(tree, node.id).is_some()
+            })
+            .unwrap()
+            .id;
+        let document = tree
+            .nodes()
+            .find(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, props }
+                if type_name == "context_menu_trigger" && props["label"] == "Document")
+            })
+            .unwrap()
+            .id;
         let [open, save]: [_; 2] = tree
             .nodes()
             .filter_map(|node| {
@@ -383,7 +495,7 @@ mod tests {
 
         // Visit overlapping viewports. The menubar precedes Progress and
         // Conversation, so scrolling straight to the end can skip it.
-        for id in [bar, open, save] {
+        for id in [bar, trigger, document, open, save] {
             while !app.hit_test_entries().iter().any(|entry| {
                 entry.node == id && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0
             }) {
@@ -395,7 +507,7 @@ mod tests {
         }
 
         assert!(app.scroll_area_by(page, f32::MAX));
-        // Empty, Progress, Button Group and Conversation follow the menu. Reveal it from the end of the page.
+        // Reveal the menubar again from the end of Conversation.
         assert!(app.focus_node(bar));
         app.rebuild_scene_from_tree();
         assert_eq!(app.focused_node(), Some(bar));
@@ -478,6 +590,14 @@ mod tests {
             props.button_group.as_deref().unwrap()
         });
         assert!(labels.eq(["History", "Zoom", "Delivery"]));
+        let context_card = app.tree().get(scroll_wrapper.children[7]).unwrap();
+        let recipe = app.tree().get(context_card.children[1]).unwrap();
+        let context = app.tree().get(recipe.children[0]).unwrap();
+        let trigger = app.tree().get(context.children[0]).unwrap();
+        assert!(
+            matches!(&trigger.kind, NodeKind::Custom { type_name, props }
+            if type_name == "context_menu_trigger" && props["label"] == "Document")
+        );
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(

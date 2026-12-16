@@ -10,7 +10,7 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 120, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
+    session.resize(100, 184, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
                    "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
                    "Download [", "] 40%", "Project framework", "Input Group",
@@ -32,34 +32,70 @@ def grouped_showcase(session):
 
 def paged_showcase(session):
     session.expect("GitHub")
-    session.resize(40, 20, "[File]")
+    session.resize(40, 21, "[File]")
     page_down, page_up, down = b"\x1b[6~", b"\x1b[5~", b"\x1b[B"
 
     def send(keys, *wanted, absent=()):
         os.write(session.master, keys)
         session.expect(*wanted, absent=absent)
 
-    send(page_down, "[ Item ]", "[ Typography ]", "Loading...", "Saving changes...")
-    send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
-    send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
-    send(b"\r" + down + b" ", "Personal workspace")
-    send(page_down, "[ Primary ]", "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))
-    # The split actions start the next page, ahead of the Combobox.
-    send(page_down, "[ Send ][ Schedule ]", "Project framework", absent=("[Project name]",))
-    send(b"\r" + down + b" ", "[ Send ][ Schedule ]")
-    send(page_down, "Input Group", "https://[Project name].dev", "[ Check ]", "Plain text", "[ Send ]")
-    send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
-    send(down + b"\r" + down * 2 + b" ", "[ Check ]", "[ Send ]")
-    send(page_up, "[ Send ][ Schedule ]", "Project framework", absent=("[ Check ]",))
-    send(page_up, "[ Undo ][ Redo ][ Reset ]", absent=("[ Schedule ]",))
-    send(page_down, "[ Send ][ Schedule ]", "Project framework")
-    send(page_down, "https://[test].dev", "[ Send ]", absent=("[ Schedule ]",))
+    send(page_down, "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]")
+    send(page_down, "Express", "Europe (disabled)")
+    # The Profile card spans a few short pages before Spinner and Empty.
+    seen = set()
+    for _ in range(12):
+        seen |= {text for text in ("Loading...", "Saving changes...", "No results")
+                 if text in session.text}
+        if "[ New project ]" in session.text:
+            break
+        send(page_down)
+        seen |= {text for text in ("Loading...", "Saving changes...", "No results")
+                 if text in session.text}
+    session.expect("[ New project ]")
+    assert seen == {"Loading...", "Saving changes...", "No results"}, seen
+    send(b"\r", "Personal workspace")
+    # Import follows New project, on the same page or the next.
+    if "[ Import ]" in session.text:
+        send(down + b" ", "[ Import ]")
+    else:
+        send(page_down, "[ Import ]")
+        send(b" ", "[ Import ]")
+    while "[ Primary ]" not in session.text:
+        send(page_down)
+    session.expect("[ Primary ]")
+    # Slider shares a page with the actions. Input Group spans the next two
+    # pages, so its Send must remain distinct from theirs.
+    session.expect("[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]", absent=("[Project name]",))
+    # Eleven Down keys reach Send from the first focus stop.
+    send(down * 11 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    def page_until(key, *wanted, absent=()):
+        # The Profile card moves page breaks, so page by landmark.
+        for _ in range(12):
+            if all(text in session.text for text in wanted) and not any(
+                    text in session.text for text in absent):
+                return
+            send(key)
+        raise AssertionError((wanted, session.text))
+
+    page_until(page_down, "Project framework")
+    page_until(page_down, "Input Group", "https://[Project name].dev")
+    # The page starts at a Slider; two Down keys reach Project name.
+    send(down * 2 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
+    # Input Group now fits one page. Check is the next focus stop, then Message.
+    send(down + b"\r", "[ Send ]")
+    send(down * 2 + b" ", "[ Send ]")
+    page_until(page_up, "[ Send ][ Schedule ]", absent=("[ Check ]",))
+    page_until(page_up, "[ Primary ]", absent=("[ Check ]",))
+    page_until(page_down, "[ Send ][ Schedule ]")
+    page_until(page_down, "Project framework", absent=("[ Schedule ]",))
+    page_until(page_down, "Plain text", "[ Send ]", "https://[test].dev", absent=("[ Schedule ]",))
     # Paging must not transfer activation to a retired action or the other Send.
-    assert re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript) == [
+    actions = re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript)
+    assert actions == [
         b"Empty: New project", b"Empty: Import",
         b"Button Group: Send", b"Button Group: Schedule",
         b"Input Group: Check", b"Input Group: Send",
-    ]
+    ], actions
     session.finish()
 
 
@@ -97,7 +133,11 @@ def input_group(session):
     step("\r\t", "Message")
     step("\rline1\rline2", "line1", "line2█")
     step("\t", "[ Send ]")
-    step(" \t", "[café]")  # Send, then skip the disabled group.
+    step(" \t", "Short")  # Send, then skip the disabled group.
+    step("\t", "[ Go ]")
+    step("\t", "[café]")  # Wraps to the first editor.
+    step("\x1b[Z", "[ Go ]")
+    step("\x1b[Z", "Short")
     step("\x1b[Z", "[ Send ]")
     step("\x1b[B", "[archive]")
     step("\r\x1b[B", "[ Edit ]")  # Enter cannot start editing archive.

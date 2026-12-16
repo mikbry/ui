@@ -1,9 +1,9 @@
 use super::*;
+use crate::platform::{KeyCode, PhysicalKey};
 use crate::WgpuRendererRegistry;
 use mikui_core::components::{menubar, Menubar, MenubarMenu, Mikui, ScrollArea, View};
 use mikui_core::headless::MenubarSelection;
 use std::cell::Cell;
-use winit::keyboard::{KeyCode, PhysicalKey};
 use AccessibilityAction::{Focus, Press};
 
 fn frame(app: &Rc<RefCell<WgpuApp>>, previous: Option<&Plan>, change: impl FnOnce()) -> Plan {
@@ -158,8 +158,8 @@ fn checkbox_press_retires_open_commands_without_losing_the_bar() {
 
 #[test]
 fn editor_and_menu_exchange_focus_without_reviving_commands_or_composition() {
+    use crate::platform::Ime;
     use mikui_core::components::{Progress, TextField};
-    use winit::event::Ime;
 
     let core = Mikui::new()
         .child(TextField::new("Jo").placeholder("Name"))

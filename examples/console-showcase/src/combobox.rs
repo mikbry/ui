@@ -50,6 +50,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
                     );
                 }),
         )
+        .child(showcase_common::dimensions_popover())
         .child(ToastViewport::default())
     } else {
         app

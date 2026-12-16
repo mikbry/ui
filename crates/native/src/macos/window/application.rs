@@ -259,6 +259,22 @@ impl AppKitWindow {
         }
     }
 
+    /// Request one redraw turn after `delay` from the standalone loop, so a
+    /// retained animation or expiry can advance while no event arrives. Call
+    /// on the main thread inside the run; a no-op outside it. Each call is
+    /// independent: a host arms the earliest deadline it still needs.
+    pub fn wake_after(&self, delay: std::time::Duration) {
+        if let Some(driver) = self.events.driver.get() {
+            // SAFETY: as in `wake_for_retry`.
+            let driver = unsafe { &*driver.0.cast::<Driver<'_>>() };
+            let wake = driver.wake.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                wake.request_redraw();
+            });
+        }
+    }
+
     /// Whether this window is accepting keyboard input.
     pub fn is_key(&self) -> bool {
         !self.is_closed()
@@ -439,6 +455,11 @@ impl AppKitWindow {
 
     #[doc(hidden)]
     pub fn __debug_post_key(&self, code: u16, text: &str) {
+        self.__debug_post_held_key(code, text, 0);
+    }
+
+    #[doc(hidden)]
+    pub fn __debug_post_held_key(&self, code: u16, text: &str, repeats: usize) {
         let _pool = AutoreleasePool::new();
         unsafe {
             let number: isize = send0(self.as_raw().as_ptr(), sel("windowNumber"));
@@ -458,10 +479,12 @@ impl AppKitWindow {
                 ObjcBool,
                 u16,
             ) -> Id = std::mem::transmute(objc_msgSend as *const ());
-            for kind in [10, 11] {
+            for index in 0..=repeats + 1 {
+                let kind = if index > repeats { 11 } else { 10 };
+                let repeat = kind == 10 && index != 0;
                 let event = key(class("NSEvent"),
                     sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
-                    kind, Point(0.0, 0.0), 0, 0.0, number, ptr::null_mut(), text, text, to_objc_bool(false), code);
+                    kind, Point(0.0, 0.0), 0, 0.0, number, ptr::null_mut(), text, text, to_objc_bool(repeat), code);
                 assert!(!event.is_null());
                 post_event(shared_application(), event);
             }

@@ -1025,3 +1025,165 @@ fn checkbox_with_no_id_gets_no_id_attribute() {
         .expect("a checkbox input element");
     assert_eq!(checkbox.get_attribute("id"), None);
 }
+
+#[wasm_bindgen_test]
+fn field_required_reaches_the_control_independently_of_invalidity() {
+    use mikui_core::components::{Field, Textarea};
+    for (required, invalid) in [(false, false), (true, false), (false, true), (true, true)] {
+        let wrapper = render(
+            CoreMikui::new()
+                .child(
+                    Field::new("Email", TextField::new(""))
+                        .required(required)
+                        .invalid(invalid),
+                )
+                .child(
+                    Field::new("Bio", Textarea::default())
+                        .required(required)
+                        .invalid(invalid),
+                ),
+        );
+        for selector in ["input", "textarea"] {
+            let control = wrapper.query_selector(selector).unwrap().unwrap();
+            let field = control.closest("[data-slot=field]").unwrap().unwrap();
+            let state = (required, invalid, selector);
+            assert_eq!(
+                control.get_attribute("aria-required").as_deref(),
+                required.then_some("true"),
+                "{state:?}"
+            );
+            assert_eq!(field.has_attribute("data-required"), required, "{state:?}");
+            assert_eq!(
+                control.get_attribute("aria-invalid").as_deref(),
+                invalid.then_some("true"),
+                "{state:?}"
+            );
+            assert_eq!(field.has_attribute("data-invalid"), invalid, "{state:?}");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn field_validation_and_disabled_state_target_the_whole_control() {
+    use mikui_core::components::{Field, FieldGroup, FieldSet, RadioGroup, Select, Textarea};
+    let fields = FieldGroup::new()
+        .child(Field::new("Details", Textarea::default()).errors(["Short", "Short"]))
+        .child(Field::new("Country", Select::new().option("France")).invalid(true))
+        .child(
+            Field::new("Mode", RadioGroup::new().option("One").option("Two"))
+                .description("Pick a mode")
+                .errors(["Required"]),
+        );
+    let wrapper = render(CoreMikui::new().child(FieldSet::new("Settings", fields).disabled(true)));
+    let find = |selector: &str| wrapper.query_selector(selector).unwrap().unwrap();
+    assert!(find("fieldset").has_attribute("disabled"));
+    for selector in ["textarea", "select"] {
+        let control = find(selector);
+        assert!(control.has_attribute("disabled"));
+        assert_eq!(
+            control.get_attribute("aria-invalid").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            find(&format!("label[for='{}']", control.id())).tag_name(),
+            "LABEL"
+        );
+    }
+    let radio = find("[role=radiogroup]");
+    assert_eq!(radio.get_attribute("aria-invalid").as_deref(), Some("true"));
+    assert_eq!(
+        radio.get_attribute("aria-disabled").as_deref(),
+        Some("true")
+    );
+    assert!(!radio.has_attribute("tabindex"));
+    let caption = document()
+        .get_element_by_id(&radio.get_attribute("aria-labelledby").unwrap())
+        .unwrap();
+    assert_eq!(caption.text_content().as_deref(), Some("Mode"));
+    assert!(!caption.has_attribute("for"));
+    assert!(wrapper
+        .query_selector("input:not(:disabled), input[aria-invalid], input[aria-describedby]")
+        .unwrap()
+        .is_none());
+    let descriptions = radio.get_attribute("aria-describedby").unwrap();
+    let messages = descriptions
+        .split_whitespace()
+        .map(|id| {
+            document()
+                .get_element_by_id(id)
+                .unwrap()
+                .text_content()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(messages, ["Pick a mode", "Required"]);
+    assert_eq!(
+        find("[role=alert]").text_content().as_deref(),
+        Some("Short")
+    );
+    wrapper.remove();
+}
+
+#[wasm_bindgen_test]
+fn standalone_responsive_fields_follow_their_container_and_scope_generated_labels() {
+    use mikui_core::components::{Field, FieldOrientation};
+    let style = document().create_element("style").unwrap();
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
+    document().body().unwrap().append_child(&style).unwrap();
+    let mount = || {
+        render(
+            CoreMikui::new().child(
+                Field::new("Name", TextField::new(""))
+                    .orientation(FieldOrientation::Responsive)
+                    .description("Long supporting text. ".repeat(30))
+                    .errors(["Required".to_owned(), "x".repeat(300)]),
+            ),
+        )
+    };
+    let first = mount();
+    let second = mount();
+    let input = first.query_selector("input").unwrap().unwrap();
+    assert_ne!(
+        input.id(),
+        second.query_selector("input").unwrap().unwrap().id()
+    );
+    let label = first.query_selector("label").unwrap().unwrap();
+    assert_eq!(label.get_attribute("for").unwrap(), input.id());
+    for style in [
+        "width:fit-content",
+        "display:inline-flex",
+        "display:inline-grid",
+    ] {
+        first.set_attribute("style", style).unwrap();
+        let host = first.get_bounding_client_rect();
+        for element in [&label, &input] {
+            let rect = element.get_bounding_client_rect();
+            assert!(
+                rect.width() > 0.
+                    && rect.left() >= host.left()
+                    && rect.right() <= host.right() + 0.1,
+                "{style}"
+            );
+        }
+    }
+    for width in [720, 449, 448, 447, 260, 720] {
+        first
+            .set_attribute("style", &format!("width:{width}px"))
+            .unwrap();
+        let caption = label.get_bounding_client_rect();
+        let control = input.get_bounding_client_rect();
+        assert!(first.scroll_width() <= first.client_width(), "{width}px");
+        assert!(
+            control.width() > 0.
+                && control.right() <= first.get_bounding_client_rect().right() + 0.1
+        );
+        if width < 448 {
+            assert!(control.top() >= caption.bottom());
+        } else {
+            assert!(control.left() >= caption.right());
+        }
+    }
+    first.remove();
+    second.remove();
+    style.remove();
+}

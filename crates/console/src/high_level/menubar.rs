@@ -30,25 +30,27 @@ use crate::{
 const MARGIN: usize = 4;
 
 #[derive(Clone, Copy)]
-struct BarLayout {
-    row: u16,
-    left: usize,
-    width: usize,
+pub(super) struct BarLayout {
+    pub row: u16,
+    pub left: usize,
+    pub width: usize,
     dimmed: bool,
 }
 
 impl BarLayout {
+    pub(super) fn new(row: u16, width: u16) -> Self {
+        Self {
+            row,
+            left: MARGIN,
+            width: usize::from(width).saturating_sub(MARGIN + 1),
+            dimmed: false,
+        }
+    }
+
     // Each pane starts at the ordinary two-cell content margin. Carry its
     // absolute offset through nested splits for the popup and hit testing.
-    fn visit(self, line: &Line, visit: &mut impl FnMut(NodeId, Self)) {
+    pub(super) fn visit(self, line: &Line, visit: &mut impl FnMut(&Line, Self)) {
         match line {
-            Line::Menubar { node, dimmed, .. } => visit(
-                *node,
-                Self {
-                    dimmed: *dimmed,
-                    ..self
-                },
-            ),
             Line::ResizeRow(split) => {
                 let [primary, secondary] = split.columns.map(usize::from);
                 if let Some(line) = split.primary.as_deref() {
@@ -67,7 +69,7 @@ impl BarLayout {
                     .visit(line, visit);
                 }
             }
-            _ => {}
+            _ => visit(line, self),
         }
     }
 }
@@ -92,13 +94,12 @@ impl Menubars {
     ) {
         let mut previous = std::mem::take(&mut self.0);
         for (row, line) in rows {
-            let layout = BarLayout {
-                row,
-                left: MARGIN,
-                width: usize::from(width).saturating_sub(MARGIN + 1),
-                dimmed: false,
-            };
-            layout.visit(line, &mut |node, layout| {
+            let layout = BarLayout::new(row, width);
+            layout.visit(line, &mut |line, mut layout| {
+                let Line::Menubar { node, dimmed, .. } = *line else {
+                    return;
+                };
+                layout.dimmed = dimmed;
                 let Some(NodeKind::Custom { props, .. }) = tree.get(node).map(|node| &node.kind)
                 else {
                     return;
@@ -175,7 +176,7 @@ pub(super) fn read_input(
         }
         let event = event::read()?;
         // Motion and orphan releases should not repaint the legacy screen.
-        // A held Toast or Combobox needs its release or drag report.
+        // A held control still needs its release or drag report.
         if !held_press
             && matches!(event, Event::Mouse(mouse)
             if !matches!(mouse.kind, MouseEventKind::Down(_)))
@@ -250,8 +251,8 @@ impl Mikui {
             return;
         }
         match key {
-            Key::Up => self.move_menubar_cursor(true),
-            Key::Down => self.move_menubar_cursor(false),
+            Key::Up => self.step_cursor(true),
+            Key::Down => self.step_cursor(false),
             _ => {}
         }
     }
@@ -329,8 +330,7 @@ impl Mikui {
                 triggers(state, already_focused).find(|trigger| trigger.columns.contains(&column));
             if let Some(trigger) = hit {
                 if state.model.press_trigger(trigger.menu) {
-                    self.app.set_selected_index(index);
-                    self.sync_focused_scroll_area();
+                    self.focus_control(index);
                     if !already_focused {
                         // Close any previously focused bar and update hover cards.
                         self.build_layout();
@@ -367,21 +367,12 @@ impl Mikui {
         match state.model.key_down(key) {
             MenubarKeyResult::Selected(selection) => self.dispatch_menubar(node, selection),
             MenubarKeyResult::Tab | MenubarKeyResult::Ignored if *key == Key::Tab => {
-                self.move_menubar_cursor(backwards);
+                self.step_cursor(backwards);
             }
             MenubarKeyResult::Handled => {}
             _ => return state.model.open_menu().is_some(),
         }
         true
-    }
-
-    fn move_menubar_cursor(&mut self, backwards: bool) {
-        if backwards {
-            self.app.select_prev(self.selectables.len());
-        } else {
-            self.app.select_next(self.selectables.len());
-        }
-        self.sync_focused_scroll_area();
     }
 }
 

@@ -7,7 +7,7 @@
 //! two substrates that already exist for other reasons:
 //!
 //! - [`mikui_runtime::semantics`] — role/accessible-name/description/
-//!   disabled/action metadata, derived from a node's `kind` alone (no
+//!   disabled/action metadata from each node and its Field composition (no
 //!   geometry).
 //! - [`mikui_layout::LayoutResult`] — computed border-box rects, and (per
 //!   ADR 0014) the omission of hidden/overlay subtrees from layout
@@ -49,8 +49,8 @@ use std::collections::HashMap;
 
 use mikui_layout::{LayoutResult, Rect};
 use mikui_runtime::{
-    access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, Node, NodeId, NodeKind,
-    TextVariant,
+    tree_access_semantics, AccessAction, AccessRole, AccessSemantics, AppTree, FieldSlot, Node,
+    NodeId, NodeKind, TextVariant,
 };
 
 pub mod native;
@@ -86,6 +86,18 @@ pub struct AccessNode {
     pub bounds: Rect,
 }
 
+/// Associations scoped to a projected Field control or FieldSet. Every
+/// referenced node is present in the same snapshot. A validation error
+/// container follows any help text in `described_by`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldRelations<Id> {
+    pub labelled_by: Option<Id>,
+    pub described_by: Vec<Id>,
+    pub invalid: bool,
+    /// The control must be filled in. Independent of `invalid`.
+    pub required: bool,
+}
+
 /// Exact numeric data supplied by the host alongside a human-readable description.
 /// An absent value denotes an indeterminate range. The host owns normalization.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,10 +116,16 @@ pub struct ReadOnlyRange {
 pub struct AccessTree {
     order: Vec<NodeId>,
     nodes: HashMap<NodeId, AccessNode>,
+    fields: HashMap<NodeId, FieldRelations<NodeId>>,
     ranges: HashMap<NodeId, ReadOnlyRange>,
 }
 
 impl AccessTree {
+    /// Label, description and validation references for a control or set.
+    pub fn field_relations(&self, id: NodeId) -> Option<&FieldRelations<NodeId>> {
+        self.fields.get(&id)
+    }
+
     /// Read-only range, if supplied for this included node.
     pub fn range(&self, id: NodeId) -> Option<ReadOnlyRange> {
         self.ranges.get(&id).copied()
@@ -159,6 +177,11 @@ impl AccessTree {
                 self.nodes.get_mut(&parent).unwrap().children.push(id);
             }
             true
+        });
+        self.fields.retain(|owner, field| {
+            field.labelled_by = field.labelled_by.filter(|id| self.nodes.contains_key(id));
+            field.described_by.retain(|id| self.nodes.contains_key(id));
+            self.nodes.contains_key(owner)
         });
     }
 }
@@ -250,6 +273,9 @@ fn associate_labels(tree: &AppTree, access: &mut AccessTree) {
             {
                 props["id"].as_str()
             }
+            (AccessRole::ComboBox | AccessRole::Textarea, Some(NodeKind::Custom { props, .. })) => {
+                props["id"].as_str()
+            }
             // A real label takes precedence over the placeholder fallback.
             (AccessRole::TextField, Some(NodeKind::TextField(field))) => field.id.as_deref(),
             _ => continue,
@@ -258,6 +284,76 @@ fn associate_labels(tree: &AppTree, access: &mut AccessTree) {
             node.name = Some(name.clone());
         }
     }
+}
+
+/// Resolve only parts included in this projection. A set's legend names
+/// the group, while help and errors describe its individual controls.
+fn associate_field_parts(tree: &AppTree, out: &mut AccessTree, root: NodeId) {
+    let mut label = None;
+    let mut control = None;
+    let mut described_by = Vec::new();
+    let mut description = Vec::new();
+    let children = &out.nodes[&root].children;
+    let content = children
+        .iter()
+        .find(|&&id| tree.field_slot(id) == Some(FieldSlot::Content));
+    let parts = children
+        .iter()
+        .chain(content.into_iter().flat_map(|id| &out.nodes[id].children));
+    for &id in parts {
+        let part = &out.nodes[&id];
+        match tree.field_slot(id) {
+            Some(FieldSlot::Legend { .. } | FieldSlot::Label) => label = Some(id),
+            Some(FieldSlot::Control) => control = Some(id),
+            Some(FieldSlot::Description) => {
+                described_by.push(id);
+                description.extend(part.name.as_deref());
+            }
+            Some(FieldSlot::Error) => {
+                described_by.push(id);
+                let messages = match part.children.as_slice() {
+                    [list] if tree.field_slot(*list) == Some(FieldSlot::ErrorList) => {
+                        &out.nodes[list].children
+                    }
+                    _ => &part.children,
+                };
+                description.extend(
+                    messages
+                        .iter()
+                        .filter_map(|msg| out.nodes[msg].name.as_deref()),
+                );
+            }
+            _ => {}
+        }
+    }
+    let text = description.join(" ");
+    let name = label.and_then(|id| out.nodes[&id].name.clone());
+    out.nodes.get_mut(&root).unwrap().name = name.clone();
+    let target = control.unwrap_or(root);
+    let node = out.nodes.get_mut(&target).unwrap();
+    if name.is_some() {
+        node.name = name;
+    }
+    if !text.is_empty() {
+        node.description = Some(text);
+    }
+    let invalid = match &tree.get(target).unwrap().kind {
+        NodeKind::TextField(input) => input.invalid,
+        NodeKind::Custom { props, .. } => props["invalid"] == true,
+        _ => false,
+    };
+    out.fields.insert(
+        target,
+        FieldRelations {
+            labelled_by: label,
+            described_by,
+            invalid,
+            required: matches!(
+                tree.field_slot(root),
+                Some(FieldSlot::Field { required: true, .. })
+            ),
+        },
+    );
 }
 
 /// Visit `id` and its descendants, pre-order. Returns `true` if `id` got
@@ -280,7 +376,7 @@ fn visit(
     let Some(node) = tree.get(id) else {
         return false;
     };
-    let mut semantics = access_semantics(node);
+    let mut semantics = tree_access_semantics(tree, node);
     if let Some(range) = refine(node, &mut semantics) {
         out.ranges.insert(id, range);
     }
@@ -320,6 +416,12 @@ fn visit(
         .get_mut(&id)
         .expect("just inserted above")
         .children = children;
+    if matches!(
+        tree.field_slot(node.id),
+        Some(FieldSlot::Set { .. } | FieldSlot::Field { .. })
+    ) {
+        associate_field_parts(tree, out, id);
+    }
     true
 }
 
@@ -482,10 +584,15 @@ fn resolve_aria_attributes(
         AccessRole::Status => Some("status"),
         AccessRole::Button => Some("button"),
         AccessRole::Checkbox(_) => Some("checkbox"),
+        AccessRole::ToggleButton(_) => Some("button"),
+        AccessRole::Radio(_) => Some("radio"),
         AccessRole::ProgressBar => Some("progressbar"),
+        AccessRole::Slider => Some("slider"),
         AccessRole::Navigation => Some("navigation"),
         AccessRole::Link => Some("link"),
-        AccessRole::TextField => Some("textbox"),
+        AccessRole::TextField | AccessRole::Textarea => Some("textbox"),
+        AccessRole::ComboBox => Some("combobox"),
+        AccessRole::RadioGroup => Some("radiogroup"),
         AccessRole::Image => Some("img"),
         // #274: a `Table`'s own ARIA table model — `table`/`rowgroup`/
         // `row`/`columnheader`/`rowheader`/`cell`, mirroring
@@ -592,6 +699,42 @@ mod tests {
                 assert_eq!(access.get(*child).unwrap().parent, Some(*id));
             }
         }
+    }
+
+    #[test]
+    fn field_relations_report_required_independently_of_invalid() {
+        let relations = |required: bool, invalid: bool| {
+            let mut tree = AppTree::new();
+            let root = tree.root();
+            let field = tree.push_view(root, "flex flex-col").unwrap();
+            tree.set_field_slot(
+                field,
+                FieldSlot::Field {
+                    orientation: mikui_runtime::FieldOrientation::Vertical,
+                    automatic_id: false,
+                    disabled: false,
+                    invalid,
+                    declared_invalid: invalid,
+                    required,
+                },
+            );
+            let label = tree
+                .push_text(field, "Email", TextVariant::Label, "")
+                .unwrap();
+            tree.set_field_slot(label, FieldSlot::Label);
+            let control = tree
+                .push_text_field(field, "", "", "", false, invalid, None)
+                .unwrap();
+            tree.set_field_slot(control, FieldSlot::Control);
+            let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+            let access = compute_accessibility_tree(&tree, &layout);
+            let found = access.field_relations(control).unwrap().clone();
+            (found.required, found.invalid)
+        };
+        assert_eq!(relations(false, false), (false, false));
+        assert_eq!(relations(true, false), (true, false));
+        assert_eq!(relations(false, true), (false, true));
+        assert_eq!(relations(true, true), (true, true));
     }
 
     #[test]
@@ -1345,6 +1488,28 @@ mod tests {
         assert_eq!(from_semantics.label, Some("Delete".to_string()));
         assert_eq!(from_semantics.disabled, Some(true));
         assert_eq!(from_semantics.tabindex, Some(-1));
+    }
+
+    #[test]
+    fn slider_uses_live_disabled_state_and_preserves_its_accessible_name() {
+        let mut tree = AppTree::new();
+        let id = tree
+            .push_custom(tree.root(), "slider", serde_json::json!({}), "")
+            .unwrap();
+        for disabled in [false, true] {
+            tree.set_custom_props(id, &serde_json::json!({
+                "disabled": disabled, "a11y": {"name": "Volume", "actions": ["press"], "disabled": !disabled}
+            }));
+            let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+            let access = compute_accessibility_tree(&tree, &layout);
+            let slider = access.get(id).unwrap();
+            assert_eq!(slider.role, AccessRole::Slider);
+            assert_eq!(slider.name.as_deref(), Some("Volume"));
+            assert_eq!(slider.focus_order, (!disabled).then_some(0));
+            assert_eq!(slider.disabled, disabled);
+            assert!(slider.actions.is_empty());
+            assert_eq!(aria_attributes(slider).role, Some("slider"));
+        }
     }
 
     #[test]

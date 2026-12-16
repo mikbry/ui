@@ -117,16 +117,13 @@ mod desktop {
 
         fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
             let redraw = matches!(event, WindowEvent::RedrawRequested);
-            if redraw {
-                self.catalogue.fit_input_group(&self.app);
-            }
             let viewport = self.app.scene().viewport;
             self.app.window_event(event_loop, id, event);
             if self.app.scene().viewport != viewport {
                 reveal_focus_after_resize(&mut self.app);
             }
             if let Err(error) = self.catalogue.sync(&mut self.app) {
-                eprintln!("Could not update Data Table: {error}");
+                eprintln!("Could not update preview: {error}");
             }
             if !redraw {
                 return;
@@ -267,7 +264,6 @@ mod desktop {
             let (core, mut catalogue) = Catalogue::build(|_| {})?;
             let mut app = renderer(core)?;
             catalogue.select(&mut app, entry)?;
-            catalogue.fit_input_group(&app);
             if !app.update_frame() || app.scene().primitives.is_empty() {
                 return Err("component scene could not be built".into());
             }

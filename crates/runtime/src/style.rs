@@ -525,6 +525,7 @@ pub enum ColorRole {
     Transparent,
     Accent,
     AccentForeground,
+    Destructive,
 }
 
 /// Parse failure surfaced by [`StyleClass::parse`]'s `Result` signature.
@@ -601,7 +602,15 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
     // Tier 2 — documented no-op tokens. Recognised so the parser does not
     // drop them as unknown; renderers (notably web) may still emit them as
     // raw CSS classes via `StyleClass::raw`.
-    if matches!(token, "transition-colors" | "input-group") {
+    if matches!(
+        token,
+        "transition-colors"
+            | "input-group"
+            | "input-group-row"
+            | "input-group-start"
+            | "input-group-end"
+            | "input-group-disabled"
+    ) {
         out.tier2_count += 1;
         return;
     }
@@ -639,7 +648,9 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "bg-muted/50" => out.background = Some(ColorRole::MutedHalf),
         "bg-transparent" => out.background = Some(ColorRole::Transparent),
         // Structural markers consumed by the DOM and terminal projections.
-        "mikui-item-sm"
+        "avatar"
+        | "avatar-fallback"
+        | "mikui-item-sm"
         | "mikui-item-outline"
         | "mikui-item-muted"
         | "mikui-item-body"
@@ -658,6 +669,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         | "mikui-item-footer" => out.tier2_count += 1,
         "bg-card" => out.background = Some(ColorRole::Card),
         "text-card-foreground" => out.foreground = Some(ColorRole::CardForeground),
+        "text-destructive" => out.foreground = Some(ColorRole::Destructive),
         "text-foreground" => out.foreground = Some(ColorRole::Foreground),
         "text-muted-foreground" => out.foreground = Some(ColorRole::MutedForeground),
         "bg-accent" => out.background = Some(ColorRole::Accent),
