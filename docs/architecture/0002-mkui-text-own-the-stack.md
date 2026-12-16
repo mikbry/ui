@@ -73,7 +73,9 @@ Its bounded repertoire and bracket budget are documented in the
 `mikui_text::bidi` implements P1-P3, X1-X10, W1-W7, N0-N2, I1-I2, L1, L2 and the
 L4 mirroring decision from tables generated from the pinned Unicode 16.0.0 data in
 `crates/text/data`, and runs the official `BidiTest.txt` and
-`BidiCharacterTest.txt`. Planner output is pinned by a snapshot generated with the
+`BidiCharacterTest.txt`: checked-in samples always, the full pinned files (not in
+the repository) from a SHA-256-checked cache filled by
+`crates/text/tools/fetch_unicode_test_data.sh`. Planner output is pinned by a snapshot generated with the
 former resolver. HarfRust still owns shaping.
 The same gate permits `layout_bidi_line` and `mikui-wgpu::bidi_text` as a
 guarded single-paragraph measurement/retained-paint bridge. It reuses the

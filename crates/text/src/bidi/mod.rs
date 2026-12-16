@@ -3,7 +3,13 @@
 //! Dependency-free and independent of shaping, fonts and the feature manifest.
 //! Data tables are generated from a pinned Unicode release
 //! ([`UNICODE_VERSION`]); `tests/bidi_conformance.rs` runs the official
-//! `BidiTest.txt` and `BidiCharacterTest.txt` for that release.
+//! `BidiTest.txt` and `BidiCharacterTest.txt` for that release. Those two large
+//! files are not in the repository: unmodified samples under `tests/fixtures`
+//! always run, and the full pinned files (SHA-256 checked) run from the cache
+//! directory `$MIKUI_UNICODE_DATA_DIR`, else `$XDG_CACHE_HOME/mikui/unicode-16.0.0`,
+//! else `$HOME/.cache/mikui/unicode-16.0.0`, when fetched with
+//! `tools/fetch_unicode_test_data.sh`; otherwise the full run prints a skip
+//! line and passes.
 //!
 //! Scope: P1-P3, X1-X10, W1-W7, N0-N2, I1-I2, L1 and L2, plus the L4 mirroring
 //! decision ([`l4_mirror`]). L3 (combining-mark reordering) belongs to the

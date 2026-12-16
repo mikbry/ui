@@ -39,8 +39,8 @@ The bounded repertoire is:
   retains a separate empty source cluster. They interrupt combining-mark base
   context. Unmatched/unclosed bidi controls follow UBA semantics.
 
-The owned `mikui_text::bidi` resolver (Unicode 16.0.0 tables, official
-conformance data) resolves paragraph levels, explicit embeddings/isolation,
+The owned `mikui_text::bidi` resolver (Unicode 16.0.0 tables; official
+conformance data as checked-in samples plus the full files from a fetched cache) resolves paragraph levels, explicit embeddings/isolation,
 weak/neutral characters and bracket pairs. L1 resets levels for the complete
 unwrapped paragraph. Script itemization then splits at level changes, controls
 and Latin/Arabic changes. Common spaces/punctuation/numbers inherit the
@@ -131,7 +131,12 @@ replaced by the owned `mikui_text::bidi` resolver, so the optional graph now
 adds HarfRust only and `unicode-bidi` is absent from `Cargo.lock`. The default
 text graph still excludes shaping dependencies. The pinned Unicode inputs, their
 checksums and the generator are documented in
-`crates/text/data/unicode-16.0.0/SOURCES.md`.
+`crates/text/data/unicode-16.0.0/SOURCES.md`. The large `BidiTest.txt` and
+`BidiCharacterTest.txt` are not checked in: unmodified samples
+(`crates/text/tests/fixtures/bidi_*_sample.txt`) always run, and the full pinned
+files run from a cache outside the repository
+(`crates/text/tools/fetch_unicode_test_data.sh`). Full run on this branch:
+`BidiTest.txt` 770241 cases and `BidiCharacterTest.txt` 91707 cases passed.
 
 See the [exact validation ledger](302-bidi-shaped-line-planner-commands.md) for
 locked checks, results, supplemental baselines and remaining platform limits.

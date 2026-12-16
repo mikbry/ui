@@ -1,6 +1,14 @@
 //! Official Unicode 16.0.0 conformance data for the owned UAX #9 resolver:
 //! `BidiTest.txt`, `BidiCharacterTest.txt`, and an independent re-parse of the
 //! property files used to generate `src/bidi/tables.rs`.
+//!
+//! The two large official files are not checked in. Small unmodified samples
+//! (`tests/fixtures/bidi_*_sample.txt`) always run. The full official files run
+//! when present in the cache directory `$MIKUI_UNICODE_DATA_DIR`, else
+//! `$XDG_CACHE_HOME/mikui/unicode-16.0.0`, else
+//! `$HOME/.cache/mikui/unicode-16.0.0`; fetch them with
+//! `crates/text/tools/fetch_unicode_test_data.sh`. Cached files are checked
+//! against `data/unicode-16.0.0/SHA256SUMS` and a mismatch fails the test.
 
 use mikui_text::bidi::{
     bidi_class, is_mirrored, mirroring_glyph, paired_bracket, reorder_visual, BaseDirection,
@@ -12,6 +20,60 @@ use std::fs;
 fn data(name: &str) -> String {
     let path = format!("{}/data/unicode-16.0.0/{name}", env!("CARGO_MANIFEST_DIR"));
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn fixture(name: &str) -> String {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn cache_dir() -> Option<std::path::PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    if let Some(d) = var("MIKUI_UNICODE_DATA_DIR") {
+        return Some(d.into());
+    }
+    let base = match var("XDG_CACHE_HOME") {
+        Some(x) => std::path::PathBuf::from(x),
+        None => std::path::PathBuf::from(var("HOME")?).join(".cache"),
+    };
+    Some(base.join("mikui").join("unicode-16.0.0"))
+}
+
+/// The full official file from the cache, SHA-256 checked against the
+/// manifest, or `None` (after printing why) when it has not been fetched.
+fn full_data(name: &str) -> Option<String> {
+    let dir = cache_dir();
+    let path = dir.as_ref().map(|d| d.join(name));
+    let Some(bytes) = path.as_ref().and_then(|p| fs::read(p).ok()) else {
+        println!(
+            "SKIPPED full {name}: not found in {} (set MIKUI_UNICODE_DATA_DIR, or run \
+             crates/text/tools/fetch_unicode_test_data.sh to download BidiTest.txt and \
+             BidiCharacterTest.txt into $XDG_CACHE_HOME/mikui/unicode-16.0.0 or \
+             $HOME/.cache/mikui/unicode-16.0.0)",
+            dir.map_or("<no cache directory: HOME unset>".into(), |d| d
+                .display()
+                .to_string())
+        );
+        return None;
+    };
+    let want = manifest_digest(name);
+    assert_eq!(
+        sha256(&bytes),
+        want,
+        "{} differs from the pinned {name}; re-run tools/fetch_unicode_test_data.sh",
+        path.unwrap().display()
+    );
+    Some(String::from_utf8(bytes).expect("UTF-8"))
+}
+
+fn manifest_digest(name: &str) -> String {
+    data("SHA256SUMS")
+        .lines()
+        .filter_map(|l| l.split_once("  "))
+        .find(|(_, n)| *n == name)
+        .unwrap_or_else(|| panic!("{name} missing from SHA256SUMS"))
+        .0
+        .to_string()
 }
 
 fn class_from_short(s: &str) -> BidiClass {
@@ -80,8 +142,8 @@ fn content(line: &str) -> &str {
 fn pinned_release_is_16_0_0() {
     assert_eq!(UNICODE_VERSION, "16.0.0");
     assert!(data("DerivedBidiClass.txt").starts_with("# DerivedBidiClass-16.0.0.txt"));
-    assert!(data("BidiTest.txt").starts_with("# BidiTest-16.0.0.txt"));
-    assert!(data("BidiCharacterTest.txt").starts_with("# BidiCharacterTest-16.0.0.txt"));
+    assert!(fixture("bidi_test_sample.txt").starts_with("# BidiTest-16.0.0.txt"));
+    assert!(fixture("bidi_character_test_sample.txt").starts_with("# BidiCharacterTest-16.0.0.txt"));
 }
 
 #[test]
@@ -241,12 +303,11 @@ fn parse_levels(s: &str) -> Vec<Option<u8>> {
         .collect()
 }
 
-#[test]
-fn bidi_test_txt() {
+fn check_bidi_test(text: &str) -> usize {
     let mut levels = Vec::new();
     let mut order = Vec::new();
     let mut cases = 0usize;
-    for line in data("BidiTest.txt").lines() {
+    for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -282,13 +343,12 @@ fn bidi_test_txt() {
             }
         }
     }
-    assert!(cases > 490_000, "only {cases} cases ran");
+    cases
 }
 
-#[test]
-fn bidi_character_test_txt() {
+fn check_bidi_character_test(text: &str) -> usize {
     let mut cases = 0;
-    for line in data("BidiCharacterTest.txt").lines() {
+    for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -314,7 +374,41 @@ fn bidi_character_test_txt() {
         assert_eq!(order, want, "order: {line}");
         cases += 1;
     }
+    cases
+}
+
+#[test]
+fn bidi_test_sample() {
+    let cases = check_bidi_test(&fixture("bidi_test_sample.txt"));
+    assert!(cases > 200, "only {cases} cases ran");
+}
+
+#[test]
+fn bidi_character_test_sample() {
+    let cases = check_bidi_character_test(&fixture("bidi_character_test_sample.txt"));
+    assert!(cases > 100, "only {cases} cases ran");
+}
+
+#[test]
+fn bidi_test_txt_full() {
+    let Some(text) = full_data("BidiTest.txt") else {
+        return;
+    };
+    assert!(text.starts_with("# BidiTest-16.0.0.txt"));
+    let cases = check_bidi_test(&text);
+    assert!(cases > 490_000, "only {cases} cases ran");
+    println!("FULL BidiTest.txt: {cases} cases passed");
+}
+
+#[test]
+fn bidi_character_test_txt_full() {
+    let Some(text) = full_data("BidiCharacterTest.txt") else {
+        return;
+    };
+    assert!(text.starts_with("# BidiCharacterTest-16.0.0.txt"));
+    let cases = check_bidi_character_test(&text);
     assert!(cases > 90_000, "only {cases} cases ran");
+    println!("FULL BidiCharacterTest.txt: {cases} cases passed");
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the manifest check needs no dependency.
@@ -398,10 +492,18 @@ fn sha256_implementation_matches_known_vectors() {
 
 #[test]
 fn pinned_inputs_match_checksum_manifest() {
+    // The two official test files are listed in the manifest but fetched into
+    // the cache (checked by `full_data`), not stored in the repository.
+    const FETCHED: [&str; 2] = ["BidiTest.txt", "BidiCharacterTest.txt"];
     let manifest = data("SHA256SUMS");
     let mut seen = 0;
+    let mut fetched = 0;
     for line in manifest.lines().filter(|l| !l.trim().is_empty()) {
         let (digest, name) = line.split_once("  ").expect("`digest  name` format");
+        if FETCHED.contains(&name) {
+            fetched += 1;
+            continue;
+        }
         let path = format!("{}/data/unicode-16.0.0/{name}", env!("CARGO_MANIFEST_DIR"));
         let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert_eq!(
@@ -411,5 +513,6 @@ fn pinned_inputs_match_checksum_manifest() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 6, "every pinned input must be listed");
+    assert_eq!(seen, 4, "every checked-in pinned input must be listed");
+    assert_eq!(fetched, 2, "both fetched test files must be pinned");
 }
