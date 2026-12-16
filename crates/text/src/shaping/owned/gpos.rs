@@ -49,7 +49,11 @@ fn read_value(d: &[u8], at: usize, format: u16) -> Option<Value> {
 }
 
 fn anchor(d: &[u8], at: usize) -> Option<(i32, i32)> {
-    let a = d.get(usize::from(u16_at(d, at)?)..)?;
+    let off = usize::from(u16_at(d, at)?);
+    if off == 0 {
+        return None;
+    }
+    let a = d.get(off..)?;
     match u16_at(a, 0)? {
         1..=3 => Some((i32::from(i16_at(a, 2)?), i32::from(i16_at(a, 4)?))),
         _ => None,
@@ -500,4 +504,19 @@ fn check_kind(kind: u16) -> Result<(), Fail> {
     matches!(kind, 1 | 2 | 3 | 4 | 6 | 7 | 8)
         .then_some(())
         .ok_or(Fail::Unsupported)
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::anchor;
+
+    #[test]
+    fn zero_offset_is_no_anchor() {
+        // A format-1 anchor sits at offset 4; offset 0 must not parse the
+        // enclosing header as one.
+        let d = [0, 0, 0, 0, 0, 1, 0, 10, 0, 20];
+        assert_eq!(anchor(&d, 0), None);
+        let d2 = [0, 4, 0, 0, 0, 1, 0, 10, 0, 20];
+        assert_eq!(anchor(&d2, 0), Some((10, 20)));
+    }
 }

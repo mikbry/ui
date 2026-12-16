@@ -58,8 +58,13 @@ fn run_rule(
         eq(input_rest[k], gid)
     })?;
     let last = rest.last().copied().unwrap_or(i);
-    backward(buf, m, i, back.len(), &|k, gid| eq(back[k], gid))?;
-    forward(buf, m, last, ahead.len(), &|k, gid| eq(ahead[k], gid))?;
+    // HarfRust matches context with an all-ones mask; only input uses `m`.
+    let ctx = Matcher {
+        mask: u32::MAX,
+        ..*m
+    };
+    backward(buf, &ctx, i, back.len(), &|k, gid| eq(back[k], gid))?;
+    forward(buf, &ctx, last, ahead.len(), &|k, gid| eq(ahead[k], gid))?;
     let mut positions = vec![i];
     positions.extend(rest);
     Some(Match {
@@ -167,8 +172,14 @@ pub(super) fn match_chain(sub: &[u8], buf: &Buffer, m: &Matcher, i: usize) -> Op
                     input_cd.class(g) == input[k]
                 })?;
                 let last = rest.last().copied().unwrap_or(i);
-                backward(buf, m, i, back.len(), &|k, g| back_cd.class(g) == back[k])?;
-                forward(buf, m, last, ahead.len(), &|k, g| {
+                let ctx = Matcher {
+                    mask: u32::MAX,
+                    ..*m
+                };
+                backward(buf, &ctx, i, back.len(), &|k, g| {
+                    back_cd.class(g) == back[k]
+                })?;
+                forward(buf, &ctx, last, ahead.len(), &|k, g| {
                     ahead_cd.class(g) == ahead[k]
                 })?;
                 let mut positions = vec![i];
@@ -203,8 +214,12 @@ pub(super) fn match_chain(sub: &[u8], buf: &Buffer, m: &Matcher, i: usize) -> Op
             }
             let rest = forward(buf, m, i, ni - 1, &|k, g| input[k + 1].contains(g))?;
             let last = rest.last().copied().unwrap_or(i);
-            backward(buf, m, i, nb, &|k, g| back[k].contains(g))?;
-            forward(buf, m, last, na, &|k, g| ahead[k].contains(g))?;
+            let ctx = Matcher {
+                mask: u32::MAX,
+                ..*m
+            };
+            backward(buf, &ctx, i, nb, &|k, g| back[k].contains(g))?;
+            forward(buf, &ctx, last, na, &|k, g| ahead[k].contains(g))?;
             let mut positions = vec![i];
             positions.extend(rest);
             Some(Match {
@@ -244,5 +259,51 @@ pub(super) struct OptClassDef<'a>(Option<ClassDef<'a>>);
 impl OptClassDef<'_> {
     fn class(&self, gid: u16) -> u16 {
         self.0.map_or(0, |c| c.class(gid))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shaping::owned::buffer::Glyph;
+    use crate::shaping::owned::otl::Gdef;
+
+    fn glyph(gid: u16, mask: u32) -> Glyph {
+        Glyph {
+            gid,
+            cluster: 0,
+            mask,
+            class: 0,
+            lig_id: 0,
+            lig_comp: 0,
+            adv: 0,
+            x_off: 0,
+            y_off: 0,
+            attach_type: 0,
+            attach_chain: 0,
+        }
+    }
+
+    /// Backtrack and lookahead ignore the feature mask; only input uses it.
+    #[test]
+    fn chain_context_ignores_feature_mask_outside_input() {
+        // Format 3; one backtrack, input and lookahead coverage; no records.
+        let head: [u16; 8] = [3, 1, 16, 1, 22, 1, 28, 0];
+        let mut sub: Vec<u8> = head.iter().flat_map(|v| v.to_be_bytes()).collect();
+        for gid in [5u16, 7, 9] {
+            for v in [1u16, 1, gid] {
+                sub.extend(v.to_be_bytes());
+            }
+        }
+        let gdef = Gdef::default();
+        let m = Matcher {
+            flags: 0,
+            mark_set: None,
+            mask: 1,
+            gdef: &gdef,
+        };
+        let buf = vec![glyph(5, 2), glyph(7, 1), glyph(9, 2)];
+        let hit = match_chain(&sub, &buf, &m, 1).expect("context must match");
+        assert_eq!(hit.positions, vec![1]);
     }
 }
