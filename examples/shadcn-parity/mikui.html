@@ -12,6 +12,9 @@
   <div id="app"></div>
   <pre id="result">RUNNING</pre>
   <script type="application/json" id="computed-report"></script>
+<script type="application/json" id="bounds-report"></script>
+<script type="application/json" id="font-report"></script>
+<script type="application/json" id="scenario-report"></script>
   <script type="module">
     // #406: compare-computed-styles.mjs's own query param, never set by
     // capture.mjs/index.html — computing + serializing the report below is
@@ -30,6 +33,10 @@
     // and must target `<body>` (not `<html>`) to win the cascade against
     // mikui-web's own class.
     const params = new URLSearchParams(location.search);
+    // #276: `?groupWidth=<px>` caps the Input Group wrapper on both pages (narrow-group captures).
+    if (/^\d+$/.test(params.get('groupWidth') ?? '')) {
+      document.head.append(Object.assign(document.createElement('style'), { textContent: `.parity-input-groups{max-width:${params.get('groupWidth')}px!important}` }));
+    }
     function setTheme(value) {
       document.body.classList.toggle('dark', value === 'dark');
     }
@@ -58,8 +65,8 @@
       const inputFocusTarget = document.querySelector('.parity-input-focus-target');
       const invalidFocusTarget = document.querySelector('.parity-input-invalid');
       const focusParam = params.get('focus');
-      const focusMode = focusParam === 'input' || focusParam === 'invalid' ? focusParam : 'button';
-      const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget }[focusMode];
+      const focusMode = focusParam === 'input' || focusParam === 'invalid' || focusParam === 'input-group' ? focusParam : 'button';
+      const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget, 'input-group': document.querySelector('.parity-input-groups > [data-slot="input-group"]:nth-child(1) [data-slot="input-group-control"]') }[focusMode];
       // #406 review round 5: disable all transitions/animations before
       // focusing, so the value read immediately after `.focus()` below
       // already is the final one under any clock behavior — no settle-
@@ -73,7 +80,9 @@
       // apples-to-apples, rather than comparing two differently-shaped
       // strings that could never be equal regardless of whether the ring
       // changed at all (review round 4).
-      const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(focusTarget) : null;
+      // #276: the Input Group ring is painted on the group, not the editor.
+      const ringElement = (el) => (focusMode === 'input-group' ? el.closest('[data-slot="input-group"]') : el);
+      const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(ringElement(focusTarget)) : null;
       focusTarget.focus();
       const disabled = [...document.querySelectorAll('.btn-primary')].find((b) => b.disabled);
       const card = document.querySelector('.card');
@@ -108,7 +117,7 @@
         // parity-targets.mjs's `disableTransitionsForCapture` doc for the
         // round 3-4 settle-poll this replaces, and why.
         const { captureReport, focusRingSignature, captureExpectedFocusRingSignature } = parityTargets;
-        const actualSignature = focusRingSignature(focusTarget);
+        const actualSignature = focusRingSignature(ringElement(focusTarget));
         assert(
           document.getAnimations().length === 0,
           'no animation/transition is in flight on focus (transitions are disabled for this capture)',
@@ -118,8 +127,13 @@
           'focus target focus-ring (box-shadow/border-color/outline) changed from its unfocused baseline (focus-ring recipe actually fired)',
         );
 
+        // Fonts must be ready before any style or bounds are read (text advance moves boxes).
+        await document.fonts.ready;
+        document.getElementById('scenario-report').textContent = JSON.stringify(parityTargets.applyScenario(params));
         const report = captureReport('mikui', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
+        document.getElementById('bounds-report').textContent = JSON.stringify(parityTargets.captureBounds('mikui'));
+        document.getElementById('font-report').textContent = JSON.stringify(parityTargets.captureFonts());
 
         // Assert against the actual expected recipe value, not just
         // "changed from baseline" (round 1-4's weaker check, which is
@@ -139,6 +153,8 @@
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
+      // #276: `?shot=<selector>` isolates one component for a paired screenshot.
+      if (params.get('shot')) (await import('./parity-targets.mjs')).isolateForShot(params.get('shot'), params.get('dir'), 'mikui');
     } catch (error) {
       result.textContent = `FAIL: ${error.stack ?? error}`;
       document.documentElement.dataset.smoke = 'fail';

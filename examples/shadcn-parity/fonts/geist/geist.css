@@ -1,0 +1,7 @@
+/* #276: pin-faithful Latin reference face for the shadcn pane only
+   (`shadcn.html?refFont=geist`). Geist v1.10.0, static WOFF2, see PROVENANCE.md.
+   Never loaded by mikui.html and never by default. */
+@font-face { font-family: "Geist"; src: url("./Geist-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Geist"; src: url("./Geist-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: "Geist"; src: url("./Geist-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: block; }
+@font-face { font-family: "Geist"; src: url("./Geist-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }

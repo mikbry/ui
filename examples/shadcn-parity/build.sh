@@ -41,6 +41,10 @@ node "$cli" -i "$here/shadcn-source.css" -o "$here/dist/shadcn.css" --minify
 # Real React/Radix Checkbox reference; install its lockfile with npm ci first.
 "$here/reference/node_modules/.bin/esbuild" "$here/reference/checkbox-entry.tsx" --bundle --format=esm --alias:cn="$here/reference/cn.ts" --outfile="$here/dist/checkbox-reference.js"
 
+# #276: record the source and bundle identity this build corresponds to, so a
+# later run can tell whether the served bundle still matches the source.
+node "$here/provenance.mjs" --stamp
+
 echo ""
 echo "Done. Serve with:"
 echo "  python3 -m http.server 8000 --directory examples/shadcn-parity"
