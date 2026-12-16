@@ -80,7 +80,9 @@ async function exercise(evaluate, send, direct) {
   await evaluate(`fruit.form.addEventListener('reset', e => e.preventDefault(), { once: true });
     fruit.form.reset()`);
   assert(await evaluate('fruit.value === "plum" && commits.length === 2'));
+  await delay(50);
   await evaluate('fruit.form.reset()');
+  await delay(50);
   assert(await evaluate('fruit.selectedIndex === 0 && !fruit.form.checkValidity() && changes.length === 2'));
   // Recommitting the previous value proves that reset reached the shared state.
   await delay(1100);
@@ -104,17 +106,37 @@ async function exercise(evaluate, send, direct) {
   assert(await evaluate('fruit.form === b && fruit.value === "plum"'));
   assert.equal(await evaluate('replay()'), 3, 'former owner must not reset Plum');
   await evaluate('b.reset()');
+  await delay(50);
   assert(await evaluate('fruit.selectedIndex === 0 && commits.length === 3'));
   assert.equal(await evaluate('replay()'), 4, 'new owner resets the model');
 
   // The explicit owner takes precedence over the containing form.
   await evaluate(`a.appendChild(fruit); fruit.setAttribute('form', b.id); a.reset()`);
+  await delay(50);
   assert(await evaluate('fruit.form === b && fruit.value === "plum"'));
   assert.equal(await evaluate('replay()'), 4);
   await evaluate(`b.reset(); fruit.removeAttribute('form')`);
   assert(await evaluate('fruit.form === a && fruit.selectedIndex === 0'));
   assert.equal(await evaluate('replay()'), 4, 'ignore a deferred reset after reassociation');
   await evaluate(`fruit.setAttribute('form', b.id); b.reset()`);
+  await delay(50);
   assert(await evaluate('fruit.selectedIndex === 0 && commits.length === 4'));
   assert.equal(await evaluate('replay()'), 5, 'external owner resets the model');
+
+  // A real reset button dispatches reset from the browser, so a microtask
+  // would run before the form's own cancelling listener.
+  await evaluate(`window.rb = b.appendChild(document.createElement('button'));
+    rb.type = 'reset'; rb.textContent = 'Reset'; rb.style.cssText = 'position:fixed;left:0;top:0;width:80px;height:30px;z-index:99999';
+    fruit.value = 'plum'; fruit.dispatchEvent(new Event('change'));
+    b.addEventListener('reset', e => e.preventDefault(), { once: true })`);
+  const at = { x: 20, y: 15, button: 'left', clickCount: 1 };
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at });
+  await delay(100);
+  assert(await evaluate('fruit.value === "plum"'), 'cancelled button reset keeps DOM');
+  const before = await evaluate('commits.length');
+  assert.equal(await evaluate('replay()'), before, 'cancelled reset keeps the model on Plum');
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at });
+  await delay(100);
+  assert(await evaluate('fruit.selectedIndex === 0'), 'uncancelled button reset restores DOM');
+  assert.equal(await evaluate('replay()'), before + 1, 'uncancelled reset resets the model');
 }

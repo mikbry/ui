@@ -3897,7 +3897,10 @@ fn listen_for_select_reset(
         }
         let owner = owner.clone();
         let control = Rc::downgrade(&control);
-        // Wait for cancellation and ignore a disposed or reassociated control.
+        // Defer with a task, not a microtask: for a browser-dispatched reset
+        // (a real reset button) the microtask checkpoint runs right after this
+        // capture listener, before the form's own listeners can cancel it.
+        // Also ignore a disposed or reassociated control.
         let restore = Closure::once_into_js(move || {
             let (Some(control), Some(tree)) = (control.upgrade(), owner.upgrade()) else {
                 return;
@@ -3906,7 +3909,8 @@ fn listen_for_select_reset(
                 mikui_core::components::select::reset(&mut tree.borrow_mut(), id);
             }
         });
-        crate::utils::window().queue_microtask(restore.unchecked_ref());
+        let _ = crate::utils::window()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(restore.unchecked_ref(), 0);
     }) as Box<dyn FnMut(_)>);
     windowed::listen_for_element(select, document, "reset", true, reset)
 }
