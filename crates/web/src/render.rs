@@ -46,6 +46,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlInputElement, Node};
 
+mod chart;
 mod combobox;
 mod conversation;
 mod hover_card;
@@ -707,6 +708,9 @@ fn render_node(
         // same shape as `"badge"` above.
         NodeKind::Custom { type_name, props } if type_name == "alert" => {
             render_alert(node, props, document)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "chart" => {
+            chart::render(node, props, document, owner)?
         }
         NodeKind::Custom { type_name, props }
             if matches!(type_name.as_str(), "kbd" | "kbd_group") =>

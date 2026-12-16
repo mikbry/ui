@@ -31,6 +31,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     for id in [
         "avatar",
         "button-group",
+        "chart",
         "input-group",
         "combobox",
         "slider",
@@ -82,6 +83,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         ("Inputs", "slider"),
         ("Layout", "resizable"),
         ("Layout", "direction"),
+        ("Data display", "chart"),
         ("Feedback", "progress"),
         ("Feedback", "toast"),
         ("Feedback", "spinner"),

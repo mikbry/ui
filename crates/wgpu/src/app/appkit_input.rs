@@ -169,6 +169,7 @@ impl WgpuApp {
                 }
                 self.shift_held = previous;
             }
+            _ if self.apply_chart_key(key) => {}
             _ => {
                 if self.apply_slider_key(key) {
                     return self.focused_node;

@@ -78,6 +78,8 @@ pub enum AccessibilityValue {
     /// Specializes a non-pressable [AccessibilityRole::StaticText] node.
     /// Only committed, single-line plain text belongs here.
     TextField(String),
+    /// Selected category and series values of a named, navigable chart group.
+    Chart(String),
     /// Outline level (1–6) of a non-interactive static text node.
     Heading(u8),
     /// A named, read-only static text leaf with a zero minimum.
@@ -104,7 +106,7 @@ impl PartialEq for AccessibilityValue {
             (Self::ToggleButton(a), Self::ToggleButton(b)) | (Self::Radio(a), Self::Radio(b)) => {
                 a == b
             }
-            (Self::TextField(a), Self::TextField(b)) => a == b,
+            (Self::TextField(a), Self::TextField(b)) | (Self::Chart(a), Self::Chart(b)) => a == b,
             (Self::Heading(a), Self::Heading(b)) => a == b,
             (Self::Progress { value: a, max: m }, Self::Progress { value: b, max: n }) => {
                 equal(*a, *b) && equal(*m, *n)
@@ -139,6 +141,15 @@ impl AccessibilityValue {
                 node.role == AccessibilityRole::Button
             }
             Self::TextField(_) => node.role == AccessibilityRole::StaticText && !node.pressable,
+            Self::Chart(readout) => {
+                node.role == AccessibilityRole::Group
+                    && node.focusable
+                    && !node.pressable
+                    && node.name.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    && !readout.trim().is_empty()
+                    && !bars.contains(&node.id)
+                    && popup != Some(node.id)
+            }
             Self::Heading(level) => {
                 node.role == AccessibilityRole::StaticText
                     && !node.focusable
@@ -948,7 +959,9 @@ impl<'window> AccessibilityAttachment<'window> {
                 };
                 send1::<_, ()>(object, sel("setAccessibilityRole:"), role);
                 let ax_value = match value {
-                    Some(AccessibilityValue::TextField(text)) => Some(ns_string(text)),
+                    Some(AccessibilityValue::TextField(text) | AccessibilityValue::Chart(text)) => {
+                        Some(ns_string(text))
+                    }
                     // AX uses numeric 0/1/2 for off/on/mixed.
                     Some(AccessibilityValue::Checkbox(checked)) => Some(send1::<_, Id>(
                         class("NSNumber"),

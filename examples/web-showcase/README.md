@@ -90,6 +90,19 @@ After building the showcase, run the trusted Chrome check from the repository ro
 node examples/dialog-dom/check.mjs --toggles
 ```
 
+## Chart
+
+Choose **Components → Chart**, then press Tab to focus the first chart.
+Hover or click a month, or use the arrow keys, Home and End. The readout
+below the plot announces the active month and values. The table follows
+the plot in the same category and series order.
+
+After building the showcase, run the Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --chart
+```
+
 ## Spinner
 
 The **Feedback** card on the main showcase page shows the default loading

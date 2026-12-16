@@ -5,6 +5,7 @@ import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkNativeSelect } from '../web-showcase/check-native-select.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkChart } from '../web-showcase/check-chart.mjs';
 import { checkHoverCard } from '../web-showcase/check-hover-card.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkToggles } from '../web-showcase/check-toggles.mjs';
@@ -28,6 +29,7 @@ const showcase = [
   { name: 'avatar', label: 'Avatar', check: checkAvatar },
   { name: 'native-select', label: 'Native Select', check: checkNativeSelect },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
+  { name: 'chart', label: 'Chart', check: checkChart, sample: '[data-slot=chart] strong' },
   { name: 'hover-card', label: 'Hover Card', check: checkHoverCard },
   { name: 'kbd', label: 'Kbd', check: checkKbd, samples: [['#kbd-preview', 'kbd']] },
   { name: 'item', label: 'Item', check: checkItem },

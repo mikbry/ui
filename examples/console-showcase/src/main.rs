@@ -69,6 +69,12 @@ fn main() -> std::io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     for arg in &args {
         match arg.as_str() {
+            "--chart" => {
+                let preview = mikui::ScrollArea::new().child(showcase_common::chart::console());
+                return mikui::Mikui::new()
+                    .and_then(|app| app.child(preview).run())
+                    .map_err(std::io::Error::other);
+            }
             "--combobox" => return combobox::run(&args),
             "--conversation" => {
                 return mikui_console::Mikui::new()?

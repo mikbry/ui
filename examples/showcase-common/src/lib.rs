@@ -1,6 +1,7 @@
 pub mod avatar;
 #[path = "../../shadcn-parity/src/button_group.rs"]
 mod button_group;
+pub mod chart;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
 mod conversation;
@@ -78,6 +79,7 @@ trait ShowcasePreviews {
     fn with_slider(self) -> Self;
     fn with_direction(self) -> Self;
     fn with_conversation(self) -> Self;
+    fn with_charts(self) -> Self;
 }
 
 impl ShowcasePreviews for View {
@@ -151,6 +153,15 @@ impl ShowcasePreviews for View {
                 .child(conversation()),
         );
         #[cfg(not(any(feature = "web", feature = "console")))]
+        let view = self;
+        view
+    }
+
+    fn with_charts(self) -> Self {
+        // Keep earlier terminal page breaks and action order intact.
+        #[cfg(feature = "console")]
+        let view = self.child(chart::console());
+        #[cfg(not(feature = "console"))]
         let view = self;
         view
     }
@@ -495,6 +506,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                 )
                                 .with_direction()
                                 .with_conversation()
+                                .with_charts()
                         )
                 )
                 .child(

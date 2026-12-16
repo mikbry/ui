@@ -302,6 +302,7 @@ pub struct WgpuRendererRegistry {
     pub(crate) toggle_geometry: [bool; 2],
     pub(crate) slider_geometry: bool,
     pub(crate) progress_geometry: bool,
+    pub(crate) chart_geometry: bool,
     pub(crate) spinner_geometry: bool,
     // The test-only #253 probe must not trust a replaceable type name.
     #[cfg(test)]
@@ -323,6 +324,7 @@ impl WgpuRendererRegistry {
             toggle_geometry: [false; 2],
             slider_geometry: false,
             progress_geometry: false,
+            chart_geometry: false,
             spinner_geometry: false,
             #[cfg(test)]
             probe_builtin_separator: false,
@@ -361,6 +363,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::AlertRenderer);
         registry.register(crate::components::progress_bar::ProgressRenderer);
+        registry.register(crate::components::chart::ChartRenderer);
         registry.register(builtins::SkeletonRenderer);
         registry.register(crate::components::spinner::SpinnerRenderer);
         registry.register(builtins::BreadcrumbRenderer);
@@ -387,6 +390,10 @@ impl WgpuRendererRegistry {
 
         let type_name = component.type_name().to_string();
         match type_name.as_str() {
+            "chart" => {
+                self.chart_geometry =
+                    TypeId::of::<T>() == TypeId::of::<crate::components::chart::ChartRenderer>()
+            }
             "toggle_group" | "toggle_button" => {
                 self.toggle_geometry[usize::from(type_name == "toggle_button")] = TypeId::of::<T>()
                     == TypeId::of::<crate::components::toggle_group::ToggleRenderer>();

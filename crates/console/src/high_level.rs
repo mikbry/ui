@@ -435,6 +435,24 @@ impl Mikui {
                     // Down` navigation arms below, which stay bound to
                     // Up/Down only once a row claims Left/Right for
                     // itself. See `ConsoleSlider`'s own doc for why.
+                    KeyCode::Home | KeyCode::End => {
+                        if let Some(Selectable::Chart { node, .. }) =
+                            self.selectables.get(self.app.selected_index())
+                        {
+                            use mikui_core::headless::ChartSelection;
+                            let step = if code == KeyCode::Home {
+                                ChartSelection::First
+                            } else {
+                                ChartSelection::Last
+                            };
+                            mikui_core::components::chart::select(
+                                self.core.tree_mut(),
+                                *node,
+                                step,
+                            );
+                            self.build_layout();
+                        }
+                    }
                     KeyCode::Left if self.selected_is_adjustable() => {
                         self.adjust_selected(false);
                     }
@@ -854,6 +872,15 @@ impl Mikui {
         };
 
         match selectable {
+            Selectable::Chart { node, .. } => {
+                use mikui_core::headless::ChartSelection;
+                let step = if forward {
+                    ChartSelection::Next
+                } else {
+                    ChartSelection::Previous
+                };
+                mikui_core::components::chart::select(self.core.tree_mut(), *node, step);
+            }
             Selectable::Slider(slider) => {
                 let node = slider.node;
                 if forward {
@@ -1588,7 +1615,11 @@ impl Mikui {
         self.cancel_combobox();
         self.toast.resized();
         self.app.set_last_terminal_size(size);
-        self.build_layout_following(self.selected_resize_handle());
+        let follow = match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::Chart { node, .. }) => Some(*node),
+            _ => self.selected_resize_handle(),
+        };
+        self.build_layout_following(follow);
         self.editing = false;
     }
 
@@ -1981,6 +2012,29 @@ impl Mikui {
                             ),
                         )?;
                     }
+                }
+                Line::Chart {
+                    index,
+                    text,
+                    color,
+                    dimmed,
+                } => {
+                    let focused = self.app.selected_index() == *index;
+                    let prefix = if focused { "> " } else { "  " };
+                    let label = format!("{prefix}{text}");
+                    let styled = match color {
+                        Some([r, g, b]) => label.with(Color::Rgb {
+                            r: *r,
+                            g: *g,
+                            b: *b,
+                        }),
+                        None => label.bold(),
+                    };
+                    output.print_styled(
+                        2,
+                        current_row,
+                        dim_if(if focused { styled.reverse() } else { styled }, *dimmed),
+                    )?;
                 }
                 Line::Slider(index) => {
                     if let Some(Selectable::Slider(slider)) = self.selectables.get(*index) {
@@ -2443,6 +2497,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::TextField(_)
         | Line::Toggle(_)
         | Line::Checkbox(_)
+        | Line::Chart { .. }
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
         | Line::RadioGroup(_)

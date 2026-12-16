@@ -2,7 +2,7 @@
 //! page and a disabled failed payment exercise the page checkbox boundaries.
 use std::{cell::Cell, rc::Rc};
 
-pub use mikui_core::components::Mikui as CoreMikui;
+pub use crate::CoreMikui;
 use mikui_core::components::{
     Button, Checkbox, Pagination, Table, TableCell, TableRow, Text, TextField, View,
 };
