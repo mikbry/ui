@@ -1879,13 +1879,19 @@ pub(crate) fn select_highlight_rect(tree: &AppTree, id: NodeId, mut rect: Rect) 
     if type_name != "select" || !props.get("open")?.as_bool()? {
         return None;
     }
-    let index = props
+    let highlight = props
         .get("highlighted")
         .and_then(|v| v.as_u64())
         .or_else(|| props.get("selected")?.as_u64())
-        .unwrap_or_default();
+        .unwrap_or_default() as usize;
+    // Group headings occupy a full row each, so locate the painted row
+    // rather than using the option index directly.
+    let row = mikui_core::components::select::rows(props).position(|row| {
+        matches!(row, mikui_core::components::select::Row::Option { index, .. } if index == highlight)
+    })?;
     rect.size.height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
-    rect.origin.y += crate::components::SELECT_TRIGGER_HEIGHT_PX + index as f32 * rect.size.height;
+    rect.origin.y += crate::components::select::trigger_height(props)
+        + row as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
     Some(rect)
 }
 
@@ -6668,6 +6674,46 @@ mod tests {
                 .any(|t| t.content == "System"),
             "the list must be closed again after committing"
         );
+    }
+
+    #[test]
+    fn select_highlight_rect_accounts_for_group_headings_and_small_trigger() {
+        use mikui_core::components::select::{open, SelectOption};
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let row_h = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+        let bounds = Rect::new(Point::new(10.0, 100.0), Size::new(200.0, 300.0));
+
+        // Grouped: rows are [heading, A, B]; option 1 ("B") paints at row 2.
+        let mut core = CoreMikui::new().child(
+            Select::new()
+                .group(
+                    "Fruits",
+                    [SelectOption::new("a", "A"), SelectOption::new("b", "B")],
+                )
+                .selected(1),
+        );
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        open(core.tree_mut(), id);
+        let r = select_highlight_rect(core.tree(), id, bounds).unwrap();
+        assert_eq!(
+            r.origin.y,
+            100.0 + crate::components::SELECT_TRIGGER_HEIGHT_PX + 2.0 * row_h
+        );
+        assert_eq!(r.size.height, row_h);
+
+        // Small: trigger is 32px, not the default constant.
+        let mut core = CoreMikui::new().child(
+            Select::new()
+                .option("A")
+                .option("B")
+                .small(true)
+                .selected(1),
+        );
+        let id = core.tree().get(core.tree().root()).unwrap().children[0];
+        open(core.tree_mut(), id);
+        let r = select_highlight_rect(core.tree(), id, bounds).unwrap();
+        assert_eq!(r.origin.y, 100.0 + 32.0 + row_h);
     }
 
     #[test]
