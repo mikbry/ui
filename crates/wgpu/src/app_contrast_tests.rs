@@ -6,7 +6,7 @@ mod fixture;
 
 #[test]
 fn selection_restores_colors_without_changing_geometry_focus_state_or_scaled_hits() {
-    use winit::keyboard::{KeyCode, PhysicalKey};
+    use crate::platform::{KeyCode, PhysicalKey};
     for scale in [1.0, 2.0] {
         let (mut app, preference) = fixture::demo(scale);
         assert!(app.update_frame());

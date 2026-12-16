@@ -433,14 +433,17 @@ pub enum ImageSource {
 /// `mikui-layout` measures it by. `width`/`height` are always known at
 /// construction time — [`ImageSource::Encoded`]'s are read from the decoded
 /// header, [`ImageSource::Texture`]'s are supplied by the host alongside the
-/// handle — so, unlike `Text`/`Button`, an `Image` needs no
-/// `LeafMeasure` callback to size itself.
+/// handle. Text-only backends may measure the alternative instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageProps {
     pub source: ImageSource,
     pub fit: ImageFit,
     pub width: u32,
     pub height: u32,
+    /// Text alternative supplied by a composition such as Avatar.
+    /// Older trees and standalone images carry no alternative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
 }
 
 /// Payload for a `Text` node: the string to render plus the semantic
@@ -1355,13 +1358,27 @@ impl AppTree {
         height: u32,
         class: StyleClass,
     ) -> NodeId {
-        let kind = NodeKind::Image(ImageProps {
-            source,
-            fit,
-            width,
-            height,
-        });
-        self.alloc_and_attach(parent, kind, class)
+        self.push_image_props_unchecked(
+            parent,
+            ImageProps {
+                source,
+                fit,
+                width,
+                height,
+                alt: None,
+            },
+            class,
+        )
+    }
+
+    /// Append an image with its text alternative and a validated class.
+    pub fn push_image_props_unchecked(
+        &mut self,
+        parent: NodeId,
+        props: ImageProps,
+        class: StyleClass,
+    ) -> NodeId {
+        self.alloc_and_attach(parent, NodeKind::Image(props), class)
     }
 
     /// Associate registrations created by a control with its node. Custom

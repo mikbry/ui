@@ -128,6 +128,27 @@ impl LowerToTree for Slider {
     }
 }
 
+/// Rehydrate the same range for retained paint and input, including raw
+/// custom nodes that did not pass through the declarative builder.
+pub fn model(props: &serde_json::Value) -> HeadlessSlider {
+    let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+    let step = props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;
+    let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    HeadlessSlider::builder()
+        .min(min)
+        .max(max)
+        .step(step)
+        .value(value)
+        .disabled(disabled)
+        .build()
+}
+
 /// Reads `id`'s live `min`/`max`/`step`/`value`/`disabled` props, runs
 /// `mutate` against a transient [`crate::headless::Slider`] seeded with
 /// that state, and writes the result back via
@@ -150,25 +171,13 @@ fn set_value_with(tree: &mut AppTree, id: NodeId, mutate: impl FnOnce(&mut Headl
         return;
     }
 
-    let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-    let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-    let step = props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;
-    let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-    let disabled = props
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-
-    if disabled {
+    if !props.is_object() {
         return;
     }
-
-    let mut headless = HeadlessSlider::builder()
-        .min(min)
-        .max(max)
-        .step(step)
-        .value(value)
-        .build();
+    let mut headless = model(props);
+    if headless.is_disabled() {
+        return;
+    }
     mutate(&mut headless);
     let new_value = headless.value();
 

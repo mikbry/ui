@@ -7,10 +7,12 @@ To open a single example, append one of these selectors after `--` in the same c
 
 | Selector | Example |
 | --- | --- |
+| `--avatar` | Show initials with and without an image, also available under **Data display → Avatar** |
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
 | `--direction` | Compare LTR and RTL order actions with a nested LTR invoice number |
+| `--hover-card` | Switch profiles with Tab or the arrow keys, also available under **Data display → Hover Card** |
 | `--input-group` | Edit a project name or message and activate Check or Send |
 | `--item` | Browse project files and activate Open or Refresh, also available under **Data display → Item** |
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
@@ -18,6 +20,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
+| `--slider` | Use Left and Right to adjust the enabled slider, also available under **Inputs → Slider** |
 | `--spinner` | Show the loading and saving statuses from **Feedback → Spinner** |
 | `--toast` | Browse notifications. Add `--bottom-right` to change placement. |
 | `--typography` | Read the type samples, also available under **Data display → Typography** |
@@ -86,20 +89,23 @@ become read-only labels.
 
 ## Terminal checks
 
-To check the grouped catalogue and individual selectors on a Unix host, run
+To check the grouped catalogue and all selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
+python3 -B crates/console/tests/avatar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/data_table_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/direction_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/empty_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/hover_card_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/input_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/item_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/kbd_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/native_select_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/slider_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-showcase

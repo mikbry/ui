@@ -373,11 +373,13 @@ cargo run -p components -- input-group
 cargo run -p components -- empty
 cargo run -p components -- direction
 cargo run -p components -- progress
+cargo run -p components -- slider
 cargo run -p components -- conversation
 cargo run -p components -- resizable
 cargo run -p components -- data-table
 cargo run -p components -- kbd
 cargo run -p components -- item
+cargo run -p components -- hover-card
 cargo run -p components -- typography
 cargo run -p components -- spinner
 cargo run -p components -- toast
@@ -393,20 +395,27 @@ GPU. The catalogue uses the shared shadcn parity recipes.
 [Layout → Direction](examples/shadcn-parity/README.md#direction) compares
 LTR and RTL orders with a nested LTR invoice and focusable actions.
 
-On macOS, set `MIKUI_APPKIT=1` to open the grouped catalogue or a direct
-preview with the owned AppKit accessibility bridge. Scroll the sidebar to
+On macOS the grouped catalogue and direct previews open in the owned AppKit
+window with the native accessibility bridge. Set `MIKUI_APPKIT=0` (or
+`winit`) for the winit compatibility loop. Scroll the sidebar to
 **Data display → Typography**, or open it directly with the second command.
 
 ```sh
-MIKUI_APPKIT=1 cargo run --locked -p components
-MIKUI_APPKIT=1 cargo run --locked -p components -- typography
-MIKUI_APPKIT=1 cargo run --locked -p components -- combobox
+cargo run --locked -p components
+cargo run --locked -p components -- typography
+cargo run --locked -p components -- combobox
+cargo run --locked -p components -- slider
+MIKUI_APPKIT=winit cargo run --locked -p components   # compatibility loop
+MIKUI_APPKIT=smoke cargo run --locked -p components -- button   # foreground AX proof
 ```
 
-The opt-in host supports sidebar clicks, Tab and Enter or Space, scrolling
+The AppKit host supports sidebar clicks, Tab and Enter or Space, scrolling
 and native accessibility actions. In Combobox, type to filter, move with
 Up or Down, confirm with Enter, or dismiss with Escape. Marked text stays
-in the editor until committed. The default window still uses winit.
+in the editor until committed. Tab to the enabled Slider and hold an arrow
+key to change its value. AppKit exposes each visible Slider’s bounds, range,
+current value and focus. The enabled Slider accepts AX focus requests.
+`--window-smoke` and `HEADLESS` stay on winit.
 See the [Typography checks](examples/shadcn-parity/README.md#typography-recipes)
 for the foreground macOS tests.
 
@@ -420,14 +429,15 @@ the backdrop dismiss the drawer and return focus to the sidebar button.
 **Console Showcase** - Terminal UI with crossterm
 
 Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/README.md#kbd-recipe),
-[**Item**](examples/shadcn-parity/README.md#item-recipe) or
-[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter.
-Press Esc to return to the showcase. Move down past Typography to try
+[**Item**](examples/shadcn-parity/README.md#item-recipe), [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe) or
+[**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter. In Hover Card, Up, Down and Tab switch profiles.
+Press Esc to return to the showcase. Each preview also has a shortcut.
+Move down past Typography to try
 [**Native Select**](examples/console-showcase/README.md#native-select).
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
-labels. Use `--spinner` to view them on their own. The
-[Empty](examples/shadcn-parity/README.md#empty-276) examples follow with
-**New project** and **Import** actions.
+labels. Use `--spinner` to view them on their own.
+Page down to **Inputs → Slider** or open `--slider` directly.
+Use Left and Right to adjust the enabled slider.
 
 ```bash
 cargo run -p console-showcase --bin console-showcase
@@ -436,6 +446,7 @@ cargo run -p console-showcase --bin console-showcase -- --input-group
 cargo run -p console-showcase --bin console-showcase -- --conversation
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
+cargo run -p console-showcase --bin console-showcase -- --hover-card
 cargo run -p console-showcase --bin console-showcase -- --native-select
 cargo run -p console-showcase --bin console-showcase -- --typography
 cargo run -p console-showcase --bin console-showcase -- --spinner
@@ -445,7 +456,9 @@ cargo run -p console-showcase --bin console-showcase -- --direction
 
 **Web Showcase** - WebAssembly in browser
 
-Choose **Data Table**, **Kbd**, **Item**, **Native Select**, **Input Group** or **Typography** under **Components** in the [web showcase](examples/web-showcase/README.md).
+The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item, Native Select,
+[Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group and Typography
+under **Components**.
 
 ```bash
 cd examples/web-showcase

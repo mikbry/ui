@@ -30,10 +30,10 @@
 //! callers consume [`ClickHit`]'s cloned `ActionId` *after* dropping the
 //! per-frame hit vector borrow.
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::dpi::PhysicalPosition;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::event::{ElementState, MouseButton};
+#[cfg(native_shell)]
+use crate::platform::PhysicalPosition;
+#[cfg(native_shell)]
+use crate::platform::{ElementState, MouseButton};
 
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
@@ -269,7 +269,7 @@ impl PointerState {
     /// `winit` only emits `CursorMoved` while the pointer is inside the
     /// window, so this also marks the cursor present again after a prior
     /// `CursorLeft`.
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     pub fn update_cursor(&mut self, position: PhysicalPosition<f64>) {
         self.physical_pos = Some((position.x, position.y));
         self.cursor_present = true;
@@ -317,6 +317,12 @@ impl PointerState {
     /// `cursor_present` check, this would otherwise keep reporting the
     /// last node the (now-stale) latched position happened to sit over,
     /// showing a tooltip for a control the mouse has actually left.
+    pub fn present_cursor(&self, scale_factor: f64) -> Option<Point> {
+        self.cursor_present
+            .then(|| self.cursor_logical(scale_factor))
+            .flatten()
+    }
+
     pub fn hovered(&self, hit_entries: &[HitTestEntry], scale_factor: f64) -> Option<NodeId> {
         if !self.cursor_present {
             return None;
@@ -663,7 +669,7 @@ pub fn dispatch_custom_click(
 /// into that one, since a type can need one without the other (an
 /// `"input_otp"` node is never clicked to resolve an action the way
 /// `"toggle"`/`"segmented_select"` are; it only ever needs keys).
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
     matches!(type_name, "input_otp")
 }
@@ -681,14 +687,14 @@ fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
 /// `apply_focused_text_field_key` itself: `mikui-web`'s WebGPU canvas
 /// mode handles Toggle release gestures through [`KeyboardActivation`],
 /// but does not yet dispatch `"input_otp"` keystrokes through this helper.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub fn dispatch_custom_key(
     tree: &mut AppTree,
     node: NodeId,
-    physical_key: winit::keyboard::PhysicalKey,
+    physical_key: crate::platform::PhysicalKey,
     text: Option<&str>,
 ) -> Option<Option<ActionId>> {
-    use winit::keyboard::{KeyCode, PhysicalKey};
+    use crate::platform::{KeyCode, PhysicalKey};
 
     let type_name = match tree.get(node).map(|n| &n.kind) {
         Some(NodeKind::Custom { type_name, .. })
@@ -729,7 +735,7 @@ pub fn dispatch_custom_key(
 /// ```ignore
 /// if let Some(state) = left_button_state(button, state) { ... }
 /// ```
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub fn left_button_state(button: MouseButton, state: ElementState) -> Option<ElementState> {
     (button == MouseButton::Left).then_some(state)
 }
@@ -876,7 +882,11 @@ pub fn text_field_caret_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input_for_viewport(true, viewport_width);
+    let style = crate::walker::input_group::editor_style(
+        tree,
+        tree.get(node_id)?,
+        theme.input_for_viewport(true, viewport_width),
+    );
     let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, caret))
 }
@@ -909,7 +919,11 @@ pub fn text_field_word_click_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input_for_viewport(true, viewport_width);
+    let style = crate::walker::input_group::editor_style(
+        tree,
+        tree.get(node_id)?,
+        theme.input_for_viewport(true, viewport_width),
+    );
     let at = word_click_byte_at_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, at))
 }
@@ -962,6 +976,33 @@ pub fn textarea_caret_hit(
     x: f32,
     y: f32,
 ) -> Option<(NodeId, usize)> {
+    textarea_caret_hit_for_viewport(
+        tree,
+        hit_entries,
+        text_system,
+        font_id,
+        theme,
+        target,
+        x,
+        y,
+        f32::INFINITY,
+    )
+}
+
+/// [`textarea_caret_hit`] with the host's real viewport width, so a click
+/// resolves against the same line metrics (24px below `md`) the renderer paints.
+#[allow(clippy::too_many_arguments)]
+pub fn textarea_caret_hit_for_viewport(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    text_system: &dyn mikui_text::TextSystem,
+    font_id: mikui_text::FontId,
+    theme: &WgpuTheme,
+    target: Option<NodeId>,
+    x: f32,
+    y: f32,
+    viewport: f32,
+) -> Option<(NodeId, usize)> {
     let node_id = target?;
     let (value, caret) = match tree.get(node_id).map(|node| &node.kind) {
         Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
@@ -982,7 +1023,13 @@ pub fn textarea_caret_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input(true);
+    let style = crate::walker::input_group::area_style(
+        tree,
+        tree.get(node_id)?,
+        theme,
+        viewport,
+        theme.input(true),
+    );
     let text_rect = field_rect.inset(style.padding);
     let line_height = style
         .text_style
@@ -1009,10 +1056,17 @@ pub fn textarea_caret_hit(
     );
 
     let line_count = lines.len();
+    // Resolve the row inside the viewport first, as an integer, and only
+    // then add the first visible row. The last hittable row is the last one
+    // the paint clip (`text_rect`) shows at all, so a partially visible row
+    // stays clickable, while padding above or below the clip lands on the
+    // nearest visible row, never on one scrolled out of view.
     let line_index = if line_height > 0.0 {
-        (((y - text_rect.origin.y + scroll_offset_y) / line_height)
-            .floor()
-            .max(0.0)) as usize
+        let last_visible_row =
+            ((text_rect.size.height / line_height).ceil() as usize).saturating_sub(1);
+        let viewport_row = ((y - text_rect.origin.y).max(0.0) / line_height).floor() as usize;
+        let first_visible_row = (scroll_offset_y / line_height).round() as usize;
+        first_visible_row + viewport_row.min(last_visible_row)
     } else {
         0
     };
@@ -2136,6 +2190,248 @@ mod tests {
         let root = app.tree().get(app.tree().root()).unwrap();
         let field = root.children[0];
         (app, field)
+    }
+
+    /// Below `md` a grouped textarea paints 24px lines; a click 22px under
+    /// the text origin is still on line 0 there, but line 1 on desktop.
+    #[test]
+    fn grouped_textarea_caret_hit_uses_the_viewport_line_height() {
+        use mikui_runtime::NodeKind;
+        let app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(mikui_core::components::Textarea::new(
+                "a\nb\nc",
+            )),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+            .expect("grouped textarea")
+            .id;
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 120.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let caret_at = |viewport: f32| {
+            let style = crate::walker::input_group::area_style(
+                app.tree(),
+                app.tree().get(field).unwrap(),
+                &theme,
+                viewport,
+                theme.input(true),
+            );
+            let origin = rect.inset(style.padding).origin;
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hit_tests,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                origin.x + 10_000.0,
+                origin.y + 22.0,
+                viewport,
+            )
+            .expect("click on a grouped textarea resolves")
+            .1
+        };
+        assert_eq!(caret_at(390.0), 1, "24px lines: still line 0");
+        assert_eq!(caret_at(1280.0), 3, "20px lines: line 1");
+    }
+
+    /// A short (`h-8`) grouped editor shows one row. A click in its padding,
+    /// below that row, must not resolve to the hidden second line, at either
+    /// line height, and a scrolled caret line stays the visible one.
+    #[test]
+    fn short_grouped_textarea_click_in_padding_stays_on_the_visible_row() {
+        use mikui_runtime::NodeKind;
+        let mut app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(
+                mikui_core::components::Textarea::new("a\nb\nc").class("h-8"),
+            ),
+        );
+        let field = app
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+            .expect("grouped textarea")
+            .id;
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 32.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let hit = |app: &mikui_core::components::Mikui, viewport: f32, dy: f32| {
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hit_tests,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                rect.origin.x + 10_000.0,
+                rect.origin.y + dy,
+                viewport,
+            )
+            .expect("click resolves")
+            .1
+        };
+        for viewport in [390.0, 1280.0] {
+            // Unfocused, first line: y=30 is padding below the one visible row.
+            assert_eq!(hit(&app, viewport, 30.0), 1, "viewport {viewport}");
+            assert_eq!(
+                hit(&app, viewport, 2.0),
+                1,
+                "top padding, viewport {viewport}"
+            );
+        }
+        // Focused with the caret on the second line: the visible row is line 1
+        // (value offsets a=0..1, b=2..3), still reachable, and the padding
+        // below it does not reach line 2.
+        if let Some(node) = app.tree_mut().get_mut(field) {
+            if let NodeKind::Custom { props, .. } = &mut node.kind {
+                props["caret"] = serde_json::json!(3);
+            }
+        }
+        app.tree_mut().focus_text_field(field);
+        for viewport in [390.0, 1280.0] {
+            assert_eq!(
+                hit(&app, viewport, 16.0),
+                3,
+                "scrolled row, viewport {viewport}"
+            );
+            assert_eq!(hit(&app, viewport, 30.0), 3, "padding, viewport {viewport}");
+        }
+    }
+
+    /// Hit rows come from the paint clip: a partially visible row is
+    /// clickable, padding lands on the nearest visible row, and none of it
+    /// drifts at deep scroll offsets at either line height.
+    #[test]
+    fn textarea_click_rows_follow_the_paint_clip_including_partial_rows_and_deep_scroll() {
+        use mikui_runtime::NodeKind;
+        let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let field_of = |app: &mikui_core::components::Mikui| {
+            app.tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
+                .expect("textarea")
+                .id
+        };
+        let hit = |app: &mikui_core::components::Mikui,
+                   field: NodeId,
+                   rect: Rect,
+                   viewport: f32,
+                   dy: f32| {
+            let hits = vec![HitTestEntry {
+                rect,
+                node: field,
+                action: None,
+                disabled: false,
+                corner_radii: CornerRadii::all(0.0),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            }];
+            textarea_caret_hit_for_viewport(
+                app.tree(),
+                &hits,
+                &text_system,
+                FontId::BITMAP,
+                &theme,
+                Some(field),
+                rect.origin.x + 10_000.0,
+                rect.origin.y + dy,
+                viewport,
+            )
+            .expect("click resolves")
+            .1
+        };
+
+        // 39px of text viewport at 20px rows: the second row is 19px visible.
+        let app = mikui_core::components::Mikui::new().child(
+            mikui_core::components::InputGroup::textarea(mikui_core::components::Textarea::new(
+                "a\nb\nc",
+            )),
+        );
+        let field = field_of(&app);
+        let style = crate::walker::input_group::area_style(
+            app.tree(),
+            app.tree().get(field).unwrap(),
+            &theme,
+            1280.0,
+            theme.input(true),
+        );
+        let (top, bottom) = (style.padding.top, style.padding.bottom);
+        let rect = Rect::new(
+            Point::new(10.0, 10.0),
+            Size::new(300.0, 39.0 + top + bottom),
+        );
+        assert_eq!(hit(&app, field, rect, 1280.0, top + 5.0), 1, "first row");
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 30.0),
+            3,
+            "partial second row"
+        );
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 38.9),
+            3,
+            "bottom of the partial row"
+        );
+        assert_eq!(
+            hit(&app, field, rect, 1280.0, top + 39.0 + bottom),
+            3,
+            "bottom padding"
+        );
+        assert_eq!(hit(&app, field, rect, 1280.0, 1.0), 1, "top padding");
+
+        // Deep scroll: one visible row showing row 2000 of 2100.
+        let value = (0..2100)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start_of_2000: usize = (0..2000).map(|n: usize| n.to_string().len() + 1).sum();
+        let end_of_2000 = start_of_2000 + "2000".len();
+        for viewport in [1280.0, 390.0] {
+            let mut app = mikui_core::components::Mikui::new().child(
+                mikui_core::components::InputGroup::textarea(
+                    mikui_core::components::Textarea::new(&value).class("h-8"),
+                ),
+            );
+            let field = field_of(&app);
+            if let Some(node) = app.tree_mut().get_mut(field) {
+                if let NodeKind::Custom { props, .. } = &mut node.kind {
+                    props["caret"] = serde_json::json!(start_of_2000);
+                }
+            }
+            app.tree_mut().focus_text_field(field);
+            let rect = Rect::new(Point::new(10.0, 10.0), Size::new(300.0, 32.0));
+            for dy in [0.5, 10.0, 16.0, 28.0, 31.5] {
+                assert_eq!(
+                    hit(&app, field, rect, viewport, dy),
+                    end_of_2000,
+                    "deep scroll, viewport {viewport}, dy {dy}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,3 +1,4 @@
+pub mod avatar;
 #[path = "../../shadcn-parity/src/button_group.rs"]
 mod button_group;
 #[cfg(any(feature = "web", feature = "console"))]
@@ -8,6 +9,7 @@ pub mod data_table;
 mod direction;
 pub use direction::{direction_preview, direction_section};
 pub mod empty;
+pub mod hover_card;
 mod input_group;
 pub use input_group::input_groups;
 pub mod item;
@@ -16,6 +18,7 @@ pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
 mod native_select;
 mod progress;
+pub mod slider;
 pub use menubar::{document_menubar, menubar_section};
 pub use native_select::native_select_examples;
 pub mod typography;
@@ -71,6 +74,7 @@ fn button_group_preview() -> Card {
 
 trait ShowcasePreviews {
     fn with_previews(self, section: Option<Card>) -> Self;
+    fn with_slider(self) -> Self;
     fn with_direction(self) -> Self;
     fn with_conversation(self) -> Self;
 }
@@ -100,6 +104,20 @@ impl ShowcasePreviews for View {
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
         previews
+    }
+
+    fn with_slider(self) -> Self {
+        #[cfg(feature = "console")]
+        let preview = self.child(
+            Card::new()
+                .class("p-6")
+                .child(Text::new("Inputs").variant(TextVariant::Heading2))
+                .child(Text::new("Slider").variant(TextVariant::Label))
+                .child(slider::recipe()),
+        );
+        #[cfg(not(feature = "console"))]
+        let preview = self;
+        preview
     }
 
     fn with_direction(self) -> Self {
@@ -366,6 +384,7 @@ pub fn create_showcase_ui_with_section(section: Option<Card>) -> Result<Mikui, M
                                         )
                                 )
                                 .child(button_group_preview())
+                                .with_slider()
                                 .child(
                                     // Text field showcase section (#312) — promoted from
                                     // mikui-wgpu's wgpu-local chrome into the shared contract,
@@ -838,27 +857,33 @@ mod tests {
             return;
         }
 
-        let [ref previews @ .., direction, conversation] = group.children[..] else {
-            panic!("expected Direction and Conversation after the preview cards");
+        let [menubar, ref between @ .., spinner, direction, conversation] = group.children[..]
+        else {
+            panic!("expected Menubar, Spinner, Direction and Conversation");
         };
         // Web mounts Native Select separately in its own form.
-        let headings: Vec<_> = previews
+        assert_eq!(between.len(), usize::from(cfg!(feature = "console")));
+        if let [native_select] = between[..] {
+            let card = tree.get(native_select).unwrap();
+            let column = tree.get(card.children[0]).unwrap();
+            let NodeKind::Text(heading) = &tree.get(column.children[0]).unwrap().kind else {
+                panic!("expected a preview heading");
+            };
+            assert_eq!(heading.content.as_str(), "Native Select");
+        }
+        let feedback = tree.get(spinner).unwrap();
+        let statuses = tree.get(feedback.children[0]).unwrap();
+        let names: Vec<_> = statuses
+            .children
             .iter()
-            .map(|&id| {
-                let card = tree.get(id).unwrap();
-                let column = tree.get(card.children[0]).unwrap();
-                let NodeKind::Text(heading) = &tree.get(column.children[0]).unwrap().kind else {
-                    panic!("expected a preview heading");
-                };
-                heading.content.as_str()
+            .filter_map(|id| {
+                let node = tree.get(*id).unwrap();
+                let semantics = mikui_runtime::access_semantics(node);
+                (semantics.role == mikui_runtime::AccessRole::Status).then_some(semantics.name?)
             })
             .collect();
-        if cfg!(feature = "console") {
-            assert_eq!(headings, ["Menubar", "Native Select", "Feedback"]);
-        } else {
-            assert_eq!(headings, ["Menubar", "Feedback"]);
-        }
-        let card = tree.get(previews[0]).unwrap();
+        assert_eq!(names, ["Loading", "Saving changes"]);
+        let card = tree.get(menubar).unwrap();
         let column = tree.get(card.children[0]).unwrap();
         assert_eq!(
             column.class.raw(),

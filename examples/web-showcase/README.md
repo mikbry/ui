@@ -29,6 +29,38 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Hover Card
+
+Choose **Components → Hover Card** or open `#hover-card-preview`. Hover
+over either profile or Tab to it. Move into the preview to keep it open.
+Escape dismisses the preview while leaving keyboard focus in place.
+
+After building the showcase, run the browser check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --hover-card
+```
+
+## Avatar
+
+Choose **Components → Avatar**. The checkerboard image has the accessible
+name **CN** and the second Avatar displays **JD**. After building, run
+the Chrome check at 360 and 1024 pixels from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --avatar
+```
+
+## Slider
+
+Choose **Components → Slider** or open `/#slider-preview` and press Tab to focus the enabled range.
+Drag the thumb or use arrows, Page Up, Page Down, Home and End. After building
+the showcase, run the 360 × 240 Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --slider
+```
+
 ## Native Select
 
 Choose **Components → Native Select** or open `/#native-select-preview` directly.

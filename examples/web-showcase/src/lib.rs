@@ -45,20 +45,33 @@ pub fn run_showcase() -> Result<(), JsValue> {
     #[cfg(target_arch = "wasm32")]
     {
         data_table::mount()?;
+        if let Some(host) = mikui_web::document().get_element_by_id("hover-card-example") {
+            let core =
+                showcase_common::CoreMikui::new().child(showcase_common::hover_card::recipe());
+            let preview = render(core)?;
+            host.append_child(&preview)?;
+        }
         item::mount()?;
         for (id, recipe) in [
             ("kbd-example", showcase_common::kbd::recipe as fn() -> _),
+            ("avatar-example", showcase_common::avatar::recipe),
             (
                 "native-select-example",
                 showcase_common::native_select_examples,
             ),
         ] {
             if let Some(host) = mikui_web::document().get_element_by_id(id) {
-                let preview = render(showcase_common::CoreMikui::new().child(recipe()))?;
+                let core = showcase_common::CoreMikui::new().child(recipe());
+                let preview = render(core)?;
                 host.append_child(&preview)?;
             }
         }
         typography::mount()?;
+        if let Some(host) = mikui_web::document().get_element_by_id("slider-example") {
+            let core = showcase_common::CoreMikui::new().child(showcase_common::slider::recipe());
+            let preview = render(core)?;
+            host.append_child(&preview)?;
+        }
     }
     sidebar::mount()?;
     navigation_menu::mount()

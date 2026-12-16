@@ -75,8 +75,8 @@
 //!
 //! ## Known gaps (Phase 1, mirrors [`mikui_wgpu::EmbeddedRenderer`]'s own)
 //!
-//! No `Primitive::Backdrop` blur and no `Primitive::Image` lane yet (both
-//! are native-`Renderer`-only today, tracked by #250). Tab-focus
+//! The embedded renderer draws images (#321). This canvas does not supply
+//! a host backdrop snapshot for blur (#250). Tab-focus
 //! traversal (#391) scrolls a newly-focused node that sits scrolled out
 //! of view inside a `ScrollArea` back into view (#416), porting the
 //! native `WgpuApp::scroll_into_view`/`ancestor_scroll_areas` pair onto
@@ -155,10 +155,10 @@ use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::render::browser_present::OpaqueSrgbPresent;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, hit_test, rect_contains,
-    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit, walk_app_tree_windowed,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
-    PointerState, Primitive, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry,
-    WgpuTheme, WheelDelta,
+    text_field_caret_hit, text_field_word_click_hit, textarea_caret_hit_for_viewport,
+    walk_app_tree_windowed, ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry,
+    NodeLayout, Point, PointerCursor, PointerState, Primitive, Rect, Scene, ScrollState, Size,
+    WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -2226,7 +2226,7 @@ impl CanvasApp {
     /// caret, matching `begin_text_field_drag`'s own "positions its
     /// caret under the pointer immediately" contract.
     fn place_textarea_caret(&mut self, armed: Option<NodeId>, cursor: Point) -> Option<NodeId> {
-        let (node_id, caret) = textarea_caret_hit(
+        let (node_id, caret) = textarea_caret_hit_for_viewport(
             self.core.tree(),
             &self.hit_tests,
             self.text_system.as_ref(),
@@ -2235,6 +2235,7 @@ impl CanvasApp {
             armed,
             cursor.x,
             cursor.y,
+            self.logical_size.0,
         )?;
         let changed = mikui_core::components::textarea::edit(self.core.tree_mut(), node_id, |s| {
             let text = s.text().to_string();
@@ -2691,22 +2692,20 @@ impl CanvasApp {
         let ctrl_or_cmd = event.ctrl_key() || event.meta_key();
         let button_key = button_activation_key(event)
             .filter(|_| !ctrl_or_cmd && !event.alt_key() && !event.is_composing());
-        if let Some(code) = button_key {
-            if let Some(id) = self.focused_activation_target() {
-                event.prevent_default();
-                if !event.repeat() && self.key_pressed_button.is_none() {
-                    if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
-                        self.core.tree(),
-                        id,
-                        self.logical_size.0,
-                        &event.key(),
-                    ) {
-                        self.key_pressed_button = Some((id, code, press));
-                    }
-                    self.rebuild_and_render();
+        if let Some((code, id)) = button_key.zip(self.focused_activation_target()) {
+            event.prevent_default();
+            if !event.repeat() && self.key_pressed_button.is_none() {
+                if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
+                    self.core.tree(),
+                    id,
+                    self.logical_size.0,
+                    &event.key(),
+                ) {
+                    self.key_pressed_button = Some((id, code, press));
                 }
-                return None;
+                self.rebuild_and_render();
             }
+            return None;
         }
 
         if !ctrl_or_cmd

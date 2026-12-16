@@ -161,7 +161,10 @@ pub use segmented_select::*;
 pub use select::{Select, SelectOption};
 pub use separator::*;
 pub use skeleton::*;
-pub use slider::*;
+pub use slider::{
+    decrement, increment, jump_to_max, jump_to_min, page_decrement, page_increment, set_fraction,
+    set_value, Slider,
+};
 pub use spinner::Spinner;
 pub use table::*;
 pub use tabs::Tabs;

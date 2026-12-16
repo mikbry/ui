@@ -2,6 +2,7 @@
 use super::{TextFieldPreedit, WgpuApp};
 use crate::appkit::{field, input_error, selection, text_caret, visible_edit};
 use crate::input_router::appkit::AppKitInputRouter;
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::error::MikuiError;
 use mikui_native::appkit::{
     AppKitInput, AppKitInputSession, AppKitInputSnapshot, AppKitTextInputError, AppKitTextState,
@@ -10,9 +11,50 @@ use mikui_native::appkit::{
 use mikui_runtime::NodeId;
 use std::collections::HashSet;
 use std::sync::Weak;
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 impl WgpuApp {
+    // Return the Slider that consumed this adjustment, even at an endpoint.
+    pub(super) fn appkit_key_event(
+        &mut self,
+        snapshot: &AppKitInputSnapshot,
+        code: u16,
+        pressed: bool,
+        repeat: bool,
+    ) -> Option<NodeId> {
+        let modifiers = snapshot.modifiers();
+        if pressed && modifiers.command() {
+            return None;
+        }
+        // Control and Option combinations belong to the native input context.
+        const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
+        // Option can type characters (international layouts); keep those.
+        if pressed && modifiers.bits() & CONTROL_OR_OPTION != 0 && snapshot.text().is_none() {
+            return None;
+        }
+        self.appkit_key_text(
+            crate::platform::physical_key_from_mac_code(code),
+            pressed,
+            repeat,
+            modifiers.shift(),
+            snapshot.text(),
+        )
+    }
+
+    /// Retire the held-key bookkeeping of every owner for a release that
+    /// never reached [`Self::appkit_key`] (an editor took it).
+    pub(super) fn release_held_key(&mut self, key: PhysicalKey) {
+        use crate::platform::{ElementState, Key, NamedKey};
+        self.appkit_key_owner.remove(&key);
+        let _ = self.route_overlay_key(key, false, false, false);
+        let _ = self.resizable_key(
+            key,
+            &Key::Named(NamedKey::Escape),
+            ElementState::Released,
+            false,
+        );
+    }
+
+    #[cfg(test)]
     pub(super) fn appkit_key(
         &mut self,
         key: PhysicalKey,
@@ -20,14 +62,92 @@ impl WgpuApp {
         repeat: bool,
         shift: bool,
     ) {
+        let _ = self.appkit_key_text(key, pressed, repeat, shift, None);
+    }
+
+    /// A key edge with the characters it produced. Printable text reaches the
+    /// retained editors that have no native text session (Textarea, OTP,
+    /// Command), as `event.text` does in the winit shell.
+    pub(super) fn appkit_key_text(
+        &mut self,
+        key: PhysicalKey,
+        pressed: bool,
+        repeat: bool,
+        shift: bool,
+        text: Option<&str>,
+    ) -> Option<NodeId> {
+        // A focused divider takes arrows, Home and End, and Escape cancels a
+        // drag in flight, ahead of the overlay router as in the winit shell.
+        {
+            use crate::platform::{ElementState, Key, NamedKey};
+            if pressed && key == PhysicalKey::Code(KeyCode::Escape) {
+                self.cancel_resizable_drag();
+            }
+            let logical = match key {
+                PhysicalKey::Code(KeyCode::ArrowLeft) => Some(NamedKey::ArrowLeft),
+                PhysicalKey::Code(KeyCode::ArrowRight) => Some(NamedKey::ArrowRight),
+                PhysicalKey::Code(KeyCode::ArrowUp) => Some(NamedKey::ArrowUp),
+                PhysicalKey::Code(KeyCode::ArrowDown) => Some(NamedKey::ArrowDown),
+                PhysicalKey::Code(KeyCode::Home) => Some(NamedKey::Home),
+                PhysicalKey::Code(KeyCode::End) => Some(NamedKey::End),
+                _ => None,
+            };
+            let state = if pressed {
+                ElementState::Pressed
+            } else {
+                ElementState::Released
+            };
+            if let Some(named) = logical.filter(|_| !shift && !(pressed && self.preedit.is_some()))
+            {
+                if self.resizable_key(key, &Key::Named(named), state, repeat) {
+                    return None;
+                }
+            } else if !pressed
+                && self.resizable_key(key, &Key::Named(NamedKey::Escape), state, false)
+            {
+                return None;
+            }
+        }
         if !pressed {
-            self.route_activation_key(key, false, false, false);
-            return;
+            self.appkit_key_owner.remove(&key);
+            // A released Escape still belongs to the popup that consumed it.
+            if self.route_overlay_key(key, false, false, false).is_none() {
+                self.route_activation_key(key, false, false, false);
+            }
+            return None;
         }
         // AppKit interprets keys against a marked range before the host
         // drains the resulting edits. A commit must not also select a row.
         if self.preedit.is_some() {
-            return;
+            return None;
+        }
+        // A held key belongs to the control it started on. Moving focus while
+        // it is down must not let the repeat edit the new control.
+        let owner = self
+            .text_field_ime_target()
+            .map(|(node, _)| node)
+            .or(self.focused_node);
+        if repeat {
+            // A repeat needs the press that started it, on the same control
+            // (or on no control, for page-level keys such as scrolling).
+            if self.appkit_key_owner.get(&key) != Some(&owner) {
+                return None;
+            }
+        } else {
+            self.appkit_key_owner.insert(key, owner);
+        }
+        // Popups, Toasts and the drawer take Escape and menubar keys before
+        // ordinary focus handling, as in the winit shell.
+        if self.route_overlay_key(key, true, repeat, false).is_some() {
+            return None;
+        }
+        // The enabled F6 theme toggle, ahead of control keys as in winit.
+        if self.theme_toggle_enabled && key == PhysicalKey::Code(KeyCode::F6) {
+            if !repeat {
+                self.toggle_theme();
+                self.request_redraw();
+            }
+            return None;
         }
         match key {
             PhysicalKey::Code(KeyCode::Tab) => {
@@ -50,9 +170,30 @@ impl WgpuApp {
                 self.shift_held = previous;
             }
             _ => {
-                self.route_activation_key(key, true, repeat, false);
+                if self.apply_slider_key(key) {
+                    return self.focused_node;
+                }
+                if self
+                    .route_activation_key(key, true, repeat, false)
+                    .is_none()
+                {
+                    // The same focused-control order as the winit shell, minus
+                    // the text-field and combobox paths handled above.
+                    let previous = std::mem::replace(&mut self.shift_held, shift);
+                    let _ = self.apply_focused_input_otp_key(key, text)
+                        || self.apply_focused_command_key(key, text)
+                        || self.apply_focused_context_menu_key(key, repeat)
+                        || self.apply_focused_alert_dialog_key(key)
+                        || self.apply_navigation_key(key)
+                        || self.apply_focused_disclosure_key(key, repeat)
+                        || self.apply_focused_textarea_key(key, text)
+                        || self.apply_custom_control_key_down(key, repeat)
+                        || self.apply_key_to_scroll_area(key);
+                    self.shift_held = previous;
+                }
             }
         }
+        None
     }
 }
 
@@ -160,20 +301,30 @@ impl<'window> AppKitRetainedInput<'window> {
             repeat,
         } = snapshot.input()
         {
+            // An editor may swallow the release, but the app's overlay router
+            // still owns the matching press (Escape stays latched otherwise).
+            let release = |app: &mut WgpuApp| {
+                if !pressed {
+                    app.release_held_key(crate::platform::physical_key_from_mac_code(code));
+                }
+            };
             if let Some(editor) = &mut self.editor {
                 // A simultaneous AX focus request can retire the original
                 // target between event capture and this frame.
                 if !editor.current(app) || self.router.text_input().is_none() {
                     self.blur();
+                    release(app);
                     return;
                 }
                 // A native edit takes precedence over a physical command.
                 if !editor.command(code, pressed, repeat, snapshot.is_text_key_continuation())
                     || self.has_edits()
                 {
+                    release(app);
                     return;
                 }
-            } else if repeat || snapshot.is_text_key_continuation() {
+            } else if snapshot.is_text_key_continuation() {
+                release(app);
                 return;
             }
         }
@@ -409,5 +560,24 @@ mod tests {
         assert_eq!(value(&app, after), "Last");
         app.appkit_key(KeyCode::Tab.into(), true, true, false);
         assert_eq!(app.focused_node(), Some(after));
+    }
+    #[test]
+    fn native_keys_reach_a_focused_scroll_area_and_custom_control() {
+        use mikui_core::components::{ScrollArea, Toggle};
+        let core = Mikui::new().child(
+            ScrollArea::windowed(80, std::num::NonZeroU32::new(32).unwrap(), |index| {
+                Toggle::new().label(format!("Row {index}"))
+            })
+            .class("h-24"),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        let area = app.focused_node().unwrap();
+        let before = app.scroll_offsets.get(&area).copied().unwrap_or(0.0);
+        app.appkit_key(KeyCode::PageDown.into(), true, false, false);
+        app.rebuild_scene_from_tree();
+        let after = app.scroll_offsets.get(&area).copied().unwrap_or(0.0);
+        assert!(after > before, "PageDown scrolled {before} -> {after}");
     }
 }

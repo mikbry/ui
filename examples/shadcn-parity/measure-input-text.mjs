@@ -32,6 +32,7 @@
 // Run `./build.sh` first (pkg/, pkg-canvas/, dist/shadcn.css). Usage:
 //   node measure-input-text.mjs
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { existsSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -62,6 +63,7 @@ function chromeBinary() {
 
 const EXTRA_CHROME_ARGS = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
 
+export const served = {};
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -69,6 +71,9 @@ const server = createServer(async (req, res) => {
     const file = join(here, path);
     if (!file.startsWith(here)) { res.writeHead(403); res.end(); return; }
     const body = await readFile(file);
+    // #276: digest of every byte actually sent, per request path, so a run can
+    // prove what was served matches the hashed bundle.
+    (served[path] ??= new Set()).add(createHash('sha256').update(body).digest('hex'));
     res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
