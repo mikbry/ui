@@ -1738,7 +1738,16 @@ fn walk_children(
                 layout.push(row_style.apply(border(false)));
             }
             NodeKind::Text(t) if part.is_some() => {
-                field_lines(&t.content, text_width, row_style, layout);
+                if required_field_label(tree, node) {
+                    field_lines(
+                        &format!("{} (required)", t.content),
+                        text_width,
+                        row_style,
+                        layout,
+                    );
+                } else {
+                    field_lines(&t.content, text_width, row_style, layout);
+                }
             }
             // Disabled Field controls are visible, but do not consume a
             // cursor position or participate in editing.

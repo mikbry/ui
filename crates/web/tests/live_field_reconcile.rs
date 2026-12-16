@@ -454,6 +454,8 @@ fn a_failed_replace_restores_the_removed_messages_and_retries_cleanly() {
     let (host, mount, input) = mounted_field();
     let field = field_nodes(&mount)[0];
     input.focus().unwrap();
+    // An empty input clamps any range to (0, 0); give it text to select.
+    input.set_value("ab");
     input.set_selection_range(0, 1).unwrap();
     let alert = mount
         .root()
