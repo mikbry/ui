@@ -52,6 +52,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bidi;
 pub mod bitmap;
 pub mod canonical;
 pub mod composite;

@@ -64,12 +64,19 @@ adapter. `layout_latin_span` and the explicitly forwarded
 seam for that same selected-face span. It rejects wrapping, clipping and
 per-scalar paint repair, and does not install a global provider. See the
 [bridge boundary and evidence](../reports/302-latin-textsystem-bridge.md).
-The same opt-in feature additionally permits **unicode-bidi 0.3.18** for UAX #9
-resolution in the standalone CPU-only Latin/Arabic `plan_bidi_text` planner.
+The same opt-in feature additionally permits the owned `mikui_text::bidi` UAX #9
+resolver (no third-party bidi dependency) for resolution in the standalone CPU-only Latin/Arabic `plan_bidi_text` planner.
 It reuses the same font/source-cluster contract, retries a face for the whole
 input, and preserves global logical bytes with per-paragraph visual ordering.
 Its bounded repertoire and bracket budget are documented in the
 [planner policy and evidence](../reports/302-bidi-shaped-line-planner.md).
+`mikui_text::bidi` implements P1-P3, X1-X10, W1-W7, N0-N2, I1-I2, L1, L2 and the
+L4 mirroring decision from tables generated from the pinned Unicode 16.0.0 data in
+`crates/text/data`, and runs the official `BidiTest.txt` and
+`BidiCharacterTest.txt`: checked-in samples always, the full pinned files (not in
+the repository) from a SHA-256-checked cache filled by
+`crates/text/tools/fetch_unicode_test_data.sh`. Planner output is pinned by a snapshot generated with the
+former resolver. HarfRust still owns shaping.
 The same gate permits `layout_bidi_line` and `mikui-wgpu::bidi_text` as a
 guarded single-paragraph measurement/retained-paint bridge. It reuses the
 Latin seam's spec, outline-extraction and ink/clipping guards, with the

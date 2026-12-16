@@ -1,20 +1,20 @@
 //! Bounded CPU-only Latin/Arabic paragraph planning. See
 //! `docs/reports/302-bidi-shaped-line-planner.md` for repertoire and refusals.
 //! Each paragraph is one unwrapped line. The opt-in `layout_bidi_line` bridge
-//! consumes one paragraph; no default provider uses this API. UAX #9 levels/order come from unicode-bidi, shaping/L3/L4 from
-//! HarfRust. Source is never reordered, normalized or stripped before shaping.
+//! consumes one paragraph; no default provider uses this API. UAX #9 levels/order come from the owned
+//! [`crate::bidi`] resolver, shaping/L3/L4 from HarfRust. Source is never reordered, normalized or stripped before shaping.
 
 use std::ops::Range;
 
+use crate::bidi::{reorder_visual, BaseDirection, BidiInfo};
 use harfrust::Script;
-use unicode_bidi::{BidiInfo, Level};
 
 use super::{shape_face, ShapeError, MAX_CANDIDATES, MAX_OUTPUT_GLYPHS, MAX_SOURCE_BYTES};
 use crate::shaping::{ClusterLine, Direction, PlacedCluster, SourceCluster};
 use crate::{CompositeTextSystem, FontId};
 
 /// Conservative whole-input budget, below UAX #9's 63-opening-bracket stack.
-/// Also avoids the released unicode-bidi BD16 overflow behavior (fixed upstream).
+/// Also keeps inputs inside bounded planner budgets.
 pub const MAX_OPEN_BRACKETS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,9 +86,9 @@ impl BidiPlan {
     }
 }
 
-struct Item {
+pub(super) struct Item {
     bytes: Range<usize>,
-    level: Level,
+    level: u8,
     script: PlanScript,
 }
 
@@ -113,18 +113,18 @@ pub fn plan_bidi_text(
     }
     validate_source(source)?;
     let base = match direction {
-        ParagraphDirection::Auto => None,
-        ParagraphDirection::Ltr => Some(Level::ltr()),
-        ParagraphDirection::Rtl => Some(Level::rtl()),
+        ParagraphDirection::Auto => BaseDirection::Auto,
+        ParagraphDirection::Ltr => BaseDirection::Ltr,
+        ParagraphDirection::Rtl => BaseDirection::Rtl,
     };
     let bidi = BidiInfo::new(source, base);
     // Resolve UBA once, independently of font fallback. Never reverse UTF-8
     // bytes or feed display-order text back into the shaper.
     let items: Vec<Vec<Item>> = bidi
-        .paragraphs
+        .paragraphs()
         .iter()
         .map(|p| {
-            let levels = bidi.reordered_levels(p, p.range.clone());
+            let levels = bidi.line_levels(p.range.clone());
             itemize(source, p.range.clone(), &levels)
         })
         .collect();
@@ -147,7 +147,7 @@ fn try_plan(
     source: &str,
     size: f32,
     font: FontId,
-    bidi: &BidiInfo<'_>,
+    bidi: &BidiInfo,
     items: &[Vec<Item>],
 ) -> Option<BidiPlan> {
     // Validate static face identity/budgets even for all-control input. A
@@ -157,69 +157,28 @@ fn try_plan(
     let mut paragraphs = Vec::new();
     let mut all_order = Vec::new();
     let mut glyph_count = 0;
-    for (p, items) in bidi.paragraphs.iter().zip(items) {
+    for (p, items) in bidi.paragraphs().iter().zip(items) {
         let start = clusters.len();
-        let mut levels = Vec::new();
-        let mut runs = Vec::new();
-        for item in items {
-            let cluster_start = clusters.len();
-            let direction = if item.level.is_rtl() {
-                Direction::Rtl
-            } else {
-                Direction::Ltr
-            };
-            if item.script == PlanScript::Invisible {
-                clusters.push(SourceCluster {
-                    bytes: item.bytes.clone(),
-                    direction,
-                    font_id: font,
-                    render_class: system.render_class(font)?,
-                    glyphs: vec![],
-                });
-            } else {
-                let shaped = shape_face(
-                    system,
-                    &source[item.bytes.clone()],
-                    size,
-                    font,
-                    direction,
-                    match item.script {
-                        PlanScript::Arabic => Script::ARABIC,
-                        _ => Script::LATIN,
-                    },
-                )?;
-                for mut cluster in shaped.clusters {
-                    cluster.bytes.start += item.bytes.start;
-                    cluster.bytes.end += item.bytes.start;
-                    glyph_count += cluster.glyphs.len();
-                    if glyph_count > MAX_OUTPUT_GLYPHS {
-                        return None;
-                    }
-                    clusters.push(cluster);
-                }
-            }
-            levels.extend(std::iter::repeat_n(
-                item.level,
-                clusters.len() - cluster_start,
-            ));
-            runs.push(PlannedRun {
-                bytes: item.bytes.clone(),
-                clusters: cluster_start..clusters.len(),
-                level: item.level.number(),
-                script: item.script,
-            });
-        }
+        let (levels, runs) = shape_items(
+            system,
+            source,
+            size,
+            font,
+            items,
+            &mut clusters,
+            &mut glyph_count,
+        )?;
         // L2 operates on indivisible shaped clusters, after L1 reset and
         // script itemization. L3 mark order/attachment stays inside HarfRust's
         // monotone grapheme groups; RTL glyphs already carry L4 mirroring.
-        let visual_order: Vec<_> = BidiInfo::reorder_visual(&levels)
+        let visual_order: Vec<_> = reorder_visual(&levels)
             .into_iter()
             .map(|i| start + i)
             .collect();
         all_order.extend_from_slice(&visual_order);
         paragraphs.push(PlannedParagraph {
             bytes: p.range.clone(),
-            direction: if p.level.is_rtl() {
+            direction: if p.level % 2 == 1 {
                 Direction::Rtl
             } else {
                 Direction::Ltr
@@ -234,7 +193,73 @@ fn try_plan(
     })
 }
 
-fn itemize(source: &str, bytes: Range<usize>, levels: &[Level]) -> Vec<Item> {
+/// Shape itemized runs of one paragraph or line into `clusters` (global byte
+/// ranges). Returns each new cluster's level and the planned runs, whose
+/// `clusters` ranges index `clusters` as passed in.
+pub(super) fn shape_items(
+    system: &CompositeTextSystem,
+    source: &str,
+    size: f32,
+    font: FontId,
+    items: &[Item],
+    clusters: &mut Vec<SourceCluster>,
+    glyph_count: &mut usize,
+) -> Option<(Vec<u8>, Vec<PlannedRun>)> {
+    let mut levels: Vec<u8> = Vec::new();
+    let mut runs = Vec::new();
+    for item in items {
+        let cluster_start = clusters.len();
+        let direction = if item.level % 2 == 1 {
+            Direction::Rtl
+        } else {
+            Direction::Ltr
+        };
+        if item.script == PlanScript::Invisible {
+            clusters.push(SourceCluster {
+                bytes: item.bytes.clone(),
+                direction,
+                font_id: font,
+                render_class: system.render_class(font)?,
+                glyphs: vec![],
+            });
+        } else {
+            let shaped = shape_face(
+                system,
+                &source[item.bytes.clone()],
+                size,
+                font,
+                direction,
+                match item.script {
+                    PlanScript::Arabic => Script::ARABIC,
+                    _ => Script::LATIN,
+                },
+            )?;
+            for mut cluster in shaped.clusters {
+                cluster.bytes.start += item.bytes.start;
+                cluster.bytes.end += item.bytes.start;
+                *glyph_count += cluster.glyphs.len();
+                if *glyph_count > MAX_OUTPUT_GLYPHS {
+                    return None;
+                }
+                clusters.push(cluster);
+            }
+        }
+        levels.extend(std::iter::repeat_n(
+            item.level,
+            clusters.len() - cluster_start,
+        ));
+        runs.push(PlannedRun {
+            bytes: item.bytes.clone(),
+            clusters: cluster_start..clusters.len(),
+            level: item.level,
+            script: item.script,
+        });
+    }
+    Some((levels, runs))
+}
+
+/// `levels` is indexed relative to `bytes.start`.
+pub(super) fn itemize(source: &str, bytes: Range<usize>, levels: &[u8]) -> Vec<Item> {
     let units: Vec<_> = source[bytes.clone()]
         .char_indices()
         .map(|(i, ch)| (bytes.start + i, ch, script(ch)))
@@ -242,11 +267,11 @@ fn itemize(source: &str, bytes: Range<usize>, levels: &[Level]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     let mut start = 0;
     while start < units.len() {
-        let level = levels[units[start].0];
+        let level = levels[units[start].0 - bytes.start];
         let mut end = start + 1;
         if units[start].2 != Some(PlanScript::Invisible) {
             while end < units.len()
-                && levels[units[end].0] == level
+                && levels[units[end].0 - bytes.start] == level
                 && units[end].2 != Some(PlanScript::Invisible)
             {
                 end += 1;
@@ -306,7 +331,7 @@ fn script(ch: char) -> Option<PlanScript> {
     }
 }
 
-fn validate_source(source: &str) -> Result<(), ShapeError> {
+pub(super) fn validate_source(source: &str) -> Result<(), ShapeError> {
     let mut base = None;
     let mut opens = 0;
     let mut arabic_before_control = false;

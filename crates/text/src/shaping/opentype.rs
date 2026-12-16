@@ -24,7 +24,9 @@ mod layout;
 pub use layout::{layout_latin_span, LatinLayout, LatinLayoutError};
 pub mod bidi;
 mod bidi_layout;
+mod bidi_wrap;
 pub use bidi_layout::{layout_bidi_line, BidiLayout, BidiLayoutError};
+pub use bidi_wrap::{plan_wrapped_bidi_text, WrappedBidiPlan, WrappedLine};
 
 /// Hard operational caps, not shaping or wrapping boundaries.
 pub const MAX_SOURCE_BYTES: usize = 4096;
