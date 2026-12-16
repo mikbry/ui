@@ -40,6 +40,8 @@ struct Node {
     press: bool,
     focused: bool,
     live: bool,
+    /// Window activation, distinct from keyboard focus inside the window.
+    active: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +97,7 @@ fn nodes(
                 press: node.actions.contains(&NativeAction::Press),
                 focused: active && node.id == snapshot.focus,
                 live: role == Role::Label && node.source == live,
+                active: active && role == Role::Frame,
             }
         })
         .collect()
