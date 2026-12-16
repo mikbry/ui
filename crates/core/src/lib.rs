@@ -76,9 +76,9 @@ pub mod prelude {
         DirectionProvider, Empty, HoverCard, Image, ImageFit, ImageSource, InputGroup,
         InputGroupAlign, InputOtp, InputOtpKey, Item, ItemGroup, ItemMedia, ItemSize, ItemVariant,
         Kbd, KbdGroup, Label, MenuList, Menubar, MenubarMenu, MenubarSelection, Mikui, Pagination,
-        Progress, RadioGroup, ScrollArea, SegmentedSelect, Select as SelectComponent, Separator,
-        SeparatorOrientation, Skeleton, Slider, Spinner, Table, TableCell, TableRow, Tabs, Text,
-        TextField, Textarea, TextureHandle, Toggle, Tooltip, View,
+        Progress, RadioGroup, ScrollArea, SegmentedSelect, Select as SelectComponent, SelectOption,
+        Separator, SeparatorOrientation, Skeleton, Slider, Spinner, Table, TableCell, TableRow,
+        Tabs, Text, TextField, Textarea, TextureHandle, Toggle, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half

@@ -10,7 +10,7 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 120, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
+    session.resize(100, 132, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
                    "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
                    "Download [", "] 40%", "Project framework", "Input Group",
@@ -40,6 +40,7 @@ def paged_showcase(session):
         session.expect(*wanted, absent=absent)
 
     send(page_down, "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]")
+    send(page_down, "Express", "Europe (disabled)", "Loading...", "Saving changes...")
     send(page_down, "No results", "No projects", absent=("[ New project ]", "[ Import ]"))
     send(page_down, "[ New project ]", "[ Import ]", "Progress", "Processing", "In progress")
     send(b"\r" + down + b" ", "Personal workspace")
@@ -47,8 +48,8 @@ def paged_showcase(session):
     # Slider shares a page with the split actions. Input Group spans
     # the next two pages, so its Send must remain distinct from theirs.
     send(page_down, "[ Send ][ Schedule ]", "Slider", absent=("[Project name]",))
-    # Zoom in shares this page and takes the first focus stop.
-    send(down * 2 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    # Send starts this page and takes the first focus stop.
+    send(b"\r" + down + b" ", "[ Send ][ Schedule ]")
     send(page_down, "Project framework", "Input Group", "https://[Project name].dev", "[ Check ]")
     send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
     send(down + b"\r", "[ Check ]")

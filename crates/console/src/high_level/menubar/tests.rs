@@ -391,3 +391,49 @@ fn clicks_cannot_move_focus_out_of_an_active_edit() {
     assert_eq!(app.app.selected_index(), 0);
     assert!(!screen(&app).contains("> Open"));
 }
+
+#[test]
+fn native_select_cancels_on_menubar_click_and_host_cursor_moves() {
+    use mikui_core::components::Select;
+
+    for transfer in [None, Some(Key::Up), Some(Key::Down)] {
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let record = Rc::clone(&changes);
+        let mut app = Mikui::new()
+            .unwrap()
+            .child(
+                Select::native("Fruit")
+                    .option("Apple")
+                    .option("Plum")
+                    .selected(0)
+                    .on_change(move |i| record.borrow_mut().push(i)),
+            )
+            .child(Menubar::new("Commands").menu(MenubarMenu::new("File").item("Open")))
+            .child(Button::new("After"));
+        app.handle_resize((40, 24));
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(app.handle_native_select_key(key(KeyCode::Enter)));
+        assert!(app.handle_native_select_key(key(KeyCode::Down)));
+        assert!(screen(&app).contains("> Plum"));
+        match transfer {
+            None => {
+                click(&mut app, "File");
+                assert!(screen(&app).contains("> Open"));
+                assert!(press(&mut app, KeyCode::Esc));
+            }
+            Some(ref direction) => app.handle_navigation_key(direction),
+        }
+        let backwards = transfer == Some(Key::Up);
+        assert_eq!(app.app.selected_index(), if backwards { 2 } else { 1 });
+        assert!(!screen(&app).contains("Plum"));
+        app.handle_navigation_key(if backwards { &Key::Down } else { &Key::Tab });
+        if !backwards {
+            app.handle_navigation_key(&Key::Down);
+        }
+        assert_eq!(app.app.selected_index(), 0);
+        assert_eq!(app.selectables[0].label(), "Apple");
+        assert!(app.handle_native_select_key(key(KeyCode::Enter)));
+        assert!(screen(&app).contains("> Apple"));
+        assert!(changes.borrow().is_empty());
+    }
+}

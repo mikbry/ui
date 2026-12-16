@@ -1580,7 +1580,9 @@ impl CanvasApp {
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
-        let armed = self.pointer.on_press(&self.hit_tests, cursor);
+        let armed =
+            self.pointer
+                .on_press_with_tree(&self.hit_tests, cursor, Some(self.core.tree()));
         let now = now_ms();
         let click_count = self.text_field_click_count(armed, cursor, now);
         // #574: a 2nd/3rd press within the double-click interval/radius of
@@ -1813,7 +1815,9 @@ impl CanvasApp {
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
-        let click = self.pointer.on_release(&self.hit_tests, cursor);
+        let (pressed_node, click) =
+            self.pointer
+                .on_release_with_tree(&self.hit_tests, cursor, Some(self.core.tree()));
         // #372/#446: a click on a `TextField` focuses it instead of firing
         // (text fields never carry an action); a click anywhere else — a
         // miss, or a hit on some other node — blurs whichever field was
@@ -1825,7 +1829,7 @@ impl CanvasApp {
         // resolves to the same field `drag_node` would when both are
         // `Some` — see `text_field_click_gesture`'s own doc.
         let focus_target =
-            text_field_release_focus_target(gesture_node.or(drag_node), click.map(|c| c.node));
+            text_field_release_focus_target(gesture_node.or(drag_node), pressed_node);
         self.handle_text_field_focus_click(focus_target);
         // #391: a click's keyboard-focus consequence, independent of the
         // text-editing one above — see `clicked_keyboard_focus`'s own doc

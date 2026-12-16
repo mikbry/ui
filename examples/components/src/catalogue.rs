@@ -94,6 +94,11 @@ static GROUPS: &[Group] = &[
             recipe!("radio-group", "Radio Group", radio_groups),
             recipe!("select", "Select", selects),
             Entry {
+                id: "native-select",
+                label: "Native Select",
+                preview: Preview::Recipe(showcase_common::native_select_examples),
+            },
+            Entry {
                 id: "combobox",
                 label: "Combobox",
                 preview: Preview::Recipe(comboboxes),
@@ -537,12 +542,17 @@ mod tests {
             "item",
             "empty",
             "item",
+            "native-select",
+            "spinner",
+            "native-select",
             "input-group",
             "empty",
             "input-group",
             "typography",
             "input-group",
             "item",
+            "native-select",
+            "button-group",
         ] {
             let &(entry, button) = catalogue
                 .navigation
@@ -572,6 +582,131 @@ mod tests {
             assert!(
                 hit.rect.origin.y >= clip.origin.y && hit.rect.height_end() <= clip.height_end()
             );
+        }
+    }
+
+    #[test]
+    fn empty_focus_ring_follows_tab_after_switching_previews() {
+        use mikui_wgpu::Primitive;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(1280, 720, 1.0);
+        for id in ["native-select", "spinner", "empty"] {
+            catalogue.select(&mut app, find(id).unwrap()).unwrap();
+            assert!(app.update_frame());
+        }
+
+        let core = Rc::clone(app.core().unwrap());
+        let actions = ["New project", "Import"].map(|label| {
+            core.borrow()
+                .tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == label))
+                .unwrap()
+                .id
+        });
+        let hit = |app: &WgpuApp, id| {
+            let entry = app
+                .hit_test_entries()
+                .iter()
+                .find(|h| h.node == id)
+                .unwrap();
+            (entry.rect, entry.action.unwrap())
+        };
+        let check = |app: &WgpuApp, focused| {
+            assert_eq!(app.focused_node(), Some(focused));
+            for id in actions {
+                let (rect, _) = hit(app, id);
+                // The focus stroke surrounds the button's own chrome.
+                let ring = app.scene().primitives.iter().any(|p| {
+                    let Primitive::Quad(quad) = p else {
+                        return false;
+                    };
+                    quad.stroke.as_ref().is_some_and(|s| {
+                        s.width > 0.0 && s.color.a > 0.0 && quad.rect == rect.expand(s.width)
+                    })
+                });
+                assert_eq!(ring, id == focused, "focus ring on {id:?}");
+            }
+        };
+        assert!(app.focus_node(catalogue.preview.unwrap().1));
+        assert!(app.update_frame());
+        for id in actions {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            check(&app, id);
+            let (_, action) = hit(&app, id);
+            assert!(core.borrow().tree().actions().fire(action).is_dirty());
+        }
+        for width in [360, 320] {
+            app.set_surface_size(width, 720, 1.0);
+            assert!(app.update_frame());
+            crate::desktop::reveal_focus_after_resize(&mut app);
+            check(&app, actions[1]);
+        }
+        assert!(app.apply_tab_press(true));
+        assert!(app.update_frame());
+        check(&app, actions[0]);
+    }
+
+    #[test]
+    fn select_callbacks_are_reclaimed_on_failed_and_replaced_previews() {
+        use mikui_core::components::{Component, Select, SelectOption};
+
+        struct Unregistered;
+        impl Component for Unregistered {}
+
+        fn recipe() -> View {
+            View::new().child(
+                Select::native("Fruit")
+                    .item(SelectOption::new("apple", "Apple"))
+                    .item(SelectOption::new("plum", "Plum"))
+                    .on_value_change(|_| {}),
+            )
+        }
+        static VALID: Entry = Entry {
+            id: "valid",
+            label: "Valid",
+            preview: Preview::Recipe(recipe),
+        };
+        // Unknown CSS utilities are tolerated. An unregistered sibling
+        // produces a ClassParseError after the Select has been lowered.
+        static FAILED: Entry = Entry {
+            id: "failed",
+            label: "Failed",
+            preview: Preview::Recipe(|| recipe().child(Unregistered)),
+        };
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let core = Rc::clone(app.core().unwrap());
+        let initial_slots = core.borrow().tree().actions().len();
+        for _ in 0..5 {
+            catalogue.select(&mut app, &VALID).unwrap();
+            let action = {
+                let mut core = core.borrow_mut();
+                let tree = core.tree_mut();
+                let id = tree
+                    .nodes()
+                    .find_map(|node| match &node.kind {
+                        NodeKind::Custom { type_name, .. } if type_name == "select" => {
+                            Some(node.id)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                mikui_core::components::select::select(tree, id, 1).unwrap()
+            };
+            let error = catalogue.select(&mut app, &FAILED).unwrap_err();
+            assert!(error.is::<ClassParseError>());
+            assert!(core.borrow().tree().actions().fire(action).is_dirty());
+            catalogue
+                .select(&mut app, find("progress").unwrap())
+                .unwrap();
+            assert!(!core.borrow().tree().actions().contains(action));
+            // len counts allocated slots, including those available for reuse.
+            assert_eq!(core.borrow().tree().actions().len(), initial_slots + 4);
         }
     }
 
@@ -795,6 +930,23 @@ mod tests {
             assert_eq!(labels, expected);
             app.toggle_theme();
         }
+    }
+
+    #[test]
+    fn native_select_is_a_separate_inputs_preview_with_two_enabled_triggers() {
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = mikui_wgpu::Mikui::from_core(core).unwrap().into_app();
+        let entry = find("native-select").unwrap();
+        assert!(listing().contains("  select\n  native-select\n"));
+        assert!(catalogue.select(&mut app, entry).unwrap());
+        assert!(app.update_frame());
+        let core = app.core().unwrap().borrow();
+        let hits: Vec<_> = app.hit_test_entries().iter().filter(|hit| {
+            matches!(&core.tree().get(hit.node).unwrap().kind, NodeKind::Custom { type_name, props } if type_name == "select" && props["option_meta"].is_array())
+        }).collect();
+        assert_eq!(hits.iter().filter(|h| !h.disabled).count(), 2);
+        assert_eq!(hits[0].rect.size.height, 36.0);
+        assert_eq!(hits[1].rect.size.height, 32.0);
     }
 
     #[test]

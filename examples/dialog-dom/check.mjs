@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkAvatar } from '../web-showcase/check-avatar.mjs';
 import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
+import { checkNativeSelect } from '../web-showcase/check-native-select.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkHoverCard } from '../web-showcase/check-hover-card.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
@@ -24,6 +25,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
   { name: 'avatar', label: 'Avatar', check: checkAvatar },
+  { name: 'native-select', label: 'Native Select', check: checkNativeSelect },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
   { name: 'hover-card', label: 'Hover Card', check: checkHoverCard },
   { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },

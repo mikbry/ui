@@ -24,9 +24,9 @@ def direct_slider(session):
 
 def grouped_slider(session):
     session.expect("GitHub")
-    session.resize(40, 13, "GitHub")
+    session.resize(40, 18, "GitHub")
     pages = int(session.text.split(" [1/")[1].split("]")[0])
-    visited = []
+    visited = [session.text]
     for page in range(2, pages + 1):
         os.write(session.master, b"\x1b[6~")
         session.expect(f"[{page}/{pages}]")

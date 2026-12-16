@@ -21,6 +21,15 @@ use crate::theme::{InputStyle, SelectListStyle};
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 
 use super::label;
+use mikui_core::components::select::Row;
+
+pub(crate) fn trigger_height(props: &serde_json::Value) -> f32 {
+    if props["small"] == true {
+        32.0
+    } else {
+        DEFAULT_TRIGGER_HEIGHT_PX
+    }
+}
 
 /// Default trigger width when no explicit `width` prop is set.
 pub const DEFAULT_WIDTH_PX: f32 = 200.0;
@@ -53,6 +62,42 @@ pub fn select(
     trigger_style: &InputStyle,
     list_style: &SelectListStyle,
 ) -> Vec<Rect> {
+    let rows: Vec<_> = option_labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| Row::Option {
+            index,
+            label,
+            disabled: false,
+        })
+        .collect();
+    paint(
+        scene,
+        trigger_rect,
+        trigger_label,
+        open,
+        &rows,
+        highlighted,
+        selected,
+        trigger_style,
+        list_style,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint(
+    scene: &mut Scene,
+    trigger_rect: Rect,
+    trigger_label: &str,
+    open: bool,
+    option_labels: &[Row<'_>],
+    highlighted: usize,
+    selected: Option<usize>,
+    trigger_style: &InputStyle,
+    list_style: &SelectListStyle,
+    native: bool,
+) -> Vec<Rect> {
     scene.quad(Quad {
         rect: trigger_rect,
         fill: trigger_style.fill,
@@ -62,6 +107,34 @@ pub fn select(
             width: trigger_style.stroke_width,
         }),
     });
+    let mut right = trigger_style.padding.right;
+    if native && trigger_rect.size.width >= 36.0 {
+        right = 36.0;
+        // Two strokes keep the chevron independent of font coverage.
+        let center = trigger_rect.center();
+        for sign in [-1.0, 1.0] {
+            let pivot = Point::new(
+                trigger_rect.origin.x + trigger_rect.size.width - 22.0 + sign * 2.0,
+                center.y,
+            );
+            scene.push_transform(crate::types::NodeTransform {
+                pivot,
+                rotation: -sign * std::f32::consts::FRAC_PI_4,
+                scale: 1.0,
+                opacity: 1.0,
+            });
+            scene.quad(Quad {
+                rect: Rect::new(
+                    Point::new(pivot.x - 3.5, pivot.y - 0.75),
+                    Size::new(7.0, 1.5),
+                ),
+                fill: trigger_style.text_color.multiply_alpha(0.5),
+                corner_radii: CornerRadii::all(0.75),
+                stroke: None,
+            });
+            scene.pop_transform();
+        }
+    }
     let trigger_label_rect = Rect::new(
         Point::new(
             trigger_rect.origin.x + trigger_style.padding.left,
@@ -69,8 +142,7 @@ pub fn select(
                 + (trigger_rect.size.height - trigger_style.text_style.line_height_px) * 0.5,
         ),
         Size::new(
-            (trigger_rect.size.width - trigger_style.padding.left - trigger_style.padding.right)
-                .max(0.0),
+            (trigger_rect.size.width - trigger_style.padding.left - right).max(0.0),
             trigger_style.text_style.line_height_px,
         ),
     );
@@ -110,16 +182,24 @@ pub fn select(
     });
 
     let mut rows = Vec::with_capacity(option_labels.len());
-    for (index, option_text) in option_labels.iter().enumerate() {
+    for (row, item) in option_labels.iter().enumerate() {
+        let (index, option_text, disabled) = match *item {
+            Row::Group(label) => (None, label, true),
+            Row::Option {
+                index,
+                label,
+                disabled,
+            } => (Some(index), label, disabled),
+        };
         let row_rect = Rect::new(
             Point::new(
                 list_rect.origin.x,
-                list_rect.origin.y + DEFAULT_OPTION_ROW_HEIGHT_PX * index as f32,
+                list_rect.origin.y + DEFAULT_OPTION_ROW_HEIGHT_PX * row as f32,
             ),
             Size::new(list_rect.size.width, DEFAULT_OPTION_ROW_HEIGHT_PX),
         );
 
-        if index == highlighted {
+        if !disabled && index == Some(highlighted) {
             scene.quad(Quad {
                 rect: row_rect,
                 fill: list_style.option_highlighted_fill,
@@ -128,19 +208,27 @@ pub fn select(
             });
         }
 
-        let color = if selected == Some(index) {
+        let color = if disabled {
+            list_style
+                .label_idle
+                .multiply_alpha(if index.is_none() { 0.7 } else { 0.45 })
+        } else if selected == index {
             list_style.label_selected
         } else {
             list_style.label_idle
         };
+        let indent = if native && index.is_some() { 12.0 } else { 0.0 };
         let row_label_rect = Rect::new(
             Point::new(
-                row_rect.origin.x + trigger_style.padding.left,
+                row_rect.origin.x + trigger_style.padding.left + indent,
                 row_rect.origin.y
                     + (row_rect.size.height - list_style.label_style.line_height_px) * 0.5,
             ),
             Size::new(
-                (row_rect.size.width - trigger_style.padding.left - trigger_style.padding.right)
+                (row_rect.size.width
+                    - indent
+                    - trigger_style.padding.left
+                    - trigger_style.padding.right)
                     .max(0.0),
                 list_style.label_style.line_height_px,
             ),
@@ -148,7 +236,7 @@ pub fn select(
         label(
             scene,
             row_label_rect,
-            *option_text,
+            option_text,
             TextStyle {
                 align: TextAlign::Start,
                 color,

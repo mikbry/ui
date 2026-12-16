@@ -16,9 +16,11 @@ pub mod item;
 pub mod kbd;
 pub use mikui_core::components::Mikui as CoreMikui;
 mod menubar;
+mod native_select;
 mod progress;
 pub mod slider;
 pub use menubar::{document_menubar, menubar_section};
+pub use native_select::native_select_examples;
 pub mod typography;
 
 use mikui::prelude::*;
@@ -88,6 +90,17 @@ impl ShowcasePreviews for View {
             Some(card) => previews.child(card),
             None => previews,
         };
+        // Keep the Menubar and Data display launchers ahead of the Console inputs.
+        // Web mounts the same recipe in its own form.
+        #[cfg(feature = "console")]
+        let previews = previews.child(
+            Card::new().class("p-6").child(
+                View::new()
+                    .class("flex flex-col gap-4")
+                    .child(Text::new("Native Select").variant(TextVariant::Heading2))
+                    .child(native_select_examples()),
+            ),
+        );
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews.child(Card::new().class("p-6").child(spinner_preview()));
         previews
@@ -844,9 +857,20 @@ mod tests {
             return;
         }
 
-        let [menubar, spinner, direction, conversation] = group.children[..] else {
+        let [menubar, ref between @ .., spinner, direction, conversation] = group.children[..]
+        else {
             panic!("expected Menubar, Spinner, Direction and Conversation");
         };
+        // Web mounts Native Select separately in its own form.
+        assert_eq!(between.len(), usize::from(cfg!(feature = "console")));
+        if let [native_select] = between[..] {
+            let card = tree.get(native_select).unwrap();
+            let column = tree.get(card.children[0]).unwrap();
+            let NodeKind::Text(heading) = &tree.get(column.children[0]).unwrap().kind else {
+                panic!("expected a preview heading");
+            };
+            assert_eq!(heading.content.as_str(), "Native Select");
+        }
         let feedback = tree.get(spinner).unwrap();
         let statuses = tree.get(feedback.children[0]).unwrap();
         let names: Vec<_> = statuses

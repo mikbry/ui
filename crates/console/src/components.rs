@@ -426,17 +426,8 @@ pub struct ConsoleTabs {
     pub scroll_area: Option<NodeId>,
 }
 
-/// Console-side projection of a `"select"` `NodeKind::Custom` node
-/// (#581). Unlike `mikui-wgpu`/`mikui-web`, which give `Select` a real
-/// disclosure list (an in-flow expanding list / a native `<select>`
-/// respectively), this backend has no mouse and no floating popover to
-/// open — so, like [`ConsoleRadioGroup`]/[`ConsoleSegmentedSelect`]
-/// above, it renders as a single cycling row: Left/Right calls
-/// `mikui_core::components::select::select_next`/`select_previous`
-/// directly, which always commits immediately and never opens a list at
-/// all (see that function's own doc). This struct therefore carries no
-/// `open`/`highlighted` field — this backend never sets either to
-/// anything but their already-closed defaults.
+/// Select keeps one cursor position. Left/Right cycle immediately.
+/// Native Select can also expand grouped rows from the shared tree state.
 #[derive(Clone, Debug)]
 pub struct ConsoleSelect {
     pub node: NodeId,
@@ -2107,22 +2098,53 @@ fn walk_children(
                 }
             }
             NodeKind::Custom { type_name, props } if type_name == "select" => {
+                use mikui_core::components::select::{self, Row};
+                let native = props["option_meta"].is_array();
+                if native && props["disabled"] == true {
+                    layout.push(Line::Muted(format!(
+                        "  {} (disabled)",
+                        select::trigger_label(props)
+                    )));
+                    continue;
+                }
                 let index = selectables.len();
+                let mut options: Vec<String> =
+                    serde_json::from_value(props["options"].clone()).unwrap_or_default();
+                let selected = select::selected_index(props).unwrap_or_else(|| {
+                    // The prompt is display-only, outside the real option indices.
+                    options.push(select::trigger_label(props).to_owned());
+                    options.len() - 1
+                });
                 selectables.push(Selectable::Select(ConsoleSelect {
                     node: *child_id,
-                    options: props
-                        .get("options")
-                        .and_then(|v| serde_json::from_value(v.clone()).ok())
-                        .unwrap_or_default(),
-                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
-                    disabled: props
-                        .get("disabled")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
+                    options,
+                    selected,
+                    disabled: props["disabled"] == true,
                     dimmed: opacity < 1.0,
                     scroll_area: area_id,
                 }));
                 layout.push(Line::Select(index));
+                if native && props["open"] == true {
+                    for row in select::rows(props) {
+                        layout.push(match row {
+                            Row::Group(label) => Line::Heading(format!("  {label}")),
+                            Row::Option {
+                                disabled: true,
+                                label,
+                                ..
+                            } => Line::Muted(format!("    {label} (disabled)")),
+                            Row::Option { index, label, .. } => {
+                                let cursor = if props["highlighted"] == index {
+                                    ">"
+                                } else {
+                                    " "
+                                };
+                                let mark = if index == selected { " *" } else { "" };
+                                Line::Body(format!("  {cursor} {label}{mark}"))
+                            }
+                        });
+                    }
+                }
             }
             NodeKind::Custom { type_name, props } if type_name == "textarea" => {
                 let index = selectables.len();
