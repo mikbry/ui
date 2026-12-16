@@ -376,7 +376,7 @@ fn an_expired_toast_retry_is_consumed_and_a_redraw_request_is_honored() {
 #[test]
 fn the_enabled_f6_theme_toggle_works_on_the_owned_keyboard_path() {
     let mut app = WgpuApp::with_app_tree(Mikui::new(), WgpuRendererRegistry::with_defaults());
-    let light = app.theme().clone();
+    let light = *app.theme();
     app.appkit_key(KeyCode::F6.into(), true, false, false);
     assert_eq!(*app.theme(), light, "F6 does nothing until enabled");
     app.set_theme_toggle_enabled(true);
