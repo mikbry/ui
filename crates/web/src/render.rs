@@ -346,7 +346,7 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
     for i in 0..addons.length() {
         let Some(addon) = addons.get(i) else { continue };
         let addon = addon.dyn_into::<Element>()?;
-        let inline = addon.parent_element().as_ref() != Some(group);
+        let inline = addon.closest(".input-group-row")?.is_some();
         let before = addon.compare_document_position(&editor)
             & web_sys::Node::DOCUMENT_POSITION_FOLLOWING
             != 0;
@@ -3864,6 +3864,19 @@ fn render_textarea(
         format!("textarea {}", node.class.raw())
     };
     textarea.set_class_name(&class);
+    // An `h-*` class is an explicit height; the grouped recipe's intrinsic
+    // minimum must not floor it (see `.input-group-row > textarea`).
+    if let Some(height) = mikui_layout::explicit_height_px(&node.resolved) {
+        textarea.set_attribute("data-explicit-height", "")?;
+        textarea
+            .style()
+            .set_property("--textarea-height", &format!("{height}px"))?;
+    } else {
+        // The configured rows set an intrinsic minimum that always shows
+        // every row, under the same 4rem floor.
+        textarea.set_attribute("data-rows", "")?;
+        textarea.style().set_property("--rows", &rows.to_string())?;
+    }
 
     if !disabled {
         let node_idx = id.index();

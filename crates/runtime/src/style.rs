@@ -601,7 +601,15 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
     // Tier 2 — documented no-op tokens. Recognised so the parser does not
     // drop them as unknown; renderers (notably web) may still emit them as
     // raw CSS classes via `StyleClass::raw`.
-    if matches!(token, "transition-colors" | "input-group") {
+    if matches!(
+        token,
+        "transition-colors"
+            | "input-group"
+            | "input-group-row"
+            | "input-group-start"
+            | "input-group-end"
+            | "input-group-disabled"
+    ) {
         out.tier2_count += 1;
         return;
     }

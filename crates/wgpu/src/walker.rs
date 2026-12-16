@@ -144,6 +144,7 @@ use crate::types::{
 
 mod button_group;
 pub mod frames;
+pub(crate) mod input_group;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub(crate) mod menubar;
 
@@ -3233,6 +3234,9 @@ fn walk_node_dispatch(
             rect.unwrap_or_else(fallback_rect),
             layouts,
             button_group::Edges::for_button(tree, node, layout.geometry),
+            node.parent
+                .and_then(|p| layout.geometry.get(p))
+                .map(layout_rect_to_wgpu),
         ),
         NodeKind::TextField(f) => {
             // #351: a focused field's caret visibility is the host's own
@@ -3428,6 +3432,7 @@ fn render_view(
     let style = &node.resolved;
 
     conversation::container(ctx, node, layout, rect);
+    let group = mikui_core::components::input_group::is_group(node);
 
     // `bg-card` (today the only class that sets `ResolvedStyle::background`)
     // paints a themed quad behind the container's children — previously
@@ -3476,6 +3481,12 @@ fn render_view(
     ctx.current_background =
         view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space);
 
+    if group {
+        if let Some(background) = input_group::chrome(ctx, node, rect) {
+            ctx.current_background = background;
+        }
+    }
+
     // Paint the focused segment last so adjacent fills cannot cover its
     // ring. Focus traversal still follows the tree. Cache the whole group,
     // since sibling changes affect a child's chrome without revising it.
@@ -3499,7 +3510,7 @@ fn render_view(
         layout,
         rect.origin.x,
         layouts,
-        if grouped { None } else { cache },
+        if grouped || group { None } else { cache },
         stats,
     )?;
 
@@ -4561,9 +4572,22 @@ fn render_text(
     let font_size = text_font_size_px(text.variant, style);
     let line_height = leading_none_line_height_px(font_size, style);
 
+    let group = mikui_core::components::input_group::slot_parent(ctx.tree, node);
+    let line_height = if group.is_some() { 20.0 } else { line_height };
     let body_style = ctx.theme.body_style();
     let color = resolve_text_color(style, ctx.theme, ctx.current_foreground);
 
+    let color = if group.is_some_and(|(group, _)| {
+        group
+            .class
+            .raw()
+            .split_whitespace()
+            .any(|c| c == "input-group-disabled")
+    }) {
+        color.multiply_alpha(DISABLED_ALPHA_FACTOR)
+    } else {
+        color
+    };
     let color = conversation::text(ctx, node, rect, color);
     let slot = node.class.conversation();
     if slot.is_some() {
@@ -4824,6 +4848,16 @@ pub(crate) fn resolve_button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
 ) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
+    button_colors(theme, variant, size, input, false)
+}
+
+fn button_colors(
+    theme: &WgpuTheme,
+    variant: ThemeButtonVariant,
+    size: ButtonSize,
+    input: ButtonColorInput<'_>,
+    grouped: bool,
+) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
     // frame actually composites against, not a hardcoded
     // `BlendSpace::Linear`/`tokens.card_fill` guess — `ButtonVariant::
@@ -4832,8 +4866,22 @@ pub(crate) fn resolve_button_colors(
     // own doc comment), the same reason this function already threads
     // `input.blend_space`/`input.backdrop` through `disabled_dim`/
     // `composite_over` below rather than assuming one.
-    let style =
+    let mut style =
         theme.button_style_for_blend_space(variant, size, input.blend_space, input.backdrop);
+    if grouped {
+        style.corner_radius = (theme.tokens.spacing.radius_relaxed - 5.0).max(0.0);
+        style.label_style.font_size_px = 14.0;
+        style.label_style.line_height_px = 20.0;
+        if variant == ThemeButtonVariant::Ghost {
+            style.idle_fill = Color::TRANSPARENT;
+            style.idle_label = theme.tokens.muted_foreground;
+            style.active_fill = theme
+                .tokens
+                .accent
+                .multiply_alpha(1.0 - 0.5 * theme.tokens.input_idle_fill_opacity);
+            style.active_label = theme.tokens.accent_foreground;
+        }
+    }
 
     // #245: a disabled button dims fill/stroke/label by the exact same
     // sRGB-correct `disabled_dim` helper `components::button::button_with`
@@ -4967,11 +5015,23 @@ fn render_button(
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     edges: button_group::Edges,
+    parent_rect: Option<Rect>,
 ) {
+    let grouped = mikui_core::components::input_group::slot_parent(ctx.tree, node).is_some();
+    // A grouped action squeezed to no width has nothing to paint or hit. Text
+    // treats a zero width as unlimited, so the label would otherwise spill
+    // over whatever sits beside the group.
+    if grouped && rect.size.width < 1.0 {
+        layouts.push(NodeLayout {
+            node: node.id,
+            rect,
+        });
+        return;
+    }
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
     let (style, fill, stroke_color, label_color, base_fill, base_stroke, base_label) =
-        resolve_button_colors(
+        button_colors(
             theme,
             variant,
             ButtonSize::Default,
@@ -4984,6 +5044,7 @@ fn render_button(
                 backdrop: ctx.current_background,
                 blend_space: ctx.blend_space,
             },
+            grouped,
         );
 
     // #533: a disabled button on a pipeline with layer support paints its *enabled*-look
@@ -5185,11 +5246,21 @@ fn render_button(
     if use_label_layer {
         ctx.scene.push_layer(rect.union(label_rect));
     }
+    // A grouped action's label never paints beyond the action's own width.
+    if grouped {
+        ctx.scene.push_clip(Rect::new(
+            Point::new(rect.origin.x, label_rect.origin.y),
+            Size::new(rect.size.width, label_rect.size.height),
+        ));
+    }
     ctx.scene.text(Text {
         rect: label_rect,
         content: button.label.clone(),
         style: label_style,
     });
+    if grouped {
+        ctx.scene.pop_clip();
+    }
     if use_layer || use_label_layer {
         ctx.scene.pop_layer();
     }
@@ -5226,8 +5297,29 @@ fn render_button(
         value_rect: None,
     });
     if !button.disabled {
-        let hit_rect = rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
-        let hit_rect = edges.constrain(rect, hit_rect);
+        let hit_rect = if grouped {
+            // Grow only to the 36px editor row height, vertically. Sideways
+            // growth would take hits from the editor and add-ons next to it.
+            // Never past the row itself: a shorter row (a `h-8` textarea) sits
+            // flush against its neighbour, and the strip would win the tap.
+            let extra = ((INPUT_GROUP_ROW_HEIGHT_PX - rect.size.height) * 0.5).max(0.0);
+            let (mut top, mut bottom) = (rect.origin.y - extra, rect.height_end() + extra);
+            if let Some(row) = parent_rect {
+                top = top.max(row.origin.y);
+                bottom = bottom.min(row.height_end());
+            }
+            Rect::new(
+                Point::new(rect.origin.x, top.min(rect.origin.y)),
+                Size::new(
+                    rect.size.width,
+                    bottom.max(rect.height_end()) - top.min(rect.origin.y),
+                ),
+            )
+        } else {
+            let hit_rect =
+                rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
+            edges.constrain(rect, hit_rect)
+        };
         for padding in touch_target_padding_strips(rect, hit_rect)
             .into_iter()
             .flatten()
@@ -5476,7 +5568,8 @@ fn render_text_field(
         ctx.scene
             .push_layer_with_opacity(rect, DISABLED_ALPHA_FACTOR);
     }
-    let paint_style = if use_layer { base_style } else { style };
+    let paint_style =
+        input_group::editor_style(tree, node, if use_layer { base_style } else { style });
 
     let committed;
     let (state, show_caret) = if let Some(preedit) = preedit.filter(|_| focused) {
@@ -5488,6 +5581,12 @@ fn render_text_field(
         // Committed text keeps its caret steady under reduced motion.
         (&committed, focused && (reduced_motion || ctx.caret_visible))
     };
+    // A grouped editor squeezed narrow keeps its text inside its own box;
+    // otherwise the placeholder runs over the add-ons beside it.
+    let grouped = mikui_core::components::input_group::slot_parent(tree, node).is_some();
+    if grouped {
+        ctx.scene.push_clip(rect);
+    }
     let text_rect = crate::components::text_field_editable(
         ctx.scene,
         rect,
@@ -5515,22 +5614,13 @@ fn render_text_field(
     // already uses for its own ring via `FOCUS_RING_HALO_ALPHA`. Further
     // scaled by `focus_ring_fade_delta` so the halo fades in (#457).
     // The border switches immediately, matching the pinned Input (#461).
-    if focused {
-        let (ring_color, ring_alpha) = if field.invalid {
-            (
-                theme.tokens.destructive,
-                theme.tokens.input_invalid_focus_ring_alpha,
-            )
-        } else {
-            (theme.tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
-        };
-        emit_focus_ring(
-            ctx.scene,
+    if focused && mikui_core::components::input_group::slot_parent(tree, node).is_none() {
+        input_group::editor_ring(
+            ctx,
             rect,
             style.corner_radius,
-            ring_color
-                .multiply_alpha(ring_alpha)
-                .multiply_alpha(focus_ring_fade_delta),
+            field.invalid,
+            focus_ring_fade_delta,
         );
     }
 
@@ -5538,7 +5628,7 @@ fn render_text_field(
     // model has no notion of one) — painted separately, only while the
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
-    if state.text().is_empty() && !field.placeholder.is_empty() {
+    if state.text().is_empty() && !field.placeholder.is_empty() && text_rect.size.width >= 1.0 {
         let (muted, base_muted) = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
@@ -5550,6 +5640,9 @@ fn render_text_field(
             content: field.placeholder.clone(),
             style: placeholder_style,
         });
+    }
+    if grouped {
+        ctx.scene.pop_clip();
     }
     if use_layer {
         ctx.scene.pop_layer();
@@ -5564,7 +5657,7 @@ fn render_text_field(
         // disabled/action-less `Button` hit already produces.
         action: None,
         disabled: field.disabled,
-        corner_radii: CornerRadii::all(style.corner_radius),
+        corner_radii: CornerRadii::all(paint_style.corner_radius),
         clip_rect: None,
         rounded_clip: None,
         value_rect: None,
@@ -5656,6 +5749,10 @@ fn pack_node_id(id: mikui_runtime::NodeId) -> u64 {
 /// rejection at that line doesn't propagate to an overall miss — the
 /// strip still claims the point.
 const PADDING_STRIP_INSET_PX: f32 = 0.01;
+
+/// Height of an Input Group editor row, the vertical limit for a grouped
+/// action's expanded hit target.
+const INPUT_GROUP_ROW_HEIGHT_PX: f32 = 36.0;
 
 /// Decompose the ring between `rect` (the painted silhouette) and
 /// `hit_rect` (`rect` widened to the touch-target floor) into up to four
@@ -8402,6 +8499,333 @@ mod tests {
             (layout_center_y - bounds_center_y).abs() < 1e-4,
             "the widened hit-entry union must stay centered on the painted button"
         );
+    }
+
+    /// A grouped action keeps vertical touch-target growth up to the 36px
+    /// editor row, but never grows sideways into the editor or add-ons.
+    #[test]
+    fn grouped_action_grows_its_hit_target_vertically_only() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::InlineEnd, TextField};
+        let core = CoreMikui::new().child(
+            InputGroup::new(TextField::new("").placeholder("Name"))
+                .addon(InlineEnd, ".dev")
+                .action(
+                    InlineEnd,
+                    Button::new("Go")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|| {}),
+                ),
+        );
+        let out = walk(&core);
+        let button = out
+            .layouts
+            .iter()
+            .find(|l| {
+                matches!(
+                    core.tree().get(l.node).map(|n| &n.kind),
+                    Some(mikui_runtime::NodeKind::Button(_))
+                )
+            })
+            .expect("grouped button laid out");
+        let bounds = hit_bounds_for(&out.hit_tests, button.node);
+        assert_eq!(button.rect.size.height, 24.0);
+        assert!(bounds.size.height >= 36.0 - 0.1, "row-high target");
+        assert!((bounds.origin.x - button.rect.origin.x).abs() < 1e-3);
+        assert!((bounds.size.width - button.rect.size.width).abs() < 1e-3);
+    }
+
+    /// The row-high action target must never reach into the next group: with
+    /// a short (`h-8`) textarea row the strip is clipped to the row, and the
+    /// real hit winner above the row is the neighbour, in both directions.
+    #[test]
+    fn grouped_action_hit_winner_stays_inside_its_row_in_both_directions() {
+        use mikui_core::components::{
+            InputGroup, InputGroupAlign::InlineEnd, TextField, Textarea, View,
+        };
+        use mikui_core::layout::Direction;
+        for rtl in [false, true] {
+            let mut root = View::new().class("flex flex-col");
+            if rtl {
+                root = root.direction(Direction::Rtl);
+            }
+            let core = CoreMikui::new().child(
+                root.child(InputGroup::new(TextField::new("").placeholder("above")))
+                    .child(
+                        InputGroup::textarea(Textarea::new("").class("h-8")).action(
+                            InlineEnd,
+                            Button::new("Go")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|| {}),
+                        ),
+                    ),
+            );
+            let out = walk(&core);
+            let tree = core.tree();
+            let button = out
+                .layouts
+                .iter()
+                .find(|l| {
+                    matches!(
+                        tree.get(l.node).map(|n| &n.kind),
+                        Some(mikui_runtime::NodeKind::Button(_))
+                    )
+                })
+                .expect("button laid out");
+            let row_id = tree.get(button.node).and_then(|n| n.parent).unwrap();
+            let row = out.layouts.iter().find(|l| l.node == row_id).unwrap().rect;
+            let x = button.rect.origin.x + button.rect.size.width / 2.0;
+            let winner = |y: f32| {
+                crate::pointer::hit_entry(&out.hit_tests, Point::new(x, y)).map(|h| h.node)
+            };
+            assert_eq!(winner(button.rect.origin.y + 1.0), Some(button.node));
+            // Inside the row, above the painted button: still the action.
+            let inside = (row.origin.y + button.rect.origin.y) / 2.0 + 0.5;
+            if button.rect.origin.y - row.origin.y > 1.0 {
+                assert_eq!(winner(inside), Some(button.node), "rtl={rtl}");
+            }
+            // Inside the neighbouring editor, just above the row, the real
+            // winner is that editor, not the action.
+            let above_editor = out
+                .layouts
+                .iter()
+                .find(|l| {
+                    matches!(
+                        tree.get(l.node).map(|n| &n.kind),
+                        Some(mikui_runtime::NodeKind::TextField(_))
+                    )
+                })
+                .expect("neighbouring group editor")
+                .node;
+            assert_eq!(
+                winner(row.origin.y - 2.5),
+                Some(above_editor),
+                "rtl={rtl}: a tap inside the neighbouring editor goes to that editor"
+            );
+            // Above the row (the neighbour's bottom border/editor): never it.
+            for dy in [0.5, 1.5, 2.5] {
+                assert_ne!(
+                    winner(row.origin.y - dy),
+                    Some(button.node),
+                    "rtl={rtl}: tap {dy}px above the row must not hit the action"
+                );
+            }
+            assert!(
+                hit_bounds_for(&out.hit_tests, button.node).origin.y >= row.origin.y - 1e-3,
+                "rtl={rtl}: target clipped to the row"
+            );
+        }
+    }
+
+    /// A block action squeezed to no width paints nothing and takes no hits;
+    /// a narrow one clips its label to its own box (Text treats a zero width
+    /// as unlimited, so an unclipped label spilled over its neighbours).
+    #[test]
+    fn grouped_action_label_never_paints_outside_its_box() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::BlockEnd, Textarea};
+        let label = "An action label that is much longer than its box";
+        let build = |class: &str| {
+            CoreMikui::new().child(
+                InputGroup::textarea(Textarea::new("")).class(class).action(
+                    BlockEnd,
+                    Button::new(label)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|| {}),
+                ),
+            )
+        };
+        let button_of = |core: &CoreMikui, out: &WalkOutput| {
+            *out.layouts
+                .iter()
+                .find(|l| {
+                    matches!(
+                        core.tree().get(l.node).map(|n| &n.kind),
+                        Some(mikui_runtime::NodeKind::Button(_))
+                    )
+                })
+                .expect("button laid out")
+        };
+        // 24px group: less than the row's two 13px insets.
+        let core = build("w-6");
+        let out = walk(&core);
+        let button = button_of(&core, &out);
+        assert!(button.rect.size.width < 1.0, "{:?}", button.rect);
+        assert!(
+            !text_primitives(&out.scene)
+                .iter()
+                .any(|t| t.content == label),
+            "an empty action slot paints no label"
+        );
+        assert!(
+            !out.hit_tests.iter().any(|h| h.node == button.node),
+            "and takes no hits"
+        );
+        // 160px group: the label is clipped to the action's own width.
+        let core = build("w-40");
+        let out = walk(&core);
+        let button = button_of(&core, &out);
+        let at = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Text(t) if t.content == label))
+            .expect("label painted");
+        let clip = out.scene.primitives[..at]
+            .iter()
+            .rev()
+            .find_map(|p| match p {
+                Primitive::PushClip(r) => Some(*r),
+                _ => None,
+            })
+            .expect("label is inside a clip");
+        assert!(clip.origin.x >= button.rect.origin.x - 1e-3);
+        assert!(clip.width_end() <= button.rect.width_end() + 1e-3);
+    }
+
+    /// Rendered rows, not just the outer box: every configured row, and the
+    /// first line of a short explicit editor, must sit fully inside the
+    /// painted text viewport at both responsive line heights.
+    #[test]
+    fn grouped_textarea_text_viewport_shows_its_rows_and_a_short_editor_line() {
+        use mikui_core::components::{InputGroup, Textarea};
+        for (viewport, leading) in [(1280.0, 20.0), (390.0, 24.0)] {
+            for (class, value, lines, outer) in [
+                (
+                    "",
+                    "first\nsecond\nthird",
+                    3usize,
+                    Some(3.0 * leading + 24.0),
+                ),
+                ("h-8", "only line", 1, Some(32.0)),
+            ] {
+                let mut core = CoreMikui::new().child(InputGroup::textarea(
+                    Textarea::new(value).rows(3).class(class),
+                ));
+                let editor = core
+                    .tree()
+                    .nodes()
+                    .find(|n| matches!(&n.kind, mikui_runtime::NodeKind::Custom { .. }))
+                    .map(|n| n.id)
+                    .expect("textarea node");
+                core.tree_mut().focus_text_field(editor);
+                let out = walk_with_viewport(&core, Size::new(viewport, 800.0));
+                let area = out
+                    .layouts
+                    .iter()
+                    .find(|l| {
+                        matches!(
+                            core.tree().get(l.node).map(|n| &n.kind),
+                            Some(mikui_runtime::NodeKind::Custom { .. })
+                        )
+                    })
+                    .expect("textarea laid out")
+                    .rect;
+                assert_eq!(Some(area.size.height), outer, "{class} @{viewport}");
+                for (n, line) in value.split('\n').enumerate() {
+                    let at = out
+                        .scene
+                        .primitives
+                        .iter()
+                        .position(|p| matches!(p, Primitive::Text(t) if t.content == line))
+                        .unwrap_or_else(|| panic!("line {n} painted: {line}"));
+                    let Primitive::Text(text) = &out.scene.primitives[at] else {
+                        unreachable!()
+                    };
+                    let clip = out.scene.primitives[..at]
+                        .iter()
+                        .rev()
+                        .find_map(|p| match p {
+                            Primitive::PushClip(r) => Some(*r),
+                            _ => None,
+                        })
+                        .expect("line is inside the text viewport clip");
+                    assert!(
+                        clip.size.height >= lines as f32 * leading - 1e-3,
+                        "{class} @{viewport}: viewport {clip:?} shows {lines} rows"
+                    );
+                    assert!(
+                        text.rect.origin.y >= clip.origin.y - 1e-3
+                            && text.rect.height_end() <= clip.height_end() + 1e-3,
+                        "{class} @{viewport}: line {n} {:?} inside {clip:?}",
+                        text.rect
+                    );
+                    assert!(clip.height_end() <= area.height_end() + 1e-3);
+                }
+                // The focused caret is a painted bar and sits inside the same
+                // viewport, on the first line.
+                let caret_at = out
+                    .scene
+                    .primitives
+                    .iter()
+                    .position(|p| matches!(p, Primitive::Quad(q) if (q.rect.size.width - 1.5).abs() < 1e-3))
+                    .unwrap_or_else(|| panic!("{class} @{viewport}: caret painted"));
+                let Primitive::Quad(caret) = &out.scene.primitives[caret_at] else {
+                    unreachable!()
+                };
+                let caret_clip = out.scene.primitives[..caret_at]
+                    .iter()
+                    .rev()
+                    .find_map(|p| match p {
+                        Primitive::PushClip(r) => Some(*r),
+                        _ => None,
+                    })
+                    .expect("caret is inside the text viewport clip");
+                assert!(
+                    caret.rect.origin.y >= caret_clip.origin.y - 1e-3
+                        && caret.rect.height_end() <= caret_clip.height_end() + 1e-3,
+                    "{class} @{viewport}: caret {:?} inside {caret_clip:?}",
+                    caret.rect
+                );
+            }
+        }
+    }
+
+    /// In a narrow group the editor can shrink to a few pixels. Its
+    /// placeholder must stay inside the editor's own box instead of running
+    /// over the add-on and action beside it.
+    #[test]
+    fn grouped_editor_placeholder_is_clipped_to_the_editor_box() {
+        use mikui_core::components::{InputGroup, InputGroupAlign::InlineEnd, TextField};
+        let core = CoreMikui::new().child(
+            InputGroup::new(TextField::new("").placeholder("Project name"))
+                .class("w-28")
+                .addon(InlineEnd, ".dev")
+                .action(
+                    InlineEnd,
+                    Button::new("Check")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|| {}),
+                ),
+        );
+        let out = walk(&core);
+        let editor = out
+            .layouts
+            .iter()
+            .find(|l| {
+                matches!(
+                    core.tree().get(l.node).map(|n| &n.kind),
+                    Some(mikui_runtime::NodeKind::TextField(_))
+                )
+            })
+            .expect("editor laid out")
+            .rect;
+        assert!(editor.size.width < 40.0, "squeezed: {editor:?}");
+        let ink = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Text(t) if t.content == "Project name"));
+        if let Some(at) = ink {
+            let clip = out.scene.primitives[..at]
+                .iter()
+                .rev()
+                .find_map(|p| match p {
+                    Primitive::PushClip(r) => Some(*r),
+                    _ => None,
+                })
+                .expect("placeholder is inside a clip");
+            assert!(clip.origin.x >= editor.origin.x - 1e-3);
+            assert!(clip.width_end() <= editor.width_end() + 1e-3);
+        }
     }
 
     /// #270: `NodeKind::Card` paints the same themed chrome
