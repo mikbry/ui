@@ -124,7 +124,7 @@ impl<W: Write> RetainedPresenter<W> {
             rows: rows
                 .iter()
                 .take(usize::from(size.1))
-                .map(|row| visible_spans(row, size.0 - 1))
+                .map(|row| visible_spans(row, size.0.saturating_sub(super::RESERVED_COLUMNS)))
                 .collect(),
         };
         // Take before I/O: even a partially written command or failed flush

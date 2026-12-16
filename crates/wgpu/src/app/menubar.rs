@@ -1,18 +1,20 @@
 use std::collections::HashMap;
 
+use crate::platform::ElementState;
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::menubar;
 use mikui_core::headless::{Menubar, MenubarFocus, MenubarKeyResult, MenubarSelection};
 use mikui_core::input::Key;
 use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use serde_json::Value;
-use winit::event::{ElementState, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+#[cfg(winit_shell)]
+use winit::event::WindowEvent;
 
 use super::WgpuApp;
 use crate::pointer::hit_entry;
 use crate::types::{rect_contains, Point, Rect, Scene};
-use crate::walker::{menubar as paint, HitTestEntry};
+use crate::walker::{menubar as paint, trigger_visible, HitTestEntry};
 
 /// One roving focus per retained bar. Popup geometry belongs to the last
 /// completed frame and is never stored in the portable tree.
@@ -45,29 +47,7 @@ pub(crate) struct Menubars {
     overlays: OverlayStack,
     popup: Option<paint::Popup>,
     press: Option<Press>,
-    escape_held: bool,
-}
-
-pub(super) fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
-    if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
-        return false;
-    }
-    // A rectangular intersection can still be entirely outside a
-    // rounded scroll mask. Test its nearest point to each clip center.
-    if let Some(clips) = &hit.rounded_clip {
-        for &(clip, radii) in clips.iter() {
-            let nearest = Point::new(
-                clip.center().x.clamp(visible.origin.x, visible.width_end()),
-                clip.center()
-                    .y
-                    .clamp(visible.origin.y, visible.height_end()),
-            );
-            if !crate::types::rect_contains_rounded(clip, radii, nearest) {
-                return false;
-            }
-        }
-    }
-    true
+    pub(super) escape_held: bool,
 }
 
 impl Menubars {
@@ -377,6 +357,7 @@ impl WgpuApp {
         changed
     }
 
+    #[cfg(winit_shell)]
     /// Handle popup keys and Escape before ordinary window shortcuts.
     /// Focus loss also has to reach the other retained input owners.
     pub(super) fn route_menubar_event(&mut self, event: &WindowEvent) -> bool {
@@ -550,8 +531,9 @@ impl WgpuApp {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub(super) mod accessibility;
 
 #[cfg(test)]
+#[cfg(winit_shell)]
 mod tests;

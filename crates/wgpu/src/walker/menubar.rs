@@ -210,7 +210,7 @@ impl Popup {
         rect_contains_rounded(self.rect, self.radii, point)
     }
 
-    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub(crate) fn row_rect(&self, row: usize) -> Rect {
         let mut rect = self.rows;
         rect.origin.y += row as f32 * self.row_height;

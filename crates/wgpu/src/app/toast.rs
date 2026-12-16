@@ -3,10 +3,12 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::platform::{DeviceId, ElementState, MouseButton, Touch, TouchPhase};
 use mikui_core::components::{alert_dialog, ToastViewport};
 use mikui_core::headless::toast::{ToastId, ToastVariant};
 use mikui_runtime::{AppTree, NodeId};
-use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
+#[cfg(winit_shell)]
+use winit::event::WindowEvent;
 
 use super::{LeftPress, WgpuApp};
 use crate::toast::{ToastPress, WgpuToastAction, WgpuToastStack};
@@ -317,6 +319,7 @@ impl WgpuApp {
         true
     }
 
+    #[cfg(winit_shell)]
     pub(super) fn route_toast(&mut self, event: &WindowEvent) -> bool {
         if self.toasts.presented.is_empty()
             && self.toasts.press.is_none()
@@ -325,19 +328,42 @@ impl WgpuApp {
             return false;
         }
         match event {
-            WindowEvent::Touch(touch) => return self.route_toast_touch(touch),
+            WindowEvent::Touch(touch) => self.route_toast_touch(touch),
             WindowEvent::CursorLeft { .. } => {
                 self.toasts.cancel_mouse();
-                return false;
+                false
             }
             WindowEvent::Focused(false)
             | WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. } => {
                 self.toasts.cancel();
-                return false;
+                false
             }
-            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {}
-            _ => return false,
+            WindowEvent::MouseInput {
+                device_id,
+                button,
+                state,
+            } => {
+                self.route_toast_mouse(*device_id, (*button == MouseButton::Left).then_some(*state))
+            }
+            WindowEvent::MouseWheel { .. } => self.route_toast_mouse(DeviceId::dummy(), None),
+            _ => false,
+        }
+    }
+
+    /// Mouse input for the Toast layer, shared by the winit and AppKit
+    /// shells. `left` is the primary button's new state; `None` is any other
+    /// button or a wheel turn, which only a Toast under the cursor swallows.
+    pub(super) fn route_toast_mouse(
+        &mut self,
+        device_id: DeviceId,
+        left: Option<ElementState>,
+    ) -> bool {
+        if self.toasts.presented.is_empty()
+            && self.toasts.press.is_none()
+            && self.toasts.touches.is_empty()
+        {
+            return false;
         }
         // An existing drag owns movement and release, even if a row appears.
         if self.resizable_input.press.is_some()
@@ -352,25 +378,20 @@ impl WgpuApp {
         if self.update_frame() {
             self.request_redraw();
         }
-        let WindowEvent::MouseInput {
-            device_id,
-            button: MouseButton::Left,
-            state,
-        } = event
-        else {
+        let Some(state) = left else {
             return self.over_toast();
         };
         if self
             .toasts
             .press
             .as_ref()
-            .is_some_and(|press| press.device != *device_id)
+            .is_some_and(|press| press.device != device_id)
         {
             return true;
         }
         let previous = self.toasts.press.take();
         let cursor = self.toast_cursor();
-        if *state == ElementState::Released {
+        if state == ElementState::Released {
             if let Some(press) = previous {
                 self.release_toast(press.armed, cursor);
                 return true;
@@ -379,9 +400,9 @@ impl WgpuApp {
         let Some(point) = cursor.filter(|&point| self.toast_hit(point).is_some()) else {
             return false;
         };
-        if *state == ElementState::Pressed {
+        if state == ElementState::Pressed {
             self.toasts.press = Some(Gesture {
-                device: *device_id,
+                device: device_id,
                 armed: self.live_toast_hit(point).cloned(),
             });
         }
@@ -401,4 +422,5 @@ impl WgpuApp {
 }
 
 #[cfg(test)]
+#[cfg(winit_shell)]
 mod tests;

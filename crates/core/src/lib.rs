@@ -72,13 +72,14 @@ pub mod prelude {
     pub use crate::components::{
         Accordion, AccordionItem, Alert, AlertDialog, AlertVariant, AspectRatio, Avatar, Badge,
         BadgeSize, BadgeVariant, Breadcrumb, Button, ButtonGroup, ButtonGroupOrientation, Card,
-        Checkbox, Collapsible, Combobox as ComboboxComponent, Command, Component, ContextMenu,
-        DirectionProvider, Empty, HoverCard, Image, ImageFit, ImageSource, InputGroup,
+        Chart, Checkbox, Collapsible, Combobox as ComboboxComponent, Command, Component,
+        ContextMenu, DirectionProvider, Empty, HoverCard, Image, ImageFit, ImageSource, InputGroup,
         InputGroupAlign, InputOtp, InputOtpKey, Item, ItemGroup, ItemMedia, ItemSize, ItemVariant,
         Kbd, KbdGroup, Label, MenuList, Menubar, MenubarMenu, MenubarSelection, Mikui, Pagination,
-        Progress, RadioGroup, ScrollArea, SegmentedSelect, Select as SelectComponent, Separator,
-        SeparatorOrientation, Skeleton, Slider, Spinner, Table, TableCell, TableRow, Tabs, Text,
-        TextField, Textarea, TextureHandle, Toggle, Tooltip, View,
+        Popover, Progress, RadioGroup, ScrollArea, SegmentedSelect, Select as SelectComponent,
+        SelectOption, Separator, SeparatorOrientation, Skeleton, Slider, Spinner, Table, TableCell,
+        TableRow, Tabs, Text, TextField, Textarea, TextureHandle, Toggle, ToggleGroup,
+        ToggleGroupItem, Tooltip, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -91,9 +92,10 @@ pub mod prelude {
         pagination_items, Accordion as HeadlessAccordion, AccordionBuilder,
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant,
         Carousel as HeadlessCarousel, CarouselBuilder, CarouselEvent, CarouselOrientation,
-        CarouselState, Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder,
-        Dialog, DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason,
-        DialogOpened, Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,
+        CarouselState, ChartCurve, ChartData, ChartError, ChartKind, ChartSelection, ChartSeries,
+        Checkbox as HeadlessCheckbox, CheckboxBuilder, Combobox, ComboboxBuilder, Dialog,
+        DialogCloseReason, DialogCloseRequest, DialogClosed, DialogOpenReason, DialogOpened,
+        Drawer, DrawerDrag, DrawerDragSettled, Dropdown, DropdownBuilder, Focusable,
         InputOtp as HeadlessInputOtp, KeyboardInteractable, MenuList as HeadlessMenuList,
         MenuListBuilder, MenuListItem, Menubar as HeadlessMenubar, MenubarFocus, MenubarKeyResult,
         NavigationItem, NavigationKey, NavigationLayout, NavigationLink, NavigationMenu,
@@ -103,7 +105,8 @@ pub mod prelude {
         Select, Select as HeadlessSelect, SelectBuilder, Sheet, Sidebar, SidebarMode, SidebarSide,
         Slider as HeadlessSlider, SliderBuilder, Tabs as HeadlessTabs, TabsBuilder,
         Text as HeadlessText, TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight,
-        TextareaEditState, Toggle as HeadlessToggle, ToggleBuilder, TooltipState,
+        TextareaEditState, Toggle as HeadlessToggle, ToggleBuilder, ToggleGroupMode,
+        ToggleGroupState, ToggleItemState, TooltipState,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored

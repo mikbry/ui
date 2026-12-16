@@ -92,7 +92,7 @@ impl WgpuApp {
             return (None, false);
         };
         let cursor = TabCursor {
-            order: self.focus_order(),
+            order: self.tab_order(),
             origin: self.focused_node,
             reverse,
         };
@@ -128,7 +128,7 @@ impl WgpuApp {
                 self.scroll_offsets.insert(gap.area, target.offset);
                 if !self.try_rebuild_scene_from_tree()
                     || target
-                        .focus(core.borrow().tree(), &self.focus_order(), reverse)
+                        .focus(core.borrow().tree(), &self.tab_order(), reverse)
                         .is_none()
                 {
                     continue;
@@ -139,7 +139,7 @@ impl WgpuApp {
                 retirement.run(|tree| tree.release_windowed_rows(gap.area));
                 original_offsets = None;
                 self.clear_retired_focus();
-                if let Some(id) = target.focus(core.borrow().tree(), &self.focus_order(), reverse) {
+                if let Some(id) = target.focus(core.borrow().tree(), &self.tab_order(), reverse) {
                     return (Some(id), retirement.edited);
                 }
             }
@@ -151,6 +151,6 @@ impl WgpuApp {
         }
 
         self.clear_retired_focus();
-        (cursor.next(&self.focus_order()), retirement.edited)
+        (cursor.next(&self.tab_order()), retirement.edited)
     }
 }

@@ -11,7 +11,7 @@ def run(binary, grouped):
     try:
         if grouped:
             session.expect("GitHub")
-            session.resize(100, 40, "Document", "[File]")
+            session.resize(100, 100, "Document", "[File]")
             step(session, click(session, "File"), "[v File]", "> New")
             step(session, click(session, "Document", 2), "[v File]", absent=("Duplicate",))
             step(session, b"\x1b", "[> File]")

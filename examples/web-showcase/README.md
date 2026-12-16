@@ -29,6 +29,86 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Hover Card
+
+Choose **Components → Hover Card** or open `#hover-card-preview`. Hover
+over either profile or Tab to it. Move into the preview to keep it open.
+Escape dismisses the preview while leaving keyboard focus in place.
+
+After building the showcase, run the browser check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --hover-card
+```
+
+## Avatar
+
+Choose **Components → Avatar**. The checkerboard image has the accessible
+name **CN** and the second Avatar displays **JD**. After building, run
+the Chrome check at 360 and 1024 pixels from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --avatar
+```
+
+## Slider
+
+Choose **Components → Slider** or open `/#slider-preview` and press Tab to focus the enabled range.
+Drag the thumb or use arrows, Page Up, Page Down, Home and End. After building
+the showcase, run the 360 × 240 Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --slider
+```
+
+## Native Select
+
+Choose **Components → Native Select** or open `/#native-select-preview` directly.
+Tab from the section heading to focus **Fruit**.
+
+The [shared Native Select recipe](../shadcn-parity/README.md#native-select)
+shows a required **Fruit** picker with two groups, a small **Delivery** picker
+and a disabled **Region** picker. The prompt has an empty value. Type
+`p` on the focused Fruit control to skip disabled Pear and select Plum.
+After building the showcase, run the trusted Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --native-select
+```
+
+## Toggle and Toggle Group
+
+Choose **Components → Toggle** or **Components → Toggle Group**. The direct
+links are `#toggle-preview` and `#toggle-group-preview`. Use Tab to move
+between groups and arrow keys or Home/End to move within a group.
+Space or Enter changes the focused button. Pressing the selected alignment
+again clears it. Formatting buttons can be combined.
+
+After building the showcase, run the trusted Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --toggles
+```
+
+## Chart
+
+Choose **Components → Chart**, then press Tab to focus the first chart.
+Hover or click a month, or use the arrow keys, Home and End. The readout
+below the plot announces the active month and values. The table follows
+the plot in the same category and series order.
+
+After building the showcase, run the Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --chart
+```
+## Popover
+
+Open the Popover card or visit [the direct preview](http://localhost:8000/?popover).
+From the repository root, run `node examples/dialog-dom/check.mjs --popover`
+after building the showcase. The check uses Chrome and Node 22+ to exercise
+both routes, keyboard focus, edits, nested dismissal and narrow placement.
+
 ## Context Menu
 
 Choose **Components → Context Menu**. Right-click **Document** to open at

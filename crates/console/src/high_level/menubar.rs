@@ -251,8 +251,8 @@ impl Mikui {
             return;
         }
         match key {
-            Key::Up => self.move_menubar_cursor(true),
-            Key::Down => self.move_menubar_cursor(false),
+            Key::Up => self.step_cursor(true),
+            Key::Down => self.step_cursor(false),
             _ => {}
         }
     }
@@ -330,8 +330,7 @@ impl Mikui {
                 triggers(state, already_focused).find(|trigger| trigger.columns.contains(&column));
             if let Some(trigger) = hit {
                 if state.model.press_trigger(trigger.menu) {
-                    self.app.set_selected_index(index);
-                    self.sync_focused_scroll_area();
+                    self.focus_control(index);
                     if !already_focused {
                         // Close any previously focused bar and update hover cards.
                         self.build_layout();
@@ -368,21 +367,12 @@ impl Mikui {
         match state.model.key_down(key) {
             MenubarKeyResult::Selected(selection) => self.dispatch_menubar(node, selection),
             MenubarKeyResult::Tab | MenubarKeyResult::Ignored if *key == Key::Tab => {
-                self.move_menubar_cursor(backwards);
+                self.step_cursor(backwards);
             }
             MenubarKeyResult::Handled => {}
             _ => return state.model.open_menu().is_some(),
         }
         true
-    }
-
-    fn move_menubar_cursor(&mut self, backwards: bool) {
-        if backwards {
-            self.app.select_prev(self.selectables.len());
-        } else {
-            self.app.select_next(self.selectables.len());
-        }
-        self.sync_focused_scroll_area();
     }
 }
 

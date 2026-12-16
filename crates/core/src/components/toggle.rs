@@ -6,35 +6,23 @@ use serde_json::json;
 use super::{Component, LowerToTree, LoweringRegistry};
 use crate::headless::Toggle as HeadlessToggle;
 
-/// Cross-platform `Toggle`/`Switch` component (#580).
+/// A checked switch by default. Use [`Self::pressed`] for a toggle button.
 ///
-/// Like [`super::MenuList`]/[`super::Badge`], `Toggle` lowers through the
-/// [`NodeKind::Custom`] extension slot (`type_name = "toggle"`) rather than
-/// a dedicated `NodeKind` variant — see [`super::MenuList`]'s doc for why
-/// (`NodeKind` is not `#[non_exhaustive]`). Unlike `Badge`, this is a new
-/// schema: `mikui-wgpu`'s `components::toggle`/`crate::headless::Toggle`
-/// predate this issue but, before #580, had no `AppTree` wiring on *any*
-/// backend — a host had to paint the scene primitive and drive the
-/// headless state machine by hand. This builder is `mikui-core`'s
-/// declarative front door onto that same headless logic.
+/// The switch retains the original `"toggle"` wire schema and browser
+/// checkbox. A pressed button uses the same `"toggle_button"` leaf and
+/// activation path as [`super::ToggleGroup`] items. Both modes support
+/// [`Self::disabled`] and [`Self::on_change`].
 ///
-/// The interaction logic itself — the checked/disabled state machine — is
-/// [`crate::headless::Toggle`]; this builder only lowers construction-time
-/// data (the node's starting `checked`/`disabled`, plus the user's
-/// `on_change` handler) into the tree. Every backend's activation path
-/// (console Space/Enter, wgpu click, …) drives the live state through
-/// [`activate`] below, which is the single place a transient
-/// `crate::headless::Toggle` actually runs — not reimplemented per
-/// backend. `mikui-web` is the one exception, and deliberately so: it
-/// renders a real `<input type="checkbox" role="switch">` and lets the
-/// browser own the click-to-flip semantics *natively* (the same "lean on a
-/// native primitive" choice this crate already makes for `TextField`'s
-/// typing and `ScrollArea`'s scrolling) — but still calls [`activate`]
-/// from its `onchange` handler to keep the tree's own `checked` prop (and
-/// the `on_change` firing) in lockstep, rather than hand-rolling that part
-/// a fourth time.
+/// ```
+/// use mikui_core::components::{Mikui, Toggle};
+/// let app = Mikui::new()
+///     .child(Toggle::new().label("Notifications").checked(true))
+///     .child(Toggle::new().label("B").aria_label("Bold").pressed(false));
+/// ```
 pub struct Toggle {
     label: String,
+    aria_label: String,
+    button: bool,
     checked: bool,
     disabled: bool,
     class: String,
@@ -45,6 +33,8 @@ impl Toggle {
     pub fn new() -> Self {
         Self {
             label: String::new(),
+            aria_label: String::new(),
+            button: false,
             checked: false,
             disabled: false,
             class: String::new(),
@@ -52,22 +42,28 @@ impl Toggle {
         }
     }
 
-    /// Visible text alongside the switch — shadcn's own `Switch` has none
-    /// (it is normally paired with a separate `<Label>`), but
-    /// `mikui-console` has no sibling-label composition story (ADR 0015's
-    /// "flat, no-nested-box-model" console rule), so this builder carries
-    /// an optional label directly. `mikui-console` renders it as `[x]
-    /// label`/`[ ] label`; `mikui-web` renders it in a `<span
-    /// class="toggle-label">` next to the `<input>`; `mikui-wgpu`'s
-    /// `bridge::builtins::ToggleRenderer` paints it via
-    /// `components::toggle_with_label` to the right of the track, and
-    /// widens the hit rect to cover it too.
+    /// Text alongside the switch or inside the pressed button.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
         self
     }
 
+    /// Render a pressed button instead of the default checked switch.
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.button = true;
+        self.checked = pressed;
+        self
+    }
+
+    /// Accessible name for a pressed button with an abbreviated visible label.
+    pub fn aria_label(mut self, name: impl Into<String>) -> Self {
+        self.aria_label = name.into();
+        self
+    }
+
+    /// Select switch behavior and set its initial checked value.
     pub fn checked(mut self, checked: bool) -> Self {
+        self.button = false;
         self.checked = checked;
         self
     }
@@ -115,6 +111,14 @@ impl LowerToTree for Toggle {
         let disabled = self.disabled;
         let on_change = self.on_change.take();
 
+        if self.button {
+            return super::ToggleGroupItem::new(label)
+                .aria_label(std::mem::take(&mut self.aria_label))
+                .pressed(checked)
+                .disabled(disabled)
+                .lower(tree, parent, class, false, !disabled, on_change);
+        }
+
         // Two fixed-value actions (one per possible new value), the same
         // "bake the outcome into the registered closure" trick
         // `MenuList::on_select` uses per item — `ActionRegistry`'s fired
@@ -148,26 +152,17 @@ impl LowerToTree for Toggle {
     }
 }
 
-/// Flip a `"toggle"` node's `checked` prop through a transient
-/// [`crate::headless::Toggle`], write the result back via
-/// [`AppTree::set_custom_props`], and return whichever of
-/// `on_check_action`/`on_uncheck_action` matches the new value — the
-/// caller fires it exactly like a `Button`'s `on_press` (`tree.actions().
-/// fire(id)`).
-///
-/// Every backend's activation path calls only this — the console run
-/// loop's Space/Enter handler, `mikui-wgpu`'s click dispatch, and
-/// `mikui-web`'s `onchange` handler alike — so the checked/disabled state
-/// transition is written once, here, rather than three times. Returns
-/// `None` if `id` isn't a `"toggle"` node, or the node is disabled (the
-/// same no-op [`crate::headless::Toggle::set_checked`] already enforces;
-/// checked here too, redundantly, for a backend that calls this without
-/// first checking a `disabled` DOM/scene attribute itself).
+/// Commit the new value and return the optional action for the caller to
+/// fire. Disabled and stale nodes do nothing. Pressed buttons delegate to
+/// [`super::toggle_group::activate`] to preserve sibling selection.
 pub fn activate(tree: &mut AppTree, id: NodeId) -> Option<ActionId> {
     let node = tree.get(id)?;
     let NodeKind::Custom { type_name, props } = &node.kind else {
         return None;
     };
+    if type_name == "toggle_button" {
+        return super::toggle_group::activate(tree, id).flatten();
+    }
     if type_name != "toggle" {
         return None;
     }

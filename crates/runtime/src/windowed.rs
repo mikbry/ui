@@ -339,12 +339,32 @@ impl AppTree {
         build: &BuildRow,
     ) -> (NodeId, Result<(), ClassParseError>) {
         let row = self.push_view_unchecked(area, StyleClass::default());
+        let result = self.with_owned_actions(row, |tree| build(tree, row, index));
+        (row, result)
+    }
+
+    /// Retire callbacks allocated during construction with their owning
+    /// subtree. Nested scopes own their own allocations. This also covers
+    /// Custom controls whose action IDs are opaque to the runtime.
+    pub fn with_owned_actions<T>(
+        &mut self,
+        owner: NodeId,
+        build: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         let previous = self.actions_mut().row_allocations.replace(Vec::new());
-        let result = build(self, row, index);
+        let result = build(self);
         let actions = std::mem::replace(&mut self.actions_mut().row_allocations, previous)
             .unwrap_or_default();
-        self.own_actions(row, actions);
-        (row, result)
+        if self.get(owner).is_none() {
+            // A builder can roll back its own subtree before returning.
+            // No future removal will drain actions for that generation.
+            for action in actions {
+                self.actions_mut().remove(action);
+            }
+        } else {
+            self.own_actions(owner, actions);
+        }
+        result
     }
 
     pub(crate) fn remove_windowed_row(&mut self, area: NodeId, row: NodeId) {
@@ -372,6 +392,74 @@ impl AppTree {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn nested_rollback_releases_only_the_retired_owners_actions() {
+        let mut tree = AppTree::new();
+        let outer = tree.push_view(tree.root(), "").unwrap();
+        let explicit = tree.actions_mut().register_remote();
+        assert!(tree.own_action(outer, explicit));
+        let before = tree.with_owned_actions(outer, |tree| tree.actions_mut().register_remote());
+        let (after, replacement) = tree.with_owned_actions(outer, |tree| {
+            let inner = tree.push_view(outer, "").unwrap();
+            let retired = tree.with_owned_actions(inner, |tree| {
+                let id = tree.actions_mut().register_remote();
+                tree.remove_node(inner);
+                id
+            });
+            assert!(!tree.actions().contains(retired));
+            let replacement = tree.push_view(tree.root(), "").unwrap();
+            let live =
+                tree.with_owned_actions(replacement, |tree| tree.actions_mut().register_remote());
+            assert_eq!(live.index(), retired.index());
+            (tree.actions_mut().register_remote(), live)
+        });
+        assert!(tree.actions().contains(before) && tree.actions().contains(after));
+        assert!(tree.actions().contains(explicit));
+        tree.remove_node(outer);
+        assert!(!tree.actions().contains(explicit));
+        assert!(!tree.actions().contains(before) && !tree.actions().contains(after));
+        assert!(tree.actions().contains(replacement));
+    }
+
+    #[test]
+    fn windowed_row_keeps_explicit_ownership_alongside_build_allocations() {
+        let mut tree = AppTree::new();
+        let area = tree.push_scroll_area(tree.root(), "").unwrap();
+        let existing = tree.actions_mut().register_local(|_| {});
+        let allocated = Rc::new(Cell::new(None));
+        let captured = Rc::clone(&allocated);
+        tree.install_windowed_rows(
+            area,
+            WindowedRows {
+                count: 1,
+                row_height: NonZeroU32::new(24).unwrap(),
+            },
+            move |tree, row, _| {
+                assert!(tree.own_action(row, existing));
+                let child = tree.push_view(row, "")?;
+                let option = tree.register_node_action(child, |_| {}).unwrap();
+                let local = tree.actions_mut().register_local(|_| {});
+                captured.set(Some((child, option, local)));
+                Ok(())
+            },
+        );
+        tree.sync_windowed_rows(area, 0..1).unwrap();
+        let (child, option, local) = allocated.get().unwrap();
+        tree.remove_node(child).unwrap();
+        assert!(!tree.actions().contains(option));
+        assert!(tree.actions().contains(existing));
+        assert!(tree.actions().contains(local));
+
+        // Row cleanup still knows the old option ID. Its recycled slot
+        // belongs to a different generation and must survive the removal.
+        let replacement = tree.actions_mut().register_local(|_| {});
+        assert_eq!(replacement.index(), option.index());
+        tree.remove_node(area).unwrap();
+        assert!(tree.actions().contains(replacement));
+        assert!(!tree.actions().contains(existing));
+        assert!(!tree.actions().contains(local));
+    }
 
     #[test]
     fn issue_275_focus_metadata_skips_text_only_indices_without_mounting_probes() {

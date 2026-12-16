@@ -43,13 +43,21 @@ mod plain_font;
 pub use plain_font::{FontFaces, FontMode, FontPreference};
 
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(winit_shell)]
 use winit::{
     application::ApplicationHandler,
-    event::{Ime, MouseScrollDelta, WindowEvent},
+    event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow},
-    window::{CursorIcon, Theme, Window, WindowAttributes, WindowId},
+    window::{WindowAttributes, WindowId},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::{CursorIcon, Ime, MouseScrollDelta, Theme, Window};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::ElementState;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::MouseButton;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pointer::{left_button_state, KeyboardActivation, PointerCursor, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
@@ -66,10 +74,6 @@ use crate::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{ActionId, NodeId, NodeKind, RuntimeSignal};
-#[cfg(not(target_arch = "wasm32"))]
-use winit::event::ElementState;
-#[cfg(not(target_arch = "wasm32"))]
-use winit::event::MouseButton;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod resizable;
@@ -82,11 +86,15 @@ mod toast;
 #[path = "app_owner_frame_tests.rs"]
 mod owner_frame_tests;
 
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 mod appkit_accessibility;
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
+mod appkit_host_tests;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+mod appkit_idle;
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 mod appkit_input;
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_input::AppKitRetainedInput;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod combobox;
@@ -96,7 +104,7 @@ mod navigation_menu;
 mod sidebar;
 #[cfg(not(target_arch = "wasm32"))]
 mod tab;
-#[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
 pub use appkit_accessibility::{AppKitAccessibility, AppKitFrame};
 #[cfg(all(target_os = "linux", feature = "linux-accessibility"))]
 mod linux_accessibility;
@@ -110,15 +118,17 @@ mod retained_accessibility;
 pub use linux_accessibility::LinuxAccessibility;
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 mod windows_accessibility;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::{Key, KeyCode, PhysicalKey};
 #[cfg(all(target_os = "windows", feature = "windows-accessibility"))]
 pub use windows_accessibility::WindowsAccessibility;
-#[cfg(not(target_arch = "wasm32"))]
-use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod context_menu;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod menubar;
+#[cfg(not(target_arch = "wasm32"))]
+mod popover;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "app_button_group_tests.rs"]
@@ -138,14 +148,14 @@ mod windowed_tab_tests;
 #[path = "app_slider_chrome_tests.rs"]
 mod slider_chrome_tests;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[path = "macos_ime.rs"]
 mod macos_ime;
 
 // All native hosts publish the same live component state. A retained props
 // update can leave the lowering-time role and status missing or out of date.
 #[cfg(any(
-    all(target_os = "macos", feature = "appkit-accessibility"),
+    all(target_os = "macos", feature = "appkit-host"),
     all(target_os = "windows", feature = "windows-accessibility"),
     all(target_os = "linux", feature = "linux-accessibility"),
     all(test, not(target_arch = "wasm32"))
@@ -191,6 +201,16 @@ struct TextFieldPreedit {
     visible: bool,
 }
 
+/// The modifiers of a native shortcut chord.
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[derive(Clone, Copy, Default)]
+struct AppKitChord {
+    command: bool,
+    control: bool,
+    shift: bool,
+    option: bool,
+}
+
 /// A physical left press can outlive its hit target, or be blocked before
 /// arming one. Only a cancelled press owns an otherwise inert release.
 #[cfg(not(target_arch = "wasm32"))]
@@ -202,25 +222,8 @@ enum LeftPress {
     Cancelled,
 }
 
-/// One `"hover_card_trigger"`'s open/close bookkeeping in [`WgpuApp::
-/// hover_card_anchors`] — see that field's own doc for the map.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy)]
-struct HoverCardAnchor {
-    hovering: bool,
-    since: std::time::Instant,
-    /// Set by [`WgpuApp::close_all_open_hover_cards`] (Escape); cleared
-    /// the next time `hovering` is observed `false`. Review (#672): an
-    /// earlier fix just reset `since` to `Instant::now()` on force-close,
-    /// meaning "still hovering" meant the open-delay clock simply
-    /// restarted from zero — the card reopened on its own the moment
-    /// that delay elapsed again, with the pointer never having moved.
-    /// `suppressed` instead blocks `should_be_open` from ever returning
-    /// `true` for this trigger — regardless of `elapsed` — until the
-    /// pointer *and* keyboard focus have genuinely left it, same as the
-    /// web backend's own `HoverCardInteraction::suppressed` flag.
-    suppressed: bool,
-}
+mod hover_cards;
 
 /// Application shell. Owns the active scene + text system (for the
 /// scene-only escape hatch path) and, when constructed via
@@ -295,6 +298,9 @@ pub struct WgpuApp {
     /// contract), so the next OS change can't silently override a
     /// user's explicit pick.
     theme_mode: ThemeMode,
+    /// System light/dark report from an owned host without a winit window.
+    #[cfg(not(target_arch = "wasm32"))]
+    host_system_dark: Option<bool>,
     /// Either a runtime tree (declarative path) or `None` (raw-scene
     /// escape hatch). When `Some`, `Renderer::render` is called against
     /// a tree-derived scene the app rebuilds per frame; when `None`, the
@@ -327,6 +333,8 @@ pub struct WgpuApp {
     menubars: menubar::Menubars,
     #[cfg(not(target_arch = "wasm32"))]
     context_popup: Option<context_menu::Popup>,
+    #[cfg(not(target_arch = "wasm32"))]
+    popovers: mikui_core::components::popover::Popovers,
     /// Most recent per-frame layout list (#388 review follow-up). Unlike
     /// `hit_tests`, `WalkOutput::layouts` is never scissor-filtered against
     /// an ancestor `ScrollArea`'s clip rect (see `render_scroll_area` in
@@ -588,24 +596,10 @@ pub struct WgpuApp {
     /// dragged id no longer appears in `scroll_areas`.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
-    /// In-progress `Slider` press-and-hold drag (#580/#598), mirroring
-    /// `scroll_drag`'s own lifecycle exactly: set by
-    /// [`WgpuApp::begin_slider_drag`] on a press landing on an enabled
-    /// `"slider"` `HitTestEntry` (which also immediately jumps the value
-    /// to that press position, matching a native `<input type="range">`),
-    /// updated on every `CursorMoved` via [`WgpuApp::update_slider_drag`]
-    /// against a *fresh* lookup of the node's current `HitTestEntry` in
-    /// `self.hit_tests` (not a cached rect — unlike `scroll_drag`, which
-    /// carries its own `ScrollState`, a slider has no extra state to
-    /// carry beyond which node is being dragged, so there is nothing to
-    /// seed once and reuse), and cleared on `MouseInput::Released` via
-    /// [`WgpuApp::end_slider_drag`]. Also cleared (drag ends, not
-    /// cancelled — the value already written stands) if the node drops
-    /// out of `self.hit_tests` mid-drag, same as `scroll_drag`'s own
-    /// "dragged id no longer appears" guard. `None` when no drag is in
-    /// progress.
+    /// Captured slider and pointer offset from the thumb center. Geometry
+    /// itself is read from the current frame on every move.
     #[cfg(not(target_arch = "wasm32"))]
-    slider_drag: Option<NodeId>,
+    slider_drag: Option<(NodeId, f32)>,
     /// `Some((node, anchor))` from [`WgpuApp::begin_text_field_drag`]
     /// landing on an enabled `TextField`, until the matching
     /// `MouseInput::Released` (#446) — `anchor` is the caret byte offset
@@ -749,17 +743,15 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
-    /// Per-`"hover_card_trigger"` anchor (#582) for `mikui_core::
-    /// components::hover_card::should_be_open`/`pending_deadline`'s own
-    /// `elapsed_since_hover_changed` parameter, plus a `suppressed` flag
-    /// Escape sets (review, #672 — see [`HoverCardAnchor::suppressed`]'s
-    /// own doc for why a plain timestamp reset isn't enough). `since` is
-    /// reset to `Instant::now()` every time `hovering` itself flips. A
-    /// trigger not yet in this map is treated as `hovering: false,
-    /// since: now, suppressed: false` the first time `update_hover_cards`
-    /// sees it — see that method's own doc for the full tick.
+    /// An owned host drives timers (caret, Toast, spinner) from its own loop.
     #[cfg(not(target_arch = "wasm32"))]
-    hover_card_anchors: HashMap<NodeId, HoverCardAnchor>,
+    owner_loop: bool,
+    /// The control that had focus when each held key went down, so a repeat
+    /// that outlives a focus change never edits the newly focused control.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    appkit_key_owner: HashMap<PhysicalKey, Option<NodeId>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    hover_cards: hover_cards::HoverCards,
     /// Shared flag a clipboard cut/paste callback sets once its mutation
     /// actually applies (#459 review follow-up). `PlatformHost::
     /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
@@ -1027,6 +1019,8 @@ impl WgpuApp {
             // light preset (#549/#550) — `System` is an explicit opt-in
             // via `set_theme_mode`, never the un-asked-for starting point.
             theme_mode: ThemeMode::Light,
+            #[cfg(not(target_arch = "wasm32"))]
+            host_system_dark: None,
             core: None,
             registry: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1051,6 +1045,8 @@ impl WgpuApp {
             menubars: menubar::Menubars::default(),
             #[cfg(not(target_arch = "wasm32"))]
             context_popup: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            popovers: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             layouts: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1142,7 +1138,11 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
             #[cfg(not(target_arch = "wasm32"))]
-            hover_card_anchors: HashMap::new(),
+            owner_loop: false,
+            #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+            appkit_key_owner: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            hover_cards: hover_cards::HoverCards::default(),
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1476,6 +1476,17 @@ impl WgpuApp {
             .as_ref()
             .and_then(|state| state.window.theme())
             .map(|theme| theme == Theme::Dark)
+            .or(self.host_system_dark)
+    }
+
+    /// Record the owned host's system appearance. Only [`ThemeMode::System`]
+    /// follows it; an explicit Light or Dark choice stays pinned.
+    #[cfg(target_os = "macos")]
+    pub fn set_host_system_dark(&mut self, dark: bool) {
+        if self.host_system_dark.replace(dark) != Some(dark) && self.theme_mode == ThemeMode::System
+        {
+            self.apply_theme_preset(dark);
+        }
     }
 
     /// Swap the authored theme (beneath any native contrast overlay).
@@ -1874,6 +1885,9 @@ impl WgpuApp {
             return false;
         }
         self.sync_sidebar();
+        if let Some(core) = &self.core {
+            self.popovers.reconcile(core.borrow().tree());
+        }
         // #473 review follow-up: a resize (or any other rebuild) can cross
         // an `sm:`/`md:` breakpoint and hide the currently-focused
         // `TextField` — directly, or via a `hidden sm:block` ancestor —
@@ -1899,6 +1913,7 @@ impl WgpuApp {
                 match tree.focused_text_field() {
                     Some(id) => {
                         tree.is_hidden_at_viewport(id, self.scene.viewport.width)
+                            || self.popovers.hidden_by_panel(tree, id)
                             || matches!(tree.get(id).map(|node| &node.kind), Some(NodeKind::TextField(field)) if field.disabled)
                     }
                     None => false,
@@ -1933,6 +1948,11 @@ impl WgpuApp {
                 let core = core.borrow();
                 core.tree()
                     .is_hidden_at_viewport(id, self.scene.viewport.width)
+                    || self.popovers.hidden_by_panel(core.tree(), id)
+                    || core.tree().get(id).is_some_and(|node| {
+                        matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "slider")
+                            && !crate::walker::is_keyboard_focusable(node)
+                    })
                     || self.menubars.lost_focus_target(core.tree(), id)
             }
             _ => false,
@@ -2065,7 +2085,7 @@ impl WgpuApp {
                 // frozen wherever it happened to land — a steady caret, as
                 // before #351, is strictly better than that for a host with
                 // no driver to ever toggle it again.
-                caret_visible: self.state.is_none()
+                caret_visible: (self.state.is_none() && !self.owner_loop)
                     || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
                 focus_ring_fade_delta,
                 #[cfg(not(target_arch = "wasm32"))]
@@ -2148,7 +2168,11 @@ impl WgpuApp {
                                 false
                             }
                         },
-                        WalkPaint { preedit, menubars },
+                        WalkPaint {
+                            preedit,
+                            menubars,
+                            popovers: Some(&self.popovers),
+                        },
                         snapshot.as_ref().map(|_| &mut pass_snapshot),
                     );
                     match walk {
@@ -2248,7 +2272,10 @@ impl WgpuApp {
                 *snapshot = pass_snapshot;
             }
             self.hit_tests = output.hit_tests;
+            self.hover_cards
+                .reconcile(core.borrow_mut().tree_mut(), &self.hit_tests);
             self.layouts = output.layouts;
+            self.sync_popover_bounds();
             self.scroll_areas = scroll_areas;
             // #328: write back the *clamped* offsets this walk actually
             // used, not the raw ones `options.scroll_offsets` fed in —
@@ -2270,6 +2297,14 @@ impl WgpuApp {
                 if !self.scroll_areas.iter().any(|&(id, _)| id == dragged_id) {
                     self.scroll_drag = None;
                 }
+            }
+            if self.slider_drag.is_some_and(|(id, _)| {
+                !self
+                    .hit_tests
+                    .iter()
+                    .any(|hit| hit.node == id && !hit.disabled)
+            }) {
+                self.cancel_pending_gestures();
             }
             let focus_repaint = self.clear_retired_focus();
             self.paint_combobox();
@@ -2394,55 +2429,165 @@ impl WgpuApp {
         (result, if rebuilt { snapshot } else { None })
     }
 
+    /// Command-C, X, V and A on the owned AppKit host, through the same
+    /// clipboard and select-all paths as the winit shell's Ctrl/Cmd chords,
+    /// and the Command or Control+B sidebar shortcut.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    fn appkit_shortcut_key(&mut self, code: u16, chord: AppKitChord) {
+        // A live composition owns the keyboard until it commits.
+        if self.preedit.is_some() {
+            return;
+        }
+        let key = crate::platform::physical_key_from_mac_code(code);
+        // The shared shortcuts read the held-modifier flags, so a chord with
+        // Shift or Option must present them, as the winit shell would.
+        let held = (
+            std::mem::replace(&mut self.cmd_held, chord.command),
+            std::mem::replace(&mut self.ctrl_held, chord.control),
+            std::mem::replace(&mut self.shift_held, chord.shift),
+            std::mem::replace(&mut self.alt_held, chord.option),
+        );
+        match key {
+            PhysicalKey::Code(KeyCode::KeyA) if chord.command => {
+                // Select-all is Ctrl+A in the shared editors; Command is its
+                // macOS spelling.
+                let ctrl = std::mem::replace(&mut self.ctrl_held, true);
+                let _ = self.apply_focused_text_field_key(key, None)
+                    || self.apply_focused_textarea_key(key, None);
+                self.ctrl_held = ctrl;
+            }
+            PhysicalKey::Code(code @ (KeyCode::KeyC | KeyCode::KeyX | KeyCode::KeyV))
+                if chord.command =>
+            {
+                let text = match code {
+                    KeyCode::KeyC => "c",
+                    KeyCode::KeyX => "x",
+                    _ => "v",
+                };
+                let _ = self.try_clipboard_shortcut(&Key::Character(text.into()));
+            }
+            PhysicalKey::Code(KeyCode::KeyB) => {
+                // The sidebar shortcut, as in the winit shell.
+                if self.apply_sidebar_shortcut(&Key::Character("b".into()), false, false) {
+                    self.rebuild_scene_from_tree();
+                    self.request_redraw();
+                }
+            }
+            _ => {}
+        }
+        (
+            self.cmd_held,
+            self.ctrl_held,
+            self.shift_held,
+            self.alt_held,
+        ) = held;
+    }
+
+    #[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
+    fn appkit_command_key(&mut self, code: u16) {
+        self.appkit_shortcut_key(
+            code,
+            AppKitChord {
+                command: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Install `host` as the clipboard and share host unless the application
+    /// already supplied one.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn install_default_platform_host(
+        &mut self,
+        host: Rc<dyn mikui_core::platform::PlatformHost>,
+    ) {
+        if self.platform_host.is_none() {
+            self.platform_host = Some(host);
+        }
+    }
+
     /// Deliver primary pointer, scroll and keyboard navigation input inside
     /// an owned AppKit frame update. Pass None on key-window loss to cancel
     /// held gestures. The host owns the session and native event dispatch.
-    #[cfg(all(target_os = "macos", feature = "appkit-accessibility"))]
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
     pub fn apply_appkit_input(
         &mut self,
         session: &mikui_native::appkit::AppKitInputSession<'_>,
         snapshot: Option<&mikui_native::appkit::AppKitInputSnapshot>,
     ) {
-        use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
+        use mikui_native::appkit::AppKitInput;
 
         let Some(snapshot) = snapshot else {
             self.preedit = None;
             self.cancel_window_input();
             self.blur_focused_text_field();
             self.handle_cursor_left();
+            // The same owners the winit shell resets when its window loses focus.
+            self.appkit_key_owner.clear();
+            self.toasts.cancel();
+            self.reset_resizable_input();
+            self.menubars.lose_window_focus(self.focused_node);
             return;
         };
         if !session.accepts(snapshot) {
             return;
         }
         let input = snapshot.input();
-        let position = match input {
-            AppKitInput::PointerMoved { position }
-            | AppKitInput::PointerButton {
-                position,
-                button: 0,
-                ..
+        match input {
+            AppKitInput::Key {
+                code,
+                pressed: true,
+                repeat: false,
+            } if snapshot.modifiers().command()
+                // Control+B is the sidebar shortcut where Command is not held.
+                || (snapshot.modifiers().control() && code == 11) =>
+            {
+                let modifiers = snapshot.modifiers();
+                self.appkit_shortcut_key(
+                    code,
+                    AppKitChord {
+                        command: modifiers.command(),
+                        control: modifiers.control(),
+                        shift: modifiers.shift(),
+                        option: modifiers.option(),
+                    },
+                )
             }
-            | AppKitInput::Scroll { position, .. } => position,
             AppKitInput::Key {
                 code,
                 pressed,
                 repeat,
-            } if !pressed || !snapshot.modifiers().command() => {
-                use winit::platform::scancode::PhysicalKeyExtScancode;
-                let modifiers = snapshot.modifiers();
-                // Control and Option combinations belong to the native input context.
-                const CONTROL_OR_OPTION: usize = (1 << 18) | (1 << 19);
-                if !pressed || modifiers.bits() & CONTROL_OR_OPTION == 0 {
-                    self.appkit_key(
-                        PhysicalKey::from_scancode(code.into()),
-                        pressed,
-                        repeat,
-                        modifiers.shift(),
-                    );
-                }
-                return;
+            } => {
+                let _ = self.appkit_key_event(snapshot, code, pressed, repeat);
             }
+            AppKitInput::PointerMoved { .. }
+            | AppKitInput::PointerButton { .. }
+            | AppKitInput::PointerLeft
+            | AppKitInput::Scroll { .. } => self.dispatch_appkit_pointer(input),
+            _ => {}
+        }
+    }
+
+    /// One AppKit pointer event, through the same layers as the winit shell.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn dispatch_appkit_pointer(&mut self, input: mikui_native::appkit::AppKitInput) {
+        use mikui_native::appkit::{AppKitInput, AppKitScrollDelta};
+
+        if input == AppKitInput::PointerLeft {
+            // Ordinary departure from a window that stays key. An active drag
+            // keeps its owner and continues from the next outside coordinate.
+            self.toasts.cancel();
+            self.handle_cursor_left();
+            return;
+        }
+        let position = match input {
+            AppKitInput::PointerMoved { position }
+            | AppKitInput::PointerButton {
+                position,
+                button: 0 | 1,
+                ..
+            }
+            | AppKitInput::Scroll { position, .. } => position,
             _ => return,
         };
         // The host-owned app has no winit backing scale. AppKit already
@@ -2450,19 +2595,82 @@ impl WgpuApp {
         let [x, y] = position.logical;
         self.pointer.update_cursor_raw(x, y);
         let cursor = crate::Point::new(x as f32 / self.ui_scale, y as f32 / self.ui_scale);
+        // AppKit has one pointer. The same layers the winit shell consults
+        // before window shortcuts see it first: Toasts, then resize drags.
+        let pointer = crate::components::resizable::retained::ResizePointer::Mouse(
+            crate::platform::DeviceId::dummy(),
+        );
+        let device = crate::platform::DeviceId::dummy();
         match input {
             AppKitInput::PointerMoved { .. } => {
+                // An outside coordinate is a departure unless a drag owns the
+                // pointer; a drag keeps updating while it runs outside.
+                let size = self.scene.viewport;
+                let dragging = self.resizable_input.press.is_some()
+                    || self.slider_drag.is_some()
+                    || self.scroll_drag.is_some()
+                    || self.text_field_drag.is_some();
+                if !dragging
+                    && (cursor.x < 0.0
+                        || cursor.y < 0.0
+                        || cursor.x > size.width
+                        || cursor.y > size.height)
+                {
+                    self.handle_cursor_left();
+                    return;
+                }
+                if self.move_resizable_drag(pointer, cursor) {
+                    return;
+                }
+                self.hover_menubar(cursor);
                 self.update_scroll_thumb_drag(cursor);
+                self.update_slider_drag(cursor);
+                self.extend_text_field_drag_selection(cursor.x);
+                self.update_navigation_hover();
                 self.update_hovered_node();
+                self.update_chart_hover();
+                self.update_cursor_icon();
             }
+            AppKitInput::PointerButton {
+                button: 1,
+                pressed: true,
+                ..
+            } => {
+                // An active divider drag and a popup painted above the page
+                // both own the press, as in the winit shell.
+                if self.route_toast_mouse(device, None)
+                    || self.resizable_input.press.is_some()
+                    || self.over_combobox_popup(cursor)
+                {
+                    return;
+                }
+                // A context menu opens on press, like an OS one.
+                self.dismiss_menubar_outside(cursor);
+                self.handle_secondary_press(cursor);
+            }
+            AppKitInput::PointerButton { button: 1, .. } => {}
             AppKitInput::PointerButton { pressed: true, .. } => {
+                if self.route_toast_mouse(device, Some(crate::platform::ElementState::Pressed))
+                    || self.resizable_input.press.is_some()
+                    || self.begin_resizable_drag(pointer, cursor)
+                {
+                    return;
+                }
                 self.handle_mouse_press(cursor, std::time::Instant::now());
             }
             AppKitInput::PointerButton { pressed: false, .. } => {
+                if self.route_toast_mouse(device, Some(crate::platform::ElementState::Released))
+                    || self.end_resizable_drag(pointer, false)
+                {
+                    return;
+                }
                 self.handle_mouse_release(cursor);
             }
             AppKitInput::Scroll { delta, .. } => {
                 use crate::scroll::WheelDelta;
+                if self.route_toast_mouse(device, None) {
+                    return;
+                }
                 let delta = match delta {
                     AppKitScrollDelta::Lines([_, y]) => WheelDelta::Lines(-y as f32),
                     AppKitScrollDelta::Points([_, y]) => {
@@ -2541,7 +2749,7 @@ impl WgpuApp {
         };
         self.last_surface_size = Some((physical_width, physical_height, os_scale_factor));
         let viewport = logical_viewport_from_physical_size(
-            winit::dpi::PhysicalSize::new(physical_width, physical_height),
+            crate::platform::PhysicalSize::new(physical_width, physical_height),
             self.effective_scale_factor_for(os_scale_factor),
         );
         self.queue_viewport_resize(viewport);
@@ -2640,7 +2848,7 @@ impl WgpuApp {
             // method itself to touch the window.
         } else if let Some((width, height, os_scale_factor)) = self.last_surface_size {
             let viewport = logical_viewport_from_physical_size(
-                winit::dpi::PhysicalSize::new(width, height),
+                crate::platform::PhysicalSize::new(width, height),
                 self.effective_scale_factor_for(os_scale_factor),
             );
             self.queue_viewport_resize(viewport);
@@ -2674,6 +2882,24 @@ impl WgpuApp {
         } else {
             self.scene.viewport = new_viewport;
         }
+    }
+
+    /// Present one owner-hosted frame and record whether it reached the
+    /// screen. Retained Toast coverage follows the presented frame, and a
+    /// skipped frame keeps the previous coverage. The owned loop has no winit
+    /// redraw handler to do this.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn present_owner_frame(
+        app: &Rc<RefCell<Self>>,
+        present: impl FnOnce(&Self) -> bool,
+    ) -> bool {
+        let drawn = present(&app.borrow());
+        app.borrow_mut().handle_render_outcome_for_redraw(if drawn {
+            RenderOutcome::Drawn
+        } else {
+            RenderOutcome::Skipped
+        });
+        drawn
     }
 
     /// Advance first-paint retry state for a completed render outcome and
@@ -2861,12 +3087,12 @@ impl WgpuApp {
         self.arm_resize_redraw_pump();
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(winit_shell, not(target_arch = "wasm32")))]
     fn window_attributes(&self) -> WindowAttributes {
         let viewport = self.scene.viewport;
         let attrs = Window::default_attributes()
             .with_title(self.window_title.clone())
-            .with_inner_size(winit::dpi::LogicalSize::new(
+            .with_inner_size(crate::platform::LogicalSize::new(
                 viewport.width as f64,
                 viewport.height as f64,
             ));
@@ -3091,6 +3317,9 @@ impl WgpuApp {
         if let Some(changed) = self.context_wheel(cursor, wheel_delta) {
             return changed;
         }
+        if self.hover_card_surface_at(cursor) {
+            return false;
+        }
         if let Some(changed) = self.menubars.wheel(cursor, wheel_delta) {
             return changed;
         }
@@ -3266,6 +3495,13 @@ impl WgpuApp {
             if !crate::types::rect_contains(regions.thumb_rect, cursor) {
                 continue;
             }
+            // The outside-press path has already handled dismissal. Only
+            // scrollbars in the receiving panel can preempt its controls.
+            if let (Some(panel), Some(core)) = (self.popovers.top(), &self.core) {
+                if !panel.contains(core.borrow().tree(), scroll_id) {
+                    continue;
+                }
+            }
             let track_origin_y = regions.track_rect.origin.y;
             let thumb_pos = regions.thumb_rect.origin.y - track_origin_y;
             state.begin_drag(
@@ -3342,27 +3578,8 @@ impl WgpuApp {
     /// describe (hover is host-side view state no `subtree_revision`
     /// tracks, same category as #328's scroll offsets).
     ///
-    /// Deliberately filters `self.pointer.hovered`'s raw result down to
-    /// `Some` only for an enabled `Button` (#366 — widened from the pre-#366
-    /// filter's extra `node.resolved.hover_colors().is_some()` requirement:
-    /// `render_button` now paints every enabled button's `active_*` tokens
-    /// on hover by default, not only ones with a class-declared `hover:`
-    /// override, so hover must be tracked for all of them to actually
-    /// change a pixel), **or** (#382) any other hit-testable node — today,
-    /// only `Card` (see `crate::walker::render_card`) — whose own
-    /// `ResolvedStyle::hover` is `Some`. Unlike `Button`, a `Card` has no
-    /// built-in `active_*` hover fallback look of its own, so reporting one
-    /// as hovered with no class-declared `hover:` override would change the
-    /// walk's *input* without ever changing a painted pixel — exactly the
-    /// wasted-flush case this filter exists to avoid; restoring the pre-#366
-    /// `hover_colors().is_some()` requirement, but only for the
-    /// non-`Button` branch, keeps a plain mouse move over an un-styled
-    /// `Card`/`View`/`Text` costing nothing: no `mark_dirty` call, no
-    /// rebuild, no [`crate::walker::WalkCache`] flush. A caller that
-    /// skipped this filter and fed every raw hovered `NodeId` through would
-    /// flush the whole walk cache on every pixel of cursor motion, since
-    /// [`WalkOptions`]'s docs tie `hovered_node` changes to a whole-cache
-    /// flush via `AppTree::epoch`.
+    /// Only invalidate retained paint for nodes with hover chrome. For
+    /// sliders the thumb has a halo, but the wider track is just a target.
     #[cfg(not(target_arch = "wasm32"))]
     fn update_hovered_node(&mut self) -> bool {
         let scale = self.cursor_scale_factor();
@@ -3372,10 +3589,26 @@ impl WgpuApp {
                 return false;
             };
             let core_ref = core.borrow();
-            core_ref.tree().get(id).is_some_and(|node| {
-                matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
-                    || node.resolved.hover.is_some()
-            })
+            let Some(node) = core_ref.tree().get(id) else {
+                return false;
+            };
+            if let NodeKind::Custom { type_name, props } = &node.kind {
+                if type_name == "slider" {
+                    let Some(point) = self.pointer.cursor_logical(scale) else {
+                        return false;
+                    };
+                    return self
+                        .hit_tests
+                        .iter()
+                        .find(|hit| hit.node == id)
+                        .is_some_and(|hit| {
+                            self.slider_grab_offset(props, hit.rect, point).is_some()
+                        });
+                }
+            }
+            matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
+                || matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == "hover_card_trigger")
+                || node.resolved.hover.is_some()
         });
         if filtered_hover == self.hovered_node {
             return false;
@@ -3385,130 +3618,6 @@ impl WgpuApp {
             core.borrow_mut().tree_mut().mark_dirty();
         }
         true
-    }
-
-    /// Drives every `HoverCard`'s own open/close delay state machine
-    /// from the current hover-or-focus state (#582) — `on_about_to_wait_
-    /// tick`'s own per-tick caller, mirroring how that method already
-    /// drives the caret-blink phase from `self.caret_blink_anchor`.
-    ///
-    /// Deliberately does NOT reuse `self.hovered_node`: that field's own
-    /// filter (`update_hovered_node`'s own doc) admits only an enabled
-    /// `Button`, and a hover-card trigger is a `Custom` leaf — this
-    /// reads a fresh, unfiltered `self.pointer.hovered(...)` instead.
-    /// `mikui_core::components::hover_card::trigger_for` resolves
-    /// "pointer is over the trigger or its own open content" to a single
-    /// owning trigger id in one call, the same role `ContextMenu::
-    /// trigger_for` already plays for its own backends. A focused
-    /// trigger counts as hovering too (`self.focused_node`), matching
-    /// Radix's own accessibility convention that a hover card also opens
-    /// on keyboard focus, not only a mouse hover.
-    ///
-    /// Returns `(any_tree_state_changed, next_deadline)`: the caller
-    /// rebuilds+redraws on the former (same "helper reports a bool,
-    /// caller explicitly rebuilds" idiom `handle_mouse_press`/
-    /// `handle_secondary_press`'s own call sites already use) and merges
-    /// the latter into its own `ControlFlow::WaitUntil` arming, the same
-    /// contract `on_about_to_wait_tick`'s existing caret-blink deadline
-    /// already has.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn update_hover_cards(
-        &mut self,
-        now: std::time::Instant,
-    ) -> (bool, Option<std::time::Instant>) {
-        let Some(core) = self.core.as_ref() else {
-            return (false, None);
-        };
-        let scale = self.cursor_scale_factor();
-        let raw_hovered = self.page_hover(scale);
-        let focused_node = self.focused_node;
-
-        let mut core_mut = core.borrow_mut();
-        let tree = core_mut.tree_mut();
-        let trigger_ids = mikui_core::components::hover_card_trigger_ids(tree);
-
-        let mut any_changed = false;
-        let mut next_deadline: Option<std::time::Instant> = None;
-
-        for trigger_id in trigger_ids {
-            let hovering_pointer = raw_hovered
-                .and_then(|h| mikui_core::components::hover_card::trigger_for(tree, h))
-                == Some(trigger_id);
-            let hovering = hovering_pointer || focused_node == Some(trigger_id);
-
-            let anchor =
-                self.hover_card_anchors
-                    .get(&trigger_id)
-                    .copied()
-                    .unwrap_or(HoverCardAnchor {
-                        hovering,
-                        since: now,
-                        suppressed: false,
-                    });
-            let since = if anchor.hovering == hovering {
-                anchor.since
-            } else {
-                now
-            };
-            // Escape's own suppression (`close_all_open_hover_cards`)
-            // only ever needs to survive while the pointer/focus never
-            // actually left — the moment `hovering` is seen `false`,
-            // there's nothing left to suppress a reopen *of*.
-            let suppressed = hovering && anchor.suppressed;
-            self.hover_card_anchors.insert(
-                trigger_id,
-                HoverCardAnchor {
-                    hovering,
-                    since,
-                    suppressed,
-                },
-            );
-            let elapsed = now.saturating_duration_since(since);
-
-            let currently_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
-            let (Some(open_delay), Some(close_delay)) = (
-                mikui_core::components::hover_card_open_delay(tree, trigger_id),
-                mikui_core::components::hover_card_close_delay(tree, trigger_id),
-            ) else {
-                continue;
-            };
-
-            // Suppressed: never reopens on its own, no matter how much
-            // time passes — see `HoverCardAnchor::suppressed`'s own doc.
-            let should_open = !suppressed
-                && mikui_core::components::hover_card::should_be_open(
-                    currently_open,
-                    hovering,
-                    elapsed,
-                    open_delay,
-                    close_delay,
-                );
-            if should_open != currently_open {
-                any_changed |= if should_open {
-                    mikui_core::components::open_hover_card(tree, trigger_id)
-                } else {
-                    mikui_core::components::close_hover_card(tree, trigger_id)
-                };
-            }
-
-            // No scheduled deadline while suppressed either: nothing
-            // timer-driven is pending here — only a real pointer/focus
-            // change (already event-driven, not polled) clears it.
-            if !suppressed {
-                if let Some(remaining) = mikui_core::components::hover_card::pending_deadline(
-                    currently_open,
-                    hovering,
-                    elapsed,
-                    open_delay,
-                    close_delay,
-                ) {
-                    let candidate = now + remaining;
-                    next_deadline = Some(next_deadline.map_or(candidate, |d| d.min(candidate)));
-                }
-            }
-        }
-
-        (any_changed, next_deadline)
     }
 
     /// Recompute [`WgpuApp::armed_node`] from [`crate::pointer::PointerState::armed`]
@@ -3652,7 +3761,14 @@ impl WgpuApp {
             .flatten()
             .collect();
         }
-        let walked: HashSet<NodeId> = self.layouts.iter().map(|layout| layout.node).collect();
+        // Use the allocated box before clipping. A Slider below the viewport
+        // still needs a Tab stop so scroll_into_view can reveal it.
+        let walked: HashSet<NodeId> = self
+            .layouts
+            .iter()
+            .filter(|layout| Self::has_focus_bounds(tree, layout))
+            .map(|layout| layout.node)
+            .collect();
 
         fn visit(
             tree: &mikui_runtime::AppTree,
@@ -3721,7 +3837,10 @@ impl WgpuApp {
     /// Both native hosts must retire open popups and held input on window blur.
     #[cfg(not(target_arch = "wasm32"))]
     fn cancel_window_input(&mut self) -> bool {
-        self.cancel_pending_gestures() | self.blur_navigation_menus() | self.blur_combobox()
+        self.cancel_pending_gestures()
+            | self.blur_navigation_menus()
+            | self.blur_combobox()
+            | self.close_all_open_hover_cards()
     }
 
     /// Cancel held input when focus or modal ownership changes. A delayed
@@ -3766,6 +3885,12 @@ impl WgpuApp {
             self.cancel_pending_gestures();
             return true;
         }
+        if self.popovers.top().is_some() && !self.has_open_alert_dialog() {
+            if self.close_focused_open_select() || self.close_all_open_context_menus() {
+                return true;
+            }
+            return self.close_popover();
+        }
         if self.sidebar_modal().is_some() && !self.has_open_alert_dialog() {
             // Only a focused disclosure inside this drawer can consume its
             // Escape. A hover preview elsewhere must not delay dismissal.
@@ -3774,6 +3899,9 @@ impl WgpuApp {
             }
         }
         let gestures_cancelled = self.cancel_pending_gestures();
+        if !self.has_open_alert_dialog() && self.hover_cards.owns_escape() {
+            return self.close_all_open_hover_cards() || gestures_cancelled;
+        }
         // #581 review round 3: Escape also closes a focused, open
         // `"select"` without committing its highlight — the one key
         // `apply_custom_control_key_down` deliberately leaves to this
@@ -3808,12 +3936,6 @@ impl WgpuApp {
         // `is_none()` guard a plain field/drag clear would need, since
         // `close_context_menu` already no-ops on an already-closed menu.
         let context_menu_closed = self.close_all_open_context_menus();
-        // #582: and force-closes every open `HoverCard`, same shape as
-        // the `ContextMenu` close just above — see
-        // `close_all_open_hover_cards`'s own doc for why it also resets
-        // each closed trigger's hover anchor, not just the tree's
-        // `open` prop.
-        let hover_card_closed = self.close_all_open_hover_cards();
         // #672 round 2: and force-closes every open `AlertDialog`,
         // refocusing its trigger — a real modal dialog's Escape both
         // dismisses it *and* returns focus to whatever opened it, unlike
@@ -3825,7 +3947,6 @@ impl WgpuApp {
             || gestures_cancelled
             || navigation_closed
             || context_menu_closed
-            || hover_card_closed
             || alert_dialog_closed
     }
 
@@ -3844,62 +3965,6 @@ impl WgpuApp {
         let mut changed = false;
         for trigger_id in mikui_core::components::open_trigger_ids(tree) {
             changed |= mikui_core::components::close_context_menu(tree, trigger_id);
-        }
-        changed
-    }
-
-    /// Closes every currently-open `HoverCard`, unconditionally — Escape
-    /// dismisses one even while the pointer/focus is still over it,
-    /// unlike the hover/open-delay path `update_hover_cards` drives.
-    /// Also sets each closed trigger's own `hover_card_anchors` entry to
-    /// `suppressed: true` (review, #672 — see [`HoverCardAnchor::
-    /// suppressed`]'s own doc for why merely resetting the anchor's
-    /// timestamp here, an earlier fix's approach, wasn't enough: it only
-    /// restarted the open-delay clock, so the card reopened on its own
-    /// once that delay elapsed again, with the pointer never having
-    /// moved). `update_hover_cards`' own next tick is what actually
-    /// clears `suppressed`, once it observes `hovering` has gone `false`.
-    ///
-    /// Review round 4 (adversarial self-review, same class as the
-    /// finding below on the web backend): this must also suppress a
-    /// card that's still only *pending* — hovering, armed, but
-    /// `open_delay` hasn't elapsed yet, so `close_hover_card` itself
-    /// correctly reports nothing changed (there is nothing open to
-    /// close). The earlier version only reached the `suppressed: true`
-    /// write inside that `if`, so Escape during the opening delay did
-    /// nothing at all: the very next `update_hover_cards` tick still saw
-    /// the pending anchor's stale `suppressed: false` and opened it
-    /// right on schedule the moment `elapsed >= open_delay`, as if
-    /// Escape had never been pressed. Now checked independently of
-    /// whether anything closed, from the anchor's own `hovering` flag —
-    /// the same "was this trigger even in play at all" signal the
-    /// `still_hovering` read just below already needed.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn close_all_open_hover_cards(&mut self) -> bool {
-        let Some(core) = self.core.as_ref() else {
-            return false;
-        };
-        let now = std::time::Instant::now();
-        let mut core_mut = core.borrow_mut();
-        let tree = core_mut.tree_mut();
-        let mut changed = false;
-        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
-            let was_open = mikui_core::components::close_hover_card(tree, trigger_id);
-            changed |= was_open;
-            let still_hovering = self
-                .hover_card_anchors
-                .get(&trigger_id)
-                .is_some_and(|anchor| anchor.hovering);
-            if was_open || still_hovering {
-                self.hover_card_anchors.insert(
-                    trigger_id,
-                    HoverCardAnchor {
-                        hovering: still_hovering,
-                        since: now,
-                        suppressed: true,
-                    },
-                );
-            }
         }
         changed
     }
@@ -3966,6 +4031,8 @@ impl WgpuApp {
         if opened {
             self.cancel_pending_gestures();
             self.blur_focused_text_field();
+            // The modal owns input: a pending or visible background preview must not stay above Cancel or Action.
+            self.retire_hover_cards_for_modal();
             let cancel_id = {
                 let core_ref = core.borrow();
                 mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), node_id)
@@ -4202,6 +4269,14 @@ impl WgpuApp {
         true
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_focus_bounds(tree: &mikui_runtime::AppTree, layout: &NodeLayout) -> bool {
+        let size = layout.rect.size;
+        (size.width > 0.0 && size.height > 0.0 && size.width.is_finite() && size.height.is_finite())
+            || !matches!(tree.get(layout.node).map(|node| &node.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "slider")
+    }
+
     // Windowed layout and Tab probing can retire a row after the pre-walk
     // checks. Only drop dead targets, after releasing the mutable tree borrow.
     // A clipped or temporarily retained row can still own a live composition.
@@ -4209,7 +4284,17 @@ impl WgpuApp {
     fn clear_retired_focus(&mut self) -> bool {
         let Some(core) = &self.core else { return false };
         let retired = |id| core.borrow().tree().get(id).is_none();
-        let focus_retired = self.focused_node.is_some_and(retired);
+        let focus_retired = self.focused_node.is_some_and(|id| {
+            let core = core.borrow();
+            let tree = core.tree();
+            tree.get(id).is_none_or(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "slider")
+                    && !self
+                        .layouts
+                        .iter()
+                        .any(|layout| layout.node == id && Self::has_focus_bounds(tree, layout))
+            })
+        });
         if self
             .pending_ime_target
             .unwrap_or(self.ime_target)
@@ -4253,6 +4338,33 @@ impl WgpuApp {
             self.focus_ring_fade_anchor = None;
             self.invalidate_focus_paint();
         }
+    }
+
+    // Keep every enabled item independently addressable to native
+    // accessibility while Tab visits only one button per group.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tab_order(&self) -> Vec<NodeId> {
+        use mikui_core::components::toggle_group;
+        let mut order = self.focus_order();
+        if let Some(core) = &self.core {
+            let core = core.borrow();
+            let tree = core.tree();
+            let mut stops = std::collections::HashMap::new();
+            order.retain(|&id| {
+                toggle_group::group(tree, id).is_none_or(|parent| {
+                    let stop = stops.entry(parent).or_insert_with(|| {
+                        self.focused_node
+                            .filter(|&focused| {
+                                toggle_group::group(tree, focused) == Some(parent)
+                                    && toggle_group::enabled(tree, focused)
+                            })
+                            .or_else(|| toggle_group::tab_stop(tree, parent))
+                    });
+                    *stop == Some(id)
+                })
+            });
+        }
+        order
     }
 
     /// Current keyboard location. A retained host can capture it before
@@ -4323,6 +4435,7 @@ impl WgpuApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn focus_tab_stop(&mut self, new_focus: NodeId) -> bool {
+        self.dismiss_popovers_for_focus(new_focus);
         if Some(new_focus) == self.focused_node {
             // #388 review follow-up: this is the single-focusable-entry
             // wrap-around case (Tab lands back on the node that's already
@@ -4454,6 +4567,7 @@ impl WgpuApp {
             self.close_context_menu_for_item(id);
             self.close_alert_dialog_if_button_is_its_own(id);
             self.activate_sidebar(id);
+            self.activate_popover(id);
             // A Toggle can mutate even without a handler or a visual arm
             // change (for example while the pointer holds the same target).
             true
@@ -4561,6 +4675,10 @@ impl WgpuApp {
         let mut areas = Vec::new();
         let mut id = id;
         while let Some(node) = tree.get(id) {
+            if matches!(&node.kind, NodeKind::Custom {type_name, ..} if type_name == mikui_core::components::popover::TYPE_NAME)
+            {
+                break;
+            }
             if matches!(node.kind, NodeKind::ScrollArea(_)) {
                 if let Some(&entry) = self.scroll_areas.iter().find(|&&(sid, _)| sid == id) {
                     areas.push(entry);
@@ -4623,6 +4741,16 @@ impl WgpuApp {
                         return false;
                     };
                     target_rect = divider;
+                } else if type_name == "chart" {
+                    // When the plot is taller than the viewport keep its live
+                    // readout visible. Repeated arrows must not alternate
+                    // between aligning the top and the bottom of the plot.
+                    for (area, _) in &areas {
+                        if let Some(viewport) = self.scroll_viewports.get(area) {
+                            target_rect.size.height =
+                                target_rect.size.height.min(viewport.rect.size.height);
+                        }
+                    }
                 } else if type_name == "menu_list" {
                     let Some(index) =
                         mikui_core::components::menu_list::model(props).selected_index()
@@ -4746,35 +4874,11 @@ impl WgpuApp {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let highlighted = {
-            let core_ref = core.borrow();
-            match core_ref.tree().get(select_id).map(|node| &node.kind) {
-                Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
-                    let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-                    if !open {
-                        return false;
-                    }
-                    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0);
-                    props
-                        .get("highlighted")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(selected)
-                }
-                _ => return false,
-            }
+        let Some(option_rect) =
+            crate::walker::select_highlight_rect(core.borrow().tree(), select_id, select_rect)
+        else {
+            return false;
         };
-        let option_rect = crate::types::Rect::new(
-            crate::types::Point::new(
-                select_rect.origin.x,
-                select_rect.origin.y
-                    + crate::components::SELECT_TRIGGER_HEIGHT_PX
-                    + highlighted as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            ),
-            Size::new(
-                select_rect.size.width,
-                crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
-            ),
-        );
         self.scroll_rect_into_view(&areas, option_rect)
     }
 
@@ -4861,73 +4965,163 @@ impl WgpuApp {
         self.scroll_drag.take().is_some()
     }
 
-    /// Begin a `Slider` press-and-hold drag if `cursor` lands on a live,
-    /// enabled `"slider"` `HitTestEntry` (#580/#598) — mirrors
-    /// [`WgpuApp::begin_scroll_thumb_drag`]'s own role in
-    /// [`WgpuApp::handle_mouse_press`], called just ahead of it so a press
-    /// on a slider's track never also runs the normal press-to-arm click
-    /// gesture. Unlike a scrollbar thumb (which must be grabbed exactly),
-    /// a press *anywhere* on the track jumps the value to that position
-    /// immediately — the same "click-to-position" behavior a native
-    /// `<input type="range">` gives for free — via
-    /// [`crate::pointer::dispatch_custom_click`], the identical helper
-    /// `WgpuApp::fire_action`'s release path and `mikui-web`'s canvas mode
-    /// both already call, so the click-to-position math lives in exactly
-    /// one place regardless of whether a drag follows. Returns `true` if
-    /// a drag began — the caller must not also run its normal press-to-
-    /// arm click handling for this press.
     #[cfg(not(target_arch = "wasm32"))]
-    fn begin_slider_drag(&mut self, cursor: crate::types::Point) -> bool {
-        let Some(core) = self.core.as_ref() else {
+    fn apply_chart_key(&mut self, key: PhysicalKey) -> bool {
+        use mikui_core::headless::ChartSelection;
+        let step = match key {
+            PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => ChartSelection::Next,
+            PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => ChartSelection::Previous,
+            PhysicalKey::Code(KeyCode::Home) => ChartSelection::First,
+            PhysicalKey::Code(KeyCode::End) => ChartSelection::Last,
+            _ => return false,
+        };
+        let (Some(core), Some(focused)) = (&self.core, self.focused_node) else {
+            return false;
+        };
+        // select validates the focused source, including its type and data.
+        if mikui_core::components::chart::select(core.borrow_mut().tree_mut(), focused, step)
+            .is_none()
+        {
+            return false;
+        }
+        self.scroll_into_view(focused);
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_chart_hover(&self) -> bool {
+        if self.slider_drag.is_some()
+            || self.scroll_drag.is_some()
+            || self.text_field_drag.is_some()
+            || self.over_toast()
+        {
+            return false;
+        }
+        let (Some(core), Some(cursor)) = (
+            &self.core,
+            self.pointer.cursor_logical(self.cursor_scale_factor()),
+        ) else {
             return false;
         };
         let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
             return false;
         };
-        let mut core_mut = core.borrow_mut();
-        let is_slider = matches!(
-            core_mut.tree().get(hit.node).map(|n| &n.kind),
-            Some(NodeKind::Custom { type_name, .. }) if type_name == "slider"
-        );
-        if !is_slider {
+        if !matches!(core.borrow().tree().get(hit.node).map(|node| &node.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "chart")
+            || !self.mouse_input_allowed_given_open_alert_dialog(cursor)
+        {
             return false;
         }
-        crate::pointer::dispatch_custom_click(
-            core_mut.tree_mut(),
-            hit.node,
-            hit.value_rect.unwrap_or(hit.rect),
-            cursor,
+        crate::components::chart::point_at(core.borrow_mut().tree_mut(), hit.node, hit.rect, cursor)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn enabled_slider<'a>(
+        &self,
+        tree: &'a mikui_runtime::AppTree,
+        id: NodeId,
+    ) -> Option<&'a serde_json::Value> {
+        let NodeKind::Custom { type_name, props } = &tree.get(id)?.kind else {
+            return None;
+        };
+        (type_name == "slider"
+            && is_keyboard_focusable_custom(type_name, props)
+            && !tree.is_hidden_at_viewport(id, self.scene.viewport.width)
+            && self.sidebar_allows(tree, id))
+        .then_some(props)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slider_grab_offset(
+        &self,
+        props: &serde_json::Value,
+        bounds: crate::types::Rect,
+        cursor: crate::types::Point,
+    ) -> Option<f32> {
+        let (_, travel, diameter) = crate::components::slider_geometry(
+            bounds,
+            self.theme().retained_slider().thumb_diameter,
         );
-        drop(core_mut);
-        self.slider_drag = Some(hit.node);
+        let fraction = mikui_core::components::slider::model(props).fraction();
+        let offset = cursor.x - (travel.origin.x + fraction * travel.size.width);
+        let dy = cursor.y - (travel.origin.y + travel.size.height * 0.5);
+        (offset.hypot(dy) <= diameter * 0.5).then_some(offset)
+    }
+
+    /// Track presses jump immediately. Grabbing a thumb near its edge
+    /// preserves the grab point, even when the value grid is very fine.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_slider_drag(&mut self, cursor: crate::types::Point) -> bool {
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        let Some(core) = &self.core else { return false };
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        let Some(props) = self.enabled_slider(tree, hit.node) else {
+            return false;
+        };
+        let travel = hit.value_rect.unwrap_or(hit.rect);
+        let grab = if let Some(offset) = self.slider_grab_offset(props, hit.rect, cursor) {
+            offset
+        } else {
+            crate::pointer::dispatch_custom_click(tree, hit.node, travel, cursor);
+            0.0
+        };
+        drop(core);
+        self.handle_text_field_focus_click(None);
+        self.sync_focused_node_on_click(Some(hit.node));
+        self.slider_drag = Some((hit.node, grab));
         true
     }
 
-    /// Continue an in-progress `Slider` drag to `cursor` (#580/#598); a
-    /// no-op returning `false` if no drag is in progress. Re-reads the
-    /// dragged node's *current* `HitTestEntry` from `self.hit_tests` each
-    /// call — not a rect cached at drag start — so a window resize or
-    /// scroll mid-drag re-targets against fresh geometry instead of a
-    /// stale snapshot, the same freshness [`WgpuApp::update_scroll_thumb_drag`]
-    /// gets from recomputing its own regions every call. If the dragged
-    /// node has dropped out of `self.hit_tests` (removed from the tree
-    /// mid-gesture), ends the drag rather than dragging against stale
-    /// geometry — mirroring [`WgpuApp::update_scroll_thumb_drag`]'s
-    /// identical guard.
     #[cfg(not(target_arch = "wasm32"))]
-    fn update_slider_drag(&mut self, cursor: crate::types::Point) -> bool {
-        let Some(node) = self.slider_drag else {
+    fn update_slider_drag(&mut self, mut cursor: crate::types::Point) -> bool {
+        let Some((id, offset)) = self.slider_drag else {
             return false;
         };
-        let Some(entry) = self.hit_tests.iter().find(|e| e.node == node) else {
-            self.slider_drag = None;
+        let Some(entry) = self.hit_tests.iter().find(|e| e.node == id && !e.disabled) else {
+            self.cancel_pending_gestures();
             return false;
         };
-        let rect = entry.value_rect.unwrap_or(entry.rect);
-        let Some(core) = self.core.as_ref() else {
+        let Some(core) = &self.core else { return false };
+        if self.enabled_slider(core.borrow().tree(), id).is_none() {
+            self.cancel_pending_gestures();
+            return false;
+        }
+        let travel = entry.value_rect.unwrap_or(entry.rect);
+        cursor.x -= offset;
+        crate::pointer::dispatch_custom_click(core.borrow_mut().tree_mut(), id, travel, cursor);
+        true
+    }
+
+    /// A recognized key stays with the slider even at a clamped endpoint,
+    /// so holding it cannot start scrolling the containing panel.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_slider_key(&mut self, key: PhysicalKey) -> bool {
+        use mikui_core::components::slider;
+        let adjust = match key {
+            PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowUp) => slider::increment,
+            PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowDown) => slider::decrement,
+            PhysicalKey::Code(KeyCode::Home) => slider::jump_to_min,
+            PhysicalKey::Code(KeyCode::End) => slider::jump_to_max,
+            PhysicalKey::Code(KeyCode::PageUp) => slider::page_increment,
+            PhysicalKey::Code(KeyCode::PageDown) => slider::page_decrement,
+            _ => return false,
+        };
+        let (Some(core), Some(id)) = (&self.core, self.focused_node) else {
             return false;
         };
-        crate::pointer::dispatch_custom_click(core.borrow_mut().tree_mut(), node, rect, cursor);
+        let mut core = core.borrow_mut();
+        let tree = core.tree_mut();
+        if self.ctrl_held
+            || self.alt_held
+            || self.cmd_held
+            || self.enabled_slider(tree, id).is_none()
+        {
+            return false;
+        }
+        adjust(tree, id);
         true
     }
 
@@ -4994,6 +5188,32 @@ impl WgpuApp {
         self.scroll_area_at(cursor)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn navigate_toggle_group(&mut self, physical_key: PhysicalKey) -> bool {
+        use mikui_core::input::Key;
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowRight) => Key::Right,
+            PhysicalKey::Code(KeyCode::ArrowLeft) => Key::Left,
+            PhysicalKey::Code(KeyCode::ArrowDown) => Key::Down,
+            PhysicalKey::Code(KeyCode::ArrowUp) => Key::Up,
+            PhysicalKey::Code(KeyCode::Home) => Key::Home,
+            PhysicalKey::Code(KeyCode::End) => Key::End,
+            _ => return false,
+        };
+        let (Some(focused), Some(core)) = (self.focused_activation_target(), &self.core) else {
+            return false;
+        };
+        let target = mikui_core::components::toggle_group::navigate(
+            core.borrow_mut().tree_mut(),
+            focused,
+            key,
+        );
+        let Some(target) = target else { return false };
+        self.cancel_pending_activation_key();
+        self.focus_tab_stop(target);
+        true
+    }
+
     /// Routes a real keyboard key to the Tab-focused `checkbox`/
     /// `radio_group`/`select`/`tabs` `Custom` node's own tree-level
     /// write-back (#581 review round 3) — the same functions a mouse
@@ -5052,7 +5272,13 @@ impl WgpuApp {
                 Some(NodeKind::Custom { type_name, props })
                     if matches!(
                         type_name.as_str(),
-                        "menu_list" | "checkbox" | "radio_group" | "select" | "tabs"
+                        "chart"
+                            | "menu_list"
+                            | "toggle_button"
+                            | "checkbox"
+                            | "radio_group"
+                            | "select"
+                            | "tabs"
                     ) =>
                 {
                     let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -5062,6 +5288,7 @@ impl WgpuApp {
             }
         };
         let action_id = match type_name.as_str() {
+            "toggle_button" => return self.navigate_toggle_group(physical_key),
             "menu_list" => {
                 use mikui_core::input::NavigationIntent;
                 if self.focused_activation_target() != Some(focused) {
@@ -5100,6 +5327,7 @@ impl WgpuApp {
                 }
                 _ => return false,
             },
+            "chart" => return self.apply_chart_key(physical_key),
             "radio_group" => match physical_key {
                 PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
                     mikui_core::components::radio_group::select_next(
@@ -5134,33 +5362,20 @@ impl WgpuApp {
                 }
                 _ => return false,
             },
-            "select" => match physical_key {
-                PhysicalKey::Code(KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
-                    if !repeat =>
-                {
-                    if is_open {
-                        mikui_core::components::select::confirm(
-                            core.borrow_mut().tree_mut(),
-                            focused,
-                        )
-                    } else {
-                        mikui_core::components::select::open(core.borrow_mut().tree_mut(), focused)
-                    }
-                }
-                PhysicalKey::Code(KeyCode::ArrowDown) => {
-                    mikui_core::components::select::highlight_next(
-                        core.borrow_mut().tree_mut(),
-                        focused,
-                    )
-                }
-                PhysicalKey::Code(KeyCode::ArrowUp) => {
-                    mikui_core::components::select::highlight_previous(
-                        core.borrow_mut().tree_mut(),
-                        focused,
-                    )
-                }
-                _ => return false,
-            },
+            "select" => {
+                let key =
+                    match physical_key {
+                        PhysicalKey::Code(
+                            KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter,
+                        ) if !repeat => "Enter",
+                        PhysicalKey::Code(KeyCode::ArrowDown) => "ArrowDown",
+                        PhysicalKey::Code(KeyCode::ArrowUp) => "ArrowUp",
+                        PhysicalKey::Code(KeyCode::Home) if is_open => "Home",
+                        PhysicalKey::Code(KeyCode::End) if is_open => "End",
+                        _ => return false,
+                    };
+                mikui_core::components::select::key_down(core.borrow_mut().tree_mut(), focused, key)
+            }
             _ => return false,
         };
         if let Some(action_id) = action_id {
@@ -5483,7 +5698,7 @@ impl WgpuApp {
         let font_id = self.text_field_font_id();
         let hit = {
             let core_ref = core.borrow();
-            crate::pointer::textarea_caret_hit(
+            crate::pointer::textarea_caret_hit_for_viewport(
                 core_ref.tree(),
                 &self.hit_tests,
                 self.text_system.as_ref(),
@@ -5492,6 +5707,7 @@ impl WgpuApp {
                 armed,
                 cursor.x,
                 cursor.y,
+                self.scene.viewport.width,
             )
         };
         let (node_id, caret) = hit?;
@@ -5700,27 +5916,42 @@ impl WgpuApp {
             // the button without its pressed chrome.
             return self.cancel_pending_gestures() || key_cancelled || had_preedit;
         }
-        // Popup rows paint above the page, including any covered menu triggers.
+        // The Combobox popup paints above the preview and owns its release.
         if self.combobox_press(cursor, had_preedit) {
+            self.close_all_open_hover_cards();
             return true;
         }
         if let Some(changed) = self.press_context_row(cursor) {
             return changed || key_cancelled;
         }
-        let popup_closed = self.combobox_outside_press(cursor)
-            | self.dismiss_menubar_outside(cursor)
-            | self.dismiss_context_popup();
+        if self.popover_outside(cursor) {
+            // An outside gesture dismisses only the innermost popup.
+            if self.combobox_outside_press(cursor) {
+                self.cancel_pending_gestures();
+                return true;
+            }
+            return self.close_popover();
+        }
+        let combobox_closed = self.combobox_outside_press(cursor);
+        if self.hover_card_surface_at(cursor) {
+            self.left_press = LeftPress::Cancelled;
+            self.pointer.cancel();
+            return self.update_armed_node() || key_cancelled || had_preedit || combobox_closed;
+        }
+        let preview_closed = self.dismiss_hover_card_outside(cursor);
+        let popup_closed =
+            combobox_closed | self.dismiss_menubar_outside(cursor) | self.dismiss_context_popup();
         if popup_closed {
             // Refresh the hit list before routing the same press to the page.
             self.rebuild_scene_from_tree();
         }
-        let needs_redraw = key_cancelled || had_preedit || popup_closed;
+        let needs_redraw = key_cancelled || had_preedit || popup_closed || preview_closed;
         // The drawer clips its controls, but a Menubar popup paints above
         // that clip. Let its visible hits claim the press before the backdrop.
         if let Some(changed) = self.route_menubar_press(cursor) {
             return changed || needs_redraw;
         }
-        if self.sidebar_outside(cursor) {
+        if self.sidebar_outside(cursor) && self.popovers.top().is_none() {
             return self.close_sidebar_modal() || needs_redraw;
         }
         // #335: a press on a scrollbar thumb begins a drag instead of
@@ -5740,7 +5971,14 @@ impl WgpuApp {
         }
         // Press-to-arm: record the topmost-hit node; never fire on press
         // (Codex round-10 Q4).
-        let armed = self.pointer.on_press(&self.hit_tests, cursor);
+        let armed = {
+            let core = self.core.as_ref().map(|core| core.borrow());
+            self.pointer.on_press_with_tree(
+                &self.hit_tests,
+                cursor,
+                core.as_ref().map(|core| core.tree()),
+            )
+        };
         self.navigation_pointer_press =
             armed.is_some_and(|id| self.navigation_menu_index(id).is_some());
         let navigation_closed =
@@ -5900,32 +6138,23 @@ impl WgpuApp {
             return false;
         }
         if self.end_slider_drag() {
-            // #580/#598 review follow-up: the *value* at release time was
-            // already written (and its redraw already requested) by
-            // `begin_slider_drag`/`update_slider_drag`, so there is
-            // nothing further to fire there — but unlike the scrollbar
-            // thumb above (not a focusable form control, same as a real
-            // native scrollbar), a `Slider` press/drag is itself a click
-            // on an interactive control and must apply the exact same
-            // focus cleanup an ordinary click does below
-            // (`handle_text_field_focus_click`/`sync_focused_node_on_click`)
-            // — without this, a previously-focused `TextField` silently
-            // stayed focused through a slider interaction elsewhere, so
-            // subsequent typing kept editing it. The generic path below
-            // would instead pass `Some(this slider's node)` here, but
-            // both helpers treat any non-`TextField` node the same as
-            // `None` — a slider is never a `TextField`, so passing `None`
-            // directly reaches the exact same blur/clear-focus outcome.
-            let keyboard_focus_changed = self.sync_focused_node_on_click(None);
-            let focus_changed = self.handle_text_field_focus_click(None);
-            return focus_changed || keyboard_focus_changed;
+            // Focus transferred on press. Releasing outside must not blur
+            // the slider or activate the control under the pointer.
+            return false;
         }
         if drag_node.is_none() && gesture_node.is_none() {
             if let Some(changed) = self.route_menubar_release(cursor) {
                 return changed;
             }
         }
-        let click = self.pointer.on_release(&self.hit_tests, cursor);
+        let (pressed_node, click) = {
+            let core = self.core.as_ref().map(|core| core.borrow());
+            self.pointer.on_release_with_tree(
+                &self.hit_tests,
+                cursor,
+                core.as_ref().map(|core| core.tree()),
+            )
+        };
         if navigation_press
             && click.is_none_or(|hit| self.navigation_menu_index(hit.node).is_none())
         {
@@ -5956,11 +6185,12 @@ impl WgpuApp {
         // instead of `click`'s node — `on_release` only fires when the
         // release lands back on the armed node, so this only ever
         // overrides the miss case, never disagrees with a real hit.
+        // A Select keeps focus across rows, even when they don't match.
+        // Redirect a plain Input Group add-on only after a completed click.
         let focus_target = gesture_node.or(drag_node).or_else(|| {
-            let id = click?.node;
-            // Resolve plain add-ons only on a completed click. The ordinary
-            // focus path below still checks disabled state for both editors.
-            Some(self.input_group_addon_target(id).unwrap_or(id))
+            click
+                .and_then(|hit| self.input_group_addon_target(hit.node))
+                .or(pressed_node)
         });
         // #388: a click's keyboard-focus consequence, independent of
         // `focus_changed`'s text-editing one above — see
@@ -5997,6 +6227,7 @@ impl WgpuApp {
         // open/close calls just above.
         let disclosure_toggled = self.toggle_disclosure_if_trigger(click.node);
         let sidebar_toggled = self.activate_sidebar(click.node);
+        let popover_toggled = self.activate_popover(click.node);
         fired
             || focus_changed
             || keyboard_focus_changed
@@ -6006,6 +6237,7 @@ impl WgpuApp {
             || alert_dialog_closed
             || disclosure_toggled
             || sidebar_toggled
+            || popover_toggled
     }
 
     /// Closes every open `ContextMenu` whose trigger `clicked` isn't —
@@ -6320,7 +6552,7 @@ impl WgpuApp {
         if let Some(state) = &self.state {
             if self.ime_target.is_some() {
                 state.window.set_ime_allowed(false);
-                #[cfg(target_os = "macos")]
+                #[cfg(all(winit_shell, target_os = "macos"))]
                 macos_ime::discard_marked_text(&state.window);
             }
             if target.is_some() {
@@ -6345,11 +6577,11 @@ impl WgpuApp {
             let rect = layout.rect;
             let scale = self.cursor_scale_factor();
             state.window.set_ime_cursor_area(
-                winit::dpi::PhysicalPosition::new(
+                crate::platform::PhysicalPosition::new(
                     rect.origin.x as f64 * scale,
                     rect.origin.y as f64 * scale,
                 ),
-                winit::dpi::PhysicalSize::new(
+                crate::platform::PhysicalSize::new(
                     rect.size.width as f64 * scale,
                     rect.size.height as f64 * scale,
                 ),
@@ -7287,7 +7519,7 @@ impl std::fmt::Debug for WgpuApp {
 /// factor came from.
 #[cfg(not(target_arch = "wasm32"))]
 fn logical_viewport_from_physical_size(
-    size: winit::dpi::PhysicalSize<u32>,
+    size: crate::platform::PhysicalSize<u32>,
     scale_factor: f64,
 ) -> Size {
     let scale = (scale_factor as f32).max(f32::EPSILON);
@@ -7326,7 +7558,7 @@ fn logical_viewport_from_physical_size(
 /// field was last set. So the actual constraint this crate must hold is
 /// "never call `with_decorations(false)`", not "call it only before the
 /// titlebar flags".
-#[cfg(target_os = "macos")]
+#[cfg(all(winit_shell, target_os = "macos"))]
 fn apply_embedded_titlebar(attrs: WindowAttributes) -> WindowAttributes {
     use winit::platform::macos::WindowAttributesExtMacOS;
     attrs
@@ -7345,7 +7577,7 @@ fn apply_embedded_titlebar(attrs: WindowAttributes) -> WindowAttributes {
 /// that through this exact seam — rather than reimplementing the flag
 /// combination in the test — is what makes the test actually verify
 /// production code instead of its own copy of it.
-#[cfg(target_os = "macos")]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
     apply_embedded_titlebar(Window::default_attributes())
@@ -7386,7 +7618,7 @@ pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
 /// threads this into `WgpuAppState` so it lives exactly as long as the
 /// window itself; dropping it immediately instead would remove the
 /// installed view right away.
-#[cfg(target_os = "macos")]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[allow(unsafe_code)] // second FFI seam in the crate — see crate-root `deny` rationale
 #[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
 fn apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
@@ -7422,15 +7654,16 @@ fn apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
 /// needs to exercise the exact production call, not a reimplementation
 /// of it. The caller must keep the returned handle alive — see
 /// [`apply_vibrancy`]'s own doc.
-#[cfg(target_os = "macos")]
+#[cfg(all(winit_shell, target_os = "macos"))]
 #[doc(hidden)]
 #[must_use = "dropping the returned handle immediately removes the installed NSVisualEffectView"]
 pub fn __debug_apply_vibrancy(window: &Window) -> Option<mikui_native::VibrancyHandle> {
     apply_vibrancy(window)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 impl ApplicationHandler for WgpuApp {
+    #[cfg(winit_shell)]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Headless mode: walk once for the smoke gate, then exit without
         // ever creating a window or wgpu surface. Lets CI validate the
@@ -7555,10 +7788,12 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
+    #[cfg(winit_shell)]
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.set_surface_suspended(true);
     }
 
+    #[cfg(winit_shell)]
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -7701,7 +7936,10 @@ impl ApplicationHandler for WgpuApp {
                 // every other cursor motion. Independent of the M2 bridge
                 // above: this must redraw on every platform, not just
                 // macOS during an active resize.
-                if self.update_navigation_hover() | self.update_hovered_node() {
+                if self.update_navigation_hover()
+                    | self.update_hovered_node()
+                    | self.update_chart_hover()
+                {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -7896,6 +8134,7 @@ impl ApplicationHandler for WgpuApp {
                         )
                         || self
                             .apply_focused_textarea_key(event.physical_key, event.text.as_deref())
+                        || (!is_synthetic && self.apply_slider_key(event.physical_key))
                         || self.apply_custom_control_key_down(event.physical_key, event.repeat)
                         || self.apply_key_to_scroll_area(event.physical_key);
                     if changed {
@@ -8025,6 +8264,7 @@ impl ApplicationHandler for WgpuApp {
         }
     }
 
+    #[cfg(winit_shell)]
     /// Resize-active redraw pump (#99). macOS fires `Resized` continuously
     /// during a live-resize gesture; between events the OS may present a
     /// frame at the new layer size before the next rendered frame catches
@@ -8097,6 +8337,57 @@ impl WgpuApp {
             Some(_) => requested,
             None => requested || self.resize_redraw_pump_armed(),
         }
+    }
+
+    /// One idle turn for a host that owns the loop: advance the retained
+    /// timers the winit waiting tick advances. Returns whether a frame is
+    /// due now and the next deadline still to arm.
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    pub(crate) fn owner_tick(&mut self) -> (bool, Option<std::time::Instant>) {
+        let now = std::time::Instant::now();
+        let (hover_changed, hover_deadline) = self.update_hover_cards(now);
+        let mut due = hover_changed || std::mem::take(&mut self.redraw_requested);
+        // An expired retry is consumed here, as in the winit tick, so a frame
+        // that keeps skipping re-arms it with a fresh delay instead of
+        // finding the same overdue deadline every turn.
+        if self.toasts.retry_at.is_some_and(|at| at <= now) {
+            self.toasts.retry_at = None;
+            due = true;
+        }
+        let mut deadline = hover_deadline
+            .into_iter()
+            .chain(self.toasts.deadline())
+            .chain(self.toasts.retry_at.filter(|_| !self.surface_occluded))
+            .chain(
+                self.spinners
+                    .deadline()
+                    .filter(|_| !self.surface_occluded && self.toasts.retry_at.is_none()),
+            )
+            .min();
+        // The caret blinks only while a text field is focused, and the tree
+        // is not dirty on a phase flip, so mark it for the next rebuild.
+        let focused = self
+            .core
+            .as_ref()
+            .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
+        if focused {
+            let elapsed = self.caret_blink_anchor.elapsed();
+            let visible = mikui_runtime::animation::caret_visible(elapsed);
+            if self.caret_blink_last_visible != Some(visible) {
+                self.caret_blink_last_visible = Some(visible);
+                self.caret_blink_redraw_pending = true;
+                if let Some(core) = self.core.as_ref() {
+                    core.borrow_mut().tree_mut().mark_dirty();
+                }
+                due = true;
+            }
+            let next = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
+            deadline = Some(deadline.map_or(next, |other| other.min(next)));
+        } else {
+            self.caret_blink_last_visible = None;
+        }
+        let due = due || deadline.is_some_and(|at| at <= now);
+        (due, deadline.filter(|&at| at > now))
     }
 
     /// `about_to_wait`'s actual logic, factored out so it's callable from
@@ -8518,8 +8809,10 @@ mod tests {
     #[test]
     fn logical_viewport_handles_integer_scale_factor() {
         // Retina 2× display: 1600×1200 physical → 800×600 logical (#97).
-        let viewport =
-            logical_viewport_from_physical_size(winit::dpi::PhysicalSize::new(1600, 1200), 2.0);
+        let viewport = logical_viewport_from_physical_size(
+            crate::platform::PhysicalSize::new(1600, 1200),
+            2.0,
+        );
         assert_eq!(viewport.width, 800.0);
         assert_eq!(viewport.height, 600.0);
     }
@@ -8530,7 +8823,7 @@ mod tests {
         // Fractional scale (1.5×) is preserved, not rounded (Codex Q8):
         // 1200×900 physical → 800×600 logical.
         let viewport =
-            logical_viewport_from_physical_size(winit::dpi::PhysicalSize::new(1200, 900), 1.5);
+            logical_viewport_from_physical_size(crate::platform::PhysicalSize::new(1200, 900), 1.5);
         assert_eq!(viewport.width, 800.0);
         assert_eq!(viewport.height, 600.0);
     }
@@ -8604,7 +8897,7 @@ mod tests {
         let scale_factors = [1.0_f64, 2.0, 3.0];
         for (width, height) in logical_sizes {
             for scale in scale_factors {
-                let physical = winit::dpi::PhysicalSize::new(
+                let physical = crate::platform::PhysicalSize::new(
                     (width as f64 * scale).round() as u32,
                     (height as f64 * scale).round() as u32,
                 );
@@ -9265,8 +9558,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn empty_focus_visits_only_enabled_actions_in_reading_order() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Empty, Mikui as CoreMikui, Text};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let calls = Rc::new(Cell::new(0));
         let pressed = Rc::clone(&calls);
@@ -9406,10 +9699,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn failed_windowed_layout_cancels_pending_press_on_retired_button() {
+        use crate::platform::KeyCode;
         use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea};
         use mikui_runtime::{ClassParseError, WindowedRows};
         use std::num::NonZeroU32;
-        use winit::keyboard::KeyCode;
 
         let row_height = NonZeroU32::new(40).unwrap();
         let mut core = CoreMikui::new().child(
@@ -9912,8 +10205,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn space_key_toggles_a_focused_checkbox_and_ignores_repeats() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Checkbox, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(Checkbox::new());
         let registry = WgpuRendererRegistry::with_defaults();
@@ -9948,6 +10241,75 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn chart_pointer_keyboard_and_signed_geometry_share_the_retained_plot() {
+        use crate::types::{Color, Point, Primitive};
+        use mikui_core::components::{Chart, Mikui as CoreMikui};
+        use mikui_core::headless::{ChartData, ChartKind, ChartSeries};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let data = ChartData::new(
+            ["A", "B", "C"],
+            vec![ChartSeries::new("x", "Volume", [255, 0, 0], [1., 0., -3.])],
+        )
+        .unwrap();
+        let core = CoreMikui::new().child(Chart::new("Sales", ChartKind::Bar, data).class("w-64"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        app.set_surface_size(400, 300, 1.);
+        assert!(app.update_frame());
+        let hit = app.hit_tests[0].clone();
+        let plot = hit.rect;
+        let bars: Vec<_> = app
+            .scene()
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q)
+                    if q.fill == Color::rgb(1., 0., 0.) && q.rect.origin.y >= plot.origin.y =>
+                {
+                    Some(q.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bars.len(), 2, "zero must stay empty");
+        assert_eq!(bars[0].height_end(), bars[1].origin.y);
+        assert!((bars[0].size.height * 3. - bars[1].size.height).abs() < 0.001);
+        let selected = |app: &WgpuApp| {
+            let core = app.core().unwrap().borrow();
+            let NodeKind::Custom { props, .. } = &core.tree().get(hit.node).unwrap().kind else {
+                panic!()
+            };
+            props["selected"].as_u64().unwrap()
+        };
+        app.pointer
+            .update_cursor_raw(plot.center().x as f64, plot.center().y as f64);
+        assert!(app.update_chart_hover());
+        assert!(!app.update_chart_hover());
+        assert_eq!(selected(&app), 1);
+        assert_eq!(app.focused_node(), None);
+        let last = Point::new(plot.width_end() - 1., plot.center().y);
+        app.handle_mouse_press(last, std::time::Instant::now());
+        app.handle_mouse_release(last);
+        assert_eq!(selected(&app), 2);
+        assert_eq!(app.focused_node(), Some(hit.node));
+        for (key, row) in [
+            (KeyCode::Home, 0),
+            (KeyCode::ArrowRight, 1),
+            (KeyCode::End, 2),
+            (KeyCode::ArrowLeft, 1),
+        ] {
+            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(key), false));
+            assert_eq!(selected(&app), row);
+        }
+        app.set_surface_size(180, 240, 1.);
+        app.update_frame();
+        assert!(app.hit_tests[0].rect.size.width < plot.size.width);
+        assert_eq!(selected(&app), 1);
+        assert_eq!(app.focused_node(), Some(hit.node));
+    }
+
     /// #581 review round 3: ArrowRight/ArrowLeft on a Tab-focused
     /// `radio_group` must cycle its selection via
     /// [`WgpuApp::apply_custom_control_key_down`], wrapping at both ends
@@ -9956,8 +10318,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn arrow_keys_cycle_a_focused_radio_group_wrapping_at_both_ends() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, RadioGroup};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(RadioGroup::new().option("x").option("y").option("z"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -9996,8 +10358,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn home_and_end_keys_jump_a_focused_tabs_bar_to_first_and_last() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Tabs, View};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(
             Tabs::new()
@@ -10028,6 +10390,95 @@ mod tests {
         assert_eq!(selected(&app), 0);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_select_requires_matching_enabled_pointer_targets() {
+        use mikui_core::components::{Mikui as CoreMikui, Select, SelectOption};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = Rc::clone(&seen);
+        let core = CoreMikui::new().child(
+            Select::native("Fruit")
+                .small(true)
+                .placeholder("Choose")
+                .group(
+                    "Orchard",
+                    [
+                        SelectOption::new("a", "Apple"),
+                        SelectOption::new("p", "Pear").disabled(true),
+                    ],
+                )
+                .group("Stone fruit", [SelectOption::new("plum", "Plum")])
+                .on_change(move |i| record.borrow_mut().push(i)),
+        );
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+        let key = |app: &mut WgpuApp, code| {
+            assert!(app.apply_custom_control_key_down(PhysicalKey::Code(code), false))
+        };
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::End);
+        assert!(app.apply_escape_press());
+        assert_eq!(app.focused_node, Some(id));
+        assert!(seen.borrow().is_empty());
+        key(&mut app, KeyCode::ArrowDown);
+        let rect = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == id)
+            .unwrap()
+            .rect;
+        assert_eq!(rect.size.height, 32.0 + 5.0 * 32.0);
+        let band = |i: i32| {
+            crate::types::Point::new(rect.center().x, rect.origin.y + 16.0 + i as f32 * 32.0)
+        };
+        let trigger = band(0);
+        let apple = band(2);
+        let pear = band(3);
+        let heading = band(4);
+        let plum = band(5);
+        for (start, end, armed) in [
+            (pear, plum, false),
+            (heading, plum, false),
+            (apple, plum, true),
+            (trigger, plum, true),
+            (plum, trigger, true),
+            (plum, pear, true),
+            (pear, pear, false),
+            (heading, heading, false),
+        ] {
+            app.handle_mouse_press(start, std::time::Instant::now());
+            assert_eq!(app.pointer.armed(), armed.then_some(id));
+            app.handle_mouse_release(end);
+            assert!(app.pointer.armed().is_none());
+            assert!(app.select_is_open(id));
+            assert_eq!(app.focused_node, Some(id));
+            assert!(seen.borrow().is_empty());
+        }
+        app.handle_mouse_press(plum, std::time::Instant::now());
+        app.handle_mouse_release(band(6));
+        assert!(app.pointer.armed().is_none());
+        assert!(!app.select_is_open(id));
+        assert!(seen.borrow().is_empty());
+
+        for open in [true, false, true] {
+            app.handle_mouse_press(trigger, std::time::Instant::now());
+            assert_eq!(app.pointer.armed(), Some(id));
+            app.handle_mouse_release(trigger);
+            assert_eq!(app.select_is_open(id), open);
+            assert!(seen.borrow().is_empty());
+        }
+        app.handle_mouse_press(plum, std::time::Instant::now());
+        assert!(seen.borrow().is_empty());
+        app.handle_mouse_release(plum);
+        assert!(!app.select_is_open(id));
+        assert_eq!(*seen.borrow(), [2]);
+        assert_eq!(app.focused_node, Some(id));
+    }
+
     /// #581 review round 3: a focused, closed `select` opens on
     /// ArrowDown (highlighting, not confirming); a focused, open one
     /// commits the live highlight on Enter; Escape closes an open one
@@ -10037,8 +10488,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn select_keyboard_dispatch_opens_highlights_confirms_and_escape_closes() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(Select::new().option("x").option("y").option("z"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -10111,8 +10562,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn tabbing_away_from_an_open_select_closes_it_without_committing_its_highlight() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new()
             .child(Select::new().option("x").option("y").option("z"))
@@ -10193,8 +10644,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn handle_activation_key_fires_on_key_up_not_key_down() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -10232,8 +10683,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn handle_activation_key_never_fires_a_disabled_or_handlerless_button() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new()
             .child(Button::new("Disabled").on_press(|| {}).disabled(true))
@@ -10273,8 +10724,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn tab_away_mid_hold_cancels_the_pending_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -10319,8 +10770,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn escape_cancels_a_pending_keyboard_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -10351,8 +10802,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn route_activation_key_falls_through_for_a_focused_text_field() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, TextField};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
@@ -10386,8 +10837,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn route_activation_key_intercepts_enter_numpad_enter_and_space_for_a_focused_button() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         for code in [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space] {
             let core = CoreMikui::new().child(Button::new("Save").on_press(|| {}));
@@ -10754,8 +11205,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn tabbing_away_from_an_open_select_rescrolls_against_the_post_close_layout() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         // `h-32` (128px) matches the review's own repro exactly. Two
         // closed selects (36px trigger each, 72px total) comfortably fit
@@ -10862,8 +11313,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn arrow_down_scrolls_the_newly_highlighted_select_option_row_into_view() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(
             ScrollArea::new()
@@ -10946,8 +11397,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn opening_a_select_with_its_last_option_selected_scrolls_the_highlight_into_view() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Select};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let core = CoreMikui::new().child(
             ScrollArea::new().class("h-32").child(
@@ -11012,10 +11463,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn confirming_a_select_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{
             Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
         };
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let mut select = Select::new();
         for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
@@ -11089,13 +11540,14 @@ mod tests {
     /// (`close_focused_open_select`) from Enter/Space's own
     /// `apply_custom_control_key_down`, so it needed its own,
     /// independent fix and its own, independent regression test.
+    #[cfg(winit_shell)]
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn escaping_a_select_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view() {
+        use crate::platform::PhysicalKey;
         use mikui_core::components::{
             Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
         };
-        use winit::keyboard::PhysicalKey;
 
         let mut select = Select::new();
         for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
@@ -11177,10 +11629,10 @@ mod tests {
     #[test]
     fn clicking_a_select_option_scrolled_deep_into_a_long_list_scrolls_its_trigger_back_into_view()
     {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{
             Mikui as CoreMikui, ScrollArea, Select, Text as CoreText, View,
         };
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let mut select = Select::new();
         for label in ["a", "b", "c", "d", "e", "f", "g", "h"] {
@@ -12211,7 +12663,7 @@ mod tests {
         // (see the other wheel tests, which use e.g. `LineDelta(0.0,
         // -3.0)` to increase the stored offset).
         assert!(app.apply_wheel_to_scroll_area(MouseScrollDelta::PixelDelta(
-            winit::dpi::PhysicalPosition::new(0.0, -20.0)
+            crate::platform::PhysicalPosition::new(0.0, -20.0)
         )));
         let stored = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
         assert!(
@@ -13468,6 +13920,7 @@ mod tests {
     // `titleVisibility`, and do the traffic-light buttons survive) lives
     // in `crates/wgpu/tests/macos_embedded_titlebar.rs` instead, which
     // can inspect the live AppKit object this unit test cannot reach.
+    #[cfg(winit_shell)]
     #[cfg(target_os = "macos")]
     #[test]
     fn window_attributes_builds_with_embedded_titlebar_on_macos() {
@@ -13494,6 +13947,7 @@ mod tests {
     // 0.30.13's `src/window.rs`), so this is checkable here without a
     // real window, unlike the AppKit-side structural checks that live in
     // `crates/wgpu/tests/macos_vibrancy.rs` instead.
+    #[cfg(winit_shell)]
     #[cfg(target_os = "macos")]
     #[test]
     fn window_attributes_requests_transparent_window_when_vibrancy_armed() {
@@ -13659,8 +14113,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn handle_activation_key_drains_the_theme_toggle_flag_and_toggles_the_theme() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let flag = Rc::new(Cell::new(false));
         let flag_in = Rc::clone(&flag);
@@ -13701,8 +14155,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn release_of_a_different_physical_key_does_not_fire_the_pending_press() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks_a = Rc::new(Cell::new(0u32));
         let clicks_a_in = Rc::clone(&clicks_a);
@@ -13764,8 +14218,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn route_activation_key_rejects_synthetic_events() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13816,8 +14270,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn window_focus_loss_cancels_a_pending_keyboard_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13855,8 +14309,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn mouse_click_moving_focus_away_cancels_a_pending_keyboard_activation() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13901,8 +14355,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn resizing_below_an_sm_breakpoint_cancels_a_keyboard_press_on_a_button_that_becomes_hidden() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -13955,8 +14409,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn hidden_focused_button_is_rejected_as_an_activation_target_even_with_stale_focus() {
+        use crate::platform::{KeyCode, PhysicalKey};
         use mikui_core::components::{Button, Mikui as CoreMikui};
-        use winit::keyboard::{KeyCode, PhysicalKey};
 
         let clicks = Rc::new(Cell::new(0u32));
         let clicks_in = Rc::clone(&clicks);
@@ -14039,6 +14493,58 @@ mod tests {
             WgpuTheme::default(),
             "an unarmed toggle must not swap the theme even if the flag was set"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn toggle_group_roves_without_selection_and_commits_on_release() {
+        use mikui_core::components::{Mikui as CoreMikui, Toggle, ToggleGroup, ToggleGroupItem};
+        let seen = Rc::new(Cell::new(None));
+        let log = Rc::clone(&seen);
+        let core = CoreMikui::new()
+            .child(
+                ToggleGroup::single("Text")
+                    .item(ToggleGroupItem::new("A").pressed(true))
+                    .item(ToggleGroupItem::new("B").disabled(true))
+                    .item(ToggleGroupItem::new("C"))
+                    .on_change(move |i, v| log.set(Some((i, v)))),
+            )
+            .child(Toggle::new().label("Other").pressed(false));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let [a, c, other] = app.focus_order()[..] else {
+            panic!()
+        };
+        assert_eq!(app.tab_order(), [a, other]);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(a));
+        let space = PhysicalKey::Code(KeyCode::Space);
+        assert!(app.handle_activation_key(space, " ", true, false));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowRight), false));
+        app.handle_activation_key(space, " ", false, false);
+        assert_eq!(app.focused_node, Some(c));
+        assert_eq!(seen.get(), None);
+        assert!(app.handle_activation_key(space, " ", true, false));
+        app.handle_activation_key(space, " ", true, true);
+        assert_eq!(seen.get(), None);
+        assert!(app.handle_activation_key(space, " ", false, false));
+        assert_eq!(seen.take(), Some((2, true)));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(other));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(c));
+        let point = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == a)
+            .unwrap()
+            .rect
+            .center();
+        app.handle_mouse_press(point, std::time::Instant::now());
+        app.handle_mouse_release(point);
+        assert_eq!(seen.take(), Some((0, true)));
+        assert_eq!(app.focused_node, Some(a));
+        assert_eq!(app.tab_order(), [a, other]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -14274,9 +14780,7 @@ mod tests {
             .first()
             .expect("the slider must produce a hit-test entry")
             .clone();
-        let track_rect = hit
-            .value_rect
-            .expect("SliderRenderer always sets value_rect to its own unwidened track rect");
+        let track_rect = hit.rect;
         assert_eq!(
             track_rect.size.width, 320.0,
             "a `w-80` class must resolve to the real 320px-wide allocated \
@@ -14388,12 +14892,9 @@ mod tests {
             slider_hit.rect.origin.y + slider_hit.rect.size.height / 2.0,
         );
         let now = std::time::Instant::now();
-        app.handle_mouse_press(press, now);
-        assert!(
-            app.handle_mouse_release(press),
-            "a release that blurs a focused text field must report a \
-             change, so the caller rebuilds + redraws to reflect it"
-        );
+        assert!(app.handle_mouse_press(press, now));
+        assert_eq!(app.focused_node, Some(slider_hit.node));
+        assert!(!app.handle_mouse_release(press));
 
         let core_ref = app.core.as_ref().unwrap().borrow();
         assert_eq!(
@@ -14403,10 +14904,7 @@ mod tests {
              previously-focused text field, the same as clicking any \
              other non-text-field control does"
         );
-        assert_eq!(
-            app.focused_node, None,
-            "the Tab-focus ring must likewise clear"
-        );
+        assert_eq!(app.focused_node, Some(slider_hit.node));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -17110,6 +17608,58 @@ mod tests {
         assert_eq!(f.value, "hi");
     }
 
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn command_chords_select_copy_cut_and_paste_on_the_owned_appkit_host() {
+        fn value(app: &WgpuApp, field: NodeId) -> String {
+            let core = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            f.value.clone()
+        }
+        // Mac virtual key codes: A, X, C, V.
+        const A: u16 = 0;
+        const X: u16 = 7;
+        const C: u16 = 8;
+        const V: u16 = 9;
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+
+        app.appkit_command_key(A);
+        app.appkit_command_key(C);
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
+        assert_eq!(value(&app, field), "hi");
+        assert!(
+            !app.cmd_held && !app.ctrl_held,
+            "chords leave modifiers clear"
+        );
+
+        app.appkit_command_key(X);
+        assert_eq!(value(&app, field), "");
+
+        *host.paste_result.borrow_mut() = Some(Ok("yo".into()));
+        app.appkit_command_key(V);
+        assert_eq!(value(&app, field), "yo");
+
+        // A live composition owns the keyboard.
+        *host.paste_result.borrow_mut() = Some(Ok("zz".into()));
+        app.preedit = Some(TextFieldPreedit {
+            node: field,
+            revision: 0,
+            state: crate::text_edit::TextEditState::new(""),
+            show_caret: true,
+            visible: true,
+        });
+        app.appkit_command_key(V);
+        assert_eq!(value(&app, field), "yo");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn ctrl_x_deletes_only_once_the_host_accepts_the_copy() {
@@ -17492,6 +18042,59 @@ mod tests {
         assert_eq!(app.focused_node, Some(id));
         assert!(!app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::Backspace), None));
         assert_eq!(textarea_value(&app, field), "hi");
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn appkit_secondary_click_opens_the_menu_and_escape_dismisses_it() {
+        use mikui_native::appkit::{AppKitInput, AppKitPointerPosition};
+
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+        let id = context_menu_trigger_node(&app);
+        let center = app
+            .hit_tests
+            .iter()
+            .find(|hit| hit.node == id)
+            .unwrap()
+            .rect
+            .center();
+        let position = AppKitPointerPosition {
+            logical: [f64::from(center.x), f64::from(center.y)],
+            scale_factor: 1.0,
+        };
+        let open = |app: &WgpuApp| {
+            mikui_core::components::is_context_menu_open(
+                app.core.as_ref().unwrap().borrow().tree(),
+                id,
+            )
+        };
+
+        // The primary button does not open a context menu; the secondary does.
+        for pressed in [true, false] {
+            app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+                position,
+                button: 0,
+                pressed,
+            });
+        }
+        assert!(!open(&app));
+        for pressed in [true, false] {
+            app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+                position,
+                button: 1,
+                pressed,
+            });
+        }
+        assert!(open(&app), "secondary press opens on press");
+        assert_eq!(app.focused_node, Some(id));
+
+        // Escape dismisses it through the shared overlay router.
+        app.appkit_key(KeyCode::Escape.into(), true, false, false);
+        app.appkit_key(KeyCode::Escape.into(), false, false, false);
+        assert!(!open(&app), "Escape closes the open menu");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

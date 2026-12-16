@@ -96,20 +96,22 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
 | button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
-| slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
-| toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
+| [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
+| switch | `Toggle` | Partial | Yes | Partial | Yes |
+| toggle, toggle-group | [`Toggle::pressed`, `ToggleGroup`](#toggle-and-toggle-group) | Yes | Yes | Partial | Yes |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
 | spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
 | empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
-| avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
+| avatar | [Avatar](#avatar-recipe) with image or initials | Yes | Yes | Partial | Yes |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | [ContextMenu](../../crates/core/src/components/context_menu.rs) (#672), labelled trigger and flat actions | Yes | Yes | Partial | Yes |
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
-| hover-card | `HoverCard` (#672), labelled trigger and in-flow content | Partial | Partial | Partial | Partial |
+| hover-card | [`HoverCard`](#hover-card-recipe) (#276), labelled trigger and text preview | Yes | Yes | Partial | Yes |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
-| dropdown-menu, popover | Headless `Dropdown`, `PopoverState`, `OverlayStack`/`OverlayBinding`; host composition only | None | None | None | None |
+| dropdown-menu | Headless `Dropdown` and overlay bindings | None | None | None | None |
+| popover | [`Popover`](../../docs/popover.md) with an anchored, labelled panel and ordinary controls | Yes | Yes | None | Yes |
 | combobox | `components::Combobox` using headless `Combobox` (#276) | Yes | Yes | None | Yes |
 | menubar | `components::Menubar` using headless `Menubar` (#1034) | None | Yes | None | None |
 | dialog, tooltip | WGPU dialog/tooltip helpers and shared overlay primitives; no integrated shared builder | None | None | None | None |
@@ -118,8 +120,10 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | aspect-ratio, calendar, carousel, drawer, navigation-menu, resizable, sheet, sidebar | No integrated shared builder; [#583](https://github.com/mikbry/ui/issues/583) remains open | None | None | None | None |
 | input-group (updated 2026-12-14) | [`InputGroup`](../../crates/core/src/components/input_group.rs) with `TextField` or `Textarea` and `Button` slots | Yes | Yes | Unverified | Yes |
 | attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
+| chart | [Chart](#chart) with grouped and signed bars, lines and area | Partial | Partial | Partial | Partial |
 | direction | [DirectionProvider](#direction) and scoped View | Yes | Yes | Partial | Yes |
-| chart, field, form, message-scroller, native-select | No dedicated shared catalogue implementation found | None | None | None | None |
+| field, form, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
+| native-select (updated after the snapshot) | [Native Select](#native-select) via `Select::native` | Yes | Yes | Partial | Yes |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
@@ -205,6 +209,11 @@ Qualifications and evidence:
   and embedded WGPU, with DOM inline tests and WGPU layout/paint tests.
   The [Typography recipes](#typography-recipes) below build on that inline
   subset and update the historical coverage row.
+- **Popover (#276)** supports direct and grouped previews in the
+  [web showcase](../web-showcase/README.md#popover), [native catalogue](../../docs/popover.md)
+  and [Console showcase](../console-showcase/README.md). The [Chrome fixture](../dialog-dom/check.mjs)
+  exercises a Combobox inside a Popover inside a Dialog. The [terminal checks](../../crates/console/tests/popover_pty.py)
+  cover edits, nested focus restoration and outside dismissal.
 - **Combobox (#276):** the [shared builder](../../crates/core/src/components/combobox.rs)
   uses the headless Combobox for substring filtering, wrapping keyboard navigation,
   disabled items and selection. The [grouped web showcase](../web-showcase/README.md#combobox)
@@ -221,9 +230,7 @@ Qualifications and evidence:
   covers keyboard and pointer navigation, disabled items, activation and
   dismissal, including focus changes between Menubar and Combobox.
 - **Building blocks excluded from component coverage:** shared headless
-  [Dropdown](../../crates/core/src/headless/dropdown.rs) and
-  [PopoverState / overlay bindings](../../crates/core/src/overlay.rs)
-  require host composition on all four backend paths. The shared
+  [Dropdown](../../crates/core/src/headless/dropdown.rs) requires host composition. The shared
   [MenuList builder](../../crates/core/src/components/menu_list.rs) lowers
   a flat selection list; its backend renderers do not make it a Menubar.
   WGPU has [dialog](../../crates/wgpu/src/components/dialog.rs),
@@ -248,11 +255,11 @@ Qualifications and evidence:
   [#662](https://github.com/mikbry/ui/pull/662) and
   [#672](https://github.com/mikbry/ui/pull/672) are merged and present here;
   the old tracker rows saying these components are absent are obsolete.
-- **Form controls:** `Toggle` supplies checked/disabled switch behavior;
-  `SegmentedSelect` supplies single selection, not the full Toggle Group
-  multiple-selection API. Native and canvas Toggle/Slider/SegmentedSelect
-  have pointer handling but are absent from their Tab-focus allowlists;
-  do not infer keyboard completeness from their shared state machines.
+- **Form controls:** `Toggle::checked` supplies checked/disabled switch behavior.
+  The historical comparison fixture still uses that switch and the required
+  single selection in `SegmentedSelect`. The interactive catalogue exercises
+  the separate pressed button and group recipes below. Native Slider supports
+  pointer and keyboard input. Canvas Slider still has pointer handling only.
   DOM Select uses a native `<select>`, rather
   than reproducing a Radix popup. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
@@ -262,10 +269,9 @@ Qualifications and evidence:
   `hover_card_trigger` have WGPU renderers, but are absent from canvas's
   focus/keyboard allowlist; it also lacks the native Hover Card timing
   updater. Renderability is not complete interaction coverage. Hover Card
-  is absent from both fixture trees. Avatar supports a construction-time
-  image-or-initials choice, not asynchronous load-failure fallback; canvas's
-  embedded renderer lacks the image lane (#250), and console images are
-  textual projections.
+  is absent from both fixture trees. The canvas fixture exercises only
+  [Avatar initials](#avatar-recipe). The embedded renderer handles image
+  commands (#321), but the encoded Avatar has no canvas visual check here.
 - **Context Menu** uses a shared, scoped list of flat commands. In native
   WGPU, DOM and Console the [Document example](../showcase-common/src/context_menu.rs)
   opens a floating menu at the secondary click. Like the pinned Radix
@@ -286,10 +292,9 @@ Qualifications and evidence:
   Cancel/Action focus, blocks outside input and closes/refocuses on Escape;
   console uses highlighted actions rather than per-node focus. It has no
   scrim, floating placement or supported nested dialogs.
-  [Hover Card](../../crates/core/src/components/hover_card.rs) has native
-  hover/focus delays, DOM timers/Escape, and console selection-based
-  opening, with in-flow content. Neither it nor Alert Dialog
-  uses the general [overlay contract](../../crates/core/src/overlay.rs).
+  [Hover Card](../../crates/core/src/components/hover_card.rs) uses
+  [anchored placement](../../crates/core/src/overlay.rs) on DOM and native.
+  The native projection registers a non-modal overlay with its trigger.
   That contract provides placement/stack/dismissal and composed-menu
   conformance, not a complete shared Dialog/Popover/Dropdown/Menubar suite.
   [DOM overlay conformance](../../crates/web/tests/overlay_conformance.rs)
@@ -307,6 +312,135 @@ Qualifications and evidence:
   and console `a_table_row_shows_toggle_slider_segmented_select_and_image_content_not_blank_cells`.
   The basic Table remains separate from the Data Table recipe. Neither
   example virtualizes rows.
+
+### Hover Card recipe
+
+The [shared example](../showcase-common/src/hover_card.rs) shows two
+profiles. The existing `HoverCard::new(label).content(text)` builder
+supports a label and a single text block. The
+[pinned registry](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/hover-card.tsx)
+centers the surface 4 px from the anchor. DOM and native use a 256 px
+preferred width, flip above the visible trigger when necessary, and
+constrain the panel to the viewport. The DOM portal and native overlay
+leave surrounding layout and keyboard order unchanged.
+
+- In **Data display → Hover Card** (`cargo run -p components -- hover-card`)
+  and **Components → Hover Card** (web `#hover-card-preview`), hover or Tab
+  to a trigger for 700 ms. Moving onto the preview keeps it open. Leaving
+  both regions with focus elsewhere starts a 300 ms close delay. Escape,
+  outside press, switching profiles or losing the anchor dismisses the
+  preview. Escape keeps focus in place. The delays are configurable.
+- In **Data display → Hover Card** on Console
+  (`cargo run -p console-showcase -- --hover-card`), the selected label
+  has a width-limited detail row. Up, Down and Tab in this preview switch
+  selection immediately. Esc or q exits. The general Console renderer
+  reserves Tab for scroll areas and uses arrow keys for row selection.
+
+The [Chrome check](../web-showcase/check-hover-card.mjs), [native tests](../../crates/wgpu/src/app/hover_cards.rs)
+and [PTY check](../../crates/console/tests/hover_card_pty.py) exercise this
+text recipe. Rich children, touch gestures, pixel comparison and interactive
+WebGPU canvas coverage remain outside this recipe.
+
+### Slider recipe
+
+The [shared example](../showcase-common/src/slider.rs) uses the single-thumb
+values in the [pinned fixture](shadcn.html). Both ranges run from 0 to 100
+in steps of one. The first starts at 60 and the disabled one stays at 30.
+
+- **Native WGPU** — choose **Inputs → Slider** or run `cargo run -p components -- slider`.
+  Tab or click to focus. Arrows adjust by one step, Page Up and Page Down
+  by ten steps, and Home and End reach the endpoints. The 6 px track and
+  16 px thumb share a 24 px target at default spacing. The thumb and focus
+  halo stay inside the control. Slug and bitmap use the same geometry.
+- **DOM** — choose **Components → Slider**. Both controls use native range
+  inputs. The pinned shadcn pane is a static geometry reference. Its thumb
+  shadow and browser-specific range styling are outside this comparison.
+- **Console** — page down to **Inputs → Slider** or use `--slider`.
+  Left and Right adjust the enabled row. Up and Down navigate.
+
+The catalogue and Chrome checks cover a 360 × 240 viewport. The PTY checks
+both launch paths at 40 × 12. Build the [web showcase](../web-showcase/README.md)
+before running the Chrome check.
+
+```sh
+cargo test --locked -p components slider
+cargo test --locked -p components --no-default-features slider
+cargo test --locked -p mikui-wgpu --features slug,gpu-tests --lib slider
+cargo test --locked -p mikui-wgpu --no-default-features --features winit,gpu-tests --lib slider
+cargo build --locked -p console-showcase
+python3 crates/console/tests/slider_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --slider
+```
+
+### Native Select
+
+The [pinned recipe](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/native-select.tsx)
+uses the browser's single-selection control. The [shared example](../showcase-common/src/native_select.rs)
+uses `Select::native("Fruit")`, with `SelectOption::new(value, label)` and
+`group`. Option indices count real choices, including disabled ones.
+A prompt has no committed index. Group headings never receive focus.
+`on_change` receives the original index and `on_value_change` receives the
+form value when a different choice is committed. Existing `Select::new().option(...)`
+controls keep their index values and appearance.
+
+- In the [web showcase](../web-showcase/README.md#native-select), the browser owns
+  the popup, typeahead, validation and form submission.
+- Choose **Inputs → Native Select** in the native catalogue. Slug and bitmap
+  both draw the trigger and expand the list in the layout flow. Enter or
+  Space opens and confirms, arrows and Home/End browse, and Escape or
+  moving focus away cancels. The shared canvas painter also renders the rows.
+  Canvas keyboard scrolling and browser parity remain unverified.
+- In the Console showcase, use Up/Down to reach the trigger. Enter or Space
+  expands the terminal rows. `>` marks the highlight and `*` the committed
+  option. Escape cancels. Left/Right cycle enabled values immediately.
+  The terminal and WGPU presentations use their own rendering instead of
+  host popup chrome.
+
+```sh
+cargo run -p components -- native-select
+cargo run -p components --no-default-features -- native-select
+cargo run -p console-showcase --bin console-showcase
+cargo run -p console-showcase --bin console-showcase -- --native-select
+python3 crates/console/tests/native_select_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --native-select
+```
+
+### Toggle and Toggle Group
+
+The pinned [Toggle](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle.tsx)
+and [Toggle Group](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/toggle-group.tsx)
+share a pressed button recipe. The [single](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-single.tsx)
+and [multiple](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/toggle-group-demo.tsx)
+examples use accessible names for short legends. The [shared Mikui previews](../showcase-common/src/toggles.rs)
+use text legends for both font paths and full names in the terminal.
+
+- `Toggle::new().label("Bold").pressed(false)` creates a named button.
+  The default and `.checked(...)` retain the existing switch schema.
+- `ToggleGroup::single("Alignment")` allows zero or one checked item.
+  `ToggleGroup::multiple("Formatting")` allows independent pressed items.
+  Append `ToggleGroupItem::new("B").aria_label("Bold")` with `.item(...)`.
+  A group's `.on_change(...)` receives the activated index and new boolean
+  once. A disabled item or group rejects activation.
+- DOM uses a named group with radio buttons and `aria-checked` in single
+  mode. Standalone and multiple buttons expose `aria-pressed`. DOM and
+  native WGPU have one Tab stop per group. Arrows wrap past disabled
+  items, Home and End focus the first and last enabled items, and Enter
+  or Space commits. Console keeps Up and Down for row navigation and
+  uses Left, Right, Home and End within the group.
+- Open **Actions** in the native catalogue and Console, or **Components**
+  on the web. The native showcase also includes both previews below
+  Progress. The opt-in canvas has no dedicated interaction coverage here.
+  This entry tracks functionality, with no pixel comparison for these previews.
+
+```sh
+cargo run --locked -p components -- toggle
+cargo run --locked -p components --no-default-features -- toggle-group
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle
+cargo run --locked -p console-showcase --bin console-showcase -- --toggle-group
+python3 crates/console/tests/toggles_pty.py target/debug/console-showcase
+# After building examples/web-showcase
+node examples/dialog-dom/check.mjs --toggles
+```
 
 ### Spinner
 
@@ -332,6 +466,39 @@ cargo run -p components -- --window-smoke spinner
 cargo run -p components --no-default-features -- --window-smoke spinner
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+```
+
+### Avatar recipe
+
+The [shared example](../showcase-common/src/avatar.rs) pairs an encoded
+checkerboard with the initials **CN** and a second Avatar with **JD** and
+no image. Each wrapper has one child. If `Image::from_encoded` fails,
+omit `.image(...)` when building the Avatar. There is no asynchronous
+load or retry step.
+
+- **Native WGPU** and **DOM** show the checkerboard and **JD**. The image
+  has the accessible name **CN**. Neither Avatar takes focus or has actions.
+  The retained accessibility snapshot keeps the image role. AppKit and
+  AT-SPI expose the alternative as passive text, and UIA uses an image.
+- **Console** displays **CN** and **JD** as text, including in table cells.
+  Standalone images keep their `[image WxH]` representation.
+- **WebGPU canvas** uses the embedded renderer. Its separate parity
+  fixture still shows two text fallbacks. The checks below cover the
+  default DOM route, native Slug and bitmap, and Console.
+
+Choose **Data display → Avatar** in the native or Console catalogue,
+or **Components → Avatar** in the [web showcase](../web-showcase/README.md).
+The native and Console catalogues also accept direct launch commands.
+
+```sh
+cargo run --locked -p components -- avatar
+cargo run --locked -p console-showcase --bin console-showcase -- --avatar
+cargo test --locked -p components avatar
+cargo test --locked -p components --no-default-features avatar
+cargo run --locked -p components -- --window-smoke avatar
+cargo run --locked -p components --no-default-features -- --window-smoke avatar
+python3 -B crates/console/tests/avatar_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --avatar
 ```
 
 ### Kbd recipe
@@ -443,14 +610,16 @@ node examples/dialog-dom/check.mjs --typography
 
 On an unlocked macOS desktop, run both text paths separately. Each test
 launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
-then with `typography` and `combobox`. Keep the window in front. The grouped
+then with `typography`, `combobox` and `slider`. Keep the window in front. The grouped
 run presses Kbd through AppKit, checks its heading, then presses Typography
 in the same sidebar. Both Typography runs read the four heading levels and
 all 22 labels or values through native child arrays,
 check clipped frames and reading order while scrolling, switch back to
 Button and check retained elements after removal and close. The Combobox
 run posts native click and key events and reads the focused editor’s
-filter, highlight, selection and dismissal through AppKit. These checks
+filter, highlight, selection and dismissal through AppKit. The Slider run
+checks Tab focus, a repeated arrow key, the exposed numeric range and
+value, disabled behavior, AX focus requests and route retirement. These checks
 cover in-process AppKit queries and actions. Physical IME input and
 VoiceOver output are unverified.
 
@@ -569,11 +738,12 @@ Open **Feedback → Empty** in the native catalogue, or use
 `cargo run -p components -- empty`. The catalogue tests check both buttons
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
-Console, Tab leaves the Menubar on **Data Table**. Press Down five times
-through **Kbd**, **Item**, **Typography** and **Document** to reach **New project**.
-At 80×24, press Page Down
-twice from the first page to reach both actions. The Console test also checks
-both buttons at 30 columns and paging between them at 80×12.
+Console, Tab leaves the Menubar on **Data Table**. Press Down through **Kbd**,
+**Item**, **Hover Card**, **Typography**, **Avatar**, **Fruit**, **Delivery**,
+**Toggle**, **Toggle Group** and **Document** to reach **New project**. The disabled **Region**
+and the static statuses are skipped.
+At 80×24, press Page Down twice from the first page to reach both actions.
+The Console test also checks both buttons at 30 columns and paging between them at 80×15.
 The Chrome check exercises trusted clicks, Space and Enter at 1024 and 360 pixels.
 Canvas shares the underlying primitives but has no dedicated Empty input
 or visual comparison here.
@@ -2017,3 +2187,62 @@ entry that stops matching anything — does. #411 itself found 34 such
 pre-existing gaps; #647 fixed every one of them, so the allowlist is empty
 again as of that PR. See "Computed-style diff workflow" above for the exact
 exit-code rule.
+
+## Chart
+
+The [pinned container, legend and tooltip API](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/chart.tsx)
+informs the [shared builder](../../crates/core/src/components/chart.rs).
+[ChartData](../../crates/core/src/headless/chart.rs) pairs ordered categories
+with named series. Each series has a unique key, a label, an sRGB color
+and one finite value per category. Construction rejects missing values and
+duplicate keys. The shared scale includes zero and both signed extrema.
+
+The registry entry wraps Recharts and depends on Card. Mikui uses its
+own renderers and shared Card. The [previews](../showcase-common/src/chart.rs)
+preserve the six ordered January–June samples in each of these
+[pinned recipes](https://github.com/shadcn-ui/ui/tree/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/charts).
+
+| Recipe | DOM and native WGPU |
+|---|---|
+| `chart-bar-multiple` | Desktop and Mobile share a domain and occupy separate slots per month. |
+| `chart-bar-negative` | Visitors uses the first swatch above zero and the second otherwise. March (−207) and May (−209) extend below zero. |
+| `chart-line-multiple` | Two monotone curves with markers at the selected month. |
+| `chart-area-default` | A natural cubic curve for Desktop with a 40% fill to zero. |
+
+Hover or click a category band or use arrow keys while focused. Home and
+End reach the first and last months. The readout stays in the card and
+retains the selection. The adjacent `Chart::table` provides the values in
+reading order. Curves use sampled segments clipped to the plot. Only the
+original data points drive selection, readouts and table rows. In an RTL
+scope the horizontal axis keeps the same source order as the plot.
+
+On macOS, set `MIKUI_APPKIT=1` for the owned window. Each visible chart
+exposes a named, focusable group with the selected category and series
+values. Set accessibility focus or Tab to the group, then use the same
+navigation keys. Hover updates the readout without moving focus.
+
+Console shows the same four datasets as sparklines with one exact readout
+per series. The selected Visitors value determines its row color. Page
+Down through the grouped showcase to reach Chart after Conversation.
+Up and Down choose a chart. Left and Right choose a category. Home and
+End jump to the endpoints. Console uses these text rows in place of
+geometric plots and separate data tables.
+
+Run the grouped [Chrome check](../web-showcase/README.md#chart), or use
+the following checks for native and Console.
+
+```sh
+cargo run -p components -- chart
+cargo run -p components --no-default-features -- chart
+cargo build --locked -p console-showcase
+python3 crates/console/tests/chart_pty.py target/debug/console-showcase
+```
+
+Coverage is partial. Pie and donut, radar, radial, horizontal and stacked
+variants, range filtering and custom formatters are outside these recipes.
+The fixed sRGB palette, card content, sizing, grid, abbreviated axis labels
+(including signed bars), selection band and docked readout differ from the
+reference. Theme overrides, icons, floating tooltip indicator variants,
+per-bar label placement and animation are unsupported. The opt-in WebGPU
+canvas shares the WGPU painter. Its interaction and accessibility paths
+and pixel comparisons against Recharts remain unverified.

@@ -1,17 +1,24 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkAvatar } from '../web-showcase/check-avatar.mjs';
 import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
+import { checkNativeSelect } from '../web-showcase/check-native-select.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
+import { checkChart } from '../web-showcase/check-chart.mjs';
+import { checkHoverCard } from '../web-showcase/check-hover-card.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
+import { checkToggles } from '../web-showcase/check-toggles.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
+import { checkSlider } from '../web-showcase/check-slider.mjs';
 import { checkDirection } from '../web-showcase/check-direction.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkInputGroup } from '../web-showcase/check-input-group.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
 import { checkContextMenu } from '../web-showcase/check-context-menu.mjs';
+import { checkPopover, checkPopupOwners } from '../web-showcase/check-popover.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -21,11 +28,21 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
+  { name: 'avatar', label: 'Avatar', check: checkAvatar },
+  { name: 'native-select', label: 'Native Select', check: checkNativeSelect },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
-  { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
+  { name: 'chart', label: 'Chart', check: checkChart, sample: '[data-slot=chart] strong' },
+  { name: 'hover-card', label: 'Hover Card', check: checkHoverCard },
+  { name: 'kbd', label: 'Kbd', check: checkKbd, samples: [['#kbd-preview', 'kbd']] },
   { name: 'item', label: 'Item', check: checkItem },
-  { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
+  { name: 'typography', label: 'Typography', check: checkTypography, samples: [['#typography-preview', 'h1']] },
+  { name: 'slider', label: 'Slider', check: checkSlider, samples: [['#slider-preview', 'input[type=range]']] },
+  {
+    name: 'toggles', label: 'Toggle and Toggle Group', check: checkToggles,
+    samples: [['#toggle-preview', 'button.mikui-toggle'], ['#toggle-group-preview', 'button.mikui-toggle']],
+  },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
+  { name: 'popover', label: 'Popover', check: checkPopover },
   { name: 'context-menu', label: 'Context Menu', check: checkContextMenu },
   { name: 'input-group', label: 'Input Group', check: checkInputGroup },
   { name: 'empty', label: 'Empty', check: checkEmpty },
@@ -34,7 +51,8 @@ const showcase = [
   { name: 'navigation-menu', label: 'Navigation Menu', check: checkNavigationMenu },
   { name: 'sidebar', label: 'responsive Sidebar', check: checkSidebar },
 ].find(({ name }) => process.argv.includes(`--${name}`));
-const target = resolve(root, `target/${showcase?.name ?? 'dialog'}-dom-browser`);
+const build = resolve(root, process.env.MIKUI_BROWSER_TARGET || 'target');
+const target = resolve(build, `${showcase?.name ?? 'dialog'}-dom-browser`);
 await mkdir(target, { recursive: true });
 const files = showcase ? {
   '/': ['examples/web-showcase/index.html', 'text/html'],
@@ -44,8 +62,8 @@ const files = showcase ? {
   '/pkg/web_showcase_bg.wasm': ['examples/web-showcase/pkg/web_showcase_bg.wasm', 'application/wasm'],
 } : {
   '/': ['examples/dialog-dom/index.html', 'text/html'],
-  '/pkg/dialog_dom.js': ['target/dialog-dom-pkg/dialog_dom.js', 'text/javascript'],
-  '/pkg/dialog_dom_bg.wasm': ['target/dialog-dom-pkg/dialog_dom_bg.wasm', 'application/wasm'],
+  '/pkg/dialog_dom.js': [resolve(build, 'dialog-dom-pkg/dialog_dom.js'), 'text/javascript'],
+  '/pkg/dialog_dom_bg.wasm': [resolve(build, 'dialog-dom-pkg/dialog_dom_bg.wasm'), 'application/wasm'],
 };
 for (const [file] of Object.values(files)) await readFile(resolve(root, file));
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
@@ -114,9 +132,8 @@ async function run() {
     await send('Runtime.enable');
     if (showcase) {
       await showcase.check({ evaluate, send, origin });
-      if (showcase.sample) {
+      for (const [hash, sample] of showcase.samples ?? []) {
         // Change the query to force a fresh document before each fragment scroll.
-        const hash = `#${showcase.name}-preview`;
         for (const [width, height, search] of [[1024, 400, '?direct'], [360, 469, '']]) {
           await send('Emulation.setDeviceMetricsOverride', {
             width, height, deviceScaleFactor: 1, mobile: false,
@@ -125,13 +142,13 @@ async function run() {
           assert(!navigation.errorText);
           const deadline = Date.now() + 10000;
           while (!await evaluate(`location.search === '${search}' &&
-            !!document.querySelector('${hash}:target ${showcase.sample}')`)) {
+            !!document.querySelector('${hash}:target ${sample}')`)) {
             assert(Date.now() < deadline, `direct ${hash} mounted`);
             await delay(50);
           }
           await evaluate('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
           assert(await evaluate(`(() => {
-            const rect = document.querySelector('${hash} ${showcase.sample}').getBoundingClientRect();
+            const rect = document.querySelector('${hash} ${sample}').getBoundingClientRect();
             return rect.top >= 0 && rect.height > 0 && rect.bottom <= innerHeight;
           })()`), `direct ${hash} shows its first sample at ${width}×${height}`);
         }
@@ -279,6 +296,43 @@ async function run() {
     await until(() => evaluate(`gestures.some(e=>e.type==='pointerup'&&e.trusted&&e.prevented)`),'dismissal release consumed at capture');
     await escape();
     checks.push('trusted secondary/interior/outside pointer geometry, gesture swallowing through reentry, no click-through');
+
+    await evaluate(`window.popoverRoot = recipe.mount_popover(document.querySelector('#content-0'));
+      window.settings = popoverRoot.querySelector('[data-slot=popover-content]');
+      window.showSettings = popoverRoot.querySelector('[data-slot=popover-trigger]');
+      recipe.open(0)`);
+    const showSettings = '#content-0 [data-slot=popover-trigger]';
+    await click(showSettings);
+    assert(await evaluate('!settings.hidden && settings.contains(document.activeElement)'));
+    const nestedField = '#content-0 [data-slot=popover-content] [role=combobox]';
+    await click(nestedField);
+    assert(await evaluate('!settings.querySelector(".combobox-popup").hidden'));
+    await escape();
+    assert(await active(nestedField));
+    assert(await evaluate('!settings.hidden && settings.querySelector(".combobox-popup").hidden'));
+    await escape();
+    assert(await opened(0));
+    assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
+    await click(showSettings);
+    await click(nestedField);
+    assert(await evaluate('!settings.querySelector(".combobox-popup").hidden'));
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(await opened(0) && await active(nestedField));
+    assert(await evaluate('!settings.hidden && settings.querySelector(".combobox-popup").hidden'),
+      'the innermost editor alone owns the first backdrop gesture');
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(await opened(0), 'the Popover owns the second backdrop gesture');
+    assert(await evaluate('settings.hidden && document.activeElement === showSettings'));
+    await press('mousePressed');
+    await press('mouseReleased');
+    assert(!await opened(0), 'the third gesture closes the Dialog');
+    await evaluate('recipe.unmount_popup(popoverRoot)');
+    checks.push('Trusted backdrop gestures close Combobox, Popover and Dialog in order');
+
+    await checkPopupOwners({ evaluate, click, press });
+    checks.push('Popup open order, dynamic nesting and disposal during trusted presses');
 
     await evaluate(`window.modalBar=recipe.mount_menubar(document.querySelector('#content-0'));
       window.modalMenu=modalBar.querySelector('[role=menu]');
@@ -708,7 +762,7 @@ async function run() {
     }
     ws?.close();
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
     } else {
       child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
       console.error('Chrome did not exit; its temporary profile was retained.');

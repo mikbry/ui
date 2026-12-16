@@ -17,12 +17,14 @@ export async function checkSpinner({ send, evaluate, origin }) {
   const clip = await evaluate(`(() => {
     window.icons = [...document.querySelectorAll('${selector}')];
     icons[0].scrollIntoView({block:'center', behavior:'instant'});
+    window.fruit = document.querySelector('#native-select-example [name=fruit]');
+    fruit.focus({preventScroll:true});
     icons[0].focus();
     const { x, y, width, height } = icons[0].getBoundingClientRect();
     return { x: x + scrollX, y: y + scrollY, width, height, scale: 1 };
   })()`);
   assert.deepEqual([clip.width, clip.height], [16, 16]);
-  assert(await evaluate('icons.length === 2 && !icons.includes(document.activeElement)'));
+  assert(await evaluate('icons.length === 2 && document.activeElement === fruit'));
   const { nodes } = await send('Accessibility.getFullAXTree');
   for (const name of ['Loading', 'Saving changes']) {
     const status = nodes.find(n => n.role.value === 'status' && n.name?.value === name);
@@ -51,6 +53,7 @@ export async function checkSpinner({ send, evaluate, origin }) {
   assert.equal(await count(), 0);
   // Removing Spinner must leave the indeterminate Progress animation running.
   assert.deepEqual(await progressMotion(), [0, 1, 0]);
+  assert(await evaluate('document.activeElement === fruit'), 'Spinner teardown preserves Native Select focus');
   assert.notEqual(await capture(), still, 'reduced-motion status must remain visible');
   console.log('Spinner passed in Chrome with named statuses, motion, reduced motion and teardown');
 }
