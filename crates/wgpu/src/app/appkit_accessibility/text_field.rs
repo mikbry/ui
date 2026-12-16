@@ -124,6 +124,7 @@ mod tests {
         assert_eq!(core.borrow().tree().focused_text_field(), Some(field));
     }
 
+    #[cfg(winit_shell)]
     #[test]
     fn ax_focus_activates_the_editor_for_keys_and_preserves_a_live_composition() {
         use winit::{event::Ime, keyboard::KeyCode};
@@ -217,8 +218,8 @@ mod tests {
 
     #[test]
     fn windowed_scroll_preserves_live_preedit_and_retires_stale_focus_routes() {
+        use crate::platform::Ime;
         use mikui_core::components::{ScrollArea, TextField};
-        use winit::event::Ime;
 
         let core = Mikui::new().child(
             ScrollArea::windowed(80, std::num::NonZeroU32::new(40).unwrap(), |_| {

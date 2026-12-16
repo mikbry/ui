@@ -86,9 +86,10 @@ adapter for `wasm32-unknown-unknown` and stays disabled.
 
 The lock adds 8 package versions: `harfrust 0.16.2`, `read-fonts 0.47.0`,
 `font-types 0.12.7`, `yoke 0.8.4`, `yoke-derive 0.8.4`, `zerofrom 0.1.8`,
-`zerofrom-derive 0.1.8`, `synstructure 0.14.0`. Existing Skrifa/read-fonts pins
-are retained, so enabling the gate carries two versions of read-fonts and
-font-types. Two shared bumps are required: read-fonts requires
+`zerofrom-derive 0.1.8`, `synstructure 0.14.0`. When this report was written
+the lock also pinned Skrifa's read-fonts, so the gate carried two versions of
+read-fonts and font-types; Skrifa has since been removed (static CFF decoding
+is owned by `mikui-text`), leaving one. Two shared bumps are required: read-fonts requires
 `once_cell >=1.21.4` (was 1.21.3), and yoke-derive requires `quote >=1.0.44`
 (resolved 1.0.47, was 1.0.40). Attempts to preserve those two exact old versions
 were rejected by Cargo. No other existing package version or frontend manifest

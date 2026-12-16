@@ -13,7 +13,6 @@ pub struct Entry {
 
 enum Preview {
     Recipe(fn() -> View),
-    InputGroup,
     Resizable,
     DataTable,
     Item,
@@ -87,7 +86,9 @@ static GROUPS: &[Group] = &[
             Entry {
                 id: "input-group",
                 label: "Input Group",
-                preview: Preview::InputGroup,
+                preview: Preview::Recipe(|| {
+                    showcase_common::input_groups(|name| println!("Input Group: {name}"))
+                }),
             },
             recipe!("checkbox", "Checkbox", checkboxes),
             recipe!("radio-group", "Radio Group", radio_groups),
@@ -196,64 +197,6 @@ pub fn listing() -> String {
     list
 }
 
-// The sidebar leaves less room than the standalone showcase. Reflow the
-// existing controls in place so resize preserves focus and edits.
-struct InputGroupPreview {
-    content: NodeId,
-    textarea: NodeId,
-}
-
-impl InputGroupPreview {
-    fn mount(core: &mut Mikui, content: NodeId) -> Result<Self, ClassParseError> {
-        use mikui_core::components::input_group::slot_parent;
-
-        let registry = core.registry().clone();
-        let tree = core.tree_mut();
-        let recipe = showcase_common::input_groups(|name| println!("Input Group: {name}"))
-            .lower_to_tree(tree, content, &registry)?;
-        let mut textarea = None;
-        let mut rows = Vec::new();
-        for node in tree.nodes() {
-            let Some((group, inline)) = slot_parent(tree, node) else {
-                continue;
-            };
-            if group.parent != Some(recipe) {
-                continue;
-            }
-            match &node.kind {
-                NodeKind::View(_) if !inline => rows.push(node.id),
-                NodeKind::Custom { type_name, .. } if type_name == "textarea" => {
-                    textarea = Some(node.id)
-                }
-                _ => {}
-            }
-        }
-        for row in rows {
-            tree.set_class(row, "flex flex-col sm:flex-row items-center gap-2")?;
-        }
-        let preview = Self {
-            content,
-            textarea: textarea.expect("draft editor in the Input Group recipe"),
-        };
-        preview.fit(core, true)?;
-        Ok(preview)
-    }
-
-    // Only direction and visibility support sm: overrides. The native
-    // textarea's fixed 240px default otherwise widens every sibling group.
-    fn fit(&self, core: &mut Mikui, narrow: bool) -> Result<(), ClassParseError> {
-        let (padding, area) = if narrow {
-            ("flex flex-col gap-6 p-1", "flex-1 w-20")
-        } else {
-            ("flex flex-col gap-6 p-8", "flex-1")
-        };
-        let tree = core.tree_mut();
-        tree.set_class(self.content, padding)?;
-        tree.set_class(self.textarea, area)?;
-        Ok(())
-    }
-}
-
 const PANES: &str = "flex flex-col sm:flex-row flex-1 h-0";
 
 pub struct Catalogue {
@@ -262,7 +205,6 @@ pub struct Catalogue {
     data_table: Option<crate::data_table::Preview>,
     item: Option<crate::item::Preview>,
     pub toast_mount: Option<NodeId>,
-    input_group: Option<InputGroupPreview>,
     send: Rc<dyn Fn(Event)>,
     navigation: Vec<(&'static Entry, NodeId)>,
     preview: Option<(&'static Entry, NodeId)>,
@@ -312,7 +254,6 @@ impl Catalogue {
                 data_table: None,
                 item: None,
                 toast_mount: None,
-                input_group: None,
                 send,
                 navigation,
                 preview: None,
@@ -330,15 +271,6 @@ impl Catalogue {
             }
         }
         Ok(())
-    }
-
-    pub fn fit_input_group(&self, app: &WgpuApp) {
-        if let Some(preview) = &self.input_group {
-            let narrow = app.scene().viewport.width < mikui_runtime::BREAKPOINT_SM_PX;
-            preview
-                .fit(&mut app.core().unwrap().borrow_mut(), narrow)
-                .expect("static preview classes");
-        }
     }
 
     pub fn select(
@@ -361,10 +293,11 @@ impl Catalogue {
             let preview = ScrollArea::new()
                 .class("flex-1 h-0")
                 .lower_to_tree(tree, self.body, &registry)?;
+            // Leave room for all four keycaps beside the fixed sidebar at 360px.
             let class = match entry.id {
                 // In a 240px stacked window the menu leaves 112px for both tracks and the title.
                 "slider" => "flex flex-col px-4 py-1",
-                "kbd" => "flex flex-col gap-6 px-2 py-8",
+                "kbd" | "input-group" => "flex flex-col gap-6 px-2 py-8",
                 _ => "flex flex-col gap-6 p-8",
             };
             let content = tree.push_view(preview, class)?;
@@ -379,7 +312,6 @@ impl Catalogue {
         let mut data_table = None;
         let mut item = None;
         let mut toast_mount = None;
-        let mut input_group = None;
         let mounted = match entry.preview {
             Preview::Recipe(recipe) => {
                 // Discarded controls may read the owner when the builder drops.
@@ -398,9 +330,6 @@ impl Catalogue {
                     .map(|table| data_table = Some(table))
                     .map_err(Into::into)
             }
-            Preview::InputGroup => InputGroupPreview::mount(&mut core.borrow_mut(), content)
-                .map(|preview| input_group = Some(preview))
-                .map_err(Into::into),
             Preview::Resizable => crate::resizable::mount(app, content),
             Preview::Toast => {
                 let send = Rc::clone(&self.send);
@@ -426,7 +355,6 @@ impl Catalogue {
         self.data_table = data_table;
         self.item = item;
         self.toast_mount = toast_mount;
-        self.input_group = input_group;
         let previous = self.preview.replace((entry, preview));
         if let Some((_, node)) = previous {
             tree.remove_node(node);
@@ -621,7 +549,6 @@ mod tests {
             };
             assert_eq!(next.id, id);
             assert!(catalogue.select(&mut app, next).unwrap());
-            catalogue.fit_input_group(&app);
             app.update_frame();
             assert_eq!(app.focused_node(), Some(button));
             let hit = app
@@ -1072,7 +999,7 @@ mod tests {
         let app = select_from_sidebar("input-group");
         let core = app.core().unwrap().borrow();
         let tree = core.tree();
-        assert_eq!(tree.nodes().filter(|node| is_group(node)).count(), 3);
+        assert_eq!(tree.nodes().filter(|node| is_group(node)).count(), 4);
         let prefix = tree
             .nodes()
             .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == "https://"))
@@ -1132,7 +1059,6 @@ mod tests {
             };
             assert_eq!(next.id, id);
             assert!(catalogue.select(&mut app, next).unwrap());
-            catalogue.fit_input_group(&app);
             assert!(app.update_frame());
 
             let preview = catalogue.preview.unwrap().1;
@@ -1188,7 +1114,6 @@ mod tests {
                     .set_text_field_value(project, &value, value.len(), None);
             }
             app.set_surface_size(width, 800, 1.0);
-            catalogue.fit_input_group(&app);
             assert!(app.update_frame());
             let viewport = Rect::new(Point::new(0.0, 0.0), app.scene().viewport);
             assert_eq!(viewport.size.width, width as f32);
@@ -1227,8 +1152,8 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(editors, 2);
-            assert_eq!(actions, ["Check", "Send"]);
+            assert_eq!(editors, 3);
+            assert_eq!(actions, ["Check", "Send", "Go"]);
         }
     }
 
@@ -1242,7 +1167,6 @@ mod tests {
         catalogue
             .select(&mut app, find("input-group").unwrap())
             .unwrap();
-        catalogue.fit_input_group(&app);
         assert!(app.update_frame());
         let core = Rc::clone(app.core().unwrap());
         assert!(app.focus_node(catalogue.preview.unwrap().1));
@@ -1299,9 +1223,13 @@ mod tests {
         catalogue
             .select(&mut app, find("input-group").unwrap())
             .unwrap();
-        catalogue.fit_input_group(&app);
         assert!(app.update_frame());
-        // Reverse Tab skips the disabled group and enters at Send.
+        // Reverse Tab skips the disabled group and enters at the last live
+        // action, then walks back through the short textarea to Send.
+        let go = tab(&mut app, true);
+        button(go, "Go");
+        let short = tab(&mut app, true);
+        assert_eq!(core.borrow().tree().focused_text_field(), Some(short));
         let send = tab(&mut app, true);
         button(send, "Send");
         let area = tab(&mut app, true);
@@ -1316,10 +1244,9 @@ mod tests {
         catalogue
             .select(&mut app, find("data-table").unwrap())
             .unwrap();
-        catalogue.fit_input_group(&app);
         catalogue.sync(&mut app).unwrap();
         assert!(app.update_frame());
-        for id in [field, check, area, send] {
+        for id in [field, check, area, send, short, go] {
             assert!(core.borrow().tree().get(id).is_none());
             assert!(!app.focus_node(id));
         }

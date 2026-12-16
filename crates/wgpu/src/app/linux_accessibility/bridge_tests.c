@@ -1,5 +1,11 @@
+#define _GNU_SOURCE
+#define MIKUI_ATSPI_TESTING 1 // per-bridge seams; never defined in production
+#include <dirent.h>
+#include <sys/resource.h>
 // Standalone so the descriptor count belongs to this test process. Exercise
 // the production callbacks without exporting a test ABI or needing a display.
+#include <errno.h>
+#include <fcntl.h>
 #include "bridge.c"
 #include <sys/socket.h>
 #include <unistd.h>
@@ -41,6 +47,7 @@ static void close_pair(gboolean peer_first) {
     g_main_context_pop_thread_default(bus->context);
     g_object_unref(stream);
     g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
     g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
     g_signal_connect(bus->connection, "closed", G_CALLBACK(on_closed), bus);
     mikui_atspi_begin(bus);
@@ -150,6 +157,7 @@ static void registry_assignment(void) {
     bus->context = g_main_context_new();
     own_connection(bus, connect_bus(bus->context));
     g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
     g_main_context_push_thread_default(bus->context);
     bus->registry = registry_proxy(bus->connection);
     g_main_context_pop_thread_default(bus->context);
@@ -184,9 +192,393 @@ static void registry_assignment(void) {
     g_object_unref(second);
     int iterations = 0;
     ready(bus, repeat, &iterations);
+    int before = g_atomic_int_get(&finalized);
+    g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
+    gint64 started = g_get_monotonic_time();
     mikui_atspi_close(bus);
-    g_assert_cmpint(iterations, <=, 32);
+    // A source that never stops must not keep close from finishing: the waits
+    // end on completions and the final drain is capped (see dispatch-limits).
+    g_assert_cmpint(g_get_monotonic_time() - started, <, 1500 * 1000);
+    for (int i = 0; i < 400 && g_atomic_int_get(&finalized) != before + 1; i++)
+        g_usleep(5000);
+    g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
 }
+
+typedef struct { GPtrArray *seen; } Seen;
+
+// signal_subscribe sends AddMatch without waiting. The daemon handles messages
+// in order, so a round trip proves the matches are installed before any emit.
+static void settle(GDBusConnection *peer) {
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(peer, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", NULL, NULL,
+        G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+    g_assert_nonnull(reply);
+}
+
+static void on_signal(GDBusConnection *connection, const char *sender, const char *path,
+                      const char *interface, const char *name, GVariant *parameters,
+                      gpointer data) {
+    Seen *seen = data;
+    if (EQ(interface, ATSPI_DBUS_INTERFACE_CACHE)) {
+        g_ptr_array_add(seen->seen, g_strdup(name));
+        return;
+    }
+    const char *detail;
+    int state;
+    g_variant_get_child(parameters, 0, "&s", &detail);
+    g_variant_get_child(parameters, 1, "i", &state);
+    g_ptr_array_add(seen->seen, g_strdup_printf("%s:%s:%d:%s", name,
+        EQ(name, "StateChanged") ? detail : "", state, path));
+}
+
+// A close after the tree was withdrawn and before a successful redraw still
+// deactivates the frame that announced activation, exactly once and in order.
+static void close_after_withdrawal(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test"); // The root name compares as a string.
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
+    GDBusConnection *peer = connect_bus(g_main_context_default());
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint object = g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_EVENT_OBJECT,
+        "StateChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL);
+    guint window = g_dbus_connection_signal_subscribe(peer, NULL, "org.a11y.atspi.Event.Window",
+        NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL);
+    settle(peer);
+    const int32_t bounds[4] = { 0, 0, 10, 10 };
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_commit(bus);
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus); // Withdrawn: no frame remains in the published tree.
+    g_assert_null(frame_of(bus->order));
+    g_assert_true(bus->announced_active);
+    mikui_atspi_close(bus);
+    for (int i = 0; i < 200 && seen.seen->len < 2; i++) {
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(5000);
+    }
+    g_assert_cmpuint(seen.seen->len, ==, 2);
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "StateChanged:active:0:" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "Deactivate::0:" BASE "/n0");
+    g_dbus_connection_signal_unsubscribe(peer, object);
+    g_dbus_connection_signal_unsubscribe(peer, window);
+    g_dbus_connection_close_sync(peer, NULL, NULL);
+    g_object_unref(peer);
+    g_ptr_array_unref(seen.seen);
+}
+
+static gboolean wait_seen(Seen *seen, guint count) {
+    for (int i = 0; i < 200 && seen->seen->len < count; i++) {
+        while (g_main_context_iteration(NULL, FALSE));
+        g_usleep(5000);
+    }
+    return seen->seen->len >= count;
+}
+
+// The tree, then activation, then focus: a client learns the objects and the
+// active window before it hears which control gained focus, on first activation
+// and again after a withdrawn tree is restored (which must not re-activate).
+static void activation_before_focus(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test"); // The root name compares as a string.
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
+    GDBusConnection *peer = connect_bus(g_main_context_default());
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint ids[3] = {
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_EVENT_OBJECT,
+            "StateChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, "org.a11y.atspi.Event.Window",
+            NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_CACHE,
+            "AddAccessible", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+    };
+    settle(peer);
+    const int32_t bounds[4] = { 0, 0, 10, 10 };
+    // Frame (id 0) with one button (id 1); frame inactive, nothing focused.
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 0);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 0, 0, 0);
+    mikui_atspi_commit(bus);
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_assert_true(wait_seen(&seen, 3));
+    g_assert_cmpuint(seen.seen->len, ==, 3);
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "StateChanged:active:1:" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "Activate::0:" BASE "/n0");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 2), ==, "StateChanged:focused:1:" BASE "/n1");
+
+    // Withdraw, then restore with the window still active and the button focused.
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_ptr_array_set_size(seen.seen, 0);
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_assert_true(wait_seen(&seen, 3));
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen.seen->len, ==, 3);
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 0), ==, "AddAccessible");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 1), ==, "AddAccessible");
+    g_assert_cmpstr(g_ptr_array_index(seen.seen, 2), ==, "StateChanged:focused:1:" BASE "/n1");
+    mikui_atspi_close(bus);
+    for (int i = 0; i < 3; i++) g_dbus_connection_signal_unsubscribe(peer, ids[i]);
+    g_dbus_connection_close_sync(peer, NULL, NULL);
+    g_object_unref(peer);
+    g_ptr_array_unref(seen.seen);
+}
+
+// The production bridge seeds a root-only tree before the first window exists.
+// The first published frame must announce its tree, then activation, then focus.
+static void first_publication(void) {
+    Bus *bus = g_new0(Bus, 1);
+    bus->title = g_strdup("Test");
+    bus->context = g_main_context_new();
+    own_connection(bus, connect_bus(bus->context));
+    g_assert_nonnull(bus->connection);
+    g_assert_true(teardown_acquire(bus)); // as attach does, before exposing
+    GDBusConnection *peer = connect_bus(g_main_context_default());
+    Seen seen = { g_ptr_array_new_with_free_func(g_free) };
+    guint ids[3] = {
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_EVENT_OBJECT,
+            "StateChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, "org.a11y.atspi.Event.Window",
+            NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+        g_dbus_connection_signal_subscribe(peer, NULL, ATSPI_DBUS_INTERFACE_CACHE,
+            "AddAccessible", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, &seen, NULL),
+    };
+    settle(peer);
+    const int32_t bounds[4] = { 0, 0, 10, 10 };
+    mikui_atspi_begin(bus);
+    mikui_atspi_commit(bus); // Root only.
+    mikui_atspi_begin(bus);
+    mikui_atspi_add(bus, 0, 0, "w", "", 0, bounds, 0, 0, 0, 0, 0, 1);
+    mikui_atspi_add(bus, 1, 0, "b", "", 3, bounds, 0, 1, 1, 1, 0, 0);
+    mikui_atspi_commit(bus);
+    g_dbus_connection_flush_sync(bus->connection, NULL, NULL);
+    g_assert_true(wait_seen(&seen, 5));
+    g_usleep(100000);
+    while (g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(seen.seen->len, ==, 5);
+    const char *expected[] = { "AddAccessible", "AddAccessible",
+        "StateChanged:active:1:" BASE "/n0", "Activate::0:" BASE "/n0",
+        "StateChanged:focused:1:" BASE "/n1" };
+    for (guint i = 0; i < 5; i++)
+        g_assert_cmpstr(g_ptr_array_index(seen.seen, i), ==, expected[i]);
+    mikui_atspi_close(bus);
+    for (int i = 0; i < 3; i++) g_dbus_connection_signal_unsubscribe(peer, ids[i]);
+    g_dbus_connection_close_sync(peer, NULL, NULL);
+    g_object_unref(peer);
+    g_ptr_array_unref(seen.seen);
+}
+
+// A peer that never reads must not stall owner-thread teardown of an active
+// window, whether or not the attachment is registered with the registry. The
+// whole close shares one budget, and the connection must still be finalized.
+typedef struct { int fd; volatile gint unembed; } Drain;
+
+static int failing_dup(int fd) {
+    errno = EMFILE;
+    return -1;
+}
+
+static GThread *failing_spawn(GThreadFunc function, gpointer data) { return NULL; }
+
+static void exhaust_descriptors(void) {
+    while (open("/dev/null", O_RDONLY | O_CLOEXEC) >= 0) {}
+}
+
+static int open_descriptors(void) {
+    int count = 0;
+    DIR *dir = opendir("/proc/self/fd");
+    while (dir && readdir(dir)) count++;
+    if (dir) closedir(dir);
+    return count;
+}
+
+// Reads everything the bridge sends and records when Unembed arrives, but
+// never replies, like a registry that accepted the call and went silent.
+static gpointer drain_peer(gpointer data) {
+    Drain *drain = data;
+    char window[4096];
+    gsize kept = 0;
+    ssize_t n;
+    while ((n = read(drain->fd, window + kept, sizeof window - kept)) > 0) {
+        kept += n;
+        if (memmem(window, kept, "Unembed", 7)) g_atomic_int_set(&drain->unembed, 1);
+        if (kept > 16) { memmove(window, window + kept - 16, 16); kept = 16; }
+    }
+    return NULL;
+}
+
+enum { NO_FAULT, DUP_FAILS, THREAD_FAILS, FULL_TABLE, LATE_CLOSE, FULL_TABLE_LATE };
+
+static void wait_finalized(int before) {
+    for (int i = 0; i < 800 && g_atomic_int_get(&finalized) != before + 1; i++)
+        g_usleep(5000);
+    g_assert_cmpint(g_atomic_int_get(&finalized), ==, before + 1);
+}
+
+// A bridge whose transport is a socketpair, so the peer can stall. The
+// teardown owner is acquired as attach does, before anything is registered.
+static void stalled_close_case(gboolean registered, gboolean draining, int fault) {
+    int baseline = open_descriptors();
+    int pair[2];
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
+    int small = 4096;
+    setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof small);
+    GSocket *socket = g_socket_new_from_fd(pair[0], NULL);
+    GSocketConnection *stream = g_socket_connection_factory_create_connection(socket);
+    g_object_unref(socket);
+    Bus *bus = g_new0(Bus, 1);
+    int unembeds = 0;
+    bus->unembeds = &unembeds;
+    if (fault == DUP_FAILS) bus->dup_fd = failing_dup;
+    if (fault == THREAD_FAILS) bus->spawn = failing_spawn;
+    if (fault == LATE_CLOSE || fault == FULL_TABLE_LATE) { // give up at 100 ms; callback at 400 ms
+        bus->hard_us = 100 * 1000;
+        bus->close_delay_us = 400 * 1000;
+    }
+    bus->title = g_strdup("Test");
+    bus->context = g_main_context_new();
+    g_main_context_push_thread_default(bus->context);
+    own_connection(bus, g_dbus_connection_new_sync(G_IO_STREAM(stream), NULL,
+        G_DBUS_CONNECTION_FLAGS_NONE, NULL, NULL, NULL));
+    g_main_context_pop_thread_default(bus->context);
+    g_object_unref(stream);
+    g_assert_nonnull(bus->connection);
+    int before = g_atomic_int_get(&finalized);
+    g_object_weak_ref(G_OBJECT(bus->connection), on_finalize, NULL);
+    Drain drain = { .fd = pair[1] };
+    GThread *peer = draining ? g_thread_new("drain", drain_peer, &drain) : NULL;
+    gboolean acquired = teardown_acquire(bus);
+    if (fault == DUP_FAILS || fault == THREAD_FAILS) {
+        // Attachment fails cleanly and never exposes a half-built bridge.
+        g_assert_false(acquired);
+        g_assert_false(bus->td_ready);
+        alarm(30);
+        gint64 started = g_get_monotonic_time();
+        abort_attach(bus);
+        g_assert_cmpint(g_get_monotonic_time() - started, <, 400 * 1000);
+        alarm(0);
+        wait_finalized(before);
+        if (peer) g_thread_join(peer);
+        g_assert_cmpint(unembeds, ==, 0);
+        close(pair[1]);
+        for (int i = 0; i < 400 && open_descriptors() != baseline; i++) g_usleep(5000);
+        g_assert_cmpint(open_descriptors(), ==, baseline);
+        return;
+    }
+    g_assert_true(acquired);
+    if (registered) {
+        static const GDBusSubtreeVTable subtree = {
+            .enumerate = enumerate, .introspect = introspect, .dispatch = dispatch
+        };
+        static const GDBusInterfaceVTable cache = { .method_call = method_call };
+        bus->info = g_dbus_node_info_new_for_xml(xml, NULL);
+        mikui_atspi_begin(bus);
+        mikui_atspi_commit(bus);
+        g_main_context_push_thread_default(bus->context);
+        bus->registration = g_dbus_connection_register_subtree(bus->connection, BASE,
+            &subtree, G_DBUS_SUBTREE_FLAGS_DISPATCH_TO_UNENUMERATED_NODES, bus, NULL, NULL);
+        bus->cache_registration = g_dbus_connection_register_object(bus->connection, CACHE,
+            g_dbus_node_info_lookup_interface(bus->info, ATSPI_DBUS_INTERFACE_CACHE),
+            &cache, bus, NULL, NULL);
+        g_main_context_pop_thread_default(bus->context);
+        g_assert_true(bus->registration && bus->cache_registration);
+        // Embedded: close must Unembed, whose reply the silent peer never sends.
+        bus->desktop = g_variant_ref_sink(g_variant_new("(so)", ":1.0", ROOT));
+    }
+    bus->announced_active = TRUE;
+    bus->active_path = g_strdup(BASE "/n0");
+    g_autofree char *big = g_strnfill(4096, 'x');
+    for (int i = 0; i < (draining ? 0 : 512); i++)
+        g_dbus_connection_emit_signal(bus->connection, NULL, BASE "/n0",
+            ATSPI_DBUS_INTERFACE_EVENT_OBJECT, "PropertyChange",
+            g_variant_new("(siiva{sv})", "accessible-name", 0, 0, g_variant_new_string(big), NULL),
+            NULL);
+    // Exhaustion after attachment: close may no longer create a descriptor or thread.
+    if (fault == FULL_TABLE || fault == FULL_TABLE_LATE) exhaust_descriptors();
+    alarm(30); // A regression hangs here; fail the process instead of the suite.
+    gint64 start = g_get_monotonic_time();
+    mikui_atspi_close(bus); // bus is released by close or, if late, by its teardown thread
+    gint64 elapsed = g_get_monotonic_time() - start;
+    alarm(0);
+    if (registered) g_assert_cmpint(unembeds, ==, 1);
+    // The thread cuts the wait 500 ms after close begins; allow a margin.
+    g_assert_cmpint(elapsed, <, 1500 * 1000);
+    if (draining && (fault == NO_FAULT || fault == FULL_TABLE))
+        g_assert_cmpint(elapsed, >=, 400 * 1000);
+    if (fault == LATE_CLOSE || fault == FULL_TABLE_LATE)
+        g_assert_cmpint(elapsed, <, 400 * 1000); // returned before the callback
+    wait_finalized(before);
+    if (peer) {
+        g_thread_join(peer); // EOF after the shutdown ends the reader
+        g_assert_cmpint(g_atomic_int_get(&drain.unembed), ==, 1);
+    }
+    close(pair[1]);
+    if (fault != FULL_TABLE && fault != FULL_TABLE_LATE) {
+        for (int i = 0; i < 400 && open_descriptors() != baseline; i++) g_usleep(5000);
+        g_assert_cmpint(open_descriptors(), ==, baseline); // no stranded wakeup or socket
+    }
+}
+
+static void stalled_close(void) { stalled_close_case(FALSE, FALSE, NO_FAULT); }
+static void stalled_registered_close(void) { stalled_close_case(TRUE, FALSE, NO_FAULT); }
+static void unembed_unanswered(void) { stalled_close_case(TRUE, TRUE, NO_FAULT); }
+static void acquire_dup_fails(void) { stalled_close_case(TRUE, TRUE, DUP_FAILS); }
+static void acquire_thread_fails(void) { stalled_close_case(TRUE, TRUE, THREAD_FAILS); }
+static void late_close_callback(void) { stalled_close_case(TRUE, TRUE, LATE_CLOSE); }
+
+// Attaching to the real session bus with acquisition failing returns NULL and
+// leaves no descriptor behind.
+static void attach_fails(int fault) {
+    int baseline = open_descriptors();
+    Bus *bus = g_new0(Bus, 1);
+    if (fault == DUP_FAILS) bus->dup_fd = failing_dup;
+    if (fault == THREAD_FAILS) bus->spawn = failing_spawn;
+    alarm(30);
+    g_assert_null(attach(bus, "Test"));
+    alarm(0);
+    for (int i = 0; i < 400 && open_descriptors() != baseline; i++) g_usleep(5000);
+    g_assert_cmpint(open_descriptors(), ==, baseline);
+}
+static void attach_dup_fails(void) { attach_fails(DUP_FAILS); }
+static void attach_thread_fails(void) { attach_fails(THREAD_FAILS); }
+
+// Run in a fresh process with its own descriptor limit, so exhausting the table
+// cannot affect the suite or the host: after the attachment has acquired its
+// teardown owner, every further open fails. Any synchronous GLib call, or any
+// attempt to create a descriptor or thread during close, would abort or hang it.
+static void full_table(int fault) {
+    if (g_test_subprocess()) {
+        struct rlimit limit;
+        g_assert_cmpint(getrlimit(RLIMIT_NOFILE, &limit), ==, 0);
+        g_assert_cmpint(open_descriptors(), <, 128);
+        limit.rlim_cur = 128;
+        g_assert_cmpint(setrlimit(RLIMIT_NOFILE, &limit), ==, 0);
+        stalled_close_case(TRUE, TRUE, fault);
+        return;
+    }
+    g_test_trap_subprocess(NULL, 0, 0);
+    g_test_trap_assert_passed();
+}
+static void full_table_close(void) { full_table(FULL_TABLE); }
+static void full_table_late_close(void) { full_table(FULL_TABLE_LATE); }
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
@@ -194,5 +586,18 @@ int main(int argc, char **argv) {
     g_test_add_func("/atspi/repeated-close", repeated_close);
     g_test_add_func("/atspi/dispatch-limits", dispatch_limits);
     g_test_add_func("/atspi/registry-assignment", registry_assignment);
+    g_test_add_func("/atspi/close-after-withdrawal", close_after_withdrawal);
+    g_test_add_func("/atspi/activation-before-focus", activation_before_focus);
+    g_test_add_func("/atspi/first-publication", first_publication);
+    g_test_add_func("/atspi/stalled-close", stalled_close);
+    g_test_add_func("/atspi/stalled-registered-close", stalled_registered_close);
+    g_test_add_func("/atspi/unembed-unanswered", unembed_unanswered);
+    g_test_add_func("/atspi/acquire-dup-fails", acquire_dup_fails);
+    g_test_add_func("/atspi/acquire-thread-fails", acquire_thread_fails);
+    g_test_add_func("/atspi/attach-dup-fails", attach_dup_fails);
+    g_test_add_func("/atspi/attach-thread-fails", attach_thread_fails);
+    g_test_add_func("/atspi/late-close-callback", late_close_callback);
+    g_test_add_func("/atspi/full-table-close", full_table_close);
+    g_test_add_func("/atspi/full-table-late-close", full_table_late_close);
     return g_test_run();
 }

@@ -1,5 +1,5 @@
-//! Input Group is a composition. The only View inside the group is its
-//! inline row. Both stacked and inline slots can contain text or buttons.
+//! Input Group is a composition. Each requested block gets a row around
+//! the inline editor row. Both stacked and inline slots can contain text or buttons.
 
 use super::{Button, Component, LowerToTree, LoweringRegistry, Text, TextField, Textarea};
 use mikui_runtime::{AppTree, ClassParseError, Node, NodeId, NodeKind, TextVariant};
@@ -93,7 +93,12 @@ impl LowerToTree for InputGroup {
         let group = tree.push_view(
             parent,
             format!(
-                "input-group flex flex-col gap-2 p-2 rounded-lg border bg-card {}",
+                "input-group flex flex-col {} {}",
+                if self.disabled {
+                    "input-group-disabled"
+                } else {
+                    ""
+                },
                 self.class
             ),
         )?;
@@ -104,23 +109,27 @@ impl LowerToTree for InputGroup {
                     Slot::Addon(text) => {
                         Text::new(text)
                             .variant(TextVariant::Caption)
-                            .class("text-sm text-muted-foreground shrink-0")
+                            .class("text-sm font-medium text-muted-foreground shrink-0")
                             .lower_to_tree(tree, parent, registry)?;
                     }
                     Slot::Action(button) => {
-                        let mut button = if self.disabled {
+                        let button = if self.disabled {
                             button.disabled(true)
                         } else {
                             button
                         };
-                        button.lower_to_tree(tree, parent, registry)?;
+                        let class = format!("text-sm font-medium shrink-0 {}", button.class_name());
+                        button.class(class).lower_to_tree(tree, parent, registry)?;
                     }
                 }
             }
             Ok(())
         };
-        lower(tree, group, top)?;
-        let row = tree.push_view(group, "flex items-center gap-2")?;
+        if !top.is_empty() {
+            let start = tree.push_view(group, "input-group-start flex items-center gap-2")?;
+            lower(tree, start, top)?;
+        }
+        let row = tree.push_view(group, "input-group-row flex items-center")?;
         lower(tree, row, leading)?;
         let editor = match &mut self.editor {
             Editor::Field(field) => field.lower_to_tree(tree, row, registry)?,
@@ -146,7 +155,10 @@ impl LowerToTree for InputGroup {
         }
         tree.set_class(editor, &class)?;
         lower(tree, row, trailing)?;
-        lower(tree, group, bottom)?;
+        if !bottom.is_empty() {
+            let end = tree.push_view(group, "input-group-end flex items-center gap-2")?;
+            lower(tree, end, bottom)?;
+        }
         Ok(group)
     }
 }
@@ -168,7 +180,8 @@ pub fn slot_parent<'a>(tree: &'a AppTree, node: &Node) -> Option<(&'a Node, bool
         return Some((parent, false));
     }
     let group = tree.get(parent.parent?)?;
-    (matches!(parent.kind, NodeKind::View(_)) && is_group(group)).then_some((group, true))
+    (matches!(parent.kind, NodeKind::View(_)) && is_group(group))
+        .then_some((group, parent.class.raw().starts_with("input-group-row ")))
 }
 
 /// Only plain text proxies a click to the editor. Buttons always own their hit.
@@ -177,11 +190,16 @@ pub fn addon_target(tree: &AppTree, node: &Node) -> Option<NodeId> {
         return None;
     }
     let (group, _) = slot_parent(tree, node)?;
+    editor_id(tree, group)
+}
+
+/// Both block and inline add-ons address the same retained editor.
+pub fn editor_id(tree: &AppTree, group: &Node) -> Option<NodeId> {
     let row = group
         .children
         .iter()
         .filter_map(|&id| tree.get(id))
-        .find(|child| matches!(child.kind, NodeKind::View(_)))?;
+        .find(|child| child.class.raw().starts_with("input-group-row "))?;
     row.children.iter().copied().find(|&id| {
         tree.get(id).is_some_and(|node| matches!(node.kind, NodeKind::TextField(_))
             || matches!(&node.kind, NodeKind::Custom { type_name, .. } if type_name == "textarea"))
@@ -238,7 +256,11 @@ mod tests {
         assert_eq!(field.id.as_deref(), Some("project"));
         assert!(field.invalid && node.resolved.flex_grow && node.class.raw().contains("text-sm"));
         assert_eq!(access_semantics(node).name.as_deref(), Some("Name"));
-        for id in [top, prefix, bottom] {
+        for id in [
+            tree.get(top).unwrap().children[0],
+            prefix,
+            tree.get(bottom).unwrap().children[0],
+        ] {
             let addon = tree.get(id).unwrap();
             assert_eq!(addon_target(tree, addon), Some(editor));
             assert!(!access_semantics(addon).focusable);

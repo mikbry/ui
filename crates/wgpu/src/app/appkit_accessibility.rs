@@ -122,12 +122,18 @@ pub struct AppKitAccessibility<'window> {
     // Keep the last successful projection across empty turns. The attachment
     // fences native actions while its publication is invalidated.
     published: Option<Published>,
+    idle: super::appkit_idle::IdleSchedule,
 }
 
 impl<'window> AppKitAccessibility<'window> {
     /// Take ownership of a host-rendered WGPU app. A declarative app tree is
     /// required to enable accessibility.
-    pub fn new(window: &'window AppKitWindow, app: WgpuApp) -> Self {
+    pub fn new(window: &'window AppKitWindow, mut app: WgpuApp) -> Self {
+        // Every owned-AppKit launcher shares this owner, so each gets the
+        // system pasteboard unless the embedder already supplied a host.
+        app.install_default_platform_host(Rc::new(crate::appkit_host::PasteboardHost));
+        // This owner's host drives caret, Toast and spinner timers.
+        app.owner_loop = true;
         let tree_identity = app.core().map(|core| core.borrow().tree().identity());
         Self {
             window,
@@ -135,6 +141,31 @@ impl<'window> AppKitAccessibility<'window> {
             attachment: None,
             tree_identity,
             published: None,
+            idle: Default::default(),
+        }
+    }
+
+    /// Whether the app has a declarative tree to project. A scene-only app
+    /// (`Mikui::with_scene`) draws without native accessibility.
+    pub fn has_tree(&self) -> bool {
+        self.app.borrow().core().is_some()
+    }
+
+    /// After a frame, advance retained timers and arrange the next wake. The
+    /// loop sleeps between events, so a deadline that appears only after this
+    /// frame still gets its wake, and a due one gets another turn.
+    fn schedule_idle(&mut self) {
+        if self.window.is_closed() {
+            return;
+        }
+        let (due, deadline) = self.app.borrow_mut().owner_tick();
+        let plan = self.idle.plan(std::time::Instant::now(), due, deadline);
+        if plan.redraw {
+            self.window.request_redraw();
+            self.window.wake_for_retry();
+        }
+        if let Some(delay) = plan.wake_in {
+            self.window.wake_after(delay);
         }
     }
 
@@ -233,6 +264,7 @@ impl<'window> AppKitAccessibility<'window> {
             attachment,
             tree_identity,
             published,
+            ..
         } = self;
         let attachment = attachment.as_ref();
         let change = || {
@@ -273,7 +305,7 @@ impl<'window> AppKitAccessibility<'window> {
             plan(&app.borrow(), published.as_ref(), walk).map(|plan| (generation, plan))
         });
         if !window.is_closed() && !window.is_occluded() {
-            result.presented = present(&app.borrow());
+            result.presented = WgpuApp::present_owner_frame(app, present);
         }
         if let Some((generation, plan)) = plan {
             let attachment = attachment.expect("frame has an accessibility lease");
@@ -290,6 +322,17 @@ impl<'window> AppKitAccessibility<'window> {
         if let Some(attachment) = attachment.filter(|_| !result.published) {
             attachment.note_unpublished_frame();
         }
+        // Both launchers share this owner, so both show the shell's cursor.
+        {
+            use crate::pointer::PointerCursor;
+            use mikui_native::appkit::{set_cursor, AppKitCursor};
+            set_cursor(match self.app.borrow().current_cursor {
+                PointerCursor::Default => AppKitCursor::Arrow,
+                PointerCursor::Pointer => AppKitCursor::PointingHand,
+                PointerCursor::Text => AppKitCursor::IBeam,
+            });
+        }
+        self.schedule_idle();
         result
     }
 
@@ -846,8 +889,8 @@ mod tests {
 
     #[test]
     fn ax_button_focus_ends_text_field_focus_before_paint_and_publication() {
+        use crate::platform::Ime;
         use crate::types::{Color, Primitive};
-        use winit::event::Ime;
 
         let mut tree = AppTree::new();
         let field = tree

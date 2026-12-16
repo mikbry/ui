@@ -102,7 +102,11 @@ def input_group(session):
     step("\r\t", "Message")
     step("\rline1\rline2", "line1", "line2█")
     step("\t", "[ Send ]")
-    step(" \t", "[café]")  # Send, then skip the disabled group.
+    step(" \t", "Short")  # Send, then skip the disabled group.
+    step("\t", "[ Go ]")
+    step("\t", "[café]")  # Wraps to the first editor.
+    step("\x1b[Z", "[ Go ]")
+    step("\x1b[Z", "Short")
     step("\x1b[Z", "[ Send ]")
     step("\x1b[B", "[archive]")
     step("\r\x1b[B", "[ Edit ]")  # Enter cannot start editing archive.

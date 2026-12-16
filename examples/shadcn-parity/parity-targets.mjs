@@ -41,7 +41,25 @@ export const PROPERTIES = [
   'boxShadow',
   'backgroundColor',
   'color',
+  // #276: font identity, opacity and the outline longhands, so a
+  // fixture-only difference in any of them is a finding. Flex gaps are not
+  // listed: `normal` vs `8px` is invisible on single-child elements, and the
+  // gaps that matter show up in the bounding boxes below.
+  'fontFamily',
+  'fontWeight',
+  'opacity',
+  'outlineStyle',
+  'outlineWidth',
+  'outlineColor',
 ];
+
+/** #276: bounding-box fields compared per target (px, `LENGTH_EPSILON_PX`
+ * tolerance in compare-lib.mjs). `x`/`y` are only compared for targets that
+ * name a `boundsRoot` — the two pages' absolute page offsets legitimately
+ * differ (each page lists a different set of rows), so position is only
+ * meaningful relative to a shared ancestor. `width`/`height` are always
+ * compared. */
+export const BOUNDS_FIELDS = ['x', 'y', 'width', 'height'];
 
 /**
  * `focusMode`, when set, names which `?focus=` run this target's
@@ -51,6 +69,50 @@ export const PROPERTIES = [
  * report a false "match" instead of no data at all). Omitted for targets
  * with no focus-visible recipe of their own.
  */
+
+// #276: Input Group — the production `InputGroup` DOM recipe against the
+// pinned input-group.tsx. Selectors share the `.parity-input-groups`
+// wrapper (fixture layout only); every other hook is a `data-slot`/
+// `data-align` attribute both sides really carry. mikui-core's lowering
+// puts a plain add-on straight under the inline row and renders an action
+// as a bare `<button>`; shadcn wraps an inline action in its own
+// `input-group-addon` div, so the inline-end add-on selector differs per
+// side by design. Block add-ons compare the *footer/header box*: shadcn's
+// single block addon (label and button together, the pinned same-row
+// composition) against mikui's `.input-group-start`/`.input-group-end` row
+// when the production recipe lowers one, else the bare block `<p>` it
+// lowers on older bases (a real structural finding there, not a fixture
+// mismatch). The inline-end addon is the one mikui `<p>` against shadcn's
+// text addon (same box semantics: padding included).
+const IG = '.parity-input-groups > [data-slot="input-group"]';
+function inputGroupTargets() {
+  const t = (name, state, mikui, shadcn, extra = {}) => ({
+    name, component: 'input-group', state, mikui, shadcn, boundsRoot: null, ...extra,
+  });
+  return [
+    t('input-group-inline', 'idle', `${IG}:nth-child(1)`, `${IG}:nth-child(1)`, { boundsRoot: '.parity-input-groups' }),
+    t('input-group-inline-control', 'idle', `${IG}:nth-child(1) [data-slot="input-group-control"]`, `${IG}:nth-child(1) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-inline-addon-start', 'idle', `${IG}:nth-child(1) [data-slot="input-group-addon"][data-align="inline-start"]`, `${IG}:nth-child(1) [data-slot="input-group-addon"][data-align="inline-start"]`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-inline-addon-end', 'idle', `${IG}:nth-child(1) [data-slot="input-group-addon"][data-align="inline-end"]`, `${IG}:nth-child(1) > [data-align="inline-end"]:nth-of-type(2)`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-inline-action', 'idle', `${IG}:nth-child(1) button`, `${IG}:nth-child(1) button`, { boundsRoot: `${IG}:nth-child(1)` }),
+    t('input-group-textarea', 'idle', `${IG}:nth-child(2)`, `${IG}:nth-child(2)`, { boundsRoot: '.parity-input-groups' }),
+    t('input-group-textarea-control', 'idle', `${IG}:nth-child(2) [data-slot="input-group-control"]`, `${IG}:nth-child(2) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-addon-block-start', 'idle', `${IG}:nth-child(2) > :is(.input-group-start, p[data-align="block-start"])`, `${IG}:nth-child(2) > [data-slot="input-group-addon"][data-align="block-start"]`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-addon-block-end', 'idle', `${IG}:nth-child(2) > :is(.input-group-end, p[data-align="block-end"])`, `${IG}:nth-child(2) > [data-slot="input-group-addon"][data-align="block-end"]`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-textarea-action', 'idle', `${IG}:nth-child(2) button`, `${IG}:nth-child(2) button`, { boundsRoot: `${IG}:nth-child(2)` }),
+    t('input-group-disabled', 'disabled', `${IG}:nth-child(3)`, `${IG}:nth-child(3)`, { boundsRoot: '.parity-input-groups' }),
+    t('input-group-disabled-control', 'disabled', `${IG}:nth-child(3) [data-slot="input-group-control"]`, `${IG}:nth-child(3) [data-slot="input-group-control"]`, { boundsRoot: `${IG}:nth-child(3)` }),
+    t('input-group-disabled-addon', 'disabled', `${IG}:nth-child(3) [data-slot="input-group-addon"][data-align="inline-start"]`, `${IG}:nth-child(3) [data-slot="input-group-addon"][data-align="inline-start"]`, { boundsRoot: `${IG}:nth-child(3)` }),
+    // The ring is on the group, while `:focus-visible` matches the editor
+    // inside it — `focusWithin` makes captureReport assert that instead.
+    t('input-group-focus-ring', 'focus-visible', `${IG}:nth-child(1)`, `${IG}:nth-child(1)`, { focusMode: 'input-group', focusWithin: true, boundsRoot: '.parity-input-groups' }),
+  ];
+}
+
+/** Selector of the element that receives real keyboard focus under
+ * `?focus=input-group` (both pages) — the first group's editor. */
+export const INPUT_GROUP_FOCUS_SELECTOR = `${IG}:nth-child(1) [data-slot="input-group-control"]`;
+
 export const TARGETS = [
   { name: 'card', mikui: '.parity-card', shadcn: '[data-slot="card"]' },
   { name: 'card-header', mikui: '.parity-card-header', shadcn: '[data-slot="card-header"]' },
@@ -177,6 +239,7 @@ export const TARGETS = [
     mikui: '.parity-toggle-group-disabled > button:nth-child(1)',
     shadcn: '.parity-toggle-group-disabled > button:nth-child(1)',
   },
+  ...inputGroupTargets(),
 ];
 
 /** Named, not silently skipped: mikui-web's `ScrollArea` is a single native-
@@ -415,7 +478,8 @@ export function captureReport(side, currentFocusMode) {
       );
     }
     const el = matches[0];
-    if (target.focusMode === currentFocusMode && !el.matches(':focus-visible')) {
+    const focused = target.focusWithin ? el.querySelector(':focus-visible') !== null : el.matches(':focus-visible');
+    if (target.focusMode === currentFocusMode && !focused) {
       throw new Error(
         `target "${target.name}" (${side}): expected to match :focus-visible under focus=${currentFocusMode}, but did not`,
       );
@@ -426,4 +490,181 @@ export function captureReport(side, currentFocusMode) {
     report[target.name] = values;
   }
   return report;
+}
+
+/**
+ * #276: bounding boxes for every `TARGETS` entry, in a shape separate from
+ * `captureReport`'s style values (so `oracle/web-report.json`'s
+ * `shadcn_raw` consumers are unaffected). `x`/`y` are relative to the
+ * target's `boundsRoot` top-left when it names one, otherwise `null`
+ * (size-only comparison, see `BOUNDS_FIELDS`).
+ */
+export function captureBounds(side) {
+  const report = {};
+  for (const target of TARGETS) {
+    const el = document.querySelector(target[side]);
+    if (!el) throw new Error(`target "${target.name}" (${side}): selector matched nothing`);
+    const rect = el.getBoundingClientRect();
+    let x = null;
+    let y = null;
+    if (target.boundsRoot) {
+      const root = document.querySelector(target.boundsRoot)?.getBoundingClientRect();
+      if (!root) throw new Error(`target "${target.name}" (${side}): boundsRoot "${target.boundsRoot}" matched nothing`);
+      x = rect.left - root.left;
+      y = rect.top - root.top;
+    }
+    report[target.name] = { x, y, width: rect.width, height: rect.height };
+  }
+  return report;
+}
+
+/**
+ * #276: comparisons this runner does not (yet) perform, recorded as
+ * `unverified` in the result contract instead of being silently absent.
+ * Each entry names the component, the missing dimension and why.
+ */
+export const UNVERIFIED = [
+  {
+    component: 'popover-overlay',
+    backend: 'dom',
+    state: 'open',
+    reason:
+      'No shared Popover on main (draft #1132); Dialog/Tooltip/Dropdown need an opened portalled ' +
+      'overlay on both pages, which this fixture does not mount yet.',
+  },
+  { component: 'button', backend: 'native-wgpu', state: 'all', reason: 'Native capture comparison is not part of the browser runner; conformance snapshot (#590) covers resolved tokens only.' },
+  { component: 'text-field', backend: 'native-wgpu', state: 'all', reason: 'Same as button: no rendered-capture comparison yet.' },
+  { component: 'input-group', backend: 'native-wgpu', state: 'all', reason: 'Same as button: no rendered-capture comparison yet.' },
+  { component: 'button', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
+  { component: 'text-field', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
+  { component: 'input-group', backend: 'dom', state: 'rtl', reason: 'Fixture pages have no direction switch yet.' },
+  {
+    component: 'input-group',
+    backend: 'dom',
+    state: 'split-footer',
+    reason:
+      'Two separate block-end add-ons (the pinned docs composition) have no mikui-core counterpart: ' +
+      '`InputGroup` lowers every BlockEnd slot into one footer row. Only the same-row footer is compared.',
+  },
+  { component: 'input-group', backend: 'dom', state: 'invalid', reason: 'Production recipe has an aria-invalid rule; fixture has no invalid group row yet.' },
+  { component: 'button', backend: 'console', state: 'all', reason: 'Console interaction and semantics are tracked in their own evidence column.' },
+];
+
+/**
+ * #276: Catalogue pages (shadcn registry slugs) that have no fixture targets
+ * yet. `compare-computed-styles.mjs --component <id>` answers these with a
+ * structured `unverified` result (exit 0) before opening Chrome, so the app
+ * can explain the missing coverage; an id in neither this list nor the
+ * supported set is an error. Keep in step with the Catalogue registry.
+ */
+export const PLANNED_COMPONENTS = [
+  'accordion', 'alert', 'alert-dialog', 'aspect-ratio', 'attachment', 'avatar', 'breadcrumb',
+  'bubble', 'button-group', 'calendar', 'carousel', 'chart', 'checkbox', 'collapsible',
+  'combobox', 'command', 'context-menu', 'data-table', 'date-picker', 'dialog', 'direction',
+  'drawer', 'dropdown-menu', 'empty', 'field', 'form', 'hover-card', 'input-otp', 'item',
+  'kbd', 'label', 'marker', 'menubar', 'message', 'message-scroller', 'native-select',
+  'navigation-menu', 'pagination', 'popover', 'progress', 'radio-group', 'resizable',
+  'select', 'separator', 'sheet', 'sidebar', 'skeleton', 'slider', 'sonner', 'spinner',
+  'switch', 'table', 'tabs', 'textarea', 'toast', 'toggle', 'tooltip', 'typography',
+];
+
+/**
+ * #276: components whose paired reference/Mikui screenshots the runner can
+ * write (`--out-dir`). `selector` is the wrapper both pages share, `focus`
+ * maps each captured state to the `?focus=` mode that produces it (the same
+ * scripted modes the measured styles use) and `height` is the window height
+ * that fits the isolated component at every captured viewport.
+ */
+export const SHOT_TARGETS = {
+  'input-group': {
+    selector: '.parity-input-groups',
+    focus: { idle: 'button', 'focus-visible': 'input-group' },
+    height: 420,
+  },
+};
+
+/**
+ * Screenshot mode (`?shot=<selector>` on either page): after the page's own
+ * self-check passed, hide everything outside `selector` so the capture shows
+ * only that component, at the same position on both pages. Done last so the
+ * scripted focus and every measured value are unaffected; an element hidden
+ * here simply loses focus, which is how the `idle` state drops the focus
+ * ring of the (otherwise unrelated) button focus target.
+ */
+export function isolateForShot(selector, dir = null, side = 'mikui') {
+  const target = document.querySelector(selector);
+  if (!target) throw new Error(`shot: selector "${selector}" matched nothing`);
+  // #276: `?dir=rtl|ltr` scopes the component like the shared Direction
+  // provider (a `dir` attribute on its wrapper).
+  if (dir === 'rtl' || dir === 'ltr') target.setAttribute('dir', dir);
+  for (let node = target; node !== document.body; node = node.parentElement) {
+    for (const sibling of node.parentElement.children) {
+      if (sibling !== node) sibling.style.display = 'none';
+    }
+  }
+  // What this very page instance observes, recomputed on demand so the runner
+  // can read it after it has set the viewport and just before the screenshot
+  // of the same instance (no separate probe launch).
+  const named = (name) => document.querySelector(TARGETS.find((t) => t.name === name)[side]);
+  const rect = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+  window.__shotReport = () => {
+    const group = named('input-group-inline');
+    const editor = named('input-group-inline-control');
+    const start = rect(named('input-group-inline-addon-start'));
+    const end = rect(named('input-group-inline-addon-end'));
+    const active = document.activeElement;
+    return {
+      ready: document.documentElement.dataset.smoke === 'pass',
+      viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+      group: rect(group),
+      direction: { group: getComputedStyle(group).direction, editor: getComputedStyle(editor).direction },
+      placement: { startBeforeEnd: start.x < end.x, startX: start.x, endX: end.x },
+      focus: {
+        withinGroup: group.contains(active) && active.matches(':focus-visible'),
+        // The editor itself, not any focusable descendant such as the action.
+        editorFocused: active === editor && active.matches(':focus-visible'),
+        active: active ? active.tagName : null,
+      },
+      editorFamily: getComputedStyle(editor).fontFamily,
+      fonts: captureFonts(),
+    };
+  };
+}
+
+/**
+ * #276: which font the page actually used, not just what it declared. The
+ * fixture's Lato override comes from tokens.css (`--font-sans` with three
+ * `@font-face` files); `faces` is the document's FontFace list with its real
+ * load status, `declared` the computed family of the page body.
+ */
+export function captureFonts() {
+  const faces = [...document.fonts].map((f) => ({ family: f.family.replace(/^"|"$/g, ''), weight: f.weight, status: f.status }));
+  return {
+    declared: getComputedStyle(document.body).fontFamily,
+    override: getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() || null,
+    latoChecks: { regular: document.fonts.check('400 14px Lato'), medium: document.fonts.check('500 14px Lato'), bold: document.fonts.check('700 14px Lato') },
+    faces,
+  };
+}
+
+/**
+ * #276: the requested measurement scenario. `?dir=rtl|ltr` scopes the Input
+ * Group wrapper (the DOM equivalent of the shared Direction provider) before
+ * any style or bounds are read; `?groupWidth=<px>` is already applied by the
+ * pages as a CSS cap. Returns what the page actually resolved, so the runner
+ * checks the measured case really is the requested one.
+ */
+export function applyScenario(params) {
+  const wrapper = document.querySelector('.parity-input-groups');
+  const dir = params.get('dir');
+  if (wrapper && (dir === 'rtl' || dir === 'ltr')) wrapper.setAttribute('dir', dir);
+  return {
+    requested: { dir: dir ?? null, groupWidth: params.get('groupWidth') ?? null },
+    direction: wrapper ? getComputedStyle(wrapper).direction : null,
+    groupWidth: wrapper ? wrapper.getBoundingClientRect().width : null,
+    wrapper: Boolean(wrapper),
+  };
 }
