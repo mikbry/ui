@@ -16,6 +16,11 @@ harness = false
 path = "tests/macos_appkit.rs"
 
 [[test]]
+name = "macos_window_chrome"
+harness = false
+path = "tests/macos_window_chrome.rs"
+
+[[test]]
 name = "macos_status_item_only"
 harness = false
 path = "tests/macos_status_item_only.rs"

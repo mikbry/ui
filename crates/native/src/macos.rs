@@ -253,6 +253,84 @@ fn string_from_ns_string(value: Id) -> String {
         .into_owned()
 }
 
+fn board_text(board: Id) -> Option<String> {
+    unsafe {
+        let text: Id = send1(board, sel("stringForType:"), ns_string(PASTEBOARD_TEXT));
+        (!text.is_null()).then(|| string_from_ns_string(text))
+    }
+}
+
+fn set_board_text(board: Id, text: &str) -> bool {
+    unsafe {
+        send0::<isize>(board, sel("clearContents"));
+        let set: unsafe extern "C" fn(Id, Sel, Id, Id) -> ObjcBool =
+            std::mem::transmute(objc_msgSend as *const ());
+        from_objc_bool(set(
+            board,
+            sel("setString:forType:"),
+            ns_string(text),
+            ns_string(PASTEBOARD_TEXT),
+        ))
+    }
+}
+
+fn general_board() -> Id {
+    unsafe { send0(class("NSPasteboard"), sel("generalPasteboard")) }
+}
+
+/// The general pasteboard's plain text, if it holds any.
+pub fn pasteboard_text() -> Option<String> {
+    let _pool = AutoreleasePool::new();
+    board_text(general_board())
+}
+
+/// Replace the general pasteboard's contents with plain `text`.
+pub fn set_pasteboard_text(text: &str) -> bool {
+    let _pool = AutoreleasePool::new();
+    set_board_text(general_board(), text)
+}
+
+/// Write then read `text` through a private, uniquely named pasteboard, so a
+/// test never touches what the user copied.
+#[doc(hidden)]
+pub fn __debug_private_pasteboard_round_trip(text: &str) -> Option<String> {
+    let _pool = AutoreleasePool::new();
+    unsafe {
+        let board: Id = send0(class("NSPasteboard"), sel("pasteboardWithUniqueName"));
+        if !set_board_text(board, text) {
+            return None;
+        }
+        let read = board_text(board);
+        send0::<isize>(board, sel("releaseGlobally"));
+        read
+    }
+}
+
+/// The pointer shapes the retained shell asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AppKitCursor {
+    Arrow,
+    PointingHand,
+    IBeam,
+}
+
+/// Make `cursor` the current pointer shape. Call on the main thread.
+pub fn set_cursor(cursor: AppKitCursor) {
+    let _pool = AutoreleasePool::new();
+    let name = match cursor {
+        AppKitCursor::Arrow => "arrowCursor",
+        AppKitCursor::PointingHand => "pointingHandCursor",
+        AppKitCursor::IBeam => "IBeamCursor",
+    };
+    unsafe {
+        let shape: Id = send0(class("NSCursor"), sel(name));
+        send0::<()>(shape, sel("set"));
+    }
+}
+
+// NSPasteboardTypeString's value.
+const PASTEBOARD_TEXT: &str = "public.utf8-plain-text";
+
 fn modifier_mask(modifiers: Modifiers) -> NSUInteger {
     let mut mask = 0;
     if modifiers.shift {

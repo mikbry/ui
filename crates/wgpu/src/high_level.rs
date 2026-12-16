@@ -482,11 +482,40 @@ impl Mikui {
             return Ok(());
         }
 
-        let event_loop = winit::event_loop::EventLoop::new()
-            .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
-        event_loop
-            .run_app(&mut app)
-            .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
+        // macOS runs the owned AppKit host unless the winit compatibility
+        // route was compiled in and selected with `MIKUI_APPKIT=0|winit`.
+        #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+        if appkit_selected(std::env::var("MIKUI_APPKIT").ok().as_deref())
+            .map_err(MikuiError::initialization)?
+        {
+            let chrome = if app.embedded_titlebar() {
+                mikui_native::appkit::AppKitWindowChrome::Compact
+            } else {
+                mikui_native::appkit::AppKitWindowChrome::Standard
+            };
+            let size = app.scene().viewport;
+            return crate::appkit_host::run(
+                app,
+                crate::appkit_host::AppKitHostOptions {
+                    chrome,
+                    content_size: [f64::from(size.width), f64::from(size.height)],
+                    ..Default::default()
+                },
+            );
+        }
+
+        #[cfg(winit_shell)]
+        {
+            let event_loop = winit::event_loop::EventLoop::new()
+                .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
+            event_loop
+                .run_app(&mut app)
+                .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
+        }
+        #[cfg(not(winit_shell))]
+        Err(MikuiError::initialization(
+            "this build has only the AppKit host; rebuild with the `winit` feature for MIKUI_APPKIT=winit",
+        ))
     }
 
     /// Resolve `self` into the live [`WgpuApp`] `run` hands to the event
@@ -1031,5 +1060,46 @@ mod tests {
             scene_app.theme_toggle_requested(),
             "the flag grabbed before into_app must be the same cell the live app reads"
         );
+    }
+}
+
+/// Whether the owned AppKit host runs. It is the macOS default; only an
+/// explicit `0` or `winit` selects the compatibility loop. Asking for it
+/// from a build without winit is an error, never a silent AppKit launch.
+#[cfg(all(
+    target_os = "macos",
+    feature = "appkit-host",
+    not(target_arch = "wasm32")
+))]
+fn appkit_selected(value: Option<&str>) -> Result<bool, &'static str> {
+    if !matches!(value, Some("0" | "winit")) {
+        return Ok(true);
+    }
+    if cfg!(feature = "winit") {
+        Ok(false)
+    } else {
+        Err("MIKUI_APPKIT=0 or winit needs a build with the winit fallback (mikui feature `macos-winit`); unset it to use the owned AppKit window")
+    }
+}
+
+#[cfg(all(test, target_os = "macos", feature = "appkit-host"))]
+mod appkit_selection_tests {
+    use super::appkit_selected;
+
+    #[test]
+    fn appkit_is_default_and_winit_needs_explicit_opt_out() {
+        assert_eq!(appkit_selected(None), Ok(true));
+        assert_eq!(appkit_selected(Some("1")), Ok(true));
+        for value in ["0", "winit"] {
+            let selected = appkit_selected(Some(value));
+            if cfg!(feature = "winit") {
+                assert_eq!(selected, Ok(false));
+            } else {
+                assert!(
+                    selected.is_err(),
+                    "an unavailable fallback must not launch AppKit"
+                );
+            }
+        }
     }
 }

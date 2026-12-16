@@ -57,7 +57,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::ops::Range;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -67,7 +67,7 @@ use bytemuck::{Pod, Zeroable};
 // `embedded::EmbeddedRenderer`) needs `create_buffer_init` on every
 // target, same as `embedded.rs`'s own unconditional import of this trait.
 use wgpu::util::DeviceExt;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 use winit::window::Window;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -740,8 +740,13 @@ pub enum RenderOutcome {
 }
 
 /// Native renderer for a winit-owned window.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 pub type Renderer = SurfaceRenderer<'static, Arc<Window>>;
+
+/// Without winit the shell never builds its own window renderer. The
+/// owned AppKit host presents through [`AppKitRenderer`].
+#[cfg(all(native_shell, not(winit_shell)))]
+pub type Renderer = SurfaceRenderer<'static, ()>;
 
 /// The same renderer with a main-thread lease on an AppKit content view.
 #[cfg(target_os = "macos")]
@@ -919,7 +924,7 @@ struct NativeFrame {
     slug_text_cache: SlugBlobCache,
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(winit_shell, not(target_arch = "wasm32")))]
 impl Renderer {
     /// Async constructor — requests an adapter, creates the device + queue,
     /// configures the surface, builds the UI pipeline.
@@ -1010,7 +1015,7 @@ impl<'window> AppKitRenderer<'window> {
 impl<'window, W> SurfaceRenderer<'window, W> {
     // Both window owners share this constructor. An embedded-only build on
     // other platforms has neither owner, but still shares the frame helpers.
-    #[cfg_attr(not(any(feature = "winit", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(any(winit_shell, target_os = "macos")), allow(dead_code))]
     async fn from_surface(
         window: W,
         instance: wgpu::Instance,

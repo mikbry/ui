@@ -29,7 +29,7 @@ impl WgpuRenderable for SpinnerRenderer {
         if unit > 0.0 && color.a > 0.0 {
             // Record only the built-in renderer's transforms. A replacement
             // registered under the same name owns its own motion.
-            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            #[cfg(native_shell)]
             if let Some(slots) = ctx.registry.spinner_slots.borrow_mut().as_mut() {
                 slots.push((ctx.scene.primitives.len(), unit));
             }
@@ -58,7 +58,7 @@ const SEGMENTS: usize = 8;
 /// midpoint itself is slightly further out). This also bounds the flattened
 /// segments. The tangent control point bounds the outside of the curve.
 /// Bitmap samples sit directly on the centerline circle.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub(crate) fn swept_radii(unit: f32) -> (f32, f32) {
     #[cfg(feature = "slug")]
     let (inner, outer) = {

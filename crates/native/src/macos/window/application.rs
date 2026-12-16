@@ -259,6 +259,22 @@ impl AppKitWindow {
         }
     }
 
+    /// Request one redraw turn after `delay` from the standalone loop, so a
+    /// retained animation or expiry can advance while no event arrives. Call
+    /// on the main thread inside the run; a no-op outside it. Each call is
+    /// independent: a host arms the earliest deadline it still needs.
+    pub fn wake_after(&self, delay: std::time::Duration) {
+        if let Some(driver) = self.events.driver.get() {
+            // SAFETY: as in `wake_for_retry`.
+            let driver = unsafe { &*driver.0.cast::<Driver<'_>>() };
+            let wake = driver.wake.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                wake.request_redraw();
+            });
+        }
+    }
+
     /// Whether this window is accepting keyboard input.
     pub fn is_key(&self) -> bool {
         !self.is_closed()

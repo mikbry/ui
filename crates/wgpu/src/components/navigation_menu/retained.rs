@@ -183,10 +183,10 @@ pub(crate) fn measure(
     )
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub(crate) mod mount;
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 fn control_props(model: &super::NavigationMenu, target: NavigationTarget) -> Value {
     let (item, link_index) = match target {
         NavigationTarget::Item(item) => (item, None),

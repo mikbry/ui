@@ -110,7 +110,7 @@ impl InputRouter {
         self.dialog_dismissed = None;
         self.drawer_dismissed = None;
         self.cancel_drawer_drag();
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         self.cancel_toast_press();
         self.pointer.cancel();
         self.blur_text();

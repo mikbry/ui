@@ -1,6 +1,6 @@
+use crate::platform::Key;
 use mikui_core::components::alert_dialog;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use winit::keyboard::Key;
 
 use super::WgpuApp;
 use crate::sidebar::{contains, MountedSidebar};
@@ -219,9 +219,9 @@ fn button_available(tree: &AppTree, id: NodeId, width: f32) -> bool {
 mod tests {
     use std::{cell::Cell, rc::Rc, time::Instant};
 
+    use crate::platform::{KeyCode, PhysicalKey};
     use mikui_core::components::{AlertDialog, Button, ScrollArea, TextField, View};
     use mikui_core::headless::SidebarSide;
-    use winit::keyboard::{KeyCode, PhysicalKey};
 
     use super::*;
     use crate::{sidebar::WgpuSidebar, Primitive, Rect, Size};
@@ -1151,5 +1151,70 @@ mod tests {
         app.rebuild_scene_from_tree();
         assert!(rect(&app, nav).is_none());
         assert_eq!(app.focused_node, Some(trigger));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "appkit-host"))]
+    #[test]
+    fn owned_command_and_control_b_toggle_an_eligible_sidebar_with_exclusions() {
+        use crate::app::AppKitChord;
+
+        let Fixture {
+            mut app,
+            trigger,
+            nav,
+            ..
+        } = fixture(SidebarSide::Left, 900.0, false);
+        app.set_focused_node(Some(trigger));
+        app.rebuild_scene_from_tree();
+        assert!(rect(&app, nav).is_none(), "the drawer starts closed");
+        let chord = |app: &mut WgpuApp, chord: AppKitChord| {
+            app.appkit_shortcut_key(11, chord);
+            app.rebuild_scene_from_tree();
+        };
+
+        // Shift, Option and Command+Control are excluded by the shared rule.
+        for excluded in [
+            AppKitChord {
+                command: true,
+                shift: true,
+                ..Default::default()
+            },
+            AppKitChord {
+                command: true,
+                option: true,
+                ..Default::default()
+            },
+            AppKitChord {
+                command: true,
+                control: true,
+                ..Default::default()
+            },
+            AppKitChord::default(),
+        ] {
+            chord(&mut app, excluded);
+            assert!(
+                rect(&app, nav).is_none(),
+                "an excluded chord left it closed"
+            );
+        }
+
+        chord(
+            &mut app,
+            AppKitChord {
+                command: true,
+                ..Default::default()
+            },
+        );
+        assert!(rect(&app, nav).is_some(), "Command+B opens it");
+        app.set_focused_node(Some(nav));
+        chord(
+            &mut app,
+            AppKitChord {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert!(rect(&app, nav).is_none(), "Control+B closes it");
+        assert!(!app.cmd_held && !app.ctrl_held && !app.shift_held && !app.alt_held);
     }
 }

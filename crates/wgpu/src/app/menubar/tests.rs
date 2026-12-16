@@ -915,7 +915,7 @@ fn short_popup_owns_wheel_and_selects_the_last_row_without_keys() {
     click(&mut app, point);
     assert!(seen.borrow().is_empty());
     let height = app.menubars.popup.as_ref().unwrap().rows.size.height;
-    let pixels = PixelDelta(winit::dpi::PhysicalPosition::new(
+    let pixels = PixelDelta(crate::platform::PhysicalPosition::new(
         0.0,
         -f64::from(height) / 3.0,
     ));

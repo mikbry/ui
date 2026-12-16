@@ -29,10 +29,10 @@
 //! callers consume [`ClickHit`]'s cloned `ActionId` *after* dropping the
 //! per-frame hit vector borrow.
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::dpi::PhysicalPosition;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::event::{ElementState, MouseButton};
+#[cfg(native_shell)]
+use crate::platform::PhysicalPosition;
+#[cfg(native_shell)]
+use crate::platform::{ElementState, MouseButton};
 
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
@@ -236,7 +236,7 @@ impl PointerState {
     /// `winit` only emits `CursorMoved` while the pointer is inside the
     /// window, so this also marks the cursor present again after a prior
     /// `CursorLeft`.
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(native_shell)]
     pub fn update_cursor(&mut self, position: PhysicalPosition<f64>) {
         self.physical_pos = Some((position.x, position.y));
         self.cursor_present = true;
@@ -627,7 +627,7 @@ pub fn dispatch_custom_click(
 /// into that one, since a type can need one without the other (an
 /// `"input_otp"` node is never clicked to resolve an action the way
 /// `"toggle"`/`"segmented_select"` are; it only ever needs keys).
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
     matches!(type_name, "input_otp")
 }
@@ -645,14 +645,14 @@ fn is_dynamically_key_activated_custom(type_name: &str) -> bool {
 /// `apply_focused_text_field_key` itself: `mikui-web`'s WebGPU canvas
 /// mode handles Toggle release gestures through [`KeyboardActivation`],
 /// but does not yet dispatch `"input_otp"` keystrokes through this helper.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub fn dispatch_custom_key(
     tree: &mut AppTree,
     node: NodeId,
-    physical_key: winit::keyboard::PhysicalKey,
+    physical_key: crate::platform::PhysicalKey,
     text: Option<&str>,
 ) -> Option<Option<ActionId>> {
-    use winit::keyboard::{KeyCode, PhysicalKey};
+    use crate::platform::{KeyCode, PhysicalKey};
 
     let type_name = match tree.get(node).map(|n| &n.kind) {
         Some(NodeKind::Custom { type_name, .. })
@@ -693,7 +693,7 @@ pub fn dispatch_custom_key(
 /// ```ignore
 /// if let Some(state) = left_button_state(button, state) { ... }
 /// ```
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub fn left_button_state(button: MouseButton, state: ElementState) -> Option<ElementState> {
     (button == MouseButton::Left).then_some(state)
 }

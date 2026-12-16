@@ -1,7 +1,8 @@
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::components::{AlertDialog, LowerToTree, Mikui, TextField, ToastViewport};
 use mikui_core::headless::toast::ToastTarget;
+#[cfg(winit_shell)]
 use winit::event::ElementState::{Pressed, Released};
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::*;
 use crate::{render::RenderOutcome, Primitive, Rect, WgpuRendererRegistry};
@@ -63,12 +64,13 @@ fn pointer(app: &mut WgpuApp, point: Point, state: ElementState) -> bool {
     })
 }
 
+#[cfg(winit_shell)]
 fn touch(app: &WgpuApp, id: u64, phase: TouchPhase, point: Point) -> WindowEvent {
     let scale = app.cursor_scale_factor();
     WindowEvent::Touch(Touch {
         device_id: DeviceId::dummy(),
         phase,
-        location: winit::dpi::PhysicalPosition::new(
+        location: crate::platform::PhysicalPosition::new(
             f64::from(point.x) * scale,
             f64::from(point.y) * scale,
         ),
@@ -569,8 +571,8 @@ fn retained_toast_owns_mouse_and_touch_above_a_divider_but_keeps_other_drags() {
 
 #[test]
 fn retained_toast_touch_preserves_editing_and_cannot_retarget_after_resize() {
+    use crate::platform::{KeyCode, PhysicalKey};
     use winit::event::TouchPhase::{Ended, Started};
-    use winit::keyboard::{KeyCode, PhysicalKey};
 
     let (mut app, mount, field) = fixture();
     app.set_surface_size(640, 360, 1.0);
@@ -605,7 +607,7 @@ fn retained_toast_touch_preserves_editing_and_cannot_retarget_after_resize() {
 
 #[test]
 fn retained_toast_resize_keeps_old_physical_coverage_until_present() {
-    use winit::event::MouseScrollDelta;
+    use crate::platform::MouseScrollDelta;
 
     let (mut app, mount, _) = fixture();
     app.set_surface_size(640, 360, 1.0);
@@ -817,4 +819,45 @@ fn retained_toast_real_adapter_readback() -> Result<(), Box<dyn std::error::Erro
     assert!(app.toasts.deadline().is_none());
     assert_eq!(before, capture(&app, font)?);
     Ok(())
+}
+
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[test]
+fn appkit_pointer_clicks_a_toast_without_stealing_the_text_focus() {
+    use mikui_native::appkit::{AppKitInput, AppKitPointerPosition};
+
+    let (mut app, mount, field) = fixture();
+    app.handle_text_field_focus_click(Some(field));
+    app.set_focused_node(Some(field));
+    let id = app
+        .push_toast(mount, ToastVariant::Info, "Saved", None)
+        .unwrap();
+    rebuild_and_present(&mut app);
+    let body = ToastTarget::MarkRead(id);
+    let center = rect(&app, mount, body).center();
+    let position = AppKitPointerPosition {
+        logical: [f64::from(center.x), f64::from(center.y)],
+        scale_factor: 1.0,
+    };
+    let button = |pressed| AppKitInput::PointerButton {
+        position,
+        button: 0,
+        pressed,
+    };
+    // A press and an Escape before release cancels the click, as in winit.
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved { position });
+    app.dispatch_appkit_pointer(button(true));
+    escape(&mut app);
+    app.dispatch_appkit_pointer(button(false));
+    assert!(!app.toast_stack(mount).unwrap().stack().active()[0].read);
+
+    app.dispatch_appkit_pointer(button(true));
+    app.dispatch_appkit_pointer(button(false));
+    rebuild_and_present(&mut app);
+    assert!(app.toast_stack(mount).unwrap().stack().active()[0].read);
+    assert_eq!(
+        app.focused_node,
+        Some(field),
+        "the Toast does not take focus"
+    );
 }

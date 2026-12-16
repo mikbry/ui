@@ -102,7 +102,7 @@ fn check_text_lanes(app: &WgpuApp) {
 
 #[test]
 fn explicit_selection_restores_layout_focus_and_scaled_hits_in_both_text_lanes() {
-    use winit::keyboard::{KeyCode, PhysicalKey};
+    use crate::platform::{KeyCode, PhysicalKey};
     for scale in [1.0, 2.0] {
         let (mut app, preference) = fixture::demo(scale);
         assert_eq!(preference.mode(), FontMode::Authored);

@@ -1,7 +1,7 @@
+use crate::platform::{KeyCode, PhysicalKey};
 use mikui_core::headless::{NavigationKey, NavigationLink, NavigationOutcome, NavigationTarget};
 use mikui_runtime::NodeId;
 use std::rc::Rc;
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::WgpuApp;
 use crate::components::navigation_menu::{

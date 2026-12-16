@@ -6,12 +6,12 @@
 //! and no hinting or clip.
 //! On refusal, the host uses its full ordinary measurement and paint path.
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use mikui_core::error::MikuiError;
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 use mikui_layout::{flex::column_gap_px, LayoutResult};
 use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle, TextProps};
 use mikui_text::shaping::opentype::bidi::ParagraphDirection;
@@ -22,7 +22,7 @@ use crate::walker::{
     leading_none_line_height_px, text_font_size_px, walk_app_tree_with_snapshot,
     walk_prepared_labels, PreparedLabel, WalkOptions, WalkOutput, WalkSnapshot,
 };
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 use crate::{walker::WgpuLeafMeasure, Point, Size};
 use crate::{Primitive, Rect, WgpuRendererRegistry};
 
@@ -207,7 +207,7 @@ fn width_fits(width: f32, shaped: &GuardedBidiText) -> bool {
 /// scene at DPR=1 with the same text system and without hinting, external
 /// clipping, transforms, or opacity. Changing the scope requires a new
 /// request before the next host frame.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 #[derive(Clone)]
 pub struct RetainedViewLabel {
     pub node: NodeId,
@@ -226,7 +226,7 @@ pub struct RetainedViewLabel {
 /// explicit Direction scope, falling back to the requested paragraph direction
 /// independently. A plain leaf whose source, outlines or final bounds refuse
 /// shaping uses ordinary measurement and paint in the same frame.
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 #[derive(Clone)]
 pub struct RetainedViewLabels {
     pub system: Arc<CompositeTextSystem>,
@@ -235,20 +235,20 @@ pub struct RetainedViewLabels {
     pub scope: RootLabelScope,
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub(crate) struct ViewLabelRequest {
     pub node: Option<NodeId>,
     pub labels: RetainedViewLabels,
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 pub(crate) struct ViewLabelFrame {
     pub walk: WalkOutput,
     pub snapshot: WalkSnapshot,
     pub shaped: Vec<(NodeId, GuardedBidiText)>,
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 impl ViewLabelRequest {
     pub(crate) fn try_walk(
         &self,
@@ -379,7 +379,7 @@ impl ViewLabelRequest {
     }
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 fn collect_view_labels<'a>(
     tree: &'a AppTree,
     view: &'a Node,
@@ -417,7 +417,7 @@ fn collect_view_labels<'a>(
     Some(())
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 fn label_origin(
     layout: &LayoutResult,
     id: NodeId,
@@ -436,7 +436,7 @@ fn label_origin(
     Some(Point::new(x + offset, y))
 }
 
-#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(native_shell)]
 fn settle_view_labels(
     tree: &AppTree,
     view: &Node,
@@ -480,7 +480,7 @@ fn settle_view_labels(
     Some(cursor_y + view_pad_y * 2.0)
 }
 
-#[cfg(all(test, feature = "slug", feature = "winit", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "slug", winit_shell, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::{components::BlendSpace, theme::WgpuTheme, walker::RETAINED_LABEL_WALKS, Size};
