@@ -17,6 +17,49 @@ const root = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 
 /**
+ * The workspace build inputs outside `crates` that `wgpu-screenshot`'s build.rs
+ * binds to the stated candidate (kept identical to its BUILD_INPUTS; a test
+ * pins the two lists together). The parity and screenshot example trees are
+ * the allowed fixture overlay and are deliberately not inputs.
+ */
+export const BUILD_INPUT_PATHS = ['Cargo.toml', 'Cargo.lock', '.cargo', 'rust-toolchain.toml', 'rust-toolchain', 'examples/atoms-on-wgpu'];
+
+/**
+ * `path=object-id` (`-` when absent) for every build input at `rev`, in the
+ * exact format build.rs bakes, or null when git cannot resolve the revision.
+ * Independent of any binary claim: it reads the supplied git revision.
+ */
+export function buildInputsAt(rev, gitFn = git) {
+  const probe = (...args) => {
+    try {
+      return gitFn(...args) || null;
+    } catch {
+      return null;
+    }
+  };
+  if (!probe('rev-parse', '--verify', '-q', `${rev}^{commit}`)) return null;
+  return BUILD_INPUT_PATHS.map((path) => `${path}=${probe('rev-parse', '--verify', '-q', `${rev}:${path}`) ?? '-'}`).join(';');
+}
+
+/**
+ * The git-derived side of the cross-check for two supplied revisions: crates
+ * trees, the fixture overlay trees at `rev`, and the scoped build-input ids at
+ * both revisions. Pure over `gitFn`, so tests can run it on a temp repository.
+ */
+export function crossCheckTrees(rev, candidate, gitFn = git) {
+  return {
+    revProduction: gitFn('rev-parse', `${rev}:crates`),
+    candidateProduction: gitFn('rev-parse', `${candidate}:crates`),
+    revInputs: buildInputsAt(rev, gitFn),
+    candidateInputs: buildInputsAt(candidate, gitFn),
+    fixture: {
+      'examples/shadcn-parity': gitFn('rev-parse', `${rev}:examples/shadcn-parity`),
+      'examples/wgpu-screenshot': gitFn('rev-parse', `${rev}:examples/wgpu-screenshot`),
+    },
+  };
+}
+
+/**
  * Pure: the `candidate` block for a native manifest. The authority is the
  * binary-generated `build` block (baked source identity plus the executable's
  * own SHA-256); the operator-supplied `--rev`/`--candidate` only cross-check
@@ -68,6 +111,12 @@ export function buildNativeCandidate({ rev, candidate, trees, build, stampedAt }
   } else if (trees && (trees.revProduction !== build.productionTree || trees.candidateProduction !== build.candidateProductionTree)) {
     evidence = 'mismatch';
     reason = 'the operator-supplied revision or candidate disagrees with what the binary reports it was built from';
+  } else if (trees && (!trees.revInputs || !trees.candidateInputs || trees.revInputs !== build.buildInputs || trees.candidateInputs !== build.candidateBuildInputs)) {
+    // Equal crates are not enough: the scoped workspace build inputs (lockfile,
+    // manifest, cargo config, toolchain, atoms-on-wgpu) at the two SUPPLIED
+    // revisions must equal what the binary reports for its own head/candidate.
+    evidence = 'mismatch';
+    reason = 'the workspace build inputs at the operator-supplied revision or candidate disagree with what the binary reports it was built from';
   } else {
     evidence = 'baseline';
     reason = 'built from a clean tree whose production crates equal the stated candidate, with a hashed executable; a baseline for that candidate only, not a visual or typography verdict';
@@ -83,7 +132,7 @@ export function buildNativeCandidate({ rev, candidate, trees, build, stampedAt }
     candidateProductionTree: build?.candidateProductionTree || trees?.candidateProduction || null,
     fixtureTrees: valid ? { 'examples/shadcn-parity': build.parityFixtureTree, 'examples/wgpu-screenshot': build.screenshotTree } : trees?.fixture ?? null,
     binary: valid ? { sha256: build.binarySha256, profile: build.profile, lane: build.lane, source: 'binary-generated' } : { sha256: null, source: 'unknown' },
-    crossChecked: Boolean(valid && trees),
+    crossChecked: Boolean(valid && trees && evidence === 'baseline'),
     stampedAt,
   };
 }
@@ -115,16 +164,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // `--rev`/`--candidate` are optional cross-checks of the binary's own claim.
   const rev = opt('--rev') ? git('rev-parse', opt('--rev')) : null;
   const candidate = opt('--candidate') ? git('rev-parse', opt('--candidate')) : null;
-  const trees = rev && candidate
-    ? {
-        revProduction: git('rev-parse', `${rev}:crates`),
-        candidateProduction: git('rev-parse', `${candidate}:crates`),
-        fixture: {
-          'examples/shadcn-parity': git('rev-parse', `${rev}:examples/shadcn-parity`),
-          'examples/wgpu-screenshot': git('rev-parse', `${rev}:examples/wgpu-screenshot`),
-        },
-      }
-    : null;
+  const trees = rev && candidate ? crossCheckTrees(rev, candidate) : null;
   const flagged = new Set(['--rev', '--candidate']);
   const manifests = argv.filter((a, i) => !a.startsWith('--') && !flagged.has(argv[i - 1]));
   for (const path of manifests) {

@@ -69,7 +69,7 @@ test('bundleIdentity digests the served files and changes when one changes', () 
   }
 });
 
-import { buildNativeCandidate, stampNativeManifest } from './native-provenance.mjs';
+import { buildNativeCandidate, stampNativeManifest, crossCheckTrees, buildInputsAt, BUILD_INPUT_PATHS } from './native-provenance.mjs';
 
 const h40 = (c) => c.repeat(40);
 const goodBuild = {
@@ -114,7 +114,7 @@ test('a manifest without a valid build block, or contradicted by the operator, i
   const legacy = buildNativeCandidate({ build: null, stampedAt: 'x' });
   assert.equal(legacy.evidence, 'unverified');
   assert.equal(legacy.binary.sha256, null);
-  const trees = (rev) => ({ revProduction: rev, candidateProduction: h40('1'), fixture: {} });
+  const trees = (rev) => ({ revProduction: rev, candidateProduction: h40('1'), revInputs: goodBuild.buildInputs, candidateInputs: goodBuild.candidateBuildInputs, fixture: {} });
   assert.equal(buildNativeCandidate({ rev: 'r', candidate: 'c', trees: trees(h40('8')), build: goodBuild, stampedAt: 'x' }).evidence, 'mismatch');
   const agreed = buildNativeCandidate({ rev: 'r', candidate: 'c', trees: trees(h40('1')), build: goodBuild, stampedAt: 'x' });
   assert.deepEqual([agreed.evidence, agreed.crossChecked], ['baseline', true]);
@@ -186,5 +186,81 @@ test('workspace build inputs (Cargo.lock, toolchain, npm lockfiles) change the s
     assert.notEqual(dirty.digest, clean.digest);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// --- Cross-check binds the SUPPLIED revisions' scoped build inputs, not just crates (real git objects, no cargo) ---
+
+function tempRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'mikui-native-xcheck-'));
+  const run = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+  run('init', '-q');
+  const write = (path, text) => { mkdirSync(join(dir, path, '..'), { recursive: true }); writeFileSync(join(dir, path), text); };
+  write('crates/core/lib.rs', 'core\n');
+  write('Cargo.toml', 'ws\n');
+  write('Cargo.lock', 'lock1\n');
+  write('examples/atoms-on-wgpu/Cargo.toml', 'atoms1\n');
+  write('examples/shadcn-parity/fixture.txt', 'fx1\n');
+  write('examples/wgpu-screenshot/main.rs', 'shot1\n');
+  run('add', '-A'); run('commit', '-qm', 'base');
+  const commit = (msg, edits) => { for (const [p, x] of Object.entries(edits)) write(p, x); run('add', '-A'); run('commit', '-qm', msg); return run('rev-parse', 'HEAD'); };
+  return { dir, run, commit, git: (...a) => run(...a), base: run('rev-parse', 'HEAD') };
+}
+
+// A build block exactly as the producer would report it when built at `rev` against `candidate`.
+const blockFor = (repo, rev, candidate, extra = {}) => {
+  const x = crossCheckTrees(rev, candidate, repo.git);
+  return {
+    ...goodBuild, head: rev, candidate, productionTree: x.revProduction, candidateProductionTree: x.candidateProduction,
+    buildInputs: x.revInputs, candidateBuildInputs: x.candidateInputs, inputsMatchCandidate: x.revInputs === x.candidateInputs,
+    parityFixtureTree: x.fixture['examples/shadcn-parity'], screenshotTree: x.fixture['examples/wgpu-screenshot'], ...extra,
+  };
+};
+const stampWith = (repo, build, rev, candidate) => buildNativeCandidate({ rev, candidate, trees: crossCheckTrees(rev, candidate, repo.git), build, stampedAt: 'x' });
+
+test('the build input list matches the producer build.rs list', () => {
+  const rs = readFileSync(new URL('../wgpu-screenshot/build.rs', import.meta.url), 'utf8');
+  const block = rs.match(/const BUILD_INPUTS: &\[&str\] = &\[([\s\S]*?)\];/)[1];
+  assert.deepEqual([...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]), BUILD_INPUT_PATHS);
+});
+
+test('negative control: equal crates but a committed Cargo.lock or direct path-dependency drift in the SUPPLIED candidate is a mismatch, not a baseline', () => {
+  const repo = tempRepo();
+  try {
+    const original = repo.base;
+    const lockDrift = repo.commit('lock only', { 'Cargo.lock': 'lock2\n' });
+    const atomsDrift = repo.commit('atoms only', { 'examples/atoms-on-wgpu/Cargo.toml': 'atoms2\n' });
+    assert.equal(repo.git('rev-parse', `${original}:crates`), repo.git('rev-parse', `${lockDrift}:crates`));
+    // Binary built at the original, honestly claiming the original as its candidate (as in the reproduction).
+    const build = blockFor(repo, original, original);
+    assert.equal(stampWith(repo, build, original, original).evidence, 'baseline');
+    for (const drifted of [lockDrift, atomsDrift]) {
+      const out = stampWith(repo, build, original, drifted);
+      assert.equal(out.evidence, 'mismatch', drifted);
+      assert.equal(out.crossChecked, false);
+      assert.match(out.reason, /build inputs/);
+    }
+    // The drift on the REV side (operator names the wrong build commit) is caught the same way.
+    assert.equal(stampWith(repo, build, lockDrift, original).evidence, 'mismatch');
+    // A missing git answer fails closed.
+    assert.equal(buildInputsAt('0'.repeat(40), repo.git), null);
+    assert.equal(buildNativeCandidate({ rev: 'r', candidate: 'c', trees: { ...crossCheckTrees(original, original, repo.git), candidateInputs: null }, build, stampedAt: 'x' }).evidence, 'mismatch');
+  } finally {
+    rmSync(repo.dir, { recursive: true, force: true });
+  }
+});
+
+test('positive overlay: a clean fixture-only successor with equal crates and equal build inputs stays a baseline and cross-checked', () => {
+  const repo = tempRepo();
+  try {
+    const original = repo.base;
+    const overlay = repo.commit('fixture overlay', { 'examples/shadcn-parity/fixture.txt': 'fx2\n', 'examples/wgpu-screenshot/main.rs': 'shot2\n' });
+    const build = blockFor(repo, overlay, original);
+    assert.equal(build.inputsMatchCandidate, true);
+    const out = stampWith(repo, build, overlay, original);
+    assert.deepEqual([out.evidence, out.crossChecked], ['baseline', true]);
+    assert.notEqual(out.fixtureTrees['examples/shadcn-parity'], repo.git('rev-parse', `${original}:examples/shadcn-parity`));
+  } finally {
+    rmSync(repo.dir, { recursive: true, force: true });
   }
 });
