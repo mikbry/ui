@@ -27,6 +27,8 @@ async function exercise(evaluate, send, direct) {
     for (let i = 0; i < 4; i++) await key('Tab', 9);
     assert(await evaluate('document.activeElement.hash === "#item-preview"'));
     await key('Tab', 9);
+    assert(await evaluate('document.activeElement.hash === "#field-preview"'));
+    await key('Tab', 9);
     assert(await evaluate('document.activeElement.hash === "#hover-card-preview"'));
     await key('Tab', 9);
     assert(await evaluate('document.activeElement === entry'));

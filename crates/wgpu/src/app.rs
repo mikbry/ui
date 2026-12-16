@@ -10074,6 +10074,322 @@ mod tests {
         assert_eq!(app.focused_node, None);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn filtered_field_relations_project_only_surviving_nodes() {
+        use mikui_a11y::{
+            native::{HostActions, NativeProjection},
+            ReadOnlyRange,
+        };
+        use mikui_core::components::{
+            Checkbox, Field, FieldControl, FieldGroup, FieldSet, Mikui, Progress, RadioGroup,
+            Select, TextField, Textarea,
+        };
+        use mikui_runtime::{AccessRole, FieldSlot, NodeKind};
+
+        for control in [
+            FieldControl::from(TextField::new("")),
+            Checkbox::new().into(),
+            Textarea::default().into(),
+            Select::new().option("One").into(),
+            RadioGroup::new().option("One").into(),
+        ] {
+            let field = Field::new("Choice", control)
+                .description("Help")
+                .errors(["Required"]);
+            let core = Mikui::new()
+                .child(Progress::new("Upload").value(3.0).max(8.0))
+                .child(FieldSet::new("Profile", FieldGroup::new().child(field)).disabled(true));
+            let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+                core,
+                WgpuRendererRegistry::with_defaults(),
+            )));
+            let (_, frame) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || app.borrow_mut().set_surface_size(640, 480, 1.0),
+            );
+            let frame = frame.unwrap();
+            let mut app = app.borrow_mut();
+            let core = app.core().unwrap().clone();
+            let mut core = core.borrow_mut();
+            let tree = core.tree_mut();
+            let id = tree
+                .nodes()
+                .find(|n| tree.field_slot(n.id) == Some(FieldSlot::Control))
+                .unwrap()
+                .id;
+            if matches!(tree.get(id).unwrap().kind, NodeKind::TextField(_)) {
+                assert!(tree.set_text_field_state(id, "changed", 0, None, "", false));
+            }
+            let mut access = super::native_accessibility_tree(tree, &frame, tree.root());
+            let mut projection = NativeProjection::default();
+            let refs = access.field_relations(id).unwrap().clone();
+            assert_eq!(refs.described_by.len(), 2);
+            let mut subset = super::native_accessibility_tree(tree, &frame, tree.root());
+            subset.retain(|n| Some(n.id) != refs.labelled_by && n.id != refs.described_by[0]);
+            let native = projection
+                .update(&subset, "Profile", None, |_| HostActions::default())
+                .unwrap();
+            let owner = native.iter().find(|n| n.source == Some(id)).unwrap();
+            let upload = native
+                .iter()
+                .find(|n| n.role == AccessRole::ProgressBar)
+                .unwrap();
+            assert!(!upload.focusable && upload.actions.is_empty());
+            let progress_id = upload.id;
+            assert_eq!(
+                native.range(progress_id),
+                Some(ReadOnlyRange {
+                    min: 0.0,
+                    max: 8.0,
+                    value: Some(3.0)
+                })
+            );
+            assert!(native.range(owner.id).is_none());
+            let remaining = native.field_relations(owner.id).unwrap();
+            assert!(remaining.invalid && remaining.labelled_by.is_none());
+            assert_eq!(remaining.described_by.len(), 1);
+            assert_eq!(
+                native.get(remaining.described_by[0]).unwrap().source,
+                Some(refs.described_by[1])
+            );
+
+            // Drop both the control and the progress bar, retaining the group.
+            access.retain(|n| {
+                frame.frames.get(n.id).is_ok()
+                    && tree.get(n.id).is_some_and(|node| {
+                        matches!(
+                            node.kind,
+                            NodeKind::View(_)
+                                | NodeKind::Card(_)
+                                | NodeKind::ScrollArea(_)
+                                | NodeKind::Text(_)
+                                | NodeKind::Button(_)
+                        )
+                    })
+            });
+            assert!(access.field_relations(id).is_none());
+            let native = projection
+                .update(&access, "Profile", None, |_| HostActions::default())
+                .unwrap();
+            assert!(native.range(progress_id).is_none());
+            let group = native
+                .iter()
+                .find(|n| n.source.is_some() && n.name.as_deref() == Some("Profile"))
+                .unwrap();
+            let legend = native
+                .field_relations(group.id)
+                .unwrap()
+                .labelled_by
+                .unwrap();
+            assert_eq!(native.get(legend).unwrap().name, group.name);
+            drop(core);
+            app.update_frame();
+            assert!(!app.focus_node(id));
+            assert_eq!(app.focused_node(), None);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn retained_fields_reflow_without_changing_names_or_tab_order() {
+        use mikui_core::components::{
+            Checkbox, Field, FieldGroup, FieldOrientation, FieldSet, Mikui, TextField,
+        };
+        let fields = FieldGroup::new()
+            .child(
+                Field::new("Name", TextField::new("").placeholder("Ada"))
+                    .orientation(FieldOrientation::Responsive)
+                    .description("For display")
+                    .errors(["Required", "Try again"]),
+            )
+            .child(Field::new("Plan", TextField::new("Basic")).disabled(true))
+            .child(
+                Field::new("Subscribe", Checkbox::new())
+                    .orientation(FieldOrientation::Horizontal)
+                    .description("Monthly"),
+            );
+        let core = Mikui::new().child(FieldSet::new("Profile", fields));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        for width in [720, 260, 720] {
+            let (_, snapshot) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    app.borrow_mut().set_surface_size(width, 720, 1.0);
+                },
+            );
+            let app = app.borrow();
+            let core = app.core().unwrap().borrow();
+            let access =
+                mikui_a11y::compute_accessibility_tree(core.tree(), &snapshot.unwrap().layout);
+            assert_eq!(
+                access.iter().next().unwrap().name.as_deref(),
+                Some("Profile")
+            );
+            let controls = access.iter().filter(|n| n.focusable).collect::<Vec<_>>();
+            assert_eq!(controls.len(), 2);
+            assert_eq!(app.focus_order(), [controls[0].id, controls[1].id]);
+            assert_eq!(controls[0].name.as_deref(), Some("Name"));
+            assert_eq!(
+                controls[0].description.as_deref(),
+                Some("For display Required Try again")
+            );
+            assert_eq!(controls[1].name.as_deref(), Some("Subscribe"));
+            assert_eq!(controls[1].description.as_deref(), Some("Monthly"));
+            let label = access
+                .iter()
+                .find(|n| {
+                    n.name.as_deref() == Some("Name")
+                        && n.role == mikui_runtime::AccessRole::StaticText
+                })
+                .unwrap();
+            let input = controls[0].bounds;
+            if width < 448 {
+                assert!(input.origin.y >= label.bounds.origin.y + label.bounds.size.height);
+            } else {
+                assert!(input.origin.x >= label.bounds.origin.x + label.bounds.size.width);
+            }
+            for n in access.iter() {
+                assert!(
+                    n.bounds.origin.x + n.bounds.size.width <= width as f32 + 0.1,
+                    "{n:?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn field_controls_keep_keyboard_behavior_and_native_relationships() {
+        use mikui_a11y::native::{HostActions, NativeProjection};
+        use mikui_core::components::{
+            Field, FieldGroup, FieldSet, Mikui, RadioGroup, Select, Textarea,
+        };
+        use mikui_runtime::AccessRole;
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        for width in [180, 640] {
+            let group = FieldGroup::new()
+                .child(Field::new("Bio", Textarea::new("").placeholder("About")))
+                .child(Field::new(
+                    "Locked",
+                    Select::new().option("EN").disabled(true),
+                ))
+                .child(
+                    Field::new("Language", Select::new().option("EN").option("FR"))
+                        .description("For mail")
+                        .errors(["Required"]),
+                )
+                .child(
+                    Field::new(
+                        "Visibility",
+                        RadioGroup::new().option("All").option("Me").selected(0),
+                    )
+                    .description("Audience")
+                    .invalid(true),
+                );
+            let core = Mikui::new().child(FieldSet::new("Profile", group));
+            let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+                core,
+                WgpuRendererRegistry::with_defaults(),
+            )));
+            let (_, frame) = WgpuApp::update_owner_frame(
+                &app,
+                || {},
+                || {
+                    app.borrow_mut().set_surface_size(width, 720, 1.0);
+                },
+            );
+            let mut app = app.borrow_mut();
+            let core = Rc::clone(app.core().unwrap());
+            let access = mikui_a11y::compute_accessibility_tree(
+                core.borrow().tree(),
+                &frame.unwrap().layout,
+            );
+            let mut projection = NativeProjection::default();
+            let native = projection
+                .update(&access, "Profile", None, |_| HostActions {
+                    focus: true,
+                    press: false,
+                })
+                .unwrap();
+            let mut stops = native.iter().filter(|n| n.focusable);
+            for (name, role, description, invalid) in [
+                ("Bio", AccessRole::Textarea, None, false),
+                (
+                    "Language",
+                    AccessRole::ComboBox,
+                    Some("For mail Required"),
+                    true,
+                ),
+                ("Visibility", AccessRole::RadioGroup, Some("Audience"), true),
+            ] {
+                let node = stops.next().unwrap();
+                assert_eq!(node.role, role);
+                assert_eq!(node.name.as_deref(), Some(name));
+                assert_eq!(node.description.as_deref(), description);
+                let refs = native.field_relations(node.id).unwrap();
+                assert_eq!(refs.invalid, invalid);
+                assert_eq!(
+                    native.get(refs.labelled_by.unwrap()).unwrap().name,
+                    node.name
+                );
+                assert_eq!(
+                    refs.described_by.len(),
+                    match role {
+                        AccessRole::ComboBox => 2,
+                        AccessRole::RadioGroup => 1,
+                        _ => 0,
+                    }
+                );
+                assert!(refs.described_by.iter().all(|&id| native.get(id).is_some()));
+                let rect = node.bounds.unwrap();
+                assert!(rect.origin.x + rect.size.width <= width as f32);
+                assert!(app.apply_tab_press(false));
+                assert_eq!(app.focused_node(), node.source);
+                let id = node.source.unwrap();
+                if role == AccessRole::Textarea {
+                    assert!(
+                        app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyX), Some("x"))
+                    );
+                    assert_eq!(textarea_value(&app, id), "x");
+                } else {
+                    if role == AccessRole::ComboBox {
+                        assert!(app.apply_custom_control_key_down(
+                            PhysicalKey::Code(KeyCode::Enter),
+                            false
+                        ));
+                    }
+                    assert!(app.apply_custom_control_key_down(
+                        PhysicalKey::Code(KeyCode::ArrowDown),
+                        false
+                    ));
+                    if role == AccessRole::ComboBox {
+                        assert!(app.apply_custom_control_key_down(
+                            PhysicalKey::Code(KeyCode::Enter),
+                            false
+                        ));
+                    }
+                    let core = core.borrow();
+                    let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+                        panic!()
+                    };
+                    assert_eq!(props["selected"], 1);
+                }
+            }
+            assert!(stops.next().is_none());
+            assert!(native.iter().any(|n| n.role == AccessRole::ComboBox
+                && n.disabled
+                && !n.focusable
+                && n.name.as_deref() == Some("Locked")));
+        }
+    }
+
     /// #581 review round 3: `focus_order` must include an enabled
     /// `checkbox`/`radio_group`/`select`/`tabs`/`textarea`, in document
     /// order alongside a `Button`, and must exclude a disabled one of

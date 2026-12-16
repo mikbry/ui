@@ -13,7 +13,7 @@
         #toast-preview summary, #resizable-preview summary { cursor: pointer; font-size: 1.25rem; font-weight: 600; }
         #toast-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
         #toast-corner { border: 1px solid var(--border); border-radius: .375rem; padding: .375rem; }
-        #item-example > div, #toast-example > div { min-height: 0; }
+        #item-example > div, #field-example > div, #toast-example > div { min-height: 0; }
         #resizable-examples { display: grid; gap: 1rem; }
         #resizable-examples .mikui-resizable {
             height: 12rem;
@@ -84,6 +84,12 @@
         <div id="item-example" class="my-4"></div>
         <p id="item-status" role="status"></p>
     </section>
+
+    <section id="field-preview" class="mx-auto my-8 max-w-5xl px-4" aria-labelledby="field-title" tabindex="-1">
+        <h2 id="field-title" class="text-xl font-semibold">Field</h2>
+        <div id="field-example" class="my-4"></div>
+    </section>
+
     <section id="hover-card-preview" class="mx-auto my-8 max-w-5xl px-4" aria-labelledby="hover-card-title" tabindex="-1">
         <h2 id="hover-card-title" class="text-xl font-semibold">Hover Card</h2>
         <div id="hover-card-example" class="my-4"></div>

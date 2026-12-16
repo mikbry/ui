@@ -52,6 +52,7 @@ pub struct Select {
     small: bool,
     selected: Option<usize>,
     disabled: bool,
+    html_id: Option<String>,
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
@@ -148,6 +149,12 @@ impl Select {
         self
     }
 
+    /// Stable DOM id for the select.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.html_id = Some(id.into());
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -176,7 +183,11 @@ impl Select {
     }
 }
 
-impl Component for Select {}
+impl Component for Select {
+    fn id(&self) -> Option<&str> {
+        self.html_id.as_deref()
+    }
+}
 
 impl LowerToTree for Select {
     fn lower_to_tree(
@@ -225,6 +236,9 @@ impl LowerToTree for Select {
         }
         if self.required {
             props["required"] = json!(true);
+        }
+        if let Some(id) = self.html_id.take() {
+            props["id"] = id.into();
         }
         // Finish fallible construction before allocating callbacks. Ownership
         // follows the node, independent of subsequent changes to its props.

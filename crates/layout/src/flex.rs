@@ -1423,7 +1423,13 @@ fn layout_subtree_inner(
                 &node.resolved,
                 Some(avail_width.max(0.0)),
             );
-            ComputedNode::leaf(m.size)
+            // Field controls can have a preferred width wider than their
+            // column. Constrain both paint and hit-testing to the allocation.
+            let mut size = m.size;
+            if tree.field_slot(node.id) == Some(mikui_runtime::FieldSlot::Control) {
+                size.width = size.width.min(avail_width.max(0.0));
+            }
+            ComputedNode::leaf(size)
         }
         NodeKind::Root
         | NodeKind::View(_)
@@ -1628,12 +1634,26 @@ fn layout_container(
         })
     };
 
-    // #473: resolve direction against `viewport_width` — see
-    // `natural_width`'s matching comment.
-    let dir = direction(
-        &node.kind,
-        node.resolved.at_viewport(viewport_width).as_ref(),
-    );
+    // A responsive Field follows its allocated width, even in a narrow
+    // preview pane within a much wider viewport.
+    let dir = if matches!(
+        tree.field_slot(node.id),
+        Some(mikui_runtime::FieldSlot::Field {
+            orientation: mikui_runtime::FieldOrientation::Responsive,
+            ..
+        })
+    ) {
+        if inner_width >= 448.0 {
+            Direction::Row
+        } else {
+            Direction::Column
+        }
+    } else {
+        direction(
+            &node.kind,
+            node.resolved.at_viewport(viewport_width).as_ref(),
+        )
+    };
     let dir = match node.class.conversation() {
         Some(Slot::Message(_) | Slot::Marker(_)) if inner_width < 80.0 => Direction::Column,
         _ => dir,

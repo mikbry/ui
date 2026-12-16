@@ -104,6 +104,11 @@ static GROUPS: &[Group] = &[
         entries: &[
             recipe!("input", "Input", inputs),
             Entry {
+                id: "field",
+                label: "Field",
+                preview: Preview::Recipe(showcase_common::field_example),
+            },
+            Entry {
                 id: "input-group",
                 label: "Input Group",
                 preview: Preview::Recipe(|| {
@@ -559,7 +564,7 @@ mod tests {
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
-        // Button Group, Hover Card, Input Group and Empty fit beside the menu here, but Item stacks below it.
+        // Button Group, Hover Card, Field, Input Group and Empty fit beside the menu here, but Item stacks below it.
         app.set_surface_size(640, 240, 1.);
         catalogue
             .select(&mut app, find("button-group").unwrap())
@@ -571,6 +576,8 @@ mod tests {
             "item",
             "hover-card",
             "item",
+            "field",
+            "item",
             "button-group",
             "item",
             "empty",
@@ -578,6 +585,8 @@ mod tests {
             "native-select",
             "spinner",
             "native-select",
+            "input-group",
+            "field",
             "input-group",
             "empty",
             "input-group",
@@ -612,6 +621,8 @@ mod tests {
                 .find(|hit| hit.node == button)
                 .expect("focused sidebar button");
             let clip = hit.clip_rect.unwrap();
+            // Only Item confines the sidebar to the top h-32 panel.
+            assert_eq!(clip.height_end() <= 128., id == "item");
             assert!(
                 hit.rect.origin.y >= clip.origin.y && hit.rect.height_end() <= clip.height_end()
             );

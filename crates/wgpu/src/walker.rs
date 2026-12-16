@@ -6023,6 +6023,7 @@ fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
         ColorRole::CardForeground => theme.tokens.surface_foreground,
         ColorRole::Foreground => theme.tokens.surface_foreground,
         ColorRole::MutedForeground => theme.tokens.muted_foreground,
+        ColorRole::Destructive => theme.tokens.destructive,
         // #352: `hover:text-accent-foreground` pairs with `Accent`'s fill —
         // same surface-foreground tone as the other foreground roles above.
         ColorRole::AccentForeground => theme.tokens.surface_foreground,

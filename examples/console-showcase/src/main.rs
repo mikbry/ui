@@ -101,6 +101,14 @@ fn main() -> std::io::Result<()> {
             "--hover-card" => return hover_card::run(),
             "--input-group" => return input_group::run(),
             "--item" => return item::run(),
+            "--field" => {
+                return mikui::Mikui::new()
+                    .and_then(|app| {
+                        app.child(mikui::ScrollArea::new().child(showcase_common::field_example()))
+                            .run()
+                    })
+                    .map_err(std::io::Error::other);
+            }
             "--avatar" => return passive::AVATAR.run(),
             "--kbd" => return passive::KBD.run(),
             "--native-select" => {

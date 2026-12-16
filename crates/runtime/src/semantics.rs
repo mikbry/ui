@@ -36,7 +36,7 @@
 //! }
 //! ```
 //!
-//! The shared `"checkbox"` uses its live control props for role, state and
+//! The shared checkbox, textarea, select and radio group use live props for role, state and
 //! actions. For other custom components an absent/malformed hint falls back
 //! to [`AccessRole::Generic`], no name, not focusable, no actions — the
 //! same "still participates, reserves no special treatment" posture
@@ -122,6 +122,12 @@ pub enum AccessRole {
     ToggleButton(bool),
     /// Checked state of a single-selection toggle group item.
     Radio(bool),
+    /// A select trigger with a single choice.
+    ComboBox,
+    /// One keyboard stop for mutually exclusive choices.
+    RadioGroup,
+    /// A multiline editable text control.
+    Textarea,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -183,6 +189,20 @@ struct CustomAccessHint {
     disabled: bool,
     focusable: bool,
     actions: Vec<AccessAction>,
+}
+
+/// Include group semantics stored alongside a tree allocation.
+pub fn tree_access_semantics(tree: &crate::AppTree, node: &Node) -> AccessSemantics {
+    match tree.field_slot(node.id) {
+        Some(crate::FieldSlot::Set { disabled } | crate::FieldSlot::Field { disabled, .. }) => {
+            AccessSemantics {
+                role: AccessRole::Group,
+                disabled,
+                ..Default::default()
+            }
+        }
+        _ => access_semantics(node),
+    }
 }
 
 /// Derive a node's accessibility semantics from its kind and presentation slot (#68).
@@ -362,6 +382,28 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
                 // Adjusting a value is never a Press action.
                 actions: Vec::new(),
                 ..custom_access_semantics(props)
+            }
+        }
+        NodeKind::Custom { type_name, props }
+            if matches!(type_name.as_str(), "select" | "radio_group" | "textarea")
+                && props.is_object()
+                && !custom_has_explicit_access_hint(props) =>
+        {
+            let disabled = props["disabled"] == true;
+            let (role, name) = match type_name.as_str() {
+                "select" => (AccessRole::ComboBox, None),
+                "radio_group" => (AccessRole::RadioGroup, None),
+                _ => (
+                    AccessRole::Textarea,
+                    props["placeholder"].as_str().and_then(non_empty),
+                ),
+            };
+            AccessSemantics {
+                role,
+                name,
+                disabled,
+                focusable: !disabled,
+                ..Default::default()
             }
         }
         NodeKind::Custom { props, .. } => custom_access_semantics(props),
@@ -551,7 +593,7 @@ mod tests {
 
     #[test]
     fn role_wire_format_preserves_existing_indices_and_payloads() {
-        use serde::de::value::{Error, U32Deserializer};
+        use serde::de::value::{Error, MapAccessDeserializer, MapDeserializer, U32Deserializer};
         use serde_json::json;
         use AccessRole::*;
         for (index, (role, name)) in [
@@ -605,11 +647,14 @@ mod tests {
                 assert_eq!(serde_json::from_value::<AccessRole>(wire).unwrap(), role);
             }
         }
-        // Checkbox (16), Heading (19), ToggleButton (21) and Radio (22) carry payloads.
+        // Checkbox (16), Heading (19), ToggleButton (21), Radio (22) carry payloads.
         for (index, role, name) in [
             (17, ProgressBar, "progress_bar"),
             (18, Status, "status"),
             (20, Slider, "slider"),
+            (23, ComboBox, "combo_box"),
+            (24, RadioGroup, "radio_group"),
+            (25, Textarea, "textarea"),
         ] {
             let variant = U32Deserializer::<Error>::new(index);
             assert_eq!(AccessRole::deserialize(variant).unwrap(), role);
@@ -619,6 +664,11 @@ mod tests {
                 role
             );
         }
+        let heading = MapDeserializer::<_, Error>::new([(19_u32, 4_u8)].into_iter());
+        assert_eq!(
+            AccessRole::deserialize(MapAccessDeserializer::new(heading)).unwrap(),
+            Heading(4)
+        );
         let wire = json!({"heading": 4});
         assert_eq!(serde_json::to_value(Heading(4)).unwrap(), wire);
         assert_eq!(

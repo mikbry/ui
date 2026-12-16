@@ -9,10 +9,10 @@ from retained_toast_pty import finish as finish_with_focus_reporting
 
 def empty(session):
     session.expect("GitHub")
-    session.resize(100, 88, "Saving changes...", "Empty", "No results", "Try a different search.",
+    session.resize(100, 125, "Saving changes...", "Empty", "No results", "Try a different search.",
                    "@", "No mentions", "Mentions will appear here.",
                    "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
-    session.resize(30, 88, "No projects", "Create or import a project.",
+    session.resize(30, 131, "No projects", "Create or import a project.",
                    "Personal workspace", "[ New project ]", "[ Import ]")
     # Pass the launchers, Document and both enabled inputs. Region and the static content are skipped.
     step(session, b"\x1b[B", "[> File]")
@@ -26,6 +26,8 @@ def empty(session):
     step(session, b"\x1b[B", "[ Toggle Group ]")
     step(session, b"\x1b[B", "Choose a fruit")
     step(session, b"\x1b[B", "Express")
+    # Pass the six enabled Profile controls.
+    step(session, b"\x1b[B" * 6, "Weekly digest")
     step(session, b"\x1b[B\r", "Dimensions", "100%")
     step(session, b"\x1b", "[ Open popover ]", absent=("Dimensions",))
     step(session, b"\x1b[B", "Document")
@@ -40,17 +42,29 @@ def empty(session):
     # At ordinary terminal height Popover, Document and Spinner precede both actions.
     actions = ("[ New project ]", "[ Import ]")
     session.resize(80, 24, "[ Data Table ]", "[ Kbd ]", absent=actions)
-    step(session, b"\x1b[6~", "[ Item ]", "[ Typography ]", "[ Toggle Group ]", absent=actions)
-    step(session, b"\x1b[6~", "Popover", "Document", "Spinner", absent=actions)
-    step(session, b"\x1b[6~", "No results", "No projects", absent=actions)
-    step(session, b"\x1b[6~", "Personal workspace", *actions)
+    # The Profile card adds pages, so walk down to the actions and back by landmark.
+    landmarks = {"Popover", "Document", "Spinner", "Native Select"}
+    seen = set()
+    for _ in range(16):
+        seen |= {text for text in landmarks if text in session.text}
+        if all(action in session.text for action in actions):
+            break
+        assert not any(action in session.text for action in actions), session.text
+        step(session, b"\x1b[6~")
+    else:
+        raise AssertionError(session.text)
+    assert seen == landmarks, seen
     step(session, b"\x1b[5~", "No results", absent=actions)
-    step(session, b"\x1b[5~", "Document", absent=actions)
-    step(session, b"\x1b[5~", "Native Select", absent=actions)
-    step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
+    for _ in range(16):
+        if "[ Kbd ]" in session.text:
+            break
+        assert not any(action in session.text for action in actions), session.text
+        step(session, b"\x1b[5~")
+    else:
+        raise AssertionError(session.text)
     # Put the two actions on opposite sides of the first page break.
-    session.resize(80, 85, "GitHub", "No projects", "[ New project ]", absent=("[ Import ]",))
-    new_project = b"\x1b[B\t" + b"\x1b[B" * 12
+    session.resize(80, 121, "GitHub", "No projects", "[ New project ]", absent=("[ Import ]",))
+    new_project = b"\x1b[B\t" + b"\x1b[B" * 18
     step(session, new_project, "[ New project ]")
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3
@@ -71,8 +85,17 @@ def short_pages(session):
     actions = ("[ New project ]", "[ Import ]")
     # At startup height, each section occupies its own page.
     session.expect("GitHub", absent=actions)
-    for label in ("Menubar", "[ Hover Card ]", "[ Toggle Group ]", "Choose a fruit",
-                  "Region", "Popover", "Document", "Spinner", "No results", "No projects"):
+    for label in ("Menubar", "[ Hover Card ]", "[ Toggle Group ]", "Choose a fruit", "Region"):
+        step(session, b"\x1b[6~", label, absent=actions)
+    # The Profile card spans several short pages.
+    profile = False
+    while "Popover" not in session.text:
+        previous = session.text
+        step(session, b"\x1b[6~", absent=actions)
+        assert session.text != previous, session.text
+        profile |= "Profile" in session.text
+    assert profile
+    for label in ("Document", "Spinner", "No results", "No projects"):
         step(session, b"\x1b[6~", label, absent=actions)
     step(session, b"\x1b[6~", *actions)
     finish(session)
@@ -81,7 +104,7 @@ def short_pages(session):
 def split_actions(session):
     session.expect("GitHub")
     # New project ends page one. Import starts page two alongside the Combobox.
-    session.resize(80, 85, "[ New project ]", absent=("[ Import ]",))
+    session.resize(80, 121, "[ New project ]", absent=("[ Import ]",))
     step(session, b"\x1b[A\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 1
     step(session, b"\x1b[B\x1b[6~", "[ Import ]", absent=("[ New project ]",))

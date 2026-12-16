@@ -52,6 +52,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "progress",
         "typography",
         "toast",
+        "field",
         "spinner",
     ] {
         for args in [&[id][..], &["--check", id][..]] {
@@ -81,6 +82,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         ("Actions", "context-menu"),
         ("Actions", "menubar"),
         ("Actions", "popover"),
+        ("Inputs", "field"),
         ("Inputs", "input-group"),
         ("Inputs", "native-select"),
         ("Inputs", "combobox"),

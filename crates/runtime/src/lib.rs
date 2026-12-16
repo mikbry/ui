@@ -82,16 +82,17 @@ pub use props::{
     TextVariant, TextVariantParseError,
 };
 pub use semantics::{
-    access_semantics, custom_has_explicit_access_hint, AccessAction, AccessChecked, AccessRole,
-    AccessSemantics,
+    access_semantics, custom_has_explicit_access_hint, tree_access_semantics, AccessAction,
+    AccessChecked, AccessRole, AccessSemantics,
 };
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,
     BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,
 };
 pub use tree::{
-    AppTree, AspectRatioValue, ButtonProps, Direction, ImageProps, ImageSource, Node, NodeId,
-    NodeKind, TextFieldProps, TextProps, TextureHandle, Transform, ViewProps,
+    AppTree, AspectRatioValue, ButtonProps, Direction, FieldOrientation, FieldSlot, ImageProps,
+    ImageSource, Node, NodeId, NodeKind, TextFieldProps, TextProps, TextureHandle, Transform,
+    ViewProps,
 };
 
 pub mod windowed;

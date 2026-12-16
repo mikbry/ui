@@ -39,8 +39,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use mikui_runtime::{
-    AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeId, NodeKind, RuntimeSignal,
-    TableCellKind, TableSectionKind, TextVariant,
+    AppTree, ButtonVariant, FieldOrientation, FieldSlot, ImageFit, ImageFormat, ImageSource,
+    NodeId, NodeKind, RuntimeSignal, TableCellKind, TableSectionKind, TextVariant,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -317,6 +317,50 @@ pub(crate) fn plain_class_attribute(class: &str) -> Option<&str> {
     (!class.is_empty()).then_some(class)
 }
 
+/// Keep a Field's control state and message relations consistent with its
+/// current parts. One function serves the first render and live updates.
+///
+/// `aria-invalid` and `data-invalid` follow `invalid`. The control's
+/// `aria-describedby` lists the Field's own description and error ids, in
+/// that order, after any other ids already there (a tooltip, a caller). Ids
+/// of parts that no longer exist are dropped and an empty list is removed.
+pub(crate) fn sync_field_messages(field: &Element, invalid: bool) -> Result<(), JsValue> {
+    if invalid {
+        field.set_attribute("data-invalid", "true")?;
+    } else {
+        field.remove_attribute("data-invalid")?;
+    }
+    let Some(input) = field.query_selector("[data-slot=field-control]")? else {
+        return Ok(());
+    };
+    if invalid {
+        input.set_attribute("aria-invalid", "true")?;
+    } else {
+        input.remove_attribute("aria-invalid")?;
+    }
+    let mut managed = Vec::new();
+    let mut present = Vec::new();
+    for part in ["description", "error"] {
+        let id = format!("mikui-field-{part}-{}", input.id());
+        if let Some(text) = field.query_selector(&format!("[data-slot=field-{part}]"))? {
+            text.set_id(&id);
+            present.push(id.clone());
+        }
+        managed.push(id);
+    }
+    let current = input.get_attribute("aria-describedby").unwrap_or_default();
+    let mut tokens: Vec<&str> = current
+        .split_whitespace()
+        .filter(|token| !managed.iter().any(|id| id == token))
+        .collect();
+    tokens.extend(present.iter().map(String::as_str));
+    if tokens.is_empty() {
+        input.remove_attribute("aria-describedby")
+    } else {
+        input.set_attribute("aria-describedby", &tokens.join(" "))
+    }
+}
+
 /// A prevalidated ordinary insertion uses exactly the mount-time DOM builder
 /// and listener owner, without installing another wrapper or document hooks.
 pub(crate) fn render_ordinary_child(
@@ -391,7 +435,12 @@ fn render_node(
     let element = match &node.kind {
         NodeKind::Root => return Err(JsValue::from_str("Root cannot be rendered as a child")),
         NodeKind::View(props) => {
-            let el = document.create_element("div")?;
+            let tag = match tree.field_slot(node.id) {
+                Some(FieldSlot::Set { .. }) => "fieldset",
+                Some(FieldSlot::ErrorList) => "ul",
+                _ => "div",
+            };
+            let el = document.create_element(tag)?;
             if let Some(direction) = tree.local_direction(id) {
                 el.set_attribute("dir", direction.as_str())?;
             }
@@ -498,15 +547,25 @@ fn render_node(
             el
         }
         NodeKind::Text(t) => {
-            let tag = match t.variant {
+            let tag = match tree.field_slot(node.id) {
+                Some(FieldSlot::Legend { .. }) => "legend",
+                Some(FieldSlot::Title) => "div",
+                Some(FieldSlot::Label) if t.for_id.is_none() => "span",
+                _ if node.parent.and_then(|id| tree.field_slot(id))
+                    == Some(FieldSlot::ErrorList) =>
+                {
+                    "li"
+                }
                 _ if node.class.raw().starts_with("mikui-item-title ") => "div",
-                TextVariant::Heading1 => "h1",
-                TextVariant::Heading2 => "h2",
-                TextVariant::Heading3 => "h3",
-                TextVariant::Heading4 => "h4",
-                TextVariant::Label => "label",
-                TextVariant::Code => "code",
-                _ => "p",
+                _ => match t.variant {
+                    TextVariant::Heading1 => "h1",
+                    TextVariant::Heading2 => "h2",
+                    TextVariant::Heading3 => "h3",
+                    TextVariant::Heading4 => "h4",
+                    TextVariant::Label => "label",
+                    TextVariant::Code => "code",
+                    _ => "p",
+                },
             };
             let el = document.create_element(tag)?;
             if let Some(class) = plain_class_attribute(node.class.raw()) {
@@ -946,8 +1005,18 @@ fn render_node(
         }
         _ => true,
     };
+    if let NodeKind::Custom { type_name, props } = &node.kind {
+        if matches!(type_name.as_str(), "select" | "textarea" | "radio_group") {
+            if let Some(id) = props["id"].as_str() {
+                element.set_id(id);
+            }
+        }
+    }
     if !item::project(tree, node, &element)? && apply_generic_aria {
-        apply_aria_attributes(&element, node)?;
+        apply_aria_attributes(tree, &element, node)?;
+    }
+    if let Some(slot) = tree.field_slot(node.id) {
+        apply_field_part(&element, slot)?;
     }
     if mikui_core::components::input_group::is_group(node) {
         wire_input_group(&element)?;
@@ -1561,13 +1630,17 @@ fn observe_table_resize(
 /// both left the generated `aria-label` in place and winning). Omitting
 /// the attribute entirely gets every one of those cases right for free,
 /// with no code here at all.
-fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
+fn apply_aria_attributes(
+    tree: &AppTree,
+    element: &Element,
+    node: &mikui_runtime::Node,
+) -> Result<(), JsValue> {
     // Native heading tags already expose level and name. An aria-label
     // would mask inline content and go stale on retained text updates.
     if matches!(&node.kind, NodeKind::Text(t) if t.variant.heading_level().is_some()) {
         return Ok(());
     }
-    let semantics = mikui_runtime::access_semantics(node);
+    let semantics = mikui_runtime::tree_access_semantics(tree, node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
     // Passive Avatar content should not gain programmatic focus via tabindex=-1.
@@ -1602,6 +1675,92 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
         }
     }
     Ok(())
+}
+
+/// Children are already rendered, so associations can use the actual input
+/// and its existing id. No synthetic click handlers or extra tab stops.
+fn apply_field_part(element: &Element, slot: FieldSlot) -> Result<(), JsValue> {
+    let name = match slot {
+        FieldSlot::Set { disabled } => {
+            if disabled {
+                element.set_attribute("disabled", "")?;
+            }
+            "field-set"
+        }
+        FieldSlot::Legend { compact } => {
+            element.set_attribute("data-variant", if compact { "label" } else { "legend" })?;
+            "field-legend"
+        }
+        FieldSlot::Group => "field-group",
+        FieldSlot::Field {
+            orientation,
+            automatic_id,
+            disabled,
+            invalid,
+            required,
+            ..
+        } => {
+            element.set_attribute("role", "group")?;
+            element.set_attribute(
+                "data-orientation",
+                match orientation {
+                    FieldOrientation::Vertical => "vertical",
+                    FieldOrientation::Horizontal => "horizontal",
+                    FieldOrientation::Responsive => "responsive",
+                },
+            )?;
+            if disabled {
+                element.set_attribute("data-disabled", "true")?;
+            }
+            if invalid {
+                element.set_attribute("data-invalid", "true")?;
+            }
+            if required {
+                element.set_attribute("data-required", "true")?;
+            }
+            if let Some(input) = element.query_selector("[data-slot=field-control]")? {
+                if required {
+                    input.set_attribute("aria-required", "true")?;
+                }
+                if automatic_id {
+                    // Independent mounts share a document, but snapshots stay tree-local.
+                    thread_local! {
+                        static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+                    }
+                    let id = NEXT.with(|next| {
+                        next.set(next.get() + 1);
+                        format!("mikui-field-dom-{}", next.get())
+                    });
+                    input.set_id(&id);
+                    if let Some(label) = element.query_selector("label[data-slot=field-label]")? {
+                        label.set_attribute("for", &id)?;
+                    }
+                }
+                // A radiogroup has no native label target. Keep its own
+                // option labels intact and name the group by its caption.
+                if input.get_attribute("role").as_deref() == Some("radiogroup") {
+                    if let Some(caption) = element.query_selector("[data-slot=field-label]")? {
+                        let id = format!("mikui-field-label-{}", input.id());
+                        caption.set_id(&id);
+                        input.set_attribute("aria-labelledby", &id)?;
+                    }
+                }
+            }
+            sync_field_messages(element, invalid)?;
+            "field"
+        }
+        FieldSlot::Content => "field-content",
+        FieldSlot::Label | FieldSlot::Title => "field-label",
+        FieldSlot::Description => "field-description",
+        FieldSlot::Error => {
+            element.set_attribute("role", "alert")?;
+            "field-error"
+        }
+        FieldSlot::Separator => "field-separator",
+        FieldSlot::Control => "field-control",
+        FieldSlot::ErrorList | FieldSlot::Message => return Ok(()),
+    };
+    element.set_attribute("data-slot", name)
 }
 
 /// Append `css` to `existing`'s own `style` attribute value rather than
@@ -2992,6 +3151,9 @@ fn render_radio_group(
     };
     group.set_class_name(&class);
     group.set_attribute("role", "radiogroup")?;
+    if disabled {
+        group.set_attribute("aria-disabled", "true")?;
+    }
 
     let mount_id = Rc::as_ptr(owner) as usize;
     let group_name = format!(

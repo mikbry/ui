@@ -36,6 +36,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
                 NavigationLink::new("Data Table", "#data-table-preview"),
                 NavigationLink::new("Kbd", "#kbd-preview"),
                 NavigationLink::new("Item", "#item-preview"),
+                NavigationLink::new("Field", "#field-preview"),
                 NavigationLink::new("Hover Card", "#hover-card-preview"),
                 NavigationLink::new("Native Select", "#native-select-preview"),
                 NavigationLink::new("Input Group", "#project-name"),

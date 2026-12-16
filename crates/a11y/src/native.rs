@@ -12,7 +12,7 @@ use std::fmt;
 use mikui_layout::Rect;
 use mikui_runtime::{AccessAction, AccessRole, NodeId};
 
-use crate::{AccessNode, AccessTree, ReadOnlyRange};
+use crate::{AccessNode, AccessTree, FieldRelations, ReadOnlyRange};
 
 /// Adapter ID, meaningful only within one window/session's [`NativeProjection`].
 /// Hosts must attach window/session identity to queued requests, reject requests
@@ -85,6 +85,7 @@ pub struct NativeNode {
 pub struct NativeSnapshot {
     nodes: Vec<NativeNode>,
     positions: HashMap<NativeNodeId, usize>,
+    fields: HashMap<NativeNodeId, FieldRelations<NativeNodeId>>,
     ranges: HashMap<NativeNodeId, ReadOnlyRange>,
     /// Actual current keyboard focus supplied by the host, or the window root.
     /// This is never inferred from `AccessNode::focus_order`.
@@ -92,6 +93,11 @@ pub struct NativeSnapshot {
 }
 
 impl NativeSnapshot {
+    /// Field references use this snapshot's window-local node IDs.
+    pub fn field_relations(&self, id: NativeNodeId) -> Option<&FieldRelations<NativeNodeId>> {
+        self.fields.get(&id)
+    }
+
     /// Read-only numeric range for this publication, independent of status text.
     pub fn range(&self, id: NativeNodeId) -> Option<ReadOnlyRange> {
         self.ranges.get(&id).copied()
@@ -226,12 +232,28 @@ impl NativeProjection {
             .filter(|node| node.focusable && !node.disabled)
             .map_or(NativeNodeId::WINDOW, |node| self.ids[&node.id]);
         let positions = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+        let fields = source
+            .fields
+            .iter()
+            .map(|(id, field)| {
+                (
+                    self.ids[id],
+                    FieldRelations {
+                        labelled_by: field.labelled_by.map(|label| self.ids[&label]),
+                        described_by: field.described_by.iter().map(|id| self.ids[id]).collect(),
+                        invalid: field.invalid,
+                        required: field.required,
+                    },
+                )
+            })
+            .collect();
         let ranges = source
             .ranges
             .iter()
             .map(|(id, state)| (self.ids[id], *state))
             .collect();
         self.snapshot = Some(NativeSnapshot {
+            fields,
             ranges,
             nodes,
             positions,

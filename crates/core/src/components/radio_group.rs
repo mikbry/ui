@@ -21,6 +21,7 @@ pub struct RadioGroup {
     options: Vec<String>,
     selected: Option<usize>,
     disabled: bool,
+    html_id: Option<String>,
     class: String,
     retired: mikui_runtime::tree::Retired,
     on_change: Option<Rc<dyn Fn(usize)>>,
@@ -32,6 +33,7 @@ impl RadioGroup {
             options: Vec::new(),
             selected: None,
             disabled: false,
+            html_id: None,
             class: String::new(),
             retired: Default::default(),
             on_change: None,
@@ -52,6 +54,12 @@ impl RadioGroup {
     /// is no "nearest option" to clamp to.
     pub fn selected(mut self, index: usize) -> Self {
         self.selected = Some(index);
+        self
+    }
+
+    /// Stable DOM id for the radio group, leaving each option with its own label.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.html_id = Some(id.into());
         self
     }
 
@@ -84,7 +92,11 @@ impl Default for RadioGroup {
     }
 }
 
-impl Component for RadioGroup {}
+impl Component for RadioGroup {
+    fn id(&self) -> Option<&str> {
+        self.html_id.as_deref()
+    }
+}
 
 impl LowerToTree for RadioGroup {
     fn lower_to_tree(
@@ -98,30 +110,32 @@ impl LowerToTree for RadioGroup {
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
         let on_change = super::take_handler(tree, &mut self.on_change);
-
-        let option_actions: Vec<Option<ActionId>> = (0..options.len())
-            .map(|index| {
-                on_change.as_ref().map(|handler| {
-                    let handler = Rc::clone(handler);
-                    tree.actions_mut().register_local(move |ctx| {
-                        handler(index);
-                        ctx.mark_dirty();
+        tree.push_custom_with_actions(parent, "radio_group", class, |actions| {
+            let option_actions: Vec<Option<ActionId>> = (0..options.len())
+                .map(|index| {
+                    on_change.as_ref().map(|handler| {
+                        let handler = Rc::clone(handler);
+                        actions.register_local(move |ctx| {
+                            handler(index);
+                            ctx.mark_dirty();
+                        })
                     })
                 })
-            })
-            .collect();
+                .collect();
 
-        let selected = self.selected.filter(|&index| index < options.len());
+            let selected = self.selected.filter(|&index| index < options.len());
 
-        let props = json!({
-            "options": options,
-            "selected": selected,
-            "disabled": disabled,
-            "option_actions": option_actions,
-        });
-        let id = tree.push_custom(parent, "radio_group", props, class)?;
-        tree.own_actions(id, option_actions.into_iter().flatten());
-        Ok(id)
+            let mut props = json!({
+                "options": options,
+                "selected": selected,
+                "disabled": disabled,
+                "option_actions": option_actions,
+            });
+            if let Some(id) = self.html_id.take() {
+                props["id"] = id.into();
+            }
+            props
+        })
     }
 }
 

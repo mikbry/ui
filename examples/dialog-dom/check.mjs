@@ -8,6 +8,7 @@ import { checkCombobox } from '../web-showcase/check-combobox.mjs';
 import { checkChart } from '../web-showcase/check-chart.mjs';
 import { checkHoverCard } from '../web-showcase/check-hover-card.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
+import { checkField } from '../web-showcase/check-field.mjs';
 import { checkToggles } from '../web-showcase/check-toggles.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
@@ -35,6 +36,7 @@ const showcase = [
   { name: 'hover-card', label: 'Hover Card', check: checkHoverCard },
   { name: 'kbd', label: 'Kbd', check: checkKbd, samples: [['#kbd-preview', 'kbd']] },
   { name: 'item', label: 'Item', check: checkItem },
+  { name: 'field', label: 'Field', check: checkField },
   { name: 'typography', label: 'Typography', check: checkTypography, samples: [['#typography-preview', 'h1']] },
   { name: 'slider', label: 'Slider', check: checkSlider, samples: [['#slider-preview', 'input[type=range]']] },
   {
