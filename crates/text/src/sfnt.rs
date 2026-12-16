@@ -215,7 +215,6 @@ enum OutlineSource {
 #[derive(Debug, Clone)]
 pub struct SfntFace {
     data: Arc<[u8]>,
-    #[cfg(feature = "opentype-shaping")]
     collection_index: u32,
     units_per_em: u16,
     num_glyphs: u16,
@@ -257,7 +256,6 @@ pub struct SfntMetrics {
 }
 
 impl SfntFace {
-    #[cfg(feature = "opentype-shaping")]
     pub(crate) fn shaping_source(&self) -> (&Arc<[u8]>, u32) {
         (&self.data, self.collection_index)
     }
@@ -349,7 +347,6 @@ impl SfntFace {
             .unwrap_or_default();
 
         Ok(Self {
-            #[cfg(feature = "opentype-shaping")]
             collection_index: index,
             data: bytes,
             units_per_em,

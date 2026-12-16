@@ -15,6 +15,7 @@ use std::ops::Range;
 use crate::{FontId, TextRenderClass};
 
 pub mod ligature;
+pub mod owned;
 pub mod runs;
 
 #[cfg(feature = "opentype-shaping")]
