@@ -150,6 +150,11 @@ static GROUPS: &[Group] = &[
                 preview: Preview::Item,
             },
             Entry {
+                id: "hover-card",
+                label: "Hover Card",
+                preview: Preview::Recipe(showcase_common::hover_card::recipe),
+            },
+            Entry {
                 id: "typography",
                 label: "Typography",
                 preview: Preview::Recipe(showcase_common::typography::preview),
@@ -518,13 +523,15 @@ mod tests {
         let sent = Rc::clone(&selection);
         let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
         let mut app = crate::desktop::renderer(core).unwrap();
-        // Both groups and Empty fit beside the menu here, but Item stacks below it.
+        // Button Group, Hover Card, Input Group and Empty fit beside the menu here, but Item stacks below it.
         app.set_surface_size(640, 240, 1.);
         catalogue
             .select(&mut app, find("button-group").unwrap())
             .unwrap();
         assert!(app.update_frame());
         for id in [
+            "item",
+            "hover-card",
             "item",
             "button-group",
             "item",
@@ -1549,6 +1556,99 @@ mod tests {
             assert!(names.iter().all(|name| statuses.contains(*name)));
         }
         assert!(!app.update_frame());
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_grouped_actions() {
+        check_hover_card_switch("button-group");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_item() {
+        check_hover_card_switch("item");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_spinner() {
+        check_hover_card_switch("spinner");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_empty() {
+        check_hover_card_switch("empty");
+    }
+
+    #[test]
+    fn narrow_sidebar_switch_retires_hover_card_before_typography() {
+        check_hover_card_switch("typography");
+    }
+
+    fn check_hover_card_switch(next: &str) {
+        use mikui_core::components::{hover_card, open_hover_card};
+
+        let selection = Rc::new(Cell::new(None));
+        let sent = Rc::clone(&selection);
+        let (core, mut catalogue) = Catalogue::build(move |event| sent.set(Some(event))).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        app.set_surface_size(360, 240, 1.0);
+        let core = Rc::clone(app.core().unwrap());
+        let select = |app: &mut WgpuApp, catalogue: &mut Catalogue, id: &str| {
+            let &(_, node) = catalogue
+                .navigation
+                .iter()
+                .find(|(e, _)| e.id == id)
+                .unwrap();
+            assert!(app.focus_node(node));
+            assert!(app.update_frame());
+            let hits = app.hit_test_entries();
+            let rect = hits.iter().find(|hit| hit.node == node).unwrap().rect;
+            assert!(rect.origin.y >= 0.0 && rect.height_end() <= 128.0);
+            let hit = hit_test(hits, rect.center()).unwrap();
+            assert_eq!(hit.node, node);
+            core.borrow().tree().actions().fire(hit.action.unwrap());
+            let Event::Select(next) = selection.take().unwrap() else {
+                panic!("expected selection")
+            };
+            assert_eq!(next.id, id);
+            assert!(catalogue.select(app, next).unwrap());
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(node));
+        };
+        assert!(app.update_frame());
+        select(&mut app, &mut catalogue, "hover-card");
+        let triggers = hover_card::all_trigger_ids(core.borrow().tree());
+        assert_eq!(triggers.len(), 2);
+        // Traverse the remaining sidebar buttons before entering the preview.
+        let selected = catalogue
+            .navigation
+            .iter()
+            .position(|(_, node)| Some(*node) == app.focused_node())
+            .unwrap();
+        for &(_, node) in &catalogue.navigation[selected + 1..] {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(node));
+        }
+        assert!(app.apply_tab_press(false));
+        assert!(app.update_frame());
+        assert_eq!(app.focused_node(), Some(catalogue.preview.unwrap().1));
+        for &id in &triggers {
+            assert!(app.apply_tab_press(false));
+            assert!(app.update_frame());
+            assert_eq!(app.focused_node(), Some(id));
+            let hits = app.hit_test_entries();
+            let rect = hits.iter().find(|hit| hit.node == id).unwrap().rect;
+            assert!(rect.origin.y >= 128.0 && rect.height_end() <= 240.0);
+            assert_eq!(hit_test(hits, rect.center()).unwrap().node, id);
+        }
+        let panel = hover_card::content_id_of(core.borrow().tree(), triggers[1]).unwrap();
+        assert!(open_hover_card(core.borrow_mut().tree_mut(), triggers[1]));
+        assert!(app.update_frame());
+        assert!(app.hit_test_entries().iter().any(|hit| hit.node == panel));
+        select(&mut app, &mut catalogue, next);
+        assert!(hover_card::all_trigger_ids(core.borrow().tree()).is_empty());
+        assert!(!app.hit_test_entries().iter().any(|hit| hit.node == panel));
+        assert!(!app.focus_node(triggers[0]));
     }
 
     #[test]

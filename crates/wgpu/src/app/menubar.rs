@@ -14,7 +14,7 @@ use winit::event::WindowEvent;
 use super::WgpuApp;
 use crate::pointer::hit_entry;
 use crate::types::{rect_contains, Point, Rect, Scene};
-use crate::walker::{menubar as paint, HitTestEntry};
+use crate::walker::{menubar as paint, trigger_visible, HitTestEntry};
 
 /// One roving focus per retained bar. Popup geometry belongs to the last
 /// completed frame and is never stored in the portable tree.
@@ -48,28 +48,6 @@ pub(crate) struct Menubars {
     popup: Option<paint::Popup>,
     press: Option<Press>,
     pub(super) escape_held: bool,
-}
-
-fn trigger_visible(hit: &HitTestEntry, visible: Rect) -> bool {
-    if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
-        return false;
-    }
-    // A rectangular intersection can still be entirely outside a
-    // rounded scroll mask. Test its nearest point to each clip center.
-    if let Some(clips) = &hit.rounded_clip {
-        for &(clip, radii) in clips.iter() {
-            let nearest = Point::new(
-                clip.center().x.clamp(visible.origin.x, visible.width_end()),
-                clip.center()
-                    .y
-                    .clamp(visible.origin.y, visible.height_end()),
-            );
-            if !crate::types::rect_contains_rounded(clip, radii, nearest) {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 impl Menubars {

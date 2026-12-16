@@ -317,6 +317,22 @@ pub struct ConsoleHoverCardTrigger {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Synchronize the one selected preview, including on resize or page change.
+/// A terminal has discrete selection and no hover grace interval.
+pub fn select_hover_card(tree: &mut AppTree, selected: Option<NodeId>) -> bool {
+    use mikui_core::components::{close_hover_card, hover_card_trigger_ids, open_hover_card};
+    let mut changed = false;
+    for id in hover_card_trigger_ids(tree) {
+        changed |= if Some(id) == selected && mikui_core::components::hover_card::enabled(tree, id)
+        {
+            open_hover_card(tree, id)
+        } else {
+            close_hover_card(tree, id)
+        };
+    }
+    changed
+}
+
 /// Console-side projection of an `AlertDialog`'s trigger — the
 /// `"alert_dialog_trigger"` `NodeKind::Custom` node (#672 round 2).
 /// Same shape as [`ConsoleContextMenuTrigger`] — `open`/`highlighted`
@@ -806,16 +822,7 @@ pub enum Line {
     /// `hidden` — same "no separate console-side visibility plumbing
     /// needed" mechanism [`Line::CommandQuery`]'s own doc describes.
     ContextMenuTrigger(usize),
-    /// A `HoverCard`'s trigger row (#582), referencing its
-    /// [`Selectable::HoverCardTrigger`] in the same unified cursor
-    /// space. Its own content `Text` row is an ordinary sibling line
-    /// elsewhere in this same flattened layout, pushed by this same
-    /// `walk_children` pass recursing into the content `View` once
-    /// `crate::high_level::Mikui::sync_hover_cards` has cleared its
-    /// `hidden` class — same mechanism [`Line::ContextMenuTrigger`]'s
-    /// own doc describes, minus any key handling of its own: no
-    /// Up/Down/Enter/Esc branch needed, since `open` is derived purely
-    /// from selection, never toggled by a keystroke on this row.
+    /// Selectable trigger followed by a nonselectable preview while open.
     HoverCardTrigger(usize),
     /// An `AlertDialog`'s trigger row (#672 round 2), referencing its
     /// [`Selectable::AlertDialogTrigger`] in the same unified cursor
@@ -1966,6 +1973,16 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::HoverCardTrigger(index));
+                // Terminal selection is discrete. Project the text immediately
+                // below its owner without exposing a second focus target.
+                if props["open"] == true && props["disabled"] != true {
+                    if let Some(text) = mikui_core::components::hover_card::content(tree, *child_id)
+                    {
+                        let body = clamp_line_width(sanitize_cell_text(text), stats.term_width);
+                        layout.push(dim_if_transparent(Line::Body(body), opacity));
+                        layout.push(Line::Spacer);
+                    }
+                }
             }
             NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
                 let index = selectables.len();

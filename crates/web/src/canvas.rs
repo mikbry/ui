@@ -2688,22 +2688,20 @@ impl CanvasApp {
         let ctrl_or_cmd = event.ctrl_key() || event.meta_key();
         let button_key = button_activation_key(event)
             .filter(|_| !ctrl_or_cmd && !event.alt_key() && !event.is_composing());
-        if let Some(code) = button_key {
-            if let Some(id) = self.focused_activation_target() {
-                event.prevent_default();
-                if !event.repeat() && self.key_pressed_button.is_none() {
-                    if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
-                        self.core.tree(),
-                        id,
-                        self.logical_size.0,
-                        &event.key(),
-                    ) {
-                        self.key_pressed_button = Some((id, code, press));
-                    }
-                    self.rebuild_and_render();
+        if let Some((code, id)) = button_key.zip(self.focused_activation_target()) {
+            event.prevent_default();
+            if !event.repeat() && self.key_pressed_button.is_none() {
+                if let Some(press) = mikui_wgpu::pointer::KeyboardActivation::new(
+                    self.core.tree(),
+                    id,
+                    self.logical_size.0,
+                    &event.key(),
+                ) {
+                    self.key_pressed_button = Some((id, code, press));
                 }
-                return None;
+                self.rebuild_and_render();
             }
+            return None;
         }
 
         if !ctrl_or_cmd

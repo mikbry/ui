@@ -8,16 +8,17 @@ from menubar_pty import finish, step
 
 def empty(session):
     session.expect("GitHub")
-    session.resize(100, 56, "Saving changes...", "Empty", "No results", "Try a different search.",
+    session.resize(100, 57, "Saving changes...", "Empty", "No results", "Try a different search.",
                    "@", "No mentions", "Mentions will appear here.",
                    "No projects", "Personal workspace", "[ New project ]", "[ Import ]")
-    session.resize(30, 56, "No projects", "Create or import a project.",
+    session.resize(30, 57, "No projects", "Create or import a project.",
                    "Personal workspace", "[ New project ]", "[ Import ]")
     # Pass the Data display launchers and skip the static Empty content.
     step(session, b"\x1b[B", "[> File]")
     step(session, b"\t", "[File]", "[ Data Table ]")
     step(session, b"\x1b[B", "[ Kbd ]")
     step(session, b"\x1b[B", "[ Item ]")
+    step(session, b"\x1b[B", "[ Hover Card ]")
     step(session, b"\x1b[B", "[ Typography ]")
     step(session, b"\x1b[B", "[ Avatar ]")
     step(session, b"\x1b[B", "[ New project ]")
@@ -31,15 +32,14 @@ def empty(session):
     # At ordinary terminal height a page of static content precedes both actions.
     actions = ("[ New project ]", "[ Import ]")
     session.resize(80, 24, "[ Data Table ]", "[ Kbd ]", absent=actions)
-    step(session, b"\x1b[6~", "Spinner", "No results", "@", absent=actions)
-    step(session, b"\x1b[6~", "No mentions", "No projects", *actions)
+    step(session, b"\x1b[6~", "Spinner", "No results", absent=actions)
+    step(session, b"\x1b[6~", "@", "No mentions", "No projects", *actions)
     step(session, b"\x1b[5~", "No results", absent=actions)
     step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
-    # At 15 rows the actions straddle a page break.
-    session.resize(80, 15, "GitHub", absent=actions)
-    for label in ("Menubar", "Spinner", "No results"):
-        step(session, b"\x1b[6~", label, absent=actions)
-    step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
+    # At 22 rows the actions straddle a page break.
+    session.resize(80, 22, "GitHub", absent=actions)
+    step(session, b"\x1b[6~", "Spinner", absent=actions)
+    step(session, b"\x1b[6~", "[ New project ]", absent=("[ Import ]",))
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3
     step(session, b"\x1b[6~", "[ Import ]", absent=("[ New project ]",))
