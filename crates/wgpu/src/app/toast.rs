@@ -39,6 +39,10 @@ struct Gesture {
 }
 
 impl RetainedToasts {
+    pub(super) fn holding_mouse(&self) -> bool {
+        self.press.is_some()
+    }
+
     fn cancel_mouse(&mut self) -> bool {
         self.press
             .as_mut()
@@ -406,6 +410,7 @@ impl WgpuApp {
         // page or popup press here so an old release cannot run it later.
         self.menubars.cancel_press();
         self.comboboxes.press = None;
+        self.cancel_context_press();
         self.left_press = LeftPress::Idle;
         self.navigation_pointer_press = false;
         self.pointer.cancel();

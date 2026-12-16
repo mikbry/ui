@@ -10,7 +10,7 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 141, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
+    session.resize(100, 148, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
                    "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
                    "Download [", "] 40%", "Project framework", "Input Group",
@@ -32,7 +32,7 @@ def grouped_showcase(session):
 
 def paged_showcase(session):
     session.expect("GitHub")
-    session.resize(40, 20, "[File]")
+    session.resize(40, 21, "[File]")
     page_down, page_up, down = b"\x1b[6~", b"\x1b[5~", b"\x1b[B"
 
     def send(keys, *wanted, absent=()):
@@ -43,15 +43,17 @@ def paged_showcase(session):
     send(page_down, "Express", "Europe (disabled)")
     send(page_down, "Loading...", "Saving changes...", "No results",
          absent=("[ New project ]", "[ Import ]"))
-    send(page_down, "No projects", "[ New project ]", "[ Import ]")
-    send(b"\r" + down + b" ", "Personal workspace")
-    send(page_down, "Progress", "Processing", "In progress", "[ Primary ]",
+    # Document now shifts Import onto the next page.
+    send(page_down, "No projects", "[ New project ]", absent=("[ Import ]",))
+    send(b"\r", "Personal workspace")
+    send(page_down, "[ Import ]", "Progress", "Processing", "In progress", "[ Primary ]",
          absent=("[ Undo ]", "[ Schedule ]"))
+    send(b" ", "[ Import ]")
     # Slider shares a page with the actions. Input Group spans the next two
     # pages, so its Send must remain distinct from theirs.
     send(page_down, "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]", "Slider", absent=("[Project name]",))
-    # Ghost takes the first focus stop. Seven Down keys reach Send.
-    send(down * 7 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    # Ghost takes the first focus stop. Eight Down keys reach Send.
+    send(down * 8 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
     send(page_down, "Project framework")
     send(page_down, "Input Group", "https://[Project name].dev")
     send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))

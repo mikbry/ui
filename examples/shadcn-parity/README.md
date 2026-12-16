@@ -106,7 +106,7 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
 | avatar | [Avatar](#avatar-recipe) with image or initials | Yes | Yes | Partial | Yes |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
-| context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
+| context-menu | [ContextMenu](../../crates/core/src/components/context_menu.rs) (#672), labelled trigger and flat actions | Yes | Yes | Partial | Yes |
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
 | hover-card | [`HoverCard`](#hover-card-recipe) (#276), labelled trigger and text preview | Yes | Yes | Partial | Yes |
 | table | `Table`, `TableSection`, `TableRow`, `TableCell` (#274) | Yes | Yes | Yes | Yes |
@@ -272,18 +272,21 @@ Qualifications and evidence:
   is absent from both fixture trees. The canvas fixture exercises only
   [Avatar initials](#avatar-recipe). The embedded renderer handles image
   commands (#321), but the encoded Avatar has no canvas visual check here.
-- **Context Menu:** real DOM `contextmenu` and keyboard handling, native
-  secondary-click/keyboard dispatch, canvas `on_context_menu` and
-  `apply_context_menu_key`, and console Enter/navigation/Escape are present.
-  All use the shared `context_menu_trigger` state and close after selection.
-  The [builder's scope](../../crates/core/src/components/context_menu.rs)
-  is explicitly in-flow, label-triggered and flat: no pointer-anchored
-  popup, arbitrary trigger content, submenus, checkbox/radio items or
-  shortcut column. Tests include
-  [DOM Context Menu](../../crates/web/tests/context_menu_dom.rs), native
-  `enter_on_a_tab_focused_context_menu_item_selects_once_and_closes`, canvas
-  `context_menu_uses_one_tab_stop_and_requires_a_fresh_enter_to_select`,
-  and console `only_a_fresh_enter_confirms_the_open_context_menu`.
+- **Context Menu** uses a shared, scoped list of flat commands. In native
+  WGPU, DOM and Console the [Document example](../showcase-common/src/context_menu.rs)
+  opens a floating menu at the secondary click. Like the pinned Radix
+  reference, pointer invocation starts on the menu surface. Shift+F10
+  and Menu anchor at the trigger and highlight the first enabled command.
+  Arrows skip disabled rows. Escape and selection return to the trigger.
+  The explicit tree API still supports in-flow content, including the
+  separate canvas dispatcher. Arbitrary trigger content, nested commands,
+  checkbox/radio rows and shortcut columns remain outside this builder.
+  Run `cargo run -p components -- context-menu` or the
+  [Chrome check](../web-showcase/README.md#context-menu).
+  The [Console PTY test](../../crates/console/tests/context_menu_pty.py)
+  sends SGR mouse reports, Shift+F10 (`CSI 21;2~`) and a distinct CSI-u
+  Menu report (`CSI 57363u`). Terminal support and key forwarding vary.
+  Enter remains available in `console-showcase --context-menu`.
 - **Alert Dialog / Hover Card / overlays:**
   [Alert Dialog](../../crates/core/src/components/alert_dialog.rs) traps
   Cancel/Action focus, blocks outside input and closes/refocuses on Escape;
@@ -737,7 +740,7 @@ against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
 Console, Tab leaves the Menubar on **Data Table**. Press Down through **Kbd**,
 **Item**, **Hover Card**, **Typography**, **Avatar**, **Fruit**, **Delivery**,
-**Toggle** and **Toggle Group** to reach **New project**. The disabled **Region**
+**Toggle**, **Toggle Group** and **Document** to reach **New project**. The disabled **Region**
 and the static statuses are skipped.
 At 80×24, press Page Down twice from the first page to reach both actions.
 The Console test also checks both buttons at 30 columns and paging between them at 80×15.

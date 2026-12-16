@@ -12,8 +12,8 @@ from retained_toast_pty import check_modes
 def button_group(session):
     session.expect("GitHub")
     # Fit Popover, Spinner, Empty and the wide actions, but keep narrow Schedule on page two.
-    rows = 106
-    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]", "[ Toggle ]", "[ Toggle Group ]", "Choose a fruit", "[ Open popover ]",
+    rows = 113
+    session.resize(100, rows, "[ Data Table ]", "[ Kbd ]", "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]", "[ Toggle ]", "[ Toggle Group ]", "Choose a fruit", "[ Open popover ]", "Document",
                    "Loading...", "Saving changes...", "[ New project ]", "[ Import ]",
                    "[ Undo ][ Redo ][ Reset ]",
                    "[ Zoom in ]\n    [ Zoom out ]", "[ Send ][ Schedule ]")
@@ -21,7 +21,7 @@ def button_group(session):
 
     down = b"\x1b[B"
     # From Data Table, pass Kbd, Item, Hover Card, Typography, Avatar, both Toggle previews, Native Select, Popover, both Empty actions and six individual buttons.
-    os.write(session.master, down + b"\t" + down * 19)
+    os.write(session.master, down + b"\t" + down * 20)
     session.expect("[ Undo ]")
 
     def activate(keys, expected):
@@ -43,7 +43,7 @@ def button_group(session):
 
     # Split the action row across pages. Schedule must be the first selectable
     # on the next page, which also enables focus reporting for the Combobox.
-    session.resize(24, 107, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Send ]",
+    session.resize(24, 114, "[ Undo ]\n    [ Redo ]\n    [ Reset ]", "[ Send ]",
                    absent=("[ Schedule ]",))
     assert b"\x1b[?1004h" not in session.transcript
     os.write(session.master, b"\x1b[6~")

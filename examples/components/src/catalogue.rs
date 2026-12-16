@@ -88,6 +88,11 @@ static GROUPS: &[Group] = &[
                 }),
             },
             Entry {
+                id: "context-menu",
+                label: "Context Menu",
+                preview: Preview::Recipe(showcase_common::context_menu::recipe),
+            },
+            Entry {
                 id: "menubar",
                 label: "Menubar",
                 preview: Preview::Recipe(|| View::new().child(showcase_common::document_menubar())),
@@ -610,6 +615,50 @@ mod tests {
             assert!(
                 hit.rect.origin.y >= clip.origin.y && hit.rect.height_end() <= clip.height_end()
             );
+        }
+    }
+
+    #[test]
+    fn switching_between_context_menu_and_item_retires_the_old_commands() {
+        use mikui_core::components::context_menu;
+
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        let core = Rc::clone(app.core().unwrap());
+        for _ in 0..2 {
+            catalogue
+                .select(&mut app, find("context-menu").unwrap())
+                .unwrap();
+            assert!(app.update_frame());
+            let (id, commands) = {
+                let core = core.borrow();
+                let tree = core.tree();
+                let trigger = tree
+                    .nodes()
+                    .find(|node| context_menu::enabled(tree, node.id))
+                    .unwrap();
+                let commands = context_menu::item_ids(tree, trigger.id)
+                    .iter()
+                    .filter_map(|&id| {
+                        let NodeKind::Button(props) = &tree.get(id)?.kind else {
+                            return None;
+                        };
+                        props.on_press
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(commands.len(), 2);
+                assert!(commands.iter().all(|&id| tree.actions().contains(id)));
+                (trigger.id, commands)
+            };
+            assert!(app.focus_node(id));
+            catalogue.select(&mut app, find("item").unwrap()).unwrap();
+            assert!(app.update_frame());
+            assert_ne!(app.focused_node(), Some(id));
+            let core = core.borrow();
+            assert!(core.tree().get(id).is_none());
+            assert!(commands
+                .iter()
+                .all(|&id| !core.tree().actions().contains(id)));
         }
     }
 

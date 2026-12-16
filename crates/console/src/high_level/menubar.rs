@@ -30,25 +30,27 @@ use crate::{
 const MARGIN: usize = 4;
 
 #[derive(Clone, Copy)]
-struct BarLayout {
-    row: u16,
-    left: usize,
-    width: usize,
+pub(super) struct BarLayout {
+    pub row: u16,
+    pub left: usize,
+    pub width: usize,
     dimmed: bool,
 }
 
 impl BarLayout {
+    pub(super) fn new(row: u16, width: u16) -> Self {
+        Self {
+            row,
+            left: MARGIN,
+            width: usize::from(width).saturating_sub(MARGIN + 1),
+            dimmed: false,
+        }
+    }
+
     // Each pane starts at the ordinary two-cell content margin. Carry its
     // absolute offset through nested splits for the popup and hit testing.
-    fn visit(self, line: &Line, visit: &mut impl FnMut(NodeId, Self)) {
+    pub(super) fn visit(self, line: &Line, visit: &mut impl FnMut(&Line, Self)) {
         match line {
-            Line::Menubar { node, dimmed, .. } => visit(
-                *node,
-                Self {
-                    dimmed: *dimmed,
-                    ..self
-                },
-            ),
             Line::ResizeRow(split) => {
                 let [primary, secondary] = split.columns.map(usize::from);
                 if let Some(line) = split.primary.as_deref() {
@@ -67,7 +69,7 @@ impl BarLayout {
                     .visit(line, visit);
                 }
             }
-            _ => {}
+            _ => visit(line, self),
         }
     }
 }
@@ -92,13 +94,12 @@ impl Menubars {
     ) {
         let mut previous = std::mem::take(&mut self.0);
         for (row, line) in rows {
-            let layout = BarLayout {
-                row,
-                left: MARGIN,
-                width: usize::from(width).saturating_sub(MARGIN + 1),
-                dimmed: false,
-            };
-            layout.visit(line, &mut |node, layout| {
+            let layout = BarLayout::new(row, width);
+            layout.visit(line, &mut |line, mut layout| {
+                let Line::Menubar { node, dimmed, .. } = *line else {
+                    return;
+                };
+                layout.dimmed = dimmed;
                 let Some(NodeKind::Custom { props, .. }) = tree.get(node).map(|node| &node.kind)
                 else {
                     return;
@@ -175,7 +176,7 @@ pub(super) fn read_input(
         }
         let event = event::read()?;
         // Motion and orphan releases should not repaint the legacy screen.
-        // A held Toast or Combobox needs its release or drag report.
+        // A held control still needs its release or drag report.
         if !held_press
             && matches!(event, Event::Mouse(mouse)
             if !matches!(mouse.kind, MouseEventKind::Down(_)))

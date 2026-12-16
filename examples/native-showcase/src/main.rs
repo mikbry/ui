@@ -93,6 +93,7 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
         )
         .child(shadcn_parity::button_groups(false))
         .child(showcase_common::popover_section())
+        .child(showcase_common::context_menu::section())
         .child(
             View::new()
                 .class("flex flex-col gap-3 px-6 py-2")
@@ -439,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_showcase_reaches_menubar_popover_and_conversation() {
+    fn retained_showcase_reaches_the_shared_menus_popover_and_conversation() {
         let showcase = mikui_wgpu::Mikui::new().unwrap().child(showcase_root());
         #[cfg(feature = "slug")]
         let showcase = {
@@ -471,6 +472,14 @@ mod tests {
             })
             .unwrap()
             .id;
+        let document = tree
+            .nodes()
+            .find(|node| {
+                matches!(&node.kind, NodeKind::Custom { type_name, props }
+                if type_name == "context_menu_trigger" && props["label"] == "Document")
+            })
+            .unwrap()
+            .id;
         let [open, save]: [_; 2] = tree
             .nodes()
             .filter_map(|node| {
@@ -486,7 +495,7 @@ mod tests {
 
         // Visit overlapping viewports. The menubar precedes Progress and
         // Conversation, so scrolling straight to the end can skip it.
-        for id in [bar, trigger, open, save] {
+        for id in [bar, trigger, document, open, save] {
             while !app.hit_test_entries().iter().any(|entry| {
                 entry.node == id && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0
             }) {
@@ -498,7 +507,7 @@ mod tests {
         }
 
         assert!(app.scroll_area_by(page, f32::MAX));
-        // Reveal the menu again from the end of Conversation.
+        // Reveal the menubar again from the end of Conversation.
         assert!(app.focus_node(bar));
         app.rebuild_scene_from_tree();
         assert_eq!(app.focused_node(), Some(bar));
@@ -581,6 +590,14 @@ mod tests {
             props.button_group.as_deref().unwrap()
         });
         assert!(labels.eq(["History", "Zoom", "Delivery"]));
+        let context_card = app.tree().get(scroll_wrapper.children[7]).unwrap();
+        let recipe = app.tree().get(context_card.children[1]).unwrap();
+        let context = app.tree().get(recipe.children[0]).unwrap();
+        let trigger = app.tree().get(context.children[0]).unwrap();
+        assert!(
+            matches!(&trigger.kind, NodeKind::Custom { type_name, props }
+            if type_name == "context_menu_trigger" && props["label"] == "Document")
+        );
 
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(

@@ -362,9 +362,10 @@ impl WgpuApp {
     /// Focus loss also has to reach the other retained input owners.
     pub(super) fn route_menubar_event(&mut self, event: &WindowEvent) -> bool {
         let (consumed, changed) = match event {
-            WindowEvent::Focused(false) => {
-                (false, self.menubars.lose_window_focus(self.focused_node))
-            }
+            WindowEvent::Focused(false) => (
+                false,
+                self.menubars.lose_window_focus(self.focused_node) | self.dismiss_context_popup(),
+            ),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
@@ -399,6 +400,9 @@ impl WgpuApp {
         synthetic: bool,
     ) -> Option<bool> {
         if code != PhysicalKey::Code(KeyCode::Escape) {
+            if pressed && !synthetic && self.context_popup.is_some() {
+                return Some(self.apply_focused_context_menu_key(code, repeat));
+            }
             return self.route_menubar_key(code, pressed, repeat, synthetic);
         }
         // Keep ownership through key-up even if focus or modifiers change.

@@ -76,6 +76,11 @@ fn main() -> std::io::Result<()> {
                     .map_err(std::io::Error::other);
             }
             "--combobox" => return combobox::run(&args),
+            "--context-menu" => {
+                let core = showcase_common::CoreMikui::new()
+                    .child(showcase_common::context_menu::recipe());
+                return mikui_console::Mikui::from_core(core)?.run();
+            }
             "--conversation" => {
                 return mikui_console::Mikui::new()?
                     .child(

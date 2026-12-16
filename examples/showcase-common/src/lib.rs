@@ -4,6 +4,7 @@ mod button_group;
 pub mod chart;
 #[cfg(any(feature = "web", feature = "console"))]
 mod combobox;
+pub mod context_menu;
 mod conversation;
 pub use conversation::conversation;
 pub mod data_table;
@@ -109,6 +110,7 @@ impl ShowcasePreviews for View {
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews
             .child(popover_section())
+            .child(context_menu::section())
             .child(Card::new().class("p-6").child(spinner_preview()));
         previews
     }
@@ -856,7 +858,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn grouped_showcase_keeps_direction_scoped_before_conversation() {
+    fn grouped_showcase_preserves_preview_order_and_direction_scopes() {
         use mikui_runtime::Direction::{Ltr, Rtl};
 
         let app = CoreMikui::new().child(
@@ -874,9 +876,10 @@ mod tests {
             return;
         }
 
-        let [menubar, ref between @ .., spinner, direction, conversation] = group.children[..]
+        let [menubar, ref between @ .., context_menu, spinner, direction, conversation] =
+            group.children[..]
         else {
-            panic!("expected Menubar, Popover, Spinner, Direction and Conversation");
+            panic!("expected Menubar, Popover, Context Menu, Spinner, Direction and Conversation");
         };
         let (&popover, between) = between.split_last().expect("expected Popover");
         // Web mounts Native Select separately in its own form.
@@ -927,6 +930,28 @@ mod tests {
         assert!(props["actions"][0][1].is_object());
         assert!(props["actions"][0][2].is_null());
         assert!(props["actions"][2][0].is_null());
+
+        let menu_card = tree.get(context_menu).unwrap();
+        let recipe = tree.get(menu_card.children[1]).unwrap();
+        let wrapper = tree.get(recipe.children[0]).unwrap();
+        assert!(matches!(
+            &tree.get(wrapper.children[0]).unwrap().kind,
+            NodeKind::Custom { type_name, props }
+                if type_name == "context_menu_trigger" && props["label"] == "Document"
+        ));
+
+        let spinner_card = tree.get(spinner).unwrap();
+        let preview = tree.get(spinner_card.children[0]).unwrap();
+        let statuses = preview
+            .children
+            .iter()
+            .filter_map(|&id| match &tree.get(id)?.kind {
+                NodeKind::Custom { type_name, props } if type_name == Spinner::TYPE_NAME => {
+                    props["a11y"]["name"].as_str()
+                }
+                _ => None,
+            });
+        assert!(statuses.eq(["Loading", "Saving changes"]));
 
         let section = tree.get(direction).unwrap();
         let preview = tree.get(section.children[1]).unwrap();
