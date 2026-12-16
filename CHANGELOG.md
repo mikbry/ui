@@ -8,6 +8,13 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
+- **Owned OpenType shaper (#276).** `mikui_text::shaping::owned::shape_span`
+  shapes one Latin or Arabic directional span without HarfRust: cmap-aware
+  normalization, Arabic joining, GSUB and GPOS lookups, GDEF classes and mark
+  attachment, returning the existing `ClusterLine`. Whole-span failure covers
+  any unimplemented lookup kind, legacy-kern or fallback-mark face. Output equals
+  the pinned HarfBuzz oracles and HarfRust on the real Lato and Amiri fonts;
+  no `TextSystem` path calls it and HarfRust remains the active provider.
 - **Conversation display (#276).** Compose `Message`, `Bubble`, `Marker` and
   `Attachment` inside a `ScrollArea` on DOM, native WGPU and Console.
   Attachments display caller-supplied state and expose optional Button actions.

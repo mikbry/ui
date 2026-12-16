@@ -8,7 +8,8 @@ from carousel_pty import run
 def grouped_spinner(session):
     session.expect("GitHub")
     session.resize(
-        100, 66, "[ Typography ]", "Open popover", "Feedback", "Spinner", "Loading...", "Saving changes...",
+        100, 87, "Native Select", "Open popover", "Choose a fruit",
+        "Feedback", "Spinner", "Loading...", "Saving changes...",
         "Empty", "[ New project ]", "[ Import ]",
         "Progress", "Upload", "60%", "Processing", "In progress", "Download", "40%",
     )

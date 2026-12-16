@@ -379,7 +379,7 @@ fn retained_progress_respects_layout_and_is_inert() {
         assert!(out.scene.animations.is_empty());
 
         // Only the standalone owner can tell us whether another frame is due.
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(native_shell)]
         {
             let mut app = crate::Mikui::from_core(core).unwrap().into_app();
             assert!(app.update_frame());

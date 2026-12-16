@@ -2,6 +2,7 @@ use mikui_core::{
     components::{Button, LowerToTree, Mikui},
     headless::{PanelLimits, ResizableOrientation},
 };
+#[cfg(winit_shell)]
 use winit::{event::Touch, keyboard::KeyCode};
 
 use super::*;
@@ -376,4 +377,65 @@ fn resizable_retained_real_adapter_readback() -> Result<(), Box<dyn std::error::
         assert_eq!(pixel(&before, changed.0, changed.1), secondary);
     }
     Ok(())
+}
+
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+fn appkit_at(point: Point) -> mikui_native::appkit::AppKitPointerPosition {
+    mikui_native::appkit::AppKitPointerPosition {
+        logical: [f64::from(point.x), f64::from(point.y)],
+        scale_factor: 1.0,
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[test]
+fn appkit_pointer_drags_a_divider_past_its_clip_and_commits() {
+    use mikui_native::appkit::AppKitInput;
+
+    let (mut app, _, split) = scroll_fixture("h-16");
+    let start = divider(&app, split).center();
+    let beyond_clip = Point::new(start.x, start.y + 100.0);
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: appkit_at(start),
+    });
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: appkit_at(start),
+        button: 0,
+        pressed: true,
+    });
+    assert!(
+        app.resizable_input.press.is_some(),
+        "the divider owns the press"
+    );
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: appkit_at(beyond_clip),
+    });
+    assert_eq!(app.resizable_sizes(split), Some([75.0, 25.0]));
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: appkit_at(beyond_clip),
+        button: 0,
+        pressed: false,
+    });
+    assert!(app.resizable_input.press.is_none(), "release ends the drag");
+    assert_eq!(app.resizable_sizes(split), Some([75.0, 25.0]));
+}
+
+#[cfg(all(target_os = "macos", feature = "appkit-host"))]
+#[test]
+fn losing_the_key_window_cancels_an_appkit_divider_drag() {
+    use mikui_native::appkit::AppKitInput;
+
+    let (mut app, _, split) = scroll_fixture("h-16");
+    let start = divider(&app, split).center();
+    app.dispatch_appkit_pointer(AppKitInput::PointerMoved {
+        position: appkit_at(start),
+    });
+    app.dispatch_appkit_pointer(AppKitInput::PointerButton {
+        position: appkit_at(start),
+        button: 0,
+        pressed: true,
+    });
+    assert!(app.resizable_input.press.is_some());
+    app.reset_resizable_input();
+    assert!(app.resizable_input.press.is_none());
 }

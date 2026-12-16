@@ -35,6 +35,7 @@
 //! to select a font in between; `main` below is `run!`'s own `wgpu` arm,
 //! expanded by hand with the Slug step inserted.
 
+#[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
 mod navigation_menu;
 
 use mikui_core::components::{Button, View};
@@ -92,6 +93,14 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
         )
         .child(shadcn_parity::button_groups(false))
         .child(showcase_common::popover_section())
+        .child(
+            View::new()
+                .class("flex flex-col gap-3 px-6 py-2")
+                .child(mikui_core::components::Text::new("Toggle"))
+                .child(showcase_common::toggles::toggle())
+                .child(mikui_core::components::Text::new("Toggle Group"))
+                .child(showcase_common::toggles::group()),
+        )
         .child(
             View::new()
                 .class("flex flex-col gap-4 p-6")
@@ -234,14 +243,23 @@ fn showcase_fonts() -> (mikui::CompositeTextSystem, [mikui::FontId; 3]) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args()
-        .skip(1)
-        .any(|arg| arg == "--component=dropdown")
+    #[cfg(any(not(target_os = "macos"), feature = "macos-winit"))]
     {
-        return dropdown_native::run(dropdown_native::Recipe::nested());
+        if std::env::args()
+            .skip(1)
+            .any(|arg| arg == "--component=dropdown")
+        {
+            return dropdown_native::run(dropdown_native::Recipe::nested());
+        }
+        if std::env::args().any(|arg| arg == "--navigation-menu") {
+            return navigation_menu::run();
+        }
     }
-    if std::env::args().any(|arg| arg == "--navigation-menu") {
-        return navigation_menu::run();
+    #[cfg(not(any(not(target_os = "macos"), feature = "macos-winit")))]
+    {
+        if std::env::args().any(|arg| arg == "--navigation-menu" || arg == "--component=dropdown") {
+            return Err("this preview runs on winit; rebuild with `--features macos-winit`".into());
+        }
     }
 
     let app = mikui::Mikui::new()?;
@@ -328,8 +346,7 @@ mod tests {
         assert!(triggers.eq(["Open popover", "More options"]));
     }
 
-    #[test]
-    fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
+    fn sidebar_app() -> mikui_wgpu::WgpuApp {
         let showcase = mikui_wgpu::Mikui::new().unwrap();
         let sidebar = super::showcase_sidebar(showcase.theme_toggle_flag(), showcase_root());
         let showcase = showcase.with_sidebar(sidebar);
@@ -340,7 +357,50 @@ mod tests {
                 .with_slug_font_weights(text, regular, Some(bold), Some(medium))
                 .unwrap()
         };
-        let mut app = showcase.into_app();
+        showcase.into_app()
+    }
+
+    #[test]
+    fn sidebar_page_scrolls_to_all_toggle_buttons() {
+        for (width, height) in [(360, 512), (1280, 720)] {
+            let mut app = sidebar_app();
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            // The navigation fits. The first scrollable area is the outer page.
+            let page = app
+                .scroll_area_ids()
+                .into_iter()
+                .find(|&id| app.scroll_area_by(id, f32::MAX))
+                .unwrap();
+            // Conversation follows the toggles. Scroll back until both
+            // previews are visible together, including the disabled buttons.
+            loop {
+                let visible = {
+                    let core = app.core().unwrap().borrow();
+                    app.hit_test_entries()
+                        .iter()
+                        .filter(|hit| {
+                            matches!(&core.tree().get(hit.node).unwrap().kind,
+                            NodeKind::Custom { type_name, .. } if type_name == "toggle_button")
+                                && hit.rect.origin.y >= 0.0
+                                && hit.rect.origin.y + hit.rect.size.height <= height as f32
+                        })
+                        .count()
+                };
+                if visible == 8 {
+                    break;
+                }
+                assert!(
+                    app.scroll_area_by(page, -64.0),
+                    "unreachable toggles at {width}×{height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_showcase_reveals_conversation_actions_when_tabbing_back_from_the_footer() {
+        let mut app = sidebar_app();
         app.set_surface_size(780, 520, 1.0);
         assert!(app.update_frame());
         for label in ["Toggle theme", "Save", "Open Route.pdf"] {
@@ -438,7 +498,7 @@ mod tests {
         }
 
         assert!(app.scroll_area_by(page, f32::MAX));
-        // Empty, Progress, Button Group, Popover and Conversation follow the menu. Reveal it from the end of the page.
+        // Reveal the menu again from the end of Conversation.
         assert!(app.focus_node(bar));
         app.rebuild_scene_from_tree();
         assert_eq!(app.focused_node(), Some(bar));

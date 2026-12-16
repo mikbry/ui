@@ -210,7 +210,7 @@ impl Mikui {
             KeyCode::Esc => self.cancel_combobox(),
             KeyCode::Tab | KeyCode::BackTab => {
                 self.cancel_combobox();
-                self.move_cursor(
+                self.step_cursor(
                     key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
                 );
             }
@@ -331,8 +331,7 @@ impl Mikui {
                     Target::Field(_) if self.open_combobox().is_some() => self.cancel_combobox(),
                     Target::Field(index) => {
                         self.stop_editing();
-                        self.app.set_selected_index(index);
-                        self.sync_focused_scroll_area();
+                        self.focus_control(index);
                         self.activate_combobox(hit.node);
                     }
                     Target::Inert => {}

@@ -85,6 +85,26 @@ export async function checkItem({ evaluate, send, origin }) {
   assert(await evaluate('document.activeElement === buttons[2]'));
   await key(' ');
   assert.equal(await evaluate('report()'), 'Refresh (2)');
+  // Tab can focus the next preview before smooth scrolling reveals it.
+  await evaluate(`
+    window.trigger = document.querySelector('#hover-card-preview button');
+    buttons[2].scrollIntoView({block:'end', behavior:'instant'});
+  `);
+  assert(await evaluate('trigger.getBoundingClientRect().top >= innerHeight'));
+  await key('Tab');
+  assert(await evaluate('document.activeElement === trigger'));
+  await delay(900);
+  assert(await evaluate(`document.getElementById(trigger.getAttribute('aria-describedby'))
+    ?.matches('[data-slot=hover-card-content]')`), 'focused preview opens after scrolling');
+  // The second Hover Card profile precedes the Native Select.
+  await key('Tab');
+  await key('Tab');
+  assert(await evaluate('document.activeElement === document.querySelector("#native-select-example [name=fruit]")'));
+  // Shift+Tab back through both Hover Card profiles to the last Item button.
+  for (let i = 0; i < 3; i++) await key('Tab', 8);
+  await delay(400);
+  assert(await evaluate(`document.activeElement === buttons[2] &&
+    !trigger.hasAttribute('aria-describedby') && report() === 'Refresh (2)'`));
   await key('Tab', 8);
   assert(await evaluate('document.activeElement === buttons[0]'));
   for (const width of [1024, 360, 280]) {
@@ -108,4 +128,22 @@ export async function checkItem({ evaluate, send, origin }) {
   await click('buttons[0]');
   assert.equal(await evaluate('report()'), 'Open (3)');
   assert.deepEqual(await evaluate('trusted'), [true, true, true]);
+
+  // A fresh fragment load must reach Item even as the other previews mount.
+  await send('Page.navigate', { url: 'about:blank' });
+  await send('Page.navigate', { url: origin + '/#item-preview' });
+  const directDeadline = Date.now() + 10000;
+  while (!await evaluate(`(() => {
+    const host = document.querySelector('#item-preview');
+    if (!host?.querySelector('button') || document.activeElement !== host) return false;
+    const title = host.querySelector('h2').getBoundingClientRect();
+    return title.top >= 0 && title.bottom <= innerHeight;
+  })()`)) {
+    assert(Date.now() < directDeadline, 'direct Item link focuses the visible preview');
+    await delay(50);
+  }
+  await key('Tab');
+  assert(await evaluate("document.activeElement === document.querySelector('#item-preview button')"));
+  await key('Enter');
+  assert.equal(await evaluate("document.querySelector('#item-status').textContent"), 'Open (1)');
 }

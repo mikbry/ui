@@ -13,8 +13,8 @@ pub(crate) const TYPE_NAME: &str = "resizable";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResizePointer {
-    Mouse(winit::event::DeviceId),
-    Touch(winit::event::DeviceId, u64),
+    Mouse(crate::platform::DeviceId),
+    Touch(crate::platform::DeviceId, u64),
 }
 
 type PaintPanel = dyn Fn(&mut Scene, &WgpuTheme, usize, Rect);

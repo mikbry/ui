@@ -29,8 +29,12 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     );
 
     for id in [
+        "avatar",
         "button-group",
+        "chart",
+        "input-group",
         "combobox",
+        "slider",
         "resizable",
         "conversation",
         "data-table",
@@ -38,7 +42,11 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "empty",
         "kbd",
         "item",
+        "toggle",
+        "toggle-group",
+        "hover-card",
         "menubar",
+        "native-select",
         "popover",
         "progress",
         "typography",
@@ -60,28 +68,36 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     assert!(output.status.success(), "{:?}", output);
     let list = String::from_utf8(output.stdout).unwrap();
     assert!(list.contains("Actions\n  button\n  button-group\n"));
-    assert!(list
-        .contains("Data display\n  badge\n  conversation\n  table\n  data-table\n  kbd\n  item\n  typography\n"));
+    assert!(list.contains(
+        "Data display\n  badge\n  conversation\n  table\n  data-table\n  kbd\n  item\n  hover-card\n  typography\n  avatar\n"
+    ));
     assert!(
         list.contains("Feedback\n  alert\n  empty\n  progress\n  skeleton\n  spinner\n  toast\n")
     );
     for (group, id) in [
-        ("Actions\n", "  menubar"),
-        ("Actions\n", "  popover"),
-        ("Inputs\n", "  combobox"),
-        ("Layout\n", "  resizable"),
-        ("Layout\n", "  direction"),
-        ("Feedback\n", "  progress"),
-        ("Feedback\n", "  toast"),
-        ("Feedback\n", "  spinner"),
+        ("Actions", "toggle"),
+        ("Actions", "toggle-group"),
+        ("Actions", "menubar"),
+        ("Actions", "popover"),
+        ("Inputs", "input-group"),
+        ("Inputs", "native-select"),
+        ("Inputs", "combobox"),
+        ("Inputs", "slider"),
+        ("Layout", "resizable"),
+        ("Layout", "direction"),
+        ("Data display", "chart"),
+        ("Feedback", "progress"),
+        ("Feedback", "toast"),
+        ("Feedback", "spinner"),
     ] {
-        assert!(list
-            .split_once(group)
-            .unwrap()
-            .1
-            .lines()
-            .take_while(|line| line.starts_with("  "))
-            .any(|line| line == id));
+        let mut lines = list.lines().skip_while(|line| *line != group);
+        assert_eq!(lines.next(), Some(group));
+        assert!(
+            lines
+                .take_while(|line| line.starts_with("  "))
+                .any(|line| line.strip_prefix("  ") == Some(id)),
+            "missing {id} under {group}"
+        );
     }
 
     let output = run(&["not-a-component"]);
@@ -110,11 +126,12 @@ fn headless_takes_precedence_over_the_appkit_opt_in() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a foreground macOS desktop with Metal"]
-fn appkit_catalogue_reads_typography_and_edits_combobox() {
+fn appkit_catalogue_reads_typography_edits_combobox_and_adjusts_slider() {
     for (args, route) in [
         (&[][..], "grouped"),
         (&["typography"][..], "direct"),
         (&["combobox"][..], "Combobox"),
+        (&["slider"][..], "Slider"),
         (&["popover"][..], "Popover"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_components"))

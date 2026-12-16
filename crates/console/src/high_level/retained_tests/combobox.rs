@@ -62,6 +62,31 @@ fn screen(app: &Mikui) -> String {
 }
 
 #[test]
+fn tab_to_hover_card_replaces_results_without_committing() {
+    let mut app = retained_app()
+        .unwrap()
+        .child(fruit().value(3).on_select(|_| panic!("unexpected commit")))
+        .child(mikui_core::components::HoverCard::new("Details").content("Preview text"));
+    app.handle_resize((80, 14));
+    app.handle_enter();
+    key(&mut app, KeyCode::Down);
+    assert!(screen(&app).contains("Avocado"));
+    key(&mut app, KeyCode::Tab);
+    let preview = screen(&app);
+    assert!(preview.contains("Fruit [Banana]"));
+    assert!(preview.contains("Preview text"));
+    assert!(!preview.contains("Avocado"));
+    uncached_matches(&mut app);
+
+    app.app.select_prev(app.selectables.len());
+    app.sync_focused_scroll_area();
+    assert!(!screen(&app).contains("Preview text"));
+    app.handle_enter();
+    assert!(field(&app).open);
+    uncached_matches(&mut app);
+}
+
+#[test]
 fn filtered_confirmation_uses_live_original_index_and_retains_siblings() {
     let hits = Rc::new(RefCell::new(Vec::new()));
     let output = hits.clone();
@@ -611,4 +636,35 @@ fn popover_scopes_combobox_focus_and_outside_presses() {
     assert_eq!(app.app.selected_index(), 1);
     outside(&mut app);
     assert_eq!(app.open_combobox().unwrap().label, "Outside");
+}
+
+#[test]
+fn combobox_click_cancels_the_outgoing_native_select() {
+    let mut app = retained_app()
+        .unwrap()
+        .child(
+            mikui_core::components::Select::native("Colour")
+                .option("Blue")
+                .option("Red")
+                .selected(0)
+                .on_change(|_| panic!("focus transfer committed the highlight")),
+        )
+        .child(fruit());
+    app.handle_resize((40, 24));
+    for code in [KeyCode::Enter, KeyCode::Down] {
+        assert!(app.handle_native_select_key(KeyEvent::new(code, KeyModifiers::NONE)));
+    }
+    let expanded = screen(&app);
+    assert!(expanded.contains("> Red"));
+    let row = expanded
+        .lines()
+        .position(|line| line.contains("Find fruit"))
+        .unwrap();
+    click(&mut app, row as u16);
+    assert!(field(&app).open);
+    assert!(!screen(&app).contains("Red"));
+    key(&mut app, KeyCode::BackTab);
+    assert_eq!(app.app.selected_index(), 0);
+    assert_eq!(app.selectables[0].label(), "Blue");
+    assert!(!screen(&app).contains("Red"));
 }

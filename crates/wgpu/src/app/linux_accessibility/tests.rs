@@ -1,5 +1,28 @@
-use super::super::retained_accessibility::tests::{find, fixture, heading_fixture, SIZE};
+use super::super::retained_accessibility::tests::{
+    avatar_fixture, find, fixture, heading_fixture, SIZE,
+};
 use super::*;
+
+#[test]
+fn avatar_alternatives_are_passive_labels() {
+    let mut owner = avatar_fixture();
+    let frame = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| {
+                nodes(snapshot, walk, providers, SIZE, "Title", true, None)
+            },
+        )
+        .unwrap();
+    for name in ["CN", "JD"] {
+        let leaf = frame.iter().find(|node| node.name == name).unwrap();
+        assert_eq!(leaf.role, Role::Label);
+        assert!(!leaf.live && !leaf.focusable && !leaf.focused && !leaf.press);
+    }
+}
 
 #[test]
 fn headings_remain_readable_live_text_without_button_actions() {
@@ -55,8 +78,11 @@ fn presented_nodes_match_zoomed_bounds_routes_and_window_focus() {
     assert_eq!(button.bounds, [0, 50, 160, 90]);
     assert!(button.focused && button.focusable && button.press && !button.disabled);
     assert!(disabled.disabled && !disabled.press && !disabled.focusable);
+    // The window stays active while a button inside it holds focus.
+    assert!(root.active && !root.focused);
+    assert!(frame.iter().skip(1).all(|node| !node.active));
     let inactive = project(false);
-    assert!(inactive.iter().all(|node| !node.focused));
+    assert!(inactive.iter().all(|node| !node.focused && !node.active));
     assert_eq!(button.id, inactive[3].id);
 }
 

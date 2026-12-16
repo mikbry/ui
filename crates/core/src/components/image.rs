@@ -1,4 +1,4 @@
-use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass};
+use mikui_runtime::{AppTree, ClassParseError, ImageProps, NodeId, StyleClass};
 
 // Re-exported so a caller building an `Image` (e.g. `Image::new().fit(...)`)
 // does not need a direct `mikui-runtime` dependency just to name these
@@ -20,6 +20,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 pub struct Image {
     class: String,
     source: Option<ImageSource>,
+    alt: Option<String>,
     fit: ImageFit,
     width: u32,
     height: u32,
@@ -39,6 +40,7 @@ impl Image {
         let decoded = decode_rgba8(&bytes, format)?;
         Ok(Self {
             class: String::new(),
+            alt: None,
             source: Some(ImageSource::Encoded { format, bytes }),
             fit: ImageFit::Contain,
             width: decoded.width,
@@ -53,11 +55,17 @@ impl Image {
     pub fn from_texture(handle: TextureHandle, width: u32, height: u32) -> Self {
         Self {
             class: String::new(),
+            alt: None,
             source: Some(ImageSource::Texture(handle)),
             fit: ImageFit::Contain,
             width,
             height,
         }
+    }
+
+    pub(super) fn alt(mut self, alt: String) -> Self {
+        self.alt = Some(alt);
+        self
     }
 
     pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -107,7 +115,14 @@ impl LowerToTree for Image {
             .expect("Image: lower_to_tree called more than once");
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(tree.push_image_unchecked(parent, source, self.fit, self.width, self.height, style))
+        let props = ImageProps {
+            source,
+            fit: self.fit,
+            width: self.width,
+            height: self.height,
+            alt: self.alt.take(),
+        };
+        Ok(tree.push_image_props_unchecked(parent, props, style))
     }
 }
 

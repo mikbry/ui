@@ -13,10 +13,10 @@ def check(binary, direct):
             session.expect("Open popover")
         else:
             session.expect("GitHub")
-            session.resize(80, 48, "Open popover", "[File]")
+            session.resize(80, 64, "Open popover", "[File]")
         step(session, b"\r" if direct else click(session, "Open popover"),
              "Dimensions", "100%", "More options")
-        session.resize(24, 12 if direct else 48, "100%")
+        session.resize(24, 12 if direct else 64, "100%")
         step(session, b"\r7\r", "100%7")
         step(session, b"\t ", "[x]")
         step(session, b"\t\r", "Height", "auto")
