@@ -47,7 +47,8 @@ def paged_showcase(session):
     # Slider shares a page with the split actions. Input Group spans
     # the next two pages, so its Send must remain distinct from theirs.
     send(page_down, "[ Send ][ Schedule ]", "Slider", absent=("[Project name]",))
-    send(b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    # Zoom out shares this page and takes the first focus stop.
+    send(down + b"\r" + down + b" ", "[ Send ][ Schedule ]")
     send(page_down, "Project framework", "Input Group", "https://[Project name].dev", "[ Check ]")
     send(down * 4 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
     send(down + b"\r", "[ Check ]")

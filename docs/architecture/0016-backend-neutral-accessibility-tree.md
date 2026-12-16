@@ -192,11 +192,11 @@ The original follow-up scope below is retained as historical context.
   `mikui-layout` change), which this issue does not scope. Tracked as a
   follow-up once a concrete overlay consumer (a real tooltip/menu
   component) exists to drive the design.
-- **`Image` nodes get no accessible name.** `ImageProps` (#196) has no
-  alt-text field; `access_semantics` reports `role = Image`, `name =
-  None` for every image today. Adding an `alt` field to `ImageProps` is a
-  small, independently reviewable `mikui-runtime` change — tracked as a
-  follow-up rather than bundled here.
+- **Standalone images remain unnamed.** As of #276, `ImageProps::alt`
+  supplies the accessible name of an image-backed Avatar. The role stays
+  `Image` and the node has no actions. Without an image the Avatar's
+  `StaticText` child exposes its own content. Older images without this
+  optional field keep `name = None`.
 - **`TextField`'s accessible name falls back to its placeholder**, not a
   real associated `<label>`: no label-association mechanism exists on
   `TextFieldProps` beyond the DOM-only `id`/`name` attributes `#405`

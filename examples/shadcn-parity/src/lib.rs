@@ -622,9 +622,8 @@ pub fn breadcrumbs(harness: bool) -> View {
         )
 }
 
-/// Avatar row (#582): two fallback-initials avatars (no encoded image
-/// bytes in this fixture — see `mikui_core::components::Avatar`'s own doc
-/// on why that's a complete, not reduced, shape).
+/// The pinned fixture compares two text fallbacks (#582). The shared
+/// catalogue preview also exercises an encoded image (#276).
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn avatars(harness: bool) -> View {
     View::new()

@@ -15,6 +15,7 @@ pub(super) fn update(
             AccessRole::Window => Role::Window,
             AccessRole::StaticText => Role::Label,
             AccessRole::Heading(_) => Role::Heading,
+            AccessRole::Image => Role::Image,
             AccessRole::Button => Role::Button,
             AccessRole::ProgressBar => Role::ProgressIndicator,
             AccessRole::Generic | AccessRole::ScrollView | AccessRole::Group => Role::Group,

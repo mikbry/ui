@@ -154,6 +154,11 @@ static GROUPS: &[Group] = &[
                 label: "Typography",
                 preview: Preview::Recipe(showcase_common::typography::preview),
             },
+            Entry {
+                id: "avatar",
+                label: "Avatar",
+                preview: Preview::Recipe(showcase_common::avatar::recipe),
+            },
         ],
     },
     Group {
@@ -642,6 +647,65 @@ mod tests {
         assert!(core.borrow().tree().get(editor).is_none());
         assert_ne!(app.focused_node(), Some(editor));
         assert!(!app.hit_test_entries().iter().any(|hit| hit.node == editor));
+    }
+
+    #[test]
+    fn avatar_preview_paints_one_image_and_one_passive_fallback() {
+        use mikui_wgpu::Primitive;
+
+        check_scrolled_selection("table", "avatar");
+        let (core, mut catalogue) = Catalogue::build(|_| {}).unwrap();
+        let mut app = crate::desktop::renderer(core).unwrap();
+        catalogue.select(&mut app, find("avatar").unwrap()).unwrap();
+        for (width, height) in [(320, 480), (900, 240)] {
+            app.set_surface_size(width, height, 1.0);
+            assert!(app.update_frame());
+            let mut images = 0;
+            let mut initials = 0;
+            for primitive in &app.scene().primitives {
+                let rect = match primitive {
+                    Primitive::Image(image) => {
+                        images += 1;
+                        image.rect
+                    }
+                    Primitive::Text(text) if text.content == "CN" || text.content == "JD" => {
+                        assert_eq!(text.content, "JD");
+                        initials += 1;
+                        text.rect
+                    }
+                    _ => continue,
+                };
+                assert!(rect.size.width > 0.0 && rect.size.height > 0.0);
+                assert!(
+                    rect.origin.x >= 0.0 && rect.width_end() <= width as f32,
+                    "{rect:?}"
+                );
+                assert!(
+                    rect.origin.y >= 0.0 && rect.height_end() <= height as f32,
+                    "{rect:?}"
+                );
+            }
+            assert_eq!((images, initials), (1, 1));
+            let nodes: Vec<_> = app
+                .core()
+                .unwrap()
+                .borrow()
+                .tree()
+                .nodes()
+                .filter(|node| {
+                    matches!(
+                        mikui_runtime::access_semantics(node).name.as_deref(),
+                        Some("CN" | "JD")
+                    )
+                })
+                .map(|node| node.id)
+                .collect();
+            assert_eq!(nodes.len(), 2);
+            for id in nodes {
+                assert!(!app.hit_test_entries().iter().any(|hit| hit.node == id));
+                assert!(!app.focus_node(id));
+            }
+        }
     }
 
     #[test]

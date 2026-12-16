@@ -1,5 +1,28 @@
-use super::super::retained_accessibility::tests::{find, fixture, heading_fixture, SIZE};
+use super::super::retained_accessibility::tests::{
+    avatar_fixture, find, fixture, heading_fixture, SIZE,
+};
 use super::*;
+
+#[test]
+fn avatar_alternatives_are_passive_labels() {
+    let mut owner = avatar_fixture();
+    let frame = owner
+        .turn(
+            SIZE,
+            || {},
+            |_| {},
+            |_| true,
+            |snapshot, walk, _, providers| {
+                nodes(snapshot, walk, providers, SIZE, "Title", true, None)
+            },
+        )
+        .unwrap();
+    for name in ["CN", "JD"] {
+        let leaf = frame.iter().find(|node| node.name == name).unwrap();
+        assert_eq!(leaf.role, Role::Label);
+        assert!(!leaf.live && !leaf.focusable && !leaf.focused && !leaf.press);
+    }
+}
 
 #[test]
 fn headings_remain_readable_live_text_without_button_actions() {

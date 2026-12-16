@@ -480,6 +480,51 @@ fn destruction_during_present_cannot_reopen_ingress() {
     assert_eq!(calls.get(), 0);
 }
 
+pub(in crate::app) fn avatar_fixture() -> Owner {
+    use mikui_core::components::{Avatar, Image};
+    use mikui_runtime::TextureHandle;
+
+    let core = Mikui::new()
+        .child(Avatar::new("CN").image(Image::from_texture(TextureHandle(1), 32, 32)))
+        .child(Avatar::new("JD"))
+        .child(Image::from_texture(TextureHandle(2), 32, 32));
+    Owner::new(WgpuApp::with_app_tree(
+        core,
+        WgpuRendererRegistry::with_defaults(),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn avatars_publish_a_single_named_leaf_each_without_actions() {
+    use mikui_runtime::AccessRole;
+
+    let mut owner = avatar_fixture();
+    let snapshot = frame(&mut owner);
+    // The standalone image remains outside the retained projection.
+    assert_eq!(
+        snapshot
+            .iter()
+            .filter(|n| n.role == AccessRole::Image)
+            .count(),
+        1
+    );
+    for (name, role) in [("CN", AccessRole::Image), ("JD", AccessRole::StaticText)] {
+        let mut matches = snapshot
+            .iter()
+            .filter(|node| node.name.as_deref() == Some(name));
+        let leaf = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        assert_eq!(leaf.role, role);
+        assert!(leaf.children.is_empty());
+        assert!(!leaf.focusable);
+        assert!(leaf.actions.is_empty());
+        let bounds = leaf.bounds.unwrap();
+        assert!(bounds.size.width > 0.0 && bounds.size.height > 0.0);
+    }
+    assert!(generation(&owner).is_empty());
+}
+
 #[test]
 fn progress_is_a_visible_leaf_with_no_admissions_across_presentations() {
     use mikui_core::components::{Progress, View};

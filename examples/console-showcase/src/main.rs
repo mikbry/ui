@@ -2,8 +2,8 @@ mod combobox;
 mod data_table;
 mod input_group;
 mod item;
-mod kbd;
 mod navigation_menu;
+mod passive;
 mod resizable;
 mod sidebar;
 mod toast;
@@ -25,9 +25,10 @@ fn data_display() -> Card {
         .class("p-6")
         .child(Text::new("Data display").variant(TextVariant::Heading2))
         .child(launcher("Data Table", data_table::preview))
-        .child(launcher("Kbd", kbd::preview))
+        .child(launcher("Kbd", || passive::KBD.preview()))
         .child(launcher("Item", item::preview))
         .child(launcher("Typography", typography::preview))
+        .child(launcher("Avatar", || passive::AVATAR.preview()))
 }
 
 fn main() -> std::io::Result<()> {
@@ -54,7 +55,8 @@ fn main() -> std::io::Result<()> {
             }
             "--input-group" => return input_group::run(),
             "--item" => return item::run(),
-            "--kbd" => return kbd::run(),
+            "--avatar" => return passive::AVATAR.run(),
+            "--kbd" => return passive::KBD.run(),
             "--navigation-menu" => return navigation_menu::run(),
             "--resizable" => return resizable::run().map_err(std::io::Error::other),
             "--sidebar" => return sidebar::run(args.iter().any(|arg| arg == "--right")),

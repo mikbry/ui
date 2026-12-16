@@ -5,16 +5,11 @@ use super::{Component, Image, LowerToTree, LoweringRegistry, Text, View};
 /// Cross-platform `Avatar` (#582) — an image with a fallback (initials),
 /// shadcn's `avatar.tsx` shape.
 ///
-/// Unlike [`super::Badge`]/[`super::Alert`], this is pure composition over
-/// [`View`]/[`Text`]/[`Image`] — no `NodeKind::Custom` type, no
-/// `mikui-core::headless` module, and no backend wiring needed at all: an
-/// `Avatar` is just a themed wrapper around primitives every backend
-/// already renders, the same way [`super::Card`]'s own chrome composes
-/// existing primitives rather than inventing a leaf type. There is no
-/// "image failed to load" runtime state to track: [`Image::from_encoded`]
-/// decodes synchronously at construction time, so the caller already
-/// knows whether it has a usable image before building the `Avatar` at
-/// all — passing `None`/skipping [`Avatar::image`] *is* the fallback path.
+/// The wrapper has exactly one visual child. With an image, the fallback
+/// becomes its accessible name and its text representation on Console.
+/// Without an image, the fallback is ordinary visible text. Decoding via
+/// [`Image::from_encoded`] is synchronous, so omit [`Avatar::image`] on
+/// decode failure.
 pub struct Avatar {
     fallback: String,
     image: Option<Image>,
@@ -53,9 +48,10 @@ impl LowerToTree for Avatar {
     ) -> Result<NodeId, ClassParseError> {
         let class = std::mem::take(&mut self.class);
         let mut wrapper = View::new().class(format!("avatar {class}"));
+        let fallback = std::mem::take(&mut self.fallback);
         wrapper = match self.image.take() {
-            Some(image) => wrapper.child(image),
-            None => wrapper.child(Text::new(self.fallback.clone()).class("avatar-fallback")),
+            Some(image) => wrapper.child(image.alt(fallback)),
+            None => wrapper.child(Text::new(fallback).class("avatar-fallback")),
         };
         wrapper.lower_to_tree(tree, parent, registry)
     }
@@ -65,7 +61,15 @@ impl LowerToTree for Avatar {
 mod tests {
     use super::*;
     use crate::components::Mikui;
-    use mikui_runtime::NodeKind;
+    use mikui_runtime::{access_semantics, snapshot::TreeSnapshot, AccessRole, NodeKind};
+
+    fn assert_passive(node: &mikui_runtime::Node, role: AccessRole) {
+        let semantics = access_semantics(node);
+        assert_eq!(semantics.role, role);
+        assert_eq!(semantics.name.as_deref(), Some("JD"));
+        assert!(!semantics.focusable);
+        assert!(semantics.actions.is_empty());
+    }
 
     #[test]
     fn avatar_without_an_image_renders_the_fallback_initials() {
@@ -82,6 +86,8 @@ mod tests {
             panic!("expected a Text fallback node")
         };
         assert_eq!(text.content, "JD");
+        assert_eq!(fallback.class.raw(), "avatar-fallback");
+        assert_passive(fallback, AccessRole::StaticText);
     }
 
     #[test]
@@ -102,6 +108,31 @@ mod tests {
         assert_eq!(wrapper.children.len(), 1);
         let child = app.tree().get(wrapper.children[0]).unwrap();
         assert!(matches!(child.kind, NodeKind::Image(_)));
+        assert_passive(child, AccessRole::Image);
+        let encoded = serde_json::to_string(child).unwrap();
+        assert_eq!(
+            serde_json::from_str::<mikui_runtime::Node>(&encoded).unwrap(),
+            *child
+        );
+        assert!(TreeSnapshot::of(app.tree())
+            .to_json()
+            .contains(r#""alt":"JD""#));
+    }
+
+    #[test]
+    fn standalone_images_keep_the_legacy_shape_and_no_name() {
+        let app = Mikui::new().child(Image::from_texture(mikui_runtime::TextureHandle(7), 12, 16));
+        let image = app
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, NodeKind::Image(_)))
+            .unwrap();
+        let json = serde_json::to_string(image).unwrap();
+        assert!(!json.contains(r#""alt""#));
+        assert!(!TreeSnapshot::of(app.tree()).to_json().contains(r#""alt""#));
+        let legacy: mikui_runtime::Node = serde_json::from_str(&json).unwrap();
+        assert_eq!(legacy, *image);
+        assert_eq!(access_semantics(&legacy).name, None);
     }
 
     #[test]

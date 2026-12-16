@@ -29,6 +29,16 @@ npx serve .
 
 Then open http://localhost:8000 in your browser.
 
+## Avatar
+
+Choose **Components → Avatar**. The checkerboard image has the accessible
+name **CN** and the second Avatar displays **JD**. After building, run
+the Chrome check at 360 and 1024 pixels from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --avatar
+```
+
 ## Slider
 
 Choose **Components → Slider** or open `/#slider-preview` and press Tab to focus the enabled range.

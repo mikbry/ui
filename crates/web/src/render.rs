@@ -1513,12 +1513,20 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
+    // Passive Avatar content should not gain programmatic focus via tabindex=-1.
+    let passive_avatar = match &node.kind {
+        NodeKind::View(_) => class_has_token(node.class.raw(), "avatar"),
+        NodeKind::Text(_) => node.class.raw() == "avatar-fallback",
+        NodeKind::Image(image) => image.alt.is_some(),
+        _ => false,
+    };
     let pairs: Vec<(&str, String)> = aria
         .attribute_pairs_for_role(semantics.role)
         .into_iter()
         // tabindex=-1 would still allow programmatic focus on a status SVG.
         .filter(|(name, _)| {
-            *name != "tabindex" || semantics.role != mikui_runtime::AccessRole::Status
+            *name != "tabindex"
+                || (!passive_avatar && semantics.role != mikui_runtime::AccessRole::Status)
         })
         .filter(|(name, _)| *name != "aria-label" || !is_text_field)
         .collect();
@@ -6960,6 +6968,9 @@ fn render_image(
     match &img.source {
         ImageSource::Encoded { format, bytes } => {
             let el = document.create_element("img")?;
+            if let Some(alt) = &img.alt {
+                el.set_attribute("alt", alt)?;
+            }
             let class = if node.class.raw().is_empty() {
                 format!("image {fit_class}")
             } else {

@@ -75,8 +75,8 @@
 //!
 //! ## Known gaps (Phase 1, mirrors [`mikui_wgpu::EmbeddedRenderer`]'s own)
 //!
-//! No `Primitive::Backdrop` blur and no `Primitive::Image` lane yet (both
-//! are native-`Renderer`-only today, tracked by #250). Tab-focus
+//! The embedded renderer draws images (#321). This canvas does not supply
+//! a host backdrop snapshot for blur (#250). Tab-focus
 //! traversal (#391) scrolls a newly-focused node that sits scrolled out
 //! of view inside a `ScrollArea` back into view (#416), porting the
 //! native `WgpuApp::scroll_into_view`/`ancestor_scroll_areas` pair onto
