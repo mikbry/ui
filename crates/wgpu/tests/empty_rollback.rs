@@ -241,6 +241,20 @@ fn unused_tabs_handler_survives_commit_and_rollback() {
 }
 
 #[test]
+fn field_group_retires_unused_handlers_after_the_tree_borrow() {
+    use mikui_core::components::{Field, FieldGroup, Select};
+
+    check_unused(|capture| {
+        FieldGroup::new().child(Field::new(
+            "Language",
+            Select::new().on_change(move |_| {
+                let _keep = &capture;
+            }),
+        ))
+    });
+}
+
+#[test]
 fn controls_without_actionable_items_retire_their_handlers() {
     use mikui_core::components::{
         Breadcrumb, Command, ContextMenu, MenuList, Menubar, Pagination, RadioGroup,

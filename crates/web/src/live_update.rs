@@ -9,7 +9,7 @@
 
 use crate::render::{NativeCheckbox, NativeTextField};
 use crate::toast::{ToastViewport, WebToastStack, WebToastViewport};
-use mikui_runtime::{diff_keyed, AppTree, DiffOp, NodeId, NodeKind};
+use mikui_runtime::{diff_keyed, AppTree, DiffOp, FieldSlot, NodeId, NodeKind};
 use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -654,6 +654,7 @@ impl DomMount {
 
     /// Change the value, placeholder and disabled state of a mounted leaf TextField.
     ///
+    /// An enclosing disabled Field or FieldSet keeps the input disabled.
     /// Newlines are removed from the value. Value changes keep the native
     /// selection offsets clamped to the replacement text, preserving direction
     /// for noncollapsed selections.
@@ -696,6 +697,7 @@ impl DomMount {
         };
         let value_changed = props.value != value;
         let placeholder_changed = props.placeholder != placeholder;
+        let disabled = disabled || tree.inherits_disabled(id);
         let disabled_changed = props.disabled != disabled;
         if !value_changed && !placeholder_changed && !disabled_changed {
             return Ok(false);
@@ -850,6 +852,7 @@ impl DomMount {
     /// Checkbox and ToastViewport are treated as potential projections.
     /// Original bindings validate even for equal state.
     ///
+    /// An enclosing disabled Field or FieldSet keeps the input disabled.
     /// Host updates preserve the native input and label association and do not
     /// dispatch change callbacks. Disabling a focused input follows native
     /// focus behavior. Runtime revisions commit after successful DOM writes.
@@ -875,6 +878,14 @@ impl DomMount {
         {
             return Err(DomUpdateError::UnsupportedCheckboxProps);
         }
+        let mut effective;
+        let props = if tree.inherits_disabled(id) && props["disabled"] == false {
+            effective = props.clone();
+            effective["disabled"] = true.into();
+            &effective
+        } else {
+            props
+        };
         if props == old {
             return Ok(false);
         }
@@ -1009,7 +1020,7 @@ impl DomMount {
         let mut rendered = None;
         let mut new_targets = DomTargets::default();
         let (result, retired) = tree.edit_nodes(|draft| {
-            let id = copy_insertion(&source, source_id, draft, parent);
+            let id = copy_insertion(&source, source_id, draft, parent, None);
             if let Some(before) = before {
                 let mut order = draft.get(parent).unwrap().children.clone();
                 order.pop();
@@ -1118,6 +1129,12 @@ impl DomMount {
             .collect();
         let element = self.dom.targets.borrow().nodes[&child].clone();
         let parent_element = self.dom.targets.borrow().nodes[&parent].clone();
+        // Controls keep association lists such as aria-describedby by element
+        // id. Capture the retiring ids and the nearest Field before removal.
+        let retiring = element_ids(&element)?;
+        let field = parent_element
+            .closest("[data-slot=field]")
+            .map_err(DomUpdateError::Dom)?;
         let field_events = crate::render::TextFieldEventGuard::new(&self.owner);
         parent_element
             .remove_child(&element)
@@ -1135,7 +1152,134 @@ impl DomMount {
         drop(tree);
         crate::render::dispose_windowed_collections(&element);
         drop(keep_actions);
+        // The tree and bindings are settled. Drop references to ids that left
+        // the document while keeping help and other surviving references.
+        if let Some(field) = field {
+            drop_retired_references(&field, &retiring)?;
+        }
         Ok(())
+    }
+
+    /// Replace a mounted Field's validation messages in place, or clear them
+    /// with an empty list. Returns `false` when nothing changed.
+    ///
+    /// The tree changes through [`mikui_core::components::field::set_field_errors`],
+    /// the path native and Console apps call on their own tree. This adds the
+    /// DOM projection: the alert and message elements, the label colour, and
+    /// `aria-invalid`, `data-invalid` and `aria-describedby` on the control,
+    /// which keeps its element, focus, selection and listeners. Ids that
+    /// callers or other components added to `aria-describedby` are kept.
+    ///
+    /// Supports a Field whose ancestors are ordinary Views and whose control
+    /// is a TextField, Checkbox, Textarea, Select or RadioGroup. Bindings are
+    /// checked before any write. Release any `tree()` guard before calling.
+    pub fn set_field_errors(
+        &self,
+        field: NodeId,
+        errors: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Result<bool, DomUpdateError> {
+        use mikui_core::components::field::{field_part, set_field_errors};
+        let mut tree = self
+            .owner
+            .try_borrow_mut()
+            .map_err(|_| DomUpdateError::Busy)?;
+        let content = match tree.field_slot(field) {
+            Some(FieldSlot::Field { .. }) => field_part(&tree, field, FieldSlot::Content),
+            _ => None,
+        }
+        .ok_or(DomUpdateError::UnsupportedScope(field))?;
+        let error = field_part(&tree, field, FieldSlot::Error);
+        self.dom.check_field_path(&tree, content, error)?;
+        let (field_element, content_element, error_element) = {
+            let targets = self.dom.targets.borrow();
+            let get = |id: NodeId| {
+                targets
+                    .nodes
+                    .get(&id)
+                    .cloned()
+                    .ok_or(DomUpdateError::StaleBinding(id))
+            };
+            (get(field)?, get(content)?, error.map(get).transpose()?)
+        };
+
+        // Everything fallible happens inside the staged edit: rendering, the
+        // DOM writes (with an undo log) and the attribute sync. A failure
+        // restores the DOM and discards the draft, so the tree and the target
+        // bindings never run ahead of the document and an identical retry
+        // starts from the original state.
+        let (result, retired) = tree.edit_nodes(|draft| {
+            let Some(update) = set_field_errors(draft, field, errors)
+                .map_err(|_| DomUpdateError::UnsupportedScope(field))?
+            else {
+                return Ok(None);
+            };
+            let mut rendered = Vec::new();
+            let mut new_targets = DomTargets::default();
+            for root in &update.attached {
+                let (element, targets) = capture_targets(&self.owner, true, || {
+                    crate::render::render_ordinary_child(
+                        draft,
+                        *root,
+                        &self.dom.document,
+                        &self.owner,
+                    )
+                });
+                rendered.push(element.map_err(DomUpdateError::Dom)?);
+                new_targets.nodes.extend(targets.nodes);
+                new_targets.text.extend(targets.text);
+                new_targets.buttons.extend(targets.buttons);
+                new_targets.text_fields.extend(targets.text_fields);
+            }
+            let parent = match update.attached_to {
+                Some(parent) if parent == content => Some(&content_element),
+                Some(_) => error_element.as_ref(),
+                None => None,
+            };
+            let mut writes = FieldWrites::default();
+            let targets = self.dom.targets.borrow();
+            match write_field_update(
+                &targets,
+                draft,
+                &update,
+                &field_element,
+                parent,
+                &rendered,
+                &mut writes,
+            ) {
+                Ok(removed) => Ok(Some((update, new_targets, removed))),
+                Err(error) => {
+                    writes.undo();
+                    Err(error)
+                }
+            }
+        });
+        let (update, new_targets, removed) = match result {
+            Ok(Some(done)) => done,
+            other => {
+                drop(tree);
+                drop(retired);
+                return other.map(|_| false);
+            }
+        };
+        {
+            let mut targets = self.dom.targets.borrow_mut();
+            for id in &update.removed {
+                targets.nodes.remove(id);
+                targets.text.remove(id);
+                targets.buttons.remove(id);
+                targets.text_fields.remove(id);
+            }
+            targets.nodes.extend(new_targets.nodes);
+            targets.text.extend(new_targets.text);
+            targets.buttons.extend(new_targets.buttons);
+            targets.text_fields.extend(new_targets.text_fields);
+        }
+        drop(tree);
+        drop(retired);
+        for element in &removed {
+            crate::render::dispose_windowed_collections(element);
+        }
+        Ok(true)
     }
 
     /// Identify the supported same-parent level after checking the entire
@@ -1454,6 +1598,69 @@ impl DomBindings {
         Ok((input.clone(), Rc::clone(native)))
     }
 
+    /// Bindings from a Field's Content to the root. Unlike the generic scope
+    /// rules, the Field's own control types may sit beside the messages: none
+    /// of them manages a following sibling.
+    fn check_field_path(
+        &self,
+        tree: &AppTree,
+        content: NodeId,
+        error: Option<NodeId>,
+    ) -> Result<(), DomUpdateError> {
+        self.check_surface(tree.root())?;
+        let targets = self.targets.borrow();
+        let mut current = content;
+        loop {
+            let node = tree
+                .get(current)
+                .ok_or(DomUpdateError::MissingNode(current))?;
+            let ordinary = matches!(
+                &node.kind,
+                NodeKind::Root
+                    | NodeKind::View(mikui_runtime::ViewProps {
+                        aspect_ratio: None,
+                        ..
+                    })
+            );
+            let controls_only = node.children.iter().all(|child| {
+                !matches!(
+                    tree.get(*child).map(|node| &node.kind),
+                    Some(NodeKind::Custom { type_name, .. })
+                        if !matches!(
+                            type_name.as_str(),
+                            "checkbox" | "radio_group" | "select" | "textarea"
+                        ) && type_name != ToastViewport::TYPE_NAME
+                )
+            });
+            if !ordinary || !controls_only {
+                return Err(DomUpdateError::UnsupportedScope(current));
+            }
+            let element = targets
+                .nodes
+                .get(&current)
+                .ok_or(DomUpdateError::StaleBinding(current))?;
+            self.check_child_bindings(tree, current, element)?;
+            let Some(parent) = node.parent else {
+                if current != tree.root() || *element != self.wrapper {
+                    return Err(DomUpdateError::StaleBinding(current));
+                }
+                break;
+            };
+            if element.parent_element().as_ref() != targets.nodes.get(&parent) {
+                return Err(DomUpdateError::StaleBinding(current));
+            }
+            current = parent;
+        }
+        if let Some(error) = error {
+            let element = targets
+                .nodes
+                .get(&error)
+                .ok_or(DomUpdateError::StaleBinding(error))?;
+            self.check_child_bindings(tree, error, element)?;
+        }
+        Ok(())
+    }
+
     fn check_native_control_path(&self, tree: &AppTree, id: NodeId) -> Result<(), DomUpdateError> {
         self.check_surface(tree.root())?;
         check_native_control_ancestry(tree, id)?;
@@ -1506,6 +1713,157 @@ impl DomBindings {
     }
 }
 
+/// DOM writes made for one Field update. Undone in reverse order if a later
+/// write fails, so the document matches the discarded tree draft again.
+#[derive(Default)]
+struct FieldWrites {
+    removed: Vec<(Element, Option<Node>, Option<Node>)>,
+    appended: Vec<Element>,
+    attributes: Vec<(Element, &'static str, Option<String>)>,
+}
+
+impl FieldWrites {
+    fn detach(&mut self, element: &Element) {
+        self.removed.push((
+            element.clone(),
+            element.parent_node(),
+            element.next_sibling(),
+        ));
+        element.remove();
+    }
+
+    fn remember(&mut self, element: &Element, name: &'static str) {
+        self.attributes
+            .push((element.clone(), name, element.get_attribute(name)));
+    }
+
+    fn undo(self) {
+        for (element, name, value) in self.attributes.into_iter().rev() {
+            let _ = match value {
+                Some(value) => element.set_attribute(name, &value),
+                None => element.remove_attribute(name),
+            };
+        }
+        for element in self.appended.iter().rev() {
+            element.remove();
+        }
+        for (element, parent, next) in self.removed.into_iter().rev() {
+            if let Some(parent) = parent {
+                let _ = parent.insert_before(&element, next.as_ref());
+            }
+        }
+    }
+}
+
+/// Apply one Field validation update to the document: retire old message
+/// elements, attach the new ones, then rewrite the control relations and the
+/// label colour. Returns the retired elements. Every write is logged.
+fn write_field_update(
+    targets: &DomTargets,
+    tree: &AppTree,
+    update: &mikui_core::components::field::FieldValidationUpdate,
+    field: &Element,
+    parent: Option<&Element>,
+    rendered: &[Element],
+    writes: &mut FieldWrites,
+) -> Result<Vec<Element>, DomUpdateError> {
+    let removed: Vec<Element> = update
+        .removed_roots
+        .iter()
+        .filter_map(|id| targets.nodes.get(id).cloned())
+        .collect();
+    for element in &removed {
+        writes.detach(element);
+    }
+    if let Some(parent) = parent {
+        for element in rendered {
+            parent.append_child(element).map_err(DomUpdateError::Dom)?;
+            writes.appended.push(element.clone());
+        }
+    }
+    let control = field
+        .query_selector("[data-slot=field-control]")
+        .map_err(DomUpdateError::Dom)?;
+    let label = field
+        .query_selector("[data-slot=field-label]")
+        .map_err(DomUpdateError::Dom)?;
+    writes.remember(field, "data-invalid");
+    if let Some(control) = &control {
+        writes.remember(control, "aria-invalid");
+        writes.remember(control, "aria-describedby");
+    }
+    if let Some(label) = &label {
+        writes.remember(label, "class");
+    }
+    crate::render::sync_field_messages(field, update.invalid).map_err(DomUpdateError::Dom)?;
+    if let Some(label) = label {
+        let class = tree
+            .get(update.label)
+            .map(|node| node.class.raw().to_owned())
+            .unwrap_or_default();
+        write_attributes(
+            &label,
+            &[("class", crate::render::plain_class_attribute(&class))],
+        )?;
+    }
+    Ok(removed)
+}
+
+/// Non-empty ids on an element and its descendants.
+fn element_ids(element: &Element) -> Result<Vec<String>, DomUpdateError> {
+    let mut ids = Vec::new();
+    if !element.id().is_empty() {
+        ids.push(element.id());
+    }
+    let tagged = element
+        .query_selector_all("[id]")
+        .map_err(DomUpdateError::Dom)?;
+    for at in 0..tagged.length() {
+        if let Some(node) = tagged.get(at) {
+            if let Ok(tagged) = node.dyn_into::<Element>() {
+                ids.push(tagged.id());
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Remove retired ids from every `aria-describedby` inside `scope`. Surviving
+/// ids keep their order. A list that becomes empty drops the attribute.
+fn drop_retired_references(scope: &Element, retired: &[String]) -> Result<(), DomUpdateError> {
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let referrers = scope
+        .query_selector_all("[aria-describedby]")
+        .map_err(DomUpdateError::Dom)?;
+    for at in 0..referrers.length() {
+        let Some(Ok(referrer)) = referrers.get(at).map(|node| node.dyn_into::<Element>()) else {
+            continue;
+        };
+        let current = referrer
+            .get_attribute("aria-describedby")
+            .unwrap_or_default();
+        let kept: Vec<_> = current
+            .split_whitespace()
+            .filter(|token| !retired.iter().any(|id| id == token))
+            .collect();
+        if kept.len() == current.split_whitespace().count() {
+            continue;
+        }
+        if kept.is_empty() {
+            referrer
+                .remove_attribute("aria-describedby")
+                .map_err(DomUpdateError::Dom)?;
+        } else {
+            referrer
+                .set_attribute("aria-describedby", &kept.join(" "))
+                .map_err(DomUpdateError::Dom)?;
+        }
+    }
+    Ok(())
+}
+
 fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
     let mut pending = vec![(root, 1)];
     let mut count = 0;
@@ -1531,13 +1889,45 @@ fn check_insertion(tree: &AppTree, root: NodeId) -> Result<(), DomUpdateError> {
 
 // Copy a validated builder result into staged live allocation slots. Actions
 // keep the exact local callback object but receive this owner's ActionIds.
-fn copy_insertion(source: &AppTree, id: NodeId, target: &mut AppTree, parent: NodeId) -> NodeId {
+fn copy_insertion(
+    source: &AppTree,
+    id: NodeId,
+    target: &mut AppTree,
+    parent: NodeId,
+    mut automatic_field: Option<NodeId>,
+) -> NodeId {
     let node = source.get(id).expect("validated insertion");
     let new_id = target.push_view_unchecked(parent, node.class.clone());
+    // Local direction lives in the arena, not in the cloned node. Copy it
+    // while the slot is still a View, so inserted scopes keep their override.
+    if let Some(direction) = source.local_direction(id) {
+        target.set_direction(new_id, Some(direction));
+    }
     let mut copied = node.clone();
     copied.id = new_id;
     copied.parent = Some(parent);
     copied.children.clear();
+    // The staging tree starts at slot zero for every insertion. Rebind
+    // generated label/control pairs to the destination allocation.
+    if let Some(part) = source.field_slot(id) {
+        target.set_field_slot(new_id, part);
+        if let FieldSlot::Field { automatic_id, .. } = part {
+            automatic_field = automatic_id.then_some(new_id);
+        }
+        if let Some(field) = automatic_field {
+            use mikui_core::components::field::field_id;
+            match (&mut copied.kind, part) {
+                (NodeKind::Text(label), FieldSlot::Label) => label.for_id = Some(field_id(field)),
+                (NodeKind::TextField(input), FieldSlot::Control) => {
+                    input.id = Some(field_id(field))
+                }
+                _ => {}
+            }
+        }
+    }
+    if let NodeKind::TextField(input) = &mut copied.kind {
+        input.disabled |= target.inherits_disabled(new_id);
+    }
     if let NodeKind::Button(props) = &mut copied.kind {
         props.on_press = props.on_press.map(|id| {
             target.actions_mut().register_local_action(
@@ -1551,7 +1941,7 @@ fn copy_insertion(source: &AppTree, id: NodeId, target: &mut AppTree, parent: No
     }
     *target.get_mut(new_id).expect("fresh insertion") = copied;
     for child in &node.children {
-        copy_insertion(source, *child, target, new_id);
+        copy_insertion(source, *child, target, new_id, automatic_field);
     }
     new_id
 }

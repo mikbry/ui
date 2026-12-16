@@ -367,6 +367,7 @@ Experience Mik/ui across different platforms and languages:
 ```bash
 cargo run -p components -- button
 cargo run -p components -- button-group
+cargo run -p components -- field
 cargo run -p components -- toggle
 cargo run -p components -- toggle-group
 cargo run -p components -- context-menu
@@ -401,6 +402,12 @@ For **Actions → Context Menu**, right-click **Document** or focus it and
 press Shift+F10. Use the arrow keys to skip disabled commands.
 [Layout → Direction](examples/shadcn-parity/README.md#direction) compares
 LTR and RTL orders with a nested LTR invoice and focusable actions.
+
+Choose **Inputs → Field** for the [Profile recipe](examples/shadcn-parity/README.md#field-recipe).
+The same controls appear under **Components → Field** in the browser and in
+the Console showcase's **Field** card. Edit the multiline bio, choose a
+language, change visibility and toggle the weekly digest.
+
 
 The [Popover example](docs/popover.md) includes an editable width, a checkbox,
 and a nested height panel in the native, DOM, and Console catalogues.
@@ -469,6 +476,7 @@ cargo run -p console-showcase --bin console-showcase -- --conversation
 cargo run -p console-showcase --bin console-showcase -- --chart
 cargo run -p console-showcase --bin console-showcase -- --kbd
 cargo run -p console-showcase --bin console-showcase -- --item
+cargo run -p console-showcase --bin console-showcase -- --field
 cargo run -p console-showcase --bin console-showcase -- --hover-card
 cargo run -p console-showcase --bin console-showcase -- --native-select
 cargo run -p console-showcase --bin console-showcase -- --typography
@@ -482,7 +490,7 @@ cargo run -p console-showcase --bin console-showcase -- --direction
 
 **Web Showcase** - WebAssembly in browser
 
-The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item, Toggle, Toggle Group,
+The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item, [Field](examples/web-showcase/README.md#field), Toggle, Toggle Group,
 Native Select, [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group, Context Menu and
 Typography under **Components**.
 

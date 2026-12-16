@@ -122,10 +122,11 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | attachment, bubble, marker, message | [Conversation display](../../crates/core/src/components/conversation.rs) (#276) | Yes | Yes | Partial | Yes |
 | chart | [Chart](#chart) with grouped and signed bars, lines and area | Partial | Partial | Partial | Partial |
 | direction | [DirectionProvider](#direction) and scoped View | Yes | Yes | Partial | Yes |
-| field, form, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
+| form, message-scroller | No dedicated shared catalogue implementation found | None | None | None | None |
 | native-select (updated after the snapshot) | [Native Select](#native-select) via `Select::native` | Yes | Yes | Partial | Yes |
 | kbd | [Kbd and KbdGroup](#kbd-recipe) display static keyboard labels | Yes | Yes | Partial | Yes |
 | item | [Item and ItemGroup](#item-recipe) with shared Button actions and Separator | Yes | Yes | Unverified | Yes |
+| field | [Profile](#field-recipe) uses `Field`, `FieldSet` and `FieldGroup` with five control types | Yes | Yes | None | Yes |
 | Data Table (recipe, updated after the snapshot) | [Payments](#data-table-recipe) combines `Table`, `Checkbox`, `TextField` and `Pagination` | Yes | Yes | Partial | Yes |
 | Date Picker (recipe) | No integrated date selection/calendar composition | None | None | None | None |
 | Typography (docs, updated after the snapshot) | [Typography](#typography-recipes) combines `Text`, rich inline runs and `Table` | Yes | Yes | Partial | Yes |
@@ -571,6 +572,60 @@ cargo build --locked -p console-showcase
 python3 crates/console/tests/item_pty.py target/debug/console-showcase
 node examples/dialog-dom/check.mjs --item
 ```
+
+### Field recipe
+
+The [pinned Field source](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/field.tsx)
+defines a set with a legend, a group and individual fields. The
+[shared builders](../../crates/core/src/components/field.rs) compose these
+from ordinary views, labels, text, separators and controls. As in the
+[pinned demo](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/examples/field-demo.tsx),
+each Field wraps a control. Use `TextField`, `Textarea`, `Select`, `RadioGroup`
+or `Checkbox`. The control keeps its own state and callbacks. An explicit
+control ID is preserved. Generated IDs are deterministic within a tree.
+The DOM assigns unique IDs to generated pairs across independent mounts.
+A disabled Field or FieldSet keeps its controls disabled through live state
+updates. Distinct nonblank errors appear in order and mark
+the control invalid. The application supplies the validation messages.
+
+The [Profile example](../showcase-common/src/field.rs) stacks the Display
+name label below 448 logical pixels of available width (28rem in the
+browser). Email uses vertical layout and Weekly digest uses horizontal
+layout. Focus skips the disabled Plan. After Email, focus moves through
+Bio, Language, Visibility and Weekly digest.
+
+- **Native** — Choose **Inputs → Field** or run `cargo run -p components -- field`.
+  Add `--no-default-features` before `--` for bitmap. Tab between controls.
+  Press Enter to open Language, Down to highlight French and Enter to commit.
+  Right changes Visibility and Space toggles Weekly digest.
+- **DOM** — Choose **Components → Field** or open `#field-preview`. Native
+  labels target inputs, the textarea and the select. Visibility names the
+  radio group through `aria-labelledby`. Each option keeps its own label.
+  Help and errors use `aria-describedby`. The [Chrome check](../web-showcase/check-field.mjs)
+  covers names, descriptions, label activation and keyboard interaction.
+  It also checks that long help and validation messages wrap inside a
+  standalone responsive Field in fixed-width, fit-content, inline-flex and
+  inline-grid hosts, including unbroken text.
+- **Console** — Open the Field card or run
+  `cargo run -p console-showcase --bin console-showcase -- --field`.
+  Use Page Up and Page Down on short terminals. Up and Down move between
+  controls. Enter edits Bio, Enter inserts a newline, and Escape ends editing.
+  Left and Right cycle choices. Space toggles Weekly digest. Console stacks
+  the rows and wraps supporting text for every orientation. A label and
+  control move to the next page together if the pair fits on a page.
+  If the whole editor is too tall, the label stays with its first row
+  whenever those rows fit. While editing, the visible rows follow the caret.
+  Escape restores the paged view. After building the Console
+  showcase, run `python3 crates/console/tests/field_pty.py target/debug/console-showcase`
+  to check both routes at 40×7 and 40×24, narrow to 24 columns and verify
+  the edits after resizing to 90 columns.
+
+The [retained accessibility tree](../../crates/a11y/src/lib.rs) and
+[native snapshot](../../crates/a11y/src/native.rs) expose `field_relations`
+for projected controls and sets. Filtering a snapshot drops relations
+owned by removed controls and keeps only references to surviving nodes.
+Coverage here excludes pixel comparison, platform screen-reader verification
+and WebGPU canvas.
 
 ### Typography recipes
 

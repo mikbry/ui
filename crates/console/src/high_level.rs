@@ -1853,6 +1853,19 @@ impl Mikui {
         output: &mut dyn FrameOutput,
     ) -> std::io::Result<()> {
         let editing = self.editing;
+        // A ScrollArea may show only part of the selected textarea. While
+        // editing, use those rows as the viewport that follows the caret.
+        let editor_rows = if editing && self.selected_is_textarea() {
+            let selected = self.app.selected_index();
+            let mut rows = self.layout.iter().filter_map(|line| match line {
+                Line::Textarea(index, row) if *index == selected => Some(*row),
+                _ => None,
+            });
+            rows.next()
+                .map(|first| first..rows.next_back().unwrap_or(first) + 1)
+        } else {
+            None
+        };
         for (current_row, line) in (start..u16::MAX).zip(lines) {
             match line {
                 Line::ResizeRow(row) if current_row < split_limit => {
@@ -2239,13 +2252,14 @@ impl Mikui {
                 Line::Textarea(index, row) => {
                     if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
-                        let is_editing = is_selected && editing;
+                        let viewport = (is_selected && editing)
+                            .then(|| editor_rows.clone().unwrap_or(0..field.rows));
                         let line = self.editor_row(field.node, *row, columns, 2);
                         let content = textarea_styled_content(
                             field,
                             *row,
                             is_selected,
-                            is_editing,
+                            viewport,
                             line.columns,
                         );
                         line.print(output, current_row, &[dim_if(content, field.dimmed)])?;
@@ -2339,15 +2353,8 @@ fn resize_footer(orientation: mikui_core::headless::ResizableOrientation, width:
     hint.chars().take(width.saturating_sub(1)).collect()
 }
 
-/// Width (in box-drawing characters, excluding the two corner glyphs) of
-/// the horizontal rule [`Line::CardTop`]/[`Line::CardBottom`] render as the
-/// console's native "card" border primitive (#270). A plain fixed-width
-/// row, not a measurement of the card's actual content — the console
-/// backend has no per-row width tracking today (every other row prints at
-/// a fixed `x` offset too, see `render()`), so this is the same kind of
-/// "good enough to read as boxed" choice `button_styled_content`'s `[ ]`
-/// bracketing already makes for a button.
-const CARD_BORDER_WIDTH: usize = 40;
+/// Maximum width of a card border, including both corners.
+pub(crate) const CARD_BORDER_WIDTH: usize = 40;
 
 const CONTENT_START_ROW: u16 = 2;
 
@@ -2509,8 +2516,8 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
             foreground,
         } => simple_line_styled_content(line)
             .map(|styled| apply_color_roles(styled, *background, *foreground)),
-        Line::CardTop => Some(card_border_row(true).dark_grey()),
-        Line::CardBottom => Some(card_border_row(false).dark_grey()),
+        Line::CardTop => Some(card_border_row(true, CARD_BORDER_WIDTH).dark_grey()),
+        Line::CardBottom => Some(card_border_row(false, CARD_BORDER_WIDTH).dark_grey()),
         // Documented stub (#196): no sixel/kitty-graphics support here, so
         // an `Image` node's terminal-native visual cue is a bracketed
         // placeholder carrying its dimensions, same bracketing idiom
@@ -2690,12 +2697,12 @@ fn dim_if(content: StyledContent<String>, dimmed: bool) -> StyledContent<String>
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
 /// `└────┘` for the bottom.
-fn card_border_row(top: bool) -> String {
+pub(crate) fn card_border_row(top: bool, width: usize) -> String {
+    if width < 2 {
+        return "─".repeat(width);
+    }
     let (left, right) = if top { ('┌', '┐') } else { ('└', '┘') };
-    format!(
-        "{left}{}{right}",
-        "─".repeat(CARD_BORDER_WIDTH.saturating_sub(2))
-    )
+    format!("{left}{}{right}", "─".repeat(width - 2))
 }
 
 /// Decide the styled text for one `Button` row.
@@ -3275,9 +3282,8 @@ fn textarea_visible_line_offset(value: &str, caret: usize, rows: u32, is_editing
 
 /// Decide the styled text for one row of a `Textarea` box (#581) — the
 /// multi-row counterpart of `text_field_styled_content`. A `Textarea`
-/// always reserves exactly `field.rows` rows on screen, even past the
-/// content's own last line — but while editing, [`textarea_visible_line_
-/// offset`] now scrolls which *lines* of `field.value` those rows show,
+/// reserves `field.rows` rows before pagination. While editing,
+/// [`textarea_visible_line_offset`] scrolls within the visible rows,
 /// keeping the caret's own line inside the fixed-height window the same
 /// way `mikui-wgpu`'s own Textarea paint module does (review round 4;
 /// round 3 already fixed that backend's equivalent horizontal/vertical
@@ -3288,11 +3294,16 @@ fn textarea_styled_content(
     field: &crate::components::ConsoleTextarea,
     row: u32,
     is_selected: bool,
-    is_editing: bool,
+    viewport: Option<std::ops::Range<u32>>,
     columns: Option<usize>,
 ) -> StyledContent<String> {
-    let line_index = row as usize
-        + textarea_visible_line_offset(&field.value, field.caret, field.rows, is_editing);
+    let is_editing = viewport.is_some();
+    let (row, rows) = match viewport {
+        Some(visible) => (row - visible.start, visible.end - visible.start),
+        None => (row, field.rows),
+    };
+    let line_index =
+        row as usize + textarea_visible_line_offset(&field.value, field.caret, rows, is_editing);
     let content = if field.value.is_empty() && row == 0 {
         field.placeholder.as_str()
     } else {
@@ -3553,6 +3564,7 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
         // button's label.
         ColorRole::Accent => Color::Blue,
         ColorRole::AccentForeground => Color::White,
+        ColorRole::Destructive => Color::Red,
         // `ColorRole` is `#[non_exhaustive]`.
         _ => Color::White,
     }
@@ -4089,8 +4101,8 @@ mod tests {
     /// top/bottom rule with matching corner glyphs.
     #[test]
     fn card_border_row_renders_matching_corners() {
-        let top = card_border_row(true);
-        let bottom = card_border_row(false);
+        let top = card_border_row(true, CARD_BORDER_WIDTH);
+        let bottom = card_border_row(false, CARD_BORDER_WIDTH);
         assert!(top.starts_with('┌') && top.ends_with('┐'));
         assert!(bottom.starts_with('└') && bottom.ends_with('┘'));
         assert_eq!(top.chars().count(), bottom.chars().count());
@@ -4966,16 +4978,16 @@ mod tests {
             dimmed: false,
             scroll_area: None,
         };
-        let styled = textarea_styled_content(&empty, 0, false, false, None);
+        let styled = textarea_styled_content(&empty, 0, false, None, None);
         assert!(styled.content().contains("Type here"));
-        let styled_row_1 = textarea_styled_content(&empty, 1, false, false, None);
+        let styled_row_1 = textarea_styled_content(&empty, 1, false, None, None);
         assert!(!styled_row_1.content().contains("Type here"));
 
         let filled = crate::components::ConsoleTextarea {
             value: "hi".to_string(),
             ..empty
         };
-        let styled = textarea_styled_content(&filled, 0, false, false, None);
+        let styled = textarea_styled_content(&filled, 0, false, None, None);
         assert!(!styled.content().contains("Type here"));
     }
 
@@ -5001,9 +5013,9 @@ mod tests {
             scroll_area: None,
         };
 
-        let row0 = textarea_styled_content(&field, 0, false, true, None);
-        let row1 = textarea_styled_content(&field, 1, false, true, None);
-        let row2 = textarea_styled_content(&field, 2, false, true, None);
+        let row0 = textarea_styled_content(&field, 0, false, Some(0..field.rows), None);
+        let row1 = textarea_styled_content(&field, 1, false, Some(0..field.rows), None);
+        let row2 = textarea_styled_content(&field, 2, false, Some(0..field.rows), None);
         assert_eq!(
             row0.content(),
             "| b",
@@ -5022,7 +5034,7 @@ mod tests {
         // Not editing: always shows from the top, same contract an
         // unfocused `mikui-wgpu` Textarea already has (`caret: None`
         // never scrolls there).
-        let row0_idle = textarea_styled_content(&field, 0, false, false, None);
+        let row0_idle = textarea_styled_content(&field, 0, false, None, None);
         assert_eq!(
             row0_idle.content(),
             "| a",

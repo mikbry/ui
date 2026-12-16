@@ -80,6 +80,14 @@ pub fn run_showcase() -> Result<(), JsValue> {
                 host.append_child(&preview)?;
             }
         }
+        if mikui_web::document()
+            .get_element_by_id("field-example")
+            .is_some()
+        {
+            mikui_web::Mikui::new_in("field-example")?
+                .child(showcase_common::field_example())
+                .run()?;
+        }
         typography::mount()?;
         if let Some(host) = mikui_web::document().get_element_by_id("slider-example") {
             let core = showcase_common::CoreMikui::new().child(showcase_common::slider::recipe());

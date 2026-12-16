@@ -25,8 +25,8 @@
 
 use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_width};
 use mikui_runtime::{
-    ActionId, AppTree, ButtonVariant, ColorRole, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
-    TextVariant,
+    ActionId, AppTree, ButtonVariant, ColorRole, FieldSlot, NodeId, NodeKind, ResolvedStyle,
+    TableSectionKind, TextVariant,
 };
 
 /// Console-side projection of a runtime `Button` node.
@@ -1471,6 +1471,43 @@ fn dim_if_transparent(line: Line, opacity: f32) -> Line {
     }
 }
 
+// Field copy stays next to its control. Prefer word boundaries and split
+// long tokens only at grapheme boundaries, before scroll pagination.
+fn field_lines(text: &str, width: usize, style: RowStyle, layout: &mut Vec<Line>) {
+    for line in text.lines() {
+        let mut rest = line.trim();
+        while !rest.is_empty() {
+            let fit = crate::terminal_text::clip_to_columns(rest, width);
+            if fit.is_empty() {
+                break;
+            }
+            let end =
+                if fit.len() == rest.len() || rest[fit.len()..].starts_with(char::is_whitespace) {
+                    fit.len()
+                } else {
+                    fit.rfind(char::is_whitespace).unwrap_or(fit.len())
+                };
+            layout.push(style.apply(Line::Body(style.align_start(rest[..end].trim_end(), width))));
+            rest = rest[end..].trim_start();
+        }
+    }
+}
+
+/// Whether `node` is the caption of a required Field.
+fn required_field_label(tree: &AppTree, node: &mikui_runtime::Node) -> bool {
+    if tree.field_slot(node.id) != Some(FieldSlot::Label) {
+        return false;
+    }
+    let mut parent = node.parent;
+    while let Some(id) = parent {
+        match tree.field_slot(id) {
+            Some(FieldSlot::Field { required, .. }) => return required,
+            _ => parent = tree.get(id).and_then(|node| node.parent),
+        }
+    }
+    false
+}
+
 /// `ancestor_style.opacity` is the product of every ancestor's
 /// own `node.transform.opacity` already walked through on the way here
 /// (`1.0` at the root, same as an untransformed tree always produced
@@ -1488,7 +1525,7 @@ fn walk_children(
     selectables: &mut Vec<Selectable>,
     scroll: Option<ScrollWindow>,
     // The top-level `ScrollArea` these children are already inside, if
-    // any (#345) — its own `NodeId`, `None` outside every `ScrollArea`.
+    // any (#345), with its page height for keeping Field pairs together.
     // Threaded separately from `scroll` because the two answer different
     // questions once inside one: `scroll` becomes `None` (nothing left
     // to window — see this function's own doc above), but every
@@ -1496,10 +1533,13 @@ fn walk_children(
     // rendering transparently, same as a plain `View`) still belongs to
     // the *outer* area for scroll-focus purposes, so `area_id` keeps
     // that outer id rather than also resetting.
-    area_id: Option<NodeId>,
+    area: Option<(NodeId, usize)>,
     stats: &mut ScrollStats,
     ancestor_style: RowStyle,
-) {
+) -> usize {
+    let area_id = area.map(|(id, _)| id);
+    // End of the label/control pair, excluding help and validation copy.
+    let mut pair_end = 0;
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
             continue;
@@ -1515,6 +1555,7 @@ fn walk_children(
         if tree.is_hidden_at_viewport(*child_id, f32::INFINITY) {
             continue;
         }
+        let part = tree.field_slot(node.id);
         let mut row_style = ancestor_style.for_node(tree, node);
         let text_width = row_style.frame_columns.unwrap_or(stats.term_width);
         let opacity = row_style.opacity;
@@ -1533,16 +1574,39 @@ fn walk_children(
                     );
                 }
                 let start = layout.len();
-                walk_children(
+                let end = walk_children(
                     tree,
                     &node.children,
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
+                if part == Some(FieldSlot::Content) {
+                    pair_end = pair_end.max(end);
+                }
+                if matches!(part, Some(FieldSlot::Field { .. })) {
+                    if let Some((_, budget)) = area {
+                        // Prefer the whole pair. If the editor is taller than
+                        // a page with its label, keep at least its first row
+                        // with the label and let the other rows paginate.
+                        let remaining = budget - start % budget;
+                        let mut rows = end.saturating_sub(start);
+                        if rows > budget {
+                            rows = layout[start..end]
+                                .iter()
+                                .position(|line| matches!(line, Line::Textarea(_, 0)))
+                                .map_or(rows, |first| first + 1);
+                        }
+                        if rows > remaining && rows <= budget {
+                            layout
+                                .splice(start..start, std::iter::repeat_n(Line::Spacer, remaining));
+                        }
+                    }
+                    layout.push(Line::Spacer);
+                }
                 if props.button_group.is_some() && !node.resolved.flex_column {
                     join_buttons(layout, start, selectables, stats.term_width);
                 }
@@ -1587,7 +1651,7 @@ fn walk_children(
                             layout,
                             selectables,
                             None,
-                            Some(*child_id),
+                            Some((*child_id, 1)),
                             stats,
                             row_style,
                         );
@@ -1636,7 +1700,7 @@ fn walk_children(
                         layout,
                         selectables,
                         None,
-                        area_id,
+                        area,
                         stats,
                         row_style,
                     );
@@ -1648,18 +1712,79 @@ fn walk_children(
                 // children — a faded `Card` used to keep its border at
                 // full brightness while every child inside it correctly
                 // dimmed.
-                layout.push(row_style.apply(Line::CardTop));
+                // Keep the frame on one row even on narrow pages. A wrapped
+                // corner otherwise overwrites the next label or page indicator.
+                let width = stats.term_width;
+                let border = |top| {
+                    if width < crate::high_level::CARD_BORDER_WIDTH {
+                        Line::Muted(crate::high_level::card_border_row(top, width))
+                    } else if top {
+                        Line::CardTop
+                    } else {
+                        Line::CardBottom
+                    }
+                };
+                layout.push(row_style.apply(border(true)));
                 walk_children(
                     tree,
                     &node.children,
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
-                layout.push(row_style.apply(Line::CardBottom));
+                layout.push(row_style.apply(border(false)));
+            }
+            NodeKind::Text(t) if part.is_some() => {
+                if required_field_label(tree, node) {
+                    field_lines(
+                        &format!("{} (required)", t.content),
+                        text_width,
+                        row_style,
+                        layout,
+                    );
+                } else {
+                    field_lines(&t.content, text_width, row_style, layout);
+                }
+            }
+            // Disabled Field controls are visible, but do not consume a
+            // cursor position or participate in editing.
+            NodeKind::TextField(f) if part == Some(FieldSlot::Control) && f.disabled => {
+                let value = cell_display_text(tree, *child_id, &|_| text_width);
+                let marker = if f.invalid { "*" } else { "" };
+                field_lines(
+                    &format!("[{value}]{marker} (disabled)"),
+                    text_width,
+                    row_style,
+                    layout,
+                );
+            }
+            NodeKind::Custom { type_name, props }
+                if part == Some(FieldSlot::Control) && props["disabled"] == true =>
+            {
+                let value = match type_name.as_str() {
+                    "checkbox" if props["indeterminate"] == true => "~",
+                    "checkbox" if props["checked"] == true => "x",
+                    "checkbox" => " ",
+                    "textarea" => props["value"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .or_else(|| props["placeholder"].as_str())
+                        .unwrap_or(""),
+                    _ => props["selected"]
+                        .as_u64()
+                        .and_then(|i| props["options"][i as usize].as_str())
+                        .unwrap_or(""),
+                };
+                let marker = if props["invalid"] == true { "*" } else { "" };
+                field_lines(
+                    &format!("[{value}]{marker} (disabled)"),
+                    text_width,
+                    row_style,
+                    layout,
+                );
             }
             NodeKind::Text(t) if node.class.conversation().is_some() => {
                 conversation::lines(tree, node, &t.content, stats.term_width, row_style, layout);
@@ -1684,12 +1809,19 @@ fn walk_children(
                 if matches!(slot, Some((_, true))) {
                     continue;
                 }
-                let content = if node.class.raw() == "avatar-fallback" {
-                    alternative_text(&t.content, text_width, row_style)
-                } else if node.resolved.text_center {
-                    t.content.clone()
+                // The trailing `*` on a control already means invalid, so a
+                // required Field says so in words on its label.
+                let shown = if required_field_label(tree, node) {
+                    std::borrow::Cow::Owned(format!("{} (required)", t.content))
                 } else {
-                    row_style.align_start(&t.content, text_width)
+                    std::borrow::Cow::Borrowed(t.content.as_str())
+                };
+                let content = if node.class.raw() == "avatar-fallback" {
+                    alternative_text(&shown, text_width, row_style)
+                } else if node.resolved.text_center {
+                    shown.to_string()
+                } else {
+                    row_style.align_start(&shown, text_width)
                 };
                 let line = match t.variant {
                     variant if variant.heading_level().is_some() => Line::Heading(content),
@@ -1856,7 +1988,12 @@ fn walk_children(
                 }
             }
             NodeKind::Custom { type_name, .. } if type_name == "separator" => {
-                layout.push(dim_if_transparent(Line::Separator, opacity));
+                let line = if part == Some(FieldSlot::Separator) {
+                    Line::Muted("─".repeat(text_width.min(crate::high_level::CARD_BORDER_WIDTH)))
+                } else {
+                    Line::Separator
+                };
+                layout.push(dim_if_transparent(line, opacity));
             }
             NodeKind::Custom { type_name, .. } if type_name == "toggle_group" => {
                 if let Some(name) = mikui_runtime::access_semantics(node).name {
@@ -1868,7 +2005,7 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
@@ -2321,13 +2458,17 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_id,
+                    area,
                     stats,
                     row_style,
                 );
             }
         }
+        if matches!(part, Some(FieldSlot::Label | FieldSlot::Control)) {
+            pair_end = layout.len();
+        }
     }
+    pair_end
 }
 
 /// Flatten a `ScrollArea`'s children (#337), then keep only the lines
@@ -2383,7 +2524,7 @@ fn push_scroll_area_lines(
         &mut content,
         &mut scoped_selectables,
         None,
-        Some(area_id),
+        Some((area_id, scroll.page_lines.max(1))),
         stats,
         ancestor_style,
     );
@@ -3365,6 +3506,259 @@ mod tests {
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    fn field_copy(lines: &[Line]) -> Vec<&str> {
+        lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::Colored { line, .. } => match line.as_ref() {
+                    Line::Body(text) => Some(text.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn required_fields_say_so_on_the_label_and_optional_ones_do_not() {
+        use mikui_core::components::Field;
+        let app = Mikui::new()
+            .child(Field::new("Name", TextField::new("")).required(true))
+            .child(
+                Field::new("Email", TextField::new(""))
+                    .required(true)
+                    .invalid(true),
+            )
+            .child(Field::new("Nick", TextField::new("")));
+        let mut lines = Vec::new();
+        let mut controls = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut controls,
+            ScrollWindow::default(),
+            40,
+        );
+        let copy = field_copy(&lines);
+        assert!(copy.contains(&"Name (required)"), "{copy:?}");
+        assert!(copy.contains(&"Email (required)"), "{copy:?}");
+        assert!(copy.contains(&"Nick"), "{copy:?}");
+        assert!(!copy.iter().any(|line| line.contains("Nick (")), "{copy:?}");
+    }
+
+    #[test]
+    fn scoped_field_aligns_each_wrapped_line_without_moving_the_next_label() {
+        use mikui_core::components::{DirectionProvider, Field};
+        use mikui_runtime::Direction;
+        let app = Mikui::new()
+            .child(
+                DirectionProvider::new().dir(Direction::Rtl).child(
+                    Field::new("Name", TextField::new(""))
+                        .description("Check the domain")
+                        .errors(["Required"]),
+                ),
+            )
+            .child(Field::new("Next", TextField::new("")));
+        let mut lines = Vec::new();
+        let mut controls = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut controls,
+            ScrollWindow::default(),
+            12,
+        );
+        assert_eq!(controls.len(), 2);
+        let copy = field_copy(&lines);
+        assert_eq!(
+            copy,
+            [
+                "        Name",
+                "   Check the",
+                "      domain",
+                "    Required",
+                "Next"
+            ]
+        );
+    }
+
+    #[test]
+    fn narrow_field_card_and_separator_fit_the_available_columns() {
+        use mikui_core::components::{Card, Field, FieldGroup};
+        let app = Mikui::new().child(
+            Card::new().child(
+                FieldGroup::new()
+                    .child(Field::new("Name", TextField::new("")))
+                    .separator(),
+            ),
+        );
+        let mut lines = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            8,
+        );
+        assert_eq!(lines.first(), Some(&Line::Muted("┌──────┐".into())));
+        assert!(lines.contains(&Line::Muted("────────".into())));
+        assert_eq!(lines.last(), Some(&Line::Muted("└──────┘".into())));
+    }
+
+    #[test]
+    fn fields_keep_one_stop_per_live_control_and_show_disabled_values() {
+        use mikui_core::components::{Field, FieldGroup, FieldSet, RadioGroup, Select, Textarea};
+        let group = || {
+            FieldGroup::new()
+                .child(Field::new("Bio", Textarea::new("About").rows(2)))
+                .child(Field::new("Language", Select::new().option("French")))
+                .child(Field::new(
+                    "Visibility",
+                    RadioGroup::new().option("Private").selected(0),
+                ))
+        };
+        let app = Mikui::new()
+            .child(FieldSet::new("Read only", group()).disabled(true))
+            .child(group());
+        for width in [24, 80] {
+            let mut rows = Vec::new();
+            let mut stops = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut stops,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(matches!(
+                stops.as_slice(),
+                [
+                    Selectable::Textarea(_),
+                    Selectable::Select(_),
+                    Selectable::RadioGroup(_)
+                ]
+            ));
+            for value in ["About", "French", "Private"] {
+                assert!(rows.contains(&Line::Body(format!("[{value}] (disabled)"))));
+            }
+        }
+    }
+
+    #[test]
+    fn field_pairs_move_together_and_oversized_content_remains_reachable() {
+        use mikui_core::components::{Field, FieldGroup, ScrollArea, Textarea};
+        let app = Mikui::new().child(
+            ScrollArea::new().child(
+                FieldGroup::new()
+                    .title("Account")
+                    .child(
+                        Field::new("Name", TextField::new("Ada"))
+                            .description("one\ntwo\nthree\nfour"),
+                    )
+                    .child(Field::new("Bio", Textarea::default().rows(4))),
+            ),
+        );
+        let mut pages = Vec::new();
+        let mut stops = Vec::new();
+        for page in 0..10 {
+            let mut rows = Vec::new();
+            let mut controls = Vec::new();
+            let stats = walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut controls,
+                ScrollWindow {
+                    page,
+                    page_lines: 2,
+                    ..Default::default()
+                },
+                36,
+            );
+            if page == 0 {
+                assert!(controls.is_empty());
+            }
+            if page == 1 {
+                assert!(matches!(controls.as_slice(), [Selectable::TextField(_)]));
+                assert!(matches!(rows[1], Line::TextField(0)));
+            }
+            // Only one row remains after the description and spacer.
+            if rows.contains(&Line::Textarea(0, 0)) {
+                assert!(matches!(&rows[0], Line::Colored { line, .. }
+                    if matches!(line.as_ref(), Line::Body(label) if label == "Bio")));
+                assert!(matches!(controls.as_slice(), [Selectable::Textarea(_)]));
+                assert!(matches!(rows[1], Line::Textarea(0, 0)));
+            }
+            rows.pop(); // page indicator
+            pages.extend(rows);
+            stops.extend(controls);
+            if page + 1 == stats.max_total_pages {
+                break;
+            }
+        }
+        let mut full = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut full,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            36,
+        );
+        full.pop();
+        assert_eq!(
+            pages
+                .iter()
+                .filter(|l| matches!(l, Line::Textarea(_, _)))
+                .count(),
+            4
+        );
+        assert!(stops.iter().any(|s| matches!(s, Selectable::Textarea(_))));
+        // Ignore pagination padding and page-local selectable indices.
+        for lines in [&mut pages, &mut full] {
+            lines.retain(|l| !matches!(l, Line::Spacer));
+            for line in lines {
+                line.remap_indices(&mut |_| 0);
+            }
+        }
+        assert_eq!(pages, full);
+    }
+
+    #[test]
+    fn fields_wrap_help_before_pagination_and_skip_disabled_controls() {
+        use mikui_core::components::{Checkbox, Field, FieldGroup, FieldSet};
+        let app = Mikui::new().child(FieldSet::new(
+            "Profile",
+            FieldGroup::new()
+                .child(
+                    Field::new("Email", TextField::new("x"))
+                        .description("Check the domain name")
+                        .errors(["Required"]),
+                )
+                .child(Field::new("Locked", Checkbox::new().checked(true)).disabled(true))
+                .child(Field::new("Digest", Checkbox::new())),
+        ));
+        for width in [12, 72] {
+            let mut lines = Vec::new();
+            let mut controls = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut lines,
+                &mut controls,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(
+                matches!(controls.as_slice(), [Selectable::TextField(input), Selectable::Checkbox(_)] if input.invalid)
+            );
+            assert!(
+                lines.contains(&Line::Body("[x]".into()))
+                    || lines.contains(&Line::Body("[x] (disabled)".into()))
+            );
+            let copy = field_copy(&lines);
+            assert!(copy.iter().all(|s| display_width(s) <= width));
+            assert!(copy.join(" ").contains("Check the domain name Required"));
+        }
+    }
 
     #[test]
     fn windowed_pages_inherit_colors_and_opacity_after_eviction() {

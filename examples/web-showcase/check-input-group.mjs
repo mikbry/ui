@@ -60,6 +60,8 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   await evaluate(`${entry}.closest('.mikui-navigation-item').querySelector('button').focus()`);
   await key('Enter');
   for (let i = 0; i < 5; i++) await key('Tab');
+  assert(await evaluate('document.activeElement.hash === "#field-preview"'));
+  await key('Tab');
   assert(await evaluate('document.activeElement.hash === "#hover-card-preview"'));
   await key('Tab');
   assert(await evaluate('document.activeElement.hash === "#native-select-preview"'));

@@ -11,6 +11,8 @@ pub mod data_table;
 mod direction;
 pub use direction::{direction_preview, direction_section};
 pub mod empty;
+mod field;
+pub use field::field_example;
 pub mod hover_card;
 mod input_group;
 pub use input_group::input_groups;
@@ -106,6 +108,13 @@ impl ShowcasePreviews for View {
                     .child(Text::new("Native Select").variant(TextVariant::Heading2))
                     .child(native_select_examples()),
             ),
+        );
+        #[cfg(feature = "console")]
+        let previews = previews.child(
+            Card::new()
+                .class("p-6")
+                .child(Text::new("Field").variant(TextVariant::Heading2))
+                .child(field_example()),
         );
         #[cfg(any(feature = "web", feature = "console"))]
         let previews = previews
@@ -879,18 +888,22 @@ mod tests {
         let [menubar, ref between @ .., context_menu, spinner, direction, conversation] =
             group.children[..]
         else {
-            panic!("expected Menubar, Popover, Context Menu, Spinner, Direction and Conversation");
+            panic!("expected Menubar, Popover, Context Menu, optional Native Select and Field, Spinner, Direction and Conversation");
         };
         let (&popover, between) = between.split_last().expect("expected Popover");
-        // Web mounts Native Select separately in its own form.
-        assert_eq!(between.len(), usize::from(cfg!(feature = "console")));
+        // Web mounts Native Select and Field separately in their own forms.
+        assert_eq!(between.len(), 2 * usize::from(cfg!(feature = "console")));
         let popup_card = tree.get(popover).unwrap();
         let content = tree.get(popup_card.children[0]).unwrap();
         let popup = tree.get(content.children[1]).unwrap();
         assert!(
             mikui_core::components::popover::Parts::for_trigger(tree, popup.children[0]).is_some()
         );
-        if let [native_select] = between[..] {
+        if let [native_select, field] = between[..] {
+            let heading = tree.get(field).unwrap().children[0];
+            assert!(
+                matches!(&tree.get(heading).unwrap().kind, NodeKind::Text(t) if t.content == "Field")
+            );
             let card = tree.get(native_select).unwrap();
             let column = tree.get(card.children[0]).unwrap();
             let NodeKind::Text(heading) = &tree.get(column.children[0]).unwrap().kind else {

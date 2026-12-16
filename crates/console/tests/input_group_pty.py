@@ -10,7 +10,7 @@ from carousel_pty import run
 
 def grouped_showcase(session):
     session.expect("GitHub")
-    session.resize(100, 148, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
+    session.resize(100, 184, "[File] [Edit] (Share) [View]", "[ New project ]", "[ Import ]",
                    "Progress",
                    "Upload [", "] 60%", "Processing [", "] In progress",
                    "Download [", "] 40%", "Project framework", "Input Group",
@@ -41,37 +41,61 @@ def paged_showcase(session):
 
     send(page_down, "[ Item ]", "[ Hover Card ]", "[ Typography ]", "[ Avatar ]")
     send(page_down, "Express", "Europe (disabled)")
-    send(page_down, "Loading...", "Saving changes...", "No results",
-         absent=("[ New project ]", "[ Import ]"))
-    # Document now shifts Import onto the next page.
-    send(page_down, "No projects", "[ New project ]", absent=("[ Import ]",))
+    # The Profile card spans a few short pages before Spinner and Empty.
+    seen = set()
+    for _ in range(12):
+        seen |= {text for text in ("Loading...", "Saving changes...", "No results")
+                 if text in session.text}
+        if "[ New project ]" in session.text:
+            break
+        send(page_down)
+        seen |= {text for text in ("Loading...", "Saving changes...", "No results")
+                 if text in session.text}
+    session.expect("[ New project ]")
+    assert seen == {"Loading...", "Saving changes...", "No results"}, seen
     send(b"\r", "Personal workspace")
-    send(page_down, "[ Import ]", "Progress", "Processing", "In progress", "[ Primary ]",
-         absent=("[ Undo ]", "[ Schedule ]"))
-    send(b" ", "[ Import ]")
+    # Import follows New project, on the same page or the next.
+    if "[ Import ]" in session.text:
+        send(down + b" ", "[ Import ]")
+    else:
+        send(page_down, "[ Import ]")
+        send(b" ", "[ Import ]")
+    while "[ Primary ]" not in session.text:
+        send(page_down)
+    session.expect("[ Primary ]")
     # Slider shares a page with the actions. Input Group spans the next two
     # pages, so its Send must remain distinct from theirs.
-    send(page_down, "[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]", "Slider", absent=("[Project name]",))
-    # Ghost takes the first focus stop. Eight Down keys reach Send.
-    send(down * 8 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
-    send(page_down, "Project framework")
-    send(page_down, "Input Group", "https://[Project name].dev")
-    send(b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
+    session.expect("[ Undo ][ Redo ][ Reset ]", "[ Send ][ Schedule ]", absent=("[Project name]",))
+    # Eleven Down keys reach Send from the first focus stop.
+    send(down * 11 + b"\r" + down + b" ", "[ Send ][ Schedule ]")
+    def page_until(key, *wanted, absent=()):
+        # The Profile card moves page breaks, so page by landmark.
+        for _ in range(12):
+            if all(text in session.text for text in wanted) and not any(
+                    text in session.text for text in absent):
+                return
+            send(key)
+        raise AssertionError((wanted, session.text))
+
+    page_until(page_down, "Project framework")
+    page_until(page_down, "Input Group", "https://[Project name].dev")
+    # The page starts at a Slider; two Down keys reach Project name.
+    send(down * 2 + b"\rtest\r", "https://[test].dev", absent=("Type to edit",))
     # Input Group now fits one page. Check is the next focus stop, then Message.
     send(down + b"\r", "[ Send ]")
     send(down * 2 + b" ", "[ Send ]")
-    send(page_up, "Project framework", absent=("[ Send ]",))
-    send(page_up, "[ Send ][ Schedule ]", "Slider", absent=("[ Check ]",))
-    send(page_up, "[ Primary ]", "Progress", absent=("[ Schedule ]",))
-    send(page_down, "[ Send ][ Schedule ]", "Slider")
-    send(page_down, "Project framework", absent=("[ Schedule ]",))
-    send(page_down, "Plain text", "[ Send ]", "https://[test].dev", absent=("[ Schedule ]",))
+    page_until(page_up, "[ Send ][ Schedule ]", absent=("[ Check ]",))
+    page_until(page_up, "[ Primary ]", absent=("[ Check ]",))
+    page_until(page_down, "[ Send ][ Schedule ]")
+    page_until(page_down, "Project framework", absent=("[ Schedule ]",))
+    page_until(page_down, "Plain text", "[ Send ]", "https://[test].dev", absent=("[ Schedule ]",))
     # Paging must not transfer activation to a retired action or the other Send.
-    assert re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript) == [
+    actions = re.findall(rb"(?:Empty|Button Group|Input Group): [^\r\n]+", session.transcript)
+    assert actions == [
         b"Empty: New project", b"Empty: Import",
         b"Button Group: Send", b"Button Group: Schedule",
         b"Input Group: Check", b"Input Group: Send",
-    ]
+    ], actions
     session.finish()
 
 

@@ -28,6 +28,7 @@ pub struct Textarea {
     placeholder: String,
     rows: u32,
     disabled: bool,
+    html_id: Option<String>,
     class: String,
 }
 
@@ -38,6 +39,7 @@ impl Textarea {
             placeholder: String::new(),
             rows: 3,
             disabled: false,
+            html_id: None,
             class: String::new(),
         }
     }
@@ -53,6 +55,12 @@ impl Textarea {
     /// `Textarea` default.
     pub fn rows(mut self, rows: u32) -> Self {
         self.rows = rows;
+        self
+    }
+
+    /// Stable DOM id for the textarea.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.html_id = Some(id.into());
         self
     }
 
@@ -73,7 +81,11 @@ impl Default for Textarea {
     }
 }
 
-impl Component for Textarea {}
+impl Component for Textarea {
+    fn id(&self) -> Option<&str> {
+        self.html_id.as_deref()
+    }
+}
 
 impl LowerToTree for Textarea {
     fn lower_to_tree(
@@ -87,7 +99,7 @@ impl LowerToTree for Textarea {
         let class = std::mem::take(&mut self.class);
         let caret = value.len();
 
-        let props = json!({
+        let mut props = json!({
             "value": value,
             "placeholder": placeholder,
             "rows": self.rows,
@@ -96,6 +108,9 @@ impl LowerToTree for Textarea {
             "anchor": null,
             "preferred_column": null,
         });
+        if let Some(id) = self.html_id.take() {
+            props["id"] = id.into();
+        }
         tree.push_custom(parent, "textarea", props, class)
     }
 }

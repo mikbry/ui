@@ -158,6 +158,20 @@ keyboard and pointer input, list semantics and responsive layout in Chrome.
 node examples/dialog-dom/check.mjs --item
 ```
 
+## Field
+
+Choose **Components → Field** or visit `#field-preview`. Click a label
+to focus its text input, textarea or select, or to toggle the checkbox.
+Tab skips the disabled plan and stops once on the Visibility radio group.
+Use the arrow keys to change the selected option.
+The [Profile recipe](../shadcn-parity/README.md#field-recipe) shows a
+responsive label, help text and multiple errors. After building, run the
+Chrome check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --field
+```
+
 ## Typography
 
 Choose **Components → Typography** or open [the direct preview](http://localhost:8000/#typography-preview)

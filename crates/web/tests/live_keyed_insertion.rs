@@ -926,3 +926,75 @@ fn nested_app_outside_selected_view_keeps_its_equal_ids_handlers_and_cleanup_own
     drop(outer);
     host.remove();
 }
+
+#[wasm_bindgen_test]
+fn multi_error_fields_keep_bindings_through_insert_rollback_reorder_and_removal() {
+    use mikui_core::components::Field;
+    let field = || Field::new("Name", TextField::new("")).errors(["Required", "Too short"]);
+    let (host, app) = host_app();
+    let mount = app.child(field()).mount().unwrap();
+    let root = mount.tree().root();
+    let original = children(&mount, root)[0];
+    let prior = state(&mount);
+    let fail = js_sys::Function::new_with_args(
+        "child, before",
+        "Node.prototype.insertBefore.call(this, child, before); throw Error('after attachment')",
+    );
+    let method = replace_method(mount.root(), "insertBefore", &fail);
+    assert!(matches!(
+        mount.insert_child(root, None, field()),
+        Err(DomUpdateError::Dom(_))
+    ));
+    replace_method(mount.root(), "insertBefore", &method);
+    assert_eq!(state(&mount), prior);
+
+    let inserted = mount.insert_child(root, Some(original), field()).unwrap();
+    let pair = elements(mount.root());
+    let mut ids = Vec::new();
+    for wrapper in &pair {
+        let alert = wrapper.query_selector("[role=alert]").unwrap().unwrap();
+        let list = alert.query_selector("ul").unwrap().unwrap();
+        assert_eq!(list.children().length(), 2);
+        let label = wrapper.query_selector("label").unwrap().unwrap();
+        let input = wrapper.query_selector("input").unwrap().unwrap();
+        assert_eq!(label.get_attribute("for").unwrap(), input.id());
+        assert_eq!(input.get_attribute("aria-describedby").unwrap(), alert.id());
+        ids.push(input.id());
+    }
+    assert_ne!(ids[0], ids[1]);
+    let list_id = {
+        let tree = mount.tree();
+        let id = tree
+            .nodes()
+            .find(|n| tree.field_slot(n.id) == Some(mikui_runtime::FieldSlot::ErrorList))
+            .unwrap()
+            .id;
+        id
+    };
+    let messages = children(&mount, list_id);
+    assert!(mount
+        .reorder_children(list_id, &[messages[1], messages[0]])
+        .unwrap());
+    mount.remove_child(list_id, messages[1]).unwrap();
+    let extra = mount
+        .insert_child(list_id, None, Text::new("Updated"))
+        .unwrap();
+    assert_eq!(children(&mount, list_id), [messages[0], extra]);
+    let model_ids = mount
+        .tree()
+        .nodes()
+        .filter_map(|n| match &n.kind {
+            NodeKind::TextField(input) => input.id.clone(),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(model_ids.len(), 2);
+    assert_ne!(model_ids[0], model_ids[1]);
+    assert!(mount.reorder_children(root, &[original, inserted]).unwrap());
+    assert_eq!(elements(mount.root()), [pair[1].clone(), pair[0].clone()]);
+    mount.remove_child(root, original).unwrap();
+    assert_eq!(elements(mount.root()), [pair[0].clone()]);
+    mount.remove_child(root, inserted).unwrap();
+    assert!(children(&mount, root).is_empty());
+    host.remove();
+}

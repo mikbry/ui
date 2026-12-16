@@ -19,7 +19,7 @@ export async function checkSlider({ evaluate, send, origin }) {
   await evaluate(`window.entry = document.querySelector('#navigation-menu-example a[href="#slider-preview"]');
     entry.closest('.mikui-navigation-item').querySelector('button').focus()`);
   await key('Enter', 13);
-  for (let i = 0; i < 10 && !await evaluate('document.activeElement === entry'); i++) await key('Tab', 9);
+  for (let i = 0; i < 11 && !await evaluate('document.activeElement === entry'); i++) await key('Tab', 9);
   assert(await evaluate('document.activeElement === entry'));
   await key('Enter', 13);
   assert(await evaluate('location.hash === entry.hash && document.activeElement.id === "slider-preview"'));

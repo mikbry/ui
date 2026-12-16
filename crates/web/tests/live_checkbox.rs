@@ -528,3 +528,46 @@ pub fn issue_852_state() -> String {
         .to_string()
     })
 }
+
+#[wasm_bindgen_test]
+fn live_field_updates_cannot_enable_a_disabled_fieldset() {
+    use mikui_core::components::{Field, FieldGroup, FieldSet};
+    let (host, app) = host_app();
+    let fields = FieldGroup::new()
+        .child(Field::new("Name", TextField::new("")))
+        .child(Field::new(
+            "Send",
+            Checkbox::new().on_change(|_| panic!("disabled callback")),
+        ));
+    let mount = app
+        .child(FieldSet::new("Account", fields).disabled(true))
+        .mount()
+        .unwrap();
+    let name = mount
+        .tree()
+        .nodes()
+        .find(|n| matches!(n.kind, NodeKind::TextField(_)))
+        .unwrap()
+        .id;
+    let notify = checkbox_id(&mount);
+    assert!(mount.set_text_field_state(name, "Ada", "", false).unwrap());
+    assert!(patch(&mount, notify, true, false, false).unwrap());
+    assert!(!patch(&mount, notify, true, false, false).unwrap());
+    assert_eq!(props(&mount, notify)["disabled"], true);
+    for selector in ["input[type=text]", "input[type=checkbox]"] {
+        let input: HtmlInputElement = mount
+            .root()
+            .query_selector(selector)
+            .unwrap()
+            .unwrap()
+            .dyn_into()
+            .unwrap();
+        assert!(input.disabled() && input.matches(":disabled").unwrap());
+        input.focus().unwrap();
+        assert_ne!(document().active_element().as_ref(), Some(input.as_ref()));
+        input.click();
+    }
+    assert_eq!(props(&mount, notify)["checked"], true);
+    assert_eq!(mount.tree().focused_text_field(), None);
+    host.remove();
+}

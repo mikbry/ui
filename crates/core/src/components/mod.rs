@@ -58,6 +58,7 @@ pub mod conversation;
 pub mod direction;
 pub mod disclosure;
 pub mod empty;
+pub mod field;
 pub mod hover_card;
 pub mod image;
 pub mod input_group;
@@ -149,6 +150,7 @@ pub use hover_card::{
 // `mikui_core::components::disclosure::` path instead.
 pub use disclosure::{is_disclosure_open, toggle_disclosure};
 pub use empty::Empty;
+pub use field::*;
 pub use image::*;
 pub use input_group::{InputGroup, InputGroupAlign};
 pub use input_otp::*;
@@ -275,6 +277,9 @@ impl LoweringRegistry {
         reg.register::<DirectionProvider>();
         reg.register::<Text>();
         reg.register::<Label>();
+        reg.register::<Field>();
+        reg.register::<FieldGroup>();
+        reg.register::<FieldSet>();
         reg.register::<Button>();
         reg.register::<ButtonGroup>();
         reg.register::<Card>();

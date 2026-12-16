@@ -20,14 +20,26 @@ def check_rows(session):
 
 def grouped_direction(session):
     session.expect("GitHub")
-    session.resize(40, 74, "Context Menu", "Spinner", "Data Table")
-    step(session, b"\x1b[6~", "Project framework")
-    step(session, b"\x1b[6~", "Direction", "INV-2048", "[ Confirm ]")
+    session.resize(40, 148, "Context Menu", "Spinner", "Data Table")
+
+    def page_until(key, *wanted, absent=()):
+        # The Profile card moves page breaks, so page by landmark.
+        for _ in range(12):
+            if all(text in session.text for text in wanted) and not any(
+                    text in session.text for text in absent):
+                return
+            step(session, key)
+        raise AssertionError((wanted, session.text))
+
+    page_down, page_up, down = b"\x1b[6~", b"\x1b[5~", b"\x1b[B"
+    page_until(page_down, "Project framework")
+    page_until(page_down, "Direction", "INV-2048", "[ Confirm ]")
     check_rows(session)
-    # From Project name, move past Check and Message to Send, then past
-    # both disabled archive controls before the first LTR action.
-    down = b"\x1b[B"
-    step(session, b"\r" + down * 5, "[ Send ]", "[archive]", "[ Edit order ]")
+    # One tall page holds Input Group and Direction. Its first focus stop is
+    # the Button Group's Send; eleven Down keys reach the Input Group's Send.
+    # Then pass both disabled archive controls to the first LTR action.
+    page_until(page_up, "Plain text", "[ Send ]")
+    step(session, down * 11 + b"\r" + down * 5, "[ Edit order ]")
     assert session.transcript.count(b"Input Group: Send") == 1
     check_actions(session)
     assert session.transcript.count(b"Input Group:") == 1
