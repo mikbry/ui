@@ -54,6 +54,43 @@ pub fn slider(
     fraction: f32,
     style: &SliderStyle,
 ) -> SliderRegions {
+    paint_slider(scene, track_rect, track_rect, fraction, style)
+}
+
+/// Track, thumb travel and thumb diameter for the retained control.
+/// Reserve halo space before positioning the thumb, so focus never moves
+/// the value or paints into a neighbour. Scale down for tiny allocations.
+pub(crate) fn retained_geometry(bounds: Rect, diameter: f32) -> (Rect, Rect, f32) {
+    let width = bounds.size.width;
+    let height = bounds.size.height;
+    let halo = super::button::FOCUS_RING_HALO_WIDTH_PX.min(width.min(height) * 0.25);
+    let track_height = 6.0_f32.min(height);
+    let track = Rect::new(
+        Point::new(
+            bounds.origin.x + halo,
+            bounds.origin.y + (height - track_height) * 0.5,
+        ),
+        Size::new(width - 2.0 * halo, track_height),
+    );
+    let diameter = diameter
+        .min(height - 2.0 * halo)
+        .min(track.size.width * 0.5);
+    let travel = Rect::new(
+        Point::new(track.origin.x + diameter * 0.5, track.origin.y),
+        Size::new(track.size.width - diameter, track_height),
+    );
+    (track, travel, diameter)
+}
+
+/// Retained controls inset the thumb's travel within the track. Immediate
+/// mode hosts supply their own track and keep the original edge centers.
+pub(crate) fn paint_slider(
+    scene: &mut Scene,
+    track_rect: Rect,
+    travel: Rect,
+    fraction: f32,
+    style: &SliderStyle,
+) -> SliderRegions {
     let fraction = fraction.clamp(0.0, 1.0);
 
     emit_slider_chrome(
@@ -81,7 +118,7 @@ pub fn slider(
             stroke: None,
         },
     );
-    let thumb_center_x = track_rect.origin.x + track_rect.size.width * fraction;
+    let thumb_center_x = travel.origin.x + travel.size.width * fraction;
     let thumb_rect = Rect::new(
         Point::new(
             thumb_center_x - style.thumb_diameter * 0.5,

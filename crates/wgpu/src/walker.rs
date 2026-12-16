@@ -246,21 +246,9 @@ pub struct HitTestEntry {
     /// `"slider"`'s `fraction_at`) should measure a click/drag position
     /// against, when it differs from this entry's own hit-test `rect` —
     /// `None` means use `rect` itself, the common case (and the only case
-    /// before #580/#598's review follow-up). `bridge::builtins::
-    /// SliderRenderer` is the one renderer that sets this: review found a
-    /// thumb that visually overhangs the track at its min/max positions
-    /// (half the thumb's own diameter past either end) was still
-    /// hit-tested against a `rect` no wider than the track, so pressing
-    /// the visible far half of an at-the-end thumb registered no hit at
-    /// all. Widening `rect`
-    /// itself to the thumb's full extent fixes that, but `rect` is also
-    /// what [`crate::pointer::dispatch_custom_click`] measures the
-    /// resulting *value* against — widening it there too would shift
-    /// every click's fraction by however far hit-testing was widened to
-    /// reach the thumb, not just the ones that actually land in the
-    /// overhang. `value_rect` carries the *track's* own, unwidened
-    /// geometry instead, so `rect` can grow for hit-testing without
-    /// disturbing what a press at any given x position resolves to.
+    /// before #580/#598's review follow-up). A slider accepts presses
+    /// across its whole box and maps positions along the inset path
+    /// travelled by the thumb's center.
     pub value_rect: Option<Rect>,
 }
 
@@ -1169,7 +1157,10 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                         .map(|v| v as f32)
                 })
                 .unwrap_or_else(|| self.theme.slider_height());
-            return Measured::new(width, height);
+            return Measured::new(
+                width.min(_max_width_px.unwrap_or(width)).max(0.0),
+                height.max(0.0),
+            );
         }
         if type_name == "toggle" {
             // `"toggle"` is the one `measure_custom` arm an explicit `width`
@@ -2057,6 +2048,9 @@ pub(crate) fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::
     #[cfg(native_shell)]
     if type_name == crate::components::resizable::retained::TYPE_NAME {
         return true;
+    }
+    if type_name == "slider" {
+        return props.is_object() && props["disabled"] != true;
     }
     if type_name == "menu_list" {
         return mikui_core::components::menu_list::model(props)
@@ -8162,16 +8156,12 @@ mod tests {
             .hit_tests
             .first()
             .expect("the slider must produce a hit-test entry");
-        let slider_track_right_edge = slider_hit
-            .value_rect
-            .expect("SliderRenderer always sets value_rect to its own unwidened track rect")
-            .width_end();
+        let slider_track_right_edge = slider_hit.rect.width_end();
         assert_eq!(
             slider_track_right_edge, 320.0,
             "a `w-80` class must resolve to the real 320px-wide allocated \
              track, not the hardcoded 200px SLIDER_WIDTH_PX default"
         );
-        // Read the painted track position because the hit box overhangs it.
         let track_fill = WgpuTheme::default().toggle().off_fill;
         let toggle_track_left_edge = out
             .scene
@@ -11995,7 +11985,7 @@ mod tests {
             blend_space: BlendSpace::Linear,
         };
 
-        let style = options.theme.slider();
+        let style = options.theme.retained_slider();
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
         let x_0 = painted_slider_thumb(&out_0.scene, style).origin.x;
@@ -16380,12 +16370,12 @@ mod tests {
             .find(|h| h.node == slider.node)
             .unwrap();
         let track = hit.value_rect.unwrap();
-        assert_eq!(track.size.height, 8.0);
+        assert_eq!(track.size.height, 6.0);
         assert_eq!(hit.rect.size.height, 34.0);
-        assert_eq!(hit.rect.size.width, track.size.width + 22.0);
+        assert_eq!(hit.rect.size.width, track.size.width + 30.0);
         assert_eq!(
-            painted_slider_thumb(&out.scene, theme.slider()).size,
-            Size::new(22.0, 22.0)
+            painted_slider_thumb(&out.scene, theme.retained_slider()).size,
+            Size::new(24.0, 24.0)
         );
     }
 
@@ -16397,14 +16387,15 @@ mod tests {
         theme.tokens.spacing.slider_thumb_diameter = 32.0;
         let out = walk_with_theme(&core, theme);
 
-        assert_eq!(out.layouts[0].rect, default.layouts[0].rect);
-        assert_eq!(out.layouts[0].rect.size.height, 24.0);
-        let track = default.hit_tests[0].value_rect.unwrap();
-        let thumb = painted_slider_thumb(&out.scene, theme.slider());
+        assert_eq!(out.layouts[0].rect.size.height, 40.0);
+        assert_eq!(out.hit_tests[0].rect, out.layouts[0].rect);
+        let track = out.hit_tests[0].value_rect.unwrap();
+        let thumb = painted_slider_thumb(&out.scene, theme.retained_slider());
         let center_x = thumb.origin.x + thumb.size.width * 0.5;
+        assert_eq!(default.layouts[0].rect.size.height, 24.0);
+        assert_eq!(thumb.size.height, 34.0);
         for y in [thumb.origin.y, thumb.height_end()] {
             let point = Point::new(center_x, y);
-            assert!(crate::pointer::hit_test(&default.hit_tests, point).is_none());
             let hit = crate::pointer::hit_test(&out.hit_tests, point).expect("thumb edge hit");
             assert_eq!(hit.node, out.layouts[0].node);
             assert_eq!(hit.value_rect, Some(track));

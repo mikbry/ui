@@ -32,6 +32,7 @@ pub(super) fn mount() -> Result<(), JsValue> {
                 NavigationLink::new("Item", "#item-preview"),
                 NavigationLink::new("Input Group", "#project-name"),
                 NavigationLink::new("Typography", "#typography-preview"),
+                NavigationLink::new("Slider", "#slider-preview"),
             ],
         },
         NavigationItem::Link(NavigationLink::new("Showcase", "#app")),

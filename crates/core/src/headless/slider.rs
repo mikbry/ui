@@ -17,8 +17,8 @@ const PAGE_STEP_FACTOR: f32 = 10.0;
 pub struct SliderState {
     pub min: f32,
     pub max: f32,
-    /// Keyboard/gamepad increment size. `value` is always a multiple of
-    /// `step` measured from `min` (see [`Slider::set_value`]).
+    /// Keyboard/gamepad increment size. Values lie on the grid from
+    /// `min`, with `max` as an additional stop when the last step is short.
     pub step: f32,
     pub value: f32,
     pub disabled: bool,
@@ -156,7 +156,7 @@ impl Slider {
     }
 
     pub fn decrement(&mut self) {
-        self.set_value(self.state.value - self.state.step);
+        self.step_back(1.0);
     }
 
     pub fn page_increment(&mut self) {
@@ -164,7 +164,30 @@ impl Slider {
     }
 
     pub fn page_decrement(&mut self) {
-        self.set_value(self.state.value - self.state.step * PAGE_STEP_FACTOR);
+        self.step_back(PAGE_STEP_FACTOR);
+    }
+
+    fn step_back(&mut self, count: f32) {
+        let SliderState {
+            min,
+            max,
+            step,
+            value,
+            ..
+        } = self.state;
+        // Count the short final interval as one stop. Compare the rebuilt
+        // grid value to max so a rounded quotient cannot add a phantom stop.
+        if value == max {
+            let last = ((max - min) / step).floor();
+            let index = if min + last * step < max {
+                last + 1.0
+            } else {
+                last
+            };
+            self.set_value(min + (index - count) * step);
+        } else {
+            self.set_value(value - count * step);
+        }
     }
 
     pub fn jump_to_min(&mut self) {
@@ -477,6 +500,33 @@ mod tests {
             10.0,
             "dragging fully to the end must also land exactly on max"
         );
+    }
+
+    #[test]
+    fn held_arrows_visit_each_stop_in_both_directions_after_end() {
+        for (min, max, step, stops) in [
+            (0., 10., 3., &[0., 3., 6., 9., 10.][..]),
+            (-3., 8., 3., &[-3., 0., 3., 6., 8.]),
+            (1., 2., 4., &[1., 2.]),
+            (0., 1., 0.25, &[0., 0.25, 0.5, 0.75, 1.]),
+        ] {
+            let mut slider = Slider::builder().min(min).max(max).step(step).build();
+            slider.handle_key_down("End");
+            for &expected in stops.iter().rev() {
+                assert_eq!(slider.value(), expected);
+                slider.handle_key_down("ArrowLeft");
+            }
+            for &expected in stops {
+                assert_eq!(slider.value(), expected);
+                slider.handle_key_down("ArrowRight");
+            }
+            assert_eq!(slider.value(), max);
+        }
+        let mut slider = Slider::builder().max(31.).step(3.).value(31.).build();
+        slider.page_decrement();
+        assert_eq!(slider.value(), 3.);
+        slider.page_decrement();
+        assert_eq!(slider.value(), 0.);
     }
 
     /// Regression: `min` gets the same treatment as `max` for symmetry,

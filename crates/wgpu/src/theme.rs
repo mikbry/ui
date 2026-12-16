@@ -1999,8 +1999,29 @@ impl WgpuTheme {
         }
     }
 
+    /// AppTree sliders use the semantic track, primary and surface colors.
+    /// Keep the host widget's authored palette and metrics independent.
+    pub(crate) fn retained_slider(&self) -> SliderStyle {
+        let t = &self.tokens;
+        SliderStyle {
+            track_fill: t.muted,
+            track_stroke: t.border,
+            filled_fill: t.primary,
+            thumb_fill: t.surface.with_alpha(1.0),
+            thumb_stroke: t.primary,
+            // Include the one-pixel primary border on both sides of the
+            // thumb. The default 14px face occupies a 16px border box.
+            thumb_diameter: t.spacing.slider_thumb_diameter + 2.0,
+            ..self.slider()
+        }
+    }
+
     pub(crate) fn slider_height(&self) -> f32 {
-        crate::components::SLIDER_TRACK_HEIGHT_PX + self.tokens.spacing.slider_hit_padding * 2.0
+        (crate::components::SLIDER_TRACK_HEIGHT_PX + self.tokens.spacing.slider_hit_padding * 2.0)
+            .max(
+                self.retained_slider().thumb_diameter
+                    + 2.0 * crate::components::FOCUS_RING_HALO_WIDTH_PX,
+            )
     }
 
     /// Default toggle-switch look. Off = recessed sunken track, matching an

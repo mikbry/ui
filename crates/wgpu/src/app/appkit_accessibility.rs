@@ -547,6 +547,9 @@ fn is_focus_control(tree: &AppTree, walk: &WalkSnapshot, id: NodeId) -> bool {
         matches!(node.kind, NodeKind::Button(_))
             || text_field::focusable(node, walk)
             || enabled_checkbox(node)
+            || (props(node, "slider").is_some()
+                && crate::walker::is_keyboard_focusable(node)
+                && walk.frames.get(id).is_ok())
             || crate::components::navigation_menu::retained::enabled(node)
     })
 }
@@ -642,6 +645,28 @@ fn native_nodes(
             {
                 AccessibilityRole::StaticText
             }
+            (_, AccessRole::Slider) => {
+                use mikui_core::headless::HeadlessComponent;
+                let Some(props) = props(runtime, "slider") else {
+                    continue;
+                };
+                // Read the same snapped value as the thumb, including raw props.
+                let slider = mikui_core::components::slider::model(props);
+                let state = slider.state();
+                if !state.min.is_finite()
+                    || !state.max.is_finite()
+                    || state.min >= state.max
+                    || !(state.min..=state.max).contains(&state.value)
+                {
+                    continue;
+                }
+                value = Some(AccessibilityValue::Slider {
+                    min: state.min.into(),
+                    value: state.value.into(),
+                    max: state.max.into(),
+                });
+                AccessibilityRole::StaticText
+            }
             (_, AccessRole::ProgressBar) => {
                 let Some(range) = snapshot.range(node.id) else {
                     continue;
@@ -696,6 +721,7 @@ fn native_nodes(
                 AccessRole::Navigation
                     | AccessRole::Checkbox(_)
                     | AccessRole::TextField
+                    | AccessRole::Slider
                     | AccessRole::ProgressBar
                     | AccessRole::Status
             )
@@ -1500,6 +1526,84 @@ mod tests {
             }
             assert_eq!(calls.get(), total);
         }
+    }
+
+    #[test]
+    fn slider_requests_follow_the_visible_range_and_retire_on_disable() {
+        use mikui_core::components::{ScrollArea, Slider};
+        let core = Mikui::new()
+            .child(
+                ScrollArea::new().class("w-48 h-10").child(
+                    Slider::new()
+                        .class("w-16 h-16 shrink-0")
+                        .min(-2.)
+                        .max(8.)
+                        .step(3.)
+                        .value(8.),
+                ),
+            )
+            .child(Slider::new().disabled(true))
+            .child(Slider::new().class("w-0"));
+        let app = Rc::new(RefCell::new(WgpuApp::with_app_tree(
+            core,
+            WgpuRendererRegistry::with_defaults(),
+        )));
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let initial = plan(&app.borrow(), None, walk.unwrap()).unwrap();
+        let [slider, disabled] = initial.nodes.as_slice() else {
+            panic!("{:?}", initial.nodes)
+        };
+        let request = |plan: &Plan, target, action| {
+            plan.published.resolve_action(&app.borrow(), target, action)
+        };
+        let id = slider.id;
+        assert!(slider.focusable && !slider.pressable);
+        assert_eq!(slider.bounds[2], 64.);
+        assert!(slider.bounds[3] > 0. && slider.bounds[3] <= 40.);
+        assert_eq!(
+            initial.values[&id],
+            AccessibilityValue::Slider {
+                min: -2.,
+                value: 8.,
+                max: 8.
+            }
+        );
+        assert!(!disabled.enabled && !disabled.focusable && !disabled.pressable);
+        assert!(request(&initial, disabled.id, AccessibilityAction::Focus).is_none());
+        assert!(request(&initial, id, AccessibilityAction::Press).is_none());
+        let focus = request(&initial, id, AccessibilityAction::Focus);
+        assert!(dispatch_action(&app, focus));
+        let target = app.borrow().focused_node().unwrap();
+        let (_, walk) = WgpuApp::update_owner_frame(
+            &app,
+            || {},
+            || {
+                assert!(app
+                    .borrow_mut()
+                    .apply_slider_key(winit::keyboard::KeyCode::ArrowLeft.into()));
+            },
+        );
+        let adjusted = plan(&app.borrow(), Some(&initial.published), walk.unwrap()).unwrap();
+        assert_eq!(adjusted.focus, Some(id));
+        assert_eq!(
+            adjusted.values[&id],
+            AccessibilityValue::Slider {
+                min: -2.,
+                value: 7.,
+                max: 8.
+            }
+        );
+        app.borrow()
+            .core()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_custom_props(target, &serde_json::json!({"disabled": true}));
+        assert!(request(&adjusted, id, AccessibilityAction::Focus).is_none());
+        let (_, walk) = WgpuApp::update_owner_frame(&app, || {}, || {});
+        let inactive = plan(&app.borrow(), Some(&adjusted.published), walk.unwrap()).unwrap();
+        assert_eq!(inactive.focus, None);
+        assert!(request(&inactive, id, AccessibilityAction::Focus).is_none());
     }
 
     #[test]

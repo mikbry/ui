@@ -13,13 +13,14 @@ nonfinite bounds before selecting a paint path. A zero-width filled segment
 contributes no pixels. Fractional positions and ordinary fractional lengths
 are supported.
 
-The tests compare against independently authored legacy Quads. They drive
-`WgpuApp` and the registered Slider renderer in light and dark themes, checking
-the native press/drag update and disabled hit behavior. The focused case
-supplies focus through the host's focus state and checks the same chrome as
-the default case. Native Slider does not have a Tab stop or separate focus
-paint. The hit rectangle includes the thumb's horizontal overhang, and the
-value rectangle remains the track itself.
+The [retained Slider](../../examples/shadcn-parity/README.md#slider-recipe)
+now has a Tab stop and a thumb halo (#276). The hit rectangle covers the
+allocated box. The value rectangle follows the thumb center between its
+inset endpoints. The immediate-mode widget keeps its original track mapping.
+
+The tests compare the retained renderer against independently positioned
+Quads in light, dark and high contrast. They exercise Tab focus, keyboard
+adjustments, press and drag, and disabled hit behavior.
 
 GPU tests compare exact no-Slug frames, check Slug interior, border and
 exterior pixels, and bound total alpha coverage. Isolated subpixel and square
@@ -33,5 +34,5 @@ cargo test --locked -p mikui-wgpu --features gpu-tests --test rounded_component_
 cargo test --locked -p mikui-wgpu --no-default-features --features gpu-tests --test rounded_component_chrome_gpu
 ```
 
-All four runs passed on Apple M4 Max Metal. The tests use Vulkan with a CPU
+The original #281 runs passed on Apple M4 Max Metal. The tests use Vulkan with a CPU
 adapter on Linux. That adapter was unavailable for this local run.

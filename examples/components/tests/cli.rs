@@ -32,6 +32,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "button-group",
         "input-group",
         "combobox",
+        "slider",
         "resizable",
         "conversation",
         "data-table",
@@ -69,6 +70,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         ("Actions", "menubar"),
         ("Inputs", "input-group"),
         ("Inputs", "combobox"),
+        ("Inputs", "slider"),
         ("Layout", "resizable"),
         ("Layout", "direction"),
         ("Feedback", "progress"),
@@ -111,11 +113,12 @@ fn headless_takes_precedence_over_the_appkit_opt_in() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a foreground macOS desktop with Metal"]
-fn appkit_catalogue_reads_typography_and_edits_combobox() {
+fn appkit_catalogue_reads_typography_edits_combobox_and_adjusts_slider() {
     for (args, route) in [
         (&[][..], "grouped"),
         (&["typography"][..], "direct"),
         (&["combobox"][..], "Combobox"),
+        (&["slider"][..], "Slider"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_components"))
             .args(args)

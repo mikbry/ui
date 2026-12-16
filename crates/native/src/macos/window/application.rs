@@ -455,6 +455,11 @@ impl AppKitWindow {
 
     #[doc(hidden)]
     pub fn __debug_post_key(&self, code: u16, text: &str) {
+        self.__debug_post_held_key(code, text, 0);
+    }
+
+    #[doc(hidden)]
+    pub fn __debug_post_held_key(&self, code: u16, text: &str, repeats: usize) {
         let _pool = AutoreleasePool::new();
         unsafe {
             let number: isize = send0(self.as_raw().as_ptr(), sel("windowNumber"));
@@ -474,10 +479,12 @@ impl AppKitWindow {
                 ObjcBool,
                 u16,
             ) -> Id = std::mem::transmute(objc_msgSend as *const ());
-            for kind in [10, 11] {
+            for index in 0..=repeats + 1 {
+                let kind = if index > repeats { 11 } else { 10 };
+                let repeat = kind == 10 && index != 0;
                 let event = key(class("NSEvent"),
                     sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
-                    kind, Point(0.0, 0.0), 0, 0.0, number, ptr::null_mut(), text, text, to_objc_bool(false), code);
+                    kind, Point(0.0, 0.0), 0, 0.0, number, ptr::null_mut(), text, text, to_objc_bool(repeat), code);
                 assert!(!event.is_null());
                 post_event(shared_application(), event);
             }
