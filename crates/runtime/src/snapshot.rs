@@ -167,6 +167,8 @@ pub enum KindSnapshot {
     /// gate compares structural shape, not image content.
     Image {
         source: ImageSourceSnapshot,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        alt: Option<String>,
         fit: crate::props::ImageFit,
         width: u32,
         height: u32,
@@ -250,6 +252,7 @@ impl NodeSnapshot {
                         ImageSourceSnapshot::Encoded { format: *format }
                     }
                 },
+                alt: img.alt.clone(),
                 fit: img.fit,
                 width: img.width,
                 height: img.height,

@@ -9,7 +9,8 @@
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
 //! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Spinner
-//! and the retained Sidebar, Menubar and Navigation Menu with zero rotation.
+//! plus named images and the retained Sidebar, Menubar and Navigation Menu
+//! with zero rotation.
 //! Other renderers may introduce scopes. They and all rotations fail closed,
 //! including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
@@ -162,7 +163,13 @@ impl FrameSnapshot {
                 && node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. }
                     if type_name == mikui_core::components::Spinner::TYPE_NAME);
+            // Avatar fit changes UVs inside the same layout box. Unnamed
+            // images retain the existing unsupported-frame behavior.
+            let named_image = node.children.is_empty()
+                && matches!(&node.kind, NodeKind::Image(img)
+                    if img.alt.as_deref().is_some_and(|alt| !alt.is_empty()));
             if !panel
+                && !named_image
                 && !supported_spinner
                 && !menubar
                 && !supported_navigation

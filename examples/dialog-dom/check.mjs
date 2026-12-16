@@ -1,5 +1,6 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkAvatar } from '../web-showcase/check-avatar.mjs';
 import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
@@ -21,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
+  { name: 'avatar', label: 'Avatar', check: checkAvatar },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
   { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
   { name: 'item', label: 'Item', check: checkItem },

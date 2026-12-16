@@ -7,6 +7,7 @@ To open a single example, append one of these selectors after `--` in the same c
 
 | Selector | Example |
 | --- | --- |
+| `--avatar` | Show initials with and without an image, also available under **Data display → Avatar** |
 | `--combobox` | Search and select a framework |
 | `--conversation` | Read messages, open Route.pdf or select Save |
 | `--data-table` | Filter, sort and select payments |
@@ -76,6 +77,7 @@ To check the grouped catalogue and all selectors on a Unix host, run
 
 ```sh
 cargo build --locked -p console-showcase
+python3 -B crates/console/tests/avatar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/button_group_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_combobox_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/conversation_pty.py target/debug/console-showcase
