@@ -9,7 +9,7 @@ use mikui_native::appkit::{
     AppKitWindow,
 };
 use mikui_runtime::NodeId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Weak;
 
 impl WgpuApp {
@@ -257,8 +257,6 @@ impl Editor {
 pub struct AppKitRetainedInput<'window> {
     router: AppKitInputRouter<'window>,
     editor: Option<Editor>,
-    // Key code -> original tree and thumb. Repeats cannot transfer focus.
-    slider_keys: HashMap<u16, (Weak<()>, NodeId)>,
 }
 
 impl<'window> AppKitRetainedInput<'window> {
@@ -266,7 +264,6 @@ impl<'window> AppKitRetainedInput<'window> {
         Self {
             router: AppKitInputRouter::new(window),
             editor: None,
-            slider_keys: HashMap::new(),
         }
     }
 
@@ -276,7 +273,6 @@ impl<'window> AppKitRetainedInput<'window> {
 
     pub fn focus_lost(&mut self) {
         self.editor = None;
-        self.slider_keys.clear();
         self.router.focus_lost();
     }
 
@@ -293,7 +289,6 @@ impl<'window> AppKitRetainedInput<'window> {
     pub fn apply(&mut self, app: &mut WgpuApp, snapshot: Option<&AppKitInputSnapshot>) {
         let Some(snapshot) = snapshot else {
             self.blur();
-            self.slider_keys.clear();
             app.apply_appkit_input(self.session(), None);
             return;
         };
@@ -306,7 +301,6 @@ impl<'window> AppKitRetainedInput<'window> {
             repeat,
         } = snapshot.input()
         {
-            let held = self.slider_keys.remove(&code);
             // An editor may swallow the release, but the app's overlay router
             // still owns the matching press (Escape stays latched otherwise).
             let release = |app: &mut WgpuApp| {
@@ -329,26 +323,12 @@ impl<'window> AppKitRetainedInput<'window> {
                     release(app);
                     return;
                 }
-            } else if snapshot.is_text_key_continuation()
-                || (repeat && !held.is_some_and(|owner| Self::owns_slider(app, &owner)))
-            {
+            } else if snapshot.is_text_key_continuation() {
                 release(app);
                 return;
             }
-            if let Some(node) = app.appkit_key_event(snapshot, code, pressed, repeat) {
-                let tree = app.core().expect("live slider").borrow().tree().identity();
-                self.slider_keys.insert(code, (tree, node));
-            }
-            return;
         }
         app.apply_appkit_input(self.session(), Some(snapshot));
-    }
-
-    fn owns_slider(app: &WgpuApp, (tree, node): &(Weak<()>, NodeId)) -> bool {
-        app.focused_node() == Some(*node)
-            && app
-                .core()
-                .is_some_and(|core| tree.ptr_eq(&core.borrow().tree().identity()))
     }
 
     fn blur(&mut self) {
@@ -376,8 +356,6 @@ impl<'window> AppKitRetainedInput<'window> {
     /// Synchronize focus, selection and candidate position after the retained
     /// walk, before the next native dispatch.
     pub(super) fn sync(&mut self, app: &WgpuApp) -> Result<(), MikuiError> {
-        self.slider_keys
-            .retain(|_, owner| Self::owns_slider(app, owner));
         let Some((node, revision)) = app
             .text_field_ime_target()
             .filter(|_| self.session().is_active())
