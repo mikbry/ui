@@ -2552,7 +2552,6 @@ impl WgpuApp {
                 repeat,
             } => {
                 let _ = self.appkit_key_event(snapshot, code, pressed, repeat);
-                return;
             }
             AppKitInput::PointerMoved { .. }
             | AppKitInput::PointerButton { .. }
