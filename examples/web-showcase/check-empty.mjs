@@ -82,8 +82,7 @@ export async function checkEmpty({ evaluate, send, origin }) {
     assert.deepEqual(await evaluate('trusted'), [true, true, true]);
     assert.deepEqual(await evaluate('activations'), ['Empty: New project', 'Empty: Import', 'Empty: New project']);
   }
-  // Leaving the section scrolls back to the Menubar. Do this after both
-  // widths so that keyboard scrolling cannot move the next click target.
+  // Shift-Tab skips the static Spinner and the closed panel's descendants.
   await key('Tab', 8);
-  assert(await evaluate('!states.some(s => s.contains(document.activeElement))'));
+  assert(await evaluate('document.activeElement === document.querySelector("[data-slot=popover-trigger]")'));
 }

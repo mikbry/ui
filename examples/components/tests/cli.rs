@@ -47,6 +47,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "hover-card",
         "menubar",
         "native-select",
+        "popover",
         "progress",
         "typography",
         "toast",
@@ -77,6 +78,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         ("Actions", "toggle"),
         ("Actions", "toggle-group"),
         ("Actions", "menubar"),
+        ("Actions", "popover"),
         ("Inputs", "input-group"),
         ("Inputs", "native-select"),
         ("Inputs", "combobox"),
@@ -130,6 +132,7 @@ fn appkit_catalogue_reads_typography_edits_combobox_and_adjusts_slider() {
         (&["typography"][..], "direct"),
         (&["combobox"][..], "Combobox"),
         (&["slider"][..], "Slider"),
+        (&["popover"][..], "Popover"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_components"))
             .args(args)

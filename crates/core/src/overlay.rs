@@ -759,6 +759,22 @@ impl OverlayBinding {
         owned: Vec<NodeId>,
     ) {
         menu.open();
+        self.push(stack, rect, owned);
+    }
+
+    /// A free-form popover has no menu selection or menu key handling.
+    pub fn open_popover(
+        &self,
+        stack: &mut OverlayStack,
+        state: &mut PopoverState,
+        rect: Rect,
+        owned: Vec<NodeId>,
+    ) {
+        state.open();
+        self.push(stack, rect, owned);
+    }
+
+    fn push(&self, stack: &mut OverlayStack, rect: Rect, owned: Vec<NodeId>) {
         stack.push(OverlayEntry {
             node: self.node,
             rect,

@@ -12,6 +12,7 @@ use web_sys::{
 
 use super::{
     ancestor_tree_roots, fire_action,
+    popup::PopupOwner,
     windowed::{listen_for_element, AttachedListener},
 };
 use crate::dialog::claim_popup_backdrop;
@@ -50,6 +51,7 @@ struct Projection {
     options: Vec<HtmlElement>,
     was_connected: Cell<bool>,
     keep_query_until_blur: Cell<bool>,
+    dismissal: PopupOwner,
     outside_listener: Cell<Option<AttachedListener>>,
     pending_presses: RefCell<Vec<PendingPress>>,
 }
@@ -67,8 +69,10 @@ impl Projection {
         let model = &snapshot.model;
         let open = model.is_open();
         if open {
+            self.dismissal.open(&self.popup);
             self.keep_query_until_blur.set(false);
         } else {
+            self.dismissal.close();
             self.pending_presses.borrow_mut().clear();
         }
         let value = if open || self.keep_query_until_blur.get() {
@@ -214,13 +218,14 @@ impl Projection {
             // after a live interaction or document press retires the listener.
             if !this.root.is_connected() {
                 if this.was_connected.get() {
+                    this.dismissal.close();
                     this.pending_presses.borrow_mut().clear();
                     this.outside_listener.take();
                 }
                 return;
             }
             this.was_connected.set(true);
-            if this.is_open() {
+            if this.is_open() && this.dismissal.owns(&event) {
                 // A stopped synthetic event can be dispatched again before its timer runs.
                 this.finish_press(&event);
                 if let Err(error) = this.capture_press(&event, None) {
@@ -443,6 +448,7 @@ pub(super) fn render(
         options,
         was_connected: Cell::new(false),
         keep_query_until_blur: Cell::new(false),
+        dismissal: PopupOwner::new(document)?,
         outside_listener: Cell::new(None),
         pending_presses: RefCell::new(Vec::new()),
     });

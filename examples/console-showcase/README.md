@@ -19,6 +19,7 @@ To open a single example, append one of these selectors after `--` in the same c
 | `--kbd` | Preview keycaps and keyboard shortcuts, also available under **Data display → Kbd** |
 | `--native-select` | Choose fruit and delivery options in a retained preview |
 | `--navigation-menu` | Explore links with the keyboard or mouse. Add `--retained` for retained output. |
+| `--popover` | Edit [Dimensions](../../docs/popover.md) and open a nested panel |
 | `--resizable` | Move horizontal and vertical dividers with the arrow keys or Home and End |
 | `--sidebar` | Toggle the sidebar. Add `--right` for the opposite edge. |
 | `--slider` | Use Left and Right to adjust the enabled slider, also available under **Inputs → Slider** |
@@ -60,8 +61,8 @@ move to the next or previous control. Reopening restores the filter. With
 the field closed, press `q` to quit. The focused example prints the original
 zero-based indices received by `on_select` after restoring the terminal.
 
-Add `--fresh` for full repaint or `--overlays` to include a Menubar and a
-Toast viewport. Choose **File → Notify** to show a two-second notification.
+Add `--fresh` for full repaint or `--overlays` to include a Menubar, Popover
+and Toast viewport. Choose **File → Notify** to show a two-second notification.
 The open list hides notifications while their deadlines keep running.
 A click on a result over the menu selects only that result.
 
@@ -111,6 +112,7 @@ python3 -B crates/console/tests/slider_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/retained_toast_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/menubar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/navigation_menu_pty.py target/debug/console-showcase
+python3 -B crates/console/tests/popover_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/resizable_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/sidebar_pty.py target/debug/console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase

@@ -2136,6 +2136,31 @@ mod tests {
     }
 
     #[test]
+    fn view_wire_format_distinguishes_legacy_views_and_button_groups() {
+        use serde_json::json;
+
+        for (wire, label) in [
+            (json!({"kind": "view"}), None),
+            (
+                json!({"kind": "view", "aspect_ratio": {"width": 16, "height": 9}}),
+                None,
+            ),
+            (json!({"kind": "view", "button_group": ""}), Some("")),
+            (
+                json!({"kind": "view", "button_group": "Edit"}),
+                Some("Edit"),
+            ),
+        ] {
+            let kind: NodeKind = serde_json::from_value(wire.clone()).unwrap();
+            let NodeKind::View(props) = &kind else {
+                panic!("expected a View")
+            };
+            assert_eq!(props.button_group.as_deref(), label);
+            assert_eq!(serde_json::to_value(kind).unwrap(), wire);
+        }
+    }
+
+    #[test]
     fn push_view_attaches_to_parent() {
         let mut tree = AppTree::new();
         let root = tree.root();

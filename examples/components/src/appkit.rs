@@ -44,6 +44,7 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
     })?;
     let mut app = crate::desktop::renderer(core)?;
     catalogue.select(&mut app, entry)?;
+    let proof = smoke.then(|| smoke::Proof::new(entry, &app));
     let mut owner = AppKitAccessibility::new(&window, app);
     if !owner.set_enabled(true) {
         return Err("could not attach Components accessibility".into());
@@ -57,7 +58,7 @@ pub(super) fn run(entry: &'static Entry, smoke: bool) -> Result<()> {
         keyboard: AppKitRetainedInput::new(&window),
         input: Vec::new(),
         retry: false,
-        proof: smoke.then(|| smoke::Proof::new(entry)),
+        proof,
     };
     let mut result = Ok(());
     application.run(&window, |event| {
