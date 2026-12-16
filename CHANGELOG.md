@@ -8,6 +8,8 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
+- `plan_wrapped_bidi_text` (opt-in `opentype-shaping`): width-driven wrapping that resolves the whole paragraph once, applies L1/L2 per line and keeps global logical cluster ranges, plus `bidi::CaretLine` for split carets, visual movement and discontiguous selection over the shaper's clusters. Not yet wired into native retained labels or text fields. (#276)
+- `mikui_text::bidi`: owned UAX #9 resolver with tables generated from pinned Unicode 16.0.0 data, validated against the official `BidiTest.txt` and `BidiCharacterTest.txt` (small unmodified samples are checked in and always run; the full pinned files are fetched by `crates/text/tools/fetch_unicode_test_data.sh` into a cache outside the repository and run when present), and replaces `unicode-bidi` in the opt-in OpenType bidi planner (HarfRust shaping unchanged; planner output pinned by a snapshot). (#276)
 - **Owned OpenType shaper (#276).** `mikui_text::shaping::owned::shape_span`
   shapes one Latin or Arabic directional span without HarfRust: cmap-aware
   normalization, Arabic joining, GSUB and GPOS lookups, GDEF classes and mark

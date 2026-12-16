@@ -1,0 +1,1706 @@
+## latin auto 16
+para 0..11 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  run 0..11 clusters=0..11 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=11.328 glyphs=[6234]
+  cl 1 bytes=1..2 Ltr left=11.328 right=18.032 glyphs=[6260]
+  cl 2 bytes=2..3 Ltr left=18.032 right=22.016 glyphs=[6267]
+  cl 3 bytes=3..4 Ltr left=22.016 right=26.000 glyphs=[6267]
+  cl 4 bytes=4..5 Ltr left=26.000 right=33.952 glyphs=[6270]
+  cl 5 bytes=5..6 Ltr left=33.952 right=38.624 glyphs=[1]
+  cl 6 bytes=6..7 Ltr left=38.624 right=49.888 glyphs=[6278]
+  cl 7 bytes=7..8 Ltr left=49.888 right=57.840 glyphs=[6270]
+  cl 8 bytes=8..9 Ltr left=57.840 right=63.824 glyphs=[6273]
+  cl 9 bytes=9..10 Ltr left=63.824 right=67.808 glyphs=[6267]
+  cl 10 bytes=10..11 Ltr left=67.808 right=75.840 glyphs=[6259]
+## latin auto 31.5
+para 0..11 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  run 0..11 clusters=0..11 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=22.302 glyphs=[6234]
+  cl 1 bytes=1..2 Ltr left=22.302 right=35.500 glyphs=[6260]
+  cl 2 bytes=2..3 Ltr left=35.500 right=43.344 glyphs=[6267]
+  cl 3 bytes=3..4 Ltr left=43.344 right=51.188 glyphs=[6267]
+  cl 4 bytes=4..5 Ltr left=51.188 right=66.843 glyphs=[6270]
+  cl 5 bytes=5..6 Ltr left=66.843 right=76.041 glyphs=[1]
+  cl 6 bytes=6..7 Ltr left=76.041 right=98.217 glyphs=[6278]
+  cl 7 bytes=7..8 Ltr left=98.217 right=113.873 glyphs=[6270]
+  cl 8 bytes=8..9 Ltr left=113.873 right=125.654 glyphs=[6273]
+  cl 9 bytes=9..10 Ltr left=125.654 right=133.497 glyphs=[6267]
+  cl 10 bytes=10..11 Ltr left=133.497 right=149.310 glyphs=[6259]
+## latin ltr 16
+para 0..11 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  run 0..11 clusters=0..11 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=11.328 glyphs=[6234]
+  cl 1 bytes=1..2 Ltr left=11.328 right=18.032 glyphs=[6260]
+  cl 2 bytes=2..3 Ltr left=18.032 right=22.016 glyphs=[6267]
+  cl 3 bytes=3..4 Ltr left=22.016 right=26.000 glyphs=[6267]
+  cl 4 bytes=4..5 Ltr left=26.000 right=33.952 glyphs=[6270]
+  cl 5 bytes=5..6 Ltr left=33.952 right=38.624 glyphs=[1]
+  cl 6 bytes=6..7 Ltr left=38.624 right=49.888 glyphs=[6278]
+  cl 7 bytes=7..8 Ltr left=49.888 right=57.840 glyphs=[6270]
+  cl 8 bytes=8..9 Ltr left=57.840 right=63.824 glyphs=[6273]
+  cl 9 bytes=9..10 Ltr left=63.824 right=67.808 glyphs=[6267]
+  cl 10 bytes=10..11 Ltr left=67.808 right=75.840 glyphs=[6259]
+## latin ltr 31.5
+para 0..11 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  run 0..11 clusters=0..11 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=22.302 glyphs=[6234]
+  cl 1 bytes=1..2 Ltr left=22.302 right=35.500 glyphs=[6260]
+  cl 2 bytes=2..3 Ltr left=35.500 right=43.344 glyphs=[6267]
+  cl 3 bytes=3..4 Ltr left=43.344 right=51.188 glyphs=[6267]
+  cl 4 bytes=4..5 Ltr left=51.188 right=66.843 glyphs=[6270]
+  cl 5 bytes=5..6 Ltr left=66.843 right=76.041 glyphs=[1]
+  cl 6 bytes=6..7 Ltr left=76.041 right=98.217 glyphs=[6278]
+  cl 7 bytes=7..8 Ltr left=98.217 right=113.873 glyphs=[6270]
+  cl 8 bytes=8..9 Ltr left=113.873 right=125.654 glyphs=[6273]
+  cl 9 bytes=9..10 Ltr left=125.654 right=133.497 glyphs=[6267]
+  cl 10 bytes=10..11 Ltr left=133.497 right=149.310 glyphs=[6259]
+## latin rtl 16
+para 0..11 Rtl () order=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  run 0..11 clusters=0..11 level=2 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=11.328 glyphs=[6234]
+  cl 1 bytes=1..2 Ltr left=11.328 right=18.032 glyphs=[6260]
+  cl 2 bytes=2..3 Ltr left=18.032 right=22.016 glyphs=[6267]
+  cl 3 bytes=3..4 Ltr left=22.016 right=26.000 glyphs=[6267]
+  cl 4 bytes=4..5 Ltr left=26.000 right=33.952 glyphs=[6270]
+  cl 5 bytes=5..6 Ltr left=33.952 right=38.624 glyphs=[1]
+  cl 6 bytes=6..7 Ltr left=38.624 right=49.888 glyphs=[6278]
+  cl 7 bytes=7..8 Ltr left=49.888 right=57.840 glyphs=[6270]
+  cl 8 bytes=8..9 Ltr left=57.840 right=63.824 glyphs=[6273]
+  cl 9 bytes=9..10 Ltr left=63.824 right=67.808 glyphs=[6267]
+  cl 10 bytes=10..11 Ltr left=67.808 right=75.840 glyphs=[6259]
+## latin rtl 31.5
+para 0..11 Rtl () order=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  run 0..11 clusters=0..11 level=2 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=22.302 glyphs=[6234]
+  cl 1 bytes=1..2 Ltr left=22.302 right=35.500 glyphs=[6260]
+  cl 2 bytes=2..3 Ltr left=35.500 right=43.344 glyphs=[6267]
+  cl 3 bytes=3..4 Ltr left=43.344 right=51.188 glyphs=[6267]
+  cl 4 bytes=4..5 Ltr left=51.188 right=66.843 glyphs=[6270]
+  cl 5 bytes=5..6 Ltr left=66.843 right=76.041 glyphs=[1]
+  cl 6 bytes=6..7 Ltr left=76.041 right=98.217 glyphs=[6278]
+  cl 7 bytes=7..8 Ltr left=98.217 right=113.873 glyphs=[6270]
+  cl 8 bytes=8..9 Ltr left=113.873 right=125.654 glyphs=[6273]
+  cl 9 bytes=9..10 Ltr left=125.654 right=133.497 glyphs=[6267]
+  cl 10 bytes=10..11 Ltr left=133.497 right=149.310 glyphs=[6259]
+## arabic auto 16
+para 0..17 Rtl () order=[8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..17 clusters=0..9 level=1 Arabic
+  cl 8 bytes=15..17 Rtl left=0.000 right=3.248 glyphs=[4693]
+  cl 7 bytes=13..15 Rtl left=3.248 right=7.056 glyphs=[4648]
+  cl 6 bytes=11..13 Rtl left=7.056 right=10.720 glyphs=[1543]
+  cl 5 bytes=9..11 Rtl left=10.720 right=16.960 glyphs=[3871]
+  cl 4 bytes=8..9 Rtl left=16.960 right=21.632 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=21.632 right=28.864 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=28.864 right=36.000 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=36.000 right=39.920 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=39.920 right=49.008 glyphs=[1919]
+## arabic auto 31.5
+para 0..17 Rtl () order=[8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..17 clusters=0..9 level=1 Arabic
+  cl 8 bytes=15..17 Rtl left=0.000 right=6.395 glyphs=[4693]
+  cl 7 bytes=13..15 Rtl left=6.395 right=13.892 glyphs=[4648]
+  cl 6 bytes=11..13 Rtl left=13.892 right=21.105 glyphs=[1543]
+  cl 5 bytes=9..11 Rtl left=21.105 right=33.390 glyphs=[3871]
+  cl 4 bytes=8..9 Rtl left=33.390 right=42.588 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=42.588 right=56.826 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=56.826 right=70.875 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=70.875 right=78.592 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=78.592 right=96.484 glyphs=[1919]
+## arabic ltr 16
+para 0..17 Ltr () order=[8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..17 clusters=0..9 level=1 Arabic
+  cl 8 bytes=15..17 Rtl left=0.000 right=3.248 glyphs=[4693]
+  cl 7 bytes=13..15 Rtl left=3.248 right=7.056 glyphs=[4648]
+  cl 6 bytes=11..13 Rtl left=7.056 right=10.720 glyphs=[1543]
+  cl 5 bytes=9..11 Rtl left=10.720 right=16.960 glyphs=[3871]
+  cl 4 bytes=8..9 Rtl left=16.960 right=21.632 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=21.632 right=28.864 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=28.864 right=36.000 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=36.000 right=39.920 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=39.920 right=49.008 glyphs=[1919]
+## arabic ltr 31.5
+para 0..17 Ltr () order=[8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..17 clusters=0..9 level=1 Arabic
+  cl 8 bytes=15..17 Rtl left=0.000 right=6.395 glyphs=[4693]
+  cl 7 bytes=13..15 Rtl left=6.395 right=13.892 glyphs=[4648]
+  cl 6 bytes=11..13 Rtl left=13.892 right=21.105 glyphs=[1543]
+  cl 5 bytes=9..11 Rtl left=21.105 right=33.390 glyphs=[3871]
+  cl 4 bytes=8..9 Rtl left=33.390 right=42.588 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=42.588 right=56.826 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=56.826 right=70.875 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=70.875 right=78.592 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=78.592 right=96.484 glyphs=[1919]
+## arabic rtl 16
+para 0..17 Rtl () order=[8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..17 clusters=0..9 level=1 Arabic
+  cl 8 bytes=15..17 Rtl left=0.000 right=3.248 glyphs=[4693]
+  cl 7 bytes=13..15 Rtl left=3.248 right=7.056 glyphs=[4648]
+  cl 6 bytes=11..13 Rtl left=7.056 right=10.720 glyphs=[1543]
+  cl 5 bytes=9..11 Rtl left=10.720 right=16.960 glyphs=[3871]
+  cl 4 bytes=8..9 Rtl left=16.960 right=21.632 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=21.632 right=28.864 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=28.864 right=36.000 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=36.000 right=39.920 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=39.920 right=49.008 glyphs=[1919]
+## arabic rtl 31.5
+para 0..17 Rtl () order=[8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..17 clusters=0..9 level=1 Arabic
+  cl 8 bytes=15..17 Rtl left=0.000 right=6.395 glyphs=[4693]
+  cl 7 bytes=13..15 Rtl left=6.395 right=13.892 glyphs=[4648]
+  cl 6 bytes=11..13 Rtl left=13.892 right=21.105 glyphs=[1543]
+  cl 5 bytes=9..11 Rtl left=21.105 right=33.390 glyphs=[3871]
+  cl 4 bytes=8..9 Rtl left=33.390 right=42.588 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=42.588 right=56.826 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=56.826 right=70.875 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=70.875 right=78.592 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=78.592 right=96.484 glyphs=[1919]
+## mixed auto 16
+para 0..33 Ltr () order=[0, 1, 2, 3, 9, 10, 11, 8, 7, 6, 5, 4, 12, 13, 14, 15, 16, 17, 21, 20, 19, 18, 22, 23, 24]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..13 clusters=4..9 level=1 Arabic
+  run 13..16 clusters=9..12 level=2 Latin
+  run 16..22 clusters=12..18 level=0 Latin
+  run 22..30 clusters=18..22 level=1 Arabic
+  run 30..33 clusters=22..25 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=21.104 right=25.776 glyphs=[1]
+  cl 9 bytes=13..14 Ltr left=25.776 right=34.288 glyphs=[6211]
+  cl 10 bytes=14..15 Ltr left=34.288 right=42.800 glyphs=[6212]
+  cl 11 bytes=15..16 Ltr left=42.800 right=51.312 glyphs=[6213]
+  cl 8 bytes=12..13 Rtl left=51.312 right=55.984 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=55.984 right=63.216 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=63.216 right=70.352 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=70.352 right=74.272 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=74.272 right=83.360 glyphs=[1919]
+  cl 12 bytes=16..17 Ltr left=83.360 right=88.032 glyphs=[1]
+  cl 13 bytes=17..18 Ltr left=88.032 right=96.064 glyphs=[6259]
+  cl 14 bytes=18..19 Ltr left=96.064 right=102.768 glyphs=[6260]
+  cl 15 bytes=19..20 Ltr left=102.768 right=107.568 glyphs=[6261]
+  cl 16 bytes=20..21 Ltr left=107.568 right=112.240 glyphs=[1]
+  cl 17 bytes=21..22 Ltr left=112.240 right=116.320 glyphs=[6618]
+  cl 21 bytes=28..30 Rtl left=116.320 right=123.552 glyphs=[85]
+  cl 20 bytes=26..28 Rtl left=123.552 right=130.688 glyphs=[3080]
+  cl 19 bytes=24..26 Rtl left=130.688 right=134.608 glyphs=[3075]
+  cl 18 bytes=22..24 Rtl left=134.608 right=143.696 glyphs=[1919]
+  cl 22 bytes=30..31 Ltr left=143.696 right=147.776 glyphs=[6619]
+  cl 23 bytes=31..32 Ltr left=147.776 right=152.448 glyphs=[1]
+  cl 24 bytes=32..33 Ltr left=152.448 right=159.424 glyphs=[6281]
+## mixed auto 31.5
+para 0..33 Ltr () order=[0, 1, 2, 3, 9, 10, 11, 8, 7, 6, 5, 4, 12, 13, 14, 15, 16, 17, 21, 20, 19, 18, 22, 23, 24]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..13 clusters=4..9 level=1 Arabic
+  run 13..16 clusters=9..12 level=2 Latin
+  run 16..22 clusters=12..18 level=0 Latin
+  run 22..30 clusters=18..22 level=1 Arabic
+  run 30..33 clusters=22..25 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=41.549 right=50.746 glyphs=[1]
+  cl 9 bytes=13..14 Ltr left=50.746 right=67.505 glyphs=[6211]
+  cl 10 bytes=14..15 Ltr left=67.505 right=84.262 glyphs=[6212]
+  cl 11 bytes=15..16 Ltr left=84.262 right=101.020 glyphs=[6213]
+  cl 8 bytes=12..13 Rtl left=101.020 right=110.218 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=110.218 right=124.456 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=124.456 right=138.505 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=138.505 right=146.223 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=146.223 right=164.115 glyphs=[1919]
+  cl 12 bytes=16..17 Ltr left=164.115 right=173.313 glyphs=[1]
+  cl 13 bytes=17..18 Ltr left=173.313 right=189.126 glyphs=[6259]
+  cl 14 bytes=18..19 Ltr left=189.126 right=202.324 glyphs=[6260]
+  cl 15 bytes=19..20 Ltr left=202.324 right=211.774 glyphs=[6261]
+  cl 16 bytes=20..21 Ltr left=211.774 right=220.972 glyphs=[1]
+  cl 17 bytes=21..22 Ltr left=220.972 right=229.005 glyphs=[6618]
+  cl 21 bytes=28..30 Rtl left=229.005 right=243.243 glyphs=[85]
+  cl 20 bytes=26..28 Rtl left=243.243 right=257.292 glyphs=[3080]
+  cl 19 bytes=24..26 Rtl left=257.292 right=265.009 glyphs=[3075]
+  cl 18 bytes=22..24 Rtl left=265.009 right=282.901 glyphs=[1919]
+  cl 22 bytes=30..31 Ltr left=282.901 right=290.934 glyphs=[6619]
+  cl 23 bytes=31..32 Ltr left=290.934 right=300.132 glyphs=[1]
+  cl 24 bytes=32..33 Ltr left=300.132 right=313.866 glyphs=[6281]
+## mixed ltr 16
+para 0..33 Ltr () order=[0, 1, 2, 3, 9, 10, 11, 8, 7, 6, 5, 4, 12, 13, 14, 15, 16, 17, 21, 20, 19, 18, 22, 23, 24]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..13 clusters=4..9 level=1 Arabic
+  run 13..16 clusters=9..12 level=2 Latin
+  run 16..22 clusters=12..18 level=0 Latin
+  run 22..30 clusters=18..22 level=1 Arabic
+  run 30..33 clusters=22..25 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=21.104 right=25.776 glyphs=[1]
+  cl 9 bytes=13..14 Ltr left=25.776 right=34.288 glyphs=[6211]
+  cl 10 bytes=14..15 Ltr left=34.288 right=42.800 glyphs=[6212]
+  cl 11 bytes=15..16 Ltr left=42.800 right=51.312 glyphs=[6213]
+  cl 8 bytes=12..13 Rtl left=51.312 right=55.984 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=55.984 right=63.216 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=63.216 right=70.352 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=70.352 right=74.272 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=74.272 right=83.360 glyphs=[1919]
+  cl 12 bytes=16..17 Ltr left=83.360 right=88.032 glyphs=[1]
+  cl 13 bytes=17..18 Ltr left=88.032 right=96.064 glyphs=[6259]
+  cl 14 bytes=18..19 Ltr left=96.064 right=102.768 glyphs=[6260]
+  cl 15 bytes=19..20 Ltr left=102.768 right=107.568 glyphs=[6261]
+  cl 16 bytes=20..21 Ltr left=107.568 right=112.240 glyphs=[1]
+  cl 17 bytes=21..22 Ltr left=112.240 right=116.320 glyphs=[6618]
+  cl 21 bytes=28..30 Rtl left=116.320 right=123.552 glyphs=[85]
+  cl 20 bytes=26..28 Rtl left=123.552 right=130.688 glyphs=[3080]
+  cl 19 bytes=24..26 Rtl left=130.688 right=134.608 glyphs=[3075]
+  cl 18 bytes=22..24 Rtl left=134.608 right=143.696 glyphs=[1919]
+  cl 22 bytes=30..31 Ltr left=143.696 right=147.776 glyphs=[6619]
+  cl 23 bytes=31..32 Ltr left=147.776 right=152.448 glyphs=[1]
+  cl 24 bytes=32..33 Ltr left=152.448 right=159.424 glyphs=[6281]
+## mixed ltr 31.5
+para 0..33 Ltr () order=[0, 1, 2, 3, 9, 10, 11, 8, 7, 6, 5, 4, 12, 13, 14, 15, 16, 17, 21, 20, 19, 18, 22, 23, 24]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..13 clusters=4..9 level=1 Arabic
+  run 13..16 clusters=9..12 level=2 Latin
+  run 16..22 clusters=12..18 level=0 Latin
+  run 22..30 clusters=18..22 level=1 Arabic
+  run 30..33 clusters=22..25 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=41.549 right=50.746 glyphs=[1]
+  cl 9 bytes=13..14 Ltr left=50.746 right=67.505 glyphs=[6211]
+  cl 10 bytes=14..15 Ltr left=67.505 right=84.262 glyphs=[6212]
+  cl 11 bytes=15..16 Ltr left=84.262 right=101.020 glyphs=[6213]
+  cl 8 bytes=12..13 Rtl left=101.020 right=110.218 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=110.218 right=124.456 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=124.456 right=138.505 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=138.505 right=146.223 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=146.223 right=164.115 glyphs=[1919]
+  cl 12 bytes=16..17 Ltr left=164.115 right=173.313 glyphs=[1]
+  cl 13 bytes=17..18 Ltr left=173.313 right=189.126 glyphs=[6259]
+  cl 14 bytes=18..19 Ltr left=189.126 right=202.324 glyphs=[6260]
+  cl 15 bytes=19..20 Ltr left=202.324 right=211.774 glyphs=[6261]
+  cl 16 bytes=20..21 Ltr left=211.774 right=220.972 glyphs=[1]
+  cl 17 bytes=21..22 Ltr left=220.972 right=229.005 glyphs=[6618]
+  cl 21 bytes=28..30 Rtl left=229.005 right=243.243 glyphs=[85]
+  cl 20 bytes=26..28 Rtl left=243.243 right=257.292 glyphs=[3080]
+  cl 19 bytes=24..26 Rtl left=257.292 right=265.009 glyphs=[3075]
+  cl 18 bytes=22..24 Rtl left=265.009 right=282.901 glyphs=[1919]
+  cl 22 bytes=30..31 Ltr left=282.901 right=290.934 glyphs=[6619]
+  cl 23 bytes=31..32 Ltr left=290.934 right=300.132 glyphs=[1]
+  cl 24 bytes=32..33 Ltr left=300.132 right=313.866 glyphs=[6281]
+## mixed rtl 16
+para 0..33 Rtl () order=[24, 23, 22, 21, 20, 19, 18, 17, 16, 13, 14, 15, 12, 9, 10, 11, 8, 7, 6, 5, 4, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..13 clusters=3..9 level=1 Arabic
+  run 13..16 clusters=9..12 level=2 Latin
+  run 16..17 clusters=12..13 level=1 Latin
+  run 17..20 clusters=13..16 level=2 Latin
+  run 20..32 clusters=16..24 level=1 Arabic
+  run 32..33 clusters=24..25 level=2 Latin
+  cl 24 bytes=32..33 Ltr left=0.000 right=6.976 glyphs=[6281]
+  cl 23 bytes=31..32 Rtl left=6.976 right=11.648 glyphs=[1]
+  cl 22 bytes=30..31 Rtl left=11.648 right=18.976 glyphs=[3]
+  cl 21 bytes=28..30 Rtl left=18.976 right=26.208 glyphs=[85]
+  cl 20 bytes=26..28 Rtl left=26.208 right=33.344 glyphs=[3080]
+  cl 19 bytes=24..26 Rtl left=33.344 right=37.264 glyphs=[3075]
+  cl 18 bytes=22..24 Rtl left=37.264 right=46.352 glyphs=[1919]
+  cl 17 bytes=21..22 Rtl left=46.352 right=53.680 glyphs=[4]
+  cl 16 bytes=20..21 Rtl left=53.680 right=58.352 glyphs=[1]
+  cl 13 bytes=17..18 Ltr left=58.352 right=66.384 glyphs=[6259]
+  cl 14 bytes=18..19 Ltr left=66.384 right=73.088 glyphs=[6260]
+  cl 15 bytes=19..20 Ltr left=73.088 right=77.888 glyphs=[6261]
+  cl 12 bytes=16..17 Rtl left=77.888 right=82.560 glyphs=[1]
+  cl 9 bytes=13..14 Ltr left=82.560 right=91.072 glyphs=[6211]
+  cl 10 bytes=14..15 Ltr left=91.072 right=99.584 glyphs=[6212]
+  cl 11 bytes=15..16 Ltr left=99.584 right=108.096 glyphs=[6213]
+  cl 8 bytes=12..13 Rtl left=108.096 right=112.768 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=112.768 right=120.000 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=120.000 right=127.136 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=127.136 right=131.056 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=131.056 right=140.144 glyphs=[1919]
+  cl 3 bytes=3..4 Rtl left=140.144 right=144.816 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=144.816 right=151.536 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=151.536 right=159.312 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=159.312 right=165.920 glyphs=[6258]
+## mixed rtl 31.5
+para 0..33 Rtl () order=[24, 23, 22, 21, 20, 19, 18, 17, 16, 13, 14, 15, 12, 9, 10, 11, 8, 7, 6, 5, 4, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..13 clusters=3..9 level=1 Arabic
+  run 13..16 clusters=9..12 level=2 Latin
+  run 16..17 clusters=12..13 level=1 Latin
+  run 17..20 clusters=13..16 level=2 Latin
+  run 20..32 clusters=16..24 level=1 Arabic
+  run 32..33 clusters=24..25 level=2 Latin
+  cl 24 bytes=32..33 Ltr left=0.000 right=13.734 glyphs=[6281]
+  cl 23 bytes=31..32 Rtl left=13.734 right=22.932 glyphs=[1]
+  cl 22 bytes=30..31 Rtl left=22.932 right=37.359 glyphs=[3]
+  cl 21 bytes=28..30 Rtl left=37.359 right=51.597 glyphs=[85]
+  cl 20 bytes=26..28 Rtl left=51.597 right=65.646 glyphs=[3080]
+  cl 19 bytes=24..26 Rtl left=65.646 right=73.363 glyphs=[3075]
+  cl 18 bytes=22..24 Rtl left=73.363 right=91.255 glyphs=[1919]
+  cl 17 bytes=21..22 Rtl left=91.255 right=105.682 glyphs=[4]
+  cl 16 bytes=20..21 Rtl left=105.682 right=114.880 glyphs=[1]
+  cl 13 bytes=17..18 Ltr left=114.880 right=130.693 glyphs=[6259]
+  cl 14 bytes=18..19 Ltr left=130.693 right=143.892 glyphs=[6260]
+  cl 15 bytes=19..20 Ltr left=143.892 right=153.342 glyphs=[6261]
+  cl 12 bytes=16..17 Rtl left=153.342 right=162.540 glyphs=[1]
+  cl 9 bytes=13..14 Ltr left=162.540 right=179.298 glyphs=[6211]
+  cl 10 bytes=14..15 Ltr left=179.298 right=196.056 glyphs=[6212]
+  cl 11 bytes=15..16 Ltr left=196.056 right=212.814 glyphs=[6213]
+  cl 8 bytes=12..13 Rtl left=212.814 right=222.012 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=222.012 right=236.250 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=236.250 right=250.299 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=250.299 right=258.016 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=258.016 right=275.908 glyphs=[1919]
+  cl 3 bytes=3..4 Rtl left=275.908 right=285.106 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=285.106 right=298.336 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=298.336 right=313.645 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=313.645 right=326.655 glyphs=[6258]
+## digits-rtl auto 16
+para 0..18 Rtl () order=[10, 11, 9, 5, 6, 7, 8, 4, 3, 2, 1, 0]
+  run 0..9 clusters=0..5 level=1 Arabic
+  run 9..13 clusters=5..9 level=2 Latin
+  run 13..14 clusters=9..10 level=1 Latin
+  run 14..18 clusters=10..12 level=2 Arabic
+  cl 10 bytes=14..16 Ltr left=0.000 right=9.360 glyphs=[115]
+  cl 11 bytes=16..18 Ltr left=9.360 right=18.720 glyphs=[116]
+  cl 9 bytes=13..14 Rtl left=18.720 right=23.392 glyphs=[1]
+  cl 5 bytes=9..10 Ltr left=23.392 right=31.904 glyphs=[6211]
+  cl 6 bytes=10..11 Ltr left=31.904 right=40.416 glyphs=[6212]
+  cl 7 bytes=11..12 Ltr left=40.416 right=43.648 glyphs=[6664]
+  cl 8 bytes=12..13 Ltr left=43.648 right=52.160 glyphs=[6215]
+  cl 4 bytes=8..9 Rtl left=52.160 right=56.832 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=56.832 right=64.064 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=64.064 right=71.200 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=71.200 right=75.120 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=75.120 right=84.208 glyphs=[1919]
+## digits-rtl auto 31.5
+para 0..18 Rtl () order=[10, 11, 9, 5, 6, 7, 8, 4, 3, 2, 1, 0]
+  run 0..9 clusters=0..5 level=1 Arabic
+  run 9..13 clusters=5..9 level=2 Latin
+  run 13..14 clusters=9..10 level=1 Latin
+  run 14..18 clusters=10..12 level=2 Arabic
+  cl 10 bytes=14..16 Ltr left=0.000 right=18.427 glyphs=[115]
+  cl 11 bytes=16..18 Ltr left=18.427 right=36.855 glyphs=[116]
+  cl 9 bytes=13..14 Rtl left=36.855 right=46.053 glyphs=[1]
+  cl 5 bytes=9..10 Ltr left=46.053 right=62.811 glyphs=[6211]
+  cl 6 bytes=10..11 Ltr left=62.811 right=79.569 glyphs=[6212]
+  cl 7 bytes=11..12 Ltr left=79.569 right=85.932 glyphs=[6664]
+  cl 8 bytes=12..13 Ltr left=85.932 right=102.690 glyphs=[6215]
+  cl 4 bytes=8..9 Rtl left=102.690 right=111.888 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=111.888 right=126.126 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=126.126 right=140.175 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=140.175 right=147.893 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=147.893 right=165.785 glyphs=[1919]
+## digits-rtl ltr 16
+para 0..18 Ltr () order=[10, 11, 9, 5, 6, 7, 8, 4, 3, 2, 1, 0]
+  run 0..9 clusters=0..5 level=1 Arabic
+  run 9..13 clusters=5..9 level=2 Latin
+  run 13..14 clusters=9..10 level=1 Latin
+  run 14..18 clusters=10..12 level=2 Arabic
+  cl 10 bytes=14..16 Ltr left=0.000 right=9.360 glyphs=[115]
+  cl 11 bytes=16..18 Ltr left=9.360 right=18.720 glyphs=[116]
+  cl 9 bytes=13..14 Rtl left=18.720 right=23.392 glyphs=[1]
+  cl 5 bytes=9..10 Ltr left=23.392 right=31.904 glyphs=[6211]
+  cl 6 bytes=10..11 Ltr left=31.904 right=40.416 glyphs=[6212]
+  cl 7 bytes=11..12 Ltr left=40.416 right=43.648 glyphs=[6664]
+  cl 8 bytes=12..13 Ltr left=43.648 right=52.160 glyphs=[6215]
+  cl 4 bytes=8..9 Rtl left=52.160 right=56.832 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=56.832 right=64.064 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=64.064 right=71.200 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=71.200 right=75.120 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=75.120 right=84.208 glyphs=[1919]
+## digits-rtl ltr 31.5
+para 0..18 Ltr () order=[10, 11, 9, 5, 6, 7, 8, 4, 3, 2, 1, 0]
+  run 0..9 clusters=0..5 level=1 Arabic
+  run 9..13 clusters=5..9 level=2 Latin
+  run 13..14 clusters=9..10 level=1 Latin
+  run 14..18 clusters=10..12 level=2 Arabic
+  cl 10 bytes=14..16 Ltr left=0.000 right=18.427 glyphs=[115]
+  cl 11 bytes=16..18 Ltr left=18.427 right=36.855 glyphs=[116]
+  cl 9 bytes=13..14 Rtl left=36.855 right=46.053 glyphs=[1]
+  cl 5 bytes=9..10 Ltr left=46.053 right=62.811 glyphs=[6211]
+  cl 6 bytes=10..11 Ltr left=62.811 right=79.569 glyphs=[6212]
+  cl 7 bytes=11..12 Ltr left=79.569 right=85.932 glyphs=[6664]
+  cl 8 bytes=12..13 Ltr left=85.932 right=102.690 glyphs=[6215]
+  cl 4 bytes=8..9 Rtl left=102.690 right=111.888 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=111.888 right=126.126 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=126.126 right=140.175 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=140.175 right=147.893 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=147.893 right=165.785 glyphs=[1919]
+## digits-rtl rtl 16
+para 0..18 Rtl () order=[10, 11, 9, 5, 6, 7, 8, 4, 3, 2, 1, 0]
+  run 0..9 clusters=0..5 level=1 Arabic
+  run 9..13 clusters=5..9 level=2 Latin
+  run 13..14 clusters=9..10 level=1 Latin
+  run 14..18 clusters=10..12 level=2 Arabic
+  cl 10 bytes=14..16 Ltr left=0.000 right=9.360 glyphs=[115]
+  cl 11 bytes=16..18 Ltr left=9.360 right=18.720 glyphs=[116]
+  cl 9 bytes=13..14 Rtl left=18.720 right=23.392 glyphs=[1]
+  cl 5 bytes=9..10 Ltr left=23.392 right=31.904 glyphs=[6211]
+  cl 6 bytes=10..11 Ltr left=31.904 right=40.416 glyphs=[6212]
+  cl 7 bytes=11..12 Ltr left=40.416 right=43.648 glyphs=[6664]
+  cl 8 bytes=12..13 Ltr left=43.648 right=52.160 glyphs=[6215]
+  cl 4 bytes=8..9 Rtl left=52.160 right=56.832 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=56.832 right=64.064 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=64.064 right=71.200 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=71.200 right=75.120 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=75.120 right=84.208 glyphs=[1919]
+## digits-rtl rtl 31.5
+para 0..18 Rtl () order=[10, 11, 9, 5, 6, 7, 8, 4, 3, 2, 1, 0]
+  run 0..9 clusters=0..5 level=1 Arabic
+  run 9..13 clusters=5..9 level=2 Latin
+  run 13..14 clusters=9..10 level=1 Latin
+  run 14..18 clusters=10..12 level=2 Arabic
+  cl 10 bytes=14..16 Ltr left=0.000 right=18.427 glyphs=[115]
+  cl 11 bytes=16..18 Ltr left=18.427 right=36.855 glyphs=[116]
+  cl 9 bytes=13..14 Rtl left=36.855 right=46.053 glyphs=[1]
+  cl 5 bytes=9..10 Ltr left=46.053 right=62.811 glyphs=[6211]
+  cl 6 bytes=10..11 Ltr left=62.811 right=79.569 glyphs=[6212]
+  cl 7 bytes=11..12 Ltr left=79.569 right=85.932 glyphs=[6664]
+  cl 8 bytes=12..13 Ltr left=85.932 right=102.690 glyphs=[6215]
+  cl 4 bytes=8..9 Rtl left=102.690 right=111.888 glyphs=[1]
+  cl 3 bytes=6..8 Rtl left=111.888 right=126.126 glyphs=[85]
+  cl 2 bytes=4..6 Rtl left=126.126 right=140.175 glyphs=[3080]
+  cl 1 bytes=2..4 Rtl left=140.175 right=147.893 glyphs=[3075]
+  cl 0 bytes=0..2 Rtl left=147.893 right=165.785 glyphs=[1919]
+## brackets auto 16
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 7, 6, 8, 9, 10, 11, 12, 13]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..10 clusters=6..8 level=1 Arabic
+  run 10..16 clusters=8..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=11.392 right=15.424 glyphs=[6621]
+  cl 3 bytes=3..4 Ltr left=15.424 right=23.200 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=23.200 right=27.872 glyphs=[1]
+  cl 5 bytes=5..6 Ltr left=27.872 right=31.952 glyphs=[6618]
+  cl 7 bytes=8..10 Rtl left=31.952 right=42.256 glyphs=[1837]
+  cl 6 bytes=6..8 Rtl left=42.256 right=51.344 glyphs=[1919]
+  cl 8 bytes=10..11 Ltr left=51.344 right=55.424 glyphs=[6619]
+  cl 9 bytes=11..12 Ltr left=55.424 right=60.096 glyphs=[1]
+  cl 10 bytes=12..13 Ltr left=60.096 right=66.704 glyphs=[6258]
+  cl 11 bytes=13..14 Ltr left=66.704 right=70.752 glyphs=[6623]
+  cl 12 bytes=14..15 Ltr left=70.752 right=75.424 glyphs=[1]
+  cl 13 bytes=15..16 Ltr left=75.424 right=83.456 glyphs=[6259]
+## brackets auto 31.5
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 7, 6, 8, 9, 10, 11, 12, 13]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..10 clusters=6..8 level=1 Arabic
+  run 10..16 clusters=8..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=22.428 right=30.366 glyphs=[6621]
+  cl 3 bytes=3..4 Ltr left=30.366 right=45.675 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=45.675 right=54.873 glyphs=[1]
+  cl 5 bytes=5..6 Ltr left=54.873 right=62.906 glyphs=[6618]
+  cl 7 bytes=8..10 Rtl left=62.906 right=83.192 glyphs=[1837]
+  cl 6 bytes=6..8 Rtl left=83.192 right=101.084 glyphs=[1919]
+  cl 8 bytes=10..11 Ltr left=101.084 right=109.116 glyphs=[6619]
+  cl 9 bytes=11..12 Ltr left=109.116 right=118.314 glyphs=[1]
+  cl 10 bytes=12..13 Ltr left=118.314 right=131.324 glyphs=[6258]
+  cl 11 bytes=13..14 Ltr left=131.324 right=139.293 glyphs=[6623]
+  cl 12 bytes=14..15 Ltr left=139.293 right=148.491 glyphs=[1]
+  cl 13 bytes=15..16 Ltr left=148.491 right=164.304 glyphs=[6259]
+## brackets ltr 16
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 7, 6, 8, 9, 10, 11, 12, 13]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..10 clusters=6..8 level=1 Arabic
+  run 10..16 clusters=8..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=11.392 right=15.424 glyphs=[6621]
+  cl 3 bytes=3..4 Ltr left=15.424 right=23.200 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=23.200 right=27.872 glyphs=[1]
+  cl 5 bytes=5..6 Ltr left=27.872 right=31.952 glyphs=[6618]
+  cl 7 bytes=8..10 Rtl left=31.952 right=42.256 glyphs=[1837]
+  cl 6 bytes=6..8 Rtl left=42.256 right=51.344 glyphs=[1919]
+  cl 8 bytes=10..11 Ltr left=51.344 right=55.424 glyphs=[6619]
+  cl 9 bytes=11..12 Ltr left=55.424 right=60.096 glyphs=[1]
+  cl 10 bytes=12..13 Ltr left=60.096 right=66.704 glyphs=[6258]
+  cl 11 bytes=13..14 Ltr left=66.704 right=70.752 glyphs=[6623]
+  cl 12 bytes=14..15 Ltr left=70.752 right=75.424 glyphs=[1]
+  cl 13 bytes=15..16 Ltr left=75.424 right=83.456 glyphs=[6259]
+## brackets ltr 31.5
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 7, 6, 8, 9, 10, 11, 12, 13]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..10 clusters=6..8 level=1 Arabic
+  run 10..16 clusters=8..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=22.428 right=30.366 glyphs=[6621]
+  cl 3 bytes=3..4 Ltr left=30.366 right=45.675 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=45.675 right=54.873 glyphs=[1]
+  cl 5 bytes=5..6 Ltr left=54.873 right=62.906 glyphs=[6618]
+  cl 7 bytes=8..10 Rtl left=62.906 right=83.192 glyphs=[1837]
+  cl 6 bytes=6..8 Rtl left=83.192 right=101.084 glyphs=[1919]
+  cl 8 bytes=10..11 Ltr left=101.084 right=109.116 glyphs=[6619]
+  cl 9 bytes=11..12 Ltr left=109.116 right=118.314 glyphs=[1]
+  cl 10 bytes=12..13 Ltr left=118.314 right=131.324 glyphs=[6258]
+  cl 11 bytes=13..14 Ltr left=131.324 right=139.293 glyphs=[6623]
+  cl 12 bytes=14..15 Ltr left=139.293 right=148.491 glyphs=[1]
+  cl 13 bytes=15..16 Ltr left=148.491 right=164.304 glyphs=[6259]
+## brackets rtl 16
+para 0..16 Rtl () order=[13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..1 clusters=0..1 level=2 Latin
+  run 1..3 clusters=1..3 level=1 Latin
+  run 3..4 clusters=3..4 level=2 Latin
+  run 4..12 clusters=4..10 level=1 Arabic
+  run 12..13 clusters=10..11 level=2 Latin
+  run 13..15 clusters=11..13 level=1 Latin
+  run 15..16 clusters=13..14 level=2 Latin
+  cl 13 bytes=15..16 Ltr left=0.000 right=8.032 glyphs=[6259]
+  cl 12 bytes=14..15 Rtl left=8.032 right=12.704 glyphs=[1]
+  cl 11 bytes=13..14 Rtl left=12.704 right=16.736 glyphs=[6621]
+  cl 10 bytes=12..13 Ltr left=16.736 right=23.344 glyphs=[6258]
+  cl 9 bytes=11..12 Rtl left=23.344 right=28.016 glyphs=[1]
+  cl 8 bytes=10..11 Rtl left=28.016 right=35.344 glyphs=[3]
+  cl 7 bytes=8..10 Rtl left=35.344 right=45.648 glyphs=[1837]
+  cl 6 bytes=6..8 Rtl left=45.648 right=54.736 glyphs=[1919]
+  cl 5 bytes=5..6 Rtl left=54.736 right=62.064 glyphs=[4]
+  cl 4 bytes=4..5 Rtl left=62.064 right=66.736 glyphs=[1]
+  cl 3 bytes=3..4 Ltr left=66.736 right=74.512 glyphs=[6257]
+  cl 2 bytes=2..3 Rtl left=74.512 right=78.560 glyphs=[6623]
+  cl 1 bytes=1..2 Rtl left=78.560 right=83.232 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=83.232 right=89.952 glyphs=[6256]
+## brackets rtl 31.5
+para 0..16 Rtl () order=[13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..1 clusters=0..1 level=2 Latin
+  run 1..3 clusters=1..3 level=1 Latin
+  run 3..4 clusters=3..4 level=2 Latin
+  run 4..12 clusters=4..10 level=1 Arabic
+  run 12..13 clusters=10..11 level=2 Latin
+  run 13..15 clusters=11..13 level=1 Latin
+  run 15..16 clusters=13..14 level=2 Latin
+  cl 13 bytes=15..16 Ltr left=0.000 right=15.813 glyphs=[6259]
+  cl 12 bytes=14..15 Rtl left=15.813 right=25.011 glyphs=[1]
+  cl 11 bytes=13..14 Rtl left=25.011 right=32.949 glyphs=[6621]
+  cl 10 bytes=12..13 Ltr left=32.949 right=45.959 glyphs=[6258]
+  cl 9 bytes=11..12 Rtl left=45.959 right=55.157 glyphs=[1]
+  cl 8 bytes=10..11 Rtl left=55.157 right=69.584 glyphs=[3]
+  cl 7 bytes=8..10 Rtl left=69.584 right=89.870 glyphs=[1837]
+  cl 6 bytes=6..8 Rtl left=89.870 right=107.762 glyphs=[1919]
+  cl 5 bytes=5..6 Rtl left=107.762 right=122.189 glyphs=[4]
+  cl 4 bytes=4..5 Rtl left=122.189 right=131.387 glyphs=[1]
+  cl 3 bytes=3..4 Ltr left=131.387 right=146.696 glyphs=[6257]
+  cl 2 bytes=2..3 Rtl left=146.696 right=154.665 glyphs=[6623]
+  cl 1 bytes=1..2 Rtl left=154.665 right=163.863 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=163.863 right=177.093 glyphs=[6256]
+## brackets-rtl-ctx auto 16
+para 0..16 Rtl () order=[13, 11, 12, 10, 9, 8, 7, 6, 3, 4, 5, 2, 1, 0]
+  run 0..4 clusters=0..3 level=1 Arabic
+  run 4..7 clusters=3..6 level=2 Latin
+  run 7..13 clusters=6..11 level=1 Arabic
+  run 13..15 clusters=11..13 level=2 Latin
+  run 15..16 clusters=13..14 level=1 Latin
+  cl 13 bytes=15..16 Rtl left=0.000 right=4.032 glyphs=[6621]
+  cl 11 bytes=13..14 Ltr left=4.032 right=12.544 glyphs=[6211]
+  cl 12 bytes=14..15 Ltr left=12.544 right=21.056 glyphs=[6212]
+  cl 10 bytes=12..13 Rtl left=21.056 right=26.832 glyphs=[9]
+  cl 9 bytes=11..12 Rtl left=26.832 right=31.504 glyphs=[1]
+  cl 8 bytes=9..11 Rtl left=31.504 right=41.152 glyphs=[84]
+  cl 7 bytes=8..9 Rtl left=41.152 right=45.824 glyphs=[1]
+  cl 6 bytes=7..8 Rtl left=45.824 right=53.152 glyphs=[3]
+  cl 3 bytes=4..5 Ltr left=53.152 right=59.872 glyphs=[6256]
+  cl 4 bytes=5..6 Ltr left=59.872 right=67.648 glyphs=[6257]
+  cl 5 bytes=6..7 Ltr left=67.648 right=74.256 glyphs=[6258]
+  cl 2 bytes=3..4 Rtl left=74.256 right=81.584 glyphs=[4]
+  cl 1 bytes=2..3 Rtl left=81.584 right=86.256 glyphs=[1]
+  cl 0 bytes=0..2 Rtl left=86.256 right=102.128 glyphs=[67]
+## brackets-rtl-ctx auto 31.5
+para 0..16 Rtl () order=[13, 11, 12, 10, 9, 8, 7, 6, 3, 4, 5, 2, 1, 0]
+  run 0..4 clusters=0..3 level=1 Arabic
+  run 4..7 clusters=3..6 level=2 Latin
+  run 7..13 clusters=6..11 level=1 Arabic
+  run 13..15 clusters=11..13 level=2 Latin
+  run 15..16 clusters=13..14 level=1 Latin
+  cl 13 bytes=15..16 Rtl left=0.000 right=7.938 glyphs=[6621]
+  cl 11 bytes=13..14 Ltr left=7.938 right=24.696 glyphs=[6211]
+  cl 12 bytes=14..15 Ltr left=24.696 right=41.454 glyphs=[6212]
+  cl 10 bytes=12..13 Rtl left=41.454 right=52.826 glyphs=[9]
+  cl 9 bytes=11..12 Rtl left=52.826 right=62.023 glyphs=[1]
+  cl 8 bytes=9..11 Rtl left=62.023 right=81.018 glyphs=[84]
+  cl 7 bytes=8..9 Rtl left=81.018 right=90.216 glyphs=[1]
+  cl 6 bytes=7..8 Rtl left=90.216 right=104.643 glyphs=[3]
+  cl 3 bytes=4..5 Ltr left=104.643 right=117.873 glyphs=[6256]
+  cl 4 bytes=5..6 Ltr left=117.873 right=133.182 glyphs=[6257]
+  cl 5 bytes=6..7 Ltr left=133.182 right=146.192 glyphs=[6258]
+  cl 2 bytes=3..4 Rtl left=146.192 right=160.619 glyphs=[4]
+  cl 1 bytes=2..3 Rtl left=160.619 right=169.817 glyphs=[1]
+  cl 0 bytes=0..2 Rtl left=169.817 right=201.065 glyphs=[67]
+## brackets-rtl-ctx ltr 16
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 13, 11, 12, 10, 9, 8]
+  run 0..2 clusters=0..1 level=1 Arabic
+  run 2..9 clusters=1..8 level=0 Latin
+  run 9..13 clusters=8..11 level=1 Arabic
+  run 13..15 clusters=11..13 level=2 Latin
+  run 15..16 clusters=13..14 level=1 Latin
+  cl 0 bytes=0..2 Rtl left=0.000 right=15.872 glyphs=[67]
+  cl 1 bytes=2..3 Ltr left=15.872 right=20.544 glyphs=[1]
+  cl 2 bytes=3..4 Ltr left=20.544 right=24.624 glyphs=[6618]
+  cl 3 bytes=4..5 Ltr left=24.624 right=31.344 glyphs=[6256]
+  cl 4 bytes=5..6 Ltr left=31.344 right=39.120 glyphs=[6257]
+  cl 5 bytes=6..7 Ltr left=39.120 right=45.728 glyphs=[6258]
+  cl 6 bytes=7..8 Ltr left=45.728 right=49.808 glyphs=[6619]
+  cl 7 bytes=8..9 Ltr left=49.808 right=54.480 glyphs=[1]
+  cl 13 bytes=15..16 Rtl left=54.480 right=58.512 glyphs=[6621]
+  cl 11 bytes=13..14 Ltr left=58.512 right=67.024 glyphs=[6211]
+  cl 12 bytes=14..15 Ltr left=67.024 right=75.536 glyphs=[6212]
+  cl 10 bytes=12..13 Rtl left=75.536 right=81.312 glyphs=[9]
+  cl 9 bytes=11..12 Rtl left=81.312 right=85.984 glyphs=[1]
+  cl 8 bytes=9..11 Rtl left=85.984 right=95.632 glyphs=[84]
+## brackets-rtl-ctx ltr 31.5
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 13, 11, 12, 10, 9, 8]
+  run 0..2 clusters=0..1 level=1 Arabic
+  run 2..9 clusters=1..8 level=0 Latin
+  run 9..13 clusters=8..11 level=1 Arabic
+  run 13..15 clusters=11..13 level=2 Latin
+  run 15..16 clusters=13..14 level=1 Latin
+  cl 0 bytes=0..2 Rtl left=0.000 right=31.248 glyphs=[67]
+  cl 1 bytes=2..3 Ltr left=31.248 right=40.446 glyphs=[1]
+  cl 2 bytes=3..4 Ltr left=40.446 right=48.479 glyphs=[6618]
+  cl 3 bytes=4..5 Ltr left=48.479 right=61.708 glyphs=[6256]
+  cl 4 bytes=5..6 Ltr left=61.708 right=77.018 glyphs=[6257]
+  cl 5 bytes=6..7 Ltr left=77.018 right=90.027 glyphs=[6258]
+  cl 6 bytes=7..8 Ltr left=90.027 right=98.060 glyphs=[6619]
+  cl 7 bytes=8..9 Ltr left=98.060 right=107.257 glyphs=[1]
+  cl 13 bytes=15..16 Rtl left=107.257 right=115.196 glyphs=[6621]
+  cl 11 bytes=13..14 Ltr left=115.196 right=131.954 glyphs=[6211]
+  cl 12 bytes=14..15 Ltr left=131.954 right=148.712 glyphs=[6212]
+  cl 10 bytes=12..13 Rtl left=148.712 right=160.083 glyphs=[9]
+  cl 9 bytes=11..12 Rtl left=160.083 right=169.281 glyphs=[1]
+  cl 8 bytes=9..11 Rtl left=169.281 right=188.276 glyphs=[84]
+## brackets-rtl-ctx rtl 16
+para 0..16 Rtl () order=[13, 11, 12, 10, 9, 8, 7, 6, 3, 4, 5, 2, 1, 0]
+  run 0..4 clusters=0..3 level=1 Arabic
+  run 4..7 clusters=3..6 level=2 Latin
+  run 7..13 clusters=6..11 level=1 Arabic
+  run 13..15 clusters=11..13 level=2 Latin
+  run 15..16 clusters=13..14 level=1 Latin
+  cl 13 bytes=15..16 Rtl left=0.000 right=4.032 glyphs=[6621]
+  cl 11 bytes=13..14 Ltr left=4.032 right=12.544 glyphs=[6211]
+  cl 12 bytes=14..15 Ltr left=12.544 right=21.056 glyphs=[6212]
+  cl 10 bytes=12..13 Rtl left=21.056 right=26.832 glyphs=[9]
+  cl 9 bytes=11..12 Rtl left=26.832 right=31.504 glyphs=[1]
+  cl 8 bytes=9..11 Rtl left=31.504 right=41.152 glyphs=[84]
+  cl 7 bytes=8..9 Rtl left=41.152 right=45.824 glyphs=[1]
+  cl 6 bytes=7..8 Rtl left=45.824 right=53.152 glyphs=[3]
+  cl 3 bytes=4..5 Ltr left=53.152 right=59.872 glyphs=[6256]
+  cl 4 bytes=5..6 Ltr left=59.872 right=67.648 glyphs=[6257]
+  cl 5 bytes=6..7 Ltr left=67.648 right=74.256 glyphs=[6258]
+  cl 2 bytes=3..4 Rtl left=74.256 right=81.584 glyphs=[4]
+  cl 1 bytes=2..3 Rtl left=81.584 right=86.256 glyphs=[1]
+  cl 0 bytes=0..2 Rtl left=86.256 right=102.128 glyphs=[67]
+## brackets-rtl-ctx rtl 31.5
+para 0..16 Rtl () order=[13, 11, 12, 10, 9, 8, 7, 6, 3, 4, 5, 2, 1, 0]
+  run 0..4 clusters=0..3 level=1 Arabic
+  run 4..7 clusters=3..6 level=2 Latin
+  run 7..13 clusters=6..11 level=1 Arabic
+  run 13..15 clusters=11..13 level=2 Latin
+  run 15..16 clusters=13..14 level=1 Latin
+  cl 13 bytes=15..16 Rtl left=0.000 right=7.938 glyphs=[6621]
+  cl 11 bytes=13..14 Ltr left=7.938 right=24.696 glyphs=[6211]
+  cl 12 bytes=14..15 Ltr left=24.696 right=41.454 glyphs=[6212]
+  cl 10 bytes=12..13 Rtl left=41.454 right=52.826 glyphs=[9]
+  cl 9 bytes=11..12 Rtl left=52.826 right=62.023 glyphs=[1]
+  cl 8 bytes=9..11 Rtl left=62.023 right=81.018 glyphs=[84]
+  cl 7 bytes=8..9 Rtl left=81.018 right=90.216 glyphs=[1]
+  cl 6 bytes=7..8 Rtl left=90.216 right=104.643 glyphs=[3]
+  cl 3 bytes=4..5 Ltr left=104.643 right=117.873 glyphs=[6256]
+  cl 4 bytes=5..6 Ltr left=117.873 right=133.182 glyphs=[6257]
+  cl 5 bytes=6..7 Ltr left=133.182 right=146.192 glyphs=[6258]
+  cl 2 bytes=3..4 Rtl left=146.192 right=160.619 glyphs=[4]
+  cl 1 bytes=2..3 Rtl left=160.619 right=169.817 glyphs=[1]
+  cl 0 bytes=0..2 Rtl left=169.817 right=201.065 glyphs=[67]
+## isolates auto 16
+para 0..26 Ltr () order=[0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..9 clusters=3..5 level=1 Arabic
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..15 clusters=6..9 level=0 Latin
+  run 15..18 clusters=9..10 level=0 Invisible
+  run 18..19 clusters=10..11 level=2 Latin
+  run 19..21 clusters=11..12 level=3 Arabic
+  run 21..24 clusters=12..13 level=0 Invisible
+  run 24..26 clusters=13..15 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=11.392 right=11.392 glyphs=[]
+  cl 4 bytes=7..9 Rtl left=11.392 right=21.696 glyphs=[1837]
+  cl 3 bytes=5..7 Rtl left=21.696 right=30.784 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=30.784 right=30.784 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=30.784 right=35.456 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=35.456 right=43.232 glyphs=[6257]
+  cl 8 bytes=14..15 Ltr left=43.232 right=47.904 glyphs=[1]
+  cl 9 bytes=15..18 Ltr left=47.904 right=47.904 glyphs=[]
+  cl 10 bytes=18..19 Ltr left=47.904 right=55.328 glyphs=[6279]
+  cl 11 bytes=19..21 Rtl left=55.328 right=71.200 glyphs=[67]
+  cl 12 bytes=21..24 Ltr left=71.200 right=71.200 glyphs=[]
+  cl 13 bytes=24..25 Ltr left=71.200 right=75.872 glyphs=[1]
+  cl 14 bytes=25..26 Ltr left=75.872 right=82.480 glyphs=[6258]
+## isolates auto 31.5
+para 0..26 Ltr () order=[0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..9 clusters=3..5 level=1 Arabic
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..15 clusters=6..9 level=0 Latin
+  run 15..18 clusters=9..10 level=0 Invisible
+  run 18..19 clusters=10..11 level=2 Latin
+  run 19..21 clusters=11..12 level=3 Arabic
+  run 21..24 clusters=12..13 level=0 Invisible
+  run 24..26 clusters=13..15 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=22.428 right=22.428 glyphs=[]
+  cl 4 bytes=7..9 Rtl left=22.428 right=42.714 glyphs=[1837]
+  cl 3 bytes=5..7 Rtl left=42.714 right=60.606 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=60.606 right=60.606 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=60.606 right=69.804 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=69.804 right=85.113 glyphs=[6257]
+  cl 8 bytes=14..15 Ltr left=85.113 right=94.311 glyphs=[1]
+  cl 9 bytes=15..18 Ltr left=94.311 right=94.311 glyphs=[]
+  cl 10 bytes=18..19 Ltr left=94.311 right=108.927 glyphs=[6279]
+  cl 11 bytes=19..21 Rtl left=108.927 right=140.175 glyphs=[67]
+  cl 12 bytes=21..24 Ltr left=140.175 right=140.175 glyphs=[]
+  cl 13 bytes=24..25 Ltr left=140.175 right=149.373 glyphs=[1]
+  cl 14 bytes=25..26 Ltr left=149.373 right=162.382 glyphs=[6258]
+## isolates ltr 16
+para 0..26 Ltr () order=[0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..9 clusters=3..5 level=1 Arabic
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..15 clusters=6..9 level=0 Latin
+  run 15..18 clusters=9..10 level=0 Invisible
+  run 18..19 clusters=10..11 level=2 Latin
+  run 19..21 clusters=11..12 level=3 Arabic
+  run 21..24 clusters=12..13 level=0 Invisible
+  run 24..26 clusters=13..15 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=11.392 right=11.392 glyphs=[]
+  cl 4 bytes=7..9 Rtl left=11.392 right=21.696 glyphs=[1837]
+  cl 3 bytes=5..7 Rtl left=21.696 right=30.784 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=30.784 right=30.784 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=30.784 right=35.456 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=35.456 right=43.232 glyphs=[6257]
+  cl 8 bytes=14..15 Ltr left=43.232 right=47.904 glyphs=[1]
+  cl 9 bytes=15..18 Ltr left=47.904 right=47.904 glyphs=[]
+  cl 10 bytes=18..19 Ltr left=47.904 right=55.328 glyphs=[6279]
+  cl 11 bytes=19..21 Rtl left=55.328 right=71.200 glyphs=[67]
+  cl 12 bytes=21..24 Ltr left=71.200 right=71.200 glyphs=[]
+  cl 13 bytes=24..25 Ltr left=71.200 right=75.872 glyphs=[1]
+  cl 14 bytes=25..26 Ltr left=75.872 right=82.480 glyphs=[6258]
+## isolates ltr 31.5
+para 0..26 Ltr () order=[0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..9 clusters=3..5 level=1 Arabic
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..15 clusters=6..9 level=0 Latin
+  run 15..18 clusters=9..10 level=0 Invisible
+  run 18..19 clusters=10..11 level=2 Latin
+  run 19..21 clusters=11..12 level=3 Arabic
+  run 21..24 clusters=12..13 level=0 Invisible
+  run 24..26 clusters=13..15 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=22.428 right=22.428 glyphs=[]
+  cl 4 bytes=7..9 Rtl left=22.428 right=42.714 glyphs=[1837]
+  cl 3 bytes=5..7 Rtl left=42.714 right=60.606 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=60.606 right=60.606 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=60.606 right=69.804 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=69.804 right=85.113 glyphs=[6257]
+  cl 8 bytes=14..15 Ltr left=85.113 right=94.311 glyphs=[1]
+  cl 9 bytes=15..18 Ltr left=94.311 right=94.311 glyphs=[]
+  cl 10 bytes=18..19 Ltr left=94.311 right=108.927 glyphs=[6279]
+  cl 11 bytes=19..21 Rtl left=108.927 right=140.175 glyphs=[67]
+  cl 12 bytes=21..24 Ltr left=140.175 right=140.175 glyphs=[]
+  cl 13 bytes=24..25 Ltr left=140.175 right=149.373 glyphs=[1]
+  cl 14 bytes=25..26 Ltr left=149.373 right=162.382 glyphs=[6258]
+## isolates rtl 16
+para 0..26 Rtl () order=[0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  run 0..2 clusters=0..2 level=2 Latin
+  run 2..5 clusters=2..3 level=2 Invisible
+  run 5..9 clusters=3..5 level=3 Arabic
+  run 9..12 clusters=5..6 level=2 Invisible
+  run 12..15 clusters=6..9 level=2 Latin
+  run 15..18 clusters=9..10 level=2 Invisible
+  run 18..19 clusters=10..11 level=2 Latin
+  run 19..21 clusters=11..12 level=3 Arabic
+  run 21..24 clusters=12..13 level=2 Invisible
+  run 24..26 clusters=13..15 level=2 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=11.392 right=11.392 glyphs=[]
+  cl 4 bytes=7..9 Rtl left=11.392 right=21.696 glyphs=[1837]
+  cl 3 bytes=5..7 Rtl left=21.696 right=30.784 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=30.784 right=30.784 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=30.784 right=35.456 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=35.456 right=43.232 glyphs=[6257]
+  cl 8 bytes=14..15 Ltr left=43.232 right=47.904 glyphs=[1]
+  cl 9 bytes=15..18 Ltr left=47.904 right=47.904 glyphs=[]
+  cl 10 bytes=18..19 Ltr left=47.904 right=55.328 glyphs=[6279]
+  cl 11 bytes=19..21 Rtl left=55.328 right=71.200 glyphs=[67]
+  cl 12 bytes=21..24 Ltr left=71.200 right=71.200 glyphs=[]
+  cl 13 bytes=24..25 Ltr left=71.200 right=75.872 glyphs=[1]
+  cl 14 bytes=25..26 Ltr left=75.872 right=82.480 glyphs=[6258]
+## isolates rtl 31.5
+para 0..26 Rtl () order=[0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  run 0..2 clusters=0..2 level=2 Latin
+  run 2..5 clusters=2..3 level=2 Invisible
+  run 5..9 clusters=3..5 level=3 Arabic
+  run 9..12 clusters=5..6 level=2 Invisible
+  run 12..15 clusters=6..9 level=2 Latin
+  run 15..18 clusters=9..10 level=2 Invisible
+  run 18..19 clusters=10..11 level=2 Latin
+  run 19..21 clusters=11..12 level=3 Arabic
+  run 21..24 clusters=12..13 level=2 Invisible
+  run 24..26 clusters=13..15 level=2 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=22.428 right=22.428 glyphs=[]
+  cl 4 bytes=7..9 Rtl left=22.428 right=42.714 glyphs=[1837]
+  cl 3 bytes=5..7 Rtl left=42.714 right=60.606 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=60.606 right=60.606 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=60.606 right=69.804 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=69.804 right=85.113 glyphs=[6257]
+  cl 8 bytes=14..15 Ltr left=85.113 right=94.311 glyphs=[1]
+  cl 9 bytes=15..18 Ltr left=94.311 right=94.311 glyphs=[]
+  cl 10 bytes=18..19 Ltr left=94.311 right=108.927 glyphs=[6279]
+  cl 11 bytes=19..21 Rtl left=108.927 right=140.175 glyphs=[67]
+  cl 12 bytes=21..24 Ltr left=140.175 right=140.175 glyphs=[]
+  cl 13 bytes=24..25 Ltr left=140.175 right=149.373 glyphs=[1]
+  cl 14 bytes=25..26 Ltr left=149.373 right=162.382 glyphs=[6258]
+## fsi auto 16
+para 0..17 Ltr () order=[0, 4, 3, 2, 1, 5, 6, 7, 8, 9, 10]
+  run 0..3 clusters=0..1 level=0 Invisible
+  run 3..8 clusters=1..4 level=1 Arabic
+  run 8..9 clusters=4..5 level=2 Latin
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..17 clusters=6..11 level=0 Latin
+  cl 0 bytes=0..3 Ltr left=0.000 right=0.000 glyphs=[]
+  cl 4 bytes=8..9 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 3 bytes=7..8 Rtl left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=5..7 Rtl left=11.392 right=21.696 glyphs=[1837]
+  cl 1 bytes=3..5 Rtl left=21.696 right=30.784 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=30.784 right=30.784 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=30.784 right=35.456 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=35.456 right=40.304 glyphs=[6275]
+  cl 8 bytes=14..15 Ltr left=40.304 right=47.024 glyphs=[6256]
+  cl 9 bytes=15..16 Ltr left=47.024 right=51.232 glyphs=[6264]
+  cl 10 bytes=16..17 Ltr left=51.232 right=55.216 glyphs=[6267]
+## fsi auto 31.5
+para 0..17 Ltr () order=[0, 4, 3, 2, 1, 5, 6, 7, 8, 9, 10]
+  run 0..3 clusters=0..1 level=0 Invisible
+  run 3..8 clusters=1..4 level=1 Arabic
+  run 8..9 clusters=4..5 level=2 Latin
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..17 clusters=6..11 level=0 Latin
+  cl 0 bytes=0..3 Ltr left=0.000 right=0.000 glyphs=[]
+  cl 4 bytes=8..9 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 3 bytes=7..8 Rtl left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=5..7 Rtl left=22.428 right=42.714 glyphs=[1837]
+  cl 1 bytes=3..5 Rtl left=42.714 right=60.606 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=60.606 right=60.606 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=60.606 right=69.804 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=69.804 right=79.349 glyphs=[6275]
+  cl 8 bytes=14..15 Ltr left=79.349 right=92.579 glyphs=[6256]
+  cl 9 bytes=15..16 Ltr left=92.579 right=100.863 glyphs=[6264]
+  cl 10 bytes=16..17 Ltr left=100.863 right=108.707 glyphs=[6267]
+## fsi ltr 16
+para 0..17 Ltr () order=[0, 4, 3, 2, 1, 5, 6, 7, 8, 9, 10]
+  run 0..3 clusters=0..1 level=0 Invisible
+  run 3..8 clusters=1..4 level=1 Arabic
+  run 8..9 clusters=4..5 level=2 Latin
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..17 clusters=6..11 level=0 Latin
+  cl 0 bytes=0..3 Ltr left=0.000 right=0.000 glyphs=[]
+  cl 4 bytes=8..9 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 3 bytes=7..8 Rtl left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=5..7 Rtl left=11.392 right=21.696 glyphs=[1837]
+  cl 1 bytes=3..5 Rtl left=21.696 right=30.784 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=30.784 right=30.784 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=30.784 right=35.456 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=35.456 right=40.304 glyphs=[6275]
+  cl 8 bytes=14..15 Ltr left=40.304 right=47.024 glyphs=[6256]
+  cl 9 bytes=15..16 Ltr left=47.024 right=51.232 glyphs=[6264]
+  cl 10 bytes=16..17 Ltr left=51.232 right=55.216 glyphs=[6267]
+## fsi ltr 31.5
+para 0..17 Ltr () order=[0, 4, 3, 2, 1, 5, 6, 7, 8, 9, 10]
+  run 0..3 clusters=0..1 level=0 Invisible
+  run 3..8 clusters=1..4 level=1 Arabic
+  run 8..9 clusters=4..5 level=2 Latin
+  run 9..12 clusters=5..6 level=0 Invisible
+  run 12..17 clusters=6..11 level=0 Latin
+  cl 0 bytes=0..3 Ltr left=0.000 right=0.000 glyphs=[]
+  cl 4 bytes=8..9 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 3 bytes=7..8 Rtl left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=5..7 Rtl left=22.428 right=42.714 glyphs=[1837]
+  cl 1 bytes=3..5 Rtl left=42.714 right=60.606 glyphs=[1919]
+  cl 5 bytes=9..12 Ltr left=60.606 right=60.606 glyphs=[]
+  cl 6 bytes=12..13 Ltr left=60.606 right=69.804 glyphs=[1]
+  cl 7 bytes=13..14 Ltr left=69.804 right=79.349 glyphs=[6275]
+  cl 8 bytes=14..15 Ltr left=79.349 right=92.579 glyphs=[6256]
+  cl 9 bytes=15..16 Ltr left=92.579 right=100.863 glyphs=[6264]
+  cl 10 bytes=16..17 Ltr left=100.863 right=108.707 glyphs=[6267]
+## fsi rtl 16
+para 0..17 Rtl () order=[7, 8, 9, 10, 6, 5, 4, 3, 2, 1, 0]
+  run 0..3 clusters=0..1 level=1 Invisible
+  run 3..8 clusters=1..4 level=3 Arabic
+  run 8..9 clusters=4..5 level=4 Latin
+  run 9..12 clusters=5..6 level=1 Invisible
+  run 12..13 clusters=6..7 level=1 Latin
+  run 13..17 clusters=7..11 level=2 Latin
+  cl 7 bytes=13..14 Ltr left=0.000 right=4.848 glyphs=[6275]
+  cl 8 bytes=14..15 Ltr left=4.848 right=11.568 glyphs=[6256]
+  cl 9 bytes=15..16 Ltr left=11.568 right=15.776 glyphs=[6264]
+  cl 10 bytes=16..17 Ltr left=15.776 right=19.760 glyphs=[6267]
+  cl 6 bytes=12..13 Rtl left=19.760 right=24.432 glyphs=[1]
+  cl 5 bytes=9..12 Rtl left=24.432 right=24.432 glyphs=[]
+  cl 4 bytes=8..9 Ltr left=24.432 right=31.152 glyphs=[6256]
+  cl 3 bytes=7..8 Rtl left=31.152 right=35.824 glyphs=[1]
+  cl 2 bytes=5..7 Rtl left=35.824 right=46.128 glyphs=[1837]
+  cl 1 bytes=3..5 Rtl left=46.128 right=55.216 glyphs=[1919]
+  cl 0 bytes=0..3 Rtl left=55.216 right=55.216 glyphs=[]
+## fsi rtl 31.5
+para 0..17 Rtl () order=[7, 8, 9, 10, 6, 5, 4, 3, 2, 1, 0]
+  run 0..3 clusters=0..1 level=1 Invisible
+  run 3..8 clusters=1..4 level=3 Arabic
+  run 8..9 clusters=4..5 level=4 Latin
+  run 9..12 clusters=5..6 level=1 Invisible
+  run 12..13 clusters=6..7 level=1 Latin
+  run 13..17 clusters=7..11 level=2 Latin
+  cl 7 bytes=13..14 Ltr left=0.000 right=9.545 glyphs=[6275]
+  cl 8 bytes=14..15 Ltr left=9.545 right=22.775 glyphs=[6256]
+  cl 9 bytes=15..16 Ltr left=22.775 right=31.059 glyphs=[6264]
+  cl 10 bytes=16..17 Ltr left=31.059 right=38.903 glyphs=[6267]
+  cl 6 bytes=12..13 Rtl left=38.903 right=48.101 glyphs=[1]
+  cl 5 bytes=9..12 Rtl left=48.101 right=48.101 glyphs=[]
+  cl 4 bytes=8..9 Ltr left=48.101 right=61.331 glyphs=[6256]
+  cl 3 bytes=7..8 Rtl left=61.331 right=70.529 glyphs=[1]
+  cl 2 bytes=5..7 Rtl left=70.529 right=90.815 glyphs=[1837]
+  cl 1 bytes=3..5 Rtl left=90.815 right=108.707 glyphs=[1919]
+  cl 0 bytes=0..3 Rtl left=108.707 right=108.707 glyphs=[]
+## embeddings auto 16
+para 0..23 Ltr () order=[0, 1, 2, 11, 10, 9, 8, 7, 6, 5, 4, 3, 12, 13]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..6 clusters=3..4 level=2 Latin
+  run 6..9 clusters=4..6 level=1 Arabic
+  run 9..12 clusters=6..7 level=1 Invisible
+  run 12..13 clusters=7..8 level=1 Latin
+  run 13..16 clusters=8..9 level=1 Invisible
+  run 16..18 clusters=9..11 level=1 Latin
+  run 18..21 clusters=11..12 level=1 Invisible
+  run 21..23 clusters=12..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=11.392 right=11.392 glyphs=[]
+  cl 11 bytes=18..21 Rtl left=11.392 right=11.392 glyphs=[]
+  cl 10 bytes=17..18 Rtl left=11.392 right=18.720 glyphs=[6280]
+  cl 9 bytes=16..17 Rtl left=18.720 right=26.144 glyphs=[6279]
+  cl 8 bytes=13..16 Rtl left=26.144 right=26.144 glyphs=[]
+  cl 7 bytes=12..13 Rtl left=26.144 right=30.816 glyphs=[1]
+  cl 6 bytes=9..12 Rtl left=30.816 right=30.816 glyphs=[]
+  cl 5 bytes=7..9 Rtl left=30.816 right=46.688 glyphs=[67]
+  cl 4 bytes=6..7 Rtl left=46.688 right=51.360 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=51.360 right=59.136 glyphs=[6257]
+  cl 12 bytes=21..22 Ltr left=59.136 right=63.808 glyphs=[1]
+  cl 13 bytes=22..23 Ltr left=63.808 right=70.416 glyphs=[6258]
+## embeddings auto 31.5
+para 0..23 Ltr () order=[0, 1, 2, 11, 10, 9, 8, 7, 6, 5, 4, 3, 12, 13]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..6 clusters=3..4 level=2 Latin
+  run 6..9 clusters=4..6 level=1 Arabic
+  run 9..12 clusters=6..7 level=1 Invisible
+  run 12..13 clusters=7..8 level=1 Latin
+  run 13..16 clusters=8..9 level=1 Invisible
+  run 16..18 clusters=9..11 level=1 Latin
+  run 18..21 clusters=11..12 level=1 Invisible
+  run 21..23 clusters=12..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=22.428 right=22.428 glyphs=[]
+  cl 11 bytes=18..21 Rtl left=22.428 right=22.428 glyphs=[]
+  cl 10 bytes=17..18 Rtl left=22.428 right=36.855 glyphs=[6280]
+  cl 9 bytes=16..17 Rtl left=36.855 right=51.471 glyphs=[6279]
+  cl 8 bytes=13..16 Rtl left=51.471 right=51.471 glyphs=[]
+  cl 7 bytes=12..13 Rtl left=51.471 right=60.669 glyphs=[1]
+  cl 6 bytes=9..12 Rtl left=60.669 right=60.669 glyphs=[]
+  cl 5 bytes=7..9 Rtl left=60.669 right=91.917 glyphs=[67]
+  cl 4 bytes=6..7 Rtl left=91.917 right=101.115 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=101.115 right=116.424 glyphs=[6257]
+  cl 12 bytes=21..22 Ltr left=116.424 right=125.622 glyphs=[1]
+  cl 13 bytes=22..23 Ltr left=125.622 right=138.632 glyphs=[6258]
+## embeddings ltr 16
+para 0..23 Ltr () order=[0, 1, 2, 11, 10, 9, 8, 7, 6, 5, 4, 3, 12, 13]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..6 clusters=3..4 level=2 Latin
+  run 6..9 clusters=4..6 level=1 Arabic
+  run 9..12 clusters=6..7 level=1 Invisible
+  run 12..13 clusters=7..8 level=1 Latin
+  run 13..16 clusters=8..9 level=1 Invisible
+  run 16..18 clusters=9..11 level=1 Latin
+  run 18..21 clusters=11..12 level=1 Invisible
+  run 21..23 clusters=12..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=11.392 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=11.392 right=11.392 glyphs=[]
+  cl 11 bytes=18..21 Rtl left=11.392 right=11.392 glyphs=[]
+  cl 10 bytes=17..18 Rtl left=11.392 right=18.720 glyphs=[6280]
+  cl 9 bytes=16..17 Rtl left=18.720 right=26.144 glyphs=[6279]
+  cl 8 bytes=13..16 Rtl left=26.144 right=26.144 glyphs=[]
+  cl 7 bytes=12..13 Rtl left=26.144 right=30.816 glyphs=[1]
+  cl 6 bytes=9..12 Rtl left=30.816 right=30.816 glyphs=[]
+  cl 5 bytes=7..9 Rtl left=30.816 right=46.688 glyphs=[67]
+  cl 4 bytes=6..7 Rtl left=46.688 right=51.360 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=51.360 right=59.136 glyphs=[6257]
+  cl 12 bytes=21..22 Ltr left=59.136 right=63.808 glyphs=[1]
+  cl 13 bytes=22..23 Ltr left=63.808 right=70.416 glyphs=[6258]
+## embeddings ltr 31.5
+para 0..23 Ltr () order=[0, 1, 2, 11, 10, 9, 8, 7, 6, 5, 4, 3, 12, 13]
+  run 0..2 clusters=0..2 level=0 Latin
+  run 2..5 clusters=2..3 level=0 Invisible
+  run 5..6 clusters=3..4 level=2 Latin
+  run 6..9 clusters=4..6 level=1 Arabic
+  run 9..12 clusters=6..7 level=1 Invisible
+  run 12..13 clusters=7..8 level=1 Latin
+  run 13..16 clusters=8..9 level=1 Invisible
+  run 16..18 clusters=9..11 level=1 Latin
+  run 18..21 clusters=11..12 level=1 Invisible
+  run 21..23 clusters=12..14 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=22.428 glyphs=[1]
+  cl 2 bytes=2..5 Ltr left=22.428 right=22.428 glyphs=[]
+  cl 11 bytes=18..21 Rtl left=22.428 right=22.428 glyphs=[]
+  cl 10 bytes=17..18 Rtl left=22.428 right=36.855 glyphs=[6280]
+  cl 9 bytes=16..17 Rtl left=36.855 right=51.471 glyphs=[6279]
+  cl 8 bytes=13..16 Rtl left=51.471 right=51.471 glyphs=[]
+  cl 7 bytes=12..13 Rtl left=51.471 right=60.669 glyphs=[1]
+  cl 6 bytes=9..12 Rtl left=60.669 right=60.669 glyphs=[]
+  cl 5 bytes=7..9 Rtl left=60.669 right=91.917 glyphs=[67]
+  cl 4 bytes=6..7 Rtl left=91.917 right=101.115 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=101.115 right=116.424 glyphs=[6257]
+  cl 12 bytes=21..22 Ltr left=116.424 right=125.622 glyphs=[1]
+  cl 13 bytes=22..23 Ltr left=125.622 right=138.632 glyphs=[6258]
+## embeddings rtl 16
+para 0..23 Rtl () order=[13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..1 clusters=0..1 level=2 Latin
+  run 1..2 clusters=1..2 level=1 Latin
+  run 2..5 clusters=2..3 level=1 Invisible
+  run 5..6 clusters=3..4 level=4 Latin
+  run 6..9 clusters=4..6 level=3 Arabic
+  run 9..12 clusters=6..7 level=3 Invisible
+  run 12..13 clusters=7..8 level=1 Latin
+  run 13..16 clusters=8..9 level=1 Invisible
+  run 16..18 clusters=9..11 level=3 Latin
+  run 18..21 clusters=11..12 level=3 Invisible
+  run 21..22 clusters=12..13 level=1 Latin
+  run 22..23 clusters=13..14 level=2 Latin
+  cl 13 bytes=22..23 Ltr left=0.000 right=6.608 glyphs=[6258]
+  cl 12 bytes=21..22 Rtl left=6.608 right=11.280 glyphs=[1]
+  cl 11 bytes=18..21 Rtl left=11.280 right=11.280 glyphs=[]
+  cl 10 bytes=17..18 Rtl left=11.280 right=18.608 glyphs=[6280]
+  cl 9 bytes=16..17 Rtl left=18.608 right=26.032 glyphs=[6279]
+  cl 8 bytes=13..16 Rtl left=26.032 right=26.032 glyphs=[]
+  cl 7 bytes=12..13 Rtl left=26.032 right=30.704 glyphs=[1]
+  cl 6 bytes=9..12 Rtl left=30.704 right=30.704 glyphs=[]
+  cl 5 bytes=7..9 Rtl left=30.704 right=46.576 glyphs=[67]
+  cl 4 bytes=6..7 Rtl left=46.576 right=51.248 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=51.248 right=59.024 glyphs=[6257]
+  cl 2 bytes=2..5 Rtl left=59.024 right=59.024 glyphs=[]
+  cl 1 bytes=1..2 Rtl left=59.024 right=63.696 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=63.696 right=70.416 glyphs=[6256]
+## embeddings rtl 31.5
+para 0..23 Rtl () order=[13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..1 clusters=0..1 level=2 Latin
+  run 1..2 clusters=1..2 level=1 Latin
+  run 2..5 clusters=2..3 level=1 Invisible
+  run 5..6 clusters=3..4 level=4 Latin
+  run 6..9 clusters=4..6 level=3 Arabic
+  run 9..12 clusters=6..7 level=3 Invisible
+  run 12..13 clusters=7..8 level=1 Latin
+  run 13..16 clusters=8..9 level=1 Invisible
+  run 16..18 clusters=9..11 level=3 Latin
+  run 18..21 clusters=11..12 level=3 Invisible
+  run 21..22 clusters=12..13 level=1 Latin
+  run 22..23 clusters=13..14 level=2 Latin
+  cl 13 bytes=22..23 Ltr left=0.000 right=13.010 glyphs=[6258]
+  cl 12 bytes=21..22 Rtl left=13.010 right=22.208 glyphs=[1]
+  cl 11 bytes=18..21 Rtl left=22.208 right=22.208 glyphs=[]
+  cl 10 bytes=17..18 Rtl left=22.208 right=36.634 glyphs=[6280]
+  cl 9 bytes=16..17 Rtl left=36.634 right=51.250 glyphs=[6279]
+  cl 8 bytes=13..16 Rtl left=51.250 right=51.250 glyphs=[]
+  cl 7 bytes=12..13 Rtl left=51.250 right=60.449 glyphs=[1]
+  cl 6 bytes=9..12 Rtl left=60.449 right=60.449 glyphs=[]
+  cl 5 bytes=7..9 Rtl left=60.449 right=91.697 glyphs=[67]
+  cl 4 bytes=6..7 Rtl left=91.697 right=100.895 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=100.895 right=116.203 glyphs=[6257]
+  cl 2 bytes=2..5 Rtl left=116.203 right=116.203 glyphs=[]
+  cl 1 bytes=1..2 Rtl left=116.203 right=125.401 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=125.401 right=138.632 glyphs=[6256]
+## marks auto 16
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 9, 8]
+  run 0..3 clusters=0..3 level=0 Latin
+  run 3..6 clusters=3..4 level=1 Invisible
+  run 6..9 clusters=4..7 level=0 Latin
+  run 9..12 clusters=7..8 level=0 Invisible
+  run 12..16 clusters=8..10 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..6 Rtl left=21.104 right=21.104 glyphs=[]
+  cl 4 bytes=6..7 Ltr left=21.104 right=29.136 glyphs=[6259]
+  cl 5 bytes=7..8 Ltr left=29.136 right=35.840 glyphs=[6260]
+  cl 6 bytes=8..9 Ltr left=35.840 right=40.640 glyphs=[6261]
+  cl 7 bytes=9..12 Ltr left=40.640 right=40.640 glyphs=[]
+  cl 9 bytes=14..16 Rtl left=40.640 right=50.944 glyphs=[1837]
+  cl 8 bytes=12..14 Rtl left=50.944 right=60.032 glyphs=[1919]
+## marks auto 31.5
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 9, 8]
+  run 0..3 clusters=0..3 level=0 Latin
+  run 3..6 clusters=3..4 level=1 Invisible
+  run 6..9 clusters=4..7 level=0 Latin
+  run 9..12 clusters=7..8 level=0 Invisible
+  run 12..16 clusters=8..10 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..6 Rtl left=41.549 right=41.549 glyphs=[]
+  cl 4 bytes=6..7 Ltr left=41.549 right=57.361 glyphs=[6259]
+  cl 5 bytes=7..8 Ltr left=57.361 right=70.560 glyphs=[6260]
+  cl 6 bytes=8..9 Ltr left=70.560 right=80.010 glyphs=[6261]
+  cl 7 bytes=9..12 Ltr left=80.010 right=80.010 glyphs=[]
+  cl 9 bytes=14..16 Rtl left=80.010 right=100.296 glyphs=[1837]
+  cl 8 bytes=12..14 Rtl left=100.296 right=118.188 glyphs=[1919]
+## marks ltr 16
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 9, 8]
+  run 0..3 clusters=0..3 level=0 Latin
+  run 3..6 clusters=3..4 level=1 Invisible
+  run 6..9 clusters=4..7 level=0 Latin
+  run 9..12 clusters=7..8 level=0 Invisible
+  run 12..16 clusters=8..10 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..6 Rtl left=21.104 right=21.104 glyphs=[]
+  cl 4 bytes=6..7 Ltr left=21.104 right=29.136 glyphs=[6259]
+  cl 5 bytes=7..8 Ltr left=29.136 right=35.840 glyphs=[6260]
+  cl 6 bytes=8..9 Ltr left=35.840 right=40.640 glyphs=[6261]
+  cl 7 bytes=9..12 Ltr left=40.640 right=40.640 glyphs=[]
+  cl 9 bytes=14..16 Rtl left=40.640 right=50.944 glyphs=[1837]
+  cl 8 bytes=12..14 Rtl left=50.944 right=60.032 glyphs=[1919]
+## marks ltr 31.5
+para 0..16 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7, 9, 8]
+  run 0..3 clusters=0..3 level=0 Latin
+  run 3..6 clusters=3..4 level=1 Invisible
+  run 6..9 clusters=4..7 level=0 Latin
+  run 9..12 clusters=7..8 level=0 Invisible
+  run 12..16 clusters=8..10 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..6 Rtl left=41.549 right=41.549 glyphs=[]
+  cl 4 bytes=6..7 Ltr left=41.549 right=57.361 glyphs=[6259]
+  cl 5 bytes=7..8 Ltr left=57.361 right=70.560 glyphs=[6260]
+  cl 6 bytes=8..9 Ltr left=70.560 right=80.010 glyphs=[6261]
+  cl 7 bytes=9..12 Ltr left=80.010 right=80.010 glyphs=[]
+  cl 9 bytes=14..16 Rtl left=80.010 right=100.296 glyphs=[1837]
+  cl 8 bytes=12..14 Rtl left=100.296 right=118.188 glyphs=[1919]
+## marks rtl 16
+para 0..16 Rtl () order=[9, 8, 4, 5, 6, 7, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..6 clusters=3..4 level=1 Invisible
+  run 6..9 clusters=4..7 level=2 Latin
+  run 9..12 clusters=7..8 level=2 Invisible
+  run 12..16 clusters=8..10 level=1 Arabic
+  cl 9 bytes=14..16 Rtl left=0.000 right=10.304 glyphs=[1837]
+  cl 8 bytes=12..14 Rtl left=10.304 right=19.392 glyphs=[1919]
+  cl 4 bytes=6..7 Ltr left=19.392 right=27.424 glyphs=[6259]
+  cl 5 bytes=7..8 Ltr left=27.424 right=34.128 glyphs=[6260]
+  cl 6 bytes=8..9 Ltr left=34.128 right=38.928 glyphs=[6261]
+  cl 7 bytes=9..12 Ltr left=38.928 right=38.928 glyphs=[]
+  cl 3 bytes=3..6 Rtl left=38.928 right=38.928 glyphs=[]
+  cl 0 bytes=0..1 Ltr left=38.928 right=45.648 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=45.648 right=53.424 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=53.424 right=60.032 glyphs=[6258]
+## marks rtl 31.5
+para 0..16 Rtl () order=[9, 8, 4, 5, 6, 7, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..6 clusters=3..4 level=1 Invisible
+  run 6..9 clusters=4..7 level=2 Latin
+  run 9..12 clusters=7..8 level=2 Invisible
+  run 12..16 clusters=8..10 level=1 Arabic
+  cl 9 bytes=14..16 Rtl left=0.000 right=20.286 glyphs=[1837]
+  cl 8 bytes=12..14 Rtl left=20.286 right=38.178 glyphs=[1919]
+  cl 4 bytes=6..7 Ltr left=38.178 right=53.991 glyphs=[6259]
+  cl 5 bytes=7..8 Ltr left=53.991 right=67.189 glyphs=[6260]
+  cl 6 bytes=8..9 Ltr left=67.189 right=76.639 glyphs=[6261]
+  cl 7 bytes=9..12 Ltr left=76.639 right=76.639 glyphs=[]
+  cl 3 bytes=3..6 Rtl left=76.639 right=76.639 glyphs=[]
+  cl 0 bytes=0..1 Ltr left=76.639 right=89.869 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=89.869 right=105.178 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=105.178 right=118.188 glyphs=[6258]
+## two-paragraphs auto 16
+para 0..7 Ltr () order=[0, 1, 2, 3, 4, 5]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..6 clusters=4..5 level=1 Arabic
+  run 6..7 clusters=5..6 level=0 Invisible
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=21.104 right=25.776 glyphs=[1]
+  cl 4 bytes=4..6 Rtl left=25.776 right=41.648 glyphs=[67]
+  cl 5 bytes=6..7 Ltr left=41.648 right=41.648 glyphs=[]
+para 7..15 Rtl () order=[9, 10, 11, 8, 7, 6]
+  run 7..12 clusters=6..9 level=1 Arabic
+  run 12..15 clusters=9..12 level=2 Latin
+  cl 9 bytes=12..13 Ltr left=0.000 right=8.032 glyphs=[6259]
+  cl 10 bytes=13..14 Ltr left=8.032 right=14.736 glyphs=[6260]
+  cl 11 bytes=14..15 Ltr left=14.736 right=19.536 glyphs=[6261]
+  cl 8 bytes=11..12 Rtl left=19.536 right=24.208 glyphs=[1]
+  cl 7 bytes=9..11 Rtl left=24.208 right=34.512 glyphs=[1837]
+  cl 6 bytes=7..9 Rtl left=34.512 right=43.600 glyphs=[1919]
+## two-paragraphs auto 31.5
+para 0..7 Ltr () order=[0, 1, 2, 3, 4, 5]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..6 clusters=4..5 level=1 Arabic
+  run 6..7 clusters=5..6 level=0 Invisible
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=41.549 right=50.746 glyphs=[1]
+  cl 4 bytes=4..6 Rtl left=50.746 right=81.994 glyphs=[67]
+  cl 5 bytes=6..7 Ltr left=81.994 right=81.994 glyphs=[]
+para 7..15 Rtl () order=[9, 10, 11, 8, 7, 6]
+  run 7..12 clusters=6..9 level=1 Arabic
+  run 12..15 clusters=9..12 level=2 Latin
+  cl 9 bytes=12..13 Ltr left=0.000 right=15.813 glyphs=[6259]
+  cl 10 bytes=13..14 Ltr left=15.813 right=29.012 glyphs=[6260]
+  cl 11 bytes=14..15 Ltr left=29.012 right=38.462 glyphs=[6261]
+  cl 8 bytes=11..12 Rtl left=38.462 right=47.660 glyphs=[1]
+  cl 7 bytes=9..11 Rtl left=47.660 right=67.946 glyphs=[1837]
+  cl 6 bytes=7..9 Rtl left=67.946 right=85.838 glyphs=[1919]
+## two-paragraphs ltr 16
+para 0..7 Ltr () order=[0, 1, 2, 3, 4, 5]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..6 clusters=4..5 level=1 Arabic
+  run 6..7 clusters=5..6 level=0 Invisible
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=21.104 right=25.776 glyphs=[1]
+  cl 4 bytes=4..6 Rtl left=25.776 right=41.648 glyphs=[67]
+  cl 5 bytes=6..7 Ltr left=41.648 right=41.648 glyphs=[]
+para 7..15 Ltr () order=[7, 6, 8, 9, 10, 11]
+  run 7..11 clusters=6..8 level=1 Arabic
+  run 11..15 clusters=8..12 level=0 Latin
+  cl 7 bytes=9..11 Rtl left=0.000 right=10.304 glyphs=[1837]
+  cl 6 bytes=7..9 Rtl left=10.304 right=19.392 glyphs=[1919]
+  cl 8 bytes=11..12 Ltr left=19.392 right=24.064 glyphs=[1]
+  cl 9 bytes=12..13 Ltr left=24.064 right=32.096 glyphs=[6259]
+  cl 10 bytes=13..14 Ltr left=32.096 right=38.800 glyphs=[6260]
+  cl 11 bytes=14..15 Ltr left=38.800 right=43.600 glyphs=[6261]
+## two-paragraphs ltr 31.5
+para 0..7 Ltr () order=[0, 1, 2, 3, 4, 5]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..6 clusters=4..5 level=1 Arabic
+  run 6..7 clusters=5..6 level=0 Invisible
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=41.549 right=50.746 glyphs=[1]
+  cl 4 bytes=4..6 Rtl left=50.746 right=81.994 glyphs=[67]
+  cl 5 bytes=6..7 Ltr left=81.994 right=81.994 glyphs=[]
+para 7..15 Ltr () order=[7, 6, 8, 9, 10, 11]
+  run 7..11 clusters=6..8 level=1 Arabic
+  run 11..15 clusters=8..12 level=0 Latin
+  cl 7 bytes=9..11 Rtl left=0.000 right=20.286 glyphs=[1837]
+  cl 6 bytes=7..9 Rtl left=20.286 right=38.178 glyphs=[1919]
+  cl 8 bytes=11..12 Ltr left=38.178 right=47.376 glyphs=[1]
+  cl 9 bytes=12..13 Ltr left=47.376 right=63.189 glyphs=[6259]
+  cl 10 bytes=13..14 Ltr left=63.189 right=76.387 glyphs=[6260]
+  cl 11 bytes=14..15 Ltr left=76.387 right=85.837 glyphs=[6261]
+## two-paragraphs rtl 16
+para 0..7 Rtl () order=[5, 4, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..6 clusters=3..5 level=1 Arabic
+  run 6..7 clusters=5..6 level=1 Invisible
+  cl 5 bytes=6..7 Rtl left=0.000 right=0.000 glyphs=[]
+  cl 4 bytes=4..6 Rtl left=0.000 right=15.872 glyphs=[67]
+  cl 3 bytes=3..4 Rtl left=15.872 right=20.544 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=20.544 right=27.264 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=27.264 right=35.040 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=35.040 right=41.648 glyphs=[6258]
+para 7..15 Rtl () order=[9, 10, 11, 8, 7, 6]
+  run 7..12 clusters=6..9 level=1 Arabic
+  run 12..15 clusters=9..12 level=2 Latin
+  cl 9 bytes=12..13 Ltr left=0.000 right=8.032 glyphs=[6259]
+  cl 10 bytes=13..14 Ltr left=8.032 right=14.736 glyphs=[6260]
+  cl 11 bytes=14..15 Ltr left=14.736 right=19.536 glyphs=[6261]
+  cl 8 bytes=11..12 Rtl left=19.536 right=24.208 glyphs=[1]
+  cl 7 bytes=9..11 Rtl left=24.208 right=34.512 glyphs=[1837]
+  cl 6 bytes=7..9 Rtl left=34.512 right=43.600 glyphs=[1919]
+## two-paragraphs rtl 31.5
+para 0..7 Rtl () order=[5, 4, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..6 clusters=3..5 level=1 Arabic
+  run 6..7 clusters=5..6 level=1 Invisible
+  cl 5 bytes=6..7 Rtl left=0.000 right=0.000 glyphs=[]
+  cl 4 bytes=4..6 Rtl left=0.000 right=31.248 glyphs=[67]
+  cl 3 bytes=3..4 Rtl left=31.248 right=40.446 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=40.446 right=53.676 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=53.676 right=68.985 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=68.985 right=81.994 glyphs=[6258]
+para 7..15 Rtl () order=[9, 10, 11, 8, 7, 6]
+  run 7..12 clusters=6..9 level=1 Arabic
+  run 12..15 clusters=9..12 level=2 Latin
+  cl 9 bytes=12..13 Ltr left=0.000 right=15.813 glyphs=[6259]
+  cl 10 bytes=13..14 Ltr left=15.813 right=29.012 glyphs=[6260]
+  cl 11 bytes=14..15 Ltr left=29.012 right=38.462 glyphs=[6261]
+  cl 8 bytes=11..12 Rtl left=38.462 right=47.660 glyphs=[1]
+  cl 7 bytes=9..11 Rtl left=47.660 right=67.946 glyphs=[1837]
+  cl 6 bytes=7..9 Rtl left=67.946 right=85.838 glyphs=[1919]
+## trailing-space auto 16
+para 0..6 Rtl () order=[3, 2, 1, 0]
+  run 0..6 clusters=0..4 level=1 Arabic
+  cl 3 bytes=5..6 Rtl left=0.000 right=4.672 glyphs=[1]
+  cl 2 bytes=4..5 Rtl left=4.672 right=9.344 glyphs=[1]
+  cl 1 bytes=2..4 Rtl left=9.344 right=19.648 glyphs=[1837]
+  cl 0 bytes=0..2 Rtl left=19.648 right=28.736 glyphs=[1919]
+## trailing-space auto 31.5
+para 0..6 Rtl () order=[3, 2, 1, 0]
+  run 0..6 clusters=0..4 level=1 Arabic
+  cl 3 bytes=5..6 Rtl left=0.000 right=9.198 glyphs=[1]
+  cl 2 bytes=4..5 Rtl left=9.198 right=18.396 glyphs=[1]
+  cl 1 bytes=2..4 Rtl left=18.396 right=38.682 glyphs=[1837]
+  cl 0 bytes=0..2 Rtl left=38.682 right=56.574 glyphs=[1919]
+## trailing-space ltr 16
+para 0..6 Ltr () order=[1, 0, 2, 3]
+  run 0..4 clusters=0..2 level=1 Arabic
+  run 4..6 clusters=2..4 level=0 Latin
+  cl 1 bytes=2..4 Rtl left=0.000 right=10.304 glyphs=[1837]
+  cl 0 bytes=0..2 Rtl left=10.304 right=19.392 glyphs=[1919]
+  cl 2 bytes=4..5 Ltr left=19.392 right=24.064 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=24.064 right=28.736 glyphs=[1]
+## trailing-space ltr 31.5
+para 0..6 Ltr () order=[1, 0, 2, 3]
+  run 0..4 clusters=0..2 level=1 Arabic
+  run 4..6 clusters=2..4 level=0 Latin
+  cl 1 bytes=2..4 Rtl left=0.000 right=20.286 glyphs=[1837]
+  cl 0 bytes=0..2 Rtl left=20.286 right=38.178 glyphs=[1919]
+  cl 2 bytes=4..5 Ltr left=38.178 right=47.376 glyphs=[1]
+  cl 3 bytes=5..6 Ltr left=47.376 right=56.574 glyphs=[1]
+## trailing-space rtl 16
+para 0..6 Rtl () order=[3, 2, 1, 0]
+  run 0..6 clusters=0..4 level=1 Arabic
+  cl 3 bytes=5..6 Rtl left=0.000 right=4.672 glyphs=[1]
+  cl 2 bytes=4..5 Rtl left=4.672 right=9.344 glyphs=[1]
+  cl 1 bytes=2..4 Rtl left=9.344 right=19.648 glyphs=[1837]
+  cl 0 bytes=0..2 Rtl left=19.648 right=28.736 glyphs=[1919]
+## trailing-space rtl 31.5
+para 0..6 Rtl () order=[3, 2, 1, 0]
+  run 0..6 clusters=0..4 level=1 Arabic
+  cl 3 bytes=5..6 Rtl left=0.000 right=9.198 glyphs=[1]
+  cl 2 bytes=4..5 Rtl left=9.198 right=18.396 glyphs=[1]
+  cl 1 bytes=2..4 Rtl left=18.396 right=38.682 glyphs=[1837]
+  cl 0 bytes=0..2 Rtl left=38.682 right=56.574 glyphs=[1919]
+## leading-space auto 16
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..8 clusters=6..7 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=4.672 glyphs=[1]
+  cl 1 bytes=1..2 Ltr left=4.672 right=9.344 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=9.344 right=16.064 glyphs=[6256]
+  cl 3 bytes=3..4 Ltr left=16.064 right=23.840 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=23.840 right=30.448 glyphs=[6258]
+  cl 5 bytes=5..6 Ltr left=30.448 right=35.120 glyphs=[1]
+  cl 6 bytes=6..8 Rtl left=35.120 right=50.992 glyphs=[67]
+## leading-space auto 31.5
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..8 clusters=6..7 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=9.198 glyphs=[1]
+  cl 1 bytes=1..2 Ltr left=9.198 right=18.396 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=18.396 right=31.626 glyphs=[6256]
+  cl 3 bytes=3..4 Ltr left=31.626 right=46.935 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=46.935 right=59.944 glyphs=[6258]
+  cl 5 bytes=5..6 Ltr left=59.944 right=69.142 glyphs=[1]
+  cl 6 bytes=6..8 Rtl left=69.142 right=100.390 glyphs=[67]
+## leading-space ltr 16
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..8 clusters=6..7 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=4.672 glyphs=[1]
+  cl 1 bytes=1..2 Ltr left=4.672 right=9.344 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=9.344 right=16.064 glyphs=[6256]
+  cl 3 bytes=3..4 Ltr left=16.064 right=23.840 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=23.840 right=30.448 glyphs=[6258]
+  cl 5 bytes=5..6 Ltr left=30.448 right=35.120 glyphs=[1]
+  cl 6 bytes=6..8 Rtl left=35.120 right=50.992 glyphs=[67]
+## leading-space ltr 31.5
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6]
+  run 0..6 clusters=0..6 level=0 Latin
+  run 6..8 clusters=6..7 level=1 Arabic
+  cl 0 bytes=0..1 Ltr left=0.000 right=9.198 glyphs=[1]
+  cl 1 bytes=1..2 Ltr left=9.198 right=18.396 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=18.396 right=31.626 glyphs=[6256]
+  cl 3 bytes=3..4 Ltr left=31.626 right=46.935 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=46.935 right=59.944 glyphs=[6258]
+  cl 5 bytes=5..6 Ltr left=59.944 right=69.142 glyphs=[1]
+  cl 6 bytes=6..8 Rtl left=69.142 right=100.390 glyphs=[67]
+## leading-space rtl 16
+para 0..8 Rtl () order=[6, 5, 2, 3, 4, 1, 0]
+  run 0..2 clusters=0..2 level=1 Latin
+  run 2..5 clusters=2..5 level=2 Latin
+  run 5..8 clusters=5..7 level=1 Arabic
+  cl 6 bytes=6..8 Rtl left=0.000 right=15.872 glyphs=[67]
+  cl 5 bytes=5..6 Rtl left=15.872 right=20.544 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=20.544 right=27.264 glyphs=[6256]
+  cl 3 bytes=3..4 Ltr left=27.264 right=35.040 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=35.040 right=41.648 glyphs=[6258]
+  cl 1 bytes=1..2 Rtl left=41.648 right=46.320 glyphs=[1]
+  cl 0 bytes=0..1 Rtl left=46.320 right=50.992 glyphs=[1]
+## leading-space rtl 31.5
+para 0..8 Rtl () order=[6, 5, 2, 3, 4, 1, 0]
+  run 0..2 clusters=0..2 level=1 Latin
+  run 2..5 clusters=2..5 level=2 Latin
+  run 5..8 clusters=5..7 level=1 Arabic
+  cl 6 bytes=6..8 Rtl left=0.000 right=31.248 glyphs=[67]
+  cl 5 bytes=5..6 Rtl left=31.248 right=40.446 glyphs=[1]
+  cl 2 bytes=2..3 Ltr left=40.446 right=53.676 glyphs=[6256]
+  cl 3 bytes=3..4 Ltr left=53.676 right=68.985 glyphs=[6257]
+  cl 4 bytes=4..5 Ltr left=68.985 right=81.994 glyphs=[6258]
+  cl 1 bytes=1..2 Rtl left=81.994 right=91.192 glyphs=[1]
+  cl 0 bytes=0..1 Rtl left=91.192 right=100.390 glyphs=[1]
+## wrap-line-0 auto 16
+para 0..13 Ltr () order=[0, 1, 2, 3, 7, 6, 5, 4, 8]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..12 clusters=4..8 level=1 Arabic
+  run 12..13 clusters=8..9 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=21.104 right=25.776 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=25.776 right=33.008 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=33.008 right=40.144 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=40.144 right=44.064 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=44.064 right=53.152 glyphs=[1919]
+  cl 8 bytes=12..13 Ltr left=53.152 right=57.824 glyphs=[1]
+## wrap-line-0 auto 31.5
+para 0..13 Ltr () order=[0, 1, 2, 3, 7, 6, 5, 4, 8]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..12 clusters=4..8 level=1 Arabic
+  run 12..13 clusters=8..9 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=41.549 right=50.746 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=50.746 right=64.984 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=64.984 right=79.033 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=79.033 right=86.751 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=86.751 right=104.643 glyphs=[1919]
+  cl 8 bytes=12..13 Ltr left=104.643 right=113.841 glyphs=[1]
+## wrap-line-0 ltr 16
+para 0..13 Ltr () order=[0, 1, 2, 3, 7, 6, 5, 4, 8]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..12 clusters=4..8 level=1 Arabic
+  run 12..13 clusters=8..9 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=6.720 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=6.720 right=14.496 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=14.496 right=21.104 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=21.104 right=25.776 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=25.776 right=33.008 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=33.008 right=40.144 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=40.144 right=44.064 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=44.064 right=53.152 glyphs=[1919]
+  cl 8 bytes=12..13 Ltr left=53.152 right=57.824 glyphs=[1]
+## wrap-line-0 ltr 31.5
+para 0..13 Ltr () order=[0, 1, 2, 3, 7, 6, 5, 4, 8]
+  run 0..4 clusters=0..4 level=0 Latin
+  run 4..12 clusters=4..8 level=1 Arabic
+  run 12..13 clusters=8..9 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=13.230 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=13.230 right=28.539 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=28.539 right=41.549 glyphs=[6258]
+  cl 3 bytes=3..4 Ltr left=41.549 right=50.746 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=50.746 right=64.984 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=64.984 right=79.033 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=79.033 right=86.751 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=86.751 right=104.643 glyphs=[1919]
+  cl 8 bytes=12..13 Ltr left=104.643 right=113.841 glyphs=[1]
+## wrap-line-0 rtl 16
+para 0..13 Rtl () order=[8, 7, 6, 5, 4, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..13 clusters=3..9 level=1 Arabic
+  cl 8 bytes=12..13 Rtl left=0.000 right=4.672 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=4.672 right=11.904 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=11.904 right=19.040 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=19.040 right=22.960 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=22.960 right=32.048 glyphs=[1919]
+  cl 3 bytes=3..4 Rtl left=32.048 right=36.720 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=36.720 right=43.440 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=43.440 right=51.216 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=51.216 right=57.824 glyphs=[6258]
+## wrap-line-0 rtl 31.5
+para 0..13 Rtl () order=[8, 7, 6, 5, 4, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..13 clusters=3..9 level=1 Arabic
+  cl 8 bytes=12..13 Rtl left=0.000 right=9.198 glyphs=[1]
+  cl 7 bytes=10..12 Rtl left=9.198 right=23.436 glyphs=[85]
+  cl 6 bytes=8..10 Rtl left=23.436 right=37.485 glyphs=[3080]
+  cl 5 bytes=6..8 Rtl left=37.485 right=45.202 glyphs=[3075]
+  cl 4 bytes=4..6 Rtl left=45.202 right=63.094 glyphs=[1919]
+  cl 3 bytes=3..4 Rtl left=63.094 right=72.292 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=72.292 right=85.522 glyphs=[6256]
+  cl 1 bytes=1..2 Ltr left=85.522 right=100.831 glyphs=[6257]
+  cl 2 bytes=2..3 Ltr left=100.831 right=113.841 glyphs=[6258]
+## wrap-line-1 auto 16
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7]
+  run 0..8 clusters=0..8 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=8.512 glyphs=[6211]
+  cl 1 bytes=1..2 Ltr left=8.512 right=17.024 glyphs=[6212]
+  cl 2 bytes=2..3 Ltr left=17.024 right=25.536 glyphs=[6213]
+  cl 3 bytes=3..4 Ltr left=25.536 right=30.208 glyphs=[1]
+  cl 4 bytes=4..5 Ltr left=30.208 right=38.240 glyphs=[6259]
+  cl 5 bytes=5..6 Ltr left=38.240 right=44.944 glyphs=[6260]
+  cl 6 bytes=6..7 Ltr left=44.944 right=49.744 glyphs=[6261]
+  cl 7 bytes=7..8 Ltr left=49.744 right=54.416 glyphs=[1]
+## wrap-line-1 auto 31.5
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7]
+  run 0..8 clusters=0..8 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=16.758 glyphs=[6211]
+  cl 1 bytes=1..2 Ltr left=16.758 right=33.516 glyphs=[6212]
+  cl 2 bytes=2..3 Ltr left=33.516 right=50.274 glyphs=[6213]
+  cl 3 bytes=3..4 Ltr left=50.274 right=59.472 glyphs=[1]
+  cl 4 bytes=4..5 Ltr left=59.472 right=75.285 glyphs=[6259]
+  cl 5 bytes=5..6 Ltr left=75.285 right=88.484 glyphs=[6260]
+  cl 6 bytes=6..7 Ltr left=88.484 right=97.934 glyphs=[6261]
+  cl 7 bytes=7..8 Ltr left=97.934 right=107.132 glyphs=[1]
+## wrap-line-1 ltr 16
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7]
+  run 0..8 clusters=0..8 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=8.512 glyphs=[6211]
+  cl 1 bytes=1..2 Ltr left=8.512 right=17.024 glyphs=[6212]
+  cl 2 bytes=2..3 Ltr left=17.024 right=25.536 glyphs=[6213]
+  cl 3 bytes=3..4 Ltr left=25.536 right=30.208 glyphs=[1]
+  cl 4 bytes=4..5 Ltr left=30.208 right=38.240 glyphs=[6259]
+  cl 5 bytes=5..6 Ltr left=38.240 right=44.944 glyphs=[6260]
+  cl 6 bytes=6..7 Ltr left=44.944 right=49.744 glyphs=[6261]
+  cl 7 bytes=7..8 Ltr left=49.744 right=54.416 glyphs=[1]
+## wrap-line-1 ltr 31.5
+para 0..8 Ltr () order=[0, 1, 2, 3, 4, 5, 6, 7]
+  run 0..8 clusters=0..8 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=16.758 glyphs=[6211]
+  cl 1 bytes=1..2 Ltr left=16.758 right=33.516 glyphs=[6212]
+  cl 2 bytes=2..3 Ltr left=33.516 right=50.274 glyphs=[6213]
+  cl 3 bytes=3..4 Ltr left=50.274 right=59.472 glyphs=[1]
+  cl 4 bytes=4..5 Ltr left=59.472 right=75.285 glyphs=[6259]
+  cl 5 bytes=5..6 Ltr left=75.285 right=88.484 glyphs=[6260]
+  cl 6 bytes=6..7 Ltr left=88.484 right=97.934 glyphs=[6261]
+  cl 7 bytes=7..8 Ltr left=97.934 right=107.132 glyphs=[1]
+## wrap-line-1 rtl 16
+para 0..8 Rtl () order=[7, 4, 5, 6, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..4 clusters=3..4 level=1 Latin
+  run 4..7 clusters=4..7 level=2 Latin
+  run 7..8 clusters=7..8 level=1 Latin
+  cl 7 bytes=7..8 Rtl left=0.000 right=4.672 glyphs=[1]
+  cl 4 bytes=4..5 Ltr left=4.672 right=12.704 glyphs=[6259]
+  cl 5 bytes=5..6 Ltr left=12.704 right=19.408 glyphs=[6260]
+  cl 6 bytes=6..7 Ltr left=19.408 right=24.208 glyphs=[6261]
+  cl 3 bytes=3..4 Rtl left=24.208 right=28.880 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=28.880 right=37.392 glyphs=[6211]
+  cl 1 bytes=1..2 Ltr left=37.392 right=45.904 glyphs=[6212]
+  cl 2 bytes=2..3 Ltr left=45.904 right=54.416 glyphs=[6213]
+## wrap-line-1 rtl 31.5
+para 0..8 Rtl () order=[7, 4, 5, 6, 3, 0, 1, 2]
+  run 0..3 clusters=0..3 level=2 Latin
+  run 3..4 clusters=3..4 level=1 Latin
+  run 4..7 clusters=4..7 level=2 Latin
+  run 7..8 clusters=7..8 level=1 Latin
+  cl 7 bytes=7..8 Rtl left=0.000 right=9.198 glyphs=[1]
+  cl 4 bytes=4..5 Ltr left=9.198 right=25.011 glyphs=[6259]
+  cl 5 bytes=5..6 Ltr left=25.011 right=38.210 glyphs=[6260]
+  cl 6 bytes=6..7 Ltr left=38.210 right=47.660 glyphs=[6261]
+  cl 3 bytes=3..4 Rtl left=47.660 right=56.858 glyphs=[1]
+  cl 0 bytes=0..1 Ltr left=56.858 right=73.616 glyphs=[6211]
+  cl 1 bytes=1..2 Ltr left=73.616 right=90.374 glyphs=[6212]
+  cl 2 bytes=2..3 Ltr left=90.374 right=107.132 glyphs=[6213]
+## wrap-line-2 auto 16
+para 0..12 Rtl () order=[7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..11 clusters=0..7 level=1 Arabic
+  run 11..12 clusters=7..8 level=2 Latin
+  cl 7 bytes=11..12 Ltr left=0.000 right=6.976 glyphs=[6281]
+  cl 6 bytes=10..11 Rtl left=6.976 right=11.648 glyphs=[1]
+  cl 5 bytes=9..10 Rtl left=11.648 right=18.976 glyphs=[3]
+  cl 4 bytes=7..9 Rtl left=18.976 right=26.208 glyphs=[85]
+  cl 3 bytes=5..7 Rtl left=26.208 right=33.344 glyphs=[3080]
+  cl 2 bytes=3..5 Rtl left=33.344 right=37.264 glyphs=[3075]
+  cl 1 bytes=1..3 Rtl left=37.264 right=46.352 glyphs=[1919]
+  cl 0 bytes=0..1 Rtl left=46.352 right=53.680 glyphs=[4]
+## wrap-line-2 auto 31.5
+para 0..12 Rtl () order=[7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..11 clusters=0..7 level=1 Arabic
+  run 11..12 clusters=7..8 level=2 Latin
+  cl 7 bytes=11..12 Ltr left=0.000 right=13.734 glyphs=[6281]
+  cl 6 bytes=10..11 Rtl left=13.734 right=22.932 glyphs=[1]
+  cl 5 bytes=9..10 Rtl left=22.932 right=37.359 glyphs=[3]
+  cl 4 bytes=7..9 Rtl left=37.359 right=51.597 glyphs=[85]
+  cl 3 bytes=5..7 Rtl left=51.597 right=65.646 glyphs=[3080]
+  cl 2 bytes=3..5 Rtl left=65.646 right=73.363 glyphs=[3075]
+  cl 1 bytes=1..3 Rtl left=73.363 right=91.255 glyphs=[1919]
+  cl 0 bytes=0..1 Rtl left=91.255 right=105.682 glyphs=[4]
+## wrap-line-2 ltr 16
+para 0..12 Ltr () order=[0, 4, 3, 2, 1, 5, 6, 7]
+  run 0..1 clusters=0..1 level=0 Latin
+  run 1..9 clusters=1..5 level=1 Arabic
+  run 9..12 clusters=5..8 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=4.080 glyphs=[6618]
+  cl 4 bytes=7..9 Rtl left=4.080 right=11.312 glyphs=[85]
+  cl 3 bytes=5..7 Rtl left=11.312 right=18.448 glyphs=[3080]
+  cl 2 bytes=3..5 Rtl left=18.448 right=22.368 glyphs=[3075]
+  cl 1 bytes=1..3 Rtl left=22.368 right=31.456 glyphs=[1919]
+  cl 5 bytes=9..10 Ltr left=31.456 right=35.536 glyphs=[6619]
+  cl 6 bytes=10..11 Ltr left=35.536 right=40.208 glyphs=[1]
+  cl 7 bytes=11..12 Ltr left=40.208 right=47.184 glyphs=[6281]
+## wrap-line-2 ltr 31.5
+para 0..12 Ltr () order=[0, 4, 3, 2, 1, 5, 6, 7]
+  run 0..1 clusters=0..1 level=0 Latin
+  run 1..9 clusters=1..5 level=1 Arabic
+  run 9..12 clusters=5..8 level=0 Latin
+  cl 0 bytes=0..1 Ltr left=0.000 right=8.033 glyphs=[6618]
+  cl 4 bytes=7..9 Rtl left=8.033 right=22.271 glyphs=[85]
+  cl 3 bytes=5..7 Rtl left=22.271 right=36.319 glyphs=[3080]
+  cl 2 bytes=3..5 Rtl left=36.319 right=44.037 glyphs=[3075]
+  cl 1 bytes=1..3 Rtl left=44.037 right=61.929 glyphs=[1919]
+  cl 5 bytes=9..10 Ltr left=61.929 right=69.962 glyphs=[6619]
+  cl 6 bytes=10..11 Ltr left=69.962 right=79.160 glyphs=[1]
+  cl 7 bytes=11..12 Ltr left=79.160 right=92.894 glyphs=[6281]
+## wrap-line-2 rtl 16
+para 0..12 Rtl () order=[7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..11 clusters=0..7 level=1 Arabic
+  run 11..12 clusters=7..8 level=2 Latin
+  cl 7 bytes=11..12 Ltr left=0.000 right=6.976 glyphs=[6281]
+  cl 6 bytes=10..11 Rtl left=6.976 right=11.648 glyphs=[1]
+  cl 5 bytes=9..10 Rtl left=11.648 right=18.976 glyphs=[3]
+  cl 4 bytes=7..9 Rtl left=18.976 right=26.208 glyphs=[85]
+  cl 3 bytes=5..7 Rtl left=26.208 right=33.344 glyphs=[3080]
+  cl 2 bytes=3..5 Rtl left=33.344 right=37.264 glyphs=[3075]
+  cl 1 bytes=1..3 Rtl left=37.264 right=46.352 glyphs=[1919]
+  cl 0 bytes=0..1 Rtl left=46.352 right=53.680 glyphs=[4]
+## wrap-line-2 rtl 31.5
+para 0..12 Rtl () order=[7, 6, 5, 4, 3, 2, 1, 0]
+  run 0..11 clusters=0..7 level=1 Arabic
+  run 11..12 clusters=7..8 level=2 Latin
+  cl 7 bytes=11..12 Ltr left=0.000 right=13.734 glyphs=[6281]
+  cl 6 bytes=10..11 Rtl left=13.734 right=22.932 glyphs=[1]
+  cl 5 bytes=9..10 Rtl left=22.932 right=37.359 glyphs=[3]
+  cl 4 bytes=7..9 Rtl left=37.359 right=51.597 glyphs=[85]
+  cl 3 bytes=5..7 Rtl left=51.597 right=65.646 glyphs=[3080]
+  cl 2 bytes=3..5 Rtl left=65.646 right=73.363 glyphs=[3075]
+  cl 1 bytes=1..3 Rtl left=73.363 right=91.255 glyphs=[1919]
+  cl 0 bytes=0..1 Rtl left=91.255 right=105.682 glyphs=[4]

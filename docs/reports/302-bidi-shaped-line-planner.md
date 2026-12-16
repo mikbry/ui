@@ -39,7 +39,8 @@ The bounded repertoire is:
   retains a separate empty source cluster. They interrupt combining-mark base
   context. Unmatched/unclosed bidi controls follow UBA semantics.
 
-`unicode-bidi` resolves paragraph levels, explicit embeddings/isolation,
+The owned `mikui_text::bidi` resolver (Unicode 16.0.0 tables; official
+conformance data as checked-in samples plus the full files from a fetched cache) resolves paragraph levels, explicit embeddings/isolation,
 weak/neutral characters and bracket pairs. L1 resets levels for the complete
 unwrapped paragraph. Script itemization then splits at level changes, controls
 and Latin/Arabic changes. Common spaces/punctuation/numbers inherit the
@@ -79,8 +80,9 @@ Caps remain 4096 original UTF-8 bytes, 8 candidates, 16 MiB font bytes,
 px. Additionally, at most **32 opening ASCII brackets total** (`(`, `[` or
 `{`) are accepted across the whole input, even if not nested. This keeps all
 accepted bracket sequences below the released bidi engine's 63-opening BD16
-stack and avoids its known overflow behavior, fixed in
-[upstream commit 9a8c7b0](https://github.com/servo/unicode-bidi/commit/9a8c7b03be01def5cf7014b89d5af90f7382fdad).
+stack. The cap was introduced for the former `unicode-bidi` engine's BD16
+overflow behavior; the owned resolver implements the 63-entry stack exactly
+(pairing stops at the 64th opener) and keeps the cap as an operational bound.
 Caps refuse the whole call; they never truncate or cut shaping context.
 These are operational bounds, not a real-time or hostile-font memory guarantee.
 HarfRust's existing work/allocation budgets and lookup-completeness limitation
@@ -124,20 +126,17 @@ renderer/defaults and scalar-index `TextSystem` contract are unchanged.
 
 ## Dependency review
 
-The optional graph adds exactly
-[`unicode-bidi 0.3.18`](https://docs.rs/crate/unicode-bidi/0.3.18), a safe Rust
-UAX #9 implementation with Unicode 16 data, MIT OR Apache-2.0 licensing and
-[declared MSRV 1.47](https://docs.rs/crate/unicode-bidi/0.3.18/source/Cargo.toml).
-Only `std` and `hardcoded-data` are enabled; it adds no transitive dependencies.
-No existing package version changes in the lockfile. The default text graph
-still excludes both shaping and bidi dependencies. The scoped ADR 0002
-exception now permits UBA resolution alongside the standalone CPU planner.
-
-[Upstream](https://github.com/servo/unicode-bidi) is active (September 2026
-maintenance observed); its current published release is from December 2024.
-The bracket refusal above addresses the observed post-release BD16 fix within
-this narrow source repertoire, without a git dependency or local algorithm
-fork. A dependency upgrade requires renewed UBA/oracle review.
+Historical: this planner originally added exactly `unicode-bidi 0.3.18`. It was
+replaced by the owned `mikui_text::bidi` resolver, so the optional graph now
+adds HarfRust only and `unicode-bidi` is absent from `Cargo.lock`. The default
+text graph still excludes shaping dependencies. The pinned Unicode inputs, their
+checksums and the generator are documented in
+`crates/text/data/unicode-16.0.0/SOURCES.md`. The large `BidiTest.txt` and
+`BidiCharacterTest.txt` are not checked in: unmodified samples
+(`crates/text/tests/fixtures/bidi_*_sample.txt`) always run, and the full pinned
+files run from a cache outside the repository
+(`crates/text/tools/fetch_unicode_test_data.sh`). Full run on this branch:
+`BidiTest.txt` 770241 cases and `BidiCharacterTest.txt` 91707 cases passed.
 
 See the [exact validation ledger](302-bidi-shaped-line-planner-commands.md) for
 locked checks, results, supplemental baselines and remaining platform limits.
