@@ -16,7 +16,7 @@ use mikui_runtime::{AppTree, NodeId, RuntimeCtx};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, FocusEvent, HtmlElement, KeyboardEvent, Node, PointerEvent,
-    ShadowRoot, ShadowRootMode,
+    ShadowRoot,
 };
 
 use super::windowed::{listen_for_element, AttachedListener};
@@ -352,11 +352,7 @@ fn capture_pointer(
         return Ok(());
     };
     let origin = event_path(event).next();
-    let hidden = super::ancestor_tree_roots(root)
-        .filter_map(|node| node.dyn_into::<ShadowRoot>().ok())
-        .find(|shadow| {
-            shadow.mode() == ShadowRootMode::Closed && shadow.host().is_same_node(origin.as_ref())
-        });
+    let hidden = super::closed_shadow_at(root, origin.as_ref());
     let Some(shadow) = hidden else {
         state
             .pending_hosts

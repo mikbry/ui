@@ -21,7 +21,7 @@ def grouped_chart(session):
     # Locate the section by its heading so additions earlier in the catalogue
     # do not change which chart is first on the page after Page Down.
     session.resize(
-        40, 220, "Data display", "[ Data Table ]", "Project framework",
+        40, 227, "Data display", "[ Data Table ]", "Project framework",
         "Direction", "End of conversation", "Chart / Jan-Jun 2024",
     )
     heading = next(i for i, line in enumerate(session.text.splitlines()) if "Chart / Jan-Jun" in line)

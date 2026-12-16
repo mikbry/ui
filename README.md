@@ -369,6 +369,7 @@ cargo run -p components -- button
 cargo run -p components -- button-group
 cargo run -p components -- toggle
 cargo run -p components -- toggle-group
+cargo run -p components -- context-menu
 cargo run -p components -- menubar
 cargo run -p components -- native-select
 cargo run -p components -- input-group
@@ -396,6 +397,8 @@ Select a component in the sidebar to switch the preview. The sidebar moves
 above the preview below 640 logical pixels, or below 768 for Item. Both panes
 scroll independently. Use `--check` to validate a selection without a window or
 GPU. The catalogue uses the shared shadcn parity recipes.
+For **Actions → Context Menu**, right-click **Document** or focus it and
+press Shift+F10. Use the arrow keys to skip disabled commands.
 [Layout → Direction](examples/shadcn-parity/README.md#direction) compares
 LTR and RTL orders with a nested LTR invoice and focusable actions.
 
@@ -444,6 +447,9 @@ Under **Data display**, choose **Data Table**, [**Kbd**](examples/shadcn-parity/
 [**Item**](examples/shadcn-parity/README.md#item-recipe), [**Hover Card**](examples/shadcn-parity/README.md#hover-card-recipe) or
 [**Typography**](examples/shadcn-parity/README.md#typography-recipes) and press Enter. In Hover Card, Up, Down and Tab switch profiles.
 Press Esc to return to the showcase. Each preview also has a shortcut.
+The **Context Menu** preview accepts a secondary click, Shift+F10 or
+the Menu key when the terminal forwards those events. Enter also opens it.
+
 Under **Actions**, choose **Toggle** or **Toggle Group**. Move down past
 Typography to try [**Native Select**](examples/console-showcase/README.md#native-select).
 The **Feedback** card shows both [Spinner](examples/shadcn-parity/README.md#spinner)
@@ -468,6 +474,7 @@ cargo run -p console-showcase --bin console-showcase -- --native-select
 cargo run -p console-showcase --bin console-showcase -- --typography
 cargo run -p console-showcase --bin console-showcase -- --toggle
 cargo run -p console-showcase --bin console-showcase -- --toggle-group
+cargo run -p console-showcase --bin console-showcase -- --context-menu
 cargo run -p console-showcase --bin console-showcase -- --spinner
 cargo run -p console-showcase --bin console-showcase -- --direction
 # Navigate: ↑↓←→  |  Interact: Space/Enter  |  Quit: q/Esc
@@ -476,7 +483,7 @@ cargo run -p console-showcase --bin console-showcase -- --direction
 **Web Showcase** - WebAssembly in browser
 
 The [web showcase](examples/web-showcase/README.md) lists Data Table, Kbd, Item, Toggle, Toggle Group,
-Native Select, [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group and
+Native Select, [Hover Card](examples/shadcn-parity/README.md#hover-card-recipe), Input Group, Context Menu and
 Typography under **Components**.
 
 ```bash

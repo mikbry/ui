@@ -5,6 +5,10 @@ use mikui_runtime::{
 };
 use serde_json::json;
 
+use crate::geometry::{Point, Rect, Size};
+use crate::headless::MenuList;
+use crate::overlay::{place_anchored, Anchor, Side};
+
 use super::{Button, Component, LowerToTree, LoweringRegistry};
 
 /// A key [`apply_trigger_key`] applies to a focused `"context_menu_trigger"`
@@ -26,70 +30,12 @@ pub enum ContextMenuKey {
     Confirm,
 }
 
-/// One menu row, as given to [`ContextMenu::item`].
-pub struct ContextMenuItem {
-    label: String,
-}
+pub use crate::headless::MenuListItem as ContextMenuItem;
 
-impl ContextMenuItem {
-    pub fn new(label: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-        }
-    }
-
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-}
-
-/// Cross-platform `Context Menu` (#582) — shadcn's `context-menu.tsx`.
-///
-/// ## Why a label-only trigger, not arbitrary child content
-///
-/// Radix's own `ContextMenuTrigger` wraps arbitrary content (an image, a
-/// card, a block of text) and opens on a right-click anywhere inside it.
-/// `mikui-wgpu` can't hit-test arbitrary content that way: a plain `View`
-/// or `Text` node pushes no `HitTestEntry` of its own at all (only
-/// `Button`/`TextField`/a few `Custom` renderers do — `render_view`/
-/// `render_text` don't) — hit-testing arbitrary trigger content would
-/// need a new, general "any container can be a click target" mechanism,
-/// well past this issue's own scope. So, like [`super::Command`]'s query
-/// box, the trigger is its own `"context_menu_trigger"` `Custom` leaf (a
-/// text label, optionally styled like a `Button`) that registers its own
-/// hit entry — the same pattern `mikui_wgpu`'s own `CommandQueryRenderer`
-/// already established, just for a label instead of an editable value.
-///
-/// ## Why `open`/`highlighted` live on the trigger's own props, and items
-/// are the content `View`'s children, not the wrapper's
-///
-/// Mirrors `Command`'s "filter in place" shape (see its own doc for why:
-/// no action payload, no tree access inside a `Button`'s `on_press`, no
-/// `mikui-web` rerender loop to rebuild on). Opening/closing toggles the
-/// content `View`'s own `hidden` class via [`mikui_runtime::AppTree::
-/// set_class`] — one toggle for the whole menu, unlike `Command`'s
-/// per-item filtering, since there's no live query narrowing anything
-/// here. Keeping items one level under a dedicated content `View`
-/// (rather than flattened into the wrapper, as `Command`'s are) is what
-/// lets [`trigger_for`] walk up from a clicked item to its menu with a
-/// fixed, two-hop lookup, regardless of how many items there are.
-///
-/// ## Scope decisions
-///
-/// No cursor-anchored floating position — the content `View` lays out
-/// in-flow, directly below the trigger, zero-height while closed (the
-/// same non-floating shape `Command`'s own item list already uses).
-/// Floating/anchored positioning is `#271`/`#652`'s shared overlay
-/// contract to build; this component doesn't touch `crates/core/src/
-/// overlay.rs` or `overlay_binding` at all. Selecting an item does not
-/// itself close the menu structurally (same reasoning as `Command`: a
-/// `Button`'s `on_press` closure has no tree access to call
-/// [`close_context_menu`] with) — each backend's own input-handling code
-/// calls [`close_context_menu`] right after firing the selected item's
-/// action, the same way it already decides when to fire the action at
-/// all. No submenus, checkbox/radio items, or shortcuts hint column —
-/// plain labelled rows only, same minimalism `Command`'s own item list
-/// has.
+/// A labelled trigger and a flat list of actions. The trigger owns the open
+/// state and highlight. Its sibling view owns the original button actions.
+/// Floating hosts leave that view out of layout. The explicit tree API still
+/// exposes it for hosts that walk the content themselves.
 pub struct ContextMenu {
     trigger_label: String,
     items: Vec<ContextMenuItem>,
@@ -113,6 +59,12 @@ impl ContextMenu {
 
     pub fn item(mut self, label: impl Into<String>) -> Self {
         self.items.push(ContextMenuItem::new(label));
+        self
+    }
+
+    /// Disabled commands keep their construction index but cannot be selected.
+    pub fn item_disabled(mut self, label: impl Into<String>) -> Self {
+        self.items.push(ContextMenuItem::new(label).disabled());
         self
     }
 
@@ -163,19 +115,16 @@ impl LowerToTree for ContextMenu {
             "highlighted": 0,
             "disabled": disabled,
         });
-        tree.push_custom(
-            wrapper_id,
-            "context_menu_trigger",
-            trigger_props,
-            "context-menu-trigger",
-        )?;
+        tree.push_custom(wrapper_id, "context_menu_trigger", trigger_props, "")?;
 
         let content_style = StyleClass::from_str("hidden".to_string());
         let _ = content_style.parse()?;
         let content_id = tree.push_view_unchecked(wrapper_id, content_style);
         for (index, item) in items.into_iter().enumerate() {
-            let mut button = Button::new(item.label).variant(ButtonVariant::Ghost);
-            if let Some(on_select) = on_select.clone() {
+            let mut button = Button::new(item.label())
+                .variant(ButtonVariant::Ghost)
+                .disabled(item.is_disabled());
+            if let Some(on_select) = on_select.clone().filter(|_| !item.is_disabled()) {
                 button = button.on_press(move || on_select(index));
             }
             registry.lower_boxed(Box::new(button), tree, content_id)?;
@@ -187,7 +136,7 @@ impl LowerToTree for ContextMenu {
 
 struct TriggerState {
     open: bool,
-    highlighted: usize,
+    highlighted: Option<usize>,
     disabled: bool,
 }
 
@@ -204,7 +153,7 @@ fn read_trigger_state(tree: &AppTree, id: NodeId) -> Option<TriggerState> {
         highlighted: props
             .get("highlighted")
             .and_then(|v| v.as_u64())
-            .unwrap_or(0) as usize,
+            .map(|index| index as usize),
         disabled: props
             .get("disabled")
             .and_then(|v| v.as_bool())
@@ -212,25 +161,82 @@ fn read_trigger_state(tree: &AppTree, id: NodeId) -> Option<TriggerState> {
     })
 }
 
-/// `trigger_id`'s content `View` — its only child, pushed right after it
-/// in [`ContextMenu`]'s own `lower_to_tree`.
+/// Borrow only this trigger's own command list. Never walk into another
+/// menu or resolve a command by label.
+pub fn item_ids(tree: &AppTree, trigger_id: NodeId) -> &[NodeId] {
+    content_id_of(tree, trigger_id)
+        .and_then(|id| tree.get(id))
+        .map_or(&[], |node| &node.children)
+}
+
 fn content_id_of(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
-    let wrapper_id = tree.get(trigger_id)?.parent?;
-    let children = tree.get(wrapper_id)?.children.clone();
-    let trigger_index = children.iter().position(|&c| c == trigger_id)?;
-    children.get(trigger_index + 1).copied()
-}
-
-fn item_ids(tree: &AppTree, trigger_id: NodeId) -> Vec<NodeId> {
-    let Some(content_id) = content_id_of(tree, trigger_id) else {
-        return Vec::new();
+    let wrapper = tree.get(tree.get(trigger_id)?.parent?)?;
+    let &[trigger, content] = wrapper.children.as_slice() else {
+        return None;
     };
-    tree.get(content_id)
-        .map(|n| n.children.clone())
-        .unwrap_or_default()
+    (trigger == trigger_id && matches!(tree.get(content)?.kind, NodeKind::View(_)))
+        .then_some(content)
 }
 
-fn write_trigger_props(tree: &mut AppTree, id: NodeId, open: bool, highlighted: usize) -> bool {
+fn button(tree: &AppTree, id: NodeId) -> Option<&mikui_runtime::ButtonProps> {
+    let node = tree.get(id)?;
+    match &node.kind {
+        NodeKind::Button(props) if !node.resolved.hidden => Some(props),
+        _ => None,
+    }
+}
+
+/// Check the live owner before trusting cached layout or command hits.
+pub fn enabled(tree: &AppTree, id: NodeId) -> bool {
+    read_trigger_state(tree, id).is_some_and(|s| !s.disabled)
+        && tree.get(id).is_some_and(|node| !node.resolved.hidden)
+        && content_id_of(tree, id).is_some()
+}
+
+/// Project the live button list into the same navigation model used by
+/// Dropdown. Keep even unavailable slots so callbacks retain their indices.
+pub fn model(tree: &AppTree, id: NodeId) -> Option<MenuList> {
+    let state = read_trigger_state(tree, id)?;
+    if !enabled(tree, id) {
+        return None;
+    }
+    let mut builder = MenuList::builder();
+    for &item in item_ids(tree, id) {
+        builder = match button(tree, item) {
+            Some(row) if !row.disabled => builder.item(&row.label),
+            Some(row) => builder.item_disabled(&row.label),
+            None => builder.item_disabled(""),
+        };
+    }
+    let mut menu = builder.build();
+    if state.open {
+        menu.clear_selection();
+        if let Some(index) = state.highlighted.filter(|&i| !menu.is_item_disabled(i)) {
+            menu.select_index(index);
+        }
+    }
+    Some(menu)
+}
+
+/// Place the top of the surface at the invocation point. The shared
+/// placer centers on the cross axis, so offset the virtual point by
+/// half the height before flipping and clamping.
+pub fn popup_rect(point: Point, size: Size, viewport: Size, gap: f32) -> Rect {
+    place_anchored(
+        Anchor::Point(Point::new(point.x, point.y + size.height / 2.0)),
+        size,
+        Side::Right,
+        gap,
+        viewport,
+    )
+}
+
+fn write_trigger_props(
+    tree: &mut AppTree,
+    id: NodeId,
+    open: bool,
+    highlighted: Option<usize>,
+) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
     };
@@ -243,23 +249,35 @@ fn write_trigger_props(tree: &mut AppTree, id: NodeId, open: bool, highlighted: 
     tree.set_custom_props(id, &new_props)
 }
 
-/// Opens `trigger_id`'s menu (resets the highlight to the first item).
+/// Opens the in-flow content and highlights the first enabled command.
 /// `false` if `trigger_id` isn't a `"context_menu_trigger"` node, is
 /// disabled, or the menu is already open.
 pub fn open_context_menu(tree: &mut AppTree, trigger_id: NodeId) -> bool {
-    let Some(state) = read_trigger_state(tree, trigger_id) else {
+    if !open_floating(tree, trigger_id, false) {
+        return false;
+    }
+    if let Some(content) = content_id_of(tree, trigger_id) {
+        let _ = tree.set_class(content, "");
+    }
+    true
+}
+
+/// Open without inserting the popup into the host layout. A secondary
+/// pointer press focuses the surface, a keyboard invocation the first
+/// enabled command.
+pub fn open_floating(tree: &mut AppTree, id: NodeId, pointer: bool) -> bool {
+    if is_context_menu_open(tree, id) {
+        return false;
+    }
+    let Some(menu) = model(tree, id) else {
         return false;
     };
-    if state.disabled || state.open {
-        return false;
-    }
-    let changed = write_trigger_props(tree, trigger_id, true, 0);
-    if changed {
-        if let Some(content_id) = content_id_of(tree, trigger_id) {
-            let _ = tree.set_class(content_id, "");
-        }
-    }
-    changed
+    write_trigger_props(
+        tree,
+        id,
+        true,
+        if pointer { None } else { menu.selected_index() },
+    )
 }
 
 /// Closes `trigger_id`'s menu. `false` if it isn't a
@@ -289,78 +307,69 @@ pub fn is_context_menu_open(tree: &AppTree, trigger_id: NodeId) -> bool {
 /// Move the highlighted item by `delta` (`-1`/`+1`), wrapping among the
 /// menu's items. No-op on a closed menu or one with no items.
 pub fn move_highlight(tree: &mut AppTree, trigger_id: NodeId, delta: i32) -> bool {
-    let Some(state) = read_trigger_state(tree, trigger_id) else {
+    if !is_context_menu_open(tree, trigger_id) || delta == 0 {
+        return false;
+    }
+    let Some(mut menu) = model(tree, trigger_id) else {
         return false;
     };
-    if !state.open {
+    let before = menu.selected_index();
+    let enabled = menu
+        .items()
+        .iter()
+        .filter(|item| !item.is_disabled())
+        .count();
+    if enabled == 0 {
         return false;
     }
-    let items = item_ids(tree, trigger_id);
-    if items.is_empty() {
-        return false;
+    // Reduce large deltas before walking. Each enabled row is visited at most once.
+    let steps = (delta.unsigned_abs() as usize - 1) % enabled + 1;
+    for _ in 0..steps {
+        if delta < 0 {
+            menu.move_up();
+        } else {
+            menu.move_down();
+        }
     }
-    let len = items.len() as i32;
-    let next = (state.highlighted as i32 + delta).rem_euclid(len) as usize;
-    if next == state.highlighted {
-        return false;
-    }
-    write_trigger_props(tree, trigger_id, state.open, next)
+    before != menu.selected_index()
+        && write_trigger_props(tree, trigger_id, true, menu.selected_index())
 }
 
-/// Sets the highlighted item directly to `item_id`'s own position among
-/// the menu's items — the absolute-index counterpart to [`move_highlight`]'s
-/// relative one. Review (request-changes): `mikui-web`'s DOM backend lets
-/// real keyboard Tab move focus onto any item `<button>` directly, which
-/// never goes through [`apply_trigger_key`]/`move_highlight` at all (Tab is
-/// native browser behavior, not a keypress this component's own code ever
-/// sees) — before that backend acts on an `Enter`/arrow keydown whose own
-/// target is a specific item, it calls this to bring the highlight back in
-/// sync with wherever real focus actually landed, so [`confirm_highlighted`]
-/// reads the item the user is actually looking at rather than whichever one
-/// was highlighted before Tab moved focus away from it. `false` if
-/// `trigger_id` isn't a `"context_menu_trigger"` node, the menu is closed,
-/// `item_id` isn't one of its own items, or it was already the highlighted
-/// one.
+/// Return logical focus to the surface without dismissing or reopening.
+pub fn focus_surface(tree: &mut AppTree, id: NodeId) -> bool {
+    read_trigger_state(tree, id).is_some_and(|state| state.open && state.highlighted.is_some())
+        && write_trigger_props(tree, id, true, None)
+}
+
+/// Only a live, enabled command belonging to this open trigger can be targeted.
+pub fn can_select(tree: &AppTree, trigger_id: NodeId, item_id: NodeId) -> bool {
+    is_context_menu_open(tree, trigger_id)
+        && enabled(tree, trigger_id)
+        && button(tree, item_id).is_some_and(|row| !row.disabled)
+        && tree.get(item_id).and_then(|item| item.parent) == content_id_of(tree, trigger_id)
+}
+
 pub fn set_highlighted(tree: &mut AppTree, trigger_id: NodeId, item_id: NodeId) -> bool {
-    let Some(state) = read_trigger_state(tree, trigger_id) else {
-        return false;
-    };
-    if !state.open {
+    if !can_select(tree, trigger_id, item_id) {
         return false;
     }
-    let items = item_ids(tree, trigger_id);
-    let Some(index) = items.iter().position(|&id| id == item_id) else {
+    let Some(index) = item_ids(tree, trigger_id)
+        .iter()
+        .position(|&id| id == item_id)
+    else {
         return false;
     };
-    if index == state.highlighted {
+    if read_trigger_state(tree, trigger_id).and_then(|s| s.highlighted) == Some(index) {
         return false;
     }
-    write_trigger_props(tree, trigger_id, state.open, index)
+    write_trigger_props(tree, trigger_id, true, Some(index))
 }
 
-/// Fire the currently-highlighted item's `on_press`, if any. `None` means
-/// `trigger_id` isn't a `"context_menu_trigger"` node; `Some(None)` means
-/// the menu is closed or empty; `Some(Some(action))` is the action the
-/// caller must fire — the caller is also responsible for calling
-/// [`close_context_menu`] afterwards (see this module's own "Scope
-/// decisions" doc for why that can't happen inside the item's own
-/// `on_press`).
+/// Resolve an enabled command against the current tree. The caller fires
+/// the action and dismisses the menu.
 pub fn confirm_highlighted(tree: &AppTree, trigger_id: NodeId) -> Option<Option<ActionId>> {
-    let state = read_trigger_state(tree, trigger_id)?;
-    if !state.open {
-        return Some(None);
-    }
-    let items = item_ids(tree, trigger_id);
-    let Some(&target) = items.get(state.highlighted) else {
-        return Some(None);
-    };
-    let Some(target_node) = tree.get(target) else {
-        return Some(None);
-    };
-    let NodeKind::Button(b) = &target_node.kind else {
-        return Some(None);
-    };
-    Some(b.on_press)
+    read_trigger_state(tree, trigger_id)?;
+    Some(highlighted_item_id(tree, trigger_id).and_then(|item| button(tree, item)?.on_press))
 }
 
 /// Given any node inside a `ContextMenu` (an item `Button`, the content
@@ -369,8 +378,7 @@ pub fn confirm_highlighted(tree: &AppTree, trigger_id: NodeId) -> Option<Option<
 /// wrapper → `children[0]`), not a tree-wide search, since `ContextMenu`'s
 /// own `lower_to_tree` always builds this exact shape. Backends use this
 /// right after firing an item's action, or on an outside click/press, to
-/// find which menu (if any) to close — see this module's "Scope
-/// decisions" doc.
+/// find which menu (if any) to close.
 pub fn trigger_for(tree: &AppTree, node: NodeId) -> Option<NodeId> {
     if read_trigger_state(tree, node).is_some() {
         return Some(node);
@@ -382,7 +390,9 @@ pub fn trigger_for(tree: &AppTree, node: NodeId) -> Option<NodeId> {
     for _ in 0..2 {
         let parent = tree.get(current)?.parent?;
         if let Some(&first_child) = tree.get(parent)?.children.first() {
-            if read_trigger_state(tree, first_child).is_some() {
+            if content_id_of(tree, first_child) == Some(current)
+                && read_trigger_state(tree, first_child).is_some()
+            {
                 return Some(first_child);
             }
         }
@@ -396,12 +406,13 @@ pub fn trigger_for(tree: &AppTree, node: NodeId) -> Option<NodeId> {
 /// highlighted_button_id`], the shared dispatcher every backend actually
 /// calls; this is its `"context_menu_trigger"` arm. `None` while closed
 /// (nothing to highlight while there's nothing visible) or empty.
-pub(crate) fn highlighted_item_id(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
+pub fn highlighted_item_id(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
     let state = read_trigger_state(tree, trigger_id)?;
     if !state.open {
         return None;
     }
-    item_ids(tree, trigger_id).get(state.highlighted).copied()
+    let item = *item_ids(tree, trigger_id).get(state.highlighted?)?;
+    can_select(tree, trigger_id, item).then_some(item)
 }
 
 /// Every currently-open `ContextMenu` trigger, anywhere in the tree — a
@@ -457,6 +468,64 @@ mod tests {
     fn trigger_id(app: &Mikui) -> NodeId {
         let wrapper = app.tree().get(app.tree().root()).unwrap().children[0];
         app.tree().get(wrapper).unwrap().children[0]
+    }
+
+    #[test]
+    fn floating_commands_keep_indices_and_skip_disabled_siblings() {
+        let mut app = Mikui::new().child(
+            ContextMenu::new("Menu")
+                .item_disabled("Copy")
+                .item("Copy")
+                .item_disabled("Cut")
+                .item("Paste")
+                .on_select(|_| {}),
+        );
+        let id = trigger_id(&app);
+        let rows = item_ids(app.tree(), id).to_vec();
+        assert!(open_floating(app.tree_mut(), id, true));
+        assert!(
+            app.tree()
+                .get(content_id_of(app.tree(), id).unwrap())
+                .unwrap()
+                .resolved
+                .hidden
+        );
+        assert_eq!(highlighted_item_id(app.tree(), id), None);
+        assert_eq!(confirm_highlighted(app.tree(), id), Some(None));
+        assert!(!set_highlighted(app.tree_mut(), id, rows[0]));
+        assert!(move_highlight(app.tree_mut(), id, -1));
+        assert_eq!(highlighted_item_id(app.tree(), id), Some(rows[3]));
+        assert!(move_highlight(app.tree_mut(), id, 1));
+        assert_eq!(highlighted_item_id(app.tree(), id), Some(rows[1]));
+        close_context_menu(app.tree_mut(), id);
+        assert!(open_floating(app.tree_mut(), id, false));
+        assert_eq!(highlighted_item_id(app.tree(), id), Some(rows[1]));
+        assert!(confirm_highlighted(app.tree(), id).unwrap().is_some());
+        app.tree_mut().set_class(rows[1], "hidden").unwrap();
+        assert_eq!(confirm_highlighted(app.tree(), id), Some(None));
+    }
+
+    #[test]
+    fn placement_flips_and_clamps_to_the_viewport() {
+        let viewport = Size::new(200., 120.);
+        let size = Size::new(80., 50.);
+        assert_eq!(
+            popup_rect(Point::new(20., 30.), size, viewport, 2.).origin,
+            Point::new(22., 30.)
+        );
+        assert_eq!(
+            popup_rect(Point::new(184., 98.), size, viewport, 2.).origin,
+            Point::new(102., 70.)
+        );
+    }
+
+    #[test]
+    fn unavailable_commands_never_receive_focus() {
+        let mut app = Mikui::new().child(ContextMenu::new("Menu").item_disabled("Copy"));
+        let id = trigger_id(&app);
+        assert!(open_floating(app.tree_mut(), id, false));
+        assert!(!move_highlight(app.tree_mut(), id, 1));
+        assert_eq!(highlighted_item_id(app.tree(), id), None);
     }
 
     #[test]
@@ -542,7 +611,7 @@ mod tests {
         );
         let id = trigger_id(&app);
         open_context_menu(app.tree_mut(), id);
-        let items = item_ids(app.tree(), id);
+        let items = item_ids(app.tree(), id).to_vec();
         assert!(set_highlighted(app.tree_mut(), id, items[2]));
         let props = {
             let node = app.tree().get(id).unwrap();
@@ -558,7 +627,7 @@ mod tests {
     fn set_highlighted_is_a_no_op_while_closed() {
         let mut app = Mikui::new().child(ContextMenu::new("Trigger").item("Copy").item("Paste"));
         let id = trigger_id(&app);
-        let items = item_ids(app.tree(), id);
+        let items = item_ids(app.tree(), id).to_vec();
         assert!(!set_highlighted(app.tree_mut(), id, items[1]));
     }
 

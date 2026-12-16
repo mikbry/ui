@@ -32,6 +32,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
         "avatar",
         "button-group",
         "chart",
+        "context-menu",
         "input-group",
         "combobox",
         "slider",
@@ -77,6 +78,7 @@ fn command_line_selects_a_component_and_rejects_unknown_ids() {
     for (group, id) in [
         ("Actions", "toggle"),
         ("Actions", "toggle-group"),
+        ("Actions", "context-menu"),
         ("Actions", "menubar"),
         ("Actions", "popover"),
         ("Inputs", "input-group"),

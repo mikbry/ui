@@ -109,6 +109,17 @@ From the repository root, run `node examples/dialog-dom/check.mjs --popover`
 after building the showcase. The check uses Chrome and Node 22+ to exercise
 both routes, keyboard focus, edits, nested dismissal and narrow placement.
 
+## Context Menu
+
+Choose **Components → Context Menu**. Right-click **Document** to open at
+the pointer, or focus it and press Shift+F10 or the Menu key to open below
+the trigger. Copy and Duplicate log their original command indices.
+After building, run the Chrome input and placement check from the repository root.
+
+```sh
+node examples/dialog-dom/check.mjs --context-menu
+```
+
 ## Spinner
 
 The **Feedback** card on the main showcase page shows the default loading

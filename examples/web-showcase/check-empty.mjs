@@ -82,7 +82,10 @@ export async function checkEmpty({ evaluate, send, origin }) {
     assert.deepEqual(await evaluate('trusted'), [true, true, true]);
     assert.deepEqual(await evaluate('activations'), ['Empty: New project', 'Empty: Import', 'Empty: New project']);
   }
-  // Shift-Tab skips the static Spinner and the closed panel's descendants.
+  // Spinner is passive. Shift+Tab returns to Document after both widths
+  // so keyboard scrolling cannot move the next click target.
   await key('Tab', 8);
-  assert(await evaluate('document.activeElement === document.querySelector("[data-slot=popover-trigger]")'));
+  assert(await evaluate("document.activeElement === document.querySelector('.context-menu-trigger')"));
+  await key('Tab');
+  assert(await focused(0));
 }

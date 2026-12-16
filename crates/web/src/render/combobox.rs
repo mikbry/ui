@@ -7,11 +7,11 @@ use serde_json::Value;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{
     Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, KeyboardEvent,
-    ShadowRoot, ShadowRootMode, Window,
+    ShadowRoot, Window,
 };
 
 use super::{
-    ancestor_tree_roots, fire_action,
+    closed_shadow_at, fire_action,
     popup::PopupOwner,
     windowed::{listen_for_element, AttachedListener},
 };
@@ -252,11 +252,7 @@ impl Projection {
         }
         // Resolve boundaries at dispatch, since an open control may move.
         let origin = path.get(0);
-        let hidden = ancestor_tree_roots(&self.root)
-            .filter_map(|root| root.dyn_into::<ShadowRoot>().ok())
-            .find(|root| {
-                root.mode() == ShadowRootMode::Closed && root.host().is_same_node(origin.dyn_ref())
-            });
+        let hidden = closed_shadow_at(&self.root, origin.dyn_ref());
         let Some(shadow) = hidden else {
             // Dialog owns the rest of a claimed gesture, so the editor
             // keeps focus and its uncommitted query until it actually blurs.

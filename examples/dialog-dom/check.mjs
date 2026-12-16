@@ -17,6 +17,7 @@ import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
 import { checkInputGroup } from '../web-showcase/check-input-group.mjs';
 import { checkSidebar } from '../web-showcase/check-sidebar.mjs';
+import { checkContextMenu } from '../web-showcase/check-context-menu.mjs';
 import { checkPopover, checkPopupOwners } from '../web-showcase/check-popover.mjs';
 import { checkMenubar } from '../web-showcase/check-menubar.mjs';
 import { spawn } from 'node:child_process';
@@ -42,6 +43,7 @@ const showcase = [
   },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'popover', label: 'Popover', check: checkPopover },
+  { name: 'context-menu', label: 'Context Menu', check: checkContextMenu },
   { name: 'input-group', label: 'Input Group', check: checkInputGroup },
   { name: 'empty', label: 'Empty', check: checkEmpty },
   { name: 'direction', label: 'Direction', check: checkDirection },

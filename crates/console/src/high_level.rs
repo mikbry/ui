@@ -33,6 +33,7 @@ use crate::renderer::{ConsoleRenderer, RetainedPresenter, TerminalSession};
 use crate::terminal_text::{clip_to_columns, cluster_width, column_width, grapheme_indices};
 
 mod combobox;
+mod context_menu;
 mod menubar;
 mod popover;
 #[cfg(test)]
@@ -94,6 +95,7 @@ pub struct Mikui {
     combobox: combobox::Input,
     menubars: menubar::Menubars,
     popovers: popover::Panels,
+    context: context_menu::ContextMenus,
     toast: toast::ToastOverlay,
 }
 
@@ -112,6 +114,7 @@ impl Mikui {
             retained_layout: None,
             combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
+            context: context_menu::ContextMenus::default(),
             popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
@@ -135,6 +138,7 @@ impl Mikui {
             retained_layout: None,
             combobox: combobox::Input::default(),
             menubars: menubar::Menubars::default(),
+            context: context_menu::ContextMenus::default(),
             popovers: Default::default(),
             toast: toast::ToastOverlay::default(),
         })
@@ -153,9 +157,9 @@ impl Mikui {
         self.toast.stack.clone()
     }
 
-    /// Run an interactive Console session. Visible, enabled Menubars and
+    /// Run an interactive Console session. Visible, enabled Menubars, Context Menus and
     /// Comboboxes request mouse reports, as do visible Toast controls.
-    /// Comboboxes also request focus reports to dismiss on terminal blur.
+    /// Comboboxes and open Context Menus request focus reports for dismissal on blur.
     /// On Windows, if the console hides its Quick Edit setting, the session
     /// leaves it untouched and the host may reserve clicks for selection.
     pub fn run(self) -> std::io::Result<()> {
@@ -245,7 +249,8 @@ impl Mikui {
                 && (self.has_menubar()
                     || self.has_popover()
                     || self.toast.mounted()
-                    || self.has_combobox())
+                    || self.has_combobox()
+                    || self.context.visible())
             {
                 terminal.input.watch_resize()?;
             }
@@ -265,8 +270,9 @@ impl Mikui {
             }
             let field_visible = self.combobox_visible(current_size);
             terminal.set_reporting(
-                field_visible || self.toast.needs_focus_events(),
+                field_visible || self.context.open() || self.toast.needs_focus_events(),
                 field_visible
+                    || self.context.visible()
                     || self.menubars.needs_mouse()
                     || self.has_popover()
                     || self.toast.has_controls(),
@@ -275,7 +281,9 @@ impl Mikui {
             let Some(input) = menubar::read_input(
                 &mut navigation,
                 self.toast.next_deadline(),
-                self.toast.held_press() || self.combobox.held_press(),
+                self.toast.held_press()
+                    || self.combobox.held_press()
+                    || self.context.armed.is_some(),
             )?
             else {
                 continue;
@@ -291,7 +299,11 @@ impl Mikui {
                     let browsing = self.toast.browsing();
                     let overlay = matches!(
                         self.selectables.get(self.app.selected_index()),
-                        Some(Selectable::Menubar(_) | Selectable::Combobox(_))
+                        Some(
+                            Selectable::Menubar(_)
+                                | Selectable::Combobox(_)
+                                | Selectable::ContextMenuTrigger(_)
+                        )
                     );
                     (browsing, browsing || overlay)
                 }
@@ -302,6 +314,7 @@ impl Mikui {
             {
                 self.toast.cancel_press();
                 self.combobox.cancel_press();
+                self.context.armed = None;
                 continue;
             }
             let evt = match input {
@@ -315,7 +328,12 @@ impl Mikui {
                 continue;
             }
             match evt {
-                Event::FocusLost => self.toast.set_focused(false),
+                Event::FocusLost => {
+                    self.toast.set_focused(false);
+                    if self.context.open() {
+                        self.close_selected_context_menu();
+                    }
+                }
                 Event::FocusGained => self.toast.set_focused(true),
                 Event::Mouse(mouse) => self.handle_mouse(mouse),
                 // Crossterm also reports `KeyEventKind::Release`/`Repeat`
@@ -326,6 +344,7 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                Event::Key(event) if self.context_key(event) => {}
                 // #582: a `CommandQuery` row in edit mode takes Up/Down
                 // *and* Enter for its own list-navigation purposes
                 // (move/confirm the highlighted item, not the global
@@ -583,11 +602,16 @@ impl Mikui {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
-        // A card owns its painted cells. Elsewhere a field gets both
-        // halves of the gesture before the Menubar handles a press.
-        if self.toast.mouse(mouse) {
+        // Respect paint order and keep both halves of a gesture with its owner.
+        let held = self.toast.held_press();
+        if held && mouse.kind == MouseEventKind::Down(MouseButton::Right) {
+            return;
+        }
+        if self.toast.mouse(mouse) || held {
             self.combobox.cancel_press();
+            self.context.armed = None;
         } else if !self.combobox_mouse(mouse)
+            && !self.context_mouse(mouse)
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && !self.popover_press(mouse.column, mouse.row)
         {
@@ -1489,6 +1513,7 @@ impl Mikui {
         if self.sync_hover_cards() || select_closed {
             self.build_layout_pass(resize_focus);
         }
+        self.sync_context_menus();
         let focused = self.selected_menubar();
         self.menubars.sync(
             self.core.tree(),
@@ -1638,6 +1663,7 @@ impl Mikui {
     /// survived the rebuild at the same index.
     fn handle_resize(&mut self, size: (u16, u16)) {
         self.cancel_combobox();
+        self.context.armed = None;
         self.toast.resized();
         self.app.set_last_terminal_size(size);
         let follow = match self.selectables.get(self.app.selected_index()) {
@@ -1657,7 +1683,7 @@ impl Mikui {
         let clear_height = height.max(last_h as usize);
         renderer.paint_blank(clear_width, clear_height)?;
 
-        if interactive && (self.toast.mounted() || self.popovers.open()) {
+        if interactive && (self.toast.mounted() || self.context.visible() || self.popovers.open()) {
             let frame = self.interactive_frame(size)?;
             for (row, spans) in frame.rows.iter().enumerate() {
                 let visible = crate::renderer::visible_spans(
@@ -1732,6 +1758,15 @@ impl Mikui {
             if let Some(bar) = focused.filter(|bar| bar.model.open_menu().is_some()) {
                 instr_y = height.saturating_sub(1);
                 menubar::render_popup(bar, width, instr_y as u16, output)?;
+            }
+            if self.paint_context_menu(output)? {
+                return output.print_footer(
+                    size.1.saturating_sub(1),
+                    &crate::terminal_text::fit_to_columns(
+                        "↑↓ Select | Enter Activate | Esc Close",
+                        width.saturating_sub(1),
+                    ),
+                );
             }
             let instructions = match (focused, self.selectables.get(self.app.selected_index())) {
                 (Some(bar), _) => menubar::instructions(&bar.model, width),
