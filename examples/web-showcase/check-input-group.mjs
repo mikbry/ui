@@ -7,7 +7,7 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   while (!await evaluate('!!document.querySelector("#project-name")') && Date.now() < end) await delay(25);
   assert(await evaluate(`(() => {
     const groups = document.querySelectorAll('[data-slot="input-group"][role="group"]');
-    if (groups.length !== 3) return false;
+    if (groups.length !== 4) return false;
     window.parts = [...groups].flatMap(g => [...g.querySelectorAll('p,input,textarea,button')]);
     window.actions = [];
     window.trustedEvents = [];
@@ -50,7 +50,8 @@ export async function checkInputGroup({ evaluate, send, origin }) {
       const [prefix, field, suffix, check, top, area, bottom, send] = parts.map(p => p.getBoundingClientRect());
       return prefix.right <= field.left && field.width > 0 && field.right <= suffix.left
         && suffix.right <= check.left && check.right <= innerWidth
-        && top.bottom <= area.top && area.bottom <= bottom.top && bottom.bottom <= send.top;
+        && top.bottom <= area.top && area.bottom <= bottom.top && bottom.right <= send.left
+        && Math.abs(bottom.top + bottom.height/2 - send.top - send.height/2) < 1;
     })()`), 'inline and stacked placement at ' + width);
   }
   const prefix = 0, field = 1, suffix = 2, check = 3;
@@ -102,7 +103,8 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   await click(sendButton);
   assert.equal(await active(), sendButton);
   await key('Tab');
-  assert.equal(await active(), -1);
+  // The disabled group is skipped; the next stop is the short textarea.
+  assert.equal(await active(), await evaluate('parts.length - 2'));
   await click(locked);
   await click(edit);
   assert.equal(await active(), -1);
@@ -129,6 +131,80 @@ export async function checkInputGroup({ evaluate, send, origin }) {
   })()`);
   const labelled = await send('Accessibility.getFullAXTree');
   assert(labelled.nodes.some(n => n.role?.value === 'textbox' && n.name?.value === 'Public project'));
+
+  // A footer wider than a narrow group wraps; its action stays inside the group.
+  await send('Emulation.setDeviceMetricsOverride', {width:200, height:800, deviceScaleFactor:1, mobile:false});
+  const narrow = await evaluate(`(() => {
+    const box = el => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right, top: r.top, bottom: r.bottom}; };
+    const group = parts[7].closest('[data-slot="input-group"]');
+    const row = parts[7].parentElement;
+    return {action: box(parts[7]), label: box(parts[6]), row: box(row), group: box(group), rowClass: row.className, rowStyle: row.getAttribute('style'),
+      rules: [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return []; } })
+        .flatMap(r => r.cssRules ? [...r.cssRules] : [r])
+        .filter(r => r.selectorText && /input-group-end|input-group-start/.test(r.selectorText))
+        .map(r => r.selectorText + ' => ' + r.style.cssText.slice(0, 120)), rowWrap: getComputedStyle(row).flexWrap, rowDisplay: getComputedStyle(row).display, vw: innerWidth};
+  })()`);
+  assert(narrow.action.left >= narrow.group.left - 0.5 && narrow.action.right <= narrow.group.right + 0.5,
+    'footer action stays inside the group at 200px: ' + JSON.stringify(narrow));
+  // A short explicit textarea height survives the grouped recipe's floor.
+  const short = await evaluate(`(() => {
+    const area = parts[parts.length - 2];
+    const cs = getComputedStyle(area);
+    const line = parseFloat(cs.lineHeight);
+    const text = area.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    return {tag: area.tagName, explicit: area.hasAttribute('data-explicit-height'), height: area.getBoundingClientRect().height, line, text};
+  })()`);
+  assert.equal(short.tag, 'TEXTAREA');
+  assert(short.explicit && Math.abs(short.height - 32) < 1, 'h-8 grouped textarea stays 32px: ' + JSON.stringify(short));
+  assert(short.text >= short.line - 0.5, 'the short editor shows a whole line: ' + JSON.stringify(short));
+  // The default three rows are all visible at both line heights.
+  for (const [width, line] of [[1024, 20], [390, 24]]) {
+    await send('Emulation.setDeviceMetricsOverride', {width, height:800, deviceScaleFactor:1, mobile:false});
+    const rowsFit = await evaluate(`(() => {
+      const cs = getComputedStyle(parts[5]);
+      return parts[5].clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    })()`);
+    assert(rowsFit >= 3 * line - 0.5, 'three rows visible at ' + width + ': ' + rowsFit);
+  }
+  await send('Emulation.setDeviceMetricsOverride', {width:1024, height:800, deviceScaleFactor:1, mobile:false});
+  // An action longer than the whole group is held inside it, in LTR and RTL.
+  await send('Emulation.setDeviceMetricsOverride', {width:200, height:800, deviceScaleFactor:1, mobile:false});
+  const original = await evaluate('parts[7].textContent');
+  for (const dir of ['ltr', 'rtl']) {
+    const fit = await evaluate(`(() => {
+      parts[7].textContent = 'An action label that is much longer than the group is wide';
+      const group = parts[7].closest('[data-slot="input-group"]');
+      group.dir = ${JSON.stringify(dir)};
+      const a = parts[7].getBoundingClientRect(), g = group.getBoundingClientRect();
+      return {left: a.left - g.left, right: g.right - a.right};
+    })()`);
+    assert(fit.left >= -0.5 && fit.right >= -0.5, dir + ' long action stays inside the group: ' + JSON.stringify(fit));
+  }
+  await evaluate(`(() => { parts[7].textContent = ${JSON.stringify(original)}; parts[7].closest('[data-slot="input-group"]').dir = 'ltr'; })()`);
+  await send('Emulation.setDeviceMetricsOverride', {width:1024, height:800, deviceScaleFactor:1, mobile:false});
+  // An invalid dark group keeps a visible keyboard ring when no host token
+  // for --destructive exists (an invalid custom property drops the shadow).
+  await evaluate(`(() => {
+    document.body.classList.add('dark');
+    for (const el of [document.documentElement, document.body]) el.style.setProperty('--destructive', 'initial');
+    parts[1].setAttribute('aria-invalid', 'true');
+    document.activeElement?.blur();
+  })()`);
+  // Reach the invalid field with real keyboard events only.
+  let reached = false;
+  for (let i = 0; i < 60 && !reached; i++) {
+    await key('Tab');
+    reached = await evaluate('document.activeElement === parts[1]');
+  }
+  assert(reached, 'Tab reaches the invalid dark field');
+  await delay(400); // the group animates box-shadow for 150ms
+  const ring = await evaluate(`(() => {
+    const group = parts[1].closest('[data-slot="input-group"]');
+    return {focusVisible: parts[1].matches(':focus-visible'), shadow: getComputedStyle(group).boxShadow};
+  })()`);
+  assert(ring.focusVisible, 'the editor shows keyboard focus');
+  assert(/ 3px/.test(ring.shadow) && !/rgba\(0, 0, 0, 0\) 0px 0px 0px 3px/.test(ring.shadow),
+    'invalid dark ring survives with a visible colour: ' + ring.shadow);
 
   // A fresh load must also reach the field when the fragment precedes Wasm.
   await send('Page.navigate', {url:'about:blank'});

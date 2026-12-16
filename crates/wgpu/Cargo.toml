@@ -48,11 +48,14 @@ gpu-tests = ["offscreen"]
 slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
 # The standalone shell and winit event adapters are independent of text rendering.
 winit = ["dep:objc2-quartz-core", "dep:winit", "dep:mikui-native", "dep:pollster"]
+# Owned macOS AppKit host (#605): `WgpuApp`, `Mikui` and the retained entry
+# point without winit or the window-side objc2 crates. Inert off macOS.
+appkit-host = ["dep:mikui-a11y"]
 default = ["slug", "winit"]
 # Explicit guarded integration seam; does not enable a renderer or provider.
 opentype-shaping = ["mikui-text/opentype-shaping"]
 # Native accessibility projections use the compatibility WgpuApp shell.
-appkit-accessibility = ["winit", "dep:mikui-a11y"]
+appkit-accessibility = ["appkit-host", "winit"]
 # Retained Linux owner using the system GIO accessibility bus.
 linux-accessibility = ["winit", "dep:mikui-a11y"]
 # Attach directly to the HWND without an AccessKit winit adapter.

@@ -33,4 +33,10 @@ pub fn input_groups(on_action: impl Fn(&'static str) + Clone + 'static) -> View 
                 .action(InlineEnd, action("Edit"))
                 .disabled(true),
         )
+        .child(
+            // An explicit height stays explicit: the recipe's intrinsic
+            // minimum applies only to textareas without one.
+            InputGroup::textarea(Textarea::new("").placeholder("Short").class("h-8"))
+                .action(InlineEnd, action("Go")),
+        )
 }

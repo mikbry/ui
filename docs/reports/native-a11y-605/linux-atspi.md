@@ -132,6 +132,101 @@ It checks roles, names, bounds, disabled state and focus, exercises Press and
 receives the announcement. It verifies distinct IDs for two live applications
 and checks that a separate peer can read each ID but cannot change it.
 It holds references across rebinding, removal,
-reinsertion and shutdown. A separate Orca session on a desktop is still
-needed to assess navigation and actual speech. Verify Tab and Shift+Tab,
-activation, the spoken count and disabled state, then close and reopen.
+reinsertion and shutdown.
+
+## Orca window activation
+
+The frame exports the `active` state with the window's keyboard focus,
+independent of focus on a button inside it. A change emits
+`StateChanged("active")` first, so libatspi's cached state is current, then
+`window:activate` or `window:deactivate`. A commit announces the tree, then
+activation, then which control gained focus (`/atspi/activation-before-focus`).
+Close tries to deliver the deactivation before the transport shuts down.
+Teardown makes no synchronous GIO call: each one creates a fresh main context
+(an eventfd or pipe) and GLib aborts if that allocation fails, which is exactly
+when descriptors are scarce. Delivery, `Unembed` and the connection close are
+asynchronous operations on the bridge's private context; their callbacks only
+decrement a pending count.
+
+Everything close needs is acquired before the attachment is exposed, while
+resources exist: a duplicate of the socket descriptor and one parked teardown
+thread. If either cannot be acquired, attaching fails cleanly: the transport is
+cut, the connection is closed and drained locally, and `connect` returns no
+bridge. Close itself therefore never has to create a descriptor or a thread. It
+arms the thread, which shuts the socket down through its own descriptor 500 ms
+later (so GIO closing its descriptor cannot race it, and pending operations
+complete with an error). If completions are still outstanding at a 3 s hard
+deadline, the owner returns and the same thread takes the whole bridge over,
+drives the private context until every completion and the `closed` signal have
+arrived, and releases it, so nothing is freed under a late callback and no
+queued task, context or descriptor is stranded. The budget bounds transport
+waiting, not local teardown, so tests assert a margin (under 1.5 s). Test seams
+and observations are per bridge and compiled only into the test translation
+unit.
+
+Regressions: `/atspi/stalled-close`, `/atspi/stalled-registered-close`,
+`/atspi/unembed-unanswered`, `/atspi/acquire-dup-fails` and
+`/atspi/acquire-thread-fails` (a stalled peer, acquisition injected to fail),
+`/atspi/attach-dup-fails` and `/atspi/attach-thread-fails` (the real attach
+returns no bridge and leaves the descriptor count at baseline),
+`/atspi/late-close-callback` (the owner gives up at 100 ms, the callback lands at
+400 ms; the connection is finalized and descriptors return to baseline), and
+`/atspi/full-table-close` and `/atspi/full-table-late-close`, which run in their
+own process with their own descriptor limit, fill the table after attachment,
+and then close a registered bridge (the second with a late callback); any
+synchronous call, or an attempt to create a descriptor or thread, would abort or
+hang them. Blur republishes the
+tree and libatspi disposes the old accessible, so the client takes a fresh
+frame reference before the gain check. Withdrawing the tree for a resize or
+a failed presentation changes nothing, so a window that keeps focus is not
+re-activated. Closing an active window deactivates it before teardown, using the retained
+frame path even if the tree was withdrawn and not yet republished
+(`bridge_tests.c`, `/atspi/close-after-withdrawal`).
+[linux-atspi-activation.py](linux-atspi-activation.py) checks gain and loss
+on one held frame, the resize case, close and reopen, using the same Sway
+recipe as above.
+
+Without activation Orca 43.1 never sets its focus locus, so it stays
+silent for every control. With it, Orca logs the frame and
+each focused push button; a disabled button refuses focus. This
+was measured with Orca 43.1 on Debian 12, headless Sway and Xwayland
+(Orca aborts without `DISPLAY`), driving focus and Press through the
+independent client. Orca's own speech log is the evidence. Audible
+synthesis, physical key navigation (Tab, Shift+Tab, Return) and Orca
+reading `Announcement` events were not exercised.
+
+Live-region path, traced from source. The example's `with_live_region` label
+becomes a `live` node; when its name changes the commit emits
+`PropertyChange(accessible-name)` and then `Announcement` (detail1 = polite,
+payload = the new name) from the label's path. Orca 43.1 as packaged on Debian
+12 cannot speak that: its `liveRegionManager.handleEvent` is reached only from
+the web script's live-region branch, which needs `container-live` attributes
+that the bridge does not (and, for a native label, should not) invent. The
+default script has no `object:announcement` handler, and its name-change path
+speaks only for the focused object. Measured on Orca 43.1 with the production example: an independent libatspi
+listener received `object:announcement` for "Count 0" to "Count 1", Orca's debug
+log never mentions it, and Orca submitted nothing for "Count 1". This is a
+runtime gap for Orca 43, not an acceptance result. Every other path in the
+packaged default script that could present the change needs a cause the label
+cannot honestly have: `onNameChanged` and `isPresentableTextChangedEventForLocusOfFocus`
+require the object (or its parent) to be the locus of focus, and text-changed
+events from a `label` role are ignored outright; `onShowingChanged` speaks only
+`notification` roles, which would change the control's role and duplicate the
+`Announcement` in a newer Orca. Moving focus to the label would steal it. In the packaged Orca 43.1 default script no route
+was found that avoids both a role or focus change and duplicate speech in a newer
+Orca; this is a reading of that one script, not a claim about every possible
+projection. The bridge keeps emitting the single `Announcement` after the name
+change. `linux-atspi-live.py` records three observations separately (system
+AT-SPI event, Orca's debug log, Orca's `SPEECH OUTPUT:` lines). Use
+`--expect silence` to document the Orca 43 gap and `--expect speech` as the
+acceptance check on an Orca that handles `Announcement`. Audible output stays
+unexamined. The Debian 12 / Orca 43.1 result above is the measured one. A replay on
+Debian 13 with Orca 48.1, whose default script registers `object:announcement`
+in upstream source, is prospective and has not been run. Live-region speech
+remains open until `--expect speech` passes on an allocated exact head with
+such an Orca.
+
+Screen coordinates stay `INT32_MIN`. Wayland offers a client no global
+origin, and moving the window in Sway changed the compositor's rectangle
+without changing any value the client can read. Sway IPC is not a supported
+source for an adapter, so global coordinates remain an open #605 blocker.

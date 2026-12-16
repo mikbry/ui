@@ -20,6 +20,7 @@ use windows::Win32::UI::{
     Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
     WindowsAndMessaging::*,
 };
+#[cfg(winit_shell)]
 use winit::window::Window;
 
 struct State {

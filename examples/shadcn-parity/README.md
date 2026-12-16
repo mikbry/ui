@@ -96,14 +96,15 @@ Shared components need not each have a dedicated `NodeKind`: registered
 | button, card, input, scroll-area | `Button`, `Card`, `TextField`, `ScrollArea` | Yes | Yes | Yes | Yes |
 | button-group | [`ButtonGroup`](../../crates/core/src/components/button_group.rs) with independent Buttons and decorative Separators | Yes | Yes | Partial | Yes |
 | badge | `Badge` | Yes | Yes | Yes | Yes |
-| slider, switch | `Slider`, `Toggle` | Partial | Yes | Partial | Yes |
+| [slider](#slider-recipe) | `Slider` (single thumb) | Yes | Yes | Partial | Yes |
+| switch | `Toggle` | Partial | Yes | Partial | Yes |
 | toggle, toggle-group | `Toggle`, `SegmentedSelect` | Partial | Partial | Partial | Partial |
 | checkbox, radio-group, separator, label, textarea, tabs, select | `Checkbox`, `RadioGroup`, `Separator`, `Label`, `Textarea`, `Tabs`, `Select` (#662) | Yes | Yes | Yes | Yes |
 | spinner | [Spinner](#spinner) | Yes | Yes | Partial | Yes |
 | alert, breadcrumb, skeleton, pagination | `Alert`, `Breadcrumb`, `Skeleton`, `Pagination` (#672) | Yes | Yes | Yes | Yes |
 | accordion, collapsible | `Accordion`/`AccordionItem`, `Collapsible` via disclosure triggers (#672) | Yes | Yes | Yes | Yes |
 | empty | [`Empty`](../../crates/core/src/components/empty.rs), composing `View`, `Text` and caller controls (#276 update) | Yes | Yes | Partial | Yes |
-| avatar | `Avatar`, composing `View`/`Text`/`Image` | Yes | Yes | Partial | Partial |
+| avatar | [Avatar](#avatar-recipe) with image or initials | Yes | Yes | Partial | Yes |
 | input-otp, command | `InputOtp`, `Command` (#672) | Yes | Yes | Partial | Yes |
 | context-menu | `ContextMenu` (#672), labelled trigger and flat items | Partial | Partial | Partial | Partial |
 | alert-dialog | `AlertDialog` (#672), in-flow modal content | Partial | Partial | Partial | Partial |
@@ -250,9 +251,9 @@ Qualifications and evidence:
   the old tracker rows saying these components are absent are obsolete.
 - **Form controls:** `Toggle` supplies checked/disabled switch behavior;
   `SegmentedSelect` supplies single selection, not the full Toggle Group
-  multiple-selection API. Native and canvas Toggle/Slider/SegmentedSelect
-  have pointer handling but are absent from their Tab-focus allowlists;
-  do not infer keyboard completeness from their shared state machines.
+  multiple-selection API. Native Slider supports pointer and keyboard input.
+  Canvas Slider still has pointer handling only. Toggle and SegmentedSelect
+  coverage is tracked separately.
   DOM Select uses a native `<select>`, rather
   than reproducing a Radix popup. Canvas has text editing, selection,
   clipboard, Tab traversal and scrolling; the old deferred #372 text-editing
@@ -262,10 +263,9 @@ Qualifications and evidence:
   `hover_card_trigger` have WGPU renderers, but are absent from canvas's
   focus/keyboard allowlist; it also lacks the native Hover Card timing
   updater. Renderability is not complete interaction coverage. Hover Card
-  is absent from both fixture trees. Avatar supports a construction-time
-  image-or-initials choice, not asynchronous load-failure fallback; canvas's
-  embedded renderer lacks the image lane (#250), and console images are
-  textual projections.
+  is absent from both fixture trees. The canvas fixture exercises only
+  [Avatar initials](#avatar-recipe). The embedded renderer handles image
+  commands (#321), but the encoded Avatar has no canvas visual check here.
 - **Context Menu:** real DOM `contextmenu` and keyboard handling, native
   secondary-click/keyboard dispatch, canvas `on_context_menu` and
   `apply_context_menu_key`, and console Enter/navigation/Escape are present.
@@ -332,6 +332,37 @@ and [PTY check](../../crates/console/tests/hover_card_pty.py) exercise this
 text recipe. Rich children, touch gestures, pixel comparison and interactive
 WebGPU canvas coverage remain outside this recipe.
 
+### Slider recipe
+
+The [shared example](../showcase-common/src/slider.rs) uses the single-thumb
+values in the [pinned fixture](shadcn.html). Both ranges run from 0 to 100
+in steps of one. The first starts at 60 and the disabled one stays at 30.
+
+- **Native WGPU** — choose **Inputs → Slider** or run `cargo run -p components -- slider`.
+  Tab or click to focus. Arrows adjust by one step, Page Up and Page Down
+  by ten steps, and Home and End reach the endpoints. The 6 px track and
+  16 px thumb share a 24 px target at default spacing. The thumb and focus
+  halo stay inside the control. Slug and bitmap use the same geometry.
+- **DOM** — choose **Components → Slider**. Both controls use native range
+  inputs. The pinned shadcn pane is a static geometry reference. Its thumb
+  shadow and browser-specific range styling are outside this comparison.
+- **Console** — page down to **Inputs → Slider** or use `--slider`.
+  Left and Right adjust the enabled row. Up and Down navigate.
+
+The catalogue and Chrome checks cover a 360 × 240 viewport. The PTY checks
+both launch paths at 40 × 12. Build the [web showcase](../web-showcase/README.md)
+before running the Chrome check.
+
+```sh
+cargo test --locked -p components slider
+cargo test --locked -p components --no-default-features slider
+cargo test --locked -p mikui-wgpu --features slug,gpu-tests --lib slider
+cargo test --locked -p mikui-wgpu --no-default-features --features winit,gpu-tests --lib slider
+cargo build --locked -p console-showcase
+python3 crates/console/tests/slider_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --slider
+```
+
 ### Spinner
 
 The [pinned Spinner](https://github.com/shadcn-ui/ui/blob/0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4/apps/v4/registry/new-york-v4/ui/spinner.tsx)
@@ -356,6 +387,39 @@ cargo run -p components -- --window-smoke spinner
 cargo run -p components --no-default-features -- --window-smoke spinner
 cargo build --locked -p console-showcase
 python3 -B crates/console/tests/spinner_pty.py target/debug/console-showcase
+```
+
+### Avatar recipe
+
+The [shared example](../showcase-common/src/avatar.rs) pairs an encoded
+checkerboard with the initials **CN** and a second Avatar with **JD** and
+no image. Each wrapper has one child. If `Image::from_encoded` fails,
+omit `.image(...)` when building the Avatar. There is no asynchronous
+load or retry step.
+
+- **Native WGPU** and **DOM** show the checkerboard and **JD**. The image
+  has the accessible name **CN**. Neither Avatar takes focus or has actions.
+  The retained accessibility snapshot keeps the image role. AppKit and
+  AT-SPI expose the alternative as passive text, and UIA uses an image.
+- **Console** displays **CN** and **JD** as text, including in table cells.
+  Standalone images keep their `[image WxH]` representation.
+- **WebGPU canvas** uses the embedded renderer. Its separate parity
+  fixture still shows two text fallbacks. The checks below cover the
+  default DOM route, native Slug and bitmap, and Console.
+
+Choose **Data display → Avatar** in the native or Console catalogue,
+or **Components → Avatar** in the [web showcase](../web-showcase/README.md).
+The native and Console catalogues also accept direct launch commands.
+
+```sh
+cargo run --locked -p components -- avatar
+cargo run --locked -p console-showcase --bin console-showcase -- --avatar
+cargo test --locked -p components avatar
+cargo test --locked -p components --no-default-features avatar
+cargo run --locked -p components -- --window-smoke avatar
+cargo run --locked -p components --no-default-features -- --window-smoke avatar
+python3 -B crates/console/tests/avatar_pty.py target/debug/console-showcase
+node examples/dialog-dom/check.mjs --avatar
 ```
 
 ### Kbd recipe
@@ -467,14 +531,16 @@ node examples/dialog-dom/check.mjs --typography
 
 On an unlocked macOS desktop, run both text paths separately. Each test
 launches `components` with `MIKUI_APPKIT=smoke` first without arguments and
-then with `typography` and `combobox`. Keep the window in front. The grouped
+then with `typography`, `combobox` and `slider`. Keep the window in front. The grouped
 run presses Kbd through AppKit, checks its heading, then presses Typography
 in the same sidebar. Both Typography runs read the four heading levels and
 all 22 labels or values through native child arrays,
 check clipped frames and reading order while scrolling, switch back to
 Button and check retained elements after removal and close. The Combobox
 run posts native click and key events and reads the focused editor’s
-filter, highlight, selection and dismissal through AppKit. These checks
+filter, highlight, selection and dismissal through AppKit. The Slider run
+checks Tab focus, a repeated arrow key, the exposed numeric range and
+value, disabled behavior, AX focus requests and route retirement. These checks
 cover in-process AppKit queries and actions. Physical IME input and
 VoiceOver output are unverified.
 
@@ -593,8 +659,8 @@ Open **Feedback → Empty** in the native catalogue, or use
 `cargo run -p components -- empty`. The catalogue tests check both buttons
 against the viewport and preview clip at 320 and 360 logical pixels.
 The same examples appear in the native, web and Console showcases. In the
-Console, Tab leaves the Menubar on **Data Table**. Press Down five times
-through **Kbd**, **Item**, **Hover Card** and **Typography** to reach **New project**.
+Console, Tab leaves the Menubar on **Data Table**. Press Down six times
+through **Kbd**, **Item**, **Hover Card**, **Typography** and **Avatar** to reach **New project**.
 At 80×24, press Page Down
 twice from the first page to reach both actions. The Console test also checks
 both buttons at 30 columns and paging between them at 80×15.

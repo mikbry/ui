@@ -27,7 +27,7 @@ def thread(session):
     page_to(session, "[ Open Route.pdf ]")
     session.expect("[ Save ]")
     actions(session, 1)
-    # The grouped launcher can push the next attachment onto a new page.
+    # The grouped catalogue can put the next attachment on a new page.
     page_to(session, "[processing] Swatches.png")
     page_to(session, "[Retry] (disabled)")
     os.write(session.master, b"\r")

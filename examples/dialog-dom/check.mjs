@@ -1,5 +1,6 @@
 // Dedicated actual Chrome fixture for #597. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict';
+import { checkAvatar } from '../web-showcase/check-avatar.mjs';
 import { checkEmpty } from '../web-showcase/check-empty.mjs';
 import { checkDrawer } from './check-drawer.mjs';
 import { checkCombobox } from '../web-showcase/check-combobox.mjs';
@@ -7,6 +8,7 @@ import { checkHoverCard } from '../web-showcase/check-hover-card.mjs';
 import { checkItem } from '../web-showcase/check-item.mjs';
 import { checkKbd } from '../web-showcase/check-kbd.mjs';
 import { checkTypography } from '../web-showcase/check-typography.mjs';
+import { checkSlider } from '../web-showcase/check-slider.mjs';
 import { checkDirection } from '../web-showcase/check-direction.mjs';
 import { checkDataTable } from '../web-showcase/check-data-table.mjs';
 import { checkNavigationMenu } from '../web-showcase/check-navigation-menu.mjs';
@@ -21,11 +23,13 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const showcase = [
+  { name: 'avatar', label: 'Avatar', check: checkAvatar },
   { name: 'combobox', label: 'closed shadow Combobox', check: checkCombobox },
   { name: 'hover-card', label: 'Hover Card', check: checkHoverCard },
   { name: 'kbd', label: 'Kbd', check: checkKbd, sample: 'kbd' },
   { name: 'item', label: 'Item', check: checkItem },
   { name: 'typography', label: 'Typography', check: checkTypography, sample: 'h1' },
+  { name: 'slider', label: 'Slider', check: checkSlider, sample: 'input[type=range]' },
   { name: 'data-table', label: 'Data Table', check: checkDataTable },
   { name: 'input-group', label: 'Input Group', check: checkInputGroup },
   { name: 'empty', label: 'Empty', check: checkEmpty },

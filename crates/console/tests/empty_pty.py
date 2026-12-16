@@ -20,6 +20,7 @@ def empty(session):
     step(session, b"\x1b[B", "[ Item ]")
     step(session, b"\x1b[B", "[ Hover Card ]")
     step(session, b"\x1b[B", "[ Typography ]")
+    step(session, b"\x1b[B", "[ Avatar ]")
     step(session, b"\x1b[B", "[ New project ]")
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 1
@@ -31,15 +32,14 @@ def empty(session):
     # At ordinary terminal height a page of static content precedes both actions.
     actions = ("[ New project ]", "[ Import ]")
     session.resize(80, 24, "[ Data Table ]", "[ Kbd ]", absent=actions)
-    step(session, b"\x1b[6~", "Spinner", "No results", absent=actions)
+    step(session, b"\x1b[6~", "Spinner", "No results", "@", absent=actions)
     step(session, b"\x1b[6~", "No mentions", "No projects", *actions)
     step(session, b"\x1b[5~", "No results", absent=actions)
     step(session, b"\x1b[5~", "[ Kbd ]", absent=actions)
     # At 15 rows the actions straddle a page break.
     session.resize(80, 15, "GitHub", absent=actions)
-    step(session, b"\x1b[6~", "Menubar", "[ Kbd ]", "[ Item ]", absent=actions)
-    step(session, b"\x1b[6~", "[ Hover Card ]", "[ Typography ]", "Spinner", absent=actions)
-    step(session, b"\x1b[6~", "No results", "No mentions", absent=actions)
+    for label in ("Menubar", "Spinner", "No results"):
+        step(session, b"\x1b[6~", label, absent=actions)
     step(session, b"\x1b[6~", "No projects", "[ New project ]", absent=("[ Import ]",))
     step(session, b"\r", "[ New project ]")
     assert session.transcript.count(b"Empty: New project") == 3

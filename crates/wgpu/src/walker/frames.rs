@@ -8,8 +8,9 @@
 //! it must not be subtracted again. Rounded masks are represented by their
 //! rectangular envelopes, like an AX frame, not by a hit-test silhouette.
 //!
-//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Spinner
-//! and the retained Sidebar, Menubar and Navigation Menu with zero rotation.
+//! This supports built-in View/Card/ScrollArea/Table/Button/Text/TextField/Checkbox/Progress/Slider/Spinner
+//! plus named images and the retained Sidebar, Menubar and Navigation Menu
+//! with zero rotation.
 //! Other renderers may introduce scopes. They and all rotations fail closed,
 //! including quarter turns.
 //! No native API, second layout, semantics tree or owner/session authority is
@@ -49,6 +50,7 @@ pub struct FrameSnapshot {
     combobox_geometry: bool,
     navigation_geometry: bool,
     checkbox_geometry: bool,
+    slider_geometry: bool,
     progress_geometry: bool,
     menubar_geometry: bool,
     pub(crate) menubar_transforms: HashMap<NodeId, crate::types::Affine2>,
@@ -83,6 +85,7 @@ impl FrameSnapshot {
             combobox_geometry: registry.combobox_geometry,
             navigation_geometry: registry.has_navigation_geometry(),
             checkbox_geometry: registry.checkbox_geometry,
+            slider_geometry: registry.slider_geometry,
             progress_geometry: registry.progress_geometry,
             menubar_geometry,
             menubar_transforms: HashMap::new(),
@@ -149,6 +152,7 @@ impl FrameSnapshot {
             let supported_leaf = node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, props }
                     if ((type_name == "checkbox" && self.checkbox_geometry)
+                        || (type_name == "slider" && self.slider_geometry)
                         || (type_name == "progress" && self.progress_geometry))
                         && props.is_object() && !props["x"].is_number() && !props["y"].is_number());
             let menubar = self.menubar_geometry
@@ -159,7 +163,13 @@ impl FrameSnapshot {
                 && node.children.is_empty()
                 && matches!(&node.kind, NodeKind::Custom { type_name, .. }
                     if type_name == mikui_core::components::Spinner::TYPE_NAME);
+            // Avatar fit changes UVs inside the same layout box. Unnamed
+            // images retain the existing unsupported-frame behavior.
+            let named_image = node.children.is_empty()
+                && matches!(&node.kind, NodeKind::Image(img)
+                    if img.alt.as_deref().is_some_and(|alt| !alt.is_empty()));
             if !panel
+                && !named_image
                 && !supported_spinner
                 && !menubar
                 && !supported_navigation

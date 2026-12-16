@@ -23,7 +23,7 @@
 //! row selected" is decided once, at render time, from that one cursor —
 //! never baked into a `Line` at walk time.
 
-use crate::terminal_text::{column_width, display_width, fit_to_width};
+use crate::terminal_text::{clip_to_columns, column_width, display_width, fit_to_width};
 use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
     TextVariant,
@@ -889,11 +889,8 @@ pub enum Line {
     /// node existed.
     CardTop,
     CardBottom,
-    /// Documented stub for an `Image` node (#196): the terminal has no
-    /// pixel/texture rendering primitive (no sixel/kitty-graphics support
-    /// here), so this is the backend-native visual cue ADR 0015 asks for —
-    /// a placeholder carrying the image's dimensions, rather than silently
-    /// dropping it from the flow.
+    /// Dimension stub for an image with no text alternative (#196).
+    /// A named Avatar uses [`Line::Body`] for its alternative.
     Image {
         width: u32,
         height: u32,
@@ -1647,7 +1644,9 @@ fn walk_children(
                 if matches!(slot, Some((_, true))) {
                     continue;
                 }
-                let content = if node.resolved.text_center {
+                let content = if node.class.raw() == "avatar-fallback" {
+                    alternative_text(&t.content, text_width, row_style)
+                } else if node.resolved.text_center {
                     t.content.clone()
                 } else {
                     row_style.align_start(&t.content, text_width)
@@ -1738,11 +1737,19 @@ fn walk_children(
                 layout.push(Line::TextField(index));
             }
             NodeKind::Image(img) => {
-                let line = Line::Image {
-                    width: img.width,
-                    height: img.height,
+                let line = match &img.alt {
+                    Some(alt) => {
+                        row_style.apply(Line::Body(alternative_text(alt, text_width, row_style)))
+                    }
+                    None => dim_if_transparent(
+                        Line::Image {
+                            width: img.width,
+                            height: img.height,
+                        },
+                        opacity,
+                    ),
                 };
-                layout.push(dim_if_transparent(line, opacity));
+                layout.push(line);
                 layout.push(Line::Spacer);
             }
             NodeKind::Custom { type_name, props }
@@ -2604,7 +2611,7 @@ fn push_table_lines(
 ) {
     struct Section {
         kind: TableSectionKind,
-        rows: Vec<Vec<String>>,
+        rows: Vec<Vec<NodeId>>,
     }
 
     // #274 review round 9: `walk_tree`'s legacy, width-unaware callers
@@ -2673,11 +2680,11 @@ fn push_table_lines(
             if !matches!(row_node.kind, NodeKind::TableRow(_)) {
                 continue;
             }
-            let cells: Vec<String> = row_node
+            let cells = row_node
                 .children
                 .iter()
-                .filter(|&&cell_id| is_visible(cell_id))
-                .map(|&cell_id| sanitize_cell_text(&cell_display_text(tree, cell_id)))
+                .copied()
+                .filter(|&cell_id| is_visible(cell_id))
                 .collect();
             rows.push(cells);
         }
@@ -2801,7 +2808,12 @@ fn push_table_lines(
 
     for section in &sections {
         for row in &section.rows {
-            let formatted = clamp_line_width(format_table_row(row, &widths), term_width);
+            let cells: Vec<_> = row
+                .iter()
+                .zip(&widths)
+                .map(|(&id, &width)| table_cell_text(tree, id, viewport_width_px, width))
+                .collect();
+            let formatted = clamp_line_width(format_table_row(&cells, &widths), term_width);
             let line = match section.kind {
                 TableSectionKind::Header => Line::TableHeaderRow(formatted),
                 TableSectionKind::Footer => Line::TableFooterRow(formatted),
@@ -2854,6 +2866,12 @@ pub(crate) fn sanitize_cell_text(s: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+// Both Avatar paths occupy a single printable row, even in a narrow terminal.
+fn alternative_text(text: &str, columns: usize, style: RowStyle) -> String {
+    let text = sanitize_cell_text(text);
+    style.align_start(clip_to_columns(&text, columns), columns)
 }
 
 /// Truncate `s` to at most `max_width` display columns, leaving it
@@ -2910,10 +2928,39 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
     }
 }
 
+// A wider row can grow the column past this cell's own bounds. Only
+// materialize the local layout for cells that actually paint alternatives.
+fn table_cell_text(tree: &AppTree, cell: NodeId, viewport: f32, columns: usize) -> String {
+    use crate::measure::{ConsoleMeasure, COLUMN_PX};
+
+    let layout = std::cell::LazyCell::new(|| {
+        mikui_layout::flex::table_cell_layout(
+            tree,
+            &ConsoleMeasure,
+            viewport,
+            cell,
+            columns as f32 * COLUMN_PX,
+        )
+    });
+    let local_width = |id| {
+        // An explicitly sized wrapper can itself overflow a capped cell.
+        // Limit the leaf to every enclosing box up to the cell.
+        let width = std::iter::successors(Some(id), |&id| tree.get(id)?.parent)
+            .map_while(|id| layout.get(id).map(|rect| rect.size.width))
+            .reduce(f32::min)
+            .unwrap_or_default();
+        let width = layout
+            .text_content_width_px(id)
+            .map_or(width, |w| w.min(width));
+        (width / COLUMN_PX).floor() as usize
+    };
+    sanitize_cell_text(&cell_display_text(tree, cell, &local_width))
+}
+
 /// Flatten an arbitrary `TableCell` subtree into one display string (#274)
 /// — a `Table`'s acceptance criterion is "cell content as arbitrary child
-/// nodes, not just strings" (issue #274), but the console's column-width
-/// negotiation above needs a single measurable string per cell. Interactive
+/// nodes, not just strings" (issue #274). Console formats a single string
+/// per cell after negotiating column widths. Interactive
 /// content (a `Button`/`TextField`) degrades to static bracketed/plain text
 /// here — this is a deliberate console-only simplification: the terminal's
 /// flat `Line`/`Selectable` model has no concept of a *nested* interactive
@@ -2936,14 +2983,18 @@ fn fit_ratio_line(line: &mut Line, width: usize) {
 /// an image all rendered as blank cells. Each now reuses the exact plain-
 /// text representation its own standalone `Line` rendering already shows
 /// (`crate::high_level`'s `*_plain_text` helpers for the three `Custom`
-/// kinds; the same `[image WxH]` stub `simple_line_styled_content` uses
-/// for `Image`), so a cell's fallback can't drift from what that same
+/// kinds and the alternative or `[image WxH]` stub for `Image`),
+/// so a cell's fallback can't drift from what that same
 /// component renders as a bare sibling. `Button`/`TextField` above are
 /// still the one deliberate exception: a cell-level `Button` can't become
 /// its own navigable row without breaking "one row per `Line`" (see this
 /// function's own opening paragraph), so those two keep their simpler
 /// bracketed/plain-value degradation instead.
-fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
+fn cell_display_text(
+    tree: &AppTree,
+    node_id: NodeId,
+    local_width: &impl Fn(NodeId) -> usize,
+) -> String {
     let Some(node) = tree.get(node_id) else {
         return String::new();
     };
@@ -2953,12 +3004,14 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
     let walk_children_text = || {
         node.children
             .iter()
-            .map(|&child_id| cell_display_text(tree, child_id))
+            .map(|&child_id| cell_display_text(tree, child_id, local_width))
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
     };
+    let alternative = |text: &str| clamp_line_width(sanitize_cell_text(text), local_width(node_id));
     match &node.kind {
+        NodeKind::Text(t) if node.class.raw() == "avatar-fallback" => alternative(&t.content),
         NodeKind::Text(t) => t.content.clone(),
         NodeKind::Button(b) => format!("[{}]", b.label),
         NodeKind::TextField(f) => {
@@ -2971,11 +3024,11 @@ fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
         NodeKind::Custom { type_name, props } => {
             custom_node_plain_text(type_name, props).unwrap_or_else(walk_children_text)
         }
-        // Same gap, for the one non-`Custom` leaf with the same shape:
-        // an `Image`'s pixel data isn't text at all. Mirrors the exact
-        // `[image WxH]` stub its own standalone `Line::Image` rendering
-        // already uses (`high_level.rs`'s `simple_line_styled_content`).
-        NodeKind::Image(img) => format!("[image {}x{}]", img.width, img.height),
+        NodeKind::Image(img) => img
+            .alt
+            .as_deref()
+            .map(alternative)
+            .unwrap_or_else(|| format!("[image {}x{}]", img.width, img.height)),
         _ => walk_children_text(),
     }
 }
@@ -4547,6 +4600,233 @@ mod tests {
         assert!(
             matches!((top, body, bottom), (Some(t), Some(b), Some(bot)) if t < b && b < bot),
             "expected CardTop, then the body line, then CardBottom, got {layout:?}"
+        );
+    }
+
+    #[test]
+    fn avatar_alternatives_are_passive_single_rows_at_every_width() {
+        use mikui_core::components::{Avatar, Image, TextureHandle};
+        let image = || Image::from_texture(TextureHandle(1), 32, 24);
+        let label = "A界e\u{301}\nB\x1b";
+        let app = Mikui::new()
+            .child(Avatar::new(label).image(image()))
+            .child(Avatar::new(label))
+            .child(image().class("avatar"));
+        for (width, expected) in [
+            (0, ""),
+            (2, "A"),
+            (4, "A界e\u{301}"),
+            (40, "A界e\u{301} B "),
+        ] {
+            let mut rows = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree_with_width(
+                app.tree(),
+                &mut rows,
+                &mut selectables,
+                ScrollWindow::default(),
+                width,
+            );
+            assert!(selectables.is_empty());
+            assert_eq!(
+                rows,
+                [
+                    Line::Body(expected.into()),
+                    Line::Spacer,
+                    Line::Body(expected.into()),
+                    Line::Spacer,
+                    Line::Image {
+                        width: 32,
+                        height: 24
+                    },
+                    Line::Spacer,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn avatar_alternatives_clip_before_rtl_alignment() {
+        use mikui_core::components::{Avatar, DirectionProvider, Image, TextureHandle};
+        let image = Image::from_texture(TextureHandle(1), 32, 24);
+        let app = Mikui::new().child(
+            DirectionProvider::new()
+                .direction(mikui_runtime::Direction::Rtl)
+                .child(Avatar::new("A界").image(image))
+                .child(Avatar::new("A界")),
+        );
+        let mut lines = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            2,
+        );
+        assert_eq!(
+            lines,
+            [
+                Line::Body(" A".into()),
+                Line::Spacer,
+                Line::Body(" A".into()),
+                Line::Spacer
+            ]
+        );
+    }
+
+    #[test]
+    fn avatar_table_cells_measure_the_alternative_instead_of_image_dimensions() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+        let app = Mikui::new().child(
+            Table::new().row(
+                TableRow::new()
+                    .cell(TableCell::new().child(
+                        Avatar::new("Long\nname with 界").image(Image::from_texture(
+                            TextureHandle(1),
+                            1,
+                            1,
+                        )),
+                    ))
+                    .cell(TableCell::new().child(Avatar::new("XY"))),
+            ),
+        );
+        let mut rows = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut rows,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            40,
+        );
+        assert!(
+            rows.iter().any(|row| matches!(row, Line::TableRow(text)
+            if text.contains("Long name with 界") && text.contains("XY"))),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn avatar_table_sizes_styled_images_by_the_bounded_alternative() {
+        use crate::measure::{ConsoleMeasure, COLUMN_PX};
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+        use mikui_layout::{compute_layout, Size};
+
+        for (image_class, cell_class, expected) in [
+            ("w-1", "", "CN"),
+            ("w-20", "", "CN"),
+            ("w-1", "max-w-2", "…"),
+            ("w-1 max-w-2", "", "…"),
+        ] {
+            let image = Image::from_texture(TextureHandle(1), 32, 32).class(image_class);
+            let app = Mikui::new().child(
+                Table::new().row(
+                    TableRow::new().cell(
+                        TableCell::new()
+                            .class(cell_class)
+                            .child(Avatar::new("CN").image(image)),
+                    ),
+                ),
+            );
+            let tree = app.tree();
+            let mut rows = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree_with_width(
+                tree,
+                &mut rows,
+                &mut selectables,
+                ScrollWindow::default(),
+                40,
+            );
+            assert!(selectables.is_empty());
+            assert!(rows.contains(&Line::TableRow(expected.into())), "{rows:?}");
+
+            let layout = compute_layout(tree, Size::new(40. * COLUMN_PX, 100.), &ConsoleMeasure);
+            let image = tree
+                .nodes()
+                .find(|node| matches!(node.kind, NodeKind::Image(_)))
+                .unwrap();
+            assert_eq!(
+                layout.get(image.id).unwrap().size.width,
+                display_width(expected) as f32 * COLUMN_PX
+            );
+        }
+    }
+
+    #[test]
+    fn avatar_table_fits_each_alternative_before_padding_to_the_shared_column() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+
+        let row = |image: &str, wrapper: &str, cell: &str| {
+            let image = Image::from_texture(TextureHandle(1), 32, 32).class(image);
+            let avatar = Avatar::new("CN").class(wrapper).image(image);
+            TableRow::new()
+                .cell(TableCell::new().class(cell).child(avatar))
+                .cell(TableCell::text("x"))
+        };
+        let app = Mikui::new().child(
+            Table::new()
+                .row(row("w-1 max-w-2", "", ""))
+                .row(row("w-1", "max-w-2", ""))
+                .row(row("w-1", "", "max-w-2"))
+                .row(row("w-1", "w-20", "max-w-2"))
+                .row(row("w-1", "w-4 px-1", ""))
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::new().child(Avatar::new("JD").class("max-w-2")))
+                        .cell(TableCell::text("x")),
+                )
+                .row(row("w-1", "", ""))
+                .row(
+                    TableRow::new()
+                        .cell(TableCell::text("Unbreakable"))
+                        .cell(TableCell::text("x")),
+                ),
+        );
+        let mut lines = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut lines,
+            &mut selectables,
+            ScrollWindow::default(),
+            40,
+        );
+        assert!(selectables.is_empty());
+        let rows: Vec<_> = lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::TableRow(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 8);
+        assert_eq!(rows[..6], ["…           │ x"; 6]);
+        assert_eq!(rows[6..], ["CN          │ x", "Unbreakable │ x"]);
+    }
+
+    #[test]
+    fn avatar_table_keeps_initials_when_a_neighbor_can_shrink() {
+        use mikui_core::components::{Avatar, Image, Table, TableCell, TableRow, TextureHandle};
+
+        let image = Image::from_texture(TextureHandle(1), 32, 32).class("w-1");
+        let app = Mikui::new().child(
+            Table::new().row(
+                TableRow::new()
+                    .cell(TableCell::new().child(Avatar::new("CN").image(image)))
+                    .cell(TableCell::text("a b c d e")),
+            ),
+        );
+        let mut rows = Vec::new();
+        walk_tree_with_width(
+            app.tree(),
+            &mut rows,
+            &mut Vec::new(),
+            ScrollWindow::default(),
+            8,
+        );
+        assert!(
+            rows.contains(&Line::TableRow("CN │ a …".into())),
+            "{rows:?}"
         );
     }
 

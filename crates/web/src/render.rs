@@ -347,7 +347,7 @@ fn wire_input_group(group: &Element) -> Result<(), JsValue> {
     for i in 0..addons.length() {
         let Some(addon) = addons.get(i) else { continue };
         let addon = addon.dyn_into::<Element>()?;
-        let inline = addon.parent_element().as_ref() != Some(group);
+        let inline = addon.closest(".input-group-row")?.is_some();
         let before = addon.compare_document_position(&editor)
             & web_sys::Node::DOCUMENT_POSITION_FOLLOWING
             != 0;
@@ -1514,12 +1514,20 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
+    // Passive Avatar content should not gain programmatic focus via tabindex=-1.
+    let passive_avatar = match &node.kind {
+        NodeKind::View(_) => class_has_token(node.class.raw(), "avatar"),
+        NodeKind::Text(_) => node.class.raw() == "avatar-fallback",
+        NodeKind::Image(image) => image.alt.is_some(),
+        _ => false,
+    };
     let pairs: Vec<(&str, String)> = aria
         .attribute_pairs_for_role(semantics.role)
         .into_iter()
         // tabindex=-1 would still allow programmatic focus on a status SVG.
         .filter(|(name, _)| {
-            *name != "tabindex" || semantics.role != mikui_runtime::AccessRole::Status
+            *name != "tabindex"
+                || (!passive_avatar && semantics.role != mikui_runtime::AccessRole::Status)
         })
         .filter(|(name, _)| *name != "aria-label" || !is_text_field)
         .collect();
@@ -3865,6 +3873,19 @@ fn render_textarea(
         format!("textarea {}", node.class.raw())
     };
     textarea.set_class_name(&class);
+    // An `h-*` class is an explicit height; the grouped recipe's intrinsic
+    // minimum must not floor it (see `.input-group-row > textarea`).
+    if let Some(height) = mikui_layout::explicit_height_px(&node.resolved) {
+        textarea.set_attribute("data-explicit-height", "")?;
+        textarea
+            .style()
+            .set_property("--textarea-height", &format!("{height}px"))?;
+    } else {
+        // The configured rows set an intrinsic minimum that always shows
+        // every row, under the same 4rem floor.
+        textarea.set_attribute("data-rows", "")?;
+        textarea.style().set_property("--rows", &rows.to_string())?;
+    }
 
     if !disabled {
         let node_idx = id.index();
@@ -6442,6 +6463,9 @@ fn render_image(
     match &img.source {
         ImageSource::Encoded { format, bytes } => {
             let el = document.create_element("img")?;
+            if let Some(alt) = &img.alt {
+                el.set_attribute("alt", alt)?;
+            }
             let class = if node.class.raw().is_empty() {
                 format!("image {fit_class}")
             } else {
